@@ -67,8 +67,14 @@ android {
         versionName = "4.1-2"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         buildConfigField("boolean", "PLAY_DISTRIBUTION", (distributionChannel == "play").toString())
+        // arm64-v8a only per user decision Dec 19, 2026 (Galaxy S25
+        // Ultra): smaller APK, native build one ABI instead of four.
+        // Unconditional, not inside hasNdk, so dependency AAR native
+        // libs are filtered too even on NDK-less tooling runs. No
+        // splits block: a single-ABI APK needs no ABI split, and
+        // bundle language split stays disabled above.
+        ndk { abiFilters += listOf("arm64-v8a") }
         if (hasNdk) {
-            ndk { abiFilters += listOf("arm64-v8a") } // arm64 only per user decision, smaller APK and faster native build
             externalNativeBuild {
                 cmake {
                     arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DHARNESS_GPU_OUTPUT=${layout.buildDirectory.dir("generated/gpuNative").get().asFile}")
@@ -315,13 +321,11 @@ abstract class PrepareGpuRuntime @Inject constructor(private val execOps: ExecOp
 
     @TaskAction fun prepare() {
         listOf(assetDirectory, packageDirectory, featureDirectory).forEach { it.get().asFile.deleteRecursively(); it.get().asFile.mkdirs() }
-        for (abi in listOf("armeabi-v7a", "x86")) {
-            val stub = featureDirectory.file("$abi/libharness_gpu_unavailable.so").get().asFile
-            stub.parentFile.mkdirs()
-            nativeDirectory.file("$abi/libharness_gpu_unavailable.so").get().asFile.copyTo(stub, overwrite = true)
-            execOps.exec { commandLine(stripTool.get().asFile, "--strip-unneeded", stub) }.assertNormalExitValue()
-        }
-        for (abi in listOf("arm64-v8a", "x86_64")) {
+        // arm64-v8a only: the armeabi-v7a/x86 GPU-unavailable stubs and
+        // the x86_64 Vulkan backend are never built (abiFilters above),
+        // so copying them here would fail assemble. CMake already gates
+        // Vulkan to arm64-v8a/x86_64 and the stub to the other ABIs.
+        for (abi in listOf("arm64-v8a")) {
             val source = nativeDirectory.file("$abi/libggml-vulkan.so").get().asFile
             val library = featureDirectory.file("$abi/libggml-vulkan.so").get().asFile
             library.parentFile.mkdirs()
