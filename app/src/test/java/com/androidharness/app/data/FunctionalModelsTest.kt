@@ -198,4 +198,159 @@ class FunctionalModelsTest {
         assertEquals("ember-on", picked?.id)
         assertNull(MetaAuxEmberDefaults.apply(FunctionalModelsConfig(), listOf(main, cheap)))
     }
+
+    @Test
+    fun `follow count tracks overrides`() {
+        assertEquals(FunctionalFunction.entries.size,
+            FunctionalModelsConfig().followingMainCount)
+        assertEquals(0, FunctionalModelsConfig().overriddenCount)
+        val config = FunctionalModelsConfig(models = mapOf(
+            "memory" to FunctionalModelConfig(providerId = "cheap"),
+            "vision" to FunctionalModelConfig(model = "seer"),
+            "chat" to FunctionalModelConfig(),
+        ))
+        assertEquals(2, config.overriddenCount)
+        assertEquals(FunctionalFunction.entries.size - 2, config.followingMainCount)
+    }
+
+    @Test
+    fun `capability warnings only when proven unusable`() {
+        fun warn(
+            function: FunctionalFunction,
+            entry: FunctionalModelConfig?,
+            image: Boolean? = null,
+            tools: Boolean? = null,
+        ) = FunctionalCapabilityWarnings.warning(function, entry, providers, image, tools)
+        // Unset and unreported capability never warn.
+        assertNull(warn(FunctionalFunction.VISION, null, image = false))
+        assertNull(warn(FunctionalFunction.VISION,
+            FunctionalModelConfig(providerId = "cheap", model = "x")))
+        assertNull(warn(FunctionalFunction.VISION,
+            FunctionalModelConfig(providerId = "cheap", model = "x"), image = true))
+        // Catalogued text-only vision pick warns, screenshot-style.
+        assertTrue(warn(FunctionalFunction.VISION,
+            FunctionalModelConfig(providerId = "cheap", model = "x"),
+            image = false)!!.contains("image input"))
+        // Audio chat model does not change speech; voice preset does.
+        assertTrue(warn(FunctionalFunction.AUDIO,
+            FunctionalModelConfig(providerId = "cheap", model = "x"))!!
+            .contains("voice preset"))
+        assertNull(warn(FunctionalFunction.AUDIO,
+            FunctionalModelConfig(providerId = "groq", model = "whisper")))
+        // Config-only assignment warns it is unused; missing provider too.
+        assertTrue(warn(FunctionalFunction.WEB_SEARCH,
+            FunctionalModelConfig(providerId = "cheap"))!!
+            .contains("configuration-only"))
+        assertTrue(warn(FunctionalFunction.CHAT,
+            FunctionalModelConfig(providerId = "gone"))!!
+            .contains("no longer exists"))
+        assertTrue(warn(FunctionalFunction.TOOL_CALLS,
+            FunctionalModelConfig(providerId = "cheap"), tools = false)!!
+            .contains("configuration-only"))
+    }
+
+    @Test
+    fun `inherit default never breaks for any function`() {
+        FunctionalFunction.entries.forEach { function ->
+            val resolved = resolve(function, FunctionalModelsConfig())
+            assertEquals(function.key, FunctionalSource.INHERITED, resolved.source)
+            assertEquals(function.key, main, resolved.config)
+            assertEquals(function.key, ThinkingLevel.LOW, resolved.thinking)
+            assertEquals(function.key, 4096, resolved.maxTokens)
+            assertNull(function.key, resolved.temperature)
+        }
+        // Malformed persisted config also degrades to inherit-all.
+        val broken = FunctionalModelsConfig.decode("{\"models\":{\"chat\":42}}")
+        assertEquals(main, resolve(FunctionalFunction.CHAT, broken).config)
+    }
+
+    @Test
+    fun `deleted provider falls back to main with a warning notice`() {
+        val config = FunctionalModelsConfig(models = mapOf(
+            "memory" to FunctionalModelConfig(
+                providerId = "deleted", model = "ghost",
+                thinkingLevel = "high", temperature = 0.5, maxTokens = 128)))
+        val resolved = resolve(FunctionalFunction.MEMORY, config)
+        assertEquals(FunctionalSource.INHERITED, resolved.source)
+        assertEquals(main, resolved.config)
+        // Stale override options must not leak into the inherited run.
+        assertEquals(ThinkingLevel.LOW, resolved.thinking)
+        assertNull(resolved.temperature)
+        assertEquals(4096, resolved.maxTokens)
+        val notice = FunctionalCapabilityWarnings.warning(
+            FunctionalFunction.MEMORY, config.forFunction(FunctionalFunction.MEMORY),
+            providers)
+        assertTrue(notice!!.contains("no longer exists"))
+        assertTrue(notice.contains("follows the main model"))
+    }
+
+    @Test
+    fun `capability warning is non blocking`() {
+        // A catalogued text-only Vision pick warns in Settings but the
+        // resolver still returns the user's selection unchanged; the
+        // warning is a notice, never a gate on saving or running.
+        val config = FunctionalModelsConfig(models = mapOf(
+            "vision" to FunctionalModelConfig(providerId = "cheap", model = "text-only")))
+        assertTrue(FunctionalCapabilityWarnings.warning(
+            FunctionalFunction.VISION, config.forFunction(FunctionalFunction.VISION),
+            providers, catalogImageInput = false)!!.contains("image input"))
+        val resolved = resolve(FunctionalFunction.VISION, config)
+        assertEquals(FunctionalSource.FUNCTIONAL, resolved.source)
+        assertEquals("cheap", resolved.config.id)
+        assertEquals("text-only", resolved.config.model)
+    }
+
+    @Test
+    fun `persistence round trip covers every function and fallbacks`() {
+        val config = FunctionalModelsConfig(
+            models = FunctionalFunction.entries.associate { function ->
+                function.key to FunctionalModelConfig(
+                    providerId = "cheap", model = function.key + "-model",
+                    thinkingLevel = "low", temperature = 0.3, maxTokens = 512,
+                    options = mapOf("k" to function.key))
+            },
+            fallbacks = mapOf("chat" to listOf(
+                FunctionalModelConfig(providerId = "main", model = "backup"))),
+        )
+        val decoded = FunctionalModelsConfig.decode(FunctionalModelsConfig.encode(config))
+        FunctionalFunction.entries.forEach { function ->
+            val entry = decoded.forFunction(function)
+            assertEquals(function.key, "cheap", entry?.providerId)
+            assertEquals(function.key, function.key + "-model", entry?.model)
+            assertEquals(function.key, ThinkingLevel.LOW, entry?.thinking())
+            assertEquals(function.key, 0.3, entry?.temperature!!, 0.0)
+            assertEquals(function.key, 512, entry?.maxTokens)
+            assertEquals(function.key, function.key, entry?.options?.get("k"))
+        }
+        assertEquals("backup", decoded.fallbacksFor(FunctionalFunction.CHAT).single().model)
+        assertEquals(0, decoded.followingMainCount)
+        // Unknown persisted keys never break known functions or the count.
+        val withUnknown = FunctionalModelsConfig.decode(
+            "{\"models\":{\"future_fn\":{\"providerId\":\"cheap\"}," +
+                "\"chat\":{\"providerId\":\"cheap\"}}}")
+        assertEquals("cheap", withUnknown.forFunction(FunctionalFunction.CHAT)?.providerId)
+        assertEquals(FunctionalFunction.entries.size - 1, withUnknown.followingMainCount)
+    }
+
+    @Test
+    fun `harness json invalid entries are ignored not fatal`() {
+        val parsed = FunctionalModelsConfig.fromHarnessJson(Json.parseToJsonElement(
+            """{"functional_models":{
+                "nope":{"provider_id":"cheap"},
+                "chat":"not-an-object",
+                "code":{"provider_id":"cheap","model":"coder","temperature":"hot"},
+                "memory":{"provider_id":"  ","model":"  "}},
+               "functional_fallbacks":{"code":[{"model":"no-provider"},
+                {"provider_id":"main"}]}}"""
+        ).jsonObject)
+        assertNull(parsed.forFunction(FunctionalFunction.CHAT))
+        assertEquals("coder", parsed.forFunction(FunctionalFunction.CODE)?.model)
+        assertNull(parsed.forFunction(FunctionalFunction.CODE)?.temperature)
+        assertNull(parsed.forFunction(FunctionalFunction.MEMORY))
+        assertEquals(listOf("main"),
+            parsed.fallbacksFor(FunctionalFunction.CODE).map { it.providerId })
+        // Everything invalid resolves to the inherited main model.
+        assertEquals(main, resolve(FunctionalFunction.CHAT, parsed).config)
+        assertEquals(main, resolve(FunctionalFunction.MEMORY, parsed).config)
+    }
 }

@@ -2526,15 +2526,34 @@ private fun FunctionalModelSection(
     SettingsPanel(Modifier.fillMaxWidth().settingsAnchor(R.string.functional_models_title)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                "Optional provider and model per function. Unset inherits the current model. " +
+                "Optional provider and model per function. Unset follows the main model. " +
                     "Temperature, max tokens, options and fallbacks can be set in harness.json " +
-                    "under functional_models and functional_fallbacks. Web search and " +
-                    "Tool calls are configuration-only for now: they have no separate call " +
-                    "sites yet, so setting them does not change behavior. Vision describes " +
-                    "images when the main model cannot see them.",
+                    "under functional_models and functional_fallbacks. Functions marked " +
+                    "config-only have no separate call site yet, so setting them does not " +
+                    "change behavior. Vision describes images when the main " +
+                    "model cannot see them.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // How many functions follow the main model,
+            // plus one tap to clear every override back to following it.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "${settings.functionalModels.followingMainCount}/" +
+                        "${com.androidharness.app.data.FunctionalFunction.entries.size} " +
+                        "follow the main model",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    enabled = settings.functionalModels.overriddenCount > 0,
+                    onClick = { scope.launch { container.settings.followAllFunctionalModels() } },
+                ) { Text("Follow all") }
+            }
             // Explicit opt-in only: defaults unset Memory/Assistant to Meta
             // Ember 1.1 on an existing Meta provider. Never touches Chat,
             // Code, Planning or Execution, so the main model is never
@@ -2551,18 +2570,43 @@ private fun FunctionalModelSection(
                     )
                 }
             }
+            val mainProvider = providers.firstOrNull { it.id == settings.activeProviderId }
+                ?: providers.firstOrNull()
             com.androidharness.app.data.FunctionalFunction.entries.forEach { function ->
                 val entry = settings.functionalModels.forFunction(function)
                 val providerName = providers.firstOrNull { it.id == entry?.providerId }?.name
+                // Show the model that will actually run:
+                // following functions name the main provider and model.
                 val summary = when {
-                    entry == null -> "Inherit"
-                    entry.providerId == null -> entry.model ?: "Inherit"
+                    entry == null -> listOfNotNull(
+                        mainProvider?.name,
+                        settings.activeModel ?: mainProvider?.model,
+                    ).joinToString(" · ").ifBlank { "Inherit" } + " · follows main"
+                    entry.providerId == null -> listOfNotNull(
+                        mainProvider?.name, entry.model,
+                    ).joinToString(" · ")
                     else -> listOfNotNull(providerName ?: entry.providerId, entry.model).joinToString(" · ")
                 }
                 ModelRoleRow(
                     label = if (function.configOnly) function.label + " (config-only)" else function.label,
                     model = summary,
                 ) { picking = function }
+                val catalogEntry = entry?.let { e ->
+                    val pid = e.providerId ?: mainProvider?.id
+                    val model = e.model ?: providers.firstOrNull { it.id == pid }?.model
+                    catalogs[pid].orEmpty().firstOrNull { it.id == model }
+                }
+                com.androidharness.app.data.FunctionalCapabilityWarnings.warning(
+                    function, entry, providers,
+                    catalogImageInput = catalogEntry?.imageInput,
+                    catalogTools = catalogEntry?.tools,
+                )?.let { warning ->
+                    Text(
+                        "⚠ " + warning,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 function.wiringNote?.let { note ->
                     Text(
                         note,

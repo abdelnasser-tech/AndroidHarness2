@@ -116,6 +116,13 @@ data class FunctionalModelsConfig(
 
     val isEmpty: Boolean get() = models.values.all { it.isEmpty } && fallbacks.values.all { it.isEmpty() }
 
+    /** Functions with no override; they follow the main model exactly. */
+    val followingMainCount: Int
+        get() = FunctionalFunction.entries.count { forFunction(it) == null }
+
+    val overriddenCount: Int
+        get() = FunctionalFunction.entries.size - followingMainCount
+
     /** [other] wins per function; used to layer harness.json over Settings. */
     fun mergedWith(other: FunctionalModelsConfig): FunctionalModelsConfig = FunctionalModelsConfig(
         models = models + other.models.filterValues { !it.isEmpty },
@@ -259,6 +266,49 @@ object FunctionalModelResolver {
             entry.options, FunctionalSource.FUNCTIONAL,
             chain.filterNot { it.id == resolved.id && it.model == resolved.model },
         )
+    }
+}
+
+/**
+ * Capability warnings for a function assignment: shown in Settings when
+ * the selected model cannot do the job, instead of failing silently at
+ * call time. Pure logic; catalog facts are passed in so an unreported
+ * capability (null) never produces a false warning.
+ */
+object FunctionalCapabilityWarnings {
+    fun warning(
+        function: FunctionalFunction,
+        entry: FunctionalModelConfig?,
+        providers: List<ProviderConfig>,
+        catalogImageInput: Boolean? = null,
+        catalogTools: Boolean? = null,
+    ): String? {
+        val clean = entry?.sanitized()?.takeUnless { it.isEmpty } ?: return null
+        val providerId = clean.providerId
+        val isVoicePreset = function == FunctionalFunction.AUDIO &&
+            com.androidharness.app.data.audio.VoicePresets.byId(providerId) != null
+        if (!providerId.isNullOrBlank() && !isVoicePreset &&
+            providers.none { it.id == providerId }) {
+            return "The selected provider no longer exists; this " +
+                "function follows the main model."
+        }
+        if (function.configOnly) {
+            return "The selected model is not used yet: this function " +
+                "is configuration-only."
+        }
+        return when (function) {
+            FunctionalFunction.VISION -> if (catalogImageInput == false)
+                "The selected model is listed as not supporting image input."
+            else null
+            FunctionalFunction.AUDIO -> if (!isVoicePreset)
+                "The selected model does not support speech here: pick a " +
+                    "voice preset provider to change transcription or speech."
+            else null
+            FunctionalFunction.TOOL_CALLS -> if (catalogTools == false)
+                "The selected model is listed as not supporting tool calls."
+            else null
+            else -> null
+        }
     }
 }
 

@@ -160,7 +160,7 @@ internal val settingsControlEntries: List<SettingsSearchEntry> = listOfNotNull(
         anchor = R.string.settings_anchor_dual_planning,
     ),
     control(SettingsPage.MODELS, R.string.functional_models_title, R.string.functional_models_desc,
-        "functional models per function override provider model chat code audio vision web search planning execution tool calls memory assistant inherit harness.json temperature fallbacks ember auxiliary aux cheap"),
+        "functional models per function override provider model chat code audio vision web search planning execution tool calls memory assistant follow all follow main inherit harness.json temperature fallbacks ember auxiliary aux cheap"),
     SettingsSearchEntry(
         R.string.settings_search_permission_mode_title,
         R.string.settings_search_permission_mode_desc,

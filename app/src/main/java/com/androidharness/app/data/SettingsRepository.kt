@@ -1324,6 +1324,21 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    /**
+     * "Follow all": clears every functional override and the older
+     * single-purpose slots they sync to, so Planning, Execution and
+     * Assistant really return to following the main model. Voice engine
+     * choices are left alone; they are not main-model overrides.
+     */
+    suspend fun followAllFunctionalModels() {
+        context.settingsStore.edit { prefs ->
+            prefs.remove(Keys.FUNCTIONAL_MODELS)
+            prefs.remove(Keys.PLANNING_PROVIDER); prefs.remove(Keys.PLANNING_MODEL)
+            prefs.remove(Keys.EXECUTION_PROVIDER); prefs.remove(Keys.EXECUTION_MODEL)
+            prefs.remove(Keys.ASSISTANT_PROVIDER); prefs.remove(Keys.ASSISTANT_MODEL)
+        }
+    }
+
     suspend fun setFunctionalModels(config: FunctionalModelsConfig) {
         context.settingsStore.edit { prefs ->
             if (config.isEmpty) prefs.remove(Keys.FUNCTIONAL_MODELS)
