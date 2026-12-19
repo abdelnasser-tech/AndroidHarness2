@@ -1621,6 +1621,10 @@ internal fun isYandexIme(imeId: String?): Boolean =
 internal class ComposerValueSync(initial: TextFieldValue) {
     private var lastSeenCaller: TextFieldValue = initial
     private var lastSent: TextFieldValue = initial
+    // Texts already sent to the caller. A caller value matching one of
+    // these but not the latest is a stale recomposition, not an edit;
+    // pushing it back would rewind the field and kill the IME composition.
+    private val sentTexts = linkedSetOf(initial.text)
 
     private fun sameTextAndSelection(a: TextFieldValue, b: TextFieldValue): Boolean =
         a.text == b.text && a.selection == b.selection
@@ -1634,7 +1638,9 @@ internal class ComposerValueSync(initial: TextFieldValue) {
         if (sameTextAndSelection(value, lastSeenCaller)) return false
         lastSeenCaller = value
         if (sameTextAndSelection(value, lastSent)) return false
+        if (value.text in sentTexts) return false
         lastSent = value
+        sentTexts += value.text
         return true
     }
 
@@ -1646,6 +1652,8 @@ internal class ComposerValueSync(initial: TextFieldValue) {
     fun onFieldValue(next: TextFieldValue): Boolean {
         if (sameTextAndSelection(next, lastSent)) return false
         lastSent = next
+        sentTexts += next.text
+        if (sentTexts.size > 64) sentTexts.remove(sentTexts.first())
         return true
     }
 }

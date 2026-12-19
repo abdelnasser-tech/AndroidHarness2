@@ -56,9 +56,10 @@ class FallbackProviderTest {
     @Test fun `transient failures retry each destination before advancing`() = runBlocking(FallbackRun { policy }) {
         val requests = mutableListOf<String>(); val sleeps = mutableListOf<Long>()
         val result = events(router({ cfg, _, _ -> requests += cfg.id; if (cfg.id == c.id) listOf(StreamEvent.Done()) else listOf(temporary) }, sleep = { sleeps += it }))
-        assertEquals(listOf("a", "a", "a", "b", "b", "b", "c"), requests)
-        assertEquals(listOf(1, 2, 1, 2), result.filterIsInstance<StreamEvent.Retrying>().map { it.attempt })
-        assertEquals(4, sleeps.size)
+        // 503 is possible-duplicate billing risk: one resend per destination.
+        assertEquals(listOf("a", "a", "b", "b", "c"), requests)
+        assertEquals(listOf(1, 1), result.filterIsInstance<StreamEvent.Retrying>().map { it.attempt })
+        assertEquals(2, sleeps.size)
     }
 
     @Test fun `ordinary rate limit retries but confirmed exhausted quota does not`() {

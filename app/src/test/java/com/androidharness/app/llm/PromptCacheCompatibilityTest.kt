@@ -276,8 +276,8 @@ class PromptCacheCompatibilityTest {
         assertEquals(1, PromptCachePolicy.recordBurst(key, 1_000))
         assertEquals(2, PromptCachePolicy.recordBurst(key, 2_000))
         assertEquals(3, PromptCachePolicy.recordBurst(key, 30_000))
-        // First two fall out of the window, only the 30s and 61.5s entries remain.
-        assertEquals(2, PromptCachePolicy.recordBurst(key, 61_500))
+        // The 1s entry falls out; 2s, 30s and 61.5s remain in the window.
+        assertEquals(3, PromptCachePolicy.recordBurst(key, 61_500))
         assertEquals(1, PromptCachePolicy.recordBurst("burst-test-model:main", 61_500))
     }
 }

@@ -79,7 +79,7 @@ internal object MetaCacheOrigin {
         if (isMeta(baseUrl)) return null
         val url = baseUrl.trim().toHttpUrlOrNull() ?: return null
         val looksMeta = url.host == "api.meta.ai" || url.host.endsWith(".meta.ai") ||
-            url.host.startsWith("api.meta.ai.")
+            url.host.startsWith("api.meta.ai.") || url.username.contains("meta.ai")
         if (!looksMeta) return null
         return "This looks like the Meta endpoint but is not exactly $CANONICAL, " +
             "so prompt-cache fields will not be sent and requests may bill at " +

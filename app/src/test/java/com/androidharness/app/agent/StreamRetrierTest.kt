@@ -109,7 +109,8 @@ class StreamRetrierTest {
             onAttemptStart = {}, hasOutput = { false }, handleEvent = {}, retryReason = { it },
             emitEvent = {}, sleep = {}, onTerminalFailure = { recoverable = it },
         )
-        assertEquals(RetryPolicy.MAX_RETRIES + 1, requests)
+        // IOException is possible-duplicate billing risk: one resend only.
+        assertEquals(2, requests)
         assertEquals(true, recoverable)
     }
 
@@ -214,9 +215,9 @@ class StreamRetrierTest {
             emitEvent = { retries += it },
             sleep = {},
         )
-        assertEquals(RetryPolicy.MAX_RETRIES, retries.size)
-        assertEquals(listOf(1, 2, 3), retries.map { it.attempt })
-        assertEquals(RetryPolicy.MAX_RETRIES + 1, attemptsStarted)
+        assertEquals(1, retries.size)
+        assertEquals(listOf(1), retries.map { it.attempt })
+        assertEquals(2, attemptsStarted)
         assertTrue(result!!.contains("connection reset"))
     }
 
