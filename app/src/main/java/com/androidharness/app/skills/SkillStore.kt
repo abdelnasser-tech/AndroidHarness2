@@ -19,7 +19,32 @@ class SkillStore(
 ) {
     private var frozen: List<Located>? = null
     fun freeze(): SkillStore {
-        if (frozen == null) frozen = list().flatMap { findAll(it.name) }
+        if (frozen != null) return this
+        // Single pass over every layer. The previous list().flatMap { findAll }
+        // rescanned and re-read every skill directory once per listed skill,
+        // quadratic disk IO on the pre-dispatch path of every run. The
+        // key/name filters preserve the old frozen set exactly: a skill only
+        // froze when its map key or folder name matched its parsed name.
+        val out = mutableListOf<Located>()
+        (bundled + optionalBundled()).forEach { (key, b) ->
+            parseLocated(b.content, SkillSource.BUNDLED, b.relativeDir, b.files)
+                ?.takeIf { it.meta.name == key }?.let(out::add)
+        }
+        scanDirFiles(userDir).forEach { (name, content, files, rel) ->
+            parseLocated(content, SkillSource.USER, rel, files, home = File(userDir, rel))
+                ?.takeIf { it.meta.name == name }?.let(out::add)
+        }
+        projectDir()?.let { dir ->
+            scanDirFiles(dir).forEach { (name, content, files, rel) ->
+                parseLocated(content, SkillSource.PROJECT, rel, files, home = File(dir, rel))
+                    ?.takeIf { it.meta.name == name }?.let(out::add)
+            }
+        }
+        configuredSkills.forEach { (key, b) ->
+            parseLocated(b.content, SkillSource.PROJECT, b.relativeDir, b.files, b.directory, pluginRoot = b.pluginRoot, listedName = b.name)
+                ?.takeIf { it.meta.name == key }?.let(out::add)
+        }
+        frozen = out
         return this
     }
     /** A fixed project directory keeps one chat's catalog independent of the selected workspace. */

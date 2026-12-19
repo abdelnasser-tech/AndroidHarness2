@@ -35,6 +35,14 @@ class DeferredToolsTest {
         assertTrue(split.deferred.isEmpty())
     }
 
+    @Test fun `two huge deferrable schemas defer by size even below the count minimum`() {
+        val huge = listOf(schema("read_file"), schema("shell"),
+            schema("mcp__big__one", "x".repeat(4_000)), schema("mcp__big__two", "y".repeat(4_000)))
+        val split = DeferredTools.split(huge, emptyList(), chat = false)
+        assertEquals(listOf("mcp__big__one", "mcp__big__two"), split.deferred.map { it.name })
+        assertTrue(split.attached.any { it.name == "tool_search" })
+    }
+
     @Test fun `loaded tools append after the core in first use order and stay loaded`() {
         val history = listOf(
             ChatMessage(role = Role.ASSISTANT, toolCalls = listOf(ToolCallData("1", "tool_search", "{\"query\":\"select:read_logcat,git_log\"}"))),

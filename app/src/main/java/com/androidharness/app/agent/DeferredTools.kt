@@ -24,8 +24,10 @@ internal object DeferredTools {
         "search_chats", "recent_chats", "read_chat_snippet", "search_agent_knowledge",
     )
 
-    /** Below this, the index and the extra step cost more than the schemas they save. */
+    /** Below this count and size, the index and the extra step cost more than the schemas they save. */
     private const val MIN_DEFERRED = 3
+    /** Two huge MCP schemas can outweigh three small ones; defer by bytes too, about 1,500 tokens. */
+    private const val MIN_DEFERRED_CHARS = 6_000
     private const val SUMMARY_CHARS = 110
 
     /** [index] is byte-stable across loads: it lists every deferrable tool, loaded or not. */
@@ -55,7 +57,10 @@ internal object DeferredTools {
         // if the deferrable set later shrinks below MIN_DEFERRED (MCP server gone, mode change).
         // Flipping back to the all-attached scheme would reorder the whole tool list and break
         // the prompt cache prefix. Decided on what could be deferred, not on what is left.
-        val active = rest.size >= MIN_DEFERRED || rest.any { it.name in loaded }
+        // Trigger on count or wire size (6000 chars), decided on what could
+        // be deferred so loading tools never reorders the list.
+        val active = rest.size >= MIN_DEFERRED || rest.sumOf { it.wireChars } >= MIN_DEFERRED_CHARS ||
+            rest.any { it.name in loaded }
         if (!active) return Split(tools, emptyList())
         val (now, deferred) = rest.partition { it.name in loaded }
         val order = loaded.withIndex().associate { it.value to it.index }

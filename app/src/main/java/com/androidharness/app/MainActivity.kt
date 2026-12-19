@@ -306,7 +306,7 @@ class MainActivity : AppCompatActivity() {
     /** Completes the MCP OAuth browser round-trip (androidharness2://mcp/oauth?code=…). */
     private fun handleMcpOAuth(intent: Intent?) {
         val data = intent?.data ?: return
-        if (data.scheme != "androidharness2" || data.host != "mcp") return
+        if (data.scheme != "androidharness2" || data.host != "mcp" || data.path != "/oauth") return
         kotlinx.coroutines.MainScope().launch {
             container.mcp.completeAuthentication(
                 stateParam = data.getQueryParameter("state"),

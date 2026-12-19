@@ -2429,6 +2429,27 @@ class AgentEngine(
         // burn the cap on thinking before ever answering (reasoning streamed,
         // no answer). Subagents get the main loop's full output budget.
 
+        // Cache: freeze the subagent system prompt and tool snapshot for the
+        // whole run. Rebuilding runtimeEnvironment every iteration mutated
+        // the prefix head each round, and re-deriving tools let presence
+        // flips insert schemas mid-list. Parallel subagents share this
+        // stable head (system + tools) and diverge only at their task
+        // prompt, so the shared part is exactly what prefix cache can hit.
+        val frozenSubTools = subagentTools(registry.filter { runConfig?.denies(it) != true && (runConfig == null || com.androidharness.app.config.ConfigToolPolicy.permission(runConfig.config, it, permissionMode) != "deny") }, ctx, actionTools)
+        val frozenSubSystem = system + (runConfig?.config?.prompt(runConfig.agent) ?: "") + runtimeEnvironment(workspace, sessionId,
+            if (actionTools) AgentMode.ACT else AgentMode.PLAN, permissionMode, frozenSubTools) +
+            modelIdentity(config, requestOptions.modelCatalogs)
+        // Prefix-class separation: subagents are not "main". Their system
+        // and tool set differ from the parent, so sharing the parent's
+        // routing class only mixes unlike prefixes on one backend and
+        // pollutes main-class cache logs. Same class for every subagent
+        // keeps their shared head together; no per-subagent shard, Meta
+        // publishes no per-key overflow limit and sharding without
+        // evidence would split the shared head.
+        val subOptions = requestOptions.copy(
+            cacheKey = requestOptions.cacheKey?.let { "$it:subagent" },
+            cacheClass = "subagent",
+        )
         var iteration = 0
         var nudged = false
         // No step cap (user decision): a subagent runs until it answers, fails
@@ -2452,10 +2473,8 @@ class AgentEngine(
                     emitEvent(AgentEvent.SubagentPreview(parentCallId, text.takeLast(360).toString()))
                 }
             }
-            val subTools = subagentTools(registry.filter { runConfig?.denies(it) != true && (runConfig == null || com.androidharness.app.config.ConfigToolPolicy.permission(runConfig.config, it, permissionMode) != "deny") }, ctx, actionTools)
-            val liveSystem = system + (runConfig?.config?.prompt(runConfig.agent) ?: "") + runtimeEnvironment(workspace, sessionId,
-                if (actionTools) AgentMode.ACT else AgentMode.PLAN, permissionMode, subTools) +
-                modelIdentity(config, requestOptions.modelCatalogs)
+            val subTools = frozenSubTools
+            val liveSystem = frozenSubSystem
             val managedFallback = kotlin.coroutines.coroutineContext[com.androidharness.app.llm.FallbackRun]?.policy()?.enabled == true
 
             // Same transient-failure retry policy as the main loop. Unlike the
@@ -2463,7 +2482,7 @@ class AgentEngine(
             // subagent streams no deltas to the UI, so nothing can duplicate.
             val failure = StreamRetrier.run(
                 streamFor = {
-                    provider.streamChat(config, apiKey, liveSystem, history, subTools, requestOptions)
+                    provider.streamChat(config, apiKey, liveSystem, history, subTools, subOptions)
                 },
                 onAttemptStart = {
                     text.clear()
@@ -2708,9 +2727,7 @@ class AgentEngine(
         val messagesChars = history.sumOf {
             it.text.length + it.toolCalls.sumOf { c -> c.argumentsJson.length }
         }
-        val toolsChars = tools.sumOf {
-            it.description.length + it.parametersJson.toString().length
-        }
+        val toolsChars = tools.sumOf { it.wireChars }
         return ContextEstimate(
             messagesTokens = messagesChars / 4,
             systemTokens = systemPrompt.length / 4,

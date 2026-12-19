@@ -118,7 +118,7 @@ data class ContextBreakdown(
             val codegraph = Bucket()
             val mcp = sortedMapOf<String, Bucket>()
             for (tool in tools) {
-                val size = tool.description.length + tool.parametersJson.toString().length
+                val size = tool.wireChars
                 val bucket = when {
                     tool.name.startsWith("mcp__") -> mcp.getOrPut(mcpServer(tool.name)) { Bucket() }
                     tool.name.startsWith("codegraph_") -> codegraph

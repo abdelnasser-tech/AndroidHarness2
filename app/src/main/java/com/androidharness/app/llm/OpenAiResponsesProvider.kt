@@ -82,6 +82,7 @@ class OpenAiResponsesProvider(
                         android.util.Log.i(
                             "HarnessCache",
                             "meta usage model=${config.model} api=responses class=${options.cacheClass} " +
+                                "burst60s=${PromptCachePolicy.recordBurst(config.model + ':' + options.cacheClass)} " +
                                 "input=${usage.inputTokens} cached=${usage.cachedInputTokens} ratio=${"%.1f".format(ratio)}%",
                         )
                     }

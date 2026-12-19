@@ -49,6 +49,15 @@ class SkillStoreTest {
         )
     }
 
+    @Test fun `freeze keeps layer precedence and support files`() {
+        val project = tmp.newFolder("proj")
+        java.io.File(project, "git").apply { mkdirs(); resolve("SKILL.md").writeText(skill("git", "repo", "Project git")) }
+        val s = store(project = project).freeze()
+        assertTrue(s.view("git").getOrThrow().content.contains("Project git"))
+        assertTrue(s.view("sketch", "references/catalog.md").getOrThrow().content.contains("Stripe"))
+        assertEquals(listOf("git", "sketch"), s.list().map { it.name }.sorted())
+    }
+
     @Test fun `project scoped skills stay bound when the selected workspace changes`() {
         val alpha = tmp.newFolder("alpha")
         val beta = tmp.newFolder("beta")

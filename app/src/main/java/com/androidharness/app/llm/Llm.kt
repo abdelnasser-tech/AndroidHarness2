@@ -66,7 +66,12 @@ data class ToolSchema(
     val name: String,
     val description: String,
     val parametersJson: JsonObject,
-)
+) {
+    /** Approximate serialized size on the wire: name, description, parameters, and JSON wrapper keys. */
+    val wireChars: Int get() = name.length + description.length + parametersJson.toString().length + WIRE_WRAPPER_CHARS
+
+    companion object { const val WIRE_WRAPPER_CHARS = 48 }
+}
 
 /**
  * Per-request generation options derived from user settings.

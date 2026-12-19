@@ -21,6 +21,8 @@ import com.androidharness.app.workspace.ChatWorkspaceFs
 import com.androidharness.app.workspace.workspacePaths
 import com.androidharness.app.workspace.workspacePathsOverlap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -737,12 +739,22 @@ class RunManager(
                 }
                 val repoMapOn = runCatching { settings.settings.first().repoMapEnabled }.getOrDefault(true)
                 // Only the plugins and plugin tools this workspace trusts reach the run; activeTools checks servers itself.
-                val projectConfiguration = if (conversation.isChat || mcp == null) loadedConfiguration else
-                    kotlinx.coroutines.withContext(Dispatchers.IO) { mcp.approvedConfiguration(runWorkspace, loadedConfiguration) }
                 val projectToolsApproved = conversation.isChat || mcp != null
                 val dispatchStartMs = System.currentTimeMillis()
-                val mcpTools = if (conversation.isChat || runWorkspace is ChatWorkspaceFs) emptyList()
-                    else mcp?.activeTools(runWorkspace, loadedConfiguration, settings.settings.first().permissionMode, "$sid:$turnId").orEmpty()
+                // Approval filtering and MCP connection are independent given
+                // the loaded configuration; overlap them pre-dispatch.
+                val runPermissionMode = settings.settings.first().permissionMode
+                val (projectConfiguration, mcpTools) = coroutineScope {
+                    val approved = async(Dispatchers.IO) {
+                        if (conversation.isChat || mcp == null) loadedConfiguration
+                        else mcp.approvedConfiguration(runWorkspace, loadedConfiguration)
+                    }
+                    val tools = async {
+                        if (conversation.isChat || runWorkspace is ChatWorkspaceFs) emptyList()
+                        else mcp?.activeTools(runWorkspace, loadedConfiguration, runPermissionMode, "$sid:$turnId").orEmpty()
+                    }
+                    approved.await() to tools.await()
+                }
                 android.util.Log.i(
                     "HarnessDispatch",
                     "pre-dispatch mcp ms=${System.currentTimeMillis() - dispatchStartMs} tools=${mcpTools.size}",

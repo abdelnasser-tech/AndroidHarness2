@@ -100,7 +100,7 @@ class McpManager(
                 if (conn != null) {
                     conn.close()
                     _statuses.update { it - name }
-                    android.util.Log.i("HarnessDispatch", "mcp idle-close server=$name ttlMs=${McpReconnectPolicy.IDLE_TTL_MS}")
+                    android.util.Log.i("HarnessDispatch", "mcp idle-close serverHash=${name.hashCode().toString(16)} ttlMs=${McpReconnectPolicy.IDLE_TTL_MS}")
                 }
                 synchronized(idleJobs) { idleJobs.remove(name) }
             }
@@ -535,7 +535,7 @@ class McpManager(
                 } else if (McpReconnectPolicy.negativeCached(lastFailedAt[config.name], System.currentTimeMillis())) {
                     // Dead a moment ago: do not pay the full connect cost again
                     // on this message. The status already records the failure.
-                    android.util.Log.i("HarnessDispatch", "mcp negative-cache skip server=${original.name}")
+                    android.util.Log.i("HarnessDispatch", "mcp negative-cache skip serverHash=${original.name.hashCode().toString(16)}")
                 } else {
                     lazyServers += LazyServer(original, config, if (original.deviceLocal) context.filesDir else cwd, remote)
                 }
@@ -559,7 +559,7 @@ class McpManager(
                         val conn = connectionFor(target.config, target.dir, target.remote)
                         android.util.Log.i(
                             "HarnessDispatch",
-                            "mcp connect server=${target.original.name} ms=${System.currentTimeMillis() - start} ok=${conn != null}",
+                            "mcp connect serverHash=${target.original.name.hashCode().toString(16)} ms=${System.currentTimeMillis() - start} ok=${conn != null}",
                         )
                         conn
                     }
@@ -580,7 +580,7 @@ class McpManager(
                                 error = "Connect timed out after ${McpReconnectPolicy.PER_SERVER_CONNECT_BUDGET_MS}ms; skipped for this message.",
                             ))
                         }
-                        android.util.Log.w("HarnessDispatch", "mcp connect timeout server=${target.original.name}")
+                        android.util.Log.w("HarnessDispatch", "mcp connect timeout serverHash=${target.original.name.hashCode().toString(16)}")
                     }
                     continue
                 }

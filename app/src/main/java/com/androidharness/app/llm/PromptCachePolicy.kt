@@ -20,7 +20,7 @@ internal object PromptCachePolicy {
      * different path must never receive Meta cache fields.
      */
     fun isMeta(baseUrl: String): Boolean {
-        val url = baseUrl.toHttpUrlOrNull() ?: return false
+        val url = baseUrl.trim().toHttpUrlOrNull() ?: return false
         return url.scheme == "https" && url.host == "api.meta.ai" &&
             url.port == 443 && url.encodedPath.trimEnd('/') == "/v1" &&
             url.username.isEmpty() && url.password.isEmpty()
@@ -67,7 +67,25 @@ internal object PromptCachePolicy {
 
     /** Small one-off auxiliary classes do not request 24h retention. */
     fun wantsRetention(cacheClass: String): Boolean =
-        cacheClass !in setOf("title", "improve", "aside", "automation")
+        cacheClass !in setOf("title", "improve", "aside", "automation") // subagent keeps 24h: parallel bursts reuse the shared head
+
+
+    /**
+     * Burst correlation for hot-key evidence. Counts requests per Meta
+     * cache key in a rolling 60s window so usage logs can show whether
+     * parallel subagent bursts correlate with hit-rate collapse. Meta
+     * publishes no per-key overflow limit, so this only measures; no
+     * deterministic sharding until logs prove overflow.
+     */
+    private val burstWindows = java.util.concurrent.ConcurrentHashMap<String, ArrayDeque<Long>>()
+    fun recordBurst(key: String, nowMs: Long = System.currentTimeMillis()): Int {
+        val deque = burstWindows.computeIfAbsent(key) { ArrayDeque() }
+        synchronized(deque) {
+            while (deque.isNotEmpty() && nowMs - deque.first() > 60_000) deque.removeFirst()
+            deque.addLast(nowMs)
+            return deque.size
+        }
+    }
 
     // In-memory downgrade registry: if Meta ever 400s naming a cache field,
     // strip it for the rest of the process instead of failing every turn.

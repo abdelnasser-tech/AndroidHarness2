@@ -216,13 +216,13 @@ class PromptCacheCompatibilityTest {
             override fun streamChat(
                 config: ProviderConfig, apiKey: String, systemPrompt: String,
                 messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions,
-            ) = kotlinx.coroutines.flow.flow {
+            ) = kotlinx.coroutines.flow.flow<StreamEvent> {
                 attempts++
                 if (options.cacheStrip < 1) {
                     emit(StreamEvent.Failure("Unsupported parameter: prompt_cache_retention", 400))
                 } else {
                     emit(StreamEvent.TextDelta("ok"))
-                    emit(StreamEvent.Done)
+                    emit(StreamEvent.Done())
                 }
             }
         }
@@ -240,5 +240,28 @@ class PromptCacheCompatibilityTest {
         assertTrue(MetaCacheOrigin.rotationSuppressed("https://api.meta.ai/v1", 2))
         assertFalse(MetaCacheOrigin.rotationSuppressed("https://api.meta.ai/v1", 1))
         assertFalse(MetaCacheOrigin.rotationSuppressed("https://gateway.example.com/v1", 5))
+    }
+
+    @Test fun `subagent cache class separates from main and keeps retention`() = runBlocking {
+        val main = request("https://api.meta.ai/v1", ProviderType.OPENAI_COMPAT, "session-1", cacheClass = "main")
+        val sub = request("https://api.meta.ai/v1", ProviderType.OPENAI_COMPAT, "session-1:subagent", cacheClass = "subagent")
+        val sub2 = request("https://api.meta.ai/v1", ProviderType.OPENAI_COMPAT, "session-1:subagent", cacheClass = "subagent")
+        fun key(body: kotlinx.serialization.json.JsonObject) =
+            (body["prompt_cache_key"] as kotlinx.serialization.json.JsonPrimitive).content
+        assertTrue(key(main) != key(sub))
+        assertTrue(":subagent:" in key(sub))
+        // Parallel subagents share one class key for their shared head, no shard.
+        assertEquals(key(sub), key(sub2))
+        assertEquals("24h", (sub["prompt_cache_retention"] as kotlinx.serialization.json.JsonPrimitive).content)
+    }
+
+    @Test fun `burst tracker counts rolling sixty second window per key`() {
+        val key = "burst-test-model:subagent"
+        assertEquals(1, PromptCachePolicy.recordBurst(key, 1_000))
+        assertEquals(2, PromptCachePolicy.recordBurst(key, 2_000))
+        assertEquals(3, PromptCachePolicy.recordBurst(key, 30_000))
+        // First two fall out of the window, only the 30s and 61.5s entries remain.
+        assertEquals(2, PromptCachePolicy.recordBurst(key, 61_500))
+        assertEquals(1, PromptCachePolicy.recordBurst("burst-test-model:main", 61_500))
     }
 }
