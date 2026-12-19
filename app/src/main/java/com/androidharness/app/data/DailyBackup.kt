@@ -1,0 +1,315 @@
+package com.androidharness.app.data
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.documentfile.provider.DocumentFile
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import com.androidharness.app.HarnessApp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.TimeUnit
+
+/**
+ * Daily automatic chat backups (issue #154), reusing [ChatBackupManager] so the
+ * archive format and restore path are exactly the manual backup's. The chat
+ * archive contains chats, memories, snippets and images only: no API keys, no
+ * provider or MCP credentials. Settings backup stays manual because it is
+ * password encrypted and credentials are opt-in there.
+ */
+data class DailyBackupSettings(
+    val enabled: Boolean = false,
+    val hour: Int = 2,
+    val minute: Int = 0,
+    val keep: Int = 7,
+    /** SAF tree uri chosen by the user; null means Download/AndroidHarness2/backups. */
+    val folderUri: String? = null,
+    val includeMemories: Boolean = true,
+    val includeSnippets: Boolean = true,
+    val includeImages: Boolean = true,
+    val notify: Boolean = true,
+    val lastSuccessAt: Long = 0,
+    val lastFailureAt: Long = 0,
+    val lastStatus: String? = null,
+)
+
+object DailyBackupSchedule {
+    /** Next local occurrence of hour:minute strictly after [now]. */
+    fun nextRunMillis(hour: Int, minute: Int, now: ZonedDateTime = ZonedDateTime.now()): Long {
+        require(hour in 0..23 && minute in 0..59)
+        var next = now.withHour(hour).withMinute(minute).withSecond(0).withNano(0)
+        if (!next.isAfter(now)) next = next.plusDays(1)
+        return next.toInstant().toEpochMilli()
+    }
+}
+
+object DailyBackupRetention {
+    // androidharness2-auto-20261219-020000.harnessbackup, optional -2 collision suffix.
+    val NAME_PATTERN = Regex("""androidharness2-auto-(\d{8})-(\d{6})(?:-\d+)?\.harnessbackup""")
+
+    fun fileName(atMillis: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+        val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+            .format(Instant.ofEpochMilli(atMillis).atZone(zone))
+        return "androidharness2-auto-$stamp.${ChatBackupArchive.EXTENSION}"
+    }
+
+    /** Names to delete so only the newest [keep] own-pattern backups remain. */
+    fun selectPrune(names: Collection<String>, keep: Int): List<String> {
+        val own = names.filter { NAME_PATTERN.matches(it) }.sortedDescending()
+        return own.drop(keep.coerceAtLeast(1))
+    }
+}
+
+class DailyBackupStore(context: Context) {
+    private val prefs = context.getSharedPreferences("daily-backup", Context.MODE_PRIVATE)
+    private val _settings = MutableStateFlow(load())
+    val settings: StateFlow<DailyBackupSettings> = _settings
+
+    private fun load() = DailyBackupSettings(
+        enabled = prefs.getBoolean("enabled", false),
+        hour = prefs.getInt("hour", 2).coerceIn(0, 23),
+        minute = prefs.getInt("minute", 0).coerceIn(0, 59),
+        keep = prefs.getInt("keep", 7).coerceIn(1, 365),
+        folderUri = prefs.getString("folderUri", null),
+        includeMemories = prefs.getBoolean("includeMemories", true),
+        includeSnippets = prefs.getBoolean("includeSnippets", true),
+        includeImages = prefs.getBoolean("includeImages", true),
+        notify = prefs.getBoolean("notify", true),
+        lastSuccessAt = prefs.getLong("lastSuccessAt", 0),
+        lastFailureAt = prefs.getLong("lastFailureAt", 0),
+        lastStatus = prefs.getString("lastStatus", null),
+    )
+
+    @Synchronized
+    fun update(transform: (DailyBackupSettings) -> DailyBackupSettings): DailyBackupSettings {
+        val raw = transform(_settings.value)
+        val next = raw.copy(
+            hour = raw.hour.coerceIn(0, 23),
+            minute = raw.minute.coerceIn(0, 59),
+            keep = raw.keep.coerceIn(1, 365),
+        )
+        prefs.edit()
+            .putBoolean("enabled", next.enabled).putInt("hour", next.hour).putInt("minute", next.minute)
+            .putInt("keep", next.keep).putString("folderUri", next.folderUri)
+            .putBoolean("includeMemories", next.includeMemories)
+            .putBoolean("includeSnippets", next.includeSnippets)
+            .putBoolean("includeImages", next.includeImages)
+            .putBoolean("notify", next.notify)
+            .putLong("lastSuccessAt", next.lastSuccessAt)
+            .putLong("lastFailureAt", next.lastFailureAt)
+            .putString("lastStatus", next.lastStatus)
+            .apply()
+        _settings.value = next
+        return next
+    }
+}
+
+class DailyBackupManager(
+    private val appContext: Context,
+    private val chatBackup: ChatBackupManager,
+) {
+    val store = DailyBackupStore(appContext)
+    val settings: StateFlow<DailyBackupSettings> get() = store.settings
+    private val work get() = WorkManager.getInstance(appContext)
+
+    /** (Re)schedule from current settings; call on setting change and app start. */
+    fun reschedule() {
+        val s = settings.value
+        if (!s.enabled) {
+            work.cancelUniqueWork(WORK_NAME)
+            return
+        }
+        val next = DailyBackupSchedule.nextRunMillis(s.hour, s.minute)
+        work.enqueueUniquePeriodicWork(
+            WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE,
+            PeriodicWorkRequestBuilder<DailyBackupWorker>(24, TimeUnit.HOURS)
+                .setNextScheduleTimeOverride(next)
+                .setConstraints(Constraints.Builder().setRequiresStorageNotLow(true).build())
+                .setInputData(workDataOf(KEY_SCHEDULED to true))
+                .build(),
+        )
+    }
+
+    fun update(transform: (DailyBackupSettings) -> DailyBackupSettings) {
+        store.update(transform)
+        reschedule()
+    }
+
+    fun backupNow() {
+        work.enqueueUniqueWork(
+            WORK_NOW_NAME, ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<DailyBackupWorker>().build(),
+        )
+    }
+
+    /** Runs one backup; returns true on success. Records status either way. */
+    suspend fun runBackup(): Boolean {
+        val s = settings.value
+        return try {
+            val name = DailyBackupRetention.fileName(System.currentTimeMillis())
+            val target = createTarget(s, name)
+            val result = chatBackup.exportTo(
+                target.uri,
+                ChatBackupManager.ExportOptions(
+                    memories = s.includeMemories,
+                    snippets = s.includeSnippets,
+                    images = s.includeImages,
+                ),
+            )
+            target.publish()
+            prune(s)
+            val message = "Backed up ${result.sessions} chats to ${target.displayName}"
+            store.update { it.copy(lastSuccessAt = System.currentTimeMillis(), lastStatus = message) }
+            if (s.notify) notify("Daily backup complete", message)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val message = "Backup failed: ${e.message ?: e.javaClass.simpleName}"
+            store.update { it.copy(lastFailureAt = System.currentTimeMillis(), lastStatus = message) }
+            if (s.notify) notify("Daily backup failed", message)
+            false
+        }
+    }
+
+    private class Target(val uri: Uri, val displayName: String, val publish: () -> Unit = {})
+
+    private fun createTarget(s: DailyBackupSettings, name: String): Target {
+        s.folderUri?.let { tree ->
+            val dir = DocumentFile.fromTreeUri(appContext, Uri.parse(tree))
+                ?: throw ChatBackupException("Backup folder is unavailable. Choose it again in Settings.")
+            if (!dir.canWrite()) throw ChatBackupException("Backup folder is not writable. Choose it again in Settings.")
+            var candidate = name
+            var suffix = 2
+            while (dir.findFile(candidate) != null) {
+                candidate = name.removeSuffix(".${ChatBackupArchive.EXTENSION}") +
+                    "-${suffix++}.${ChatBackupArchive.EXTENSION}"
+            }
+            val file = dir.createFile("application/octet-stream", candidate)
+                ?: throw ChatBackupException("Could not create the backup file.")
+            return Target(file.uri, candidate)
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            val resolver = appContext.contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/AndroidHarness2/backups")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw ChatBackupException("Could not create the backup file in Downloads.")
+            return Target(uri, name) {
+                resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            }
+        }
+        // Pre-Android 10 fallback: app-specific external folder, no permission needed.
+        val dir = File(appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "AndroidHarness2/backups")
+        dir.mkdirs()
+        val file = File(dir, name)
+        return Target(Uri.fromFile(file), name)
+    }
+
+    private fun prune(s: DailyBackupSettings) {
+        runCatching {
+            s.folderUri?.let { tree ->
+                val dir = DocumentFile.fromTreeUri(appContext, Uri.parse(tree)) ?: return
+                val files = dir.listFiles().filter { it.isFile }
+                val byName = files.associateBy { it.name.orEmpty() }
+                DailyBackupRetention.selectPrune(byName.keys, s.keep)
+                    .forEach { byName[it]?.delete() }
+                return
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                val resolver = appContext.contentResolver
+                val collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+                val byName = mutableMapOf<String, Uri>()
+                resolver.query(
+                    collection,
+                    arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME),
+                    "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
+                    arrayOf("${Environment.DIRECTORY_DOWNLOADS}/AndroidHarness2/backups%"),
+                    null,
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads._ID)
+                    val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Downloads.DISPLAY_NAME)
+                    while (cursor.moveToNext()) {
+                        byName[cursor.getString(nameCol)] =
+                            Uri.withAppendedPath(collection, cursor.getLong(idCol).toString())
+                    }
+                }
+                DailyBackupRetention.selectPrune(byName.keys, s.keep)
+                    .forEach { byName[it]?.let { uri -> resolver.delete(uri, null, null) } }
+            } else {
+                val dir = File(appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "AndroidHarness2/backups")
+                val files = dir.listFiles()?.filter { it.isFile }.orEmpty()
+                val byName = files.associateBy { it.name }
+                DailyBackupRetention.selectPrune(byName.keys, s.keep)
+                    .forEach { byName[it]?.delete() }
+            }
+        }
+    }
+
+    private fun notify(title: String, text: String) {
+        runCatching {
+            val manager = appContext.getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Daily backups", NotificationManager.IMPORTANCE_LOW),
+            )
+            manager.notify(
+                NOTIFICATION_ID,
+                Notification.Builder(appContext, CHANNEL)
+                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setAutoCancel(true)
+                    .build(),
+            )
+        }
+    }
+
+    companion object {
+        const val WORK_NAME = "daily-backup"
+        const val WORK_NOW_NAME = "daily-backup-now"
+        const val KEY_SCHEDULED = "scheduled"
+        private const val CHANNEL = "daily-backups"
+        private const val NOTIFICATION_ID = 0xDA11
+    }
+}
+
+class DailyBackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext as? HarnessApp ?: return Result.failure()
+        val manager = app.container.dailyBackup
+        val scheduled = inputData.getBoolean(KEY_SCHEDULED, false)
+        if (scheduled && !manager.settings.value.enabled) return Result.success()
+        val ok = manager.runBackup()
+        // Re-anchor the next run to the configured local time after each run.
+        manager.reschedule()
+        return when {
+            ok -> Result.success()
+            runAttemptCount < 2 -> Result.retry()
+            else -> Result.failure()
+        }
+    }
+}
