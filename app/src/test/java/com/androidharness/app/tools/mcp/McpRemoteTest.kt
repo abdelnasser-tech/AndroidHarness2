@@ -415,12 +415,20 @@ class McpStreamableHttpTest {
             conn.connect(java.io.File("/tmp"))
             assertTrue(conn.isAlive)
             server.stop()
-            try {
-                conn.callTool("echo", buildJsonObject { }, timeoutMs = 1_500)
-                error("expected callTool to fail after server stopped")
-            } catch (_: ToolFailure) {
-                assertTrue("Connection should flip to DEAD on transport failure", !conn.isAlive)
+            // A pooled keep-alive socket can serve one last call after the
+            // listener stops; retry until the transport actually fails.
+            var failed = false
+            repeat(5) {
+                if (!failed) {
+                    try {
+                        conn.callTool("echo", buildJsonObject { }, timeoutMs = 1_500)
+                    } catch (_: ToolFailure) {
+                        failed = true
+                    }
+                }
             }
+            assertTrue("expected callTool to fail after server stopped", failed)
+            assertTrue("Connection should flip to DEAD on transport failure", !conn.isAlive)
         } finally {
             conn.close()
             server.stop()
