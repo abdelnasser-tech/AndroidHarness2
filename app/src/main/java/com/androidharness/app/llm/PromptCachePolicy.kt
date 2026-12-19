@@ -11,10 +11,8 @@ internal object PromptCachePolicy {
     // /v1/chat/completions for sticky routing to a backend holding the prefix:
     // https://dev.meta.ai/docs/prompt-caching
     // Other gateways may cache prompts automatically but reject these request fields (#42).
-    fun supportsKey(baseUrl: String): Boolean = when (baseUrl.toHttpUrlOrNull()?.host) {
-        "api.openai.com", "openrouter.ai", "api.meta.ai" -> true
-        else -> false
-    }
+    fun supportsKey(baseUrl: String): Boolean =
+        baseUrl.toHttpUrlOrNull()?.host in setOf("api.openai.com", "openrouter.ai") || isMeta(baseUrl)
 
     /**
      * Exact Meta origin only: https, host api.meta.ai, default port, and the
