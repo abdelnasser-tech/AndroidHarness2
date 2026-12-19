@@ -13,7 +13,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 
-class ChatBackupException(message: String) : Exception(message)
+open class ChatBackupException(message: String) : Exception(message)
 
 /** The chosen backup is password encrypted and no (or a wrong) password was supplied yet. */
 class BackupPasswordRequiredException(message: String = "This backup is password encrypted.") : ChatBackupException(message)

@@ -694,7 +694,7 @@ class RunManager(
                     // user's expensive-fallback mode back to Warn.
                     expensiveFallback = com.androidharness.app.llm.effectiveFallback(
                         settings.settings.first().fallbackPolicy, chat.fallbackMode, chat.fallbackOverride
-                    ).expensiveFallback)
+                    )?.expensiveFallback ?: com.androidharness.app.llm.ExpensiveFallbackMode.WARN)
             else com.androidharness.app.llm.effectiveFallback(settings.settings.first().fallbackPolicy, chat.fallbackMode, chat.fallbackOverride)
         }
         val job = appScope.launch(budget + RecoveryLedger(recoveryMessages) + fallback, start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
