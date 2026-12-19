@@ -289,8 +289,20 @@ internal object StreamRetrier {
             }
 
             val freeRate = failureKind == com.androidharness.app.llm.HarnessFreeLimit.RATE_CODE
+            // Billing guard: stall/5xx/IO failures may already have been
+            // processed, so one resend of the identical body and cache key,
+            // not three. 429 rejections keep the full budget.
+            val retryLimit = if (freeRate) RetryPolicy.FREE_RATE_RETRIES
+                else RetryPolicy.maxRetries(cause, failure, failureCode)
+            val risk = RetryPolicy.billingRisk(cause, failure, failureCode)
+            if (failure != null && risk == RetryPolicy.BillingRisk.POSSIBLE_DUPLICATE) {
+                runCatching {
+                    android.util.Log.w("RetryBilling",
+                        "possible-duplicate-bill attempt=$attempt limit=$retryLimit code=$failureCode failure=${failure.take(120)}")
+                }
+            }
             val retryable = allowRetries && retryAllowed && failure != null &&
-                attempt < (if (freeRate) RetryPolicy.FREE_RATE_RETRIES else RetryPolicy.MAX_RETRIES) &&
+                attempt < retryLimit &&
                 !hasOutput() &&
                 RetryPolicy.isRetryable(cause, failure, failureCode)
             if (!retryable) {

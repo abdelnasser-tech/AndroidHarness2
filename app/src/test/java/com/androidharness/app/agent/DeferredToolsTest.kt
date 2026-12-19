@@ -96,4 +96,32 @@ class DeferredToolsTest {
         for (type in listOf("profile", "gallery", "chart", "calculator", "callout", "table")) assertTrue(type, guide.contains("{\"type\":\"$type\""))
         assertFalse(guide.contains("FENCES."))
     }
+
+    @Test fun `index bytes and attached prefix survive every load including the last`() {
+        fun hist(vararg names: String) = listOf(
+            ChatMessage(role = Role.TOOL, toolCallId = "x", toolName = "tool_search",
+                text = "Loaded tools: " + names.joinToString(", ") + "\nTheir full schemas are attached."),
+        )
+        val steps = listOf(emptyList(), hist("read_logcat"), hist("read_logcat", "git_log"),
+            hist("read_logcat", "git_log", "alarm_set", "git_diff", "github_api"))
+        val splits = steps.map { DeferredTools.split(all, it, chat = false) }
+        // Index lists every deferrable tool with no load status, so its bytes never change.
+        splits.forEach { assertEquals(splits.first().index, it.index) }
+        assertTrue(splits.first().index.contains("- github_api:"))
+        // Attached list only appends; tool_search never leaves, even with nothing deferred.
+        splits.zipWithNext().forEach { (a, b) ->
+            assertEquals(a.attached.map { it.name }, b.attached.map { it.name }.take(a.attached.size))
+        }
+        assertTrue(splits.last().deferred.isEmpty())
+        assertTrue("tool_search" in splits.last().attached.map { it.name })
+    }
+
+    @Test fun `deferral stays on below MIN_DEFERRED once a tool has loaded`() {
+        val few = all.filter { it.name in setOf("read_file", "shell", "git_diff", "git_log") }
+        val history = listOf(ChatMessage(role = Role.TOOL, toolCallId = "1", toolName = "tool_search",
+            text = "Loaded tools: git_log\nTheir full schemas are attached."))
+        val split = DeferredTools.split(few, history, chat = false)
+        assertEquals(listOf("read_file", "shell", "tool_search", "git_log"), split.attached.map { it.name })
+        assertEquals(listOf("git_diff"), split.deferred.map { it.name })
+    }
 }

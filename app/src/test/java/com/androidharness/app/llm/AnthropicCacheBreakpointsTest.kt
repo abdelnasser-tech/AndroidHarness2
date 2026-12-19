@@ -171,5 +171,74 @@ class AnthropicCacheBreakpointsTest {
         assertEquals("image", parts[1].jsonObject["type"]!!.jsonPrimitive.content)
         assertEquals("base64", parts[1].jsonObject["source"]!!.jsonObject["type"]!!.jsonPrimitive.content)
     }
-}
 
+    @Test
+    fun `thinking-only last message walks rolling breakpoint back`() {
+        val thinkingOnly = parse(
+            """{"role":"assistant","content":[{"type":"thinking","thinking":"hmm"}]}"""
+        )
+        val marked = provider.applyCacheBreakpoints(
+            listOf(userMessage("first"), toolResultMessage(), thinkingOnly))
+        assertTrue(hasBreakpoint(marked[0]))
+        assertTrue(hasBreakpoint(marked[1]))
+        assertFalse(hasBreakpoint(marked[2]))
+    }
+
+    @Test
+    fun `anchor skips compaction note serialized as user`() {
+        val note = userMessage("[Auto-compacted context: summary of the earlier conversation] stuff")
+        val marked = provider.applyCacheBreakpoints(
+            listOf(note, userMessage("real first"), toolResultMessage()))
+        assertFalse(hasBreakpoint(marked[0]))
+        assertTrue(hasBreakpoint(marked[1]))
+        assertTrue(hasBreakpoint(marked[2]))
+    }
+
+    @Test
+    fun `minimum length guard suppresses breakpoints below minimum`() {
+        val marked = provider.applyCacheBreakpoints(
+            listOf(userMessage("hi"), toolResultMessage()),
+            minPrefixTokens = 4096, prefixTokensBeforeMessages = 0)
+        assertEquals(0, marked.count(::hasBreakpoint))
+        val allowed = provider.applyCacheBreakpoints(
+            listOf(userMessage("hi"), toolResultMessage()),
+            minPrefixTokens = 4096, prefixTokensBeforeMessages = 5000)
+        assertEquals(2, allowed.count(::hasBreakpoint))
+    }
+
+    @Test
+    fun `one hour ttl only on anchor and exact anthropic host`() {
+        val marked = provider.applyCacheBreakpoints(
+            listOf(userMessage("first"), toolResultMessage()), anchorTtl1h = true)
+        val anchorCc = marked[0]["content"]!!.jsonArray[0].jsonObject["cache_control"]!!.jsonObject
+        assertEquals("1h", anchorCc["ttl"]!!.jsonPrimitive.content)
+        val rollingCc = marked[1]["content"]!!.jsonArray[0].jsonObject["cache_control"]!!.jsonObject
+        assertNull(rollingCc["ttl"])
+        assertTrue(provider.supportsOneHourTtl(ProviderConfig(
+            "a", "A", ProviderType.ANTHROPIC, "https://api.anthropic.com", "claude-sonnet-4-6")))
+        assertFalse(provider.supportsOneHourTtl(ProviderConfig(
+            "a", "A", ProviderType.ANTHROPIC, "https://gateway.example.com", "claude-sonnet-4-6")))
+        assertFalse(provider.supportsOneHourTtl(ProviderConfig(
+            "a", "A", ProviderType.ANTHROPIC, "https://api.anthropic.com", "deepseek-v4")))
+    }
+
+    @Test
+    fun `minimum cacheable tokens by model`() {
+        assertEquals(512, provider.minCacheableTokens("claude-opus-5"))
+        assertEquals(1024, provider.minCacheableTokens("claude-sonnet-4-6"))
+        assertEquals(2048, provider.minCacheableTokens("claude-opus-4-7"))
+        assertEquals(4096, provider.minCacheableTokens("claude-haiku-4-5"))
+        assertEquals(4096, provider.minCacheableTokens("unknown-model"))
+    }
+
+    @Test
+    fun `blank system prompt gets no cache marker and short prompt none either`() {
+        val config = ProviderConfig(
+            "a", "A", ProviderType.ANTHROPIC, "https://api.anthropic.com", "claude-haiku-4-5")
+        val body = provider.buildRequestBody(config, "short",
+            listOf(com.androidharness.app.core.ChatMessage(
+                role = com.androidharness.app.core.Role.USER, text = "hi")),
+            emptyList(), RequestOptions())
+        assertFalse(body.toString().contains("cache_control"))
+    }
+}

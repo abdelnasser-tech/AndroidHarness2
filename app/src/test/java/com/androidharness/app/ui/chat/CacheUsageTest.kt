@@ -6,8 +6,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CacheUsageTest {
-    private fun row(input: Long, cached: Long, reported: Boolean = true, writes: Long = 0) =
-        UsageEventEntity(sessionId = "s", providerName = "p", model = "m", inputTokens = input,
+    private fun row(input: Long, cached: Long, reported: Boolean = true, writes: Long = 0, model: String = "m") =
+        UsageEventEntity(sessionId = "s", providerName = "p", model = model, inputTokens = input,
             outputTokens = 50, cachedTokens = cached, cacheWriteTokens = writes, createdAt = 1,
             turnId = "t", cacheReported = reported)
 
@@ -86,5 +86,26 @@ class CacheUsageTest {
         assertNull(cacheReadCost(row(100, 0, false), price))
         assertEquals(0.0, cacheReadCost(row(100, 0), null)!!, 0.0)
         assertEquals(0.0, cacheReadCost(row(100, 80), price.copy(read = 0.0))!!, 0.0)
+    }
+
+    @Test fun `total input cost includes uncached cached and writes plus savings`() {
+        val price = ModelsDev.CachePrices(input = 10.0, read = 2.0, write = 12.5)
+        val r = row(1000000, 200000, writes = 500000)
+        assertEquals(0.4 + 3.0 + 6.25, totalInputCost(r, price)!!, 0.00001)
+        assertEquals(1.6, cacheSavings(r, price)!!, 0.00001)
+        assertNull(totalInputCost(r, price.copy(write = null)))
+        assertNull(totalInputCost(r, null))
+    }
+
+    @Test fun `meta prices exact and unknown model no fake estimate`() {
+        assertEquals(0.15, metaCachePrices("muse-spark-1.3", 100)!!.read!!, 0.0)
+        assertEquals(0.002, metaCachePrices("muse-ember-1.1", 400000)!!.read!!, 0.0)
+        assertEquals(0.30, metaCachePrices("muse-ember-1.0", 300000)!!.input, 0.0)
+        assertEquals(0.10, metaCachePrices("muse-ember-1.0", 100000)!!.input, 0.0)
+        assertEquals(4.00, metaCachePrices("muse-wonder-1.0", 100)!!.input, 0.0)
+        assertNull(metaCachePrices("muse-spark-9.9", 100))
+        assertNull(cachePricesFor(row(100, 80, model = "totally-unknown-model-xyz")))
+        val ember = row(4301103, 3902204, model = "muse-ember-1.1")
+        assertEquals(0.0357, totalInputCost(ember, cachePricesFor(ember))!!, 0.0001)
     }
 }

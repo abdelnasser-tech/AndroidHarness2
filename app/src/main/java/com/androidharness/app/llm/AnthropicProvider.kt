@@ -83,14 +83,23 @@ class AnthropicProvider(
                 }
                 else -> {}
             }
-            // System as a content array with a cache breakpoint, the system
-            // prompt and tool schemas stay identical across turns, so they
-            // should be served from the prompt cache on every follow-up.
+            // Cache breakpoints, prefix order tools -> system -> messages.
+            // Stable head may use 1h TTL; longer TTL must precede shorter,
+            // so rolling history stays 5m. Minimum-length guard avoids
+            // markers Anthropic silently skips or rejects on empty text.
+            val minCacheTokens = minCacheableTokens(config.model)
+            val stableTtl1h = options.anthropicStableCache1h && supportsOneHourTtl(config)
+            val toolsTokens = estimateTokens(tools.joinToString("") {
+                it.name + it.description + it.parametersJson.toString()
+            })
+            val systemTokens = estimateTokens(systemPrompt)
             putJsonArray("system") {
                 add(buildJsonObject {
                     put("type", "text")
                     put("text", systemPrompt)
-                    putJsonObject("cache_control") { put("type", "ephemeral") }
+                    if (systemPrompt.isNotBlank() && toolsTokens + systemTokens >= minCacheTokens) {
+                        put("cache_control", cacheControl(stableTtl1h))
+                    }
                 })
             }
             putJsonArray("messages") {
@@ -106,18 +115,25 @@ class AnthropicProvider(
                 val tailStandalone = hasTail && !tailMerged
                 applyCacheBreakpoints(serialized,
                     ephemeralTailCount = if (tailStandalone) 1 else 0,
-                    tailMergedLastBlocks = if (tailMerged) 1 else 0).forEach { add(it) }
+                    tailMergedLastBlocks = if (tailMerged) 1 else 0,
+                    anchorTtl1h = stableTtl1h,
+                    minPrefixTokens = minCacheTokens,
+                    prefixTokensBeforeMessages = toolsTokens + systemTokens).forEach { add(it) }
             }
             if (tools.isNotEmpty()) {
-                val sortedTools = tools.sortedBy { it.name }
+                // Preserve caller order: DeferredTools appends loaded schemas; re-sorting inserts mid-list and breaks prompt cache prefix.
+                val sortedTools = tools
+                // Anchor the tools breakpoint on tool_search (stable head end) so appending a loaded
+                // schema does not move the marker off the previous last tool and rewrite its bytes.
+                val breakpointIndex = sortedTools.indexOfFirst { it.name == "tool_search" }.takeIf { it >= 0 } ?: sortedTools.lastIndex
                 putJsonArray("tools") {
                     sortedTools.forEachIndexed { index, schema ->
                         add(buildJsonObject {
                             put("name", schema.name)
                             put("description", schema.description)
                             put("input_schema", schema.parametersJson)
-                            if (index == sortedTools.lastIndex) {
-                                putJsonObject("cache_control") { put("type", "ephemeral") }
+                            if (index == breakpointIndex && toolsTokens >= minCacheTokens) {
+                                put("cache_control", cacheControl(stableTtl1h))
                             }
                         })
                     }
@@ -158,7 +174,7 @@ class AnthropicProvider(
                     (cc["ephemeral_5m_input_tokens"]?.jsonPrimitive?.intOrNull ?: 0) +
                         (cc["ephemeral_1h_input_tokens"]?.jsonPrimitive?.intOrNull ?: 0)
                 }
-            creation?.let { cacheWriteTokens = it }
+            creation?.let { cacheWriteTokens = it; cacheReported = true }
             pendingUsage = StreamEvent.Usage(uncachedTokens + cachedTokens + cacheWriteTokens,
                 outputTokens, cachedTokens, cacheWriteTokens, cacheReported)
         }
@@ -299,30 +315,96 @@ class AnthropicProvider(
         messages: List<JsonObject>,
         ephemeralTailCount: Int = 0,
         tailMergedLastBlocks: Int = 0,
+        anchorTtl1h: Boolean = false,
+        minPrefixTokens: Int = 0,
+        prefixTokensBeforeMessages: Int = 0,
     ): List<JsonObject> {
         if (messages.isEmpty()) return messages
         val last = (messages.lastIndex - ephemeralTailCount).coerceAtLeast(0)
-        val firstUser = messages.indexOfFirst {
-            it["role"]?.jsonPrimitive?.contentOrNull == "user"
-        }.takeIf { it in 0 until last } ?: -1
+        // Rolling breakpoint walks back past thinking-only trailing messages.
+        val rolling = (last downTo 0).firstOrNull { hasCacheableBlock(messages[it]) } ?: -1
+        if (rolling < 0) return messages
+        // Stable anchor: first real user message, never a compaction note.
+        val firstUser = messages.indices.firstOrNull { i ->
+            i < rolling &&
+                messages[i]["role"]?.jsonPrimitive?.contentOrNull == "user" &&
+                !isCompactionNote(messages[i]) && hasCacheableBlock(messages[i])
+        } ?: -1
+        fun prefixTokensThrough(index: Int): Int =
+            prefixTokensBeforeMessages + messages.take(index + 1).sumOf { estimateTokens(it.toString()) }
         return messages.mapIndexed { index, msg ->
-            when (index) {
-                last -> withCacheBreakpoint(msg, skipLastBlocks = tailMergedLastBlocks)
-                firstUser -> withCacheBreakpoint(msg)
+            when {
+                index == rolling && prefixTokensThrough(index) >= minPrefixTokens ->
+                    withCacheBreakpoint(msg, skipLastBlocks = if (index == last) tailMergedLastBlocks else 0)
+                index == firstUser && prefixTokensThrough(index) >= minPrefixTokens ->
+                    withCacheBreakpoint(msg, ttl1h = anchorTtl1h)
                 else -> msg
             }
         }
     }
 
+    internal fun hasCacheableBlock(msg: JsonObject): Boolean =
+        when (val content = msg["content"]) {
+            is JsonPrimitive -> content.content.isNotBlank()
+            is JsonArray -> content.any { el ->
+                el is JsonObject &&
+                    el["type"]?.jsonPrimitive?.contentOrNull !in setOf("thinking", "redacted_thinking") &&
+                    !(el["type"]?.jsonPrimitive?.contentOrNull == "text" &&
+                        el["text"]?.jsonPrimitive?.contentOrNull.isNullOrBlank())
+            }
+            else -> false
+        }
+
+    internal fun isCompactionNote(msg: JsonObject): Boolean {
+        val text = when (val content = msg["content"]) {
+            is JsonPrimitive -> content.content
+            is JsonArray -> content.filterIsInstance<JsonObject>()
+                .firstOrNull { it["type"]?.jsonPrimitive?.contentOrNull == "text" }
+                ?.get("text")?.jsonPrimitive?.contentOrNull.orEmpty()
+            else -> ""
+        }
+        return text.startsWith("[Auto-compacted context:") ||
+            text.startsWith("[Context compacted:") ||
+            text.startsWith("[Note recorded by the app")
+    }
+
+    internal fun estimateTokens(text: String): Int = (text.length + 3) / 4
+
+    /** Minimum cacheable prompt length by model, Anthropic docs 2026-12-19. */
+    internal fun minCacheableTokens(model: String): Int {
+        val m = model.lowercase()
+        return when {
+            listOf("fable-5", "mythos-5", "opus-5", "sonnet-5-5", "sonnet-5.5",
+                "haiku-5-5", "haiku-5.5").any { m.contains(it) } -> 512
+            m.contains("mythos-preview") || m.contains("opus-4-7") || m.contains("opus-4.7") -> 2048
+            m.contains("opus-4-6") || m.contains("opus-4.6") || m.contains("opus-4-5") ||
+                m.contains("opus-4.5") || m.contains("haiku-4-5") || m.contains("haiku-4.5") -> 4096
+            m.contains("opus-4-8") || m.contains("opus-4.8") || m.contains("opus-4-1") ||
+                m.contains("opus-4.1") || m.contains("sonnet-5") || m.contains("sonnet-4-6") ||
+                m.contains("sonnet-4.6") -> 1024
+            else -> 4096
+        }
+    }
+
+    /** 1h TTL only to exact Anthropic host with a Claude model. */
+    internal fun supportsOneHourTtl(config: ProviderConfig): Boolean =
+        config.model.lowercase().startsWith("claude-") &&
+            config.baseUrl.trimEnd('/') == "https://api.anthropic.com"
+
+    internal fun cacheControl(ttl1h: Boolean): JsonObject = buildJsonObject {
+        put("type", "ephemeral")
+        if (ttl1h) put("ttl", "1h")
+    }
+
     /** Returns [msg] with `cache_control: ephemeral` on its last cacheable block. */
-    internal fun withCacheBreakpoint(msg: JsonObject, skipLastBlocks: Int = 0): JsonObject {
+    internal fun withCacheBreakpoint(msg: JsonObject, skipLastBlocks: Int = 0, ttl1h: Boolean = false): JsonObject {
         val content = msg["content"] ?: return msg
         val marked: JsonElement = when (content) {
-            is JsonPrimitive -> if (skipLastBlocks > 0) return msg else buildJsonArray {
+            is JsonPrimitive -> if (skipLastBlocks > 0 || content.content.isBlank()) return msg else buildJsonArray {
                 add(buildJsonObject {
                     put("type", "text")
                     put("text", content.content)
-                    putJsonObject("cache_control") { put("type", "ephemeral") }
+                    put("cache_control", cacheControl(ttl1h))
                 })
             }
 
@@ -333,14 +415,16 @@ class AnthropicProvider(
                 val anchor = (eligibleUntil - 1 downTo 0).firstOrNull { i ->
                     val el = content[i]
                     el is JsonObject &&
-                        el["type"]?.jsonPrimitive?.contentOrNull !in setOf("thinking", "redacted_thinking")
+                        el["type"]?.jsonPrimitive?.contentOrNull !in setOf("thinking", "redacted_thinking") &&
+                        !(el["type"]?.jsonPrimitive?.contentOrNull == "text" &&
+                            el["text"]?.jsonPrimitive?.contentOrNull.isNullOrBlank())
                 } ?: -1
                 if (anchor < 0) return msg
                 JsonArray(content.mapIndexed { i, el ->
                     if (i == anchor && el is JsonObject && !el.containsKey("cache_control")) {
                         JsonObject(
                             el.toMutableMap() +
-                                ("cache_control" to buildJsonObject { put("type", "ephemeral") })
+                                ("cache_control" to cacheControl(ttl1h))
                         )
                     } else el
                 })

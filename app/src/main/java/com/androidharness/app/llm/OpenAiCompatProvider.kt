@@ -267,7 +267,7 @@ class OpenAiCompatProvider(
             }
             if (tools.isNotEmpty()) {
                 putJsonArray("tools") {
-                    tools.sortedBy { it.name }.forEach { schema ->
+                    tools.forEach { schema ->
                         add(buildJsonObject {
                             put("type", "function")
                             putJsonObject("function") {
@@ -320,7 +320,9 @@ class OpenAiCompatProvider(
         // tool calls, collect it without skipping the rest of the chunk.
         chunk["usage"]?.jsonObjectOrAbsent()?.let { usage ->
             val input = usage["prompt_tokens"]?.primitiveOrAbsent()?.intOrNull
+                ?: usage["input_tokens"]?.primitiveOrAbsent()?.intOrNull
             val output = usage["completion_tokens"]?.primitiveOrAbsent()?.intOrNull
+                ?: usage["output_tokens"]?.primitiveOrAbsent()?.intOrNull
             val promptDetails = usage["prompt_tokens_details"]?.jsonObjectOrAbsent()
                 ?: usage["input_tokens_details"]?.jsonObjectOrAbsent()
             val cached = promptDetails?.get("cached_tokens")?.primitiveOrAbsent()?.intOrNull
@@ -337,6 +339,10 @@ class OpenAiCompatProvider(
                 ?: usage["prompt_cached_tokens"]?.primitiveOrAbsent()?.intOrNull
                 ?: usage["cache_hit_tokens"]?.primitiveOrAbsent()?.intOrNull
                 ?: usage["cachedContentTokenCount"]?.primitiveOrAbsent()?.intOrNull
+            // DeepSeek reports hit and miss; derive cached from miss when hit is absent.
+            val cacheMiss = promptDetails?.get("prompt_cache_miss_tokens")?.primitiveOrAbsent()?.intOrNull
+                ?: usage["prompt_cache_miss_tokens"]?.primitiveOrAbsent()?.intOrNull
+            val cachedResolved = cached ?: cacheMiss?.let { miss -> input?.let { (it - miss).coerceAtLeast(0) } }
             val cacheWrite = promptDetails?.get("cache_creation_input_tokens")?.primitiveOrAbsent()?.intOrNull
                 ?: promptDetails?.get("cache_write_tokens")?.primitiveOrAbsent()?.intOrNull
                 ?: promptDetails?.get("cache_creation_tokens")?.primitiveOrAbsent()?.intOrNull
@@ -346,8 +352,8 @@ class OpenAiCompatProvider(
                 ?: usage["cache_creation_tokens"]?.primitiveOrAbsent()?.intOrNull
                 ?: 0
             if (input != null || output != null) {
-                println("HarnessUsage: Parsed usage: input=$input, output=$output, cached=$cached, cacheWrite=$cacheWrite, raw=$usage")
-                events += StreamEvent.Usage(input ?: 0, output ?: 0, cached ?: 0, cacheWrite, cacheReported = cached != null,
+                println("HarnessUsage: Parsed usage: input=$input, output=$output, cached=$cachedResolved, cacheWrite=$cacheWrite, raw=$usage")
+                events += StreamEvent.Usage(input ?: 0, output ?: 0, cachedResolved ?: 0, cacheWrite, cacheReported = cachedResolved != null || cacheMiss != null,
                     reasoningTokens = (usage["completion_tokens_details"] ?: usage["output_tokens_details"])
                         ?.jsonObjectOrAbsent()?.get("reasoning_tokens")?.primitiveOrAbsent()?.intOrNull)
             }

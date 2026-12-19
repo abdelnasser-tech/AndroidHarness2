@@ -442,6 +442,8 @@
     <string name="ui_estimated_uncached_input_and_cache_writes_excluding">"Estimated uncached input and cache writes, excluding output."</string>
     <string name="ui_requests_did_not_report_cache_usage_excluded">"%1$s requests did not report cache usage; excluded from the rate."</string>
     <string name="ui_cache_miss">"Cache miss"</string>
+    <string name="ui_cache_savings_this_turn">"Cache savings this turn: %1$s"</string>
+    <string name="ui_estimated_total_input_including_cached_uncached_and">"Estimated total input including cached, uncached and cache writes, excluding output."</string>
     <string name="ui_request">"Request %1$s"</string>
     <string name="ui_unavailable">"Unavailable"</string>
     <string name="ui_file_changes">"File changes"</string>

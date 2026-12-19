@@ -22,12 +22,12 @@ class AnthropicUsageTest {
         assertTrue(events.last() is StreamEvent.Done)
     }
 
-    @Test fun `cache writes normalize total input and omitted reads remain unknown`() = runBlocking {
+    @Test fun `cache writes normalize total input and write only usage is reported`() = runBlocking {
         val events = stream(
             """{"type":"message_start","message":{"usage":{"input_tokens":20,"cache_creation_input_tokens":80}}}""",
             """{"type":"message_delta","usage":{"output_tokens":5}}""",
         ).toList()
-        assertEquals(StreamEvent.Usage(100, 5, 0, 80, false), events.filterIsInstance<StreamEvent.Usage>().single())
+        assertEquals(StreamEvent.Usage(100, 5, 0, 80, true), events.filterIsInstance<StreamEvent.Usage>().single())
     }
 
     @Test fun `recollecting a request does not share mutable counters`() = runBlocking {

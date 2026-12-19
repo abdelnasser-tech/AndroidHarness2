@@ -163,7 +163,7 @@ class OpenAiResponsesProvider(
         }
         if (tools.isNotEmpty()) {
             putJsonArray("tools") {
-                tools.sortedBy { it.name }.forEach { schema ->
+                tools.forEach { schema ->
                     add(buildJsonObject {
                         put("type", "function")
                         put("name", schema.name)
@@ -280,10 +280,12 @@ class OpenAiResponsesProvider(
         val events = mutableListOf<StreamEvent>()
         when {
             type == "response.failed" -> {
-                val message = event["response"]?.jsonObjectOrAbsent()
-                    ?.get("error")?.jsonObjectOrAbsent()
+                val response = event["response"]?.jsonObjectOrAbsent()
+                // Failed attempts can still bill input/cache; surface usage before failure.
+                response?.get("usage")?.jsonObjectOrAbsent()?.let { usage -> events += responsesUsage(usage) }
+                val message = response?.get("error")?.jsonObjectOrAbsent()
                     ?.get("message")?.jsonPrimitive?.contentOrNull ?: "Request failed"
-                val error = event["response"]?.jsonObjectOrAbsent()?.get("error")?.jsonObjectOrAbsent()
+                val error = response?.get("error")?.jsonObjectOrAbsent()
                 events += StreamEvent.Failure(message, code = providerErrorStatus(error), errorCode = providerErrorCode(error))
             }
 
@@ -336,19 +338,7 @@ class OpenAiResponsesProvider(
 
             type == "response.completed" || type == "response.incomplete" -> {
                 val response = event["response"]?.jsonObjectOrAbsent()
-                response?.get("usage")?.jsonObjectOrAbsent()?.let { usage ->
-                    val input = usage["input_tokens"]?.jsonPrimitive?.intOrNull ?: 0
-                    val output = usage["output_tokens"]?.jsonPrimitive?.intOrNull ?: 0
-                    val inputDetails = usage["input_tokens_details"]?.jsonObjectOrAbsent()
-                    val cached = inputDetails?.get("cached_tokens")?.jsonPrimitive?.intOrNull
-                        ?: inputDetails?.get("cache_read_input_tokens")?.jsonPrimitive?.intOrNull
-                        ?: usage["prompt_cache_hit_tokens"]?.jsonPrimitive?.intOrNull
-                    val cacheWrite = inputDetails?.get("cache_creation_input_tokens")?.jsonPrimitive?.intOrNull
-                        ?: usage["cache_creation_input_tokens"]?.jsonPrimitive?.intOrNull
-                        ?: 0
-                    events += StreamEvent.Usage(input, output, cached ?: 0, cacheWrite, cacheReported = cached != null,
-                        reasoningTokens = usage["output_tokens_details"]?.jsonObjectOrAbsent()?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull)
-                }
+                response?.get("usage")?.jsonObjectOrAbsent()?.let { usage -> events += responsesUsage(usage) }
                 drainAccumulated(acc)?.let { events += it }
                 val reason = if (type == "response.incomplete") {
                     response?.get("incomplete_details")?.jsonObjectOrAbsent()
@@ -360,6 +350,26 @@ class OpenAiResponsesProvider(
             }
         }
         return events
+    }
+
+
+    private fun responsesUsage(usage: JsonObject): StreamEvent.Usage {
+        val input = usage["input_tokens"]?.jsonPrimitive?.intOrNull
+            ?: usage["prompt_tokens"]?.jsonPrimitive?.intOrNull ?: 0
+        val output = usage["output_tokens"]?.jsonPrimitive?.intOrNull
+            ?: usage["completion_tokens"]?.jsonPrimitive?.intOrNull ?: 0
+        val details = usage["input_tokens_details"]?.jsonObjectOrAbsent()
+            ?: usage["prompt_tokens_details"]?.jsonObjectOrAbsent()
+        val cached = details?.get("cached_tokens")?.jsonPrimitive?.intOrNull
+            ?: details?.get("cache_read_input_tokens")?.jsonPrimitive?.intOrNull
+            ?: usage["cached_tokens"]?.jsonPrimitive?.intOrNull
+            ?: usage["cache_read_input_tokens"]?.jsonPrimitive?.intOrNull
+            ?: usage["prompt_cache_hit_tokens"]?.jsonPrimitive?.intOrNull
+        val cacheWrite = details?.get("cache_creation_input_tokens")?.jsonPrimitive?.intOrNull
+            ?: usage["cache_creation_input_tokens"]?.jsonPrimitive?.intOrNull
+        return StreamEvent.Usage(input, output, cached ?: 0, cacheWrite ?: 0,
+            cacheReported = cached != null || cacheWrite != null,
+            reasoningTokens = usage["output_tokens_details"]?.jsonObjectOrAbsent()?.get("reasoning_tokens")?.jsonPrimitive?.intOrNull)
     }
 
     /** Materializes accumulated function calls into tool-call events and clears [acc]. */

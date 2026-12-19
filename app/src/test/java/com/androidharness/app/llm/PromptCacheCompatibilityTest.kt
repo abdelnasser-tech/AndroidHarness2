@@ -153,6 +153,7 @@ class PromptCacheCompatibilityTest {
         cacheKey: String?,
         rejectCacheFields: Boolean = false,
         model: String = "test-model",
+        cacheClass: String = "main",
     ): JsonObject {
         val json = ProviderFactory.json
         var sentBody: JsonObject? = null
@@ -183,7 +184,7 @@ class PromptCacheCompatibilityTest {
         }
         val events = provider.streamChat(
             ProviderConfig("test", "Test", type, baseUrl, model), "fixture-key", "Help with coding.",
-            listOf(ChatMessage(Role.USER, "Hello")), emptyList(), RequestOptions(cacheKey = cacheKey),
+            listOf(ChatMessage(Role.USER, "Hello")), emptyList(), RequestOptions(cacheKey = cacheKey, cacheClass = cacheClass),
         ).toList()
         assertEquals("$type $baseUrl", 1, attempts)
         assertEquals(listOf(StreamEvent.TextDelta("ok")), events.filterIsInstance<StreamEvent.TextDelta>())
@@ -193,5 +194,51 @@ class PromptCacheCompatibilityTest {
         assertEquals(StreamEvent.Usage(100, 2, cachedInputTokens = 80, cacheReported = true),
             events.filterIsInstance<StreamEvent.Usage>().single())
         return checkNotNull(sentBody)
+    }
+
+    @Test fun `meta prefix class separates functions and small aux omits retention`() = runBlocking {
+        val main = request("https://api.meta.ai/v1", ProviderType.OPENAI_COMPAT, null)
+        val compaction = request("https://api.meta.ai/v1", ProviderType.OPENAI_COMPAT, null, cacheClass = "compaction")
+        val title = request("https://api.meta.ai/v1", ProviderType.OPENAI_COMPAT, null, cacheClass = "title")
+        val mainKey = main["prompt_cache_key"]!!.jsonPrimitive.content
+        assertTrue(mainKey.contains(":chat:main:"))
+        assertTrue(compaction["prompt_cache_key"]!!.jsonPrimitive.content.contains(":chat:compaction:"))
+        assertTrue(mainKey != compaction["prompt_cache_key"]!!.jsonPrimitive.content)
+        assertEquals("24h", main["prompt_cache_retention"]?.jsonPrimitive?.content)
+        assertFalse(title.containsKey("prompt_cache_retention"))
+        assertTrue(main["safety_identifier"]!!.jsonPrimitive.content.length == 32)
+        assertEquals(main["safety_identifier"], title["safety_identifier"])
+    }
+
+    @Test fun `meta 400 naming retention strips it once and remembers downgrade`() = runBlocking {
+        var attempts = 0
+        val delegate = object : LlmProvider {
+            override fun streamChat(
+                config: ProviderConfig, apiKey: String, systemPrompt: String,
+                messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions,
+            ) = kotlinx.coroutines.flow.flow {
+                attempts++
+                if (options.cacheStrip < 1) {
+                    emit(StreamEvent.Failure("Unsupported parameter: prompt_cache_retention", 400))
+                } else {
+                    emit(StreamEvent.TextDelta("ok"))
+                    emit(StreamEvent.Done)
+                }
+            }
+        }
+        val config = ProviderConfig("t", "T", ProviderType.OPENAI_COMPAT,
+            "https://api.meta.ai/v1", "fallback-test-model")
+        val events = MetaCacheFallbackProvider(delegate).streamChat(
+            config, "k", "sys", listOf(ChatMessage(Role.USER, "hi")), emptyList(), RequestOptions(),
+        ).toList()
+        assertEquals(2, attempts)
+        assertTrue(events.any { it is StreamEvent.TextDelta })
+        assertEquals(1, PromptCachePolicy.downgradeLevel("fallback-test-model", "chat"))
+    }
+
+    @Test fun `meta rotation suppressed only above one enabled key`() {
+        assertTrue(MetaCacheOrigin.rotationSuppressed("https://api.meta.ai/v1", 2))
+        assertFalse(MetaCacheOrigin.rotationSuppressed("https://api.meta.ai/v1", 1))
+        assertFalse(MetaCacheOrigin.rotationSuppressed("https://gateway.example.com/v1", 5))
     }
 }

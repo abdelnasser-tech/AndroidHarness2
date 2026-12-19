@@ -23,7 +23,24 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
-/** Gemini streamGenerateContent with function calling. */
+/** Gemini streamGenerateContent with function calling.
+ *
+ * Caching: implicit only, deliberately. Google docs checked 2026-12-19:
+ * implicit caching is automatic on Gemini 2.5+, 90-95% cached-input
+ * discount, no storage fee, minimum about 2048 tokens (Gemini 2 family)
+ * to 4096+ (Gemini 3/4), best-effort retention up to 24h. Explicit
+ * cachedContents objects exist only for Gemini 3/2.5 on v1beta, bill
+ * storage per token-hour for the full chosen TTL, disable implicit
+ * caching for requests that use them, and need create/refresh/delete
+ * lifecycle plus model-specific minimums. For a chat/agent prefix that
+ * grows every round, explicit objects would need recreation as history
+ * grows and can cost more in storage than they save; Gemini 4 is
+ * implicit-only anyway. Not implemented: unsafe money/lifecycle tradeoff
+ * without per-model pricing in the app. What helps implicit hits here is
+ * already done: stable systemInstruction, name-sorted tools, append-only
+ * contents from the frozen-system work. cachedContentTokenCount parsing
+ * below is the measurement.
+ */
 class GeminiProvider(
     private val client: OkHttpClient,
     private val json: Json,
@@ -147,7 +164,7 @@ class GeminiProvider(
                 putJsonArray("tools") {
                     add(buildJsonObject {
                         putJsonArray("functionDeclarations") {
-                            tools.sortedBy { it.name }.forEach { schema ->
+                            tools.forEach { schema ->
                                 add(buildJsonObject {
                                     put("name", schema.name)
                                     put("description", schema.description)

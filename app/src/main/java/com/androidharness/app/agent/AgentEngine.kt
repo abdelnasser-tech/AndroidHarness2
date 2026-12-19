@@ -419,6 +419,10 @@ class AgentEngine(
         // Rebuilt when Full access toggles, because the path rules the model
         // is told about change with it.
         var replySettings = cavemanSettings()
+        // Prefix-relevant settings freeze for this run; unrelated mid-run
+        // settings writes must not rebuild the system prompt or tool set
+        // between rounds. Non-prefix fields stay live. See PrefixSettings.
+        val prefixSettings = PrefixSettings.from(replySettings)
         val localChat = com.androidharness.app.local.LocalModelCatalog.isLocal(config.id)
         // RunManager already folded in a self-hosted server's real context; never raise past it.
         // Lowered mid-run when the server rejects a request as too long and names its real window.
@@ -473,9 +477,7 @@ class AgentEngine(
                 conversationHash = FrozenSystemCache.sha256(
                     conversation.agent.toString() + conversation.effectiveInstructions(chatInstructions) +
                         conversation.personalizationEnabled),
-                settingsHash = FrozenSystemCache.sha256(
-                    "${replySettings.subagentsEnabled}|${replySettings.autoContinueQuestions}|" +
-                        "${replySettings.componentsOnDemand}|${replySettings.deferTools}"),
+                settingsHash = FrozenSystemCache.sha256(prefixSettings.hashInput()),
                 agentContextEnabled = agentContextEnabled,
             )
             return frozenSystemCache.getOrBuild(sessionId, inputs) {
@@ -527,6 +529,9 @@ class AgentEngine(
         var visionAvailable = imageCapable
         val runRegistry = runRegistry(conversation, searchDepth, projectConfig, extraTools, subagentRuns, sessionId,
             imageCapable, memoryOn, turnImages, listOfNotNull(scopedSearch, scopedFetch, scopedBrowser?.forImageInput { visionAvailable })) { working.toList() }
+        // Tool presence/schemas snapshot for this run; late-connecting MCP
+        // servers or availability flips join next turn, not mid-prefix.
+        val toolPresence = ToolPresenceSnapshot()
         val provider = providerFactory(config)
         // Stable per-session cache routing for providers that support it.
         val requestOptions = options.copy(cacheKey = sessionId)
@@ -581,7 +586,7 @@ class AgentEngine(
             // tools this round executes.
             val effectiveMode = permissionMode()
             val sandboxOff = !conversation.isChat && effectiveMode == PermissionMode.FULL_ACCESS
-            replySettings = cavemanSettings()
+            replySettings = prefixSettings.applyTo(cavemanSettings())
             promptSandboxOff = sandboxOff
             // Frozen per session across executions: getOrBuild returns the
             // identical String while key inputs are unchanged, and rebuilds
@@ -601,7 +606,7 @@ class AgentEngine(
             // replySettings equals nextReplySettings here: the check above copied it over when they differed.
             val round = roundRequest(runRegistry, conversation, visionAvailable, runContext, projectConfig, effectiveMode,
                 replySettings, agentContextEnabled, mode, execWorkspace, sandboxOff, sessionId, workspace, config, options,
-                turnImages, working, systemPrompt, roundsWithoutTodoUpdate, fileBlocksDeclined)
+                turnImages, working, systemPrompt, roundsWithoutTodoUpdate, fileBlocksDeclined, toolPresence)
             var roundRegistry = round.registry
             var tools = round.tools
             val requestSystemPrompt = round.systemPrompt
@@ -642,10 +647,10 @@ class AgentEngine(
                         append("Recall relevant facts before saving; reuse an existing memory instead of saving the same fact again. ")
                         append("Other-section lookup is explicit and controlled in Settings.\n").append(block)
                     }
-                    if (startNotes.isNotBlank()) append(startNotes)
-                    val drain = runContext.drainInstructions()
-                    if (drain.isNotBlank()) append("\n\n").append(drain)
-                    if (before.instructions.isNotBlank()) append("\n\n").append(before.instructions)
+                    // Hook text rides the volatile tail only; start notes
+                    // once, drained/prompt instructions exactly once.
+                    append(HookTailText.build(startNotes, runContext.drainInstructions(),
+                        before.instructions, firstRound = iterations == 1))
                 }
             }
             var volatileTailMessage: ChatMessage? = volatileTailText.takeIf { it.isNotBlank() }
@@ -1128,24 +1133,30 @@ class AgentEngine(
         systemPrompt: String,
         roundsWithoutTodoUpdate: Int,
         fileBlocksDeclined: Boolean,
+        toolPresence: ToolPresenceSnapshot,
     ): RoundRequest {
         val roundRegistry = settingsTools((if (conversation.isChat && !visionAvailable)
             runRegistry.without(setOf("view_chat_image", "zoom_chat_image")) else runRegistry)
             .filter { !runContext.denies(it) && com.androidharness.app.config.ConfigToolPolicy.permission(projectConfig, it, effectiveMode) != "deny" }, settings)
         val searchConfiguration = (roundRegistry.get("web_search") as? com.androidharness.app.tools.WebSearchTool)?.configurationNote()
-        val allTools = if (!agentContextEnabled) emptyList() else roundRegistry.schemas(
-            readOnlyOnly = mode == AgentMode.PLAN,
-            context = ToolContext(execWorkspace, sandboxOff, sessionId, configuration = projectConfig, skills = runContext.skills),
+        val allTools = if (!agentContextEnabled) emptyList() else toolPresence.stabilize(
+            "${mode.name}|$visionAvailable",
+            roundRegistry.schemas(
+                readOnlyOnly = mode == AgentMode.PLAN,
+                context = ToolContext(execWorkspace, sandboxOff, sessionId, configuration = projectConfig, skills = runContext.skills),
+            ),
         )
         // Rare tools wait behind tool_search; the full registry still runs a deferred tool the model calls directly.
         val split = if (settings.deferTools) DeferredTools.split(allTools, working, conversation.isChat) else null
         val deferred = split?.deferred.orEmpty()
         val tools = split?.attached ?: allTools
-        val requestRegistry = if (deferred.isEmpty()) roundRegistry
+        // tool_search stays registered while deferral is active, even once every tool is loaded,
+        // matching its schema staying attached for prompt-cache prefix stability.
+        val requestRegistry = if (split == null || split.index.isEmpty()) roundRegistry
             else roundRegistry.withExtra(listOf(com.androidharness.app.tools.ToolSearchTool(deferred)))
         val environment = if (agentContextEnabled)
             runtimeEnvironment(workspace, sessionId, mode, effectiveMode, tools, conversation.isChat) +
-                DeferredTools.index(deferred) +
+                (split?.index ?: "") +
                 modelIdentity(config, options.modelCatalogs) +
                 searchConfiguration?.let { "\n## Current web research configuration\n$it\n" }.orEmpty() else ""
         // Rarer component shapes come from visual_guide, so the compact catalog needs that tool attached.

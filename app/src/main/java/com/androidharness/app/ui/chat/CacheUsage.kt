@@ -97,6 +97,38 @@ internal fun cacheMissCost(row: UsageEventEntity, price: ModelsDev.CachePrices?)
     return price?.let { (uncached * it.input + writes * (it.write ?: 0.0)) / 1_000_000.0 }
 }
 
+/** Total estimated input cost: uncached + cached reads + cache writes, excluding output. */
+internal fun totalInputCost(row: UsageEventEntity, price: ModelsDev.CachePrices?): Double? {
+    if (!validCacheUsage(row) || price == null) return null
+    val cached = row.cachedTokens.coerceIn(0, row.inputTokens)
+    val writes = row.cacheWriteTokens.coerceIn(0, row.inputTokens - cached)
+    val uncached = row.inputTokens - cached - writes
+    if (cached > 0 && price.read == null) return null
+    if (writes > 0 && price.write == null) return null
+    return (uncached * price.input + cached * (price.read ?: 0.0) + writes * (price.write ?: 0.0)) / 1_000_000.0
+}
+
+/** What caching saved versus paying full input price for the cached tokens. */
+internal fun cacheSavings(row: UsageEventEntity, price: ModelsDev.CachePrices?): Double? {
+    if (!validCacheUsage(row) || price?.read == null) return null
+    val cached = row.cachedTokens.coerceIn(0, row.inputTokens)
+    return cached * (price.input - price.read) / 1_000_000.0
+}
+
+/**
+ * Meta Model API list prices, dev.meta.ai pricing checked Dec 19, 2026.
+ * Exact model ids only; unknown models get no estimate rather than a guessed one.
+ * No cache-write price is listed by Meta, so write stays null (unknown).
+ */
+internal fun metaCachePrices(model: String, inputTokens: Long): ModelsDev.CachePrices? = when (model.lowercase()) {
+    "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1" -> ModelsDev.CachePrices(1.25, 0.15, null)
+    "muse-ember-1.1" -> ModelsDev.CachePrices(0.07, 0.002, null)
+    "muse-ember-1.0" -> if (inputTokens > 200_000) ModelsDev.CachePrices(0.30, 0.012, null)
+        else ModelsDev.CachePrices(0.10, 0.004, null)
+    "muse-wonder-1.0" -> ModelsDev.CachePrices(4.00, 0.20, null)
+    else -> null
+}
+
 /**
  * The price saved with the request when its endpoint matched the catalog exactly; otherwise the
  * catalog's list price for the model (custom endpoints and proxies never match exactly), and
@@ -104,6 +136,7 @@ internal fun cacheMissCost(row: UsageEventEntity, price: ModelsDev.CachePrices?)
  */
 internal fun cachePricesFor(row: UsageEventEntity): ModelsDev.CachePrices? {
     row.inputPrice?.let { return ModelsDev.CachePrices(it, row.cacheReadPrice, row.cacheWritePrice) }
+    metaCachePrices(row.model, row.inputTokens)?.let { return it }
     if (com.androidharness.app.local.LocalModelCatalog.isLocal(row.model)) return ModelsDev.CachePrices(0.0, 0.0, 0.0)
     val cost = ModelsDev.findCost(null, row.model) ?: return null
     return ModelsDev.CachePrices(cost.input, cost.cacheRead, cost.cacheWrite)
@@ -132,10 +165,10 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
     val indicator = remember(rows, running) { cacheIndicatorSummary(rows, running) }
     val prices = remember(rows) { rows.map(::cachePricesFor) }
     val approximate = remember(rows) { rows.any { it.inputPrice == null } }
-    val costs = rows.mapIndexed { index, row ->
-        if (summary.cached > 0) cacheReadCost(row, prices[index]) else cacheMissCost(row, prices[index])
-    }
+    val costs = rows.mapIndexed { index, row -> totalInputCost(row, prices[index]) }
     val total = if (costs.all { it != null }) costs.filterNotNull().sum() else null
+    val savingsList = rows.mapIndexed { index, row -> cacheSavings(row, prices[index]) }
+    val savings = if (savingsList.all { it != null }) savingsList.filterNotNull().sum() else null
     val scheme = MaterialTheme.colorScheme
     val successColor = LocalStatusColors.current.success
     val hit = indicator.rate != null && indicator.cached > 0
@@ -245,7 +278,7 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
                         color = if (summary.cached > 0) successColor else scheme.error, trackColor = scheme.surfaceContainerHighest)
                     if (running) Text(uiContext.getString(R.string.ui_last_completed_request, (indicator.label).toString()),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                    val costLabel = if (summary.cached > 0) uiContext.getString(R.string.ui_cache_hit_cost_this_turn) else uiContext.getString(R.string.ui_input_cost_this_turn)
+                    val costLabel = uiContext.getString(R.string.ui_input_cost_this_turn)
                     Row(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(costLabel, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
@@ -254,8 +287,9 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
                     }
                     if (approximate && total != null) Text(uiContext.getString(R.string.code_cache_catalog_price),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                    Text(if (summary.cached > 0) uiContext.getString(R.string.ui_estimated_cached_reads_only_excluding_output_and)
-                        else uiContext.getString(R.string.ui_estimated_uncached_input_and_cache_writes_excluding),
+                    if (savings != null && savings > 0) Text(uiContext.getString(R.string.ui_cache_savings_this_turn, "est. ${cacheMoney(savings)}"),
+                        style = MaterialTheme.typography.labelSmall, color = successColor)
+                    Text(uiContext.getString(R.string.ui_estimated_total_input_including_cached_uncached_and),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     if (summary.unknown > 0) Text(uiContext.getString(R.string.ui_requests_did_not_report_cache_usage_excluded, (summary.unknown).toString()),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)

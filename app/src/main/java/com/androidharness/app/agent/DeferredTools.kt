@@ -28,7 +28,8 @@ internal object DeferredTools {
     private const val MIN_DEFERRED = 3
     private const val SUMMARY_CHARS = 110
 
-    class Split(val attached: List<ToolSchema>, val deferred: List<ToolSchema>)
+    /** [index] is byte-stable across loads: it lists every deferrable tool, loaded or not. */
+    class Split(val attached: List<ToolSchema>, val deferred: List<ToolSchema>, val index: String = "")
 
     fun isCore(name: String, chat: Boolean): Boolean =
         name == ToolSearchTool.NAME || name.startsWith("skill") || name in (if (chat) CHAT_CORE else CODE_CORE)
@@ -49,19 +50,25 @@ internal object DeferredTools {
      */
     fun split(tools: List<ToolSchema>, history: List<ChatMessage>, chat: Boolean): Split {
         val (core, rest) = tools.partition { isCore(it.name, chat) }
-        // Decided on what could be deferred, not on what is left, so loading tools never reorders the list.
-        if (rest.size < MIN_DEFERRED) return Split(tools, emptyList())
         val loaded = loaded(history)
+        // Hysteresis: once this conversation has loaded a deferred tool, deferral stays on even
+        // if the deferrable set later shrinks below MIN_DEFERRED (MCP server gone, mode change).
+        // Flipping back to the all-attached scheme would reorder the whole tool list and break
+        // the prompt cache prefix. Decided on what could be deferred, not on what is left.
+        val active = rest.size >= MIN_DEFERRED || rest.any { it.name in loaded }
+        if (!active) return Split(tools, emptyList())
         val (now, deferred) = rest.partition { it.name in loaded }
         val order = loaded.withIndex().associate { it.value to it.index }
-        val head = if (deferred.isEmpty()) core else (core + ToolSearchTool.SCHEMA).sortedBy { it.name }
-        return Split(head + now.sortedBy { order[it.name] ?: Int.MAX_VALUE }, deferred)
+        // tool_search stays attached even after the last deferred tool loads; removing it
+        // would delete a schema from the middle of the head and break the cached prefix.
+        val head = (core + ToolSearchTool.SCHEMA).sortedBy { it.name }
+        return Split(head + now.sortedBy { order[it.name] ?: Int.MAX_VALUE }, deferred, index(rest))
     }
 
     /** The prompt section that tells the model which tools exist without their schemas. */
     fun index(deferred: List<ToolSchema>): String = if (deferred.isEmpty()) "" else buildString {
         append("\n## Deferred tools\n")
-        append("These tools are available but their schemas are not attached yet. Before calling one, load it with ")
+        append("These tools are available; a schema attaches once loaded and stays attached. Before calling one that is not attached yet, load it with ")
         append(ToolSearchTool.NAME).append(" using query \"select:name\" (several names comma separated, or keywords). ")
         append("A loaded tool stays attached for the rest of this conversation. When a task clearly needs several, load them in one call.\n")
         // Sorted defensively: index order must not depend on MCP connect

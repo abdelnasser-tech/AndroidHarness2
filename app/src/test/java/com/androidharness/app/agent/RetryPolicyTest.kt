@@ -90,6 +90,33 @@ class RetryPolicyTest {
     }
 
     @Test
+    fun `generic 400 never retries even with timeout wording`() {
+        assertEquals(0, RetryPolicy.maxRetries(ApiException(400, "timeout"), null))
+        assertEquals(0, RetryPolicy.maxRetries(null, "timeout", code = 400))
+    }
+
+    @Test
+    fun `risky failures get one resend, 429 keeps full budget`() {
+        assertEquals(1, RetryPolicy.maxRetries(null, "gateway", code = 503))
+        assertEquals(1, RetryPolicy.maxRetries(null, "gateway", code = 504))
+        assertEquals(1, RetryPolicy.maxRetries(IOException("socket closed"), null))
+        assertEquals(1, RetryPolicy.maxRetries(null,
+            "Stream stalled - no data received for 15 min (timed out)"))
+        assertEquals(RetryPolicy.MAX_RETRIES, RetryPolicy.maxRetries(null, "rate limit", code = 429))
+        assertEquals(1, RetryPolicy.maxRetries(null, "overloaded", code = 503, requested = 5))
+        assertEquals(0, RetryPolicy.maxRetries(null, "overloaded", code = 503, requested = 0))
+    }
+
+    @Test
+    fun `meta output cap exact origin only`() {
+        assertEquals(65_536, RetryPolicy.cappedOutputTokens("https://api.meta.ai/v1", 524_288))
+        assertEquals(8_192, RetryPolicy.cappedOutputTokens("https://api.meta.ai/v1/", 8_192))
+        assertEquals(524_288, RetryPolicy.cappedOutputTokens("http://api.meta.ai/v1", 524_288))
+        assertEquals(524_288, RetryPolicy.cappedOutputTokens("https://api.meta.ai.evil.com/v1", 524_288))
+        assertEquals(524_288, RetryPolicy.cappedOutputTokens("https://api.openai.com/v1", 524_288))
+    }
+
+    @Test
     fun `backoff grows exponentially within bounds`() {
         val d1 = RetryPolicy.delayMs(1)
         val d2 = RetryPolicy.delayMs(2)

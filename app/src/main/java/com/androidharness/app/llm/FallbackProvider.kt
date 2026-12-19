@@ -45,7 +45,11 @@ class FallbackProvider(
     private var primary: ProviderConfig? = null
     private var managedChanged = false
     override fun streamChat(config: ProviderConfig, apiKey: String, systemPrompt: String,
-        messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions): Flow<StreamEvent> = flow {
+        messages: List<ChatMessage>, tools: List<ToolSchema>, optionsIn: RequestOptions): Flow<StreamEvent> = flow {
+        // Meta reserves max output against TPM at request start; cap it so a
+        // huge output setting cannot 429 or inflate reserved-token billing.
+        val options = optionsIn.copy(
+            maxOutputTokens = RetryPolicy.cappedOutputTokens(config.baseUrl, optionsIn.maxOutputTokens))
         val consent = coroutineContext[FallbackRun]
         if (consent == null) {
             factory(config).streamChat(config, apiKey, systemPrompt, messages, tools, options).collect { emit(it) }
@@ -149,7 +153,21 @@ class FallbackProvider(
             }
             val policy = consent.policy()?.takeIf { it.enabled && it.valid() }
             if (policy == null) { emit(failed.copy(retryable = false)); return@flow }
-            if (kind == FallbackFailureKind.TRANSIENT && attempts < policy.retries) {
+            // Billing guard: risky failures (stall, 502/503/504, IO drop)
+            // may already have been billed; one resend per provider, and a
+            // hard total-send cap across hops so a 4-target chain cannot
+            // resend a huge cold context dozens of times.
+            val retryLimit = RetryPolicy.maxRetries(cause, failed.message, failed.code, policy.retries)
+            if (RetryPolicy.billingRisk(cause, failed.message, failed.code) ==
+                RetryPolicy.BillingRisk.POSSIBLE_DUPLICATE) {
+                runCatching {
+                    android.util.Log.w("RetryBilling",
+                        "fallback possible-duplicate-bill provider=${current.name} model=${current.model} " +
+                            "attempts=$attempts limit=$retryLimit sends=$debugAttempts code=${failed.code}")
+                }
+            }
+            if (kind == FallbackFailureKind.TRANSIENT && attempts < retryLimit &&
+                debugAttempts < RetryPolicy.MAX_TOTAL_SENDS) {
                 attempts++
                 val wait = RetryPolicy.delayMs(attempts)
                 emit(StreamEvent.Retrying(attempts, wait, "${current.name}: ${failed.message.take(160)}"))
@@ -173,6 +191,16 @@ class FallbackProvider(
                 !allowed(next, livePolicy)) {
                 emit(failed.copy(message = "${current.name}: ${failed.message}\nNo allowed fallback model could continue. Review Fallbacks in the model picker.", retryable = false))
                 return@flow
+            }
+            if (debugAttempts >= RetryPolicy.MAX_TOTAL_SENDS) {
+                emit(failed.copy(message = "${current.name}: ${failed.message}\nStopped after " +
+                    "${RetryPolicy.MAX_TOTAL_SENDS} sends to avoid duplicate billing on retries and fallback hops.",
+                    retryable = false))
+                return@flow
+            }
+            runCatching {
+                android.util.Log.w("RetryBilling",
+                    "fallback hop cold-cache from=${current.name}/${current.model} to=${next.name}/${next.model} sends=$debugAttempts")
             }
             current = next
             managedChanged = true

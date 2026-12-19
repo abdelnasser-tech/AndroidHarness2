@@ -99,6 +99,14 @@ data class RequestOptions(
      * on reasoning the caller asked to skip.
      */
     val forceThinkingOff: Boolean = false,
+    /**
+     * Anthropic stable-head cache TTL. True requests the 1-hour TTL for the
+     * tools/system/first-user breakpoints on api.anthropic.com Claude models
+     * only; the rolling history breakpoint stays 5-minute. 1h writes bill 2x
+     * base input vs 1.25x for 5m, reads the same, so 1h only pays across
+     * 5-60 minute idle gaps. Set false for steady sub-5-minute cadence.
+     */
+    val anthropicStableCache1h: Boolean = true,
     /** Functional model override temperature (issue #157); null sends nothing, as before. */
     val temperature: Double? = null,
 ) {

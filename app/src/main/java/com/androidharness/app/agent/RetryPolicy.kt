@@ -11,6 +11,60 @@ import java.io.IOException
  */
 internal object RetryPolicy {
     const val MAX_RETRIES = 3
+
+    /**
+     * Retries after a failure that may already have been processed and billed
+     * (stall after long silence, gateway 502/503/504, dropped connection,
+     * timeout) are capped at one resend. Providers do not document billing
+     * on failed or timed-out requests, and resending a huge context three
+     * more times can multiply the input bill for one turn. A 429 is a
+     * rejection before inference, so it keeps the full retry budget.
+     * Generic 400s never retry, see [isRetryable].
+     */
+    const val MAX_RISKY_RETRIES = 1
+
+    /** Hard cap on total sends for one turn across retries and fallback hops. */
+    const val MAX_TOTAL_SENDS = 10
+
+    /** Meta reserves max output against TPM; cap the reservation. */
+    const val META_MAX_OUTPUT_TOKENS = 65_536
+
+    enum class BillingRisk { NONE, POSSIBLE_DUPLICATE }
+
+    fun billingRisk(cause: Throwable?, message: String?, code: Int? = null): BillingRisk {
+        if (code != null) return if (code == 408 || code in 500..599) BillingRisk.POSSIBLE_DUPLICATE else BillingRisk.NONE
+        var c = cause
+        while (c != null) {
+            if (c is ApiException) return billingRisk(null, message, c.code)
+            if (c is IOException) return BillingRisk.POSSIBLE_DUPLICATE
+            c = c.cause
+        }
+        val m = message.orEmpty()
+        return if (m.contains("stalled - no data received", ignoreCase = true) ||
+            m.contains("timed out", ignoreCase = true) || m.contains("timeout", ignoreCase = true) ||
+            m.contains("connection reset", ignoreCase = true) || m.contains("socket closed", ignoreCase = true)
+        ) BillingRisk.POSSIBLE_DUPLICATE else BillingRisk.NONE
+    }
+
+    /** Retry budget for one failure, never above [requested]. */
+    fun maxRetries(cause: Throwable?, message: String?, code: Int? = null, requested: Int = MAX_RETRIES): Int {
+        if (!isRetryable(cause, message, code)) return 0
+        val cap = if (billingRisk(cause, message, code) == BillingRisk.POSSIBLE_DUPLICATE) MAX_RISKY_RETRIES else MAX_RETRIES
+        return minOf(requested, cap).coerceAtLeast(0)
+    }
+
+    /** Exact Meta origin only: https, api.meta.ai, port 443, path /v1. */
+    fun isMetaOrigin(baseUrl: String): Boolean = runCatching {
+        val uri = java.net.URI(baseUrl.trim())
+        uri.scheme.equals("https", true) && uri.host.equals("api.meta.ai", true) &&
+            (uri.port == -1 || uri.port == 443) && uri.userInfo == null &&
+            uri.path.trimEnd('/') == "/v1"
+    }.getOrDefault(false)
+
+    /** Output reservation cap for Meta TPM protection; other providers unchanged. */
+    fun cappedOutputTokens(baseUrl: String, requested: Int): Int =
+        if (isMetaOrigin(baseUrl)) minOf(requested, META_MAX_OUTPUT_TOKENS) else requested
+
     private const val BASE_DELAY_MS = 1_000L
 
     private val TRANSIENT_MESSAGE = Regex(

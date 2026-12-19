@@ -77,8 +77,16 @@ jobs:
             fi
           fi
           if [ -n "${APKSIGNER}" ]; then
-            "${APKSIGNER}" verify --print-certs "${APK}" | grep -iE "SHA-256|Signer" || true
+            CERTS=$("${APKSIGNER}" verify --print-certs "${APK}")
+            echo "${CERTS}" | grep -iE "SHA-256|Signer"
+            echo "${CERTS}" | grep -qiE "SHA-256 digest: [0-9a-f]{64}"
           fi
+          # Cache field names must survive minification into the dex.
+          unzip -p "${APK}" 'classes*.dex' > /tmp/ah2-dex.bin
+          grep -a -q "prompt_cache_key" /tmp/ah2-dex.bin
+          grep -a -q "prompt_cache_retention" /tmp/ah2-dex.bin
+          grep -a -q "safety_identifier" /tmp/ah2-dex.bin
+          echo "Dex cache strings present"
 
       - name: Remove keystore
         if: always()
