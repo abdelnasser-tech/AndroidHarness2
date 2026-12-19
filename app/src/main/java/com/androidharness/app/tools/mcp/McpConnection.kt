@@ -229,6 +229,19 @@ class McpConnection(
             _state.value = ConnectionState.DEAD
             failAllPending(failure)
             throw failure
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: IllegalStateException) {
+            // Transport-layer state errors (closed channel, OkHttp call
+            // already executed/cancelled) are connection failures, not
+            // caller bugs: mark DEAD and surface the documented
+            // ToolFailure instead of leaking a raw IllegalStateException.
+            val failure = ToolFailure(
+                "MCP server '$serverName' connection failed: ${e.message ?: e.javaClass.simpleName}",
+            )
+            _state.value = ConnectionState.DEAD
+            failAllPending(failure)
+            throw failure
         } finally {
             pending.remove(id)
         }

@@ -70,7 +70,18 @@ android {
         if (hasNdk) {
             ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64") }
             externalNativeBuild {
-                cmake { arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DHARNESS_GPU_OUTPUT=${layout.buildDirectory.dir("generated/gpuNative").get().asFile}") }
+                cmake {
+                    arguments += listOf("-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON", "-DHARNESS_GPU_OUTPUT=${layout.buildDirectory.dir("generated/gpuNative").get().asFile}")
+                    // CI sets AH2_CCACHE=1 with a cached ~/.ccache so the
+                    // llama.cpp native build (the ~22 minute assemble step)
+                    // reuses objects across runs. Local builds unchanged.
+                    if (System.getenv("AH2_CCACHE") == "1") {
+                        arguments += listOf(
+                            "-DCMAKE_C_COMPILER_LAUNCHER=ccache",
+                            "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache",
+                        )
+                    }
+                }
             }
         }
         // Instrumented tests drive the real WebView (screenshots, history,

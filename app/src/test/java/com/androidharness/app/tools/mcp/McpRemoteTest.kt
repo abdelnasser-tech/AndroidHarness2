@@ -12,10 +12,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.ConnectException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 // ---------------------------------------------------------------------------
@@ -403,6 +405,17 @@ class McpStreamableHttpTest {
             else conn.respond(200, payload.toByteArray(), "application/json")
         }
         server.start()
+        // Deterministic unreachability: after the handshake, the interceptor
+        // refuses every request. Depending on real socket teardown raced
+        // with pooled connections, ephemeral-port reuse by parallel tests,
+        // and OkHttp cancellation timing (run 16 IllegalStateException).
+        val unreachable = AtomicBoolean(false)
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                if (unreachable.get()) throw ConnectException("Connection refused (simulated)")
+                chain.proceed(chain.request())
+            }
+            .build()
         val conn = McpConnection(
             serverName = "flaky",
             config = McpServerConfig(
@@ -410,22 +423,18 @@ class McpStreamableHttpTest {
                 url = "http://127.0.0.1:${server.port}/mcp",
             ),
             handshakeTimeoutMs = 2_000,
+            httpClient = client,
         )
         try {
             conn.connect(java.io.File("/tmp"))
             assertTrue(conn.isAlive)
             server.stop()
-            // A pooled keep-alive socket can serve one last call after the
-            // listener stops; retry until the transport actually fails.
+            unreachable.set(true)
             var failed = false
-            repeat(5) {
-                if (!failed) {
-                    try {
-                        conn.callTool("echo", buildJsonObject { }, timeoutMs = 1_500)
-                    } catch (_: ToolFailure) {
-                        failed = true
-                    }
-                }
+            try {
+                conn.callTool("echo", buildJsonObject { }, timeoutMs = 1_500)
+            } catch (_: ToolFailure) {
+                failed = true
             }
             assertTrue("expected callTool to fail after server stopped", failed)
             assertTrue("Connection should flip to DEAD on transport failure", !conn.isAlive)

@@ -378,10 +378,15 @@ private suspend fun executeCancellable(call: okhttp3.Call): okhttp3.Response =
         cont.invokeOnCancellation { call.cancel() }
         call.enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
-                if (cont.isActive) cont.resumeWithException(e)
+                // isActive-then-resume races with timeout cancellation:
+                // a losing resume throws IllegalStateException ("Already
+                // resumed"), which must not escape the callback thread.
+                if (cont.isActive) runCatching { cont.resumeWithException(e) }
             }
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
-                if (cont.isActive) cont.resume(response) else response.close()
+                if (!cont.isActive || runCatching { cont.resume(response) }.isFailure) {
+                    response.close()
+                }
             }
         })
     }
