@@ -1621,10 +1621,14 @@ internal fun isYandexIme(imeId: String?): Boolean =
 internal class ComposerValueSync(initial: TextFieldValue) {
     private var lastSeenCaller: TextFieldValue = initial
     private var lastSent: TextFieldValue = initial
-    // Texts already sent to the caller. A caller value matching one of
-    // these but not the latest is a stale recomposition, not an edit;
+    // Field values sent to the caller whose echo has not been observed yet.
+    // Glide typing can advance the field again before SideEffect observes
+    // the caller's intermediate echo ("How are" after the field already
+    // holds "How are "); that lagging echo is not an external edit, and
     // pushing it back would rewind the field and kill the IME composition.
-    private val sentTexts = linkedSetOf(initial.text)
+    // Echoes are consumed once, so a later genuine revert to the same text
+    // (clear after send, undo, repeat slash pick) is still pushed in.
+    private val pendingEchoes = ArrayDeque<TextFieldValue>()
 
     private fun sameTextAndSelection(a: TextFieldValue, b: TextFieldValue): Boolean =
         a.text == b.text && a.selection == b.selection
@@ -1637,10 +1641,17 @@ internal class ComposerValueSync(initial: TextFieldValue) {
     fun onCallerValue(value: TextFieldValue): Boolean {
         if (sameTextAndSelection(value, lastSeenCaller)) return false
         lastSeenCaller = value
+        val echoIndex = pendingEchoes.indexOfFirst { sameTextAndSelection(value, it) }
+        if (echoIndex >= 0) {
+            // Consume this echo and any earlier ones SideEffect skipped.
+            repeat(echoIndex + 1) { pendingEchoes.removeFirst() }
+            return false
+        }
         if (sameTextAndSelection(value, lastSent)) return false
-        if (value.text in sentTexts) return false
+        // Genuine external edit: the caller diverged from the field, so
+        // outstanding echoes can no longer be trusted to arrive in order.
+        pendingEchoes.clear()
         lastSent = value
-        sentTexts += value.text
         return true
     }
 
@@ -1652,8 +1663,8 @@ internal class ComposerValueSync(initial: TextFieldValue) {
     fun onFieldValue(next: TextFieldValue): Boolean {
         if (sameTextAndSelection(next, lastSent)) return false
         lastSent = next
-        sentTexts += next.text
-        if (sentTexts.size > 64) sentTexts.remove(sentTexts.first())
+        pendingEchoes.addLast(next)
+        if (pendingEchoes.size > 64) pendingEchoes.removeFirst()
         return true
     }
 }

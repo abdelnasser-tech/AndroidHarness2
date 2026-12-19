@@ -319,6 +319,7 @@ class DailyBackupManager(
                     .setContentTitle(title)
                     .setContentText(text)
                     .setAutoCancel(true)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE)
                     .build(),
             )
         }

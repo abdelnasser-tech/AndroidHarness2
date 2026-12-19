@@ -41,9 +41,9 @@ class MetaCacheOriginTest {
             "https://api.meta.ai/v1?key=1",
             "https://api.meta.ai/v1#frag",
         )) {
-            assertNull(url, MetaCacheOrigin.normalize(url))
-            assertFalse(url, MetaCacheOrigin.isMeta(url))
-            assertNotNull(url, MetaCacheOrigin.originWarning(url))
+            assertNull("normalize $url", MetaCacheOrigin.normalize(url))
+            assertFalse("isMeta $url", MetaCacheOrigin.isMeta(url))
+            assertNotNull("originWarning $url", MetaCacheOrigin.originWarning(url))
         }
     }
 

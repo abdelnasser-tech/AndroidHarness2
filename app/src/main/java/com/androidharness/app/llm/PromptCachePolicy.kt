@@ -94,7 +94,9 @@ internal object PromptCachePolicy {
     fun recordBurst(key: String, nowMs: Long = System.currentTimeMillis()): Int {
         val deque = burstWindows.computeIfAbsent(key) { ArrayDeque() }
         synchronized(deque) {
-            while (deque.isNotEmpty() && nowMs - deque.first() > 60_000) deque.removeFirst()
+            // Expire the rolling window and drop far-future stamps left by a
+            // clock rollback, which would otherwise block expiry forever.
+            while (deque.isNotEmpty() && (nowMs - deque.first() > 60_000 || deque.first() - nowMs > 60_000)) deque.removeFirst()
             deque.addLast(nowMs)
             return deque.size
         }

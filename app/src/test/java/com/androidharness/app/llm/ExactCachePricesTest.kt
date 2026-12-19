@@ -27,7 +27,7 @@ class ExactCachePricesTest {
         }""")
         try {
             ModelsDev.replaceForTesting(parsed.entries, parsed.providers)
-            assertEquals(ModelsDev.CachePrices(0.0, 0.0, 0.0, 0.0), ModelsDev.exactCachePrices("https://free.example/v1", "model"))
+            assertEquals("free=${ModelsDev.exactCachePrices("https://free.example/v1", "model")}", ModelsDev.CachePrices(0.0, 0.0, 0.0, 0.0), ModelsDev.exactCachePrices("https://free.example/v1", "model"))
             assertEquals(ModelsDev.CachePrices(2.0, 0.5, null, 5.0), ModelsDev.exactCachePrices("https://paid.example/v1", "model"))
             assertEquals(ModelsDev.CachePrices(2.0, null, null, 5.0), ModelsDev.exactCachePrices("https://free.example/v1", "unknown-cache"))
             assertNull(ModelsDev.exactCachePrices("https://other.example/v1", "model"))

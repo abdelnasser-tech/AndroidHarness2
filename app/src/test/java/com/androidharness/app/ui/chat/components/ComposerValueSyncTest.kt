@@ -84,6 +84,27 @@ class ComposerValueSyncTest {
         assertFalse(sync.onCallerValue(value("How are ")))
     }
 
+    @Test fun `clear after send to the initial empty value is an external edit`() {
+        val sync = ComposerValueSync(value(""))
+        assertTrue(sync.onFieldValue(value("hello")))
+        assertFalse(sync.onCallerValue(value("hello")))
+        // The initial empty text was never a pending echo, so clearing to
+        // it after send must reach the field.
+        assertTrue(sync.onCallerValue(value("")))
+        assertFalse(sync.onFieldValue(value("")))
+    }
+
+    @Test fun `genuine revert to an already echoed text is an external edit`() {
+        val sync = ComposerValueSync(value(""))
+        assertTrue(sync.onFieldValue(value("How")))
+        assertFalse(sync.onCallerValue(value("How")))
+        assertTrue(sync.onFieldValue(value("How are")))
+        assertFalse(sync.onCallerValue(value("How are")))
+        // Echo of "How" was already consumed; caller setting it again is
+        // a real edit (undo, repeat pick), not a lagging echo.
+        assertTrue(sync.onCallerValue(value("How")))
+    }
+
     @Test fun `yandex ime detection is package scoped`() {
         assertTrue(isYandexIme("ru.yandex.androidkeyboard/.YandexKeyboard"))
         assertTrue(isYandexIme("com.yandex.keyboard/.Ime"))

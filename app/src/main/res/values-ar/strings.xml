@@ -1461,8 +1461,6 @@
     <string name="settings_memory_tail_cap_full">Full (up to about %1$d tokens)</string>
     <string name="settings_memory_tail_cap_compact">Compact (up to about %1$d tokens)</string>
     <string name="settings_memory_tail_cap_desc">Compact halves the memory block on large context windows. It is resent uncached every round, so compact can save up to about 3,000 uncached tokens per round. Tradeoff: fewer lower-ranked memories are supplied up front; omitted memories stay searchable and the model can recall them.</string>
-    <string name="ui_cache_savings_this_turn">"Cache savings this turn: %1$s"</string>
-    <string name="ui_estimated_total_input_including_cached_uncached_and">"Estimated total input including cached, uncached and cache writes, excluding output."</string>
     <string name="fallback_cost_approval_title">Expensive fallback model</string>
     <string name="fallback_cost_allow_once">Allow once</string>
     <string name="fallback_cost_decline">Decline</string>

@@ -110,7 +110,7 @@ class StreamRetrierTest {
             emitEvent = {}, sleep = {}, onTerminalFailure = { recoverable = it },
         )
         // IOException is possible-duplicate billing risk: one resend only.
-        assertEquals(2, requests)
+        assertEquals("requests=$requests recoverable=$recoverable", 2, requests)
         assertEquals(true, recoverable)
     }
 

@@ -1847,4 +1847,6 @@
     <string name="lms_field_prompt_threads">"पढ़ने की गति"</string>
     <string name="lms_field_prompt_threads_help">"आपका संदेश पढ़ते समय CPU कोर।"</string>
     <string name="lms_unit_cores">"कोर"</string>
+    <string name="ui_cache_savings_this_turn">"Cache savings this turn: %1$s"</string>
+    <string name="ui_estimated_total_input_including_cached_uncached_and">"Estimated total input including cached, uncached and cache writes, excluding output."</string>
 </resources>

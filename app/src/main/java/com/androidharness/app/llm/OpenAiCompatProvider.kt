@@ -353,7 +353,7 @@ class OpenAiCompatProvider(
                 ?: usage["cache_creation_tokens"]?.primitiveOrAbsent()?.intOrNull
                 ?: 0
             if (input != null || output != null) {
-                println("HarnessUsage: Parsed usage: input=$input, output=$output, cached=$cachedResolved, cacheWrite=$cacheWrite, raw=$usage")
+                android.util.Log.i("HarnessUsage", "parsed input=$input output=$output cached=$cachedResolved cacheWrite=$cacheWrite")
                 events += StreamEvent.Usage(input ?: 0, output ?: 0, cachedResolved ?: 0, cacheWrite, cacheReported = cachedResolved != null || cacheMiss != null,
                     reasoningTokens = (usage["completion_tokens_details"] ?: usage["output_tokens_details"])
                         ?.jsonObjectOrAbsent()?.get("reasoning_tokens")?.primitiveOrAbsent()?.intOrNull)
