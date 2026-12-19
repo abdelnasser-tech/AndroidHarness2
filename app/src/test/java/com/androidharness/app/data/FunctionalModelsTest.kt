@@ -142,4 +142,60 @@ class FunctionalModelsTest {
                 "execution", "tool_calls", "memory", "assistant"),
             FunctionalFunction.entries.map { it.key })
     }
+
+    private val metaSpark = ProviderConfig(
+        "meta", "Meta Spark", ProviderType.OPENAI_RESPONSES,
+        "https://api.meta.ai/v1", "muse-spark-1.3")
+
+    @Test
+    fun `meta aux defaults set only unset memory and assistant`() {
+        val config = FunctionalModelsConfig(models = mapOf(
+            "chat" to FunctionalModelConfig(providerId = "main", model = "main-model"),
+            "code" to FunctionalModelConfig(providerId = "main", model = "coder"),
+            "planning" to FunctionalModelConfig(providerId = "main", model = "planner"),
+            "execution" to FunctionalModelConfig(providerId = "main", model = "exec"),
+            "assistant" to FunctionalModelConfig(providerId = "cheap", model = "tiny"),
+        ))
+        val next = MetaAuxEmberDefaults.apply(config, listOf(main, metaSpark))!!
+        // Unset aux defaults to Ember on the Meta provider (key reused).
+        assertEquals("meta", next.forFunction(FunctionalFunction.MEMORY)?.providerId)
+        assertEquals("muse-ember-1.1", next.forFunction(FunctionalFunction.MEMORY)?.model)
+        // Explicit aux override preserved.
+        assertEquals("cheap", next.forFunction(FunctionalFunction.ASSISTANT)?.providerId)
+        assertEquals("tiny", next.forFunction(FunctionalFunction.ASSISTANT)?.model)
+        // Main functions never downgraded.
+        assertEquals("main-model", next.forFunction(FunctionalFunction.CHAT)?.model)
+        assertEquals("coder", next.forFunction(FunctionalFunction.CODE)?.model)
+        assertEquals("planner", next.forFunction(FunctionalFunction.PLANNING)?.model)
+        assertEquals("exec", next.forFunction(FunctionalFunction.EXECUTION)?.model)
+        // Nothing left to default on a second apply.
+        assertNull(MetaAuxEmberDefaults.apply(next, listOf(main, metaSpark)))
+    }
+
+    @Test
+    fun `meta aux defaults require exact meta origin`() {
+        val lookalikes = listOf(
+            metaSpark.copy(id = "a", baseUrl = "https://api.meta.ai.example.com/v1"),
+            metaSpark.copy(id = "b", baseUrl = "http://api.meta.ai/v1"),
+            metaSpark.copy(id = "c", baseUrl = "https://api.meta.ai:8443/v1"),
+            metaSpark.copy(id = "d", baseUrl = "https://api.meta.ai/v2"),
+            metaSpark.copy(id = "e", type = ProviderType.ANTHROPIC),
+        )
+        assertNull(MetaAuxEmberDefaults.apply(FunctionalModelsConfig(), lookalikes))
+        // Trailing slash and explicit default port still count as Meta.
+        val ok = metaSpark.copy(baseUrl = "https://api.meta.ai:443/v1/")
+        val next = MetaAuxEmberDefaults.apply(FunctionalModelsConfig(), listOf(ok))!!
+        assertEquals("muse-ember-1.1", next.forFunction(FunctionalFunction.ASSISTANT)?.model)
+    }
+
+    @Test
+    fun `meta aux defaults prefer enabled ember provider`() {
+        val disabledEmber = metaSpark.copy(
+            id = "ember-off", model = "muse-ember-1.1", enabled = false)
+        val enabledEmber = metaSpark.copy(id = "ember-on", model = "muse-ember-1.1")
+        val picked = MetaAuxEmberDefaults.findMetaProvider(
+            listOf(metaSpark, disabledEmber, enabledEmber))
+        assertEquals("ember-on", picked?.id)
+        assertNull(MetaAuxEmberDefaults.apply(FunctionalModelsConfig(), listOf(main, cheap)))
+    }
 }

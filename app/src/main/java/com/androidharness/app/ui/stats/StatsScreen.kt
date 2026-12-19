@@ -38,7 +38,7 @@ import kotlinx.coroutines.flow.combine
 import com.androidharness.app.ui.common.TextButton
 
 private enum class StatsSort(val label: String) { TOKENS("Tokens"), PRICE("Price"), REQUESTS("Requests") }
-private data class UsageView(val stats: StatsSnapshot = StatsSnapshot(), val code: CodeActivityTotals = CodeActivityTotals())
+private data class UsageView(val stats: StatsSnapshot = StatsSnapshot(), val code: CodeActivityTotals = CodeActivityTotals(), val dashboard: CostDashboardSummary = CostDashboardSummary())
 
 @Composable
 fun StatsScreen(container: AppContainer, onBack: () -> Unit) = StatsScreen(container.sessions, onBack)
@@ -58,8 +58,8 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
     }
     val window = range.window(now)
     val flow = remember(repository, window, range) {
-        combine(repository.sessions, repository.statsUsageBetween(window.since, window.until), repository.codeActivityBetween(window.since, window.until)) { sessions, usage, code ->
-            UsageView(statsSnapshot(usage, sessions.takeIf { range == StatsRange.LIFETIME }), code)
+        combine(repository.sessions, repository.statsUsageBetween(window.since, window.until), repository.codeActivityBetween(window.since, window.until), repository.usageEventsBetween(window.since, window.until)) { sessions, usage, code, rows ->
+            UsageView(statsSnapshot(usage, sessions.takeIf { range == StatsRange.LIFETIME }), code, costDashboardSummary(rows))
         }
     }
     val view = key(window, range) { flow.collectAsStateWithLifecycle(initialValue = UsageView()).value }
@@ -110,6 +110,43 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
                         UsageMetric("Cache hit rate", if (bundle.input > 0) "${"%.1f".format(bundle.cached.toDouble() / bundle.input * 100)}%" else "—", Modifier.weight(1f))
                     }
                     if (knownPrices.size < models.size) Text(uiContext.getString(R.string.ui_cost_includes_models_with_known_list_prices), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            UsageCard {
+                val dash = view.dashboard
+                Text("Cost and cache", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (range == StatsRange.LIFETIME) Text("Counts dated per-request records only; older undated session totals in the summary above are not included here.",
+                    style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                if (dash.requests == 0) {
+                    Text("No recorded requests in this period. Use one model and one key in a long chat, then check back: hit rate needs recorded usage, not a guess.",
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        UsageMetric("Cache hit (weighted)" + if (dash.partial) " · partial" else "",
+                            dash.hitRatePercent?.let { com.androidharness.app.ui.chat.cachePercentage(dash.cached, dash.validInput) + "%" } ?: "—",
+                            Modifier.weight(1f))
+                        UsageMetric("Est. input cost" + if (dash.unknownCostRows > 0) " + unknown" else "",
+                            dashMoney(dash.knownInputCost), Modifier.weight(1f))
+                    }
+                    Text("${dash.cached} of ${dash.validInput} valid input tokens served from cache; ${dash.uncached} uncached, ${dash.cacheWrite} cache writes. Input cost excludes output.",
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        UsageMetric("Cache savings" + if (dash.unknownSavingsRows > 0) " + unknown" else "",
+                            dashMoney(dash.knownSavings), Modifier.weight(1f))
+                        UsageMetric("Requests · unknown usage", "${dash.requests} · ${dash.unknownRequests}", Modifier.weight(1f))
+                    }
+                    dash.noCacheMultiple?.let {
+                        Text("Without cache this would have cost about ${"%.2f".format(it)}x as much on priced rows.",
+                            style = MaterialTheme.typography.bodySmall, color = green)
+                    }
+                    if (dash.unknownRequests > 0) Text("${dash.unknownRequests} request(s) did not report valid cache usage (${dash.unknownInput} input tokens); excluded from the hit rate, never counted as a miss.",
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    if (dash.unknownPriceRows > 0) Text("${dash.unknownPriceRows} request(s), ${dash.unknownPriceInput} input tokens, on models with no price known; tokens shown, no dollar estimate guessed.",
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    val hit = dash.hitRatePercent
+                    if (hit != null && hit < 70.0 && dash.validRequests >= 5 && dash.validInput >= 500_000) Text(
+                        "Cache hit rate is under 70% in this period (${dash.cached} of ${dash.validInput} tokens). Check for prefix churn, model switches, or key rotation.",
+                        style = MaterialTheme.typography.bodySmall, color = scheme.error)
                 }
             }
             UsageCard {
@@ -207,6 +244,14 @@ private fun UsageCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 private fun lineCount(value: Long): String = java.text.NumberFormat.getIntegerInstance().format(value)
+
+/** Money with enough precision for sub-cent Ember turns; never rounds a real cost to $0.00. */
+private fun dashMoney(cost: Double): String = when {
+    cost == 0.0 -> "$0"
+    cost < 0.0001 -> "<$0.0001"
+    cost < 1.0 -> "$" + "%.4f".format(cost)
+    else -> "$" + "%.2f".format(cost)
+}
 
 @Composable
 private fun UsageMetric(label: String, value: String, modifier: Modifier = Modifier) {

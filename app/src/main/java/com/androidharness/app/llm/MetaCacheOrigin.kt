@@ -7,15 +7,75 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * guard apply only here: https, host api.meta.ai, default port, /v1 path.
  * Lookalike hosts, userinfo tricks, plain http, nonstandard ports, and
  * custom paths are custom endpoints and get none of the Meta treatment.
+ *
+ * Equivalent spellings of the exact origin (uppercase scheme/host, an
+ * explicit :443, a trailing slash, surrounding whitespace) are normalized
+ * to [CANONICAL] instead of silently losing cache fields. Near misses that
+ * look like Meta but are not the exact origin produce a visible warning,
+ * because silently paying uncached rates is a money bug, not a style issue.
  */
 internal object MetaCacheOrigin {
-    fun isMeta(baseUrl: String): Boolean {
-        val url = baseUrl.trim().toHttpUrlOrNull() ?: return false
-        return url.scheme == "https" &&
+    const val CANONICAL = "https://api.meta.ai/v1"
+
+    fun isMeta(baseUrl: String): Boolean = normalize(baseUrl) != null
+
+    /**
+     * Canonical form when [baseUrl] is the exact Meta origin in any
+     * equivalent spelling, else null. Query, fragment, and userinfo are
+     * rejected: they are never part of a base URL and can smuggle a
+     * different destination past a casual read.
+     */
+    fun normalize(baseUrl: String): String? {
+        val url = baseUrl.trim().toHttpUrlOrNull() ?: return null
+        val exact = url.scheme == "https" &&
             url.host == "api.meta.ai" &&
             url.port == 443 &&
             url.username.isEmpty() && url.password.isEmpty() &&
+            url.query == null && url.fragment == null &&
             url.encodedPath.trimEnd('/') == "/v1"
+        return if (exact) CANONICAL else null
+    }
+
+    /** True when the spelling differs from canonical but means the same origin. */
+    fun needsNormalization(baseUrl: String): Boolean =
+        normalize(baseUrl) != null && baseUrl.trim() != CANONICAL
+
+    /**
+     * Warning for a base URL that looks like Meta but is not the exact
+     * origin, so cache fields will not be sent. Null for the exact origin
+     * (any equivalent spelling) and for unrelated custom endpoints, which
+     * are a legitimate choice and need no nagging.
+     */
+    fun originWarning(baseUrl: String): String? {
+        if (isMeta(baseUrl)) return null
+        val url = baseUrl.trim().toHttpUrlOrNull() ?: return null
+        val looksMeta = url.host == "api.meta.ai" || url.host.endsWith(".meta.ai") ||
+            url.host.startsWith("api.meta.ai.")
+        if (!looksMeta) return null
+        return "This looks like the Meta endpoint but is not exactly $CANONICAL, " +
+            "so prompt-cache fields will not be sent and requests may bill at " +
+            "uncached rates. Use $CANONICAL for Meta cache routing."
+    }
+
+    /**
+     * Warning for manually entered Meta model IDs with known money traps.
+     * Only applies on the exact Meta origin; the same string on another
+     * provider is that provider's business.
+     */
+    fun modelWarning(baseUrl: String, model: String): String? {
+        if (!isMeta(baseUrl)) return null
+        val id = model.trim().lowercase()
+        return when {
+            id == "muse-ember-1.0" ->
+                "muse-ember-1.0 bills long-context rates on the full request " +
+                    "above 200k input tokens. muse-ember-1.1 has no " +
+                    "long-context premium and is cheaper at large context."
+            id.contains("contributor") ->
+                "Contributor model IDs were removed from the Meta Model API " +
+                    "on Dec 16, 2026 and requests to them fail. Use the " +
+                    "standard model ID or muse-ember-1.1."
+            else -> null
+        }
     }
 
     /**

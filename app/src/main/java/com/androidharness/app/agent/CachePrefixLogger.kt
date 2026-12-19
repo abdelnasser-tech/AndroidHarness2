@@ -32,6 +32,10 @@ object CachePrefixLogger {
         },
     )
     private val requestCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val lastDiffs = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Sanitized firstDiff label of the session's latest request, for usage-row persistence. */
+    fun lastFirstDiff(sessionId: String): String? = lastDiffs[sessionId]
 
     private fun enabled(): Boolean = Log.isLoggable(TAG, Log.DEBUG)
 
@@ -41,14 +45,20 @@ object CachePrefixLogger {
         tools: List<ToolSchema>,
         messages: List<ChatMessage>,
     ) {
-        if (!enabled()) return
+        // Always computed so the label can persist on the usage row in
+        // release builds; only the log line stays DEBUG-gated. Hashes and
+        // counts only, and the stored label is sanitized (a raw system
+        // firstDiff embeds a prompt heading, which must never persist).
         val req = requestCounts.merge(sessionId, 1, Int::plus) ?: 1
         val current = snapshot(systemPrompt, tools, messages)
         val prev = snapshots.put(sessionId, current)
+        val diff = if (prev == null) "firstRequest" else firstDiff(prev, current, messages)
+        com.androidharness.app.llm.CacheDiagnostics.sanitizeFirstDiff(diff)
+            ?.let { lastDiffs[sessionId] = it }
+        if (!enabled()) return
         val base = "session=${sessionId.take(8)} req=$req sections=${current.sections.size} " +
             "tools=${tools.size} msgs=${messages.size}"
-        Log.d(TAG, if (prev == null) "$base firstRequest"
-            else "$base firstDiff=${firstDiff(prev, current, messages)}")
+        Log.d(TAG, if (prev == null) "$base firstRequest" else "$base firstDiff=$diff")
     }
 
     fun recordUsage(sessionId: String, cachedTokens: Int, inputTokens: Int) {
@@ -61,6 +71,7 @@ object CachePrefixLogger {
     fun clearSession(sessionId: String) {
         snapshots.remove(sessionId)
         requestCounts.remove(sessionId)
+        lastDiffs.remove(sessionId)
     }
 
     internal fun snapshot(

@@ -779,7 +779,8 @@ class RunManager(
                     workspace = runWorkspace,
                     options = RequestOptions(maxOutputTokens = runMaxOutputTokens, thinking = runThinking,
                         modelCatalogs = providers.catalogs.first(), customReasoning = reasoningPrefs.reasoningConfigs,
-                        customThinkingLevels = customLevels, temperature = runTemperature),
+                        customThinkingLevels = customLevels, temperature = runTemperature,
+                        metaCacheRetention24h = reasoningPrefs.metaCacheRetention24h),
                     maxContextTokens = contextLimit,
                     autoCompactTokens = { controls.flow(sid).value.autoCompactTokens
                         ?: settings.settings.first().autoCompactTokens },
@@ -1147,6 +1148,7 @@ class RunManager(
                     turnId = turnId,
                     cacheReported = event.cacheReported,
                     cachePrices = event.cachePrices,
+                    diagnostics = event.diagnostics,
                 )
             }
 
@@ -1725,7 +1727,7 @@ class RunManager(
                 sessions.addUsage(sid, inputTokens.toLong(), outputTokens.toLong(), cachedInputTokens.toLong(), cacheWriteTokens.toLong())
                 sessions.recordUsage(sid, providerName, model, inputTokens.toLong(), outputTokens.toLong(),
                     cachedInputTokens.toLong(), cacheWriteTokens.toLong(), turnId = turnId,
-                    cacheReported = cacheReported, cachePrices = cachePrices)
+                    cacheReported = cacheReported, cachePrices = cachePrices, diagnostics = diagnostics)
             }
             if (event is SideEvent.ProviderChanged) controls.update(sid) { it.copy(usedProviderIds = it.usedProviderIds + event.config.id) }
         }.flowOn(Dispatchers.IO + fallback)
@@ -1821,7 +1823,7 @@ class RunManager(
                 sessions.addUsage(sid, inputTokens.toLong(), outputTokens.toLong(), cachedInputTokens.toLong(), cacheWriteTokens.toLong())
                 sessions.recordUsage(sid, providerName, model, inputTokens.toLong(), outputTokens.toLong(),
                     cachedInputTokens.toLong(), cacheWriteTokens.toLong(), turnId = turnId,
-                    cacheReported = cacheReported, cachePrices = cachePrices)
+                    cacheReported = cacheReported, cachePrices = cachePrices, diagnostics = diagnostics)
             }
         }.flowOn(Dispatchers.IO)
     }
@@ -1975,7 +1977,7 @@ class RunManager(
                         sessions.addUsage(sid, inputTokens.toLong(), outputTokens.toLong(), cachedInputTokens.toLong(), cacheWriteTokens.toLong())
                         sessions.recordUsage(sid, providerName, model, inputTokens.toLong(), outputTokens.toLong(),
                             cachedInputTokens.toLong(), cacheWriteTokens.toLong(), turnId = usageTurn,
-                            cacheReported = cacheReported, cachePrices = cachePrices)
+                            cacheReported = cacheReported, cachePrices = cachePrices, diagnostics = diagnostics)
                         controls.update(sid) { it.copy(usedTokens = it.usedTokens + inputTokens + outputTokens) }
                     }
                     is SideEvent.Failed -> failure = event.message

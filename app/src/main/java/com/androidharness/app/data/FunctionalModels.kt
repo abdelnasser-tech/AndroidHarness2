@@ -236,3 +236,59 @@ object FunctionalModelResolver {
         )
     }
 }
+
+/**
+ * Explicit, opt-in Meta aux defaults. This never runs automatically and
+ * never touches Chat, Code, Planning, or Execution: the main model is the
+ * user's explicit choice and is never silently downgraded. When the user
+ * taps the Settings action, only unset auxiliary functions (Memory /
+ * compaction and Assistant) are pointed at muse-ember-1.1 on an existing
+ * exact-origin Meta provider, reusing that provider's key. Ember 1.1 is
+ * $0.07/$0.002/$0.35 per 1M tokens versus Spark $1.25/$0.15/$4.25
+ * (dev.meta.ai, Dec 2026), and unlike Ember 1.0 it has no long-context
+ * tier. Existing explicit overrides are preserved.
+ */
+object MetaAuxEmberDefaults {
+    const val MODEL = "muse-ember-1.1"
+    val AUX_FUNCTIONS: List<FunctionalFunction> =
+        listOf(FunctionalFunction.MEMORY, FunctionalFunction.ASSISTANT)
+
+    /** Exact-origin Meta provider, enabled first, Ember-model first. */
+    fun findMetaProvider(providers: List<ProviderConfig>): ProviderConfig? =
+        providers
+            .filter {
+                it.type in setOf(
+                    com.androidharness.app.llm.ProviderType.OPENAI_COMPAT,
+                    com.androidharness.app.llm.ProviderType.OPENAI_RESPONSES,
+                ) && com.androidharness.app.llm.PromptCachePolicy.isMeta(it.baseUrl)
+            }
+            .sortedWith(
+                compareByDescending<ProviderConfig> { it.enabled }
+                    .thenByDescending { it.model == MODEL },
+            )
+            .firstOrNull()
+
+    /**
+     * Returns the config with unset aux functions defaulted to Ember, or
+     * null when there is no Meta provider or nothing left to default.
+     * Main functions and explicit aux overrides are returned untouched.
+     */
+    fun apply(
+        config: FunctionalModelsConfig,
+        providers: List<ProviderConfig>,
+    ): FunctionalModelsConfig? {
+        val meta = findMetaProvider(providers) ?: return null
+        var next = config
+        var changed = false
+        for (function in AUX_FUNCTIONS) {
+            if (next.forFunction(function) == null) {
+                next = next.withFunction(
+                    function,
+                    FunctionalModelConfig(providerId = meta.id, model = MODEL),
+                )
+                changed = true
+            }
+        }
+        return if (changed) next else null
+    }
+}

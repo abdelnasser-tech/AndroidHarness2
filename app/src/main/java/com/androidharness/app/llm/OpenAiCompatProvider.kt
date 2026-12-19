@@ -190,7 +190,7 @@ class OpenAiCompatProvider(
                         PromptCachePolicy.prefixHash(systemPrompt, tools.map { it.name }),
                     ))
                 }
-                if (options.cacheStrip < 1 && PromptCachePolicy.wantsRetention(options.cacheClass)) {
+                if (options.cacheStrip < 1 && PromptCachePolicy.wantsRetention(options.cacheClass, options.metaCacheRetention24h)) {
                     put("prompt_cache_retention", "24h")
                 }
                 put("safety_identifier", PromptCachePolicy.safetyIdentifier)

@@ -53,7 +53,7 @@ object ModelsDev {
     )
 
     /** Explicit catalog rates only, USD per million tokens. */
-    data class CachePrices(val input: Double, val read: Double?, val write: Double?)
+    data class CachePrices(val input: Double, val read: Double?, val write: Double?, val output: Double? = null)
 
     /** Per-model thinking capability as the catalog reports it. */
     data class Entry(
@@ -267,6 +267,22 @@ object ModelsDev {
             .mapNotNull { entries[it.first.id]?.get(model)?.cachePrices }.distinct().singleOrNull()
     }
 
+    /**
+     * Meta Model API list prices, dev.meta.ai pricing checked Dec 19, 2026.
+     * Exact model ids only; unknown models get no estimate rather than a
+     * guessed one. No cache-write price is listed by Meta, so write stays
+     * null (unknown). Ember 1.0 bills the long-context tier in full above
+     * 200k input tokens.
+     */
+    fun metaCachePrices(model: String, inputTokens: Long): CachePrices? = when (model.lowercase()) {
+        "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1" -> CachePrices(1.25, 0.15, null, output = 4.25)
+        "muse-ember-1.1" -> CachePrices(0.07, 0.002, null, output = 0.35)
+        "muse-ember-1.0" -> if (inputTokens > 200_000) CachePrices(0.30, 0.012, null, output = 1.50)
+            else CachePrices(0.10, 0.004, null, output = 0.50)
+        "muse-wonder-1.0" -> CachePrices(4.00, 0.20, null, output = 20.00)
+        else -> null
+    }
+
     fun findCost(providerKey: String?, modelId: String?): ModelCost? {
         if (modelId.isNullOrBlank()) return null
         // Resellers list the same model id at every price from free promo to
@@ -363,7 +379,7 @@ object ModelsDev {
                 fun explicitRate(key: String) = costObj?.get(key)?.jsonPrimitive?.doubleOrNull
                     ?.takeIf { it.isFinite() && it >= 0 }
                 val cachePrices = explicitRate("input")?.let {
-                    CachePrices(it, explicitRate("cache_read"), explicitRate("cache_write"))
+                    CachePrices(it, explicitRate("cache_read"), explicitRate("cache_write"), explicitRate("output"))
                 }
                 val tools = (obj["tool_call"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
                 val images = ModelCatalog.inputImages((obj["modalities"] as? JsonObject)?.get("input"))

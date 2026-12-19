@@ -615,8 +615,12 @@ class SessionRepository(
         turnId: String? = null,
         cacheReported: Boolean = false,
         cachePrices: com.androidharness.app.llm.ModelsDev.CachePrices? = null,
+        diagnostics: com.androidharness.app.llm.CacheDiagnostics? = null,
     ) {
         if (model.isBlank()) return
+        // Re-sanitize at the storage boundary: only allowlisted labels and
+        // bounded numbers may persist, whatever the caller handed over.
+        val diag = diagnostics?.sanitized()
         db.dao().insertUsageEvent(
             com.androidharness.app.data.db.UsageEventEntity(
                 sessionId = sessionId,
@@ -631,6 +635,12 @@ class SessionRepository(
                 inputPrice = cachePrices?.input,
                 cacheReadPrice = cachePrices?.read,
                 cacheWritePrice = cachePrices?.write,
+                protocol = diag?.protocol,
+                cacheClass = diag?.cacheClass,
+                firstDiff = diag?.firstDiff,
+                outputPrice = diag?.outputPrice ?: cachePrices?.output?.takeIf { it.isFinite() && it >= 0 },
+                downgradeLevel = diag?.downgradeLevel ?: 0,
+                attemptKind = diag?.attemptKind,
                 createdAt = System.currentTimeMillis(),
             )
         )
@@ -818,6 +828,10 @@ class SessionRepository(
     /** Stats windows use each request's date, independently of chat activity. */
     fun statsUsageBetween(since: Long, until: Long): Flow<List<com.androidharness.app.data.db.StatsUsagePojo>> =
         db.dao().statsUsageBetween(since, until)
+
+    /** Raw usage rows in a window for weighted cache/cost aggregation. */
+    fun usageEventsBetween(since: Long, until: Long): Flow<List<com.androidharness.app.data.db.UsageEventEntity>> =
+        db.dao().usageEventsBetween(since, until)
 
     suspend fun setCompaction(sessionId: String, summary: String, before: Long) {
         db.dao().setCompaction(sessionId, summary, before)

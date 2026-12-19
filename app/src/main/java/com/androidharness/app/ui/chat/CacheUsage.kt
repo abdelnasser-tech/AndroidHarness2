@@ -115,19 +115,9 @@ internal fun cacheSavings(row: UsageEventEntity, price: ModelsDev.CachePrices?):
     return cached * (price.input - price.read) / 1_000_000.0
 }
 
-/**
- * Meta Model API list prices, dev.meta.ai pricing checked Dec 19, 2026.
- * Exact model ids only; unknown models get no estimate rather than a guessed one.
- * No cache-write price is listed by Meta, so write stays null (unknown).
- */
-internal fun metaCachePrices(model: String, inputTokens: Long): ModelsDev.CachePrices? = when (model.lowercase()) {
-    "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1" -> ModelsDev.CachePrices(1.25, 0.15, null)
-    "muse-ember-1.1" -> ModelsDev.CachePrices(0.07, 0.002, null)
-    "muse-ember-1.0" -> if (inputTokens > 200_000) ModelsDev.CachePrices(0.30, 0.012, null)
-        else ModelsDev.CachePrices(0.10, 0.004, null)
-    "muse-wonder-1.0" -> ModelsDev.CachePrices(4.00, 0.20, null)
-    else -> null
-}
+/** Meta list prices live in ModelsDev so usage persistence and UI share one table. */
+internal fun metaCachePrices(model: String, inputTokens: Long): ModelsDev.CachePrices? =
+    ModelsDev.metaCachePrices(model, inputTokens)
 
 /**
  * The price saved with the request when its endpoint matched the catalog exactly; otherwise the
@@ -135,7 +125,7 @@ internal fun metaCachePrices(model: String, inputTokens: Long): ModelsDev.CacheP
  * nothing at all when the catalog does not know the model. Local models are free.
  */
 internal fun cachePricesFor(row: UsageEventEntity): ModelsDev.CachePrices? {
-    row.inputPrice?.let { return ModelsDev.CachePrices(it, row.cacheReadPrice, row.cacheWritePrice) }
+    row.inputPrice?.let { return ModelsDev.CachePrices(it, row.cacheReadPrice, row.cacheWritePrice, row.outputPrice) }
     metaCachePrices(row.model, row.inputTokens)?.let { return it }
     if (com.androidharness.app.local.LocalModelCatalog.isLocal(row.model)) return ModelsDev.CachePrices(0.0, 0.0, 0.0)
     val cost = ModelsDev.findCost(null, row.model) ?: return null

@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.androidharness.app.ui.common.ProviderMark
 import com.androidharness.app.ui.common.SecureDialogEffect
 import com.androidharness.app.R
+import com.androidharness.app.llm.MetaCacheOrigin
 import com.androidharness.app.llm.ModelCatalog
 import com.androidharness.app.llm.ModelEntry
 import com.androidharness.app.llm.ModelsDev
@@ -429,6 +430,15 @@ internal fun ProviderSheetContent(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
+                        MetaCacheOrigin.originWarning(baseUrl)?.let { warning ->
+                            Text(warning, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error)
+                        }
+                        if (MetaCacheOrigin.needsNormalization(baseUrl)) {
+                            Text("Meta endpoint recognized; it will be saved as ${MetaCacheOrigin.CANONICAL} so prompt-cache fields are sent.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
 
                     if (requiresKey || keyPool.keys.any { it.value.isNotEmpty() }) {
@@ -506,6 +516,11 @@ internal fun ProviderSheetContent(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(8.dp))
+                    MetaCacheOrigin.modelWarning(effectiveBaseUrl, model.ifBlank { modelQuery })?.let { warning ->
+                        Text(warning, style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(bottom = 8.dp))
+                    }
                     val q = modelQuery.trim()
                     val filtered = remember(displayModels, q) {
                         val lower = q.lowercase()
@@ -566,7 +581,7 @@ internal fun ProviderSheetContent(
                         Button(
                             onClick = {
                                 val finalName = name.ifBlank { selectedLabel }
-                                onSave(finalName, effectiveType, effectiveBaseUrl.trim(), model.trim(), keyPool,
+                                onSave(finalName, effectiveType, MetaCacheOrigin.normalize(effectiveBaseUrl) ?: effectiveBaseUrl.trim(), model.trim(), keyPool,
                                     com.androidharness.app.llm.ProviderHeaders.normalized(headers))
                             },
                             enabled = model.isNotBlank() && headersValid && keysValid,

@@ -2732,6 +2732,7 @@ class ChatViewModel(
                     thinkingOverride = resolvedMemory?.takeIf {
                         it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.thinking,
                     temperature = resolvedMemory?.temperature,
+                    metaCacheRetention24h = functionalSettings.metaCacheRetention24h,
                     maxSummaryTokens = resolvedMemory?.takeIf {
                         it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.maxTokens,
                     progress = { note -> if (sessionId == sid) _state.update { it.copy(compactionNote = note) } },
@@ -2741,7 +2742,9 @@ class ChatViewModel(
                                 event.cachedInputTokens.toLong(), event.cacheWriteTokens.toLong())
                             c.sessions.recordUsage(sid, cfg.name, cfg.model, event.inputTokens.toLong(), event.outputTokens.toLong(),
                                 event.cachedInputTokens.toLong(), event.cacheWriteTokens.toLong(),
-                                cacheReported = event.cacheReported, cachePrices = com.androidharness.app.llm.ModelsDev.exactCachePrices(cfg.baseUrl, cfg.model))
+                                cacheReported = event.cacheReported, cachePrices = com.androidharness.app.llm.ModelsDev.exactCachePrices(cfg.baseUrl, cfg.model),
+                                diagnostics = com.androidharness.app.agent.cacheDiagnosticsFor(cfg,
+                                    com.androidharness.app.llm.RequestOptions(cacheClass = "compaction"), event.inputTokens))
                         }
                         // Keep the snapshot unchanged until its summary is committed.
                         is com.androidharness.app.llm.StreamEvent.ProviderChanged -> {

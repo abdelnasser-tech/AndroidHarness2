@@ -192,7 +192,10 @@ data class SnippetEntity(
 )
 
 /** One model request's token cost, attributed to its model, drives per-model stats. */
-@Entity(tableName = "usage_events", indices = [Index("sessionId")])
+@Entity(
+    tableName = "usage_events",
+    indices = [Index("sessionId"), Index(value = ["protocol", "cacheClass", "createdAt"])],
+)
 data class UsageEventEntity(
     @PrimaryKey(autoGenerate = true) val rowId: Long = 0,
     val sessionId: String,
@@ -208,6 +211,14 @@ data class UsageEventEntity(
     val inputPrice: Double? = null,
     val cacheReadPrice: Double? = null,
     val cacheWritePrice: Double? = null,
+    // Cache diagnostics (v30): bounded labels/numbers only, never prompt
+    // text. See llm/CacheDiagnostics.kt; sanitized again at insert.
+    val protocol: String? = null,
+    val cacheClass: String? = null,
+    val firstDiff: String? = null,
+    val outputPrice: Double? = null,
+    @ColumnInfo(defaultValue = "0") val downgradeLevel: Int = 0,
+    val attemptKind: String? = null,
 )
 
 /** Per-file line-change stats from one editing tool call, "+N −M" chips in chat. */
@@ -746,6 +757,10 @@ interface HarnessDao {
     )
     fun statsUsageBetween(since: Long, until: Long): Flow<List<StatsUsagePojo>>
 
+    /** Raw per-request rows for the cost/cache dashboard; validity and pricing are per row. */
+    @Query("SELECT * FROM usage_events WHERE createdAt >= :since AND createdAt < :until ORDER BY createdAt ASC, rowId ASC")
+    fun usageEventsBetween(since: Long, until: Long): Flow<List<UsageEventEntity>>
+
     @Query(
         "SELECT providerName, model, SUM(inputTokens) AS inputTokens, " +
             "SUM(outputTokens) AS outputTokens, SUM(cachedTokens) AS cachedTokens, " +
@@ -901,13 +916,34 @@ interface HarnessDao {
         ChatAnswerVersionEntity::class,
         SavedAnswerEntity::class,
     ],
-    version = 29,
+    version = 30,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): HarnessDao
 
     companion object {
+        /**
+         * Additive only: six nullable/defaulted columns plus one index on
+         * usage_events. No table rebuild, no data rewrite, old rows keep
+         * NULL diagnostics (unknown, not zero). Column types/defaults must
+         * match the entity exactly or Room identity-hash validation fails
+         * and the destructive fallback in HarnessApp would wipe the DB.
+         */
+        val MIGRATION_29_30 = object : androidx.room.migration.Migration(29, 30) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE usage_events ADD COLUMN protocol TEXT")
+                db.execSQL("ALTER TABLE usage_events ADD COLUMN cacheClass TEXT")
+                db.execSQL("ALTER TABLE usage_events ADD COLUMN firstDiff TEXT")
+                db.execSQL("ALTER TABLE usage_events ADD COLUMN outputPrice REAL")
+                db.execSQL("ALTER TABLE usage_events ADD COLUMN downgradeLevel INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE usage_events ADD COLUMN attemptKind TEXT")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_usage_events_protocol_cacheClass_createdAt " +
+                        "ON usage_events(protocol, cacheClass, createdAt)"
+                )
+            }
+        }
         val MIGRATION_28_29 = object : androidx.room.migration.Migration(28, 29) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE memories ADD COLUMN triggerOnly INTEGER NOT NULL DEFAULT 0")

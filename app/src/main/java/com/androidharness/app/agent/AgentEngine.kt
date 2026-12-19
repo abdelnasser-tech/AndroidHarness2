@@ -48,6 +48,36 @@ enum class PermissionMode(val label: String) {
     FULL_ACCESS("Full access"),
 }
 
+/**
+ * Builds the persisted cache diagnostics for one usage row. Output price
+ * prefers the exact-endpoint catalog rate, then the Meta list table for
+ * exact Meta model ids; unknown stays null rather than guessed.
+ */
+internal fun cacheDiagnosticsFor(
+    config: ProviderConfig,
+    options: RequestOptions,
+    inputTokens: Int,
+    firstDiff: String? = null,
+): com.androidharness.app.llm.CacheDiagnostics {
+    val api = if (config.type == com.androidharness.app.llm.ProviderType.OPENAI_RESPONSES) "responses" else "chat"
+    val outputPrice = com.androidharness.app.llm.ModelsDev.exactCachePrices(config.baseUrl, config.model)?.output
+        ?: if (com.androidharness.app.llm.PromptCachePolicy.isMeta(config.baseUrl))
+            com.androidharness.app.llm.ModelsDev.metaCachePrices(config.model, inputTokens.toLong())?.output
+        else null
+    return com.androidharness.app.llm.CacheDiagnostics(
+        protocol = config.type.name,
+        cacheClass = options.cacheClass,
+        firstDiff = firstDiff,
+        outputPrice = outputPrice,
+        downgradeLevel = maxOf(
+            options.cacheStrip,
+            if (com.androidharness.app.llm.PromptCachePolicy.isMeta(config.baseUrl))
+                com.androidharness.app.llm.PromptCachePolicy.downgradeLevel(config.model, api) else 0,
+        ),
+        attemptKind = com.androidharness.app.llm.CacheDiagnostics.attemptKind(options.debugAttempt),
+    ).sanitized()
+}
+
 /** ACT executes tools; PLAN only allows inspection and must end with a plan. */
 enum class AgentMode { ACT, PLAN }
 
@@ -195,6 +225,8 @@ sealed interface AgentEvent {
         val parentCallId: String? = null,
         val providerKey: String? = null,
         val reasoningTokens: Int? = null,
+        /** Cache diagnostics persisted on the usage row; labels/numbers only. */
+        val diagnostics: com.androidharness.app.llm.CacheDiagnostics? = null,
     ) : AgentEvent
     /** A transient provider failure will be retried after [delayMs]. */
     data class Retrying(val attempt: Int, val delayMs: Long, val reason: String) : AgentEvent
@@ -841,6 +873,8 @@ class AgentEngine(
                                 reasoningTokens = event.reasoningTokens,
                                 providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(config.baseUrl),
                                 cachePrices = if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(config.id)) null else com.androidharness.app.llm.ModelsDev.exactCachePrices(config.baseUrl, config.model),
+                                diagnostics = cacheDiagnosticsFor(config, requestOptions, event.inputTokens,
+                                    CachePrefixLogger.lastFirstDiff(sessionId)),
                             )
                         )
                     }
@@ -1457,6 +1491,7 @@ class AgentEngine(
                                 providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(config.baseUrl),
                                 cachePrices = if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(config.id)) null
                                     else com.androidharness.app.llm.ModelsDev.exactCachePrices(config.baseUrl, config.model),
+                                diagnostics = cacheDiagnosticsFor(config, context.options, event.inputTokens),
                             )))
                         }
                         is StreamEvent.Done -> finishReason = event.finishReason
@@ -2527,6 +2562,7 @@ class AgentEngine(
                                 cachePrices = if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(config.id)) null else com.androidharness.app.llm.ModelsDev.exactCachePrices(config.baseUrl, config.model),
                                 parentCallId = parentCallId,
                                 providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(config.baseUrl),
+                                diagnostics = cacheDiagnosticsFor(config, subOptions, event.inputTokens),
                             ))
                         }
                         else -> {}
@@ -2672,13 +2708,16 @@ class AgentEngine(
                 maxSummaryTokens = resolvedMemory?.takeIf {
                     it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.maxTokens,
                 stallTimeoutMs = stallSettingMs(),
+                metaCacheRetention24h = cavemanSettings().metaCacheRetention24h,
                 progress = { emit(AgentEvent.Compacting(it)) },
                 event = { event, cfg -> when (event) {
                     is StreamEvent.ProviderChanged -> emit(AgentEvent.ProviderChanged(event.config, event.reason, event.persistSelection))
                     is StreamEvent.Retrying -> emit(AgentEvent.Retrying(event.attempt, event.delayMs, event.reason))
                     is StreamEvent.Usage -> emit(AgentEvent.Usage(event.inputTokens, event.outputTokens, event.cachedInputTokens,
                         event.cacheWriteTokens, cfg.model, cfg.name, event.cacheReported, com.androidharness.app.llm.ModelsDev.exactCachePrices(cfg.baseUrl, cfg.model),
-                        providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(cfg.baseUrl)))
+                        providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(cfg.baseUrl),
+                        diagnostics = cacheDiagnosticsFor(cfg,
+                            RequestOptions(cacheClass = "compaction"), event.inputTokens)))
                     else -> Unit
                 } })
             emit(AgentEvent.Compacted(summary, keepCount))

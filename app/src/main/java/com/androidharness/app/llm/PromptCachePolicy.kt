@@ -19,12 +19,7 @@ internal object PromptCachePolicy {
      * /v1 base path. A lookalike host, plain http, a custom port, or a
      * different path must never receive Meta cache fields.
      */
-    fun isMeta(baseUrl: String): Boolean {
-        val url = baseUrl.trim().toHttpUrlOrNull() ?: return false
-        return url.scheme == "https" && url.host == "api.meta.ai" &&
-            url.port == 443 && url.encodedPath.trimEnd('/') == "/v1" &&
-            url.username.isEmpty() && url.password.isEmpty()
-    }
+    fun isMeta(baseUrl: String): Boolean = MetaCacheOrigin.isMeta(baseUrl)
 
     // Meta documents prompt_cache_retention ("24h") on both /v1/responses
     // and /v1/chat/completions (protocol page and schema enum). It is a
@@ -65,9 +60,13 @@ internal object PromptCachePolicy {
             .joinToString("") { "%02x".format(it) }.take(32)
     }
 
-    /** Small one-off auxiliary classes do not request 24h retention. */
-    fun wantsRetention(cacheClass: String): Boolean =
-        cacheClass !in setOf("title", "improve", "aside", "automation") // subagent keeps 24h: parallel bursts reuse the shared head
+    /**
+     * Small one-off auxiliary classes do not request 24h retention, and
+     * neither does any request when the user turned retention off for
+     * sensitive chats. The cache key is unaffected either way.
+     */
+    fun wantsRetention(cacheClass: String, enabled: Boolean = true): Boolean =
+        enabled && cacheClass !in setOf("title", "improve", "aside", "automation") // subagent keeps 24h: parallel bursts reuse the shared head
 
 
     /**

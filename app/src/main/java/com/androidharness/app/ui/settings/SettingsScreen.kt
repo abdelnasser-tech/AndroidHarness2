@@ -2360,6 +2360,18 @@ private fun PrivacySection(container: AppContainer, settings: AppSettings, scope
                 },
             )
         }
+        item(onClick = { scope.launch { container.settings.setMetaCacheRetention24h(!settings.metaCacheRetention24h) } }) {
+            SettingsItemRow(
+                title = stringResource(R.string.meta_cache_retention_title),
+                subtitle = if (settings.metaCacheRetention24h) uiContext.getString(R.string.meta_cache_retention_on)
+                else uiContext.getString(R.string.meta_cache_retention_off),
+                leading = { SettingsIconBadge(Icons.Rounded.Timer, SettingsTone.PRIMARY) },
+                trailing = {
+                    Switch(checked = settings.metaCacheRetention24h,
+                        onCheckedChange = { scope.launch { container.settings.setMetaCacheRetention24h(it) } })
+                },
+            )
+        }
     }
 }
 
@@ -2521,6 +2533,22 @@ private fun FunctionalModelSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            // Explicit opt-in only: defaults unset Memory/Assistant to Meta
+            // Ember 1.1 on an existing Meta provider. Never touches Chat,
+            // Code, Planning or Execution, so the main model is never
+            // silently downgraded.
+            val auxEmber = com.androidharness.app.data.MetaAuxEmberDefaults
+                .apply(settings.functionalModels, providers)
+            if (auxEmber != null) {
+                TextButton(onClick = {
+                    scope.launch { container.settings.setFunctionalModels(auxEmber) }
+                }) {
+                    Text(
+                        "Use Meta Ember 1.1 for unset Memory / Assistant " +
+                            "($0.07/$0.002/$0.35 per 1M). Main model unchanged.",
+                    )
+                }
+            }
             com.androidharness.app.data.FunctionalFunction.entries.forEach { function ->
                 val entry = settings.functionalModels.forFunction(function)
                 val providerName = providers.firstOrNull { it.id == entry?.providerId }?.name

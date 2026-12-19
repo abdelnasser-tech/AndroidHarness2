@@ -1,6 +1,7 @@
 package com.androidharness.app.agent
 
 import com.androidharness.app.llm.ApiException
+import com.androidharness.app.llm.MetaCacheOrigin
 import com.androidharness.app.llm.ProviderTls
 import java.io.IOException
 
@@ -54,12 +55,7 @@ internal object RetryPolicy {
     }
 
     /** Exact Meta origin only: https, api.meta.ai, port 443, path /v1. */
-    fun isMetaOrigin(baseUrl: String): Boolean = runCatching {
-        val uri = java.net.URI(baseUrl.trim())
-        uri.scheme.equals("https", true) && uri.host.equals("api.meta.ai", true) &&
-            (uri.port == -1 || uri.port == 443) && uri.userInfo == null &&
-            uri.path.trimEnd('/') == "/v1"
-    }.getOrDefault(false)
+    fun isMetaOrigin(baseUrl: String): Boolean = MetaCacheOrigin.isMeta(baseUrl)
 
     /** Output reservation cap for Meta TPM protection; other providers unchanged. */
     fun cappedOutputTokens(baseUrl: String, requested: Int): Int =

@@ -1,0 +1,114 @@
+package com.androidharness.app.llm
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CacheDiagnosticsTest {
+
+    @Test
+    fun `system firstDiff collapses heading so no prompt text persists`() {
+        assertEquals("system", CacheDiagnostics.sanitizeFirstDiff("system§Saved memory"))
+        assertEquals("system", CacheDiagnostics.sanitizeFirstDiff("system§(section-count 3->4)"))
+    }
+
+    @Test
+    fun `known labels survive, unknown text becomes null`() {
+        assertEquals("firstRequest", CacheDiagnostics.sanitizeFirstDiff("firstRequest"))
+        assertEquals("none", CacheDiagnostics.sanitizeFirstDiff("none"))
+        assertEquals("tools", CacheDiagnostics.sanitizeFirstDiff("tools"))
+        assertEquals("msg[12](USER(tail))", CacheDiagnostics.sanitizeFirstDiff("msg[12](USER(tail))"))
+        assertEquals("msg[3](TOOL)", CacheDiagnostics.sanitizeFirstDiff("msg[3](TOOL)"))
+        assertEquals("msgCount", CacheDiagnostics.sanitizeFirstDiff("msgCount(4->9)"))
+        assertNull(CacheDiagnostics.sanitizeFirstDiff("user typed a secret here"))
+        assertNull(CacheDiagnostics.sanitizeFirstDiff("msg[1](USER) extra"))
+        assertNull(CacheDiagnostics.sanitizeFirstDiff(null))
+    }
+
+    @Test
+    fun `sanitized drops non-allowlisted protocol class and attempt`() {
+        val diag = CacheDiagnostics(
+            protocol = "https://evil.example/v1",
+            cacheClass = "my secret class",
+            firstDiff = "system§Private heading",
+            outputPrice = -1.0,
+            downgradeLevel = 99,
+            attemptKind = "whatever",
+        ).sanitized()
+        assertNull(diag.protocol)
+        assertNull(diag.cacheClass)
+        assertEquals("system", diag.firstDiff)
+        assertNull(diag.outputPrice)
+        assertEquals(2, diag.downgradeLevel)
+        assertNull(diag.attemptKind)
+    }
+
+    @Test
+    fun `sanitized keeps valid diagnostics`() {
+        val diag = CacheDiagnostics(
+            protocol = "OPENAI_COMPAT",
+            cacheClass = "subagent",
+            firstDiff = "msg[40](USER)",
+            outputPrice = 0.35,
+            downgradeLevel = 1,
+            attemptKind = "retry",
+        ).sanitized()
+        assertEquals("OPENAI_COMPAT", diag.protocol)
+        assertEquals("subagent", diag.cacheClass)
+        assertEquals("msg[40](USER)", diag.firstDiff)
+        assertEquals(0.35, diag.outputPrice!!, 0.0)
+        assertEquals(1, diag.downgradeLevel)
+        assertEquals("retry", diag.attemptKind)
+    }
+
+    @Test
+    fun `attempt kind classification`() {
+        assertEquals("first", CacheDiagnostics.attemptKind(1))
+        assertEquals("retry", CacheDiagnostics.attemptKind(2))
+        assertEquals("fallback", CacheDiagnostics.attemptKind(3, fallbackHop = true))
+    }
+
+    @Test
+    fun `meta output prices exact models only`() {
+        assertEquals(4.25, ModelsDev.metaCachePrices("muse-spark-1.3", 100)!!.output!!, 0.0)
+        assertEquals(0.35, ModelsDev.metaCachePrices("muse-ember-1.1", 400_000)!!.output!!, 0.0)
+        assertEquals(0.50, ModelsDev.metaCachePrices("muse-ember-1.0", 100_000)!!.output!!, 0.0)
+        assertEquals(1.50, ModelsDev.metaCachePrices("muse-ember-1.0", 300_000)!!.output!!, 0.0)
+        assertEquals(20.00, ModelsDev.metaCachePrices("muse-wonder-1.0", 100)!!.output!!, 0.0)
+        assertNull(ModelsDev.metaCachePrices("muse-spark-9.9", 100))
+    }
+
+    @Test
+    fun `migration 29 to 30 is additive only`() {
+        val statements = mutableListOf<String>()
+        val db = java.lang.reflect.Proxy.newProxyInstance(
+            javaClass.classLoader,
+            arrayOf(androidx.sqlite.db.SupportSQLiteDatabase::class.java),
+        ) { _, method, args ->
+            if (method.name == "execSQL") statements += args[0] as String
+            when (method.returnType) {
+                java.lang.Boolean.TYPE -> false
+                Integer.TYPE -> 0
+                java.lang.Long.TYPE -> 0L
+                else -> null
+            }
+        } as androidx.sqlite.db.SupportSQLiteDatabase
+        val migration = com.androidharness.app.data.db.AppDatabase.MIGRATION_29_30
+        assertEquals(29, migration.startVersion)
+        assertEquals(30, migration.endVersion)
+        migration.migrate(db)
+        assertEquals(7, statements.size)
+        assertTrue(statements.all {
+            it.startsWith("ALTER TABLE usage_events ADD COLUMN") ||
+                it.startsWith("CREATE INDEX IF NOT EXISTS index_usage_events_protocol_cacheClass_createdAt")
+        })
+        assertTrue(statements.none {
+            it.contains("DROP") || it.contains("DELETE") || it.contains("UPDATE")
+        })
+        // Every persisted diagnostics column is added exactly once.
+        for (column in listOf("protocol", "cacheClass", "firstDiff", "outputPrice", "downgradeLevel", "attemptKind")) {
+            assertEquals(1, statements.count { it.contains("ADD COLUMN $column ") })
+        }
+    }
+}

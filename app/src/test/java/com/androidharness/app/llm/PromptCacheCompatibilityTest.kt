@@ -154,6 +154,7 @@ class PromptCacheCompatibilityTest {
         rejectCacheFields: Boolean = false,
         model: String = "test-model",
         cacheClass: String = "main",
+        metaCacheRetention24h: Boolean = true,
     ): JsonObject {
         val json = ProviderFactory.json
         var sentBody: JsonObject? = null
@@ -184,7 +185,7 @@ class PromptCacheCompatibilityTest {
         }
         val events = provider.streamChat(
             ProviderConfig("test", "Test", type, baseUrl, model), "fixture-key", "Help with coding.",
-            listOf(ChatMessage(Role.USER, "Hello")), emptyList(), RequestOptions(cacheKey = cacheKey, cacheClass = cacheClass),
+            listOf(ChatMessage(Role.USER, "Hello")), emptyList(), RequestOptions(cacheKey = cacheKey, cacheClass = cacheClass, metaCacheRetention24h = metaCacheRetention24h),
         ).toList()
         assertEquals("$type $baseUrl", 1, attempts)
         assertEquals(listOf(StreamEvent.TextDelta("ok")), events.filterIsInstance<StreamEvent.TextDelta>())
@@ -208,6 +209,21 @@ class PromptCacheCompatibilityTest {
         assertFalse(title.containsKey("prompt_cache_retention"))
         assertTrue(main["safety_identifier"]!!.jsonPrimitive.content.length == 32)
         assertEquals(main["safety_identifier"], title["safety_identifier"])
+    }
+
+    @Test fun `retention toggle off omits 24h on both wires but keeps cache key`() = runBlocking {
+        for (type in protocols) {
+            val off = request("https://api.meta.ai/v1", type, null, metaCacheRetention24h = false)
+            assertFalse(off.containsKey("prompt_cache_retention"))
+            assertTrue(off["prompt_cache_key"]!!.jsonPrimitive.content.startsWith("ah2:"))
+            val on = request("https://api.meta.ai/v1", type, null, metaCacheRetention24h = true)
+            assertEquals("24h", on["prompt_cache_retention"]?.jsonPrimitive?.content)
+            // Same routing key either way: toggling retention must not split the cache.
+            assertEquals(on["prompt_cache_key"], off["prompt_cache_key"])
+        }
+        assertFalse(PromptCachePolicy.wantsRetention("main", enabled = false))
+        assertTrue(PromptCachePolicy.wantsRetention("main", enabled = true))
+        assertFalse(PromptCachePolicy.wantsRetention("title", enabled = true))
     }
 
     @Test fun `meta 400 naming retention strips it once and remembers downgrade`() = runBlocking {

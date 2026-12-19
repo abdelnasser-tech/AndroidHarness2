@@ -489,6 +489,9 @@
     <string name="settings_root_browser_save_title">Save root file?</string>
     <string name="settings_root_browser_save_confirm">Save changes</string>
     <string name="daily_backup_title">Daily automatic backups</string>
+    <string name="meta_cache_retention_title">Meta 24h cache retention</string>
+    <string name="meta_cache_retention_on">On: Meta is asked to keep cached prompt state up to 24 hours. Cheaper after idle gaps.</string>
+    <string name="meta_cache_retention_off">Off: no 24h retention request is sent. Use for sensitive chats; in-memory caching still applies.</string>
     <string name="daily_backup_desc">Backs up chats every day to Download/AndroidHarness2/backups, or a folder you choose. This archive is not encrypted, like the manual chat backup. API keys and credentials are never included. Settings, workspace files, skills and plugins are not part of this backup.</string>
     <string name="daily_backup_enable">Back up daily</string>
     <string name="daily_backup_hour">Hour</string>

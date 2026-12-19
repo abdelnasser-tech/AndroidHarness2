@@ -90,6 +90,13 @@ data class RequestOptions(
     val cacheClass: String = "main",
     /** Meta cache-field strip level after a 400 fallback: 1 no retention, 2 no key either. */
     val cacheStrip: Int = 0,
+    /**
+     * Meta only: request prompt_cache_retention 24h. False omits the field
+     * for sensitive or incognito-style chats while keeping the cache key
+     * and default in-memory caching. Driven by the user setting for main
+     * runs; any caller handling sensitive content can force false.
+     */
+    val metaCacheRetention24h: Boolean = true,
     /** Debug console only: links every retry and failover attempt of one turn. Never sent to a provider. */
     val debugGroup: String? = null,
     val debugAttempt: Int = 1,
@@ -278,6 +285,7 @@ object ProviderFactory {
         val reader = launch(Dispatchers.IO) {
             try {
                 val response = kotlinx.coroutines.suspendCancellableCoroutine<Response> { continuation ->
+                    continuation.invokeOnCancellation { call.cancel() }
                     call.enqueue(object : Callback {
                         override fun onFailure(call: Call, e: IOException) {
                             if (continuation.isActive) continuation.resumeWith(Result.failure(e))
@@ -324,7 +332,12 @@ object ProviderFactory {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                close(e)
+                // Cancelling the collector cancels the call, which makes a
+                // blocked socket read throw SocketException/IOException.
+                // That is our own cancellation surfacing, not a stream
+                // failure: closing with it races the collector's
+                // CancellationException and can fail the parent scope.
+                if (call.isCanceled()) close() else close(e)
             }
         }
         awaitClose {

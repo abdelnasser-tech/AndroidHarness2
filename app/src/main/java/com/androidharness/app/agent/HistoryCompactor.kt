@@ -47,6 +47,8 @@ internal object HistoryCompactor {
         thinkingOverride: ThinkingLevel? = null,
         temperature: Double? = null,
         maxSummaryTokens: Int? = null,
+        /** False omits Meta 24h cache retention for sensitive chats. */
+        metaCacheRetention24h: Boolean = true,
     ): String = withContext(Dispatchers.IO) {
         val outputTokens = minOf(maxSummaryTokens ?: MAX_SUMMARY_TOKENS, MAX_SUMMARY_TOKENS, maxContextTokens / 8)
         // Conservative allowance for non-English text, prompt and completion.
@@ -67,7 +69,7 @@ internal object HistoryCompactor {
             var requestOptions = RequestOptions(maxOutputTokens = outputTokens,
                 thinking = thinkingOverride ?: ThinkingLevel.OFF,
                 cacheKey = sessionId, cacheClass = "compaction", forceThinkingOff = thinkingDial && thinkingOverride == null,
-                temperature = temperature)
+                temperature = temperature, metaCacheRetention24h = metaCacheRetention24h)
             val stallWindow = if (managedFallback) maxOf(stallTimeoutMs, 600_000) + 10_000 else stallTimeoutMs
             suspend fun runSummary(): String? = StreamRetrier.run(
                 streamFor = {

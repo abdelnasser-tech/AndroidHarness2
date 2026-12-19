@@ -113,6 +113,13 @@ data class AppSettings(
      */
     val allowScreenshots: Boolean = true,
     /**
+     * Meta Model API only: request 24h prompt-cache retention. On (default)
+     * asks Meta to keep cached prefix state up to 24 hours, which helps
+     * bursty use and idle gaps. Off omits prompt_cache_retention entirely
+     * for sensitive chats; the cache key and in-memory caching still apply.
+     */
+    val metaCacheRetention24h: Boolean = true,
+    /**
      * Separate models per agent mode: plan-mode runs use the planning
      * provider/model, everything else uses the execution one. Off (default)
      * runs everything on the single active model.
@@ -421,6 +428,7 @@ class SettingsRepository(private val context: Context) {
         val WEB_SEARCH_PROVIDER = stringPreferencesKey("web_search_provider")
         val DISABLED_SEARCH_PROVIDERS = stringSetPreferencesKey("disabled_search_providers")
         val ALLOW_SCREENSHOTS = booleanPreferencesKey("allow_screenshots")
+        val META_CACHE_RETENTION_24H = booleanPreferencesKey("meta_cache_retention_24h")
         val PLANNING_MODELS_ENABLED = booleanPreferencesKey("planning_models_enabled")
         val PLANNING_PROVIDER = stringPreferencesKey("planning_provider_id")
         val PLANNING_MODEL = stringPreferencesKey("planning_model")
@@ -584,6 +592,7 @@ class SettingsRepository(private val context: Context) {
                 ?: "keyless",
             disabledSearchProviders = prefs[Keys.DISABLED_SEARCH_PROVIDERS].orEmpty().filterTo(HashSet()) { it in WEB_SEARCH_PROVIDERS },
             allowScreenshots = prefs[Keys.ALLOW_SCREENSHOTS] ?: true,
+            metaCacheRetention24h = prefs[Keys.META_CACHE_RETENTION_24H] ?: true,
             planningModelsEnabled = prefs[Keys.PLANNING_MODELS_ENABLED] ?: false,
             planningProviderId = prefs[Keys.PLANNING_PROVIDER],
             planningModel = prefs[Keys.PLANNING_MODEL],
@@ -1071,6 +1080,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setAllowScreenshots(enabled: Boolean) {
         context.settingsStore.edit { it[Keys.ALLOW_SCREENSHOTS] = enabled }
+    }
+
+    suspend fun setMetaCacheRetention24h(enabled: Boolean) {
+        context.settingsStore.edit { it[Keys.META_CACHE_RETENTION_24H] = enabled }
     }
 
     suspend fun setPlanningModelsEnabled(enabled: Boolean) {

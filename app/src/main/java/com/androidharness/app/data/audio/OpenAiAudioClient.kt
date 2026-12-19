@@ -346,9 +346,14 @@ object OpenAiAudioClient {
      */
     private suspend inline fun <T> executeUse(client: OkHttpClient, request: Request, block: (Response) -> T): T {
         val call = client.newCall(request)
-        val cancelWithJob = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
-            if (cause is CancellationException) runCatching { call.cancel() }
-        }
+        // onCancelling: the default completion handler only runs once the
+        // job finishes, but a blocking body read is exactly what prevents
+        // it finishing. Fire as soon as cancellation starts so the socket
+        // closes promptly instead of at the read timeout.
+        val cancelWithJob = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
+            ?.invokeOnCompletion(onCancelling = true) { cause ->
+                if (cause is CancellationException) runCatching { call.cancel() }
+            }
         try {
             return execute(call).use(block)
         } finally {

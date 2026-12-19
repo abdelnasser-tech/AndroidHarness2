@@ -90,8 +90,16 @@ class GroqWhisperClientTest {
                         flush()
                     }
                     sentHeaders.complete(socket)
-                    socket.getInputStream().readBytes()
-                    closedByClient.complete(Unit)
+                    try {
+                        socket.getInputStream().readBytes()
+                    } finally {
+                        // Clean EOF and a reset both prove the client closed
+                        // the connection. The request body was never read,
+                        // so the close can arrive as RST and readBytes throws
+                        // instead of returning; completing only on EOF made
+                        // this test time out whenever that race was lost.
+                        closedByClient.complete(Unit)
+                    }
                 }
             } catch (_: Exception) { }
         }

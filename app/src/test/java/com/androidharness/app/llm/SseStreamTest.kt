@@ -16,25 +16,34 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SseStreamTest {
-    @Test(timeout = 15_000)
+    // Three phases, each with its own bounded waits; the JUnit timeout must
+    // cover the sum on a loaded CI runner, not one phase.
+    @Test(timeout = 30_000)
     fun `stop cancels while waiting for headers body or an unfinished event`() = runBlocking {
         for (phase in 0..2) {
             ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
                 val accepted = CompletableDeferred<java.net.Socket>()
                 val ready = CompletableDeferred<Unit>()
                 val sender = thread(isDaemon = true) {
-                    val socket = server.accept()
-                    accepted.complete(socket)
-                    val input = socket.getInputStream().bufferedReader()
-                    while (!input.readLine().isNullOrEmpty()) { }
-                    if (phase > 0) {
-                        socket.getOutputStream().apply {
-                            write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 100000\r\n\r\n".toByteArray())
-                            if (phase == 2) write("data: {\"partial\":".toByteArray())
-                            flush()
+                    try {
+                        val socket = server.accept()
+                        accepted.complete(socket)
+                        val input = socket.getInputStream().bufferedReader()
+                        while (!input.readLine().isNullOrEmpty()) { }
+                        if (phase > 0) {
+                            socket.getOutputStream().apply {
+                                write("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 100000\r\n\r\n".toByteArray())
+                                if (phase == 2) write("data: {\"partial\":".toByteArray())
+                                flush()
+                            }
                         }
+                        ready.complete(Unit)
+                    } catch (e: Exception) {
+                        // Fail the wait with the real cause instead of letting
+                        // it expire as an unexplained timeout.
+                        accepted.completeExceptionally(e)
+                        ready.completeExceptionally(e)
                     }
-                    ready.complete(Unit)
                 }
                 val job = launch(Dispatchers.Default) {
                     ProviderFactory.sseJson(Request.Builder().url("http://127.0.0.1:${server.localPort}/").build()).collect { }

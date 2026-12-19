@@ -128,6 +128,13 @@ data class BackupUsage(
     val inputPrice: Double? = null,
     val cacheReadPrice: Double? = null,
     val cacheWritePrice: Double? = null,
+    // Cache diagnostics labels (v30); defaults keep old archives readable.
+    val protocol: String? = null,
+    val cacheClass: String? = null,
+    val firstDiff: String? = null,
+    val outputPrice: Double? = null,
+    val downgradeLevel: Int = 0,
+    val attemptKind: String? = null,
 )
 
 @Serializable
