@@ -70,14 +70,19 @@ class ContextHygieneTest {
             ChatMessage(role = Role.TOOL, text = "keep-$i", toolCallId = "n$i", toolName = "grep")
         }
         val user = ChatMessage(role = Role.USER, text = "go")
-        val out = ContextHygiene.shrinkToolResults(listOf(user, stale) + recent)
+        // Stepped truncation: one stale dump alone stays full for prefix
+        // stability; a full batch of stale dumps truncates together.
+        val filler = (1 until ContextHygiene.TRUNCATION_STEP).map { i ->
+            ChatMessage(role = Role.TOOL, text = "filler-$i-" + "z".repeat(20_000), toolCallId = "f$i", toolName = "shell")
+        }
+        val out = ContextHygiene.shrinkToolResults(listOf(user, stale) + filler + recent)
         assertTrue(out[1].text.contains("truncated"))
         assertTrue(out[1].text.contains("read_tool_output"))
         assertTrue(out[1].text.contains("tool_call_id=\"old\""))
         assertTrue(out[1].text.startsWith("START-"))
         assertTrue(out[1].text.endsWith("-END"))
         assertTrue(out[1].text.length < stale.text.length)
-        assertEquals("keep-1", out[2].text)
+        assertEquals("keep-1", out[1 + ContextHygiene.TRUNCATION_STEP].text)
     }
 
     @Test
@@ -135,5 +140,74 @@ class ContextHygieneTest {
         assertEquals(1, out[5].imageData.size)
         // Text is preserved
         assertEquals("result 1", out[0].text)
+    }
+
+    @Test
+    fun `prefix bytes stable across rounds until truncation step boundary`() {
+        fun tool(i: Int) = ChatMessage(
+            role = Role.TOOL, text = "dump-$i-" + "x".repeat(20_000),
+            toolCallId = "c$i", toolName = "shell",
+        )
+        // Start just after a step boundary: stale count is a multiple of step.
+        val baseCount = ContextHygiene.RECENT_FULL_TOOLS + ContextHygiene.TRUNCATION_STEP
+        var history = (1..baseCount).map(::tool)
+        var previous = ContextHygiene.shrinkToolResults(history)
+        // Append one tool result per round; earlier model-facing bytes must
+        // not change until the next step boundary.
+        for (round in 1 until ContextHygiene.TRUNCATION_STEP) {
+            history = history + tool(baseCount + round)
+            val out = ContextHygiene.shrinkToolResults(history)
+            assertEquals(
+                "round $round rewrote deep history",
+                previous.map { it.text },
+                out.dropLast(1).map { it.text },
+            )
+            previous = out
+        }
+        // Crossing the boundary truncates the next batch in one rewrite.
+        history = history + tool(baseCount + ContextHygiene.TRUNCATION_STEP)
+        val crossed = ContextHygiene.shrinkToolResults(history)
+        val truncated = crossed.count { it.text.contains("truncated") }
+        assertEquals(2 * ContextHygiene.TRUNCATION_STEP, truncated)
+    }
+
+    @Test
+    fun `image eviction is stepped and prefix stable between boundaries`() {
+        fun imgTool(i: Int) = ChatMessage(
+            role = Role.TOOL, text = "result $i", toolCallId = "c$i",
+            toolName = "read_image",
+            imageData = listOf(com.androidharness.app.core.ImageData("image/png", "b64-$i")),
+        )
+        // 4 older images, quota 2: one full IMAGE_STEP batch evicted.
+        var history = (1..4).map(::imgTool)
+        var previous = ContextHygiene.shrinkToolResults(history, maxImages = 2)
+        assertEquals(2, previous.sumOf { it.imageData.size })
+        // One more image: excess is not a full step, nothing newly evicted,
+        // earlier bytes identical (append-only).
+        history = history + imgTool(5)
+        val out = ContextHygiene.shrinkToolResults(history, maxImages = 2)
+        assertEquals(previous.map { it.text to it.imageData }, out.dropLast(1).map { it.text to it.imageData })
+        assertEquals(3, out.sumOf { it.imageData.size })
+        // Next image crosses the step: batch eviction back to quota.
+        history = history + imgTool(6)
+        val crossed = ContextHygiene.shrinkToolResults(history, maxImages = 2)
+        assertEquals(2, crossed.sumOf { it.imageData.size })
+    }
+
+    @Test
+    fun `hard cap truncates huge stale dumps before step boundary`() {
+        val huge = (1..3).map { i ->
+            ChatMessage(
+                role = Role.TOOL, text = "huge-$i-" + "x".repeat(200_000),
+                toolCallId = "h$i", toolName = "shell",
+            )
+        }
+        val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
+            ChatMessage(role = Role.TOOL, text = "keep-$i", toolCallId = "n$i", toolName = "grep")
+        }
+        val out = ContextHygiene.shrinkToolResults(huge + recent)
+        // 600k stale chars exceeds the cap, so the batch truncates now
+        // instead of waiting for 10 stale dumps.
+        assertTrue(out.take(3).all { it.text.contains("truncated") })
     }
 }

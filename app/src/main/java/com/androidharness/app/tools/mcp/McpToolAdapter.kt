@@ -117,7 +117,9 @@ private fun canonicalJsonKeys(element: JsonElement): JsonElement = when (element
     is JsonObject -> buildJsonObject {
         element.entries
             .filterNot { (key, value) ->
-                value is JsonNull || (key in EMPTY_ARRAY_KEYS && value is JsonArray && value.isEmpty())
+                // const:null and default:null are semantic, never dropped.
+                (value is JsonNull && key !in setOf("const", "default")) ||
+                    (key in EMPTY_ARRAY_KEYS && value is JsonArray && value.isEmpty())
             }
             .sortedBy { it.key }
             .forEach { (key, value) -> put(key, canonicalJsonKeys(value)) }

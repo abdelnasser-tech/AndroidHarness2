@@ -34,11 +34,15 @@ class RotatingKeyProvider(
             runCatching {
                 android.util.Log.w(
                     "HarnessCache",
-                    "meta key rotation on with ${enabled.size} enabled keys; prompt cache may split across keys",
+                    "meta key rotation suppressed with ${enabled.size} enabled keys to protect prompt cache; failover still active",
                 )
             }
         }
-        val start = if (pool.rotate) Math.floorMod(cursor.getAndIncrement(), enabled.size.toLong()).toInt() else 0
+        // Meta: round-robin key rotation defeats prompt-cache locality, so
+        // with >1 enabled key rotation is off by default (start at the first
+        // key every request); rejection failover below still tries the rest.
+        val rotate = pool.rotate && !MetaCacheOrigin.rotationSuppressed(config.baseUrl, enabled.size)
+        val start = if (rotate) Math.floorMod(cursor.getAndIncrement(), enabled.size.toLong()).toInt() else 0
         // One group per turn keeps every rotated attempt together in the debug console.
         val debugGroup = options.debugGroup ?: java.util.UUID.randomUUID().toString()
         for (attempt in enabled.indices) {
@@ -85,9 +89,10 @@ class RotatingKeyProvider(
     companion object {
         @Volatile var pools: suspend (ProviderConfig) -> ProviderKeyPool? = { null }
         private val cursors = ConcurrentHashMap<String, AtomicLong>()
-        fun orderedKeys(providerId: String, pool: ProviderKeyPool): List<ProviderApiKey> {
+        fun orderedKeys(providerId: String, pool: ProviderKeyPool, baseUrl: String? = null): List<ProviderApiKey> {
             val enabled = pool.keys.filter { it.enabled }
             if (enabled.isEmpty() || !pool.rotate) return enabled
+            if (baseUrl != null && MetaCacheOrigin.rotationSuppressed(baseUrl, enabled.size)) return enabled
             val start = Math.floorMod(cursors.getOrPut(providerId) { AtomicLong() }.getAndIncrement(), enabled.size.toLong()).toInt()
             return enabled.drop(start) + enabled.take(start)
         }

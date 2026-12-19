@@ -94,7 +94,19 @@ class AnthropicProvider(
                 })
             }
             putJsonArray("messages") {
-                applyCacheBreakpoints(serializeMessages(messages, config)).forEach { add(it) }
+                // Volatile tail: merged into the last user turn by the
+                // serializer, or standalone. Either way the rolling
+                // breakpoint anchors on the last NON-ephemeral block so
+                // volatile text is never written into the cache.
+                val serialized = serializeMessages(messages, config)
+                val hasTail = messages.lastOrNull()?.ephemeral == true
+                val prevRole = messages.getOrNull(messages.lastIndex - 1)?.role
+                val tailMerged = hasTail && prevRole != null &&
+                    prevRole != com.androidharness.app.core.Role.ASSISTANT
+                val tailStandalone = hasTail && !tailMerged
+                applyCacheBreakpoints(serialized,
+                    ephemeralTailCount = if (tailStandalone) 1 else 0,
+                    tailMergedLastBlocks = if (tailMerged) 1 else 0).forEach { add(it) }
             }
             if (tools.isNotEmpty()) {
                 val sortedTools = tools.sortedBy { it.name }
@@ -283,25 +295,30 @@ class AnthropicProvider(
      *    cached, so a stale session degrades to a partial hit instead of a
      *    full miss.
      */
-    internal fun applyCacheBreakpoints(messages: List<JsonObject>): List<JsonObject> {
+    internal fun applyCacheBreakpoints(
+        messages: List<JsonObject>,
+        ephemeralTailCount: Int = 0,
+        tailMergedLastBlocks: Int = 0,
+    ): List<JsonObject> {
         if (messages.isEmpty()) return messages
-        val last = messages.lastIndex
+        val last = (messages.lastIndex - ephemeralTailCount).coerceAtLeast(0)
         val firstUser = messages.indexOfFirst {
             it["role"]?.jsonPrimitive?.contentOrNull == "user"
         }.takeIf { it in 0 until last } ?: -1
         return messages.mapIndexed { index, msg ->
             when (index) {
-                last, firstUser -> withCacheBreakpoint(msg)
+                last -> withCacheBreakpoint(msg, skipLastBlocks = tailMergedLastBlocks)
+                firstUser -> withCacheBreakpoint(msg)
                 else -> msg
             }
         }
     }
 
     /** Returns [msg] with `cache_control: ephemeral` on its last cacheable block. */
-    internal fun withCacheBreakpoint(msg: JsonObject): JsonObject {
+    internal fun withCacheBreakpoint(msg: JsonObject, skipLastBlocks: Int = 0): JsonObject {
         val content = msg["content"] ?: return msg
         val marked: JsonElement = when (content) {
-            is JsonPrimitive -> buildJsonArray {
+            is JsonPrimitive -> if (skipLastBlocks > 0) return msg else buildJsonArray {
                 add(buildJsonObject {
                     put("type", "text")
                     put("text", content.content)
@@ -312,10 +329,12 @@ class AnthropicProvider(
             is JsonArray -> {
                 // Anthropic rejects cache_control on thinking blocks; anchor on
                 // the last ordinary block (text / tool_use / tool_result / image).
-                val anchor = content.indexOfLast { el ->
+                val eligibleUntil = content.size - skipLastBlocks
+                val anchor = (eligibleUntil - 1 downTo 0).firstOrNull { i ->
+                    val el = content[i]
                     el is JsonObject &&
                         el["type"]?.jsonPrimitive?.contentOrNull !in setOf("thinking", "redacted_thinking")
-                }
+                } ?: -1
                 if (anchor < 0) return msg
                 JsonArray(content.mapIndexed { i, el ->
                     if (i == anchor && el is JsonObject && !el.containsKey("cache_control")) {
@@ -339,6 +358,34 @@ class AnthropicProvider(
             when (messages[i].role) {
                 Role.USER -> {
                     val m = messages[i]
+                    // Ephemeral volatile tail must not create a second
+                    // consecutive user turn; merge as an extra text block
+                    // into the preceding user/tool-result message.
+                    if (m.ephemeral && out.isNotEmpty() &&
+                        out.last()["role"]?.jsonPrimitive?.contentOrNull == "user") {
+                        val prev = out.removeLast()
+                        val tailBlock = buildJsonObject {
+                            put("type", "text")
+                            put("text", m.text)
+                        }
+                        val merged = when (val prevContent = prev["content"]) {
+                            is JsonPrimitive -> buildJsonArray {
+                                add(buildJsonObject {
+                                    put("type", "text")
+                                    put("text", prevContent.content)
+                                })
+                                add(tailBlock)
+                            }
+                            is JsonArray -> JsonArray(prevContent.toMutableList() + tailBlock)
+                            else -> buildJsonArray { add(tailBlock) }
+                        }
+                        out += buildJsonObject {
+                            put("role", "user")
+                            put("content", merged)
+                        }
+                        i++
+                        continue
+                    }
                     out += if (m.imageData.isEmpty()) {
                         buildJsonObject {
                             put("role", "user")

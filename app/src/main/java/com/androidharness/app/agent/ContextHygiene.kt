@@ -22,6 +22,26 @@ object ContextHygiene {
      */
     const val MAX_CONTEXT_IMAGES = 2
 
+    /**
+     * Cache-prefix stability: truncation and image eviction rewrite deep
+     * history, and every byte after the rewrite misses the provider prompt
+     * cache. A sliding boundary rewrites one more old message every round,
+     * so the whole tail re-bills uncached every round. Instead the boundary
+     * only moves in batches: between step boundaries the model-facing
+     * history is append-only and byte-identical, so the cached prefix hits.
+     * Tradeoff: up to [TRUNCATION_STEP]-1 extra stale tool dumps and
+     * [IMAGE_STEP]-1 extra older images stay in context, bounded by the
+     * hard caps below so context cannot grow without limit.
+     */
+    const val TRUNCATION_STEP = 10
+    const val IMAGE_STEP = 2
+
+    /** Hard cap on chars of stale-but-not-yet-truncated tool output kept full. */
+    const val MAX_STALE_FULL_CHARS = 400_000
+
+    /** Hard cap on base64 chars of older images kept beyond [MAX_CONTEXT_IMAGES]. */
+    const val MAX_OLDER_IMAGE_CHARS = 2_000_000
+
     fun shrinkToolResults(
         history: List<ChatMessage>,
         recentFull: Int = RECENT_FULL_TOOLS,
@@ -29,7 +49,21 @@ object ContextHygiene {
         maxImages: Int = MAX_CONTEXT_IMAGES,
     ): List<ChatMessage> {
         val toolIndices = history.indices.filter { history[it].role == Role.TOOL }
-        val keepFull = toolIndices.takeLast(recentFull).toSet()
+        // Stepped boundary: only truncate the oldest stale results in whole
+        // batches of TRUNCATION_STEP. The remainder (0..STEP-1) stay full
+        // until the next boundary, keeping earlier bytes stable.
+        val staleCount = (toolIndices.size - recentFull).coerceAtLeast(0)
+        var truncateCount = (staleCount / TRUNCATION_STEP) * TRUNCATION_STEP
+        // Hard cap: huge dumps cannot accumulate just to preserve the prefix.
+        // Still batch-wise, so a cap crossing rewrites once, not every round.
+        fun staleFullChars(from: Int): Long =
+            toolIndices.drop(from).take(staleCount - from)
+                .sumOf { history[it].text.length.toLong() }
+        while (truncateCount < staleCount && staleFullChars(truncateCount) > MAX_STALE_FULL_CHARS) {
+            truncateCount = minOf(staleCount, truncateCount + TRUNCATION_STEP)
+        }
+        val truncatedIndices = toolIndices.take(truncateCount).toSet()
+        val keepFull = toolIndices.filter { it !in truncatedIndices }.toSet()
         // Every image in the latest tool batch must reach the very next model
         // request. The normal image budget applies to older context only.
         val latestAssistant = history.indexOfLast { it.role == Role.ASSISTANT && it.toolCallId == null }
@@ -39,6 +73,30 @@ object ContextHygiene {
         // The photos the user just sent are the point of this request: all of
         // them go out, however many there are. The budget covers older turns only.
         val latestUser = history.indexOfLast { it.role == Role.USER }
+
+        // Stepped image eviction: count older (non-exempt) images, evict
+        // only whole batches of IMAGE_STEP beyond the quota, bounded by a
+        // byte cap. Between boundaries no older image is newly evicted, so
+        // deep history bytes stay identical across rounds.
+        val olderImageCount = history.indices.sumOf { index ->
+            val m = history[index]
+            val exempt = index == latestUser ||
+                (m.role == Role.TOOL && m.toolCallId in freshToolIds)
+            if (exempt) 0 else m.imageData.size
+        }
+        val imageExcess = (olderImageCount - maxImages).coerceAtLeast(0)
+        var evictImages = (imageExcess / IMAGE_STEP) * IMAGE_STEP
+        val olderImageChars = history.indices.sumOf { index ->
+            val m = history[index]
+            val exempt = index == latestUser ||
+                (m.role == Role.TOOL && m.toolCallId in freshToolIds)
+            if (exempt) 0L else m.imageData.sumOf { it.base64.length.toLong() }
+        }
+        if (olderImageChars > MAX_OLDER_IMAGE_CHARS && imageExcess > evictImages) {
+            // Byte cap crossed: evict down to quota in one batch rewrite.
+            evictImages = imageExcess
+        }
+        val effectiveMaxImages = maxImages + (imageExcess - evictImages)
 
         // Count all images across the conversation from newest to oldest
         var keptImages = 0
@@ -53,7 +111,7 @@ object ContextHygiene {
                 keptImages += m.imageData.size
                 imageContextState(m, m.imageData, "not_in_current_context", "")
             } else {
-                val availableQuota = (maxImages - keptImages).coerceAtLeast(0)
+                val availableQuota = (effectiveMaxImages - keptImages).coerceAtLeast(0)
                 if (availableQuota >= m.imageData.size) {
                     keptImages += m.imageData.size
                     imageContextState(m, m.imageData, "not_in_current_context", "")

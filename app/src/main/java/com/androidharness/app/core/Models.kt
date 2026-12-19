@@ -77,4 +77,11 @@ data class ChatMessage(
     val createdAt: Long = 0,
     val artifact: com.androidharness.app.artifacts.ChatArtifact? = null,
     val generation: GenerationMetadata = GenerationMetadata(),
+    /**
+     * Volatile-tail message injected per request (memory, todo, environment,
+     * hook notes, date). Never persisted, never added to working history,
+     * excluded from memory-query derivation. Keeping it after the stable
+     * history is what lets the provider prefix cache survive new turns.
+     */
+    val ephemeral: Boolean = false,
 )

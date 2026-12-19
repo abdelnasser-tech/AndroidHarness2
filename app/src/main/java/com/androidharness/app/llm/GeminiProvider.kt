@@ -186,6 +186,22 @@ class GeminiProvider(
             when (messages[i].role) {
                 Role.USER -> {
                     val m = messages[i]
+                    // Merge the ephemeral volatile tail into the preceding
+                    // user turn; Gemini contents should alternate roles.
+                    if (m.ephemeral && out.isNotEmpty() &&
+                        out.last()["role"]?.jsonPrimitive?.contentOrNull == "user") {
+                        val prev = out.removeLast()
+                        val prevParts = prev["parts"] as? kotlinx.serialization.json.JsonArray
+                        out += buildJsonObject {
+                            put("role", "user")
+                            putJsonArray("parts") {
+                                prevParts?.forEach { add(it) }
+                                add(buildJsonObject { put("text", m.text) })
+                            }
+                        }
+                        i++
+                        continue
+                    }
                     out += buildJsonObject {
                         put("role", "user")
                         putJsonArray("parts") {
