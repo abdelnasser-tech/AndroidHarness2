@@ -2515,7 +2515,9 @@ private fun FunctionalModelSection(
             Text(
                 "Optional provider and model per function. Unset inherits the current model. " +
                     "Temperature, max tokens, options and fallbacks can be set in harness.json " +
-                    "under functional_models and functional_fallbacks.",
+                    "under functional_models and functional_fallbacks. Vision, Web search and " +
+                    "Tool calls are configuration-only for now: they have no separate call " +
+                    "sites yet, so setting them does not change behavior.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

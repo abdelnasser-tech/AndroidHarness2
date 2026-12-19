@@ -25,15 +25,18 @@ class ProviderBrandsTest {
         assertNotNull("A new brand needs its badge", a2agent.badge)
     }
 
-    @Test fun metaBrandUsesResponsesSoPromptCacheRetentionApplies() {
-        val meta = brands.single { it.label == "Meta (Responses)" }
-        assertEquals(ProviderType.OPENAI_RESPONSES, meta.type)
-        // The request URL is baseUrl + /responses, so the version prefix
-        // belongs in the stored base URL, as with OpenAI (Responses).
-        assertEquals("https://api.meta.ai/v1", meta.baseUrl)
-        assertTrue(meta.needsKey)
-        assertEquals("muse-spark-1.3", meta.suggestedModel)
-        assertNotNull("A new brand needs its badge", meta.badge)
+    @Test fun metaBrandsSplitSparkAndEmber11WithPrices() {
+        val spark = brands.single { it.suggestedModel == "muse-spark-1.3" }
+        val ember = brands.single { it.suggestedModel == "muse-ember-1.1" }
+        for (meta in listOf(spark, ember)) {
+            assertEquals(ProviderType.OPENAI_RESPONSES, meta.type)
+            assertEquals("https://api.meta.ai/v1", meta.baseUrl)
+            assertTrue(meta.needsKey)
+            assertNotNull("A new brand needs its badge", meta.badge)
+        }
+        assertTrue(spark.label.contains("$1.25"))
+        assertTrue(ember.label.contains("$0.07"))
+        assertTrue(brands.none { it.suggestedModel == "muse-ember-1.0" })
     }
 
     @Test fun openAiCompatibleBrandsStoreACompleteV1BaseUrl() {

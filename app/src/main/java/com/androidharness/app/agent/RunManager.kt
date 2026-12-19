@@ -1686,7 +1686,7 @@ class RunManager(
                 sessionId = sessionId, turnId = "", config = runConfig, apiKey = apiKey,
                 systemPrompt = SideQuestion.COLD_SYSTEM_PROMPT, tools = emptyList(),
                 messages = SideQuestion.coldMessages(history, chars),
-                options = RequestOptions(maxOutputTokens = outputTokens, cacheKey = sessionId, modelCatalogs = providers.catalogs.first()),
+                options = RequestOptions(maxOutputTokens = outputTokens, cacheKey = sessionId, cacheClass = "aside", modelCatalogs = providers.catalogs.first()),
                 registry = com.androidharness.app.tools.ToolRegistry(emptyList()),
                 workspace = workspace.forSession(sessionId), sandboxOff = false,
                 permissionMode = PermissionMode.CONFIRM_RISKY, runContext = null, warm = false,
@@ -1746,7 +1746,7 @@ class RunManager(
         SideContext(
             sessionId = sessionId, turnId = "", config = runConfig, apiKey = apiKey,
             systemPrompt = LiveMode.systemPrompt(access), tools = tools, messages = emptyList(),
-            options = RequestOptions(maxOutputTokens = LiveMode.MAX_OUTPUT_TOKENS, cacheKey = "live-$sessionId",
+            options = RequestOptions(maxOutputTokens = LiveMode.MAX_OUTPUT_TOKENS, cacheKey = "live-$sessionId", cacheClass = "live",
                 modelCatalogs = providers.catalogs.first()),
             registry = registry, workspace = fs, sandboxOff = sandboxOff,
             permissionMode = PermissionMode.CONFIRM_RISKY, runContext = null, warm = false,

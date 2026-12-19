@@ -101,7 +101,7 @@ object PromptImprover {
         val text = StringBuilder()
         var finishReason: String? = null
         var done = false
-        val options = RequestOptions(maxOutputTokens = MAX_OUTPUT_TOKENS, thinking = ThinkingLevel.OFF)
+        val options = RequestOptions(maxOutputTokens = MAX_OUTPUT_TOKENS, thinking = ThinkingLevel.OFF, cacheClass = "improve")
         val failure = StreamRetrier.run(
             streamFor = {
                 provider.streamChat(cfg, apiKey, system,

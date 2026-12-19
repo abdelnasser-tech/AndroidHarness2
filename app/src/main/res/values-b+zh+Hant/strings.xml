@@ -1347,4 +1347,21 @@
     <string name="goal_set">"已設定目標。代理會持續工作，直到檢查確認完成，最多 %1$d 輪。點按訊息框上方的目標列即可追蹤。"</string>
     <string name="goal_cleared">"目標已清除。"</string>
     <string name="goal_none">"此聊天沒有目標。輸入 /goal 和完成的樣子，例如 /goal 所有測試通過。"</string>
+    <string name="daily_backup_title">Daily automatic backups</string>
+    <string name="daily_backup_desc">Backs up chats every day to Download/AndroidHarness2/backups, or a folder you choose. This archive is not encrypted, like the manual chat backup. API keys and credentials are never included. Settings, workspace files, skills and plugins are not part of this backup.</string>
+    <string name="daily_backup_enable">Back up daily</string>
+    <string name="daily_backup_hour">Hour</string>
+    <string name="daily_backup_minute">Minute</string>
+    <string name="daily_backup_keep">Keep last</string>
+    <string name="daily_backup_default_folder">Folder: Download/AndroidHarness2/backups</string>
+    <string name="daily_backup_custom_folder">Folder: your chosen folder</string>
+    <string name="daily_backup_choose_folder">Choose folder</string>
+    <string name="daily_backup_use_default">Use Downloads</string>
+    <string name="daily_backup_memories">Include memories</string>
+    <string name="daily_backup_snippets">Include snippets</string>
+    <string name="daily_backup_images">Include images</string>
+    <string name="daily_backup_notify">Notify on success or failure</string>
+    <string name="daily_backup_now">Backup now</string>
+    <string name="daily_backup_save_schedule">Save schedule</string>
+    <string name="daily_backup_last_success">Last successful backup: %1$s</string>
 </resources>

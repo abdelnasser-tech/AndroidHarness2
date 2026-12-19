@@ -81,6 +81,10 @@ data class RequestOptions(
     val thinking: com.androidharness.app.agent.ThinkingLevel =
         com.androidharness.app.agent.ThinkingLevel.OFF,
     val cacheKey: String? = null,
+    /** Prompt-cache function class: main, compaction, live, aside, title, improve, automation. */
+    val cacheClass: String = "main",
+    /** Meta cache-field strip level after a 400 fallback: 1 no retention, 2 no key either. */
+    val cacheStrip: Int = 0,
     /** Debug console only: links every retry and failover attempt of one turn. Never sent to a provider. */
     val debugGroup: String? = null,
     val debugAttempt: Int = 1,
@@ -235,7 +239,11 @@ object ProviderFactory {
         com.androidharness.app.local.LocalModelCatalog.isLocal(config.id) || config.baseUrl.startsWith("local://") ->
             checkNotNull(localProvider) { "Local inference is not initialized." }
         config.id == HarnessProvider.ID -> HarnessProvider.create()
-        else -> RotatingKeyProvider.wrap(config, create(config.type))
+        else -> {
+            val base = create(config.type)
+            val guarded = if (PromptCachePolicy.isMeta(config.baseUrl)) MetaCacheFallbackProvider(base) else base
+            RotatingKeyProvider.wrap(config, guarded)
+        }
     }
 
     fun create(type: ProviderType): LlmProvider = when (type) {

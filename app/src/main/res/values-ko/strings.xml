@@ -1347,4 +1347,21 @@
     <string name="goal_set">"목표를 설정했습니다. 검사가 완료라고 할 때까지 최대 %1$d턴 계속합니다. 메시지 상자 위의 목표 막대를 눌러 진행을 따라가세요."</string>
     <string name="goal_cleared">"목표가 해제되었습니다."</string>
     <string name="goal_none">"이 채팅에는 목표가 없습니다. /goal 뒤에 완료의 모습을 적으세요. 예: /goal 모든 테스트 통과"</string>
+    <string name="daily_backup_title">Daily automatic backups</string>
+    <string name="daily_backup_desc">Backs up chats every day to Download/AndroidHarness2/backups, or a folder you choose. This archive is not encrypted, like the manual chat backup. API keys and credentials are never included. Settings, workspace files, skills and plugins are not part of this backup.</string>
+    <string name="daily_backup_enable">Back up daily</string>
+    <string name="daily_backup_hour">Hour</string>
+    <string name="daily_backup_minute">Minute</string>
+    <string name="daily_backup_keep">Keep last</string>
+    <string name="daily_backup_default_folder">Folder: Download/AndroidHarness2/backups</string>
+    <string name="daily_backup_custom_folder">Folder: your chosen folder</string>
+    <string name="daily_backup_choose_folder">Choose folder</string>
+    <string name="daily_backup_use_default">Use Downloads</string>
+    <string name="daily_backup_memories">Include memories</string>
+    <string name="daily_backup_snippets">Include snippets</string>
+    <string name="daily_backup_images">Include images</string>
+    <string name="daily_backup_notify">Notify on success or failure</string>
+    <string name="daily_backup_now">Backup now</string>
+    <string name="daily_backup_save_schedule">Save schedule</string>
+    <string name="daily_backup_last_success">Last successful backup: %1$s</string>
 </resources>

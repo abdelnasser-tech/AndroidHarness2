@@ -68,9 +68,12 @@ object McpReconnectPolicy {
         totalMs: Long = TOTAL_CONNECT_BUDGET_MS,
     ): List<BudgetOutcome<T>> = coroutineScope {
         val results = java.util.concurrent.ConcurrentHashMap<Int, T>()
+        val perTaskTimedOut = java.util.concurrent.ConcurrentHashMap.newKeySet<Int>()
         val deferreds = tasks.mapIndexed { index, task ->
             async {
-                val value = withTimeoutOrNull(perTaskMs) { task() }
+                var completed = false
+                val value = withTimeoutOrNull(perTaskMs) { task().also { completed = true } }
+                if (!completed) perTaskTimedOut += index
                 if (value != null) results[index] = value
                 value
             }
@@ -79,7 +82,10 @@ object McpReconnectPolicy {
         if (!finished) deferreds.forEach { it.cancel() }
         tasks.indices.map { index ->
             val value = results[index]
-            BudgetOutcome(value, timedOut = value == null && !deferreds[index].isCompleted)
+            BudgetOutcome(
+                value,
+                timedOut = value == null && (index in perTaskTimedOut || !deferreds[index].isCompleted),
+            )
         }
     }
 

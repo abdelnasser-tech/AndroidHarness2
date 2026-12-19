@@ -103,7 +103,7 @@ private fun StreamEvent.isLocalNotice(): Boolean = when (this) {
 internal object StreamRetrier {
 
     /** Error text used when the stream stalled and [stallGuard] cut it off. */
-    const val STALLED_STREAM_MESSAGE = "Stream stalled - no data received for 90s (timed out)"
+    const val STALLED_STREAM_MESSAGE = "Stream stalled - no data received (timed out)"
 
     /** The stall window when the user has not picked one in Settings. */
     const val DEFAULT_STALL_TIMEOUT_MS = 900_000L

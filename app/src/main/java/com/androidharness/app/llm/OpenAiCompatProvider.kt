@@ -101,7 +101,19 @@ class OpenAiCompatProvider(
                 // HTTP response. Never consume trailing deltas after it.
                 events.none { it is StreamEvent.Failure }
             }.collect { }
-            pendingUsage?.let { emit(it) }
+            pendingUsage?.let { usage ->
+                if (PromptCachePolicy.isMeta(config.baseUrl)) {
+                    val ratio = if (usage.inputTokens > 0) usage.cachedInputTokens * 100.0 / usage.inputTokens else 0.0
+                    runCatching {
+                        android.util.Log.i(
+                            "HarnessCache",
+                            "meta usage model=${config.model} api=chat class=${options.cacheClass} " +
+                                "input=${usage.inputTokens} cached=${usage.cachedInputTokens} ratio=${"%.1f".format(ratio)}%",
+                        )
+                    }
+                }
+                emit(usage)
+            }
             val state = buildJsonObject {
                 if (reasoningDetails.isNotEmpty()) put("reasoning_details", mergeReasoningDetails(reasoningDetails))
                 if (reasoningText.isNotEmpty()) put("reasoning_content", reasoningText.toString())
@@ -170,8 +182,17 @@ class OpenAiCompatProvider(
             if (PromptCachePolicy.isMeta(config.baseUrl)) {
                 // Constant app+model key, sent even without a session key so
                 // auxiliary calls share the same sticky routing. No legacy
-                // "user" field, and no retention on chat/completions.
-                put("prompt_cache_key", PromptCachePolicy.metaKey(config.model))
+                // "user" field. Retention is documented on this wire too.
+                if (options.cacheStrip < 2) {
+                    put("prompt_cache_key", PromptCachePolicy.metaKey(
+                        config.model, "chat", options.cacheClass,
+                        PromptCachePolicy.prefixHash(systemPrompt, tools.map { it.name }),
+                    ))
+                }
+                if (options.cacheStrip < 1 && PromptCachePolicy.wantsRetention(options.cacheClass)) {
+                    put("prompt_cache_retention", "24h")
+                }
+                put("safety_identifier", PromptCachePolicy.safetyIdentifier)
             } else if (options.cacheKey != null && PromptCachePolicy.supportsKey(config.baseUrl)) {
                 val cleanKey = options.cacheKey.take(64)
                 put("prompt_cache_key", cleanKey)

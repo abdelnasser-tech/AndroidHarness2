@@ -100,7 +100,7 @@ class TextFileWritesTest {
         assertEquals("5 min", StreamRetrier.formatStall(300_000))
         assertEquals("2 min 30s", StreamRetrier.formatStall(150_000))
         assertEquals("45s", StreamRetrier.formatStall(45_000))
-        assertEquals(StreamRetrier.STALLED_STREAM_MESSAGE, StreamStalledException(90_000).message)
+        assertEquals("Stream stalled - no data received for 90s (timed out)", StreamStalledException(90_000).message)
         assertTrue(StreamRetrier.isStallFailure(StreamStalledException(300_000).message))
         assertEquals(30_000L, StreamRetrier.stallTimeoutMs(5))
         assertEquals(900_000L, StreamRetrier.stallTimeoutMs(StreamRetrier.DEFAULT_STALL_TIMEOUT_SECONDS))

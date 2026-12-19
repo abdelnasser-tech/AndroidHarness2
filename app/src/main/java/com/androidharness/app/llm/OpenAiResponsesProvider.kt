@@ -75,7 +75,19 @@ class OpenAiResponsesProvider(
                     if (event is StreamEvent.Usage) pendingUsage = event else emit(event)
                 }
             }
-            pendingUsage?.let { emit(it) }
+            pendingUsage?.let { usage ->
+                if (PromptCachePolicy.isMeta(config.baseUrl)) {
+                    val ratio = if (usage.inputTokens > 0) usage.cachedInputTokens * 100.0 / usage.inputTokens else 0.0
+                    runCatching {
+                        android.util.Log.i(
+                            "HarnessCache",
+                            "meta usage model=${config.model} api=responses class=${options.cacheClass} " +
+                                "input=${usage.inputTokens} cached=${usage.cachedInputTokens} ratio=${"%.1f".format(ratio)}%",
+                        )
+                    }
+                }
+                emit(usage)
+            }
             if (reasoningItems.isNotEmpty()) emit(StreamEvent.ResponseState(
                 com.androidharness.app.core.ProviderMessageState.of(config, "responses", reasoningItems.values.toList())))
             // Defensive flush: a stream that ends without output_item.done.
@@ -120,8 +132,16 @@ class OpenAiResponsesProvider(
             // Constant app+model key, sent even without a session key so
             // auxiliary calls share the same sticky routing. No legacy
             // "user" field; retention is documented on this wire.
-            put("prompt_cache_key", PromptCachePolicy.metaKey(config.model))
-            put("prompt_cache_retention", "24h")
+            if (options.cacheStrip < 2) {
+                put("prompt_cache_key", PromptCachePolicy.metaKey(
+                    config.model, "responses", options.cacheClass,
+                    PromptCachePolicy.prefixHash(systemPrompt, tools.map { it.name }),
+                ))
+            }
+            if (options.cacheStrip < 1 && PromptCachePolicy.wantsRetention(options.cacheClass)) {
+                put("prompt_cache_retention", "24h")
+            }
+            put("safety_identifier", PromptCachePolicy.safetyIdentifier)
         } else {
             options.cacheKey?.takeIf { PromptCachePolicy.supportsKey(config.baseUrl) }?.let { key ->
                 val cleanKey = key.take(64)

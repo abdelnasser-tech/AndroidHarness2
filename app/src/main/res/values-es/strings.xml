@@ -1360,4 +1360,21 @@
     <string name="goal_set">"Objetivo fijado. El agente sigue hasta que una comprobación diga que está hecho, hasta %1$d turnos. Toca la barra del objetivo sobre el cuadro de mensaje para seguirlo."</string>
     <string name="goal_cleared">"Objetivo eliminado."</string>
     <string name="goal_none">"No hay objetivo en este chat. Escribe /goal y cómo se ve terminado, p. ej. /goal que pasen todas las pruebas."</string>
+    <string name="daily_backup_title">Daily automatic backups</string>
+    <string name="daily_backup_desc">Backs up chats every day to Download/AndroidHarness2/backups, or a folder you choose. This archive is not encrypted, like the manual chat backup. API keys and credentials are never included. Settings, workspace files, skills and plugins are not part of this backup.</string>
+    <string name="daily_backup_enable">Back up daily</string>
+    <string name="daily_backup_hour">Hour</string>
+    <string name="daily_backup_minute">Minute</string>
+    <string name="daily_backup_keep">Keep last</string>
+    <string name="daily_backup_default_folder">Folder: Download/AndroidHarness2/backups</string>
+    <string name="daily_backup_custom_folder">Folder: your chosen folder</string>
+    <string name="daily_backup_choose_folder">Choose folder</string>
+    <string name="daily_backup_use_default">Use Downloads</string>
+    <string name="daily_backup_memories">Include memories</string>
+    <string name="daily_backup_snippets">Include snippets</string>
+    <string name="daily_backup_images">Include images</string>
+    <string name="daily_backup_notify">Notify on success or failure</string>
+    <string name="daily_backup_now">Backup now</string>
+    <string name="daily_backup_save_schedule">Save schedule</string>
+    <string name="daily_backup_last_success">Last successful backup: %1$s</string>
 </resources>

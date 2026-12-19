@@ -27,6 +27,17 @@ class RotatingKeyProvider(
             else delegate.streamChat(config, config.effectiveApiKey(null), systemPrompt, messages, tools, options).collect { emit(it) }
             return@flow
         }
+        if (pool.rotate && enabled.size > 1 && PromptCachePolicy.isMeta(config.baseUrl)) {
+            // Cache isolation scope per key/team is undocumented at Meta;
+            // rotating keys may split the prompt cache. Never disable
+            // rotation silently, just make the risk visible in logcat.
+            runCatching {
+                android.util.Log.w(
+                    "HarnessCache",
+                    "meta key rotation on with ${enabled.size} enabled keys; prompt cache may split across keys",
+                )
+            }
+        }
         val start = if (pool.rotate) Math.floorMod(cursor.getAndIncrement(), enabled.size.toLong()).toInt() else 0
         // One group per turn keeps every rotated attempt together in the debug console.
         val debugGroup = options.debugGroup ?: java.util.UUID.randomUUID().toString()

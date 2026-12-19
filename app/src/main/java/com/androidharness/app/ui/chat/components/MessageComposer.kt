@@ -272,9 +272,9 @@ internal fun MessageComposer(
         // pushed in. A stale caller value seen during a recomposition that lands
         // between an IME commit (suggestion, space, clipboard shortcut) and the
         // snapshotFlow delivery must never be mistaken for an external edit:
-        // replacing the whole buffer there destroys the composing region, which
-        // is why Yandex suggestions vanished between words and shortcut commits
-        // were lost (#127). ComposerValueSync tells stale, echo, and external apart.
+        // replacing the whole buffer there would destroy the composing region
+        // (a plausible mechanism for the Yandex suggestion loss in #127, not a
+        // proven root cause). ComposerValueSync tells stale, echo, and external apart.
         if (sync.onCallerValue(value)) {
             val fieldText = fieldState.text.toString()
             if (fieldText != value.text || fieldState.selection != value.selection) {
@@ -494,8 +494,9 @@ internal fun MessageComposer(
                         },
                         lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = visibleLines),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        // Explicit Text + autoCorrect: unspecified defaults leave
-                        // Yandex Keyboard with no suggestion strip (#127).
+                        // Explicit Text + autoCorrect as belt-and-suspenders
+                        // hardening for IME suggestion strips (#127). The edit
+                        // field works without these, so they are not the fix.
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Sentences,
                             autoCorrectEnabled = true,

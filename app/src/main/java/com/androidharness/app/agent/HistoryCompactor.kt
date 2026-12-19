@@ -66,7 +66,7 @@ internal object HistoryCompactor {
             val managedFallback = coroutineContext[FallbackRun]?.policy()?.enabled == true
             var requestOptions = RequestOptions(maxOutputTokens = outputTokens,
                 thinking = thinkingOverride ?: ThinkingLevel.OFF,
-                cacheKey = sessionId, forceThinkingOff = thinkingDial && thinkingOverride == null,
+                cacheKey = sessionId, cacheClass = "compaction", forceThinkingOff = thinkingDial && thinkingOverride == null,
                 temperature = temperature)
             val stallWindow = if (managedFallback) maxOf(stallTimeoutMs, 600_000) + 10_000 else stallTimeoutMs
             suspend fun runSummary(): String? = StreamRetrier.run(

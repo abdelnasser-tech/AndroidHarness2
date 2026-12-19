@@ -53,21 +53,15 @@ class PromptCacheCompatibilityTest {
         }
     }
 
-    @Test fun `meta endpoint gets constant app model key without legacy user and retention only on responses`() = runBlocking {
+    @Test fun `meta endpoint gets constant app model key without legacy user and retention on both wires`() = runBlocking {
         for (type in protocols) {
             // Identical key regardless of session key, including auxiliary
             // calls that carry none, so all Meta traffic routes together.
             for (key in listOf("chat-session", "another-session", null)) {
                 val body = request("https://api.meta.ai/v1", type, key)
-                assertEquals("androidharness2:test-model", body["prompt_cache_key"]?.jsonPrimitive?.content)
+                assertTrue(body["prompt_cache_key"]!!.jsonPrimitive.content.startsWith("ah2:test-model:"))
                 assertFalse(body.containsKey("user"))
-                if (type == ProviderType.OPENAI_RESPONSES) {
-                    assertEquals("24h", body["prompt_cache_retention"]?.jsonPrimitive?.content)
-                } else {
-                    // Retention is documented on Responses only; chat/completions
-                    // stays without it until a live request proves acceptance.
-                    assertFalse(body.containsKey("prompt_cache_retention"))
-                }
+                assertEquals("24h", body["prompt_cache_retention"]?.jsonPrimitive?.content)
             }
         }
     }
@@ -83,6 +77,10 @@ class PromptCacheCompatibilityTest {
                 "https://openrouter.ai@gateway.example.com/v1",
                 "https://api.meta.ai.example.com/v1",
                 "https://sub.api.meta.ai/v1",
+                "http://api.meta.ai/v1",
+                "https://api.meta.ai:8443/v1",
+                "https://api.meta.ai/v2",
+                "https://api.meta.ai/",
                 "https://gateway.example.com/api.meta.ai/v1",
                 "https://api.meta.ai@gateway.example.com/v1",
             )) {
@@ -100,17 +98,13 @@ class PromptCacheCompatibilityTest {
                 .map { cacheKey ->
                     val body = request("https://api.meta.ai/v1", type, cacheKey)
                     assertFalse(body.containsKey("user"))
-                    if (type == ProviderType.OPENAI_RESPONSES) {
-                        assertEquals("24h", body["prompt_cache_retention"]?.jsonPrimitive?.content)
-                    } else {
-                        assertFalse(body.containsKey("prompt_cache_retention"))
-                    }
+                    assertEquals("24h", body["prompt_cache_retention"]?.jsonPrimitive?.content)
                     body["prompt_cache_key"]?.jsonPrimitive?.content
                 }
             assertTrue(keys.all { it != null })
             assertEquals(1, keys.toSet().size)
             val key = keys.first()!!
-            assertTrue(key, key.startsWith("androidharness2:"))
+            assertTrue(key, key.startsWith("ah2:"))
             assertTrue(key, key.contains("test-model"))
             assertTrue(key, key.length <= 64)
         }
@@ -138,7 +132,7 @@ class PromptCacheCompatibilityTest {
                 }
                 assertEquals(1, keys.toSet().size)
                 val key = keys.first()!!
-                assertTrue(key, key.startsWith("androidharness2:"))
+                assertTrue(key, key.startsWith("ah2:"))
                 assertTrue(key, key.length <= 64)
                 assertTrue(key, key.none { it.isWhitespace() })
             }

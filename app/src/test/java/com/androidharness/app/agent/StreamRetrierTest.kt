@@ -444,7 +444,7 @@ class StreamRetrierTest {
 
     @Test
     fun `the default window keeps the stalled message`() {
-        assertEquals(StreamRetrier.STALLED_STREAM_MESSAGE, StreamStalledException(90_000).message)
+        assertEquals("Stream stalled - no data received for 90s (timed out)", StreamStalledException(90_000).message)
         assertTrue(RetryPolicy.isRetryable(null, StreamStalledException(90_000).message!!, null))
     }
     @Test

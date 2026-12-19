@@ -105,11 +105,13 @@ internal val ProviderBrands: List<ProviderBrand?> = listOf(
     // The newer Responses API (gpt-5/o-series first-class reasoning; some
     // latest models exist only there), same key as plain OpenAI.
     ProviderBrand("OpenAI (Responses)", ProviderType.OPENAI_RESPONSES, "https://api.openai.com/v1", true),
-    // Meta Model API. Responses is the preferred protocol here: it is the
-    // endpoint where Meta documents prompt_cache_retention, so the stable
-    // prompt_cache_key routing can also request 24h cache retention.
-    ProviderBrand("Meta (Responses)", ProviderType.OPENAI_RESPONSES, "https://api.meta.ai/v1", true,
-        "muse-spark-1.3", badge = R.string.settings_provider_badge_new),
+    // Meta Model API. prompt_cache_key and prompt_cache_retention are
+    // documented on both Responses and Chat Completions; these presets use
+    // Responses. Prices per 1M tokens, input/cached/output, Dec 2026.
+    ProviderBrand("Meta Spark (Responses) $1.25/$0.15/$4.25", ProviderType.OPENAI_RESPONSES,
+        "https://api.meta.ai/v1", true, "muse-spark-1.3", badge = R.string.settings_provider_badge_new),
+    ProviderBrand("Meta Ember 1.1 (Responses) $0.07/$0.002/$0.35", ProviderType.OPENAI_RESPONSES,
+        "https://api.meta.ai/v1", true, "muse-ember-1.1", badge = R.string.settings_provider_badge_new),
     ProviderBrand("Groq", ProviderType.OPENAI_COMPAT, "https://api.groq.com/openai/v1", true),
     ProviderBrand("DeepSeek", ProviderType.OPENAI_COMPAT, "https://api.deepseek.com/v1", true),
     ProviderBrand("Together", ProviderType.OPENAI_COMPAT, "https://api.together.xyz/v1", true),
