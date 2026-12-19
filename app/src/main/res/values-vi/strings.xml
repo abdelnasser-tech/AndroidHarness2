@@ -1376,7 +1376,7 @@
     <string name="functional_models_title">Functional models</string>
     <string name="functional_models_desc">Optional provider and model per function. Unset inherits the current model.</string>
     <string name="daily_backup_encrypt">Encrypt backups with a password</string>
-    <string name="daily_backup_encrypt_note">Off by default. When on, each backup is AES-256 encrypted and saved as .harnessbackup.enc. The password is stored only in this app's Keystore-encrypted storage so the daily run can work unattended, and you will need it to restore. If you forget it, encrypted backups cannot be recovered. If encryption is on but no password is stored, the backup fails instead of writing plaintext.</string>
+    <string name="daily_backup_encrypt_note">Off by default. When on, each backup is AES-256 encrypted and saved as .harnessbackup.enc. The password is stored only in this app\'s Keystore-encrypted storage so the daily run can work unattended, and you will need it to restore. If you forget it, encrypted backups cannot be recovered. If encryption is on but no password is stored, the backup fails instead of writing plaintext.</string>
     <string name="daily_backup_encrypt_password">Backup password (at least %1$s characters)</string>
     <string name="daily_backup_encrypt_confirm">Confirm backup password</string>
     <string name="daily_backup_encrypt_set">Set password</string>
