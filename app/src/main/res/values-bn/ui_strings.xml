@@ -1847,6 +1847,6 @@
     <string name="lms_field_prompt_threads">"পড়ার গতি"</string>
     <string name="lms_field_prompt_threads_help">"আপনার বার্তা পড়ার সময় CPU কোর।"</string>
     <string name="lms_unit_cores">"কোর"</string>
-    <string name="ui_cache_savings_this_turn">"Cache savings this turn: %1$s"</string>
-    <string name="ui_estimated_total_input_including_cached_uncached_and">"Estimated total input including cached, uncached and cache writes, excluding output."</string>
+    <string name="ui_cache_savings_this_turn">"এই টার্নে ক্যাশ সাশ্রয়: %1$s"</string>
+    <string name="ui_estimated_total_input_including_cached_uncached_and">"ক্যাশ করা, ক্যাশবিহীন এবং ক্যাশ লেখাসহ আনুমানিক মোট ইনপুট, আউটপুট বাদে।"</string>
 </resources>

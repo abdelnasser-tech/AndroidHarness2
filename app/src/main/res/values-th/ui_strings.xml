@@ -1845,6 +1845,6 @@
     <string name="lms_field_prompt_threads">"ความเร็วในการอ่าน"</string>
     <string name="lms_field_prompt_threads_help">"คอร์ CPU ที่ใช้ขณะอ่านข้อความของคุณ"</string>
     <string name="lms_unit_cores">"คอร์"</string>
-    <string name="ui_cache_savings_this_turn">"Cache savings this turn: %1$s"</string>
-    <string name="ui_estimated_total_input_including_cached_uncached_and">"Estimated total input including cached, uncached and cache writes, excluding output."</string>
+    <string name="ui_cache_savings_this_turn">"การประหยัดแคชในรอบนี้: %1$s"</string>
+    <string name="ui_estimated_total_input_including_cached_uncached_and">"อินพุตทั้งหมดโดยประมาณ รวมที่แคชแล้ว ไม่ได้แคช และการเขียนแคช ไม่รวมเอาต์พุต"</string>
 </resources>

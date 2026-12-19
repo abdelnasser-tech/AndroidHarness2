@@ -82,7 +82,7 @@ class AutomationAiPlanner(private val c: AppContainer) {
             systemPrompt(projectName, now),
             turns.map { ChatMessage(role = it.role, text = it.text) },
             emptyList(),
-            RequestOptions(maxOutputTokens = 2_048, thinking = ThinkingLevel.OFF),
+            RequestOptions(maxOutputTokens = 2_048, thinking = ThinkingLevel.OFF, cacheClass = "automation"),
         ).collect { event ->
             when (event) {
                 is StreamEvent.TextDelta -> output.append(event.text)

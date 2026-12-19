@@ -1855,6 +1855,6 @@
     <string name="lms_field_prompt_threads">"سرعة القراءة"</string>
     <string name="lms_field_prompt_threads_help">"أنوية CPU أثناء قراءة رسالتك."</string>
     <string name="lms_unit_cores">"أنوية"</string>
-    <string name="ui_cache_savings_this_turn">"Cache savings this turn: %1$s"</string>
-    <string name="ui_estimated_total_input_including_cached_uncached_and">"Estimated total input including cached, uncached and cache writes, excluding output."</string>
+    <string name="ui_cache_savings_this_turn">"توفير ذاكرة التخزين المؤقت في هذه الجولة: %1$s"</string>
+    <string name="ui_estimated_total_input_including_cached_uncached_and">"إجمالي الإدخال المقدر شاملاً المخزن مؤقتاً وغير المخزن مؤقتاً وكتابات ذاكرة التخزين المؤقت، باستثناء الإخراج."</string>
 </resources>

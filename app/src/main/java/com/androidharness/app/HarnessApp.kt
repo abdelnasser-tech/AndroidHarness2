@@ -92,7 +92,15 @@ class AppContainer(val appContext: Context) {
     val pendingSettingsScroll = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
     val keys = KeyStoreManager(appContext)
-    init { com.androidharness.app.llm.ProviderNetwork.settings = keys::providerProxy }
+    init {
+        com.androidharness.app.llm.ProviderNetwork.settings = keys::providerProxy
+        // Stable per-install Meta safety_identifier, installed before any
+        // provider can run. A keystore failure must not crash startup; the
+        // policy fallback covers that process and the next launch retries.
+        runCatching {
+            com.androidharness.app.llm.PromptCachePolicy.installSafetySecret(keys.safetyInstallSecret())
+        }
+    }
     val settings = SettingsRepository(appContext)
 
     /** Durable request log; opened lazily so a user who never enables it pays nothing. */

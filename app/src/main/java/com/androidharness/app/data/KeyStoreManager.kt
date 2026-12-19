@@ -56,6 +56,25 @@ class KeyStoreManager(context: Context) {
         check(prefs.edit().remove("local_secret:$slot").remove(slot).remove("provider_keys:$slot").commit()) { "Could not remove connection credentials." }
     }
 
+    /**
+     * Random per-install secret behind Meta's safety_identifier. Generated
+     * once and kept in these Keystore-encrypted prefs, so the identifier is
+     * stable for this install and different on every other install, without
+     * deriving anything from a device id, account, email, or API key. The
+     * raw secret never leaves the device; providers send only its hash
+     * (PromptCachePolicy.safetyIdentifier). No backup path reads this slot,
+     * so restoring onto a new install correctly mints a fresh identifier.
+     */
+    @Synchronized fun safetyInstallSecret(): String {
+        val existing = localSecret(SAFETY_INSTALL_SLOT)
+        if (com.androidharness.app.llm.PromptCachePolicy.isValidSafetyInstallSecret(existing)) {
+            return existing!!
+        }
+        val fresh = com.androidharness.app.llm.PromptCachePolicy.newSafetyInstallSecret()
+        putLocalSecret(SAFETY_INSTALL_SLOT, fresh)
+        return fresh
+    }
+
     fun providerKeyPool(providerId: String): com.androidharness.app.llm.ProviderKeyPool {
         val raw = prefs.getString("provider_keys:$providerId", null)
         if (raw != null) return try {
@@ -303,5 +322,6 @@ class KeyStoreManager(context: Context) {
         const val KEY_MCP_OAUTH = "mcp_oauth"
         const val KEY_GROQ_API = "groq_api_key"
         const val KEY_VOICE_API = "voice_api_key"
+        const val SAFETY_INSTALL_SLOT = "safety_install_id_v1"
     }
 }

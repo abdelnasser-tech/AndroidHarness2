@@ -1849,6 +1849,6 @@
     <string name="lms_field_prompt_threads">"Vitesse de lecture"</string>
     <string name="lms_field_prompt_threads_help">"Cœurs CPU pendant la lecture de votre message."</string>
     <string name="lms_unit_cores">"cœurs"</string>
-    <string name="ui_cache_savings_this_turn">"Cache savings this turn: %1$s"</string>
-    <string name="ui_estimated_total_input_including_cached_uncached_and">"Estimated total input including cached, uncached and cache writes, excluding output."</string>
+    <string name="ui_cache_savings_this_turn">"Économies de cache pour ce tour : %1$s"</string>
+    <string name="ui_estimated_total_input_including_cached_uncached_and">"Entrée totale estimée, y compris les éléments en cache, hors cache et les écritures en cache, à l'exclusion de la sortie."</string>
 </resources>

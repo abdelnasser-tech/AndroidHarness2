@@ -1845,6 +1845,6 @@
     <string name="lms_field_prompt_threads">"읽기 속도"</string>
     <string name="lms_field_prompt_threads_help">"메시지를 읽을 때 사용하는 CPU 코어 수."</string>
     <string name="lms_unit_cores">"코어"</string>
-    <string name="ui_cache_savings_this_turn">"Cache savings this turn: %1$s"</string>
-    <string name="ui_estimated_total_input_including_cached_uncached_and">"Estimated total input including cached, uncached and cache writes, excluding output."</string>
+    <string name="ui_cache_savings_this_turn">"이번 턴의 캐시 절약: %1$s"</string>
+    <string name="ui_estimated_total_input_including_cached_uncached_and">"캐시된 입력, 캐시되지 않은 입력, 캐시 쓰기를 포함하고 출력은 제외한 추정 총 입력."</string>
 </resources>

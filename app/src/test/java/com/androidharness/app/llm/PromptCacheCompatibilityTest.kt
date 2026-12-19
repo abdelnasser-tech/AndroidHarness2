@@ -59,7 +59,7 @@ class PromptCacheCompatibilityTest {
             // calls that carry none, so all Meta traffic routes together.
             for (key in listOf("chat-session", "another-session", null)) {
                 val body = request("https://api.meta.ai/v1", type, key)
-                assertTrue(body["prompt_cache_key"]!!.jsonPrimitive.content.startsWith("ah2:test-model:"))
+                assertTrue(body["prompt_cache_key"]!!.jsonPrimitive.content.startsWith("ah2:test-model-"))
                 assertFalse(body.containsKey("user"))
                 assertEquals("24h", body["prompt_cache_retention"]?.jsonPrimitive?.content)
             }

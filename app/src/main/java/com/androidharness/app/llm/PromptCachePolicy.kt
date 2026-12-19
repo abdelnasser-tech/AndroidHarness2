@@ -48,10 +48,23 @@ internal object PromptCachePolicy {
     // timestamp, memory text, or user text ever enters the key. This is a
     // design inference from Meta's guidance, not a documented recipe.
     fun metaKey(model: String, api: String, cacheClass: String, prefixHash: String): String {
-        val frag = model.replace(Regex("[^A-Za-z0-9._-]"), "-").take(24)
-        val cls = cacheClass.replace(Regex("[^a-z0-9_-]"), "-").take(16).ifBlank { "main" }
-        return "ah2:$frag:$api:$cls:${prefixHash.take(12)}".take(64)
+        // The readable fragment alone collides: sanitization maps distinct
+        // punctuation to "-" and truncation drops the tail, so models that
+        // differ only there would share a routing class whenever the prefix
+        // hash also matches. A short hash of the full, unsanitized model id
+        // separates them. Fragment 16 + hash 8 + class 10 keeps the worst
+        // case (api "responses") at 63 chars, inside the 64 bound without
+        // truncating the prefix hash.
+        val frag = model.replace(Regex("[^A-Za-z0-9._-]"), "-").take(16)
+        val modelHash = sha256Hex(model).take(8)
+        val cls = cacheClass.replace(Regex("[^a-z0-9_-]"), "-").take(10).ifBlank { "main" }
+        return "ah2:$frag-$modelHash:$api:$cls:${prefixHash.take(12)}".take(64)
     }
+
+    private fun sha256Hex(value: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
 
     /** Hash of the stable prefix head plus sorted tool names, hex, 12 chars used. */
     fun prefixHash(systemPrompt: String, toolNames: List<String>): String {
@@ -63,16 +76,51 @@ internal object PromptCachePolicy {
     }
 
     /**
-     * Stable safety identifier, separate from the cache key. This is a
-     * single-user build with no install-id plumbing into providers, so the
-     * value is a fixed hash identifying this app install class, never a
-     * session, user, or key-derived value.
+     * Stable per-install safety identifier, separate from the cache key.
+     * AppContainer generates a random secret once, persists it in the
+     * Keystore-encrypted prefs (KeyStoreManager.safetyInstallSecret), and
+     * installs it here before any provider runs. Only the hash is ever
+     * sent: 32 hex chars, inside Meta's 64-char bound, derived from no
+     * device id, email, account, or API key, and stable across sessions,
+     * turns, and restarts of the same install. A reinstall or a keystore
+     * reset mints a new secret and therefore a new identifier, which is
+     * the correct semantics for an install id.
+     *
+     * The fixed fallback covers only the window before install (unit
+     * tests constructing providers directly, or a keystore failure at
+     * startup); production requests go through AppContainer first.
      */
-    val safetyIdentifier: String by lazy {
-        java.security.MessageDigest.getInstance("SHA-256")
-            .digest("androidharness2-safety-v1".toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }.take(32)
+    @Volatile private var installedSafetyIdentifier: String? = null
+
+    val safetyIdentifier: String
+        get() = installedSafetyIdentifier ?: FALLBACK_SAFETY_IDENTIFIER
+
+    /** Hash of [secret]; the raw secret itself is never sent or logged. */
+    fun safetyIdentifierFor(secret: String): String =
+        sha256Hex("androidharness2-safety-v1\u0000$secret").take(32)
+
+    fun installSafetySecret(secret: String?) {
+        if (secret.isNullOrBlank()) return
+        installedSafetyIdentifier = safetyIdentifierFor(secret)
     }
+
+    /** Test-only: restore the pre-install fallback between cases. */
+    internal fun clearSafetySecretForTest() {
+        installedSafetyIdentifier = null
+    }
+
+    /** A fresh 256-bit install secret, hex. Persisted encrypted, never sent. */
+    fun newSafetyInstallSecret(): String {
+        val bytes = ByteArray(32)
+        java.security.SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    fun isValidSafetyInstallSecret(secret: String?): Boolean =
+        secret != null && secret.length == 64 && secret.all { it in '0'..'9' || it in 'a'..'f' }
+
+    private val FALLBACK_SAFETY_IDENTIFIER: String =
+        sha256Hex("androidharness2-safety-v1").take(32)
 
     /**
      * Small one-off auxiliary classes do not request 24h retention, and

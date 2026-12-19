@@ -79,6 +79,18 @@ android {
         manifestPlaceholders["localImportFixtureEnabled"] = !providers.gradleProperty("cardBenchmark").isPresent
     }
 
+    testOptions {
+        unitTests {
+            // JVM unit tests run against the Android stub jar, where
+            // android.util.Log and friends throw "not mocked" instead of
+            // logging. Cache/usage diagnostics in the provider stream path
+            // must never fail a test (CI run 13: 17 failures, one root
+            // cause) or production parsing. Return defaults from stubs;
+            // assertions are unchanged.
+            isReturnDefaultValues = true
+        }
+    }
+
     signingConfigs {
         getByName("debug") {
             // Prefer the stable debug key kept in the gitignored signing-keys/

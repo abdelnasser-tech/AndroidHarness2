@@ -1847,6 +1847,6 @@
     <string name="lms_field_prompt_threads">"படிக்கும் வேகம்"</string>
     <string name="lms_field_prompt_threads_help">"உங்கள் செய்தியைப் படிக்கும்போது பயன்படும் CPU கோர்கள்."</string>
     <string name="lms_unit_cores">"கோர்கள்"</string>
-    <string name="ui_cache_savings_this_turn">"Cache savings this turn: %1$s"</string>
-    <string name="ui_estimated_total_input_including_cached_uncached_and">"Estimated total input including cached, uncached and cache writes, excluding output."</string>
+    <string name="ui_cache_savings_this_turn">"இந்த முறை கேச் சேமிப்பு: %1$s"</string>
+    <string name="ui_estimated_total_input_including_cached_uncached_and">"கேச் செய்யப்பட்ட, கேச் செய்யப்படாத மற்றும் கேச் எழுத்துகள் உட்பட மதிப்பிடப்பட்ட மொத்த உள்ளீடு, வெளியீடு தவிர."</string>
 </resources>

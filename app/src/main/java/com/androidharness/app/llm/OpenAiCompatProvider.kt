@@ -209,21 +209,16 @@ class OpenAiCompatProvider(
             // Strict chat templates (Qwen3.5/3.6 on SGLang/vLLM) reject any
             // role=system message after index 0 with "System message must be
             // at the beginning." History can legitimately carry system notes
-            // (compaction summaries, run notices), so fold them into the
-            // leading prompt and keep exactly one system message, at index 0.
-            val normalized = CompatHistory.normalize(messages).map {
+            // (compaction summaries, run notices). Serialize each note in
+            // place as a labeled user message, like the Responses provider,
+            // instead of folding notes into the leading prompt: hoisting
+            // rewrote the system prefix whenever a note appeared, so every
+            // cached token after it missed. In place, the leading prompt is
+            // byte-stable and a note only appends at its own position.
+            val history = CompatHistory.normalize(messages).map {
                 com.androidharness.app.tools.ImageInspectionDelivery.update(it, it.imageData)
             }
-            val systemNotes = normalized
-                .filter { it.role == Role.SYSTEM }
-                .mapNotNull { it.text.takeIf { text -> text.isNotBlank() } }
-            val fullSystemPrompt = if (systemNotes.isEmpty()) systemPrompt
-                else buildString {
-                    if (systemPrompt.isNotBlank()) append(systemPrompt.trimEnd())
-                    append("\n\n[Notes recorded by the app earlier in this conversation]\n")
-                    append(systemNotes.joinToString("\n\n"))
-                }
-            val history = normalized.filter { it.role != Role.SYSTEM }
+            val fullSystemPrompt = systemPrompt
             putJsonArray("messages") {
                 if ("openrouter.ai" in host && (config.model.contains("claude", true) || config.model.contains("anthropic", true))) {
                     add(buildJsonObject {
@@ -256,7 +251,9 @@ class OpenAiCompatProvider(
                             closeUps += data
                         }
                     }
-                    add(serializeMessage(if (toolImage) message.copy(imageData = emptyList()) else message, config))
+                    if (message.role != Role.SYSTEM || message.text.isNotBlank()) {
+                        add(serializeMessage(if (toolImage) message.copy(imageData = emptyList()) else message, config))
+                    }
                     if (closeUps.isNotEmpty() && history.getOrNull(index + 1)?.role != Role.TOOL) {
                         add(serializeMessage(ChatMessage(role = Role.USER,
                             text = "Images actually attached by the preceding tools, in this exact attachment order. Match attachment_id and tool_call_id; omitted results have no image here.\n" + imageLabels.joinToString("\n"),
@@ -604,9 +601,13 @@ class OpenAiCompatProvider(
             }
         }
 
+        // In place, never role=system after index 0 (strict templates 400)
+        // and never hoisted into the leading prompt (that rewrites the
+        // cached prefix). The label preserves provenance: app-recorded
+        // note, not a user instruction.
         Role.SYSTEM -> buildJsonObject {
-            put("role", "system")
-            put("content", m.text)
+            put("role", "user")
+            put("content", "[Note recorded by the app earlier in this conversation]\n" + m.text)
         }
     }
 

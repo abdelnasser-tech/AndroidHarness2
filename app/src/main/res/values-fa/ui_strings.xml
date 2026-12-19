@@ -1847,6 +1847,6 @@
     <string name="lms_field_prompt_threads">"سرعت خواندن"</string>
     <string name="lms_field_prompt_threads_help">"هسته‌های CPU هنگام خواندن پیام شما."</string>
     <string name="lms_unit_cores">"هسته"</string>
-    <string name="ui_cache_savings_this_turn">"Cache savings this turn: %1$s"</string>
-    <string name="ui_estimated_total_input_including_cached_uncached_and">"Estimated total input including cached, uncached and cache writes, excluding output."</string>
+    <string name="ui_cache_savings_this_turn">"صرفه‌جویی حافظه پنهان در این دور: %1$s"</string>
+    <string name="ui_estimated_total_input_including_cached_uncached_and">"مجموع ورودی تخمینی شامل ذخیره‌شده در حافظه پنهان، بدون حافظه پنهان و نوشتن‌های حافظه پنهان، بدون خروجی."</string>
 </resources>
