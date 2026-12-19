@@ -54,7 +54,7 @@ internal object GrantPolicy {
     private val workspacePrefix = Regex("^workspace:[^:]+:")
 
     fun canSave(key: String): Boolean {
-        if (key.startsWith("config:") || key.startsWith("app_settings:")) return false
+        if (key.startsWith("config:") || key.startsWith("app_settings:") || key.startsWith(EXPENSIVE_FALLBACK_KEY)) return false
         val base = key.replace(workspacePrefix, "")
         if (base.isBlank() || base in neverSaved || base.startsWith(PHONE_CONTROL_KEY)) return false
         val hash = base.indexOf('#')

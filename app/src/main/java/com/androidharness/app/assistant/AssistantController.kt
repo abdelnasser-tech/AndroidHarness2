@@ -400,6 +400,21 @@ internal class AssistantController(private val context: Context, private val c: 
         val share = first && replacement == null && (current.screen.hasContent || !current.screenSettled)
         var images = replacement?.images ?: emptyList()
         val payload = if (share) {
+            // Screenshot routing follows the model that will actually
+            // answer: the functional ASSISTANT override RunManager is
+            // about to apply, not the base model above. When that model
+            // cannot see and a Vision override is configured, the Vision
+            // model describes the screenshot once and the description
+            // rides as text; unset or failed keeps the previous
+            // OCR/omission behavior exactly.
+            val visionPlan = AssistantVision.plan(
+                base = resolved,
+                functional = models.settings.functionalModels,
+                providers = models.providers,
+                catalogs = c.providers.catalogs.first(),
+                inheritedThinking = models.settings.assistantThinking,
+                inheritedMaxTokens = models.settings.maxOutputTokens,
+            )
             val gen = generation
             val ready = scope.async {
                 withTimeoutOrNull(SCREEN_WAIT_MS) { state.first { it.screenSettled } }
@@ -411,7 +426,10 @@ internal class AssistantController(private val context: Context, private val c: 
                 screen?.let { shown ->
                     SharedScreen.Content(ScreenText.describe(shown, context.getString(R.string.assistant_screen_context_note)),
                         shown.screenshot?.let { { withContext(Dispatchers.IO) { saveScreenshot(shown) } } },
-                        shown.screenshot?.let { bitmap -> { readScreenshot(bitmap) } })
+                        shown.screenshot?.let { bitmap -> { readScreenshot(bitmap) } },
+                        shown.screenshot?.let {
+                            visionPlan.vision?.let { vision -> { ref: ImageRef -> describeScreenshot(vision, sid, ref) } }
+                        })
                 }
             }
             SharedScreens.put(sid, shared)
@@ -419,12 +437,17 @@ internal class AssistantController(private val context: Context, private val c: 
             val app = (if (withScreen) mutable.value.screen.appName else current.screen.appName) ?: "another app"
             if (screen != null) {
                 // A suggestion is about the screen by definition: send it now instead of waiting for the tool.
-                val sees = c.providers.catalogs.first()[provider.id]?.firstOrNull { it.id == model }?.imageInput
-                    ?: com.androidharness.app.llm.visionCapable(model)
-                if (sees) shared.screenshot()?.let { images = images + it }
-                // A model that cannot see gets the screenshot's text too: it catches what the app's text leaves out.
-                val read = if (sees) null else shared.screenshotText()
-                val body = if (read == null) screen.text else screen.text + "\n\n" + ReadScreenTool.screenshotTextBlock(read)
+                if (visionPlan.sees) shared.screenshot()?.let { images = images + it }
+                // A model that cannot see gets the Vision model's description
+                // when one is configured; otherwise the screenshot's OCR text,
+                // which catches what the app's text leaves out.
+                val described = if (visionPlan.sees) null else shared.screenshotDescription()
+                val read = if (visionPlan.sees || described != null) null else shared.screenshotText()
+                val body = when {
+                    described != null -> screen.text + "\n\n" + described
+                    read == null -> screen.text
+                    else -> screen.text + "\n\n" + ReadScreenTool.screenshotTextBlock(read)
+                }
                 text + "\n\n" + FileAttachments.inlineBlock("Screen from $app.txt", "text/plain",
                     FileAttachments.humanBytes(body.toByteArray().size.toLong()), body, null)
             } else {
@@ -453,13 +476,76 @@ internal class AssistantController(private val context: Context, private val c: 
         )
     }
 
-    /** Bounded JPEG in the app's image store, so the chat can show it later too. */
+    /**
+     * One Vision-model description of the shared screenshot, or null on any
+     * failure so the caller falls back to OCR text. Usage is recorded on
+     * the assistant session like any other request; the screenshot itself
+     * is never attached to the answering model's history, so later turns
+     * do not pay to describe it again.
+     */
+    private suspend fun describeScreenshot(
+        vision: com.androidharness.app.data.ResolvedFunctionalModel,
+        sid: String,
+        ref: ImageRef,
+    ): String? {
+        val visionConfig = c.providers.resolveHarnessConfig(vision.config)
+        val visionKey = if (visionConfig.id == HarnessProvider.ID) {
+            c.providers.harnessApiKey(c.providers.providers.first())
+        } else visionConfig.effectiveApiKey(c.providers.apiKey(visionConfig.id))
+        if (visionKey.isBlank()) return null
+        val data = withContext(Dispatchers.IO) { c.images.resolve(ref) } ?: return null
+        val settings = c.settings.settings.first()
+        return try {
+            val description = com.androidharness.app.agent.FunctionalVision.describe(
+                provider = c.routedProvider(),
+                config = visionConfig,
+                apiKey = visionKey,
+                selected = listOf(ChatMessage(role = Role.USER, text = "", images = listOf(ref), imageData = listOf(data))),
+                thinking = vision.thinking,
+                temperature = vision.temperature,
+                maxOutputTokens = vision.maxTokens,
+                stallTimeoutMs = com.androidharness.app.agent.StreamRetrier.stallTimeoutMs(settings.streamStallTimeoutSeconds),
+                metaCacheRetention24h = settings.metaCacheRetention24h,
+                onEvent = { event, cfg ->
+                    if (event is com.androidharness.app.llm.StreamEvent.Usage) {
+                        try {
+                            c.sessions.recordUsage(
+                                sessionId = sid,
+                                providerName = cfg.name,
+                                model = cfg.model,
+                                input = event.inputTokens.toLong(),
+                                output = event.outputTokens.toLong(),
+                                cached = event.cachedInputTokens.toLong(),
+                                cacheWrite = event.cacheWriteTokens.toLong(),
+                                cacheReported = event.cacheReported,
+                                cachePrices = ModelsDev.exactCachePrices(cfg.baseUrl, cfg.model),
+                                diagnostics = com.androidharness.app.llm.CacheDiagnostics(
+                                    protocol = cfg.type.name, cacheClass = "vision", attemptKind = "first",
+                                ),
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // Accounting must never lose a paid-for description.
+                        }
+                    }
+                },
+            )
+            AssistantVision.descriptionBlock(visionConfig.model, description)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     /** The screenshot's text, read on the device, when Read text in images is on. */
     private suspend fun readScreenshot(bitmap: Bitmap): String? {
         if (!c.settings.settings.first().readImageText || bitmap.isRecycled) return null
         return try { c.imageText.read(bitmap) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
     }
 
+    /** Bounded JPEG in the app's image store, so the chat can show it later too. */
     private fun saveScreenshot(screen: ScreenSnapshot): ImageRef? {
         val given = screen.screenshot ?: return null
         val shot = if (given.config == Bitmap.Config.HARDWARE) given.copy(Bitmap.Config.ARGB_8888, false) ?: return null else given

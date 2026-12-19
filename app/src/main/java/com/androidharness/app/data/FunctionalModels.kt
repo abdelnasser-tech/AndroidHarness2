@@ -22,15 +22,40 @@ import kotlinx.serialization.json.jsonObject
  * per function when both are present.
  */
 @Serializable
-enum class FunctionalFunction(val key: String, val label: String) {
+enum class FunctionalFunction(
+    val key: String,
+    val label: String,
+    /**
+     * True when setting this function changes no behavior yet because the
+     * app has no separate call site for it. Single source for the
+     * Settings disclosure; keep honest, never silently pretend wiring.
+     */
+    val configOnly: Boolean = false,
+    /** One-line explanation shown under the function in Settings. */
+    val wiringNote: String? = null,
+) {
     CHAT("chat", "Chat"),
     CODE("code", "Code"),
     AUDIO("audio", "Audio (speech)"),
-    VISION("vision", "Vision"),
-    WEB_SEARCH("web_search", "Web search"),
+    VISION("vision", "Vision", wiringNote =
+        "Describes attached images and assistant screenshots when the " +
+            "answering model cannot see them. A model that sees images " +
+            "receives them directly."),
+    // web_search is a non-LLM search-API tool: the main model writes the
+    // query and reads the results in its own request. There is no search
+    // model call to reroute, and inventing a rewrite/synthesis subcall
+    // would add cost and latency to every search without a clear win.
+    WEB_SEARCH("web_search", "Web search", configOnly = true, wiringNote =
+        "Configuration-only: search runs through search APIs, not a model, " +
+            "so this does not change behavior yet."),
     PLANNING("planning", "Planning"),
     EXECUTION("execution", "Execution"),
-    TOOL_CALLS("tool_calls", "Tool calls"),
+    // Tool calls are emitted by the main model inside its own request.
+    // Splitting tool selection onto another model would break the shared
+    // prefix cache and the reasoning that produced the calls.
+    TOOL_CALLS("tool_calls", "Tool calls", configOnly = true, wiringNote =
+        "Configuration-only: the main model emits tool calls in its own " +
+            "request, so this does not change behavior yet."),
     MEMORY("memory", "Memory / compaction"),
     ASSISTANT("assistant", "Assistant"),
     ;

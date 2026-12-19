@@ -120,6 +120,15 @@ data class AppSettings(
      */
     val metaCacheRetention24h: Boolean = true,
     /**
+     * Opt-in cap on the saved-memory block sent per request, in characters.
+     * 0 (default) keeps the scaled budget, up to 24,000 chars on large
+     * windows. 12,000 halves that ceiling: the block rides the volatile
+     * tail and re-bills uncached every round, so compact saves up to about
+     * 3,000 uncached tokens per round, at the cost of fewer lower-ranked
+     * memories supplied up front (they stay searchable via recall).
+     */
+    val memoryTailCapChars: Int = 0,
+    /**
      * Separate models per agent mode: plan-mode runs use the planning
      * provider/model, everything else uses the execution one. Off (default)
      * runs everything on the single active model.
@@ -429,6 +438,7 @@ class SettingsRepository(private val context: Context) {
         val DISABLED_SEARCH_PROVIDERS = stringSetPreferencesKey("disabled_search_providers")
         val ALLOW_SCREENSHOTS = booleanPreferencesKey("allow_screenshots")
         val META_CACHE_RETENTION_24H = booleanPreferencesKey("meta_cache_retention_24h")
+        val MEMORY_TAIL_CAP_CHARS = intPreferencesKey("memory_tail_cap_chars")
         val PLANNING_MODELS_ENABLED = booleanPreferencesKey("planning_models_enabled")
         val PLANNING_PROVIDER = stringPreferencesKey("planning_provider_id")
         val PLANNING_MODEL = stringPreferencesKey("planning_model")
@@ -593,6 +603,8 @@ class SettingsRepository(private val context: Context) {
             disabledSearchProviders = prefs[Keys.DISABLED_SEARCH_PROVIDERS].orEmpty().filterTo(HashSet()) { it in WEB_SEARCH_PROVIDERS },
             allowScreenshots = prefs[Keys.ALLOW_SCREENSHOTS] ?: true,
             metaCacheRetention24h = prefs[Keys.META_CACHE_RETENTION_24H] ?: true,
+            memoryTailCapChars = prefs[Keys.MEMORY_TAIL_CAP_CHARS]
+                ?.takeIf { it == MemoryPrompt.COMPACT_MAX_CHARS } ?: 0,
             planningModelsEnabled = prefs[Keys.PLANNING_MODELS_ENABLED] ?: false,
             planningProviderId = prefs[Keys.PLANNING_PROVIDER],
             planningModel = prefs[Keys.PLANNING_MODEL],
@@ -795,6 +807,8 @@ class SettingsRepository(private val context: Context) {
             p[Keys.MEMORY_ENABLED] = s.memoryEnabled
             p[Keys.MEMORY_ENTRY_UNLIMITED] = s.memoryEntryUnlimited
             p[Keys.MEMORY_ENTRY_MAX_CHARS] = s.memoryEntryMaxChars.takeIf { it > 0 } ?: MemoryText.DEFAULT_MAX_ENTRY_CHARS
+            p[Keys.MEMORY_TAIL_CAP_CHARS] =
+                if (s.memoryTailCapChars == MemoryPrompt.COMPACT_MAX_CHARS) s.memoryTailCapChars else 0
             p[Keys.SHOW_LIVE_CODE] = s.showLiveCode
             p[Keys.AUTO_CONTINUE_QUESTIONS] = s.autoContinueQuestions
             p[Keys.SHOW_TODO_LIST] = s.showTodoList
@@ -1084,6 +1098,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setMetaCacheRetention24h(enabled: Boolean) {
         context.settingsStore.edit { it[Keys.META_CACHE_RETENTION_24H] = enabled }
+    }
+
+    /** Only 0 (full scaled budget) and the compact cap are valid choices. */
+    suspend fun setMemoryTailCapChars(capChars: Int) {
+        context.settingsStore.edit {
+            it[Keys.MEMORY_TAIL_CAP_CHARS] =
+                if (capChars == MemoryPrompt.COMPACT_MAX_CHARS) capChars else 0
+        }
     }
 
     suspend fun setPlanningModelsEnabled(enabled: Boolean) {

@@ -198,6 +198,37 @@ class FallbackProvider(
                     retryable = false))
                 return@flow
             }
+            // Cost guard: a hop resends the whole context cold on the
+            // destination, so switching to a much pricier model must never be
+            // silent. WARN appends the warning to the switch notice, CONFIRM
+            // asks first and fails closed without a handler, ALLOW is the
+            // explicit opt-out.
+            val assessment = FallbackCostGuard.assess(current, next,
+                FallbackCostGuard.estimateInputTokens(systemPrompt, messages, tools))
+            var costWarning = ""
+            if (assessment.needsGuard) {
+                runCatching {
+                    android.util.Log.w("FallbackCost",
+                        "expensive hop from=${current.name}/${current.model} to=${next.name}/${next.model} " +
+                            "multiplier=${assessment.multiplier} extraUsd=${assessment.extraCostUsd} " +
+                            "unknownDestination=${assessment.unknownDestinationPrice} mode=${livePolicy.expensiveFallback}")
+                }
+                when (livePolicy.expensiveFallback) {
+                    ExpensiveFallbackMode.ALLOW -> Unit
+                    ExpensiveFallbackMode.WARN -> costWarning = " · " + assessment.warningText()
+                    ExpensiveFallbackMode.CONFIRM -> {
+                        val approved = consent.confirmExpensive?.invoke(assessment) ?: false
+                        if (!approved) {
+                            emit(failed.copy(message = "${current.name}: ${failed.message}\n" +
+                                assessment.warningText() + " Fallback to ${next.name} · ${next.model} was not " +
+                                "confirmed, so nothing was sent to it. Review Fallbacks in the model picker, " +
+                                "or set expensive fallbacks to Warn or Allow.", retryable = false))
+                            return@flow
+                        }
+                        costWarning = " · " + assessment.warningText()
+                    }
+                }
+            }
             runCatching {
                 android.util.Log.w("RetryBilling",
                     "fallback hop cold-cache from=${current.name}/${current.model} to=${next.name}/${next.model} sends=$debugAttempts")
@@ -208,7 +239,7 @@ class FallbackProvider(
             tried += FallbackTarget(current.id, current.model)
             attempts = 0
             val reason = if (kind == FallbackFailureKind.QUOTA) "Quota exhausted" else "Temporary failure after retries"
-            emit(StreamEvent.ProviderChanged(current, "$reason · switched to ${current.name} · ${current.model}", persistSelection = false))
+            emit(StreamEvent.ProviderChanged(current, "$reason · switched to ${current.name} · ${current.model}$costWarning", persistSelection = false))
         }
     }
 }

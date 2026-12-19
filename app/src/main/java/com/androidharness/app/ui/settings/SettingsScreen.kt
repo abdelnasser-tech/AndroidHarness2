@@ -2365,6 +2365,7 @@ private fun PrivacySection(container: AppContainer, settings: AppSettings, scope
                 title = stringResource(R.string.meta_cache_retention_title),
                 subtitle = if (settings.metaCacheRetention24h) uiContext.getString(R.string.meta_cache_retention_on)
                 else uiContext.getString(R.string.meta_cache_retention_off),
+                modifier = Modifier.settingsAnchor(R.string.meta_cache_retention_title),
                 leading = { SettingsIconBadge(Icons.Rounded.Timer, SettingsTone.PRIMARY) },
                 trailing = {
                     Switch(checked = settings.metaCacheRetention24h,
@@ -2521,15 +2522,16 @@ private fun FunctionalModelSection(
     var picking by remember { mutableStateOf<com.androidharness.app.data.FunctionalFunction?>(null) }
     val fallbackProviderId = settings.activeProviderId ?: providers.firstOrNull()?.id
 
-    SettingsHeader("Functional models")
-    SettingsPanel(Modifier.fillMaxWidth()) {
+    SettingsHeader(stringResource(R.string.functional_models_title))
+    SettingsPanel(Modifier.fillMaxWidth().settingsAnchor(R.string.functional_models_title)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 "Optional provider and model per function. Unset inherits the current model. " +
                     "Temperature, max tokens, options and fallbacks can be set in harness.json " +
-                    "under functional_models and functional_fallbacks. Vision, Web search and " +
+                    "under functional_models and functional_fallbacks. Web search and " +
                     "Tool calls are configuration-only for now: they have no separate call " +
-                    "sites yet, so setting them does not change behavior.",
+                    "sites yet, so setting them does not change behavior. Vision describes " +
+                    "images when the main model cannot see them.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -2557,7 +2559,17 @@ private fun FunctionalModelSection(
                     entry.providerId == null -> entry.model ?: "Inherit"
                     else -> listOfNotNull(providerName ?: entry.providerId, entry.model).joinToString(" · ")
                 }
-                ModelRoleRow(label = function.label, model = summary) { picking = function }
+                ModelRoleRow(
+                    label = if (function.configOnly) function.label + " (config-only)" else function.label,
+                    model = summary,
+                ) { picking = function }
+                function.wiringNote?.let { note ->
+                    Text(
+                        note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

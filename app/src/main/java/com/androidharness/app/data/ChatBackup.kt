@@ -15,6 +15,9 @@ import kotlinx.serialization.json.decodeFromStream
 
 class ChatBackupException(message: String) : Exception(message)
 
+/** The chosen backup is password encrypted and no (or a wrong) password was supplied yet. */
+class BackupPasswordRequiredException(message: String = "This backup is password encrypted.") : ChatBackupException(message)
+
 /**
  * Chats-only backup file: sessions with their messages, the workspaces those
  * chats used, saved memories, and prompt snippets. No API keys, provider
@@ -50,6 +53,8 @@ data class ChatImportPreview(
     val memoryProjects: List<String> = emptyList(),
     val legacy: Boolean = false,
     val workProjects: List<BackupWorkProject> = emptyList(),
+    /** True when the file is an [EncryptedBackupStream] envelope; import needs the password again. */
+    val encrypted: Boolean = false,
 )
 
 enum class DuplicatePolicy { SKIP, KEEP_BOTH }

@@ -110,6 +110,9 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
                         UsageMetric("Cache hit rate", if (bundle.input > 0) "${"%.1f".format(bundle.cached.toDouble() / bundle.input * 100)}%" else "—", Modifier.weight(1f))
                     }
                     if (knownPrices.size < models.size) Text(uiContext.getString(R.string.ui_cost_includes_models_with_known_list_prices), style = MaterialTheme.typography.labelSmall)
+                    if (models.any { com.androidharness.app.llm.ModelsDev.isExplicitFreeModel(it.first.model) })
+                        Text("Free (:free) models are priced at $0. Other prices are list-price estimates, not provider invoices.",
+                            style = MaterialTheme.typography.labelSmall, color = scheme.onPrimaryContainer)
                 }
             }
             UsageCard {
@@ -214,7 +217,11 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
                         Text(uiContext.getString(R.string.ui_requests_extra84, (model.providerName).toString(), (model.requests).toString()), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(uiContext.getString(R.string.settings_agent_context_value, (formatTokenCount(model.totalTokens)).toString()), fontFamily = HarnessMono, style = MaterialTheme.typography.bodySmall)
-                            Text(price?.let { "≈ $${"%.2f".format(it)}" } ?: uiContext.getString(R.string.ui_price_unavailable), style = MaterialTheme.typography.bodySmall)
+                            Text(when {
+                                com.androidharness.app.llm.ModelsDev.isExplicitFreeModel(model.model) && price == 0.0 -> "$0 · free"
+                                price != null -> "≈ $${"%.2f".format(price)}"
+                                else -> uiContext.getString(R.string.ui_price_unavailable)
+                            }, style = MaterialTheme.typography.bodySmall)
                         }
                         LinearProgressIndicator(progress = { model.totalTokens.toFloat() / max }, modifier = Modifier.fillMaxWidth().height(4.dp))
                     }

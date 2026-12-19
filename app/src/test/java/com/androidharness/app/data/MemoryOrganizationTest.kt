@@ -88,6 +88,21 @@ class MemoryOrganizationTest {
         assertEquals(MemoryPrompt.LARGE_MAX_CHARS, MemoryPrompt.budgetFor(1_000_000))
     }
 
+    @Test fun compactCapHalvesLargeWindowBudgetOnly() {
+        val cap = MemoryPrompt.COMPACT_MAX_CHARS
+        // Large window: 24,000 scaled budget capped to 12,000.
+        assertEquals(cap, MemoryPrompt.budgetFor(1_000_000, cap))
+        assertEquals(cap, MemoryPrompt.budgetFor(400_000, cap))
+        // Scaled budget already under the cap: unchanged, never raised.
+        assertEquals(7_680, MemoryPrompt.budgetFor(128_000, cap))
+        assertEquals(MemoryPrompt.MAX_CHARS, MemoryPrompt.budgetFor(32_000, cap))
+        assertEquals(MemoryPrompt.MIN_CHARS, MemoryPrompt.budgetFor(4_096, cap))
+        assertEquals(MemoryPrompt.MAX_CHARS, MemoryPrompt.budgetFor(null, cap))
+        // Default and invalid caps keep the full scaled budget.
+        assertEquals(MemoryPrompt.LARGE_MAX_CHARS, MemoryPrompt.budgetFor(1_000_000, 0))
+        assertEquals(MemoryPrompt.LARGE_MAX_CHARS, MemoryPrompt.budgetFor(1_000_000, -1))
+    }
+
     @Test fun largerBudgetSuppliesMoreMemories() {
         val many = (1..40).map { memory("m$it", "Fact number $it " + "detail ".repeat(25)) }
         val small = MemoryPrompt.build(many, maxChars = MemoryPrompt.budgetFor(8_000), now = now)

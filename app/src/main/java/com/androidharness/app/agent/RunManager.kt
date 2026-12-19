@@ -46,6 +46,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 /**
@@ -682,12 +683,18 @@ class RunManager(
         var end: RunFollowUps.End? = null
         val startSignal = CompletableDeferred<Unit>()
         // Enter try/finally even if a stop lands before the worker is scheduled.
-        val fallback = com.androidharness.app.llm.FallbackRun(record.fallbackPrimary) {
+        val fallback = com.androidharness.app.llm.FallbackRun(record.fallbackPrimary,
+            confirmExpensive = { assessment -> confirmExpensiveFallback(sid, assessment) }) {
             val chat = controls.flow(sid).value
             if (functionalFallbackChain.isNotEmpty() && allowModelFallback)
                 com.androidharness.app.llm.FallbackPolicy(enabled = true,
                     targets = functionalFallbackChain.map {
-                        com.androidharness.app.llm.FallbackTarget(it.id, it.model) })
+                        com.androidharness.app.llm.FallbackTarget(it.id, it.model) },
+                    // A functional chain must not silently downgrade the
+                    // user's expensive-fallback mode back to Warn.
+                    expensiveFallback = com.androidharness.app.llm.effectiveFallback(
+                        settings.settings.first().fallbackPolicy, chat.fallbackMode, chat.fallbackOverride
+                    ).expensiveFallback)
             else com.androidharness.app.llm.effectiveFallback(settings.settings.first().fallbackPolicy, chat.fallbackMode, chat.fallbackOverride)
         }
         val job = appScope.launch(budget + RecoveryLedger(recoveryMessages) + fallback, start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
@@ -1106,7 +1113,9 @@ class RunManager(
                     it.copy(
                         runningCalls = remaining,
                         packageProgress = it.packageProgress - event.callId,
-                        pendingApproval = null,
+                        // A finishing tool must not dismiss an expensive-fallback
+                        // confirmation that is still waiting on the user.
+                        pendingApproval = it.pendingApproval?.takeIf { p -> p.isExpensiveFallback },
                         subagentSteps = it.subagentSteps - event.callId,
                         codeDrafts = it.codeDrafts.mapValues { (id, draft) ->
                             if (id == event.callId) draft.copy(stage = if (event.result.ok) CodeDraftStage.SAVED else CodeDraftStage.FAILED) else draft
@@ -1226,12 +1235,70 @@ class RunManager(
     fun approve(sessionId: String, rememberForSession: Boolean) {
         val state = stateOf(sessionId).value
         val pending = state.pendingApproval ?: return
+        // Expensive-fallback cards also appear outside a main turn (side
+        // question, goal check, manual compaction), where turnId is null.
+        // They are one-shot cost decisions, never remembered grants.
+        if (pending.isExpensiveFallback) {
+            resolveExpensiveFallback(sessionId, pending.call.id, true)
+            return
+        }
         resolveApproval(sessionId, state.turnId ?: return, pending.call.id, true, rememberForSession)
     }
 
     fun deny(sessionId: String) {
         val state = stateOf(sessionId).value
-        resolveApproval(sessionId, state.turnId ?: return, state.pendingApproval?.call?.id ?: return, false, false)
+        val pending = state.pendingApproval ?: return
+        if (pending.isExpensiveFallback) {
+            resolveExpensiveFallback(sessionId, pending.call.id, false)
+            return
+        }
+        resolveApproval(sessionId, state.turnId ?: return, pending.call.id, false, false)
+    }
+
+    /**
+     * CONFIRM mode for expensive fallbacks: park the hop on the existing
+     * approval card and wait. Fails closed on timeout, on an already
+     * occupied approval slot (never overwrites another prompt), and the
+     * caller fails closed when no handler is wired at all. Cancellation of
+     * the run still propagates.
+     */
+    internal suspend fun confirmExpensiveFallback(
+        sessionId: String,
+        assessment: com.androidharness.app.llm.FallbackCostAssessment,
+        timeoutMs: Long = EXPENSIVE_FALLBACK_TIMEOUT_MS,
+    ): Boolean {
+        val live = stateOf(sessionId)
+        val request = expensiveFallbackApproval(assessment, UUID.randomUUID().toString(), timeoutMs)
+        while (true) {
+            val current = live.value
+            if (current.pendingApproval != null) {
+                android.util.Log.w("FallbackCost",
+                    "confirm blocked: approval slot occupied session=$sessionId")
+                return false
+            }
+            if (live.compareAndSet(current, current.copy(pendingApproval = request))) break
+        }
+        // Mirror to answerable notifications too: side questions, goal
+        // checks and manual compaction have no main-run prompt collector.
+        val title = runCatching { sessions.session(sessionId)?.title }.getOrNull() ?: "Chat"
+        runCatching { RuntimeNotifier.setSessionPrompts(sessionId, pendingPromptsOf(live.value, title)) }
+        try {
+            return awaitApprovalDecision(request, timeoutMs)
+        } finally {
+            live.update { if (it.pendingApproval === request) it.copy(pendingApproval = null) else it }
+            runCatching { RuntimeNotifier.setSessionPrompts(sessionId, pendingPromptsOf(live.value, title)) }
+        }
+    }
+
+    private fun resolveExpensiveFallback(sessionId: String, callId: String, allow: Boolean): Boolean {
+        val live = stateOf(sessionId)
+        while (true) {
+            val current = live.value
+            val pending = current.pendingApproval ?: return false
+            if (!pending.isExpensiveFallback || pending.call.id != callId) return false
+            if (!live.compareAndSet(current, current.copy(pendingApproval = null))) continue
+            return pending.response.complete(allow)
+        }
     }
 
     /** A delayed Telegram button can resolve only the exact run and tool shown on that button. */
@@ -1243,10 +1310,13 @@ class RunManager(
         while (true) {
             val current = live.value
             val pending = current.pendingApproval ?: return false
-            if (current.turnId != turnId || pending.call.id != callId) return false
+            // Fallback cost cards are identified by call id + fingerprint;
+            // they can outlive or sit outside the main turn.
+            if ((!pending.isExpensiveFallback && current.turnId != turnId) || pending.call.id != callId) return false
             if (fingerprint != null && RemotePromptIdentity.approval(pending) != fingerprint) return false
             if (!live.compareAndSet(current, current.copy(pendingApproval = null))) continue
-            if (allow && remember) synchronized(lock) { grantStore.remember(sessionId, pending.grantKey) }
+            if (allow && remember && !pending.isExpensiveFallback)
+                synchronized(lock) { grantStore.remember(sessionId, pending.grantKey) }
             return pending.response.complete(allow)
         }
     }
@@ -1718,7 +1788,8 @@ class RunManager(
             this.context.getString(com.androidharness.app.R.string.btw_error_local_busy)
         }
         val turnId = SIDE_TURN_PREFIX + UUID.randomUUID()
-        val fallback = com.androidharness.app.llm.FallbackRun(context.config) {
+        val fallback = com.androidharness.app.llm.FallbackRun(context.config,
+            confirmExpensive = { assessment -> confirmExpensiveFallback(sid, assessment) }) {
             val chat = controls.flow(sid).value
             com.androidharness.app.llm.effectiveFallback(settings.settings.first().fallbackPolicy, chat.fallbackMode, chat.fallbackOverride)
         }
@@ -1963,7 +2034,8 @@ class RunManager(
             cold to listOf(transcript.copy(text = transcript.text + "\n\n" + prompt))
         }
         val usageTurn = GoalJudge.TURN_PREFIX + UUID.randomUUID()
-        val fallback = com.androidharness.app.llm.FallbackRun(side.config) {
+        val fallback = com.androidharness.app.llm.FallbackRun(side.config,
+            confirmExpensive = { assessment -> confirmExpensiveFallback(sid, assessment) }) {
             val chat = controls.flow(sid).value
             com.androidharness.app.llm.effectiveFallback(settings.settings.first().fallbackPolicy, chat.fallbackMode, chat.fallbackOverride)
         }
@@ -2013,6 +2085,44 @@ class RunManager(
         /** UI refreshes at ~30 fps; network chunks are consumed independently. */
         private const val STREAM_FLUSH_MS = 16L
 
+        /** Expensive-fallback confirmation window; expiry declines the hop. */
+        internal const val EXPENSIVE_FALLBACK_TIMEOUT_MS = 5 * 60_000L
+
+        /**
+         * Wait for an approval answer, failing closed on timeout. The
+         * timeout claims the decision atomically: a tap in the same instant
+         * already completed the deferred and wins, otherwise expiry
+         * completes it as a decline. Parent cancellation propagates.
+         */
+        internal suspend fun awaitApprovalDecision(request: ApprovalRequest, timeoutMs: Long): Boolean {
+            val answered = withTimeoutOrNull(timeoutMs.coerceAtLeast(1)) { request.response.await() }
+            if (answered != null) return answered
+            return if (request.response.complete(false)) false else request.response.await()
+        }
+
+        /** The synthetic approval request shown for a CONFIRM expensive hop. Pure for tests. */
+        internal fun expensiveFallbackApproval(
+            assessment: com.androidharness.app.llm.FallbackCostAssessment,
+            id: String,
+            timeoutMs: Long = EXPENSIVE_FALLBACK_TIMEOUT_MS,
+        ): ApprovalRequest {
+            val minutes = (timeoutMs / 60_000L).coerceAtLeast(1)
+            val detail = buildString {
+                appendLine("${assessment.from.name} · ${assessment.from.model}  ->  ${assessment.to.name} · ${assessment.to.model}")
+                appendLine("Estimated context resent cold: ${assessment.estimatedInputTokens} tokens")
+                assessment.multiplier?.let { appendLine("Input price multiplier: about ${"%.1f".format(it)}x") }
+                assessment.extraCostUsd?.let { appendLine("Extra for this hop alone: about ${"$"}${"%.3f".format(it)}") }
+                append("Allow sends the whole context to the pricier model. " +
+                    "No answer within $minutes min declines it and nothing is sent.")
+            }
+            return ApprovalRequest(
+                call = ToolCallData(id, EXPENSIVE_FALLBACK_TOOL, "{}"),
+                toolDescription = assessment.warningText(),
+                diffPreview = detail,
+                grantKey = EXPENSIVE_FALLBACK_KEY + id,
+            )
+        }
+
         /**
          * The blocking prompts of [state] as answerable notification payloads.
          * Pure so the receiver/alert pipeline can be unit-tested.
@@ -2024,7 +2134,8 @@ class RunManager(
                         sessionId = state.sessionId,
                         kind = PendingPrompt.Kind.APPROVAL,
                         sessionTitle = sessionTitle,
-                        headline = "${r.call.name}: ${r.toolDescription}",
+                        headline = if (r.isExpensiveFallback) "Expensive fallback model: ${r.toolDescription}"
+                            else "${r.call.name}: ${r.toolDescription}",
                         detail = r.diffPreview,
                     ))
                 }

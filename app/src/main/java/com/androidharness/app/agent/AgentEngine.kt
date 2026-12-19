@@ -101,6 +101,11 @@ val ApprovalRequest.isPhoneControl: Boolean get() = grantKey.startsWith(PHONE_CO
 const val PHONE_CONTROL_ONCE = "once:"
 val ApprovalRequest.isRiskyPhoneControl: Boolean get() = grantKey.startsWith(PHONE_CONTROL_KEY + PHONE_CONTROL_ONCE)
 
+/** Synthetic approval card for an expensive fallback hop; never a tool grant. */
+const val EXPENSIVE_FALLBACK_KEY = "expensive-fallback:"
+const val EXPENSIVE_FALLBACK_TOOL = "expensive_fallback"
+val ApprovalRequest.isExpensiveFallback: Boolean get() = grantKey.startsWith(EXPENSIVE_FALLBACK_KEY)
+
 class QuestionRequest(
     val callId: String,
     val question: String,
@@ -467,7 +472,8 @@ class AgentEngine(
         var suppliedMemories = emptyList<com.androidharness.app.core.SuppliedMemory>()
         var memoryQuery = recentMemoryQuery(history)
         // Memory gets a share of this model's window; it shrinks with the window when a server rejects a request as too long.
-        fun memoryChars(): Int = com.androidharness.app.data.MemoryPrompt.budgetFor(budget.limit)
+        fun memoryChars(): Int = com.androidharness.app.data.MemoryPrompt
+            .budgetFor(budget.limit, replySettings.memoryTailCapChars)
             .also { chars -> sessionId?.let { memoryBudgets[it] = chars } }
         // A run rebuilds the prompt for every request; a memory counts as used once per user message, not per request.
         var countedMemoryQuery: String? = null
@@ -551,9 +557,13 @@ class AgentEngine(
             .let { if (conversation.isChat) it else ImageWorkspaceNotes.annotate(it, modelSeesImages = imageCapable) }
         val working = (if (conversation.isChat && imageCapable)
             ChatImageContext.attach(resolvedHistory, resolve = imageStore::resolve, load = imageStore::remoteImage) else resolvedHistory).toMutableList()
-        // If active model is known to be text-only, strip image data upfront
+        // If active model is known to be text-only, strip image data upfront.
+        // A configured functional Vision model describes the images first
+        // (issue #157); unset or failed falls back to OCR/omission exactly
+        // as before.
         if (!localChat && !imageCapable) {
-            val sanitized = ContextHygiene.stripImages(working, textFor = imageTextFor(working))
+            val (sanitized, _) = stripImagesWithVisionFallback(
+                working, config, apiKey, projectConfig.functionalModels) { emit(it) }
             working.clear()
             working.addAll(sanitized)
         }
@@ -935,14 +945,17 @@ class AgentEngine(
             // Dynamic vision degradation fallback: if provider rejected image input,
             // strip images from working history and retry without failing the turn.
             if (!localChat && !responseStarted && failure != null && isVisionError(failure) && working.any { it.imageData.isNotEmpty() }) {
-                val stripped = ContextHygiene.stripImages(working, textFor = imageTextFor(working))
+                val (stripped, visionDescribed) = stripImagesWithVisionFallback(
+                    working, config, apiKey, projectConfig.functionalModels) { emit(it) }
                 working.clear()
                 working.addAll(stripped)
                 if (conversation.isChat) {
                     visionAvailable = false
                     roundRegistry = settingsTools(runRegistry.without(setOf("view_chat_image", "zoom_chat_image")), replySettings)
                     tools = tools.filterNot { it.name in setOf("view_chat_image", "zoom_chat_image") }
-                    volatileTailText += "\nImage input was rejected by the provider. You cannot inspect or zoom images in this turn; say so rather than claiming to see them.\n"
+                    volatileTailText += if (visionDescribed)
+                        "\nImage input was rejected by the provider. Attached images were described by the configured Vision model and the descriptions are in the conversation; you cannot inspect or zoom the originals this turn.\n"
+                    else "\nImage input was rejected by the provider. You cannot inspect or zoom images in this turn; say so rather than claiming to see them.\n"
                     volatileTailMessage = ChatMessage(role = Role.USER,
                         text = "<harness-context>\n${volatileTailText.trimStart()}\n</harness-context>", ephemeral = true)
                     workingForProvider = working + volatileTailMessage!!
@@ -1672,6 +1685,91 @@ class AgentEngine(
         val dropped = messages.filter { it.imageData.isNotEmpty() && it.images.isNotEmpty() }
         if (dropped.isEmpty() || !imageTextEnabled()) return { null }
         return try { reader.forMessages(dropped) } catch (e: CancellationException) { throw e } catch (e: Exception) { { null } }
+    }
+
+
+    /**
+     * Strip image data for a main model that cannot see it. When a
+     * functional Vision override is configured (issue #157) and resolves
+     * to a different model than the main one, that model describes the
+     * most recent image-bearing messages and the description replaces
+     * the pixels as text; older images keep the OCR/omission strip.
+     * Unset, same-model, or any failure returns the previous strip
+     * unchanged, so this can never block or alter a turn the user did
+     * not opt into. Second value: a description was injected.
+     */
+    private suspend fun stripImagesWithVisionFallback(
+        messages: List<ChatMessage>,
+        config: ProviderConfig,
+        apiKey: String,
+        harnessFunctional: com.androidharness.app.data.FunctionalModelsConfig,
+        emit: suspend (AgentEvent) -> Unit,
+    ): Pair<List<ChatMessage>, Boolean> {
+        val fallback = ContextHygiene.stripImages(messages, textFor = imageTextFor(messages))
+        val selected = FunctionalVision.select(messages)
+        if (selected.isEmpty()) return fallback to false
+        val functional = cavemanSettings().functionalModels.mergedWith(harnessFunctional)
+        if (functional.forFunction(com.androidharness.app.data.FunctionalFunction.VISION) == null &&
+            functional.fallbacksFor(com.androidharness.app.data.FunctionalFunction.VISION).isEmpty()) {
+            return fallback to false
+        }
+        val resolved = com.androidharness.app.data.FunctionalModelResolver.resolve(
+            com.androidharness.app.data.FunctionalFunction.VISION, functional,
+            functionalProviders(), config, ThinkingLevel.OFF, FunctionalVision.MAX_OUTPUT_TOKENS)
+        if (resolved.source == com.androidharness.app.data.FunctionalSource.INHERITED) {
+            return fallback to false
+        }
+        val visionConfig = resolved.config
+        // Describing with the same text-only model that just failed, or
+        // was catalogued text-only, only pays for the same rejection.
+        if (visionConfig.id == config.id && visionConfig.model == config.model) {
+            return fallback to false
+        }
+        return try {
+            val visionProvider = providerFactory(visionConfig)
+            val visionKey = if (visionConfig.id == config.id) apiKey
+                else visionConfig.effectiveApiKey(functionalApiKey(visionConfig.id))
+            val description = FunctionalVision.describe(
+                visionProvider, visionConfig, visionKey, selected,
+                thinking = resolved.thinking,
+                temperature = resolved.temperature,
+                maxOutputTokens = resolved.maxTokens,
+                stallTimeoutMs = stallSettingMs(),
+                metaCacheRetention24h = cavemanSettings().metaCacheRetention24h,
+                onEvent = { event, cfg -> when (event) {
+                    is StreamEvent.ProviderChanged -> emit(AgentEvent.ProviderChanged(event.config, event.reason, event.persistSelection))
+                    is StreamEvent.Retrying -> emit(AgentEvent.Retrying(event.attempt, event.delayMs, event.reason))
+                    is StreamEvent.Usage -> emit(AgentEvent.Usage(event.inputTokens, event.outputTokens, event.cachedInputTokens,
+                        event.cacheWriteTokens, cfg.model, cfg.name, event.cacheReported,
+                        com.androidharness.app.llm.ModelsDev.exactCachePrices(cfg.baseUrl, cfg.model),
+                        providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(cfg.baseUrl),
+                        diagnostics = cacheDiagnosticsFor(cfg,
+                            RequestOptions(cacheClass = "vision"), event.inputTokens)))
+                    else -> Unit
+                } })
+            val note = "[Attached image(s) described by the configured Vision model " +
+                "(${visionConfig.model}), because the main model cannot see images:\n" +
+                description + "]"
+            // One description covers the selected set; attach it to the
+            // last selected message, strip the rest as before.
+            val lastSelected = selected.last()
+            val ocrText = imageTextFor(messages)
+            messages.map { message ->
+                when {
+                    message === lastSelected ->
+                        ContextHygiene.stripImages(listOf(message), note = note).single()
+                    message.imageData.isNotEmpty() ->
+                        ContextHygiene.stripImages(listOf(message), textFor = ocrText).single()
+                    else -> message
+                }
+            } to true
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            emit(AgentEvent.Notice(
+                "Vision model description failed (${e.message?.take(160)}); " +
+                    "images were replaced with on-device text instead."))
+            fallback to false
+        }
     }
 
     /** For a model that cannot see: the image's text in place of the image, when the setting is on. */

@@ -2720,7 +2720,8 @@ class ChatViewModel(
                 check(key.isNotBlank()) { "Add this provider's API key before compacting." }
                 val snapshot = c.sessions.compactionSnapshot(sid)
                 check(snapshot.history.size >= 4) { "There are too few messages to compact yet." }
-                val routing = com.androidharness.app.llm.FallbackRun(memoryProvider) {
+                val routing = com.androidharness.app.llm.FallbackRun(memoryProvider,
+                    confirmExpensive = { assessment -> c.runManager.confirmExpensiveFallback(sid, assessment) }) {
                     val record = c.runManager.controls.flow(sid).value
                     com.androidharness.app.llm.effectiveFallback(c.settings.settings.first().fallbackPolicy, record.fallbackMode, record.fallbackOverride)
                 }

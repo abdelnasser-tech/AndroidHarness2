@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -84,6 +85,8 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.AppContainer
@@ -94,7 +97,9 @@ import com.androidharness.app.data.BackupWorkspace
 import com.androidharness.app.data.ChatBackupArchive
 import com.androidharness.app.data.ChatBackupManager
 import com.androidharness.app.data.ChatImportPreview
+import com.androidharness.app.data.BackupPasswordRequiredException
 import com.androidharness.app.data.DuplicatePolicy
+import com.androidharness.app.data.EncryptedBackupStream
 import com.androidharness.app.ui.common.OutlinedButton
 import com.androidharness.app.ui.common.TextButton
 import com.androidharness.app.ui.theme.HarnessGlassModalBottomSheet
@@ -108,7 +113,7 @@ internal sealed interface BackupSheetMode {
     data class Restore(val uri: Uri) : BackupSheetMode
 }
 
-private enum class Phase { LOADING, PICK, WORKING, DONE, FAILED }
+private enum class Phase { LOADING, PICK, PASSWORD, WORKING, DONE, FAILED }
 
 /** A stat pill on the result card, e.g. "23 chats". */
 private data class ResultChip(val text: String, val icon: ImageVector? = null)
@@ -153,6 +158,9 @@ private fun ExportFlow(container: AppContainer, onWorking: (Boolean) -> Unit, on
     var usage by remember { mutableStateOf(true) }
     var memories by remember { mutableStateOf(true) }
     var snippets by remember { mutableStateOf(true) }
+    var encrypt by remember { mutableStateOf(false) }
+    var encryptPassword by remember { mutableStateOf("") }
+    var encryptConfirm by remember { mutableStateOf("") }
     var progress by remember { mutableStateOf(BackupProgress(0, 0)) }
     var result by remember { mutableStateOf<ChatBackupManager.ExportResult?>(null) }
     var savedUri by remember { mutableStateOf<Uri?>(null) }
@@ -168,13 +176,16 @@ private fun ExportFlow(container: AppContainer, onWorking: (Boolean) -> Unit, on
         phase = Phase.PICK
     }
 
-    val suggestedName = remember {
+    val suggestedName = remember(encrypt) {
         "androidharness-backup-" + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()) +
-            "." + ChatBackupArchive.EXTENSION
+            "." + ChatBackupArchive.EXTENSION + if (encrypt) ".enc" else ""
     }
+    val passwordReady = !encrypt ||
+        (encryptPassword.length >= EncryptedBackupStream.MIN_PASSWORD_LENGTH && encryptPassword == encryptConfirm)
     val createFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val options = ChatBackupManager.ExportOptions(selected, memories, snippets, images, usage)
+        val passwordChars = if (encrypt) encryptPassword.toCharArray() else null
+        val options = ChatBackupManager.ExportOptions(selected, memories, snippets, images, usage, passwordChars)
         progress = BackupProgress(0, selected.size)
         notice = null
         phase = Phase.WORKING
@@ -191,6 +202,7 @@ private fun ExportFlow(container: AppContainer, onWorking: (Boolean) -> Unit, on
                 error = e.message ?: context.getString(R.string.backup_unknown_error)
                 phase = Phase.FAILED
             } finally {
+                passwordChars?.fill('\u0000')
                 onWorking(false)
                 job = null
             }
@@ -207,6 +219,34 @@ private fun ExportFlow(container: AppContainer, onWorking: (Boolean) -> Unit, on
                     OptionChip(stringResource(R.string.backup_option_usage), usage) { usage = it }
                     OptionChip(stringResource(R.string.backup_option_memories), memories) { memories = it }
                     OptionChip(stringResource(R.string.backup_option_snippets), snippets) { snippets = it }
+                    OptionChip(stringResource(R.string.backup_encrypt_option), encrypt) { encrypt = it }
+                }
+                if (encrypt) {
+                    Text(stringResource(R.string.backup_encrypt_note), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedTextField(
+                        value = encryptPassword,
+                        onValueChange = { if (it.length <= EncryptedBackupStream.MAX_PASSWORD_LENGTH) encryptPassword = it },
+                        label = { Text(stringResource(R.string.backup_encrypt_password,
+                            EncryptedBackupStream.MIN_PASSWORD_LENGTH.toString())) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = encryptConfirm,
+                        onValueChange = { if (it.length <= EncryptedBackupStream.MAX_PASSWORD_LENGTH) encryptConfirm = it },
+                        label = { Text(stringResource(R.string.backup_encrypt_confirm)) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (!passwordReady && encryptConfirm.isNotEmpty()) {
+                        Text(stringResource(R.string.backup_encrypt_mismatch), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error)
+                    }
                 }
                 if (chats.size > 6) {
                     OutlinedTextField(
@@ -236,13 +276,14 @@ private fun ExportFlow(container: AppContainer, onWorking: (Boolean) -> Unit, on
                 val extrasOnly = selected.isEmpty() && (memories || snippets)
                 Button(
                     onClick = { createFile.launch(suggestedName) },
-                    enabled = selected.isNotEmpty() || extrasOnly,
+                    enabled = (selected.isNotEmpty() || extrasOnly) && passwordReady,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 ) {
                     Text(if (extrasOnly) stringResource(R.string.backup_extras_only)
                         else pluralStringResource(R.plurals.backup_start_export, selected.size, selected.size))
                 }
             }
+            Phase.PASSWORD -> CenteredLoading(stringResource(R.string.backup_loading_chats))
             Phase.WORKING -> WorkingPanel(
                 progress = progress,
                 label = stringResource(if (progress.total > 0 && progress.done >= progress.total) R.string.backup_packing_extras else R.string.backup_packing),
@@ -305,6 +346,8 @@ private fun RestoreFlow(
     var error by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
+    var restorePassword by remember { mutableStateOf("") }
+    var passwordError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(uri) {
         try {
@@ -312,9 +355,34 @@ private fun RestoreFlow(
             preview = loaded
             selected = loaded.chats.map { it.info.id }.toSet()
             phase = Phase.PICK
-        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+        } catch (e: CancellationException) { throw e }
+        catch (e: BackupPasswordRequiredException) { phase = Phase.PASSWORD }
+        catch (e: Exception) {
             error = e.message ?: context.getString(R.string.backup_unknown_error)
             phase = Phase.FAILED
+        }
+    }
+
+    fun unlock() {
+        val chars = restorePassword.toCharArray()
+        phase = Phase.LOADING
+        scope.launch {
+            try {
+                val loaded = container.chatBackup.prepareImport(uri, chars)
+                preview = loaded
+                selected = loaded.chats.map { it.info.id }.toSet()
+                passwordError = null
+                phase = Phase.PICK
+            } catch (e: CancellationException) { throw e }
+            catch (e: BackupPasswordRequiredException) {
+                passwordError = e.message
+                phase = Phase.PASSWORD
+            } catch (e: Exception) {
+                error = e.message ?: context.getString(R.string.backup_unknown_error)
+                phase = Phase.FAILED
+            } finally {
+                chars.fill('\u0000')
+            }
         }
     }
 
@@ -325,7 +393,12 @@ private fun RestoreFlow(
         onWorking(true)
         job = scope.launch {
             try {
-                val done = container.chatBackup.importPrepared(source, mapping, selected, policy, extras) { progress = it }
+                val chars = if (source.encrypted) restorePassword.toCharArray() else null
+                val done = try {
+                    container.chatBackup.importPrepared(source, mapping, selected, policy, extras, { progress = it }, chars)
+                } finally {
+                    chars?.fill('\u0000')
+                }
                 result = done
                 onRestored(done)
                 phase = Phase.DONE
@@ -421,6 +494,27 @@ private fun RestoreFlow(
                     Text(if (extrasOnly) stringResource(R.string.restore_extras_only)
                         else pluralStringResource(R.plurals.restore_start, count, count))
                 }
+            }
+            Phase.PASSWORD -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SheetHeader(Icons.Rounded.Unarchive, stringResource(R.string.restore_encrypted_title),
+                    stringResource(R.string.restore_encrypted_note))
+                OutlinedTextField(
+                    value = restorePassword,
+                    onValueChange = { if (it.length <= EncryptedBackupStream.MAX_PASSWORD_LENGTH) restorePassword = it },
+                    label = { Text(stringResource(R.string.restore_encrypted_password)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth(),
+                )
+                passwordError?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                Button(
+                    onClick = { unlock() },
+                    enabled = restorePassword.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                ) { Text(stringResource(R.string.restore_encrypted_unlock)) }
             }
             Phase.WORKING -> WorkingPanel(
                 progress = progress,

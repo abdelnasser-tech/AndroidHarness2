@@ -290,6 +290,28 @@ internal fun MemoryManagerSection(container: AppContainer) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Text(stringResource(R.string.settings_memory_tail_cap_title),
+                style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = agentSettings.memoryTailCapChars == 0,
+                    onClick = { scope.launch { container.settings.setMemoryTailCapChars(0) } },
+                    label = { Text(stringResource(R.string.settings_memory_tail_cap_full,
+                        MemoryPrompt.approxTokens(MemoryPrompt.LARGE_MAX_CHARS))) },
+                )
+                FilterChip(
+                    selected = agentSettings.memoryTailCapChars == MemoryPrompt.COMPACT_MAX_CHARS,
+                    onClick = { scope.launch {
+                        container.settings.setMemoryTailCapChars(MemoryPrompt.COMPACT_MAX_CHARS) } },
+                    label = { Text(stringResource(R.string.settings_memory_tail_cap_compact,
+                        MemoryPrompt.approxTokens(MemoryPrompt.COMPACT_MAX_CHARS))) },
+                )
+            }
+            Text(
+                stringResource(R.string.settings_memory_tail_cap_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 

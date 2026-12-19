@@ -1,6 +1,7 @@
 package com.androidharness.app.llm
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -176,6 +177,74 @@ class ModelsDevTest {
         } finally {
             ModelsDev.replaceForTesting(emptyMap())
         }
+    }
+
+    @Test
+    fun `explicit free variants price at zero and never borrow the paid sibling`() {
+        // Device evidence Dec 19, 2026: deepseek-v4.1-flash:free (Token Harbor,
+        // 29.8M tokens) estimated $1.55 and z-ai/glm-5.3:free (OpenRouter,
+        // 127.8k tokens) estimated $0.13, because findCost skipped zero
+        // listings and suffix/substring-matched the paid models, and the
+        // static table matched the deepseek-v4.1 prefix.
+        val paidSiblings = """
+        {
+          "openrouter": {
+            "id": "openrouter", "name": "OpenRouter", "npm": "@openrouter/ai-sdk-provider",
+            "models": {
+              "deepseek/deepseek-v4.1-flash": {"id": "deepseek/deepseek-v4.1-flash", "cost": {"input": 0.30, "output": 1.20}},
+              "z-ai/glm-5.3": {"id": "z-ai/glm-5.3", "cost": {"input": 1.0, "output": 4.0}}
+            }
+          }
+        }
+        """.trimIndent()
+        ModelsDev.replaceForTesting(ModelsDev.parse(paidSiblings).entries)
+        try {
+            assertEquals(0.0, ModelsDev.findCost(null, "deepseek-v4.1-flash:free")!!.input, 0.0)
+            assertEquals(0.0, ModelsDev.findCost("openrouter", "z-ai/glm-5.3:free")!!.input, 0.0)
+            assertEquals(0.0, ModelPrices.estimate("deepseek-v4.1-flash:free", 29_800_000, 100_000)!!, 0.0)
+            assertEquals(0.0, ModelPrices.estimate("z-ai/glm-5.3:free", 127_800, 1_000)!!, 0.0)
+            // Paid siblings still price normally.
+            assertTrue(ModelPrices.estimate("deepseek-v4.1-flash", 1_000_000, 0)!! > 0.0)
+        } finally {
+            ModelsDev.replaceForTesting(emptyMap())
+        }
+        // Even with no catalog at all, the static table must not price :free.
+        assertEquals(0.0, ModelPrices.estimate("deepseek-v4.1-flash:free", 1_000_000, 1_000_000)!!, 0.0)
+    }
+
+    @Test
+    fun `exact provider entry may override a free variant but other providers may not`() {
+        val exactCharged = """
+        {
+          "tokenharbor": {
+            "id": "tokenharbor", "name": "Token Harbor", "npm": "@ai-sdk/openai-compatible",
+            "models": {"m-1:free": {"id": "m-1:free", "cost": {"input": 0.05, "output": 0.10}}}
+          },
+          "other": {
+            "id": "other", "name": "Other", "npm": "@ai-sdk/openai-compatible",
+            "models": {"m-1": {"id": "m-1", "cost": {"input": 9.0, "output": 9.0}}}
+          }
+        }
+        """.trimIndent()
+        ModelsDev.replaceForTesting(ModelsDev.parse(exactCharged).entries)
+        try {
+            assertEquals(0.05, ModelsDev.findCost("tokenharbor", "m-1:free")!!.input, 1e-9)
+            assertEquals(0.0, ModelsDev.findCost(null, "m-1:free")!!.input, 0.0)
+            assertEquals(0.0, ModelsDev.findCost("other", "m-1:free")!!.input, 0.0)
+        } finally {
+            ModelsDev.replaceForTesting(emptyMap())
+        }
+    }
+
+    @Test
+    fun `free detection is suffix scoped not substring`() {
+        assertTrue(ModelsDev.isExplicitFreeModel("deepseek-v4.1-flash:free"))
+        assertTrue(ModelsDev.isExplicitFreeModel("kilo-auto/free"))
+        assertTrue(ModelsDev.isExplicitFreeModel("model-free"))
+        assertFalse(ModelsDev.isExplicitFreeModel("freedom-model"))
+        assertFalse(ModelsDev.isExplicitFreeModel("free-model"))
+        assertFalse(ModelsDev.isExplicitFreeModel("deepseek-v4.1-flash"))
+        assertFalse(ModelsDev.isExplicitFreeModel(null))
     }
 
     @Test

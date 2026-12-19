@@ -20,6 +20,15 @@ class SharedScreen(private val load: suspend () -> Content?) {
         val saveShot: (suspend () -> ImageRef?)?,
         /** Reads the text in the screenshot on the device, for models that cannot see it. Null when off or unavailable. */
         val readShot: (suspend () -> String?)? = null,
+        /**
+         * Describes the screenshot with the configured functional Vision
+         * model (issue #157), for an answering model that cannot see it.
+         * Null when no Vision override is configured; a null result means
+         * the description failed and OCR text is the fallback. Receives the
+         * saved screenshot and must not call back into [SharedScreen]: it
+         * runs under the screen lock so the description is asked once.
+         */
+        val describeShot: (suspend (ImageRef) -> String?)? = null,
     )
 
     private val lock = Mutex()
@@ -29,6 +38,8 @@ class SharedScreen(private val load: suspend () -> Content?) {
     private var shot: ImageRef? = null
     private var shotRead = false
     private var shotText: String? = null
+    private var shotDescribed = false
+    private var shotDescription: String? = null
 
     suspend fun content(): Content? = lock.withLock {
         if (!loaded) { content = load(); loaded = true }
@@ -40,6 +51,21 @@ class SharedScreen(private val load: suspend () -> Content?) {
         return lock.withLock {
             if (!shotSaved) { shot = saver(); shotSaved = true }
             shot
+        }
+    }
+
+    /** The Vision model's description, asked once. Null when unconfigured, failed or no screenshot. */
+    suspend fun screenshotDescription(): String? {
+        val current = content() ?: return null
+        val describer = current.describeShot ?: return null
+        val saver = current.saveShot ?: return null
+        return lock.withLock {
+            if (!shotDescribed) {
+                if (!shotSaved) { shot = saver(); shotSaved = true }
+                shotDescription = shot?.let { describer(it) }
+                shotDescribed = true
+            }
+            shotDescription
         }
     }
 
@@ -79,9 +105,15 @@ class ReadScreenTool : Tool {
                 "or Use text from screen and Use screenshot may be off in Android's digital assistant settings.")
         val shared = SharedScreens.get(ctx.sessionId)
         val image = if (ctx.imageInputAllowed && content.saveShot != null) shared?.screenshot() else null
-        val read = if (image == null && content.saveShot != null) shared?.screenshotText() else null
+        // A configured Vision model describes the screenshot before OCR is
+        // considered: the description already transcribes visible text, so
+        // sending both would pay twice for the same words.
+        val described = if (image == null && content.describeShot != null) shared?.screenshotDescription() else null
+        val read = if (image == null && described == null && content.saveShot != null) shared?.screenshotText() else null
         val note = when {
             image != null -> "The screenshot is attached."
+            described != null -> "This model cannot see images, so the screenshot was described by the " +
+                "configured Vision model instead.\n\n" + described
             read != null -> "This model cannot see images, so the screenshot's text was read on the device instead.\n\n" +
                 screenshotTextBlock(read)
             content.saveShot != null -> "This model cannot see images, so only the text is included."

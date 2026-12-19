@@ -74,6 +74,8 @@ internal object MemoryPrompt {
     const val MAX_CHARS = 5_000
     const val MIN_CHARS = 1_500
     const val LARGE_MAX_CHARS = 24_000
+    /** Opt-in compact cap (Settings > Memory): halves the large-window tail. */
+    const val COMPACT_MAX_CHARS = 12_000
 
     /**
      * [matchedIds] are the supplied entries that matched the recent messages by
@@ -87,10 +89,17 @@ internal object MemoryPrompt {
      * characters. Windows under 32K tokens get a smaller share so memory
      * cannot crowd out the conversation on small local models.
      */
-    fun budgetFor(contextTokens: Int?): Int {
+    fun budgetFor(contextTokens: Int?, capChars: Int = 0): Int {
         val tokens = contextTokens?.takeIf { it > 0 } ?: return MAX_CHARS
-        return if (tokens < 32_000) (tokens * 0.15).toInt().coerceIn(MIN_CHARS, MAX_CHARS)
+        val scaled = if (tokens < 32_000) (tokens * 0.15).toInt().coerceIn(MIN_CHARS, MAX_CHARS)
             else (tokens * 0.06).toInt().coerceIn(MAX_CHARS, LARGE_MAX_CHARS)
+        // Opt-in cap only ever lowers the scaled budget; it never raises a
+        // small window's share. The memory block rides the volatile tail and
+        // re-bills uncached every round, so capping 24,000 to 12,000 chars
+        // saves up to about 3,000 uncached tokens per round on large
+        // windows. Quality tradeoff: fewer lower-ranked memories are
+        // supplied up front; omitted ones stay searchable via recall.
+        return if (capChars > 0) minOf(scaled, capChars) else scaled
     }
 
     fun ranking(query: String, now: Long): Comparator<MemoryEntity> =

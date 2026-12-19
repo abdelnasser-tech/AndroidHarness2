@@ -66,4 +66,32 @@ class ComposerValueSyncTest {
         assertFalse(sync.onFieldValue(value("hello", cursor = 0)))
         assertFalse(sync.onCallerValue(value("hello", cursor = 0)))
     }
+
+    @Test fun `glide commits survive stale recompositions between words`() {
+        val sync = ComposerValueSync(value(""))
+        // Glide "How": composition grows, then commit plus trailing space.
+        assertTrue(sync.onFieldValue(value("Ho", composition = TextRange(0, 2))))
+        assertFalse(sync.onCallerValue(value("Ho")))
+        assertTrue(sync.onFieldValue(value("How ")))
+        // Stale caller still at "Ho" during the next glide must not rewind.
+        assertFalse(sync.onCallerValue(value("Ho")))
+        assertFalse(sync.onCallerValue(value("How ")))
+        // Glide "are" and commit; same stale pattern again.
+        assertTrue(sync.onFieldValue(value("How are", composition = TextRange(4, 7))))
+        assertFalse(sync.onCallerValue(value("How ")))
+        assertTrue(sync.onFieldValue(value("How are ")))
+        assertFalse(sync.onCallerValue(value("How are")))
+        assertFalse(sync.onCallerValue(value("How are ")))
+    }
+
+    @Test fun `yandex ime detection is package scoped`() {
+        assertTrue(isYandexIme("ru.yandex.androidkeyboard/.YandexKeyboard"))
+        assertTrue(isYandexIme("com.yandex.keyboard/.Ime"))
+        assertFalse(isYandexIme("com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"))
+        assertFalse(isYandexIme("com.samsung.android.honeyboard/.service.HoneyBoardService"))
+        assertFalse(isYandexIme(null))
+        assertFalse(isYandexIme(""))
+        // "yandex" only in the class segment does not count.
+        assertFalse(isYandexIme("com.example.ime/.YandexStyleService"))
+    }
 }

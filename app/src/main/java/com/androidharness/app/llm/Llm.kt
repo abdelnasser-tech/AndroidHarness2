@@ -261,7 +261,7 @@ object ProviderFactory {
         config.id == HarnessProvider.ID -> HarnessProvider.create()
         else -> {
             val base = create(config.type)
-            val guarded = if (PromptCachePolicy.isMeta(config.baseUrl)) MetaCacheFallbackProvider(base) else base
+            val guarded = if (PromptCachePolicy.supportsMetaCacheFields(config.type, config.baseUrl)) MetaCacheFallbackProvider(base) else base
             RotatingKeyProvider.wrap(config, guarded)
         }
     }

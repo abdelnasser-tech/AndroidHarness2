@@ -2,6 +2,8 @@ package com.androidharness.app.data.audio
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -346,18 +348,23 @@ object OpenAiAudioClient {
      */
     private suspend inline fun <T> executeUse(client: OkHttpClient, request: Request, block: (Response) -> T): T {
         val call = client.newCall(request)
-        // onCancelling: the default completion handler only runs once the
-        // job finishes, but a blocking body read is exactly what prevents
-        // it finishing. Fire as soon as cancellation starts so the socket
-        // closes promptly instead of at the read timeout.
-        val cancelWithJob = kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]
-            ?.invokeOnCompletion(onCancelling = true) { cause ->
-                if (cause is CancellationException) runCatching { call.cancel() }
+        // A watcher child completes as soon as the job is cancelled, even
+        // while a blocking body read prevents the job itself finishing, so
+        // the socket closes promptly instead of at the read timeout.
+        val watcher = kotlinx.coroutines.CoroutineScope(kotlin.coroutines.coroutineContext)
+            .launch {
+                try {
+                    kotlinx.coroutines.awaitCancellation()
+                } catch (e: CancellationException) {
+                    runCatching { call.cancel() }
+                    throw e
+                }
             }
+        val cancelWithJob = watcher
         try {
             return execute(call).use(block)
         } finally {
-            cancelWithJob?.dispose()
+            cancelWithJob.cancel()
         }
     }
 

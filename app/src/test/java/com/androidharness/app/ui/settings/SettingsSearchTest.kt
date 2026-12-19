@@ -29,6 +29,29 @@ class SettingsSearchTest {
         assertEquals(SettingsPage.MEMORY, limit.page)
     }
 
+    @Test fun `meta retention functional models and backup controls are searchable`() {
+        val retention = first("meta 24h cache retention")
+        assertEquals(R.string.meta_cache_retention_title, retention.anchor)
+        assertEquals(SettingsPage.PRIVACY, retention.page)
+        assertTrue(matchingSettingsEntries("prompt_cache_retention", english)
+            .any { it.anchor == R.string.meta_cache_retention_title })
+
+        val functional = first("functional models")
+        assertEquals(R.string.functional_models_title, functional.anchor)
+        assertEquals(SettingsPage.MODELS, functional.page)
+        assertTrue(matchingSettingsEntries("memory model override", english)
+            .any { it.anchor == R.string.functional_models_title })
+
+        val backupNow = first("backup now")
+        assertEquals(R.string.daily_backup_now, backupNow.title)
+        assertEquals(R.string.daily_backup_title, backupNow.anchor)
+        assertEquals(SettingsPage.BACKUP, backupNow.page)
+        assertTrue(matchingSettingsEntries("daily backup include images", english)
+            .any { it.title == R.string.daily_backup_images && it.anchor == R.string.daily_backup_title })
+        assertTrue(matchingSettingsEntries("include credentials backup", english)
+            .any { it.title == R.string.settings_backup_include_credentials && it.anchor == R.string.settings_backup_title })
+    }
+
     @Test fun `a setting outranks the page that holds it`() {
         val results = matchingSettingsEntries("whisper", english)
         assertFalse(results.first().primary)

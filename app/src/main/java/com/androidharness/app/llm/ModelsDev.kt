@@ -283,8 +283,27 @@ object ModelsDev {
         else -> null
     }
 
+    /**
+     * Explicit free-variant ids: OpenRouter/Token Harbor style ":free",
+     * Kilo style "/free", and "-free"/"_free" suffixes. A model that merely
+     * contains the letters (for example "freedom-model") is not free.
+     */
+    fun isExplicitFreeModel(modelId: String?): Boolean {
+        val id = modelId?.trim()?.lowercase() ?: return false
+        return id == "free" || id.endsWith(":free") || id.endsWith("/free") ||
+            id.endsWith("-free") || id.endsWith("_free")
+    }
+
     fun findCost(providerKey: String?, modelId: String?): ModelCost? {
         if (modelId.isNullOrBlank()) return null
+        if (isExplicitFreeModel(modelId)) {
+            // A ":free" variant is a different offer from its paid sibling.
+            // Never borrow the paid listing through suffix/substring matching
+            // (that priced 29.8M free Token Harbor tokens at $1.55 and 127.8k
+            // free GLM tokens at $0.13 on device, Dec 19, 2026). Only an
+            // exact entry under the exact provider may override the zero.
+            return entry(providerKey, modelId)?.cost ?: ModelCost(0.0, 0.0, 0.0, 0.0)
+        }
         // Resellers list the same model id at every price from free promo to
         // list rate, and catalog order is alphabetical, not canonical: kenari
         // lists glm-5-3-flash at $0/$0 ahead of every paid entry, which held

@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.agent.ApprovalRequest
+import com.androidharness.app.agent.isExpensiveFallback
 import com.androidharness.app.agent.describeToolCall
 import com.androidharness.app.data.env.EnvState
 import com.androidharness.app.ui.common.PackageInstallProgress
@@ -125,6 +126,7 @@ internal fun ApprovalCard(
     val isSchedule = approval.call.name == com.androidharness.app.tools.AutomationCreateTool.NAME || isReminder
     // Phone control is allowed for the whole chat at once, so it has one Allow button.
     val isPhone = approval.isPhoneControl
+    val isFallbackCost = approval.isExpensiveFallback
     val isRiskyPhone = approval.isRiskyPhoneControl
     val scheme = MaterialTheme.colorScheme
     ActionCard(
@@ -137,6 +139,7 @@ internal fun ApprovalCard(
                 else -> R.string.reminders_approval_title
             })
             isSchedule -> uiContext.getString(R.string.automation_approval_title)
+            isFallbackCost -> uiContext.getString(R.string.fallback_cost_approval_title)
             isRiskyPhone -> uiContext.getString(R.string.phone_control_risky_title)
             isPhone -> uiContext.getString(R.string.phone_control_approval_title)
             else -> uiContext.getString(R.string.ui_approve_this_action)
@@ -150,10 +153,12 @@ internal fun ApprovalCard(
             isPhone -> Icons.Outlined.PhoneAndroid
             else -> Icons.Outlined.Shield
         },
-        iconTint = if (isRiskyPhone) scheme.error else if (isPkg) scheme.tertiary else scheme.primary,
+        iconTint = if (isRiskyPhone || isFallbackCost) scheme.error else if (isPkg) scheme.tertiary else scheme.primary,
         actions = {
-            TextButton(onClick = onDeny) { Text(if (isPkg) uiContext.getString(R.string.ui_decline) else uiContext.getString(R.string.ui_deny)) }
-            if (!isPkg && !isSchedule && !isPhone) {
+            TextButton(onClick = onDeny) { Text(if (isFallbackCost) uiContext.getString(R.string.fallback_cost_decline)
+                else if (isPkg) uiContext.getString(R.string.ui_decline) else uiContext.getString(R.string.ui_deny)) }
+            // A cost confirmation is one hop only: no Always / for-this-run.
+            if (!isPkg && !isSchedule && !isPhone && !isFallbackCost) {
                 // Only approvals that are safe to keep are saved, anything else lasts for this run.
                 val saved = com.androidharness.app.agent.GrantPolicy.canSave(approval.grantKey)
                 FilledTonalButton(onClick = { onApprove(true) }) {
@@ -162,6 +167,7 @@ internal fun ApprovalCard(
             }
             Button(onClick = { onApprove(false) }) {
                 Text(uiContext.getString(when {
+                    isFallbackCost -> R.string.fallback_cost_allow_once
                     isRiskyPhone -> R.string.phone_control_allow_once
                     isPhone -> R.string.phone_control_allow
                     approval.call.name == com.androidharness.app.tools.ReminderTools.ALARM -> R.string.alarm_set
@@ -172,6 +178,18 @@ internal fun ApprovalCard(
             }
         },
     ) {
+        if (isFallbackCost) {
+            Text(
+                approval.toolDescription,
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+            )
+            approval.diffPreview?.takeIf { it.isNotBlank() }?.let { detail ->
+                Spacer(Modifier.height(10.dp))
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+            return@ActionCard
+        }
         if (isPhone) {
             val preview = approval.diffPreview.orEmpty()
             val marker = if (PHONE_FIRST_COMMAND in preview) PHONE_FIRST_COMMAND else PHONE_ONE_COMMAND

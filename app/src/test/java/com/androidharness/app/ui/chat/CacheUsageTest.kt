@@ -108,4 +108,15 @@ class CacheUsageTest {
         val ember = row(4301103, 3902204, model = "muse-ember-1.1")
         assertEquals(0.0357, totalInputCost(ember, cachePricesFor(ember))!!, 0.0001)
     }
+
+    @Test fun `explicit free variant rows price at zero in the dashboard path`() {
+        val free = row(1_000_000, 800_000, model = "deepseek-v4.1-flash:free")
+        val price = cachePricesFor(free)!!
+        assertEquals(0.0, price.input, 0.0)
+        assertEquals(0.0, totalInputCost(free, price)!!, 0.0)
+        assertEquals(0.0, cacheSavings(free, price)!!, 0.0)
+        // A saved exact-endpoint price still wins over the free-variant zero.
+        val saved = free.copy(inputPrice = 0.05, cacheReadPrice = 0.01, cacheWritePrice = 0.05)
+        assertEquals(0.05, cachePricesFor(saved)!!.input, 0.0)
+    }
 }

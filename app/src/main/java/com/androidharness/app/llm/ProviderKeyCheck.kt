@@ -92,7 +92,7 @@ object ProviderKeyCheck {
             ProviderType.ANTHROPIC -> {
                 if (authed) builder.header("x-api-key", apiKey)
                 builder.header("anthropic-version", "2023-06-01")
-                "$base/v1/messages" to buildJsonObject {
+                (MetaCacheOrigin.messagesUrl(config.baseUrl) ?: "$base/v1/messages") to buildJsonObject {
                     put("model", config.model)
                     put("max_tokens", MAX_OUTPUT_TOKENS)
                     putJsonArray("messages") { add(userMessage()) }

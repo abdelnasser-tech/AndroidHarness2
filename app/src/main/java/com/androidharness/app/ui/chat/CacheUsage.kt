@@ -127,6 +127,9 @@ internal fun metaCachePrices(model: String, inputTokens: Long): ModelsDev.CacheP
 internal fun cachePricesFor(row: UsageEventEntity): ModelsDev.CachePrices? {
     row.inputPrice?.let { return ModelsDev.CachePrices(it, row.cacheReadPrice, row.cacheWritePrice, row.outputPrice) }
     metaCachePrices(row.model, row.inputTokens)?.let { return it }
+    // Explicit ":free" variants price at zero; findCost must not borrow the
+    // paid sibling listing. A saved exact-endpoint price above still wins.
+    if (ModelsDev.isExplicitFreeModel(row.model)) return ModelsDev.CachePrices(0.0, 0.0, 0.0, output = 0.0)
     if (com.androidharness.app.local.LocalModelCatalog.isLocal(row.model)) return ModelsDev.CachePrices(0.0, 0.0, 0.0)
     val cost = ModelsDev.findCost(null, row.model) ?: return null
     return ModelsDev.CachePrices(cost.input, cost.cacheRead, cost.cacheWrite)

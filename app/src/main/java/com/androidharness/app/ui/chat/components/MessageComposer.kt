@@ -77,6 +77,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.content.MediaType
 import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
+import android.provider.Settings
 import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -237,6 +238,19 @@ internal fun MessageComposer(
     val focusManager = LocalFocusManager.current
     val haptics = LocalHapticFeedback.current
     var focused by remember { mutableStateOf(false) }
+    // Rich-content (image) advertisement is withheld from Yandex Keyboard:
+    // on device its strip showed an Image chip where next-word suggestions
+    // belong (#127). Plausible mechanism, not proven: advertising image
+    // content may make Yandex offer rich content instead of suggestions.
+    // Tradeoff is narrow: image paste from the Yandex keyboard itself is
+    // off, the attach button still works, other keyboards are unchanged.
+    // Re-read on focus change so switching keyboards takes effect.
+    val currentImeId = remember(focused) {
+        runCatching {
+            Settings.Secure.getString(uiContext.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+        }.getOrNull()
+    }
+    val richContentEnabled = onPasteImages != null && !isYandexIme(currentImeId)
     var inputLineCount by remember { mutableIntStateOf(1) }
     // A draft that wraps moves above the buttons, so a narrow phone keeps more than two
     // words per line. It moves back only once the text clearly fits beside them again.
@@ -462,12 +476,12 @@ internal fun MessageComposer(
                             .onFocusChanged { focused = it.isFocused }
                             // Images from the keyboard (Gboard clipboard, stickers) or a long-press Paste
                             // become attachments; any text in the same clip still pastes as text.
-                            .then(if (onPasteImages == null) Modifier else Modifier.contentReceiver { content ->
+                            .then(if (!richContentEnabled) Modifier else Modifier.contentReceiver { content ->
                                 if (!content.hasMediaType(MediaType.Image)) content
                                 else {
                                     val uris = mutableListOf<android.net.Uri>()
                                     val rest = content.consume { item -> item.uri?.also { uris += it } != null }
-                                    if (uris.isNotEmpty()) onPasteImages(uris)
+                                    if (uris.isNotEmpty()) onPasteImages?.invoke(uris)
                                     rest
                                 }
                             })
@@ -1574,6 +1588,15 @@ private fun formatClipDuration(durationMs: Int): String {
     val sec = totalSec % 60
     return String.format("%02d:%02d", min, sec)
 }
+
+/**
+ * True when the default IME id belongs to Yandex Keyboard. Matched on the
+ * package segment containing "yandex" rather than one exact id, so regional
+ * or renamed Yandex builds still count; a false positive only disables
+ * keyboard image paste in this composer, never text input or suggestions.
+ */
+internal fun isYandexIme(imeId: String?): Boolean =
+    imeId?.substringBefore('/')?.contains("yandex", ignoreCase = true) == true
 
 /**
  * Tells apart the three kinds of value the composer sync can see, so an IME

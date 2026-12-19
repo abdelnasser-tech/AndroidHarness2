@@ -32,7 +32,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Daily automatic chat backups (issue #154), reusing [ChatBackupManager] so the
- * archive format and restore path are exactly the manual backup's. The chat
+ * archive format and restore path are exactly the manual backup's, optionally
+ * wrapped in [EncryptedBackupStream] when the user opts in. The chat
  * archive contains chats, memories, snippets and images only: no API keys, no
  * provider or MCP credentials. Settings backup stays manual because it is
  * password encrypted and credentials are opt-in there.
@@ -48,6 +49,13 @@ data class DailyBackupSettings(
     val includeSnippets: Boolean = true,
     val includeImages: Boolean = true,
     val notify: Boolean = true,
+    /**
+     * Encrypt each archive with the password stored in Keystore-backed prefs.
+     * Default off: plaintext behavior is unchanged until the user opts in.
+     * When on but no password is stored, the run fails loudly and writes
+     * nothing, never a silent plaintext fallback.
+     */
+    val encrypt: Boolean = false,
     val lastSuccessAt: Long = 0,
     val lastFailureAt: Long = 0,
     val lastStatus: String? = null,
@@ -65,12 +73,12 @@ object DailyBackupSchedule {
 
 object DailyBackupRetention {
     // androidharness2-auto-20261219-020000.harnessbackup, optional -2 collision suffix.
-    val NAME_PATTERN = Regex("""androidharness2-auto-(\d{8})-(\d{6})(?:-\d+)?\.harnessbackup""")
+    val NAME_PATTERN = Regex("""androidharness2-auto-(\d{8})-(\d{6})(?:-\d+)?\.harnessbackup(?:\.enc)?""")
 
-    fun fileName(atMillis: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+    fun fileName(atMillis: Long, zone: ZoneId = ZoneId.systemDefault(), encrypted: Boolean = false): String {
         val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
             .format(Instant.ofEpochMilli(atMillis).atZone(zone))
-        return "androidharness2-auto-$stamp.${ChatBackupArchive.EXTENSION}"
+        return "androidharness2-auto-$stamp.${ChatBackupArchive.EXTENSION}" + if (encrypted) ".enc" else ""
     }
 
     /** Names to delete so only the newest [keep] own-pattern backups remain. */
@@ -95,6 +103,7 @@ class DailyBackupStore(context: Context) {
         includeSnippets = prefs.getBoolean("includeSnippets", true),
         includeImages = prefs.getBoolean("includeImages", true),
         notify = prefs.getBoolean("notify", true),
+        encrypt = prefs.getBoolean("encrypt", false),
         lastSuccessAt = prefs.getLong("lastSuccessAt", 0),
         lastFailureAt = prefs.getLong("lastFailureAt", 0),
         lastStatus = prefs.getString("lastStatus", null),
@@ -115,6 +124,7 @@ class DailyBackupStore(context: Context) {
             .putBoolean("includeSnippets", next.includeSnippets)
             .putBoolean("includeImages", next.includeImages)
             .putBoolean("notify", next.notify)
+            .putBoolean("encrypt", next.encrypt)
             .putLong("lastSuccessAt", next.lastSuccessAt)
             .putLong("lastFailureAt", next.lastFailureAt)
             .putString("lastStatus", next.lastStatus)
@@ -127,6 +137,7 @@ class DailyBackupStore(context: Context) {
 class DailyBackupManager(
     private val appContext: Context,
     private val chatBackup: ChatBackupManager,
+    private val keys: KeyStoreManager = KeyStoreManager(appContext),
 ) {
     val store = DailyBackupStore(appContext)
     val settings: StateFlow<DailyBackupSettings> get() = store.settings
@@ -155,6 +166,18 @@ class DailyBackupManager(
         reschedule()
     }
 
+    fun hasEncryptionPassword(): Boolean = !keys.localSecret(PASSWORD_SLOT).isNullOrEmpty()
+
+    /** Stores (or clears, when null) the unattended-backup password in Keystore-backed prefs. */
+    fun setEncryptionPassword(password: CharArray?) {
+        if (password == null) {
+            keys.removeLocalSecret(PASSWORD_SLOT)
+        } else {
+            EncryptedBackupStream.validatePassword(password)
+            keys.putLocalSecret(PASSWORD_SLOT, String(password))
+        }
+    }
+
     fun backupNow() {
         work.enqueueUniqueWork(
             WORK_NOW_NAME, ExistingWorkPolicy.KEEP,
@@ -165,8 +188,17 @@ class DailyBackupManager(
     /** Runs one backup; returns true on success. Records status either way. */
     suspend fun runBackup(): Boolean {
         val s = settings.value
+        var password: CharArray? = null
         return try {
-            val name = DailyBackupRetention.fileName(System.currentTimeMillis())
+            if (s.encrypt) {
+                password = keys.localSecret(PASSWORD_SLOT)?.toCharArray()
+                    ?: throw ChatBackupException(
+                        "Daily backup encryption is on but no password is stored. " +
+                            "Set one in Settings. Nothing was written unencrypted.",
+                    )
+                EncryptedBackupStream.validatePassword(password)
+            }
+            val name = DailyBackupRetention.fileName(System.currentTimeMillis(), encrypted = s.encrypt)
             val target = createTarget(s, name)
             val result = chatBackup.exportTo(
                 target.uri,
@@ -174,6 +206,7 @@ class DailyBackupManager(
                     memories = s.includeMemories,
                     snippets = s.includeSnippets,
                     images = s.includeImages,
+                    password = password,
                 ),
             )
             target.publish()
@@ -189,6 +222,8 @@ class DailyBackupManager(
             store.update { it.copy(lastFailureAt = System.currentTimeMillis(), lastStatus = message) }
             if (s.notify) notify("Daily backup failed", message)
             false
+        } finally {
+            password?.fill('\u0000')
         }
     }
 
@@ -202,8 +237,9 @@ class DailyBackupManager(
             var candidate = name
             var suffix = 2
             while (dir.findFile(candidate) != null) {
-                candidate = name.removeSuffix(".${ChatBackupArchive.EXTENSION}") +
-                    "-${suffix++}.${ChatBackupArchive.EXTENSION}"
+                val enc = if (name.endsWith(".enc")) ".enc" else ""
+                candidate = name.removeSuffix(".enc").removeSuffix(".${ChatBackupArchive.EXTENSION}") +
+                    "-${suffix++}.${ChatBackupArchive.EXTENSION}$enc"
             }
             val file = dir.createFile("application/octet-stream", candidate)
                 ?: throw ChatBackupException("Could not create the backup file.")
@@ -294,6 +330,7 @@ class DailyBackupManager(
         const val KEY_SCHEDULED = "scheduled"
         private const val CHANNEL = "daily-backups"
         private const val NOTIFICATION_ID = 0xDA11
+        private const val PASSWORD_SLOT = "daily-backup-password"
     }
 }
 

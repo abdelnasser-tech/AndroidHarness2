@@ -235,6 +235,24 @@ fun FallbackEditorSheet(
                     }
                 }
             }
+            if (editable) item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.settings_fallback_expensive))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            ExpensiveFallbackMode.WARN to R.string.settings_fallback_expensive_warn,
+                            ExpensiveFallbackMode.CONFIRM to R.string.settings_fallback_expensive_confirm,
+                            ExpensiveFallbackMode.ALLOW to R.string.settings_fallback_expensive_allow,
+                        ).forEach { (value, label) ->
+                            FilterChip(selected = draft.expensiveFallback == value,
+                                onClick = { update(draft.copy(expensiveFallback = value)) },
+                                label = { Text(stringResource(label)) }, enabled = !saving)
+                        }
+                    }
+                    Text(stringResource(R.string.settings_fallback_expensive_note),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             item { Text(stringResource(R.string.settings_fallback_policy_note),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             item { TextButton(onClick = { privacy = !privacy }) { Text(if (privacy) uiContext.getString(R.string.ui_hide_privacy_routing) else uiContext.getString(R.string.ui_privacy_routing)) } }

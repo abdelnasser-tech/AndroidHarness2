@@ -21,6 +21,20 @@ internal object PromptCachePolicy {
      */
     fun isMeta(baseUrl: String): Boolean = MetaCacheOrigin.isMeta(baseUrl)
 
+    /** Exact Meta origin on the Anthropic Messages wire (root or /v1 base). */
+    fun isMetaMessages(baseUrl: String): Boolean = MetaCacheOrigin.isMetaMessages(baseUrl)
+
+    /**
+     * prompt_cache_key / prompt_cache_retention exist only on Meta Chat
+     * Completions and Responses. The Messages wire must never receive them
+     * (unknown top-level fields return HTTP 400), and the strip-and-retry
+     * fallback must never wrap it: AnthropicProvider ignores cacheStrip,
+     * so a retry would resend the identical body and risk duplicate billing.
+     */
+    fun supportsMetaCacheFields(type: ProviderType, baseUrl: String): Boolean =
+        (type == ProviderType.OPENAI_COMPAT || type == ProviderType.OPENAI_RESPONSES) &&
+            isMeta(baseUrl)
+
     // Meta documents prompt_cache_retention ("24h") on both /v1/responses
     // and /v1/chat/completions (protocol page and schema enum). It is a
     // server-side retention hint, not a guarantee.

@@ -430,14 +430,24 @@ internal fun ProviderSheetContent(
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        MetaCacheOrigin.originWarning(baseUrl)?.let { warning ->
-                            Text(warning, style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.error)
-                        }
-                        if (MetaCacheOrigin.needsNormalization(baseUrl)) {
-                            Text("Meta endpoint recognized; it will be saved as ${MetaCacheOrigin.CANONICAL} so prompt-cache fields are sent.",
+                        if (effectiveType == ProviderType.ANTHROPIC &&
+                            MetaCacheOrigin.isMetaMessages(baseUrl)) {
+                            // Documented Messages base is the host root; this
+                            // wire uses cache_control 5m breakpoints only and
+                            // never prompt_cache_key / retention.
+                            Text("Meta Messages endpoint recognized; cache_control breakpoints use the 5m TTL on this wire.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            MetaCacheOrigin.originWarning(baseUrl)?.let { warning ->
+                                Text(warning, style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error)
+                            }
+                            if (MetaCacheOrigin.needsNormalization(baseUrl)) {
+                                Text("Meta endpoint recognized; it will be saved as ${MetaCacheOrigin.CANONICAL} so prompt-cache fields are sent.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
 

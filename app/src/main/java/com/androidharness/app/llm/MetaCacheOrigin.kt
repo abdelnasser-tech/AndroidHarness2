@@ -20,6 +20,35 @@ internal object MetaCacheOrigin {
     fun isMeta(baseUrl: String): Boolean = normalize(baseUrl) != null
 
     /**
+     * Exact Meta origin for the Anthropic-compatible Messages wire. Meta
+     * documents the SDK base URL as https://api.meta.ai (the SDK appends
+     * /v1/messages), while the OpenAI wires use https://api.meta.ai/v1.
+     * Accept both spellings here so a saved canonical /v1 base cannot turn
+     * into /v1/v1/messages, and so rotation protection and model warnings
+     * also apply to the documented root base. This does NOT make
+     * prompt_cache_key or prompt_cache_retention valid on Messages: that
+     * wire uses cache_control breakpoints only, and unknown top-level
+     * fields are rejected with HTTP 400.
+     */
+    fun isMetaMessages(baseUrl: String): Boolean {
+        val url = baseUrl.trim().toHttpUrlOrNull() ?: return false
+        return url.scheme == "https" &&
+            url.host == "api.meta.ai" &&
+            url.port == 443 &&
+            url.username.isEmpty() && url.password.isEmpty() &&
+            url.query == null && url.fragment == null &&
+            url.encodedPath.trimEnd('/') in setOf("", "/v1")
+    }
+
+    /** Canonical Messages endpoint for either accepted Meta base spelling. */
+    fun messagesUrl(baseUrl: String): String? =
+        if (isMetaMessages(baseUrl)) "https://api.meta.ai/v1/messages" else null
+
+    /** Canonical Anthropic-shape model list endpoint for Meta Messages. */
+    fun messagesModelsUrl(baseUrl: String): String? =
+        if (isMetaMessages(baseUrl)) "https://api.meta.ai/v1/models" else null
+
+    /**
      * Canonical form when [baseUrl] is the exact Meta origin in any
      * equivalent spelling, else null. Query, fragment, and userinfo are
      * rejected: they are never part of a base URL and can smuggle a
@@ -63,7 +92,7 @@ internal object MetaCacheOrigin {
      * provider is that provider's business.
      */
     fun modelWarning(baseUrl: String, model: String): String? {
-        if (!isMeta(baseUrl)) return null
+        if (!isMeta(baseUrl) && !isMetaMessages(baseUrl)) return null
         val id = model.trim().lowercase()
         return when {
             id == "muse-ember-1.0" ->
@@ -86,5 +115,5 @@ internal object MetaCacheOrigin {
      * off by default; failover to the next key after a rejection still works.
      */
     fun rotationSuppressed(baseUrl: String, enabledKeyCount: Int): Boolean =
-        enabledKeyCount > 1 && isMeta(baseUrl)
+        enabledKeyCount > 1 && (isMeta(baseUrl) || isMetaMessages(baseUrl))
 }

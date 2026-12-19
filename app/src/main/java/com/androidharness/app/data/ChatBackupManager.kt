@@ -38,6 +38,8 @@ class ChatBackupManager(
         val snippets: Boolean = true,
         val images: Boolean = true,
         val usage: Boolean = true,
+        /** Non-null encrypts the archive with this password. Null keeps the plaintext default. */
+        val password: CharArray? = null,
     )
     data class ExportResult(val sessions: Int, val messages: Int, val memories: Int = 0, val snippets: Int = 0, val images: Int = 0)
     data class ImportResult(
@@ -95,8 +97,9 @@ class ChatBackupManager(
                 .map { BackupWorkProject(it.id, it.name, it.selectionJson, it.createdAt, it.chatNamePattern) },
         )
         val resolver = appContext.contentResolver
-        val out = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull() ?: resolver.openOutputStream(uri)
+        val rawOut = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull() ?: resolver.openOutputStream(uri)
             ?: throw ChatBackupException("Could not open the file for writing")
+        val out = options.password?.let { EncryptedBackupStream.encrypting(rawOut, it) } ?: rawOut
         var messages = 0
         var images = 0
         ChatBackupArchive.Writer(out).use { archive ->
@@ -130,12 +133,15 @@ class ChatBackupManager(
         return ExportResult(sessions.size, messages, memories.size, snippets.size, images)
     }
 
-    suspend fun prepareImport(uri: Uri): ChatImportPreview = withContext(Dispatchers.IO) {
+    suspend fun prepareImport(uri: Uri, password: CharArray? = null): ChatImportPreview = withContext(Dispatchers.IO) {
         val existing = dao.allSessionIds().toSet()
-        if (isArchive(uri)) {
-            val manifest = open(uri).use { ChatBackupArchive.readManifest(it) }
+        val header = sniff(uri)
+        val encrypted = EncryptedBackupStream.isEncrypted(header)
+        if (encrypted || ChatBackupArchive.isArchive(header)) {
+            val manifest = openArchive(uri, encrypted, password).use { ChatBackupArchive.readManifest(it) }
             ChatImportPreview(uri, manifest.chats.map { ImportChat(it, it.id in existing) }, manifest.workspaces,
-                manifest.exportedAt, manifest.memories, manifest.snippets, manifest.memoryProjects, workProjects = manifest.workProjects)
+                manifest.exportedAt, manifest.memories, manifest.snippets, manifest.memoryProjects,
+                workProjects = manifest.workProjects, encrypted = encrypted)
         } else {
             val file = open(uri).use { ChatBackupCodec.decode(it) }
             ChatImportPreview(
@@ -178,6 +184,7 @@ class ChatBackupManager(
         policy: DuplicatePolicy = DuplicatePolicy.SKIP,
         extras: Boolean = true,
         onProgress: (BackupProgress) -> Unit = {},
+        password: CharArray? = null,
     ): ImportResult = withContext(Dispatchers.IO) {
         require(missingWorkspaces(preview, selected, policy, extras).all { !workspaceMapping[it.id].isNullOrBlank() }) {
             "Choose a workspace for each restored project before importing."
@@ -246,7 +253,7 @@ class ChatBackupManager(
             file.sessions.forEach { restoreChat(it) }
             memories = file.memories
             snippets = file.snippets
-        } else open(uri).use { input ->
+        } else openArchive(uri, preview.encrypted, password).use { input ->
             ChatBackupArchive.read(input, object : ChatBackupArchive.Visitor {
                 override suspend fun chat(session: BackupSession) = restoreChat(session)
                 override suspend fun memories(found: List<BackupMemory>) { memories = found }
@@ -287,11 +294,28 @@ class ChatBackupManager(
     private fun open(uri: Uri): InputStream =
         appContext.contentResolver.openInputStream(uri) ?: throw ChatBackupException("Could not open the file")
 
-    private fun isArchive(uri: Uri): Boolean = open(uri).use { input ->
-        val header = ByteArray(4)
+    private fun sniff(uri: Uri): ByteArray = open(uri).use { input ->
+        val header = ByteArray(8)
         var read = 0
-        while (read < 4) { val n = input.read(header, read, 4 - read); if (n < 0) break; read += n }
-        ChatBackupArchive.isArchive(header.copyOf(read))
+        while (read < header.size) { val n = input.read(header, read, header.size - read); if (n < 0) break; read += n }
+        header.copyOf(read)
+    }
+
+    /**
+     * Opens the zip archive inside [uri], decrypting first when [encrypted].
+     * A missing or wrong password raises [BackupPasswordRequiredException] so
+     * the UI can ask (again) instead of failing the restore outright.
+     */
+    private fun openArchive(uri: Uri, encrypted: Boolean, password: CharArray?): InputStream {
+        if (!encrypted) return open(uri)
+        if (password == null || password.isEmpty()) throw BackupPasswordRequiredException()
+        return try {
+            EncryptedBackupStream.decrypting(open(uri), password)
+        } catch (e: IllegalArgumentException) {
+            throw BackupPasswordRequiredException(e.message ?: "Incorrect backup password or damaged backup.")
+        } catch (e: java.io.IOException) {
+            throw BackupPasswordRequiredException(e.message ?: "Incorrect backup password or damaged backup.")
+        }
     }
 }
 

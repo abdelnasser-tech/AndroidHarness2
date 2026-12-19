@@ -64,6 +64,11 @@ object ModelPrices {
             return Cost(it.input, it.output, cr, cw)
         }
 
+        // 1b. Explicit free variants never fall through to the paid static
+        // table (deepseek-v4.1-flash:free contains the deepseek-v4.1 prefix).
+        // findCost above already returned the exact-provider price or zero.
+        if (ModelsDev.isExplicitFreeModel(model)) return Cost(0.0, 0.0, 0.0, 0.0)
+
         // 2. Check offline static table
         val normalized = model.lowercase().replace(":", "-").replace("/", "-")
         val hit = table.firstOrNull { (prefix, _) ->
@@ -74,8 +79,6 @@ object ModelPrices {
 
         // 3. Fallback heuristic based on model name keywords
         return when {
-            normalized.contains("free") ->
-                Cost(input = 0.0, output = 0.0, cacheRead = 0.0, cacheWrite = 0.0)
             normalized.contains("flash") || normalized.contains("mini") || normalized.contains("nano") || normalized.contains("8b") ->
                 Cost(input = 0.15, output = 0.60, cacheRead = 0.25, cacheWrite = 1.0)
             normalized.contains("opus") || normalized.contains("large") || normalized.contains("max") || normalized.contains("405b") ->

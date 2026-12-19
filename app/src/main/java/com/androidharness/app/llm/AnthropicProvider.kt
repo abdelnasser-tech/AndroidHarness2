@@ -87,8 +87,15 @@ class AnthropicProvider(
             // Stable head may use 1h TTL; longer TTL must precede shorter,
             // so rolling history stays 5m. Minimum-length guard avoids
             // markers Anthropic silently skips or rejects on empty text.
-            val minCacheTokens = minCacheableTokens(config.model)
-            val stableTtl1h = options.anthropicStableCache1h && supportsOneHourTtl(config)
+            // Meta Messages is different: cache_control accepts only the
+            // 5m TTL (1h would be rejected), no minimum cacheable length
+            // is documented, and prompt_cache_key / prompt_cache_retention
+            // are unknown top-level fields there. Pin ttl="5m" explicitly
+            // instead of relying on an adapter default, never send 1h,
+            // and do not apply Claude minimums to Muse models.
+            val metaMessages = MetaCacheOrigin.isMetaMessages(config.baseUrl)
+            val minCacheTokens = if (metaMessages) 0 else minCacheableTokens(config.model)
+            val stableTtl1h = !metaMessages && options.anthropicStableCache1h && supportsOneHourTtl(config)
             val toolsTokens = estimateTokens(tools.joinToString("") {
                 it.name + it.description + it.parametersJson.toString()
             })
@@ -98,7 +105,7 @@ class AnthropicProvider(
                     put("type", "text")
                     put("text", systemPrompt)
                     if (systemPrompt.isNotBlank() && toolsTokens + systemTokens >= minCacheTokens) {
-                        put("cache_control", cacheControl(stableTtl1h))
+                        put("cache_control", cacheControl(stableTtl1h, explicitTtl5m = metaMessages))
                     }
                 })
             }
@@ -117,6 +124,7 @@ class AnthropicProvider(
                     ephemeralTailCount = if (tailStandalone) 1 else 0,
                     tailMergedLastBlocks = if (tailMerged) 1 else 0,
                     anchorTtl1h = stableTtl1h,
+                    explicitTtl5m = metaMessages,
                     minPrefixTokens = minCacheTokens,
                     prefixTokensBeforeMessages = toolsTokens + systemTokens).forEach { add(it) }
             }
@@ -133,15 +141,26 @@ class AnthropicProvider(
                             put("description", schema.description)
                             put("input_schema", schema.parametersJson)
                             if (index == breakpointIndex && toolsTokens >= minCacheTokens) {
-                                put("cache_control", cacheControl(stableTtl1h))
+                                put("cache_control", cacheControl(stableTtl1h, explicitTtl5m = metaMessages))
                             }
                         })
                     }
                 }
             }
-            // Stable per-session routing improves prompt-cache locality.
-            options.cacheKey?.let { key ->
-                putJsonObject("metadata") { put("user_id", key.take(64)) }
+            if (metaMessages) {
+                // Meta maps metadata.user_id to safety_identifier, not to
+                // prompt_cache_key. Send the stable hashed safety value on
+                // every request (a team may require it), never the session
+                // cacheKey: that would rotate the safety identity per chat
+                // and leak the session id. No prompt_cache_key,
+                // prompt_cache_retention, safety_identifier, or user field
+                // is added on this wire; unknown fields return HTTP 400.
+                putJsonObject("metadata") { put("user_id", PromptCachePolicy.safetyIdentifier) }
+            } else {
+                // Stable per-session routing improves prompt-cache locality.
+                options.cacheKey?.let { key ->
+                    putJsonObject("metadata") { put("user_id", key.take(64)) }
+                }
             }
         }
 
@@ -316,6 +335,7 @@ class AnthropicProvider(
         ephemeralTailCount: Int = 0,
         tailMergedLastBlocks: Int = 0,
         anchorTtl1h: Boolean = false,
+        explicitTtl5m: Boolean = false,
         minPrefixTokens: Int = 0,
         prefixTokensBeforeMessages: Int = 0,
     ): List<JsonObject> {
@@ -335,9 +355,10 @@ class AnthropicProvider(
         return messages.mapIndexed { index, msg ->
             when {
                 index == rolling && prefixTokensThrough(index) >= minPrefixTokens ->
-                    withCacheBreakpoint(msg, skipLastBlocks = if (index == last) tailMergedLastBlocks else 0)
+                    withCacheBreakpoint(msg, skipLastBlocks = if (index == last) tailMergedLastBlocks else 0,
+                        explicitTtl5m = explicitTtl5m)
                 index == firstUser && prefixTokensThrough(index) >= minPrefixTokens ->
-                    withCacheBreakpoint(msg, ttl1h = anchorTtl1h)
+                    withCacheBreakpoint(msg, ttl1h = anchorTtl1h, explicitTtl5m = explicitTtl5m)
                 else -> msg
             }
         }
@@ -391,20 +412,24 @@ class AnthropicProvider(
         config.model.lowercase().startsWith("claude-") &&
             config.baseUrl.trimEnd('/') == "https://api.anthropic.com"
 
-    internal fun cacheControl(ttl1h: Boolean): JsonObject = buildJsonObject {
+    internal fun cacheControl(ttl1h: Boolean, explicitTtl5m: Boolean = false): JsonObject = buildJsonObject {
         put("type", "ephemeral")
-        if (ttl1h) put("ttl", "1h")
+        // Meta Messages supports only ttl="5m"; 1h is Anthropic-host only
+        // and the two must never combine. Non-Meta gateways keep the
+        // omitted-ttl form they already accept.
+        if (ttl1h) put("ttl", "1h") else if (explicitTtl5m) put("ttl", "5m")
     }
 
     /** Returns [msg] with `cache_control: ephemeral` on its last cacheable block. */
-    internal fun withCacheBreakpoint(msg: JsonObject, skipLastBlocks: Int = 0, ttl1h: Boolean = false): JsonObject {
+    internal fun withCacheBreakpoint(msg: JsonObject, skipLastBlocks: Int = 0, ttl1h: Boolean = false,
+        explicitTtl5m: Boolean = false): JsonObject {
         val content = msg["content"] ?: return msg
         val marked: JsonElement = when (content) {
             is JsonPrimitive -> if (skipLastBlocks > 0 || content.content.isBlank()) return msg else buildJsonArray {
                 add(buildJsonObject {
                     put("type", "text")
                     put("text", content.content)
-                    put("cache_control", cacheControl(ttl1h))
+                    put("cache_control", cacheControl(ttl1h, explicitTtl5m))
                 })
             }
 
@@ -424,7 +449,7 @@ class AnthropicProvider(
                     if (i == anchor && el is JsonObject && !el.containsKey("cache_control")) {
                         JsonObject(
                             el.toMutableMap() +
-                                ("cache_control" to cacheControl(ttl1h))
+                                ("cache_control" to cacheControl(ttl1h, explicitTtl5m))
                         )
                     } else el
                 })
@@ -588,7 +613,8 @@ class AnthropicProvider(
         options: RequestOptions,
     ): Request {
         val requestBuilder = Request.Builder()
-            .url(config.baseUrl.trimEnd('/') + "/v1/messages")
+            .url(MetaCacheOrigin.messagesUrl(config.baseUrl)
+                ?: (config.baseUrl.trimEnd('/') + "/v1/messages"))
             .header("x-api-key", apiKey)
             .header("anthropic-version", "2023-06-01")
         if (HarnessProvider.isOpenCode(config)) {

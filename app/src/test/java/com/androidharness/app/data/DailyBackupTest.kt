@@ -72,4 +72,24 @@ class DailyBackupTest {
         assertEquals("androidharness2-auto-20261219-020000.harnessbackup", name)
         assertTrue(DailyBackupRetention.NAME_PATTERN.matches(name))
     }
+
+    @Test fun `encryption is off by default and encrypted names prune with plaintext ones`() {
+        assertEquals(false, DailyBackupSettings().encrypt)
+        val atMillis = at(2026, 12, 19, 2, 0).toInstant().toEpochMilli()
+        val enc = DailyBackupRetention.fileName(atMillis, zone, encrypted = true)
+        assertEquals("androidharness2-auto-20261219-020000.harnessbackup.enc", enc)
+        assertTrue(DailyBackupRetention.NAME_PATTERN.matches(enc))
+        assertTrue(DailyBackupRetention.NAME_PATTERN.matches(
+            "androidharness2-auto-20261219-020000-2.harnessbackup.enc"))
+        val names = listOf(
+            enc,
+            "androidharness2-auto-20261218-020000.harnessbackup",
+            "androidharness2-auto-20261217-020000.harnessbackup.enc",
+            "androidharness2-auto-20261216-020000.harnessbackup.enc.bak",
+        )
+        assertEquals(
+            listOf("androidharness2-auto-20261217-020000.harnessbackup.enc"),
+            DailyBackupRetention.selectPrune(names, keep = 2),
+        )
+    }
 }
