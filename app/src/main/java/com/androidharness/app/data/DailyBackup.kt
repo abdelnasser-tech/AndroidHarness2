@@ -301,7 +301,7 @@ class DailyBackupWorker(context: Context, params: WorkerParameters) : CoroutineW
     override suspend fun doWork(): Result {
         val app = applicationContext as? HarnessApp ?: return Result.failure()
         val manager = app.container.dailyBackup
-        val scheduled = inputData.getBoolean(KEY_SCHEDULED, false)
+        val scheduled = inputData.getBoolean(DailyBackupManager.KEY_SCHEDULED, false)
         if (scheduled && !manager.settings.value.enabled) return Result.success()
         val ok = manager.runBackup()
         // Re-anchor the next run to the configured local time after each run.

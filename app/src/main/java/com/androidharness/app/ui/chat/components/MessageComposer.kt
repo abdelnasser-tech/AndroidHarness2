@@ -143,6 +143,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
@@ -264,17 +265,21 @@ internal fun MessageComposer(
             stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow) else tween(120),
         label = "improveShown",
     )
-    val echo = remember { arrayOf(value) }
+    val sync = remember { ComposerValueSync(value) }
     val latestOnValueChange by rememberUpdatedState(onValueChange)
     SideEffect {
         // Only a value the caller set itself (clear after send, voice, slash pick) is
-        // pushed in. Echoes of our own edits are skipped so typing is never rewound.
-        val last = echo[0]
-        if (value.text != last.text || value.selection != last.selection) {
-            echo[0] = value
-            if (fieldState.text.toString() != value.text || fieldState.selection != value.selection) {
+        // pushed in. A stale caller value seen during a recomposition that lands
+        // between an IME commit (suggestion, space, clipboard shortcut) and the
+        // snapshotFlow delivery must never be mistaken for an external edit:
+        // replacing the whole buffer there destroys the composing region, which
+        // is why Yandex suggestions vanished between words and shortcut commits
+        // were lost (#127). ComposerValueSync tells stale, echo, and external apart.
+        if (sync.onCallerValue(value)) {
+            val fieldText = fieldState.text.toString()
+            if (fieldText != value.text || fieldState.selection != value.selection) {
                 fieldState.edit {
-                    replace(0, length, value.text)
+                    if (fieldText != value.text) replace(0, length, value.text)
                     selection = TextRange(value.selection.start.coerceIn(0, length), value.selection.end.coerceIn(0, length))
                 }
             }
@@ -283,11 +288,10 @@ internal fun MessageComposer(
     LaunchedEffect(fieldState) {
         snapshotFlow { TextFieldValue(fieldState.text.toString(), fieldState.selection, fieldState.composition) }
             .collect { next ->
-                val last = echo[0]
-                if (next.text != last.text || next.selection != last.selection) {
-                    echo[0] = next
-                    latestOnValueChange(next)
-                }
+                // Composition-only changes stay with the IME; the caller only
+                // needs text and selection, and echoing composition back in
+                // would fight the keyboard for its own composing region.
+                if (sync.onFieldValue(next)) latestOnValueChange(next)
             }
     }
 
@@ -490,8 +494,12 @@ internal fun MessageComposer(
                         },
                         lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = visibleLines),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        // Explicit Text + autoCorrect: unspecified defaults leave
+                        // Yandex Keyboard with no suggestion strip (#127).
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Sentences,
+                            autoCorrectEnabled = true,
+                            keyboardType = KeyboardType.Text,
                             imeAction = ImeAction.Default,
                         ),
                         decorator = TextFieldDecorator { innerTextField ->
@@ -1564,6 +1572,58 @@ private fun formatClipDuration(durationMs: Int): String {
     val min = totalSec / 60
     val sec = totalSec % 60
     return String.format("%02d:%02d", min, sec)
+}
+
+/**
+ * Tells apart the three kinds of value the composer sync can see, so an IME
+ * commit is never overwritten by a stale caller value (#127).
+ *
+ * The field owns its [androidx.compose.foundation.text.input.TextFieldState];
+ * the caller holds a mirrored [TextFieldValue]. Edits flow out through
+ * snapshotFlow, which delivers asynchronously, while SideEffect runs on every
+ * recomposition, including animation frames. Between an IME commit (tapping a
+ * suggestion, pressing space, inserting a Yandex clipboard shortcut) and the
+ * snapshotFlow delivery, a recomposition still sees the old caller value.
+ * Comparing that stale value against the newest field value looks exactly like
+ * a caller-set edit, and pushing it back replaces the whole buffer, clearing
+ * the composing region the keyboard owns. Yandex then drops next-word
+ * suggestions after the first word and loses shortcut commits.
+ *
+ * The fix is to remember both directions: [lastSeenCaller] only advances when
+ * the caller value actually changes, so a stale recomposition is a no-op, and
+ * [lastSent] marks echoes of our own edits so they are never pushed back in.
+ * Composition is deliberately not compared: it belongs to the IME.
+ */
+internal class ComposerValueSync(initial: TextFieldValue) {
+    private var lastSeenCaller: TextFieldValue = initial
+    private var lastSent: TextFieldValue = initial
+
+    private fun sameTextAndSelection(a: TextFieldValue, b: TextFieldValue): Boolean =
+        a.text == b.text && a.selection == b.selection
+
+    /**
+     * A caller value observed during composition. Returns true only for a
+     * genuine external edit (clear after send, voice insert, slash pick) that
+     * must be pushed into the field. Stale values and echoes return false.
+     */
+    fun onCallerValue(value: TextFieldValue): Boolean {
+        if (sameTextAndSelection(value, lastSeenCaller)) return false
+        lastSeenCaller = value
+        if (sameTextAndSelection(value, lastSent)) return false
+        lastSent = value
+        return true
+    }
+
+    /**
+     * A field value observed from snapshotFlow. Returns true when it carries a
+     * text or selection change the caller has not seen yet. Composition-only
+     * changes and the echo of an external edit return false.
+     */
+    fun onFieldValue(next: TextFieldValue): Boolean {
+        if (sameTextAndSelection(next, lastSent)) return false
+        lastSent = next
+        return true
+    }
 }
 
 /** How long typing must pause before the improve button appears. */

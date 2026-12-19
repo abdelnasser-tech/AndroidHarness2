@@ -747,6 +747,10 @@ class RunManager(
                     "HarnessDispatch",
                     "pre-dispatch mcp ms=${System.currentTimeMillis() - dispatchStartMs} tools=${mcpTools.size}",
                 )
+                com.androidharness.app.tools.researchTiming(
+                    "phase: mcpTools=${System.currentTimeMillis() - dispatchStartMs}ms " +
+                        "extraTools=${mcpTools.size} chat=${conversation.isChat}",
+                )
                 engine.run(
                     sessionId = sid,
                     turnId = turnId,

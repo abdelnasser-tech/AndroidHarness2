@@ -85,6 +85,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.R
@@ -369,7 +370,7 @@ private fun SideQuestionInput(asked: Boolean, running: Boolean, onAsk: (String) 
             },
             shape = RoundedCornerShape(28.dp),
             maxLines = 4,
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = true, keyboardType = KeyboardType.Text, imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { ask() }),
             colors = OutlinedTextFieldDefaults.colors(
                 unfocusedBorderColor = scheme.outlineVariant,
