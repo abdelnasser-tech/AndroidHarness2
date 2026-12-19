@@ -85,7 +85,8 @@ object ContextHygiene {
             if (exempt) 0 else m.imageData.size
         }
         val imageExcess = (olderImageCount - maxImages).coerceAtLeast(0)
-        var evictImages = (imageExcess / IMAGE_STEP) * IMAGE_STEP
+        // An explicit zero budget (images off) evicts immediately, no stepping.
+        var evictImages = if (maxImages == 0) imageExcess else (imageExcess / IMAGE_STEP) * IMAGE_STEP
         val olderImageChars = history.indices.sumOf { index ->
             val m = history[index]
             val exempt = index == latestUser ||
