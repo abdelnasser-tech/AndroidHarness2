@@ -3,6 +3,7 @@ package com.androidharness.app.ui.chat.components
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -103,6 +104,53 @@ class ComposerValueSyncTest {
         // Echo of "How" was already consumed; caller setting it again is
         // a real edit (undo, repeat pick), not a lagging echo.
         assertTrue(sync.onCallerValue(value("How")))
+    }
+
+    @Test fun `shortcut commit replacing composing word survives batch delete`() {
+        val sync = ComposerValueSync(value(""))
+        assertTrue(sync.onFieldValue(value("Osm", composition = TextRange(0, 3))))
+        assertFalse(sync.onCallerValue(value("Osm")))
+        // Yandex batch: deleteSurroundingText then commitText(long).
+        assertTrue(sync.onFieldValue(value("")))
+        assertFalse(sync.onCallerValue(value("Osm")))
+        val expanded = value("Create a USMLE Step 1 illustration.\nTopic:")
+        assertTrue(sync.onFieldValue(expanded))
+        assertFalse(sync.onCallerValue(value("")))
+        assertFalse(sync.onCallerValue(expanded))
+    }
+
+    @Test fun `shortcut commit as composing text then finish survives`() {
+        val sync = ComposerValueSync(value("Osm", composition = TextRange(0, 3)))
+        assertFalse(sync.onCallerValue(value("Osm")))
+        val expanded = "Create a USMLE Step 1 illustration."
+        assertTrue(sync.onFieldValue(value(expanded, composition = TextRange(0, expanded.length))))
+        assertFalse(sync.onCallerValue(value("Osm")))
+        assertFalse(sync.onCallerValue(value(expanded)))
+        // finishComposingText is composition-only, never pushed back.
+        assertFalse(sync.onFieldValue(value(expanded)))
+    }
+
+    @Test fun `echo with normalized selection is not an external edit`() {
+        val sync = ComposerValueSync(value("Osm", composition = TextRange(0, 3)))
+        assertFalse(sync.onCallerValue(value("Osm")))
+        val expanded = "Create a USMLE Step 1 illustration."
+        assertTrue(sync.onFieldValue(value(expanded)))
+        // Caller echo with selection normalized to 0 must not rewind field.
+        assertFalse(sync.onCallerValue(value(expanded, cursor = 0)))
+    }
+
+    @Test fun `clipboard shortcut text replaces composing word`() {
+        val next = replacedComposerValue(
+            value("Osm", composition = TextRange(0, 3)),
+            "Create a USMLE Step 1 illustration.",
+        )
+        assertEquals("Create a USMLE Step 1 illustration.", next.text)
+        assertEquals(next.text.length, next.selection.start)
+        val mid = replacedComposerValue(
+            TextFieldValue("hi Osm there", TextRange(6), TextRange(3, 6)),
+            "expanded",
+        )
+        assertEquals("hi expanded there", mid.text)
     }
 
     @Test fun `yandex ime detection is package scoped`() {

@@ -250,7 +250,8 @@ internal fun MessageComposer(
             Settings.Secure.getString(uiContext.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
         }.getOrNull()
     }
-    val richContentEnabled = onPasteImages != null && !isYandexIme(currentImeId)
+    val yandexIme = isYandexIme(currentImeId)
+    val richContentEnabled = onPasteImages != null && !yandexIme
     var inputLineCount by remember { mutableIntStateOf(1) }
     // A draft that wraps moves above the buttons, so a narrow phone keeps more than two
     // words per line. It moves back only once the text clearly fits beside them again.
@@ -476,15 +477,46 @@ internal fun MessageComposer(
                             .onFocusChanged { focused = it.isFocused }
                             // Images from the keyboard (Gboard clipboard, stickers) or a long-press Paste
                             // become attachments; any text in the same clip still pastes as text.
-                            .then(if (!richContentEnabled) Modifier else Modifier.contentReceiver { content ->
-                                if (!content.hasMediaType(MediaType.Image)) content
-                                else {
-                                    val uris = mutableListOf<android.net.Uri>()
-                                    val rest = content.consume { item -> item.uri?.also { uris += it } != null }
-                                    if (uris.isNotEmpty()) onPasteImages?.invoke(uris)
-                                    rest
+                            // Always receive content. Withholding the receiver from
+                            // Yandex also withheld the clipboard channel its saved
+                            // shortcut clips insert through, so expansions silently
+                            // did nothing while dictionary suggestions worked. For
+                            // Yandex, consume text clips and insert them replacing
+                            // the composing shortcut word; images are left alone.
+                            .contentReceiver { content ->
+                                when {
+                                    yandexIme -> {
+                                        var inserted = false
+                                        val rest = content.consume { item ->
+                                            val clipText = item.text?.toString()
+                                                ?: runCatching { item.coerceToText(uiContext)?.toString() }.getOrNull()
+                                            if (clipText.isNullOrEmpty()) false else {
+                                                val current = TextFieldValue(
+                                                    fieldState.text.toString(),
+                                                    fieldState.selection,
+                                                    fieldState.composition,
+                                                )
+                                                val next = replacedComposerValue(current, clipText)
+                                                fieldState.edit {
+                                                    replace(0, length, next.text)
+                                                    selection = next.selection
+                                                }
+                                                inserted = true
+                                                true
+                                            }
+                                        }
+                                        if (inserted) rest else content
+                                    }
+                                    !richContentEnabled -> content
+                                    !content.hasMediaType(MediaType.Image) -> content
+                                    else -> {
+                                        val uris = mutableListOf<android.net.Uri>()
+                                        val rest = content.consume { item -> item.uri?.also { uris += it } != null }
+                                        if (uris.isNotEmpty()) onPasteImages?.invoke(uris)
+                                        rest
+                                    }
                                 }
-                            })
+                            }
                             .onPreviewKeyEvent { event ->
                                 if (desktopInput && !event.isCtrlPressed && event.key == Key.Tab) {
                                     if (event.type == KeyEventType.KeyDown) focusManager.moveFocus(
@@ -1618,6 +1650,18 @@ internal fun isYandexIme(imeId: String?): Boolean =
  * [lastSent] marks echoes of our own edits so they are never pushed back in.
  * Composition is deliberately not compared: it belongs to the IME.
  */
+/**
+ * Value after inserting [insert] over the composing region (the shortcut
+ * word Yandex is expanding) or, without composition, over the selection.
+ */
+internal fun replacedComposerValue(current: TextFieldValue, insert: String): TextFieldValue {
+    val range = current.composition ?: current.selection
+    val start = range.start.coerceIn(0, current.text.length)
+    val end = range.end.coerceIn(start, current.text.length)
+    val text = current.text.replaceRange(start, end, insert)
+    return TextFieldValue(text, TextRange(start + insert.length))
+}
+
 internal class ComposerValueSync(initial: TextFieldValue) {
     private var lastSeenCaller: TextFieldValue = initial
     private var lastSent: TextFieldValue = initial
@@ -1641,7 +1685,12 @@ internal class ComposerValueSync(initial: TextFieldValue) {
     fun onCallerValue(value: TextFieldValue): Boolean {
         if (sameTextAndSelection(value, lastSeenCaller)) return false
         lastSeenCaller = value
-        val echoIndex = pendingEchoes.indexOfFirst { sameTextAndSelection(value, it) }
+        // Text-only echo match: the caller may normalize selection on
+        // the way back (saver, draft restore, cursor clamp). Requiring
+        // exact selection there misreads our own echo as an external
+        // edit and pushes the stale caller buffer over an IME commit,
+        // clearing the composing region a shortcut expansion replaces.
+        val echoIndex = pendingEchoes.indexOfFirst { value.text == it.text }
         if (echoIndex >= 0) {
             // Consume this echo and any earlier ones SideEffect skipped.
             repeat(echoIndex + 1) { pendingEchoes.removeFirst() }

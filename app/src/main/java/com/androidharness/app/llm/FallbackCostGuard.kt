@@ -97,7 +97,12 @@ internal object FallbackCostGuard {
         toInputPrice = priceFor(to, estimatedInputTokens),
     )
 
-    /** Rough chars/4 estimate over everything resent on a hop. Only used for the warning threshold. */
+    /**
+     * Rough chars/3 estimate over everything resent on a hop. Dense code
+     * tokenizes nearer 3 chars/token than 4, and this only feeds a
+     * warning threshold, so erring high is the safe direction: it never
+     * under-warns on an expensive hop.
+     */
     fun estimateInputTokens(systemPrompt: String, messages: List<ChatMessage>, tools: List<ToolSchema>): Long {
         var chars = systemPrompt.length.toLong()
         for (message in messages) {
@@ -105,6 +110,6 @@ internal object FallbackCostGuard {
             for (call in message.toolCalls) chars += call.name.length + call.argumentsJson.length
         }
         for (tool in tools) chars += tool.wireChars
-        return chars / 4
+        return (chars + 2) / 3
     }
 }

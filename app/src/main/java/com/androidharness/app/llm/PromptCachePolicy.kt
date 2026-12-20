@@ -119,8 +119,12 @@ internal object PromptCachePolicy {
     fun isValidSafetyInstallSecret(secret: String?): Boolean =
         secret != null && secret.length == 64 && secret.all { it in '0'..'9' || it in 'a'..'f' }
 
-    private val FALLBACK_SAFETY_IDENTIFIER: String =
-        sha256Hex("androidharness2-safety-v1").take(32)
+    // Per-process ephemeral fallback, never a constant shared by every
+    // install: if the keystore install path failed, requests still carry
+    // an identifier unique to this process instead of one global value.
+    private val FALLBACK_SAFETY_IDENTIFIER: String by lazy {
+        safetyIdentifierFor(newSafetyInstallSecret())
+    }
 
     /**
      * Small one-off auxiliary classes do not request 24h retention, and
@@ -151,13 +155,31 @@ internal object PromptCachePolicy {
     }
 
     // In-memory downgrade registry: if Meta ever 400s naming a cache field,
-    // strip it for the rest of the process instead of failing every turn.
-    // Level 1 drops retention, level 2 also drops the key. Not persisted
-    // across process death; providers have no storage access here.
-    private val downgrades = java.util.concurrent.ConcurrentHashMap<String, Int>()
-    fun downgradeLevel(model: String, api: String): Int = downgrades["$api:$model"] ?: 0
+    // strip it instead of failing every turn. Level 1 drops retention,
+    // level 2 also drops the key. Entries expire after
+    // [DOWNGRADE_TTL_MS] so one transient or misattributed 400 cannot
+    // strip sticky routing for the whole process lifetime; expiry
+    // re-probes once and re-records if the field is still rejected.
+    // Not persisted across process death; providers have no storage here.
+    const val DOWNGRADE_TTL_MS: Long = 6 * 60 * 60 * 1000L
+    private val downgrades = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
+    fun downgradeLevel(model: String, api: String): Int =
+        downgradeLevel(model, api, System.currentTimeMillis())
+    internal fun downgradeLevel(model: String, api: String, nowMs: Long): Int {
+        val (level, atMs) = downgrades["$api:$model"] ?: return 0
+        if (nowMs - atMs >= DOWNGRADE_TTL_MS) {
+            downgrades.remove("$api:$model")
+            return 0
+        }
+        return level
+    }
     fun recordDowngrade(model: String, api: String, level: Int) {
-        downgrades.merge("$api:$model", level) { a, b -> maxOf(a, b) }
+        recordDowngrade(model, api, level, System.currentTimeMillis())
+    }
+    internal fun recordDowngrade(model: String, api: String, level: Int, nowMs: Long) {
+        downgrades.merge("$api:$model", level to nowMs) { a, b ->
+            maxOf(a.first, b.first) to maxOf(a.second, b.second)
+        }
         runCatching {
             android.util.Log.w("HarnessCache", "meta cache downgrade model=$model api=$api level=$level")
         }
