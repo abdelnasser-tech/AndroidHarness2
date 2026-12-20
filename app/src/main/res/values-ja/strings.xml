@@ -1424,4 +1424,27 @@
     <string name="thinking_orb_ribbon">リボン</string>
     <string name="thinking_orb_ring">リング</string>
     <string name="thinking_orb_morph">モーフ</string>
+    <string name="worldbook_page_desc">キーワードで発動する知識エントリとグループ</string>
+    <string name="worldbook_source">ソース: %1$s</string>
+    <string name="worldbook_search">エントリを検索</string>
+    <string name="worldbook_refresh">更新</string>
+    <string name="worldbook_add_group">グループを追加</string>
+    <string name="worldbook_add_entry">エントリを追加</string>
+    <string name="worldbook_ungrouped">グループなし</string>
+    <string name="worldbook_always">常時</string>
+    <string name="worldbook_entry_title">タイトル</string>
+    <string name="worldbook_id">ID（任意）</string>
+    <string name="worldbook_keywords">キーワード（カンマ区切り）</string>
+    <string name="worldbook_content">内容</string>
+    <string name="worldbook_characters">キャラクターカード（カンマ区切り）</string>
+    <string name="worldbook_related">関連エントリID（カンマ区切り）</string>
+    <string name="worldbook_group_id">グループID（%1$s）</string>
+    <string name="worldbook_group_name">グループ名</string>
+    <string name="worldbook_group_description">説明</string>
+    <string name="worldbook_group_parent">親グループID（%1$s）</string>
+    <string name="worldbook_delete_group">グループ %1$s を削除しますか？エントリはグループなしへ移動します。</string>
+    <string name="worldbook_delete_entry">エントリ %1$s を削除しますか？</string>
+    <string name="worldbook_import_hint">entries.json を貼り付け（v2または旧形式）。マージは保持、置換は上書き。先にバックアップを保存します。</string>
+    <string name="worldbook_merge">マージ</string>
+    <string name="worldbook_replace">置換</string>
 </resources>

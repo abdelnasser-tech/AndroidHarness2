@@ -1463,4 +1463,27 @@
     <string name="thinking_orb_ribbon">Лента</string>
     <string name="thinking_orb_ring">Кольцо</string>
     <string name="thinking_orb_morph">Морф</string>
+    <string name="worldbook_page_desc">Записи и группы знаний по ключевым словам</string>
+    <string name="worldbook_source">Источник: %1$s</string>
+    <string name="worldbook_search">Поиск записей</string>
+    <string name="worldbook_refresh">Обновить</string>
+    <string name="worldbook_add_group">Добавить группу</string>
+    <string name="worldbook_add_entry">Добавить запись</string>
+    <string name="worldbook_ungrouped">Без группы</string>
+    <string name="worldbook_always">Всегда</string>
+    <string name="worldbook_entry_title">Название</string>
+    <string name="worldbook_id">ID (необязательно)</string>
+    <string name="worldbook_keywords">Ключевые слова (через запятую)</string>
+    <string name="worldbook_content">Содержимое</string>
+    <string name="worldbook_characters">Карточки персонажей (через запятую)</string>
+    <string name="worldbook_related">ID связанных записей (через запятую)</string>
+    <string name="worldbook_group_id">ID группы (%1$s)</string>
+    <string name="worldbook_group_name">Название группы</string>
+    <string name="worldbook_group_description">Описание</string>
+    <string name="worldbook_group_parent">ID родительской группы (%1$s)</string>
+    <string name="worldbook_delete_group">Удалить группу %1$s? Записи перейдут в «Без группы».</string>
+    <string name="worldbook_delete_entry">Удалить запись %1$s?</string>
+    <string name="worldbook_import_hint">Вставьте entries.json (v2 или старый формат). Объединение сохраняет текущие записи; замена перезаписывает. Сначала сохраняется резервная копия.</string>
+    <string name="worldbook_merge">Объединить</string>
+    <string name="worldbook_replace">Заменить</string>
 </resources>

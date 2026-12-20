@@ -1424,4 +1424,27 @@
     <string name="thinking_orb_ribbon">Ruy băng</string>
     <string name="thinking_orb_ring">Vòng</string>
     <string name="thinking_orb_morph">Biến hình</string>
+    <string name="worldbook_page_desc">Mục và nhóm kiến thức theo từ khóa</string>
+    <string name="worldbook_source">Nguồn: %1$s</string>
+    <string name="worldbook_search">Tìm mục</string>
+    <string name="worldbook_refresh">Làm mới</string>
+    <string name="worldbook_add_group">Thêm nhóm</string>
+    <string name="worldbook_add_entry">Thêm mục</string>
+    <string name="worldbook_ungrouped">Chưa nhóm</string>
+    <string name="worldbook_always">Luôn luôn</string>
+    <string name="worldbook_entry_title">Tiêu đề</string>
+    <string name="worldbook_id">ID (tùy chọn)</string>
+    <string name="worldbook_keywords">Từ khóa (cách nhau bằng dấu phẩy)</string>
+    <string name="worldbook_content">Nội dung</string>
+    <string name="worldbook_characters">Thẻ nhân vật (cách nhau bằng dấu phẩy)</string>
+    <string name="worldbook_related">ID mục liên quan (cách nhau bằng dấu phẩy)</string>
+    <string name="worldbook_group_id">ID nhóm (%1$s)</string>
+    <string name="worldbook_group_name">Tên nhóm</string>
+    <string name="worldbook_group_description">Mô tả</string>
+    <string name="worldbook_group_parent">ID nhóm cha (%1$s)</string>
+    <string name="worldbook_delete_group">Xóa nhóm %1$s? Các mục sẽ chuyển sang Chưa nhóm.</string>
+    <string name="worldbook_delete_entry">Xóa mục %1$s?</string>
+    <string name="worldbook_import_hint">Dán entries.json (v2 hoặc cũ). Hợp nhất giữ nguyên; Thay thế ghi đè. Bản sao lưu được lưu trước.</string>
+    <string name="worldbook_merge">Hợp nhất</string>
+    <string name="worldbook_replace">Thay thế</string>
 </resources>

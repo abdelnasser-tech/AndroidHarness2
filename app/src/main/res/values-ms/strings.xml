@@ -1424,4 +1424,27 @@
     <string name="thinking_orb_ribbon">Reben</string>
     <string name="thinking_orb_ring">Cincin</string>
     <string name="thinking_orb_morph">Morph</string>
+    <string name="worldbook_page_desc">Entri dan grup pengetahuan berbasis kata kunci</string>
+    <string name="worldbook_source">Sumber: %1$s</string>
+    <string name="worldbook_search">Cari entri</string>
+    <string name="worldbook_refresh">Muat ulang</string>
+    <string name="worldbook_add_group">Tambah grup</string>
+    <string name="worldbook_add_entry">Tambah entri</string>
+    <string name="worldbook_ungrouped">Tanpa grup</string>
+    <string name="worldbook_always">Selalu</string>
+    <string name="worldbook_entry_title">Judul</string>
+    <string name="worldbook_id">ID (opsional)</string>
+    <string name="worldbook_keywords">Kata kunci (pisahkan koma)</string>
+    <string name="worldbook_content">Konten</string>
+    <string name="worldbook_characters">Kartu karakter (pisahkan koma)</string>
+    <string name="worldbook_related">ID entri terkait (pisahkan koma)</string>
+    <string name="worldbook_group_id">ID grup (%1$s)</string>
+    <string name="worldbook_group_name">Nama grup</string>
+    <string name="worldbook_group_description">Deskripsi</string>
+    <string name="worldbook_group_parent">ID grup induk (%1$s)</string>
+    <string name="worldbook_delete_group">Hapus grup %1$s? Entrinya pindah ke Tanpa grup.</string>
+    <string name="worldbook_delete_entry">Hapus entri %1$s?</string>
+    <string name="worldbook_import_hint">Tempel entries.json (v2 atau lama). Gabung mempertahankan entri saat ini; Ganti menimpa. Cadangan bertanda waktu disimpan dulu.</string>
+    <string name="worldbook_merge">Gabung</string>
+    <string name="worldbook_replace">Ganti</string>
 </resources>

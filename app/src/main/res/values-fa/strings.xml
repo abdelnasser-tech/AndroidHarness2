@@ -1437,4 +1437,27 @@
     <string name="thinking_orb_ribbon">روبان</string>
     <string name="thinking_orb_ring">حلقه</string>
     <string name="thinking_orb_morph">دگرگونی</string>
+    <string name="worldbook_page_desc">ورودی‌ها و گروه‌های دانش فعال‌شده با کلیدواژه</string>
+    <string name="worldbook_source">منبع: %1$s</string>
+    <string name="worldbook_search">جستجوی ورودی‌ها</string>
+    <string name="worldbook_refresh">بازنشانی</string>
+    <string name="worldbook_add_group">افزودن گروه</string>
+    <string name="worldbook_add_entry">افزودن ورودی</string>
+    <string name="worldbook_ungrouped">بدون گروه</string>
+    <string name="worldbook_always">همیشه</string>
+    <string name="worldbook_entry_title">عنوان</string>
+    <string name="worldbook_id">شناسه (اختیاری)</string>
+    <string name="worldbook_keywords">کلیدواژه‌ها (با ویرگول)</string>
+    <string name="worldbook_content">محتوا</string>
+    <string name="worldbook_characters">کارت‌های شخصیت (با ویرگول)</string>
+    <string name="worldbook_related">شناسه ورودی‌های مرتبط (با ویرگول)</string>
+    <string name="worldbook_group_id">شناسه گروه (%1$s)</string>
+    <string name="worldbook_group_name">نام گروه</string>
+    <string name="worldbook_group_description">توضیحات</string>
+    <string name="worldbook_group_parent">شناسه گروه والد (%1$s)</string>
+    <string name="worldbook_delete_group">گروه %1$s حذف شود؟ ورودی‌های آن به بدون گروه منتقل می‌شوند.</string>
+    <string name="worldbook_delete_entry">ورودی %1$s حذف شود؟</string>
+    <string name="worldbook_import_hint">entries.json را بچسبانید (v2 یا قدیمی). ادغام ورودی‌های فعلی را نگه می‌دارد؛ جایگزینی بازنویسی می‌کند. ابتدا پشتیبان ذخیره می‌شود.</string>
+    <string name="worldbook_merge">ادغام</string>
+    <string name="worldbook_replace">جایگزینی</string>
 </resources>

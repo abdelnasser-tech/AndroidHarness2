@@ -1437,4 +1437,27 @@
     <string name="thinking_orb_ribbon">Band</string>
     <string name="thinking_orb_ring">Ring</string>
     <string name="thinking_orb_morph">Morph</string>
+    <string name="worldbook_page_desc">Wissenseinträge und Gruppen per Schlüsselwort</string>
+    <string name="worldbook_source">Quelle: %1$s</string>
+    <string name="worldbook_search">Einträge suchen</string>
+    <string name="worldbook_refresh">Aktualisieren</string>
+    <string name="worldbook_add_group">Gruppe hinzufügen</string>
+    <string name="worldbook_add_entry">Eintrag hinzufügen</string>
+    <string name="worldbook_ungrouped">Ohne Gruppe</string>
+    <string name="worldbook_always">Immer</string>
+    <string name="worldbook_entry_title">Titel</string>
+    <string name="worldbook_id">ID (optional)</string>
+    <string name="worldbook_keywords">Schlüsselwörter (kommagetrennt)</string>
+    <string name="worldbook_content">Inhalt</string>
+    <string name="worldbook_characters">Charakterkarten (kommagetrennt)</string>
+    <string name="worldbook_related">Verwandte Eintrags-IDs (kommagetrennt)</string>
+    <string name="worldbook_group_id">Gruppen-ID (%1$s)</string>
+    <string name="worldbook_group_name">Gruppenname</string>
+    <string name="worldbook_group_description">Beschreibung</string>
+    <string name="worldbook_group_parent">Übergeordnete Gruppen-ID (%1$s)</string>
+    <string name="worldbook_delete_group">Gruppe %1$s löschen? Einträge wandern zu Ohne Gruppe.</string>
+    <string name="worldbook_delete_entry">Eintrag %1$s löschen?</string>
+    <string name="worldbook_import_hint">entries.json einfügen (v2 oder alt). Zusammenführen behält Einträge; Ersetzen überschreibt. Zuerst wird ein Backup gespeichert.</string>
+    <string name="worldbook_merge">Zusammenführen</string>
+    <string name="worldbook_replace">Ersetzen</string>
 </resources>

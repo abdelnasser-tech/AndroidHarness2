@@ -1489,4 +1489,27 @@
     <string name="thinking_orb_ribbon">شريط</string>
     <string name="thinking_orb_ring">حلقة</string>
     <string name="thinking_orb_morph">تحوّل</string>
+    <string name="worldbook_page_desc">إدخالات ومجموعات معرفة تُفعَّل بالكلمات المفتاحية</string>
+    <string name="worldbook_source">المصدر: %1$s</string>
+    <string name="worldbook_search">بحث الإدخالات</string>
+    <string name="worldbook_refresh">تحديث</string>
+    <string name="worldbook_add_group">إضافة مجموعة</string>
+    <string name="worldbook_add_entry">إضافة إدخال</string>
+    <string name="worldbook_ungrouped">بدون مجموعة</string>
+    <string name="worldbook_always">دائمًا</string>
+    <string name="worldbook_entry_title">العنوان</string>
+    <string name="worldbook_id">المعرف (اختياري)</string>
+    <string name="worldbook_keywords">الكلمات المفتاحية (مفصولة بفواصل)</string>
+    <string name="worldbook_content">المحتوى</string>
+    <string name="worldbook_characters">بطاقات الشخصيات (مفصولة بفواصل)</string>
+    <string name="worldbook_related">معرفات الإدخالات ذات الصلة (مفصولة بفواصل)</string>
+    <string name="worldbook_group_id">معرف المجموعة (%1$s)</string>
+    <string name="worldbook_group_name">اسم المجموعة</string>
+    <string name="worldbook_group_description">الوصف</string>
+    <string name="worldbook_group_parent">معرف المجموعة الأصل (%1$s)</string>
+    <string name="worldbook_delete_group">حذف المجموعة %1$s؟ ستنتقل إدخالاتها إلى بدون مجموعة.</string>
+    <string name="worldbook_delete_entry">حذف الإدخال %1$s؟</string>
+    <string name="worldbook_import_hint">الصق entries.json (v2 أو القديم). الدمج يحتفظ بالإدخالات الحالية؛ الاستبدال يكتب فوقها. تُحفظ نسخة احتياطية أولًا.</string>
+    <string name="worldbook_merge">دمج</string>
+    <string name="worldbook_replace">استبدال</string>
 </resources>

@@ -1424,4 +1424,27 @@
     <string name="thinking_orb_ribbon">ริบบิ้น</string>
     <string name="thinking_orb_ring">วงแหวน</string>
     <string name="thinking_orb_morph">แปลงร่าง</string>
+    <string name="worldbook_page_desc">รายการและกลุ่มความรู้ที่กระตุ้นด้วยคำสำคัญ</string>
+    <string name="worldbook_source">แหล่งที่มา: %1$s</string>
+    <string name="worldbook_search">ค้นหารายการ</string>
+    <string name="worldbook_refresh">รีเฟรช</string>
+    <string name="worldbook_add_group">เพิ่มกลุ่ม</string>
+    <string name="worldbook_add_entry">เพิ่มรายการ</string>
+    <string name="worldbook_ungrouped">ไม่มีกลุ่ม</string>
+    <string name="worldbook_always">เสมอ</string>
+    <string name="worldbook_entry_title">ชื่อเรื่อง</string>
+    <string name="worldbook_id">ID (ไม่บังคับ)</string>
+    <string name="worldbook_keywords">คำสำคัญ (คั่นด้วยจุลภาค)</string>
+    <string name="worldbook_content">เนื้อหา</string>
+    <string name="worldbook_characters">การ์ดตัวละคร (คั่นด้วยจุลภาค)</string>
+    <string name="worldbook_related">ID รายการที่เกี่ยวข้อง (คั่นด้วยจุลภาค)</string>
+    <string name="worldbook_group_id">ID กลุ่ม (%1$s)</string>
+    <string name="worldbook_group_name">ชื่อกลุ่ม</string>
+    <string name="worldbook_group_description">คำอธิบาย</string>
+    <string name="worldbook_group_parent">ID กลุ่มหลัก (%1$s)</string>
+    <string name="worldbook_delete_group">ลบกลุ่ม %1$s หรือไม่ รายการจะย้ายไปไม่มีกลุ่ม</string>
+    <string name="worldbook_delete_entry">ลบรายการ %1$s หรือไม่</string>
+    <string name="worldbook_import_hint">วาง entries.json (v2 หรือแบบเก่า) รวมจะเก็บไว้ แทนที่จะเขียนทับ สำรองข้อมูลก่อน</string>
+    <string name="worldbook_merge">รวม</string>
+    <string name="worldbook_replace">แทนที่</string>
 </resources>

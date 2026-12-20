@@ -280,6 +280,7 @@ internal fun settingsIcon(page: SettingsPage): ImageVector = when (page) {
     SettingsPage.LANGUAGE -> Icons.Rounded.Translate
     SettingsPage.CHAT_OPTIONS -> Icons.Rounded.ChatBubbleOutline
     SettingsPage.MEMORY -> Icons.Rounded.Memory
+    SettingsPage.WORLDBOOK -> Icons.Rounded.AutoStories
     SettingsPage.CODING -> Icons.Rounded.Code
     SettingsPage.NINE_ROUTER -> Icons.Rounded.AccountTree
     SettingsPage.CONNECTED_ACCOUNTS -> Icons.Rounded.AccountCircle

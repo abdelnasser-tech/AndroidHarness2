@@ -1437,4 +1437,27 @@
     <string name="thinking_orb_ribbon">रिबन</string>
     <string name="thinking_orb_ring">वलय</string>
     <string name="thinking_orb_morph">रूपांतरण</string>
+    <string name="worldbook_page_desc">कीवर्ड से सक्रिय ज्ञान प्रविष्टियाँ और समूह</string>
+    <string name="worldbook_source">स्रोत: %1$s</string>
+    <string name="worldbook_search">प्रविष्टियाँ खोजें</string>
+    <string name="worldbook_refresh">रीफ़्रेश</string>
+    <string name="worldbook_add_group">समूह जोड़ें</string>
+    <string name="worldbook_add_entry">प्रविष्टि जोड़ें</string>
+    <string name="worldbook_ungrouped">बिना समूह</string>
+    <string name="worldbook_always">हमेशा</string>
+    <string name="worldbook_entry_title">शीर्षक</string>
+    <string name="worldbook_id">ID (वैकल्पिक)</string>
+    <string name="worldbook_keywords">कीवर्ड (कॉमा से अलग)</string>
+    <string name="worldbook_content">सामग्री</string>
+    <string name="worldbook_characters">कैरेक्टर कार्ड (कॉमा से अलग)</string>
+    <string name="worldbook_related">संबंधित प्रविष्टि ID (कॉमा से अलग)</string>
+    <string name="worldbook_group_id">समूह ID (%1$s)</string>
+    <string name="worldbook_group_name">समूह का नाम</string>
+    <string name="worldbook_group_description">विवरण</string>
+    <string name="worldbook_group_parent">मूल समूह ID (%1$s)</string>
+    <string name="worldbook_delete_group">समूह %1$s हटाएं? प्रविष्टियाँ बिना समूह में जाएंगी।</string>
+    <string name="worldbook_delete_entry">प्रविष्टि %1$s हटाएं?</string>
+    <string name="worldbook_import_hint">entries.json चिपकाएं (v2 या पुराना)। मर्ज रखता है; बदलें अधिलेखित करता है। पहले बैकअप सहेजा जाता है।</string>
+    <string name="worldbook_merge">मर्ज</string>
+    <string name="worldbook_replace">बदलें</string>
 </resources>

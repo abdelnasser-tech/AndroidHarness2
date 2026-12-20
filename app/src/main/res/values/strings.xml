@@ -1463,4 +1463,27 @@
     <string name="thinking_orb_ribbon">Ribbon</string>
     <string name="thinking_orb_ring">Ring</string>
     <string name="thinking_orb_morph">Morph</string>
+    <string name="worldbook_page_desc">Keyword-triggered knowledge entries and groups</string>
+    <string name="worldbook_source">Source: %1$s</string>
+    <string name="worldbook_search">Search entries</string>
+    <string name="worldbook_refresh">Refresh</string>
+    <string name="worldbook_add_group">Add group</string>
+    <string name="worldbook_add_entry">Add entry</string>
+    <string name="worldbook_ungrouped">Ungrouped</string>
+    <string name="worldbook_always">Always</string>
+    <string name="worldbook_entry_title">Title</string>
+    <string name="worldbook_id">ID (optional)</string>
+    <string name="worldbook_keywords">Keywords (comma separated)</string>
+    <string name="worldbook_content">Content</string>
+    <string name="worldbook_characters">Character cards (comma separated)</string>
+    <string name="worldbook_related">Related entry IDs (comma separated)</string>
+    <string name="worldbook_group_id">Group ID (%1$s)</string>
+    <string name="worldbook_group_name">Group name</string>
+    <string name="worldbook_group_description">Description</string>
+    <string name="worldbook_group_parent">Parent group ID (%1$s)</string>
+    <string name="worldbook_delete_group">Delete group %1$s? Its entries move to Ungrouped.</string>
+    <string name="worldbook_delete_entry">Delete entry %1$s?</string>
+    <string name="worldbook_import_hint">Paste a worldbook entries.json (v2 grouped or legacy flat). Merge keeps current entries; Replace overwrites. A timestamped backup is saved first.</string>
+    <string name="worldbook_merge">Merge</string>
+    <string name="worldbook_replace">Replace</string>
 </resources>

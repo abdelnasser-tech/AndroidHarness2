@@ -1437,4 +1437,27 @@
     <string name="thinking_orb_ribbon">Kurdele</string>
     <string name="thinking_orb_ring">Halka</string>
     <string name="thinking_orb_morph">Morph</string>
+    <string name="worldbook_page_desc">Anahtar kelimeyle tetiklenen bilgi kayıtları ve gruplar</string>
+    <string name="worldbook_source">Kaynak: %1$s</string>
+    <string name="worldbook_search">Kayıt ara</string>
+    <string name="worldbook_refresh">Yenile</string>
+    <string name="worldbook_add_group">Grup ekle</string>
+    <string name="worldbook_add_entry">Kayıt ekle</string>
+    <string name="worldbook_ungrouped">Grubsuz</string>
+    <string name="worldbook_always">Her zaman</string>
+    <string name="worldbook_entry_title">Başlık</string>
+    <string name="worldbook_id">ID (isteğe bağlı)</string>
+    <string name="worldbook_keywords">Anahtar kelimeler (virgülle ayırın)</string>
+    <string name="worldbook_content">İçerik</string>
+    <string name="worldbook_characters">Karakter kartları (virgülle ayırın)</string>
+    <string name="worldbook_related">İlgili kayıt ID'leri (virgülle ayırın)</string>
+    <string name="worldbook_group_id">Grup ID (%1$s)</string>
+    <string name="worldbook_group_name">Grup adı</string>
+    <string name="worldbook_group_description">Açıklama</string>
+    <string name="worldbook_group_parent">Üst grup ID (%1$s)</string>
+    <string name="worldbook_delete_group">%1$s grubu silinsin mi? Kayıtlar Grubsuz'a taşınır.</string>
+    <string name="worldbook_delete_entry">%1$s kaydı silinsin mi?</string>
+    <string name="worldbook_import_hint">entries.json yapıştırın (v2 veya eski). Birleştir korur; Değiştir üzerine yazar. Önce yedek kaydedilir.</string>
+    <string name="worldbook_merge">Birleştir</string>
+    <string name="worldbook_replace">Değiştir</string>
 </resources>

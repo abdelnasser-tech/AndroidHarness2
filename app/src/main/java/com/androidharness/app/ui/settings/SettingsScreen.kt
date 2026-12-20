@@ -504,9 +504,9 @@ private fun SettingsScreenContent(
                                 onOpen = {},
                                 showManage = false,
                             )
-                            WorldBookSection(container, settings)
                             MemoryManagerSection(container)
                         }
+                        SettingsPage.WORLDBOOK -> WorldBookPage(container, settings)
                         SettingsPage.CODING -> {
                             CodeStartOptionsSection(
                                 settings,

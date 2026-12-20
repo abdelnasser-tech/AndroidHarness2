@@ -1437,4 +1437,27 @@
     <string name="thinking_orb_ribbon">Laso</string>
     <string name="thinking_orb_ring">Singsing</string>
     <string name="thinking_orb_morph">Morph</string>
+    <string name="worldbook_page_desc">Mga entry at grupo ng kaalaman ayon sa keyword</string>
+    <string name="worldbook_source">Pinagmulan: %1$s</string>
+    <string name="worldbook_search">Maghanap ng entry</string>
+    <string name="worldbook_refresh">I-refresh</string>
+    <string name="worldbook_add_group">Magdagdag ng grupo</string>
+    <string name="worldbook_add_entry">Magdagdag ng entry</string>
+    <string name="worldbook_ungrouped">Walang grupo</string>
+    <string name="worldbook_always">Palagi</string>
+    <string name="worldbook_entry_title">Pamagat</string>
+    <string name="worldbook_id">ID (opsyonal)</string>
+    <string name="worldbook_keywords">Mga keyword (pinaghihiwalay ng kuwit)</string>
+    <string name="worldbook_content">Nilalaman</string>
+    <string name="worldbook_characters">Mga character card (pinaghihiwalay ng kuwit)</string>
+    <string name="worldbook_related">Mga ID ng kaugnay na entry (pinaghihiwalay ng kuwit)</string>
+    <string name="worldbook_group_id">ID ng grupo (%1$s)</string>
+    <string name="worldbook_group_name">Pangalan ng grupo</string>
+    <string name="worldbook_group_description">Paglalarawan</string>
+    <string name="worldbook_group_parent">ID ng parent na grupo (%1$s)</string>
+    <string name="worldbook_delete_group">Tanggalin ang grupong %1$s? Lilipat ang mga entry sa Walang grupo.</string>
+    <string name="worldbook_delete_entry">Tanggalin ang entry na %1$s?</string>
+    <string name="worldbook_import_hint">I-paste ang entries.json (v2 o luma). Pinapanatili ng Merge; pinapalitan ng Replace. May backup muna.</string>
+    <string name="worldbook_merge">I-merge</string>
+    <string name="worldbook_replace">Palitan</string>
 </resources>

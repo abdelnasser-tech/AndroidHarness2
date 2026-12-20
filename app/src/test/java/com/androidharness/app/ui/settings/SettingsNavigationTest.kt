@@ -73,7 +73,7 @@ class SettingsNavigationTest {
         assertEquals(SettingsPage.ASSISTANT, settingsDeepLink("assistant"))
         assertEquals(listOf(SettingsPage.MODELS, SettingsPage.CONNECTED_ACCOUNTS, SettingsPage.LOCAL_MODELS, SettingsPage.NINE_ROUTER),
             displayGroups.getValue(R.string.settings_group_ai_models).map { it.page })
-        assertEquals(listOf(SettingsPage.CHAT_OPTIONS, SettingsPage.CODING, SettingsPage.MEMORY, SettingsPage.VOICE, SettingsPage.LIVE_MODE),
+        assertEquals(listOf(SettingsPage.CHAT_OPTIONS, SettingsPage.CODING, SettingsPage.MEMORY, SettingsPage.WORLDBOOK, SettingsPage.VOICE, SettingsPage.LIVE_MODE),
             displayGroups.getValue(R.string.settings_group_your_assistant).map { it.page })
         assertEquals(listOf(SettingsPage.SEARCH, SettingsPage.MCP, SettingsPage.GITHUB, SettingsPage.TELEGRAM),
             displayGroups.getValue(R.string.settings_group_integrations).map { it.page })
@@ -109,6 +109,8 @@ class SettingsNavigationTest {
         assertEquals(R.string.settings_group_help_about, SettingsPage.TROUBLESHOOTING.group)
         assertEquals(R.string.settings_group_your_assistant, SettingsPage.MEMORY.group)
         assertEquals(SettingsPage.CODING, settingsDeepLink("coding"))
+        assertEquals(SettingsPage.WORLDBOOK, settingsDeepLink("worldbook"))
+        assertTrue(SettingsPage.WORLDBOOK in matchingSettingsPages("worldbook lore", settingsTestStrings()))
         assertTrue(SettingsPage.AGENT in matchingSettingsPages("max context", settingsTestStrings()))
         assertTrue(SettingsPage.CHAT in matchingSettingsPages("repo map", settingsTestStrings()))
     }

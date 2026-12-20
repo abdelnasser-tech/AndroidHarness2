@@ -318,6 +318,8 @@ class AgentEngine(
     /** Functional model resolution inputs (issue #157), for MEMORY compaction. */
     private val functionalProviders: suspend () -> List<ProviderConfig> = { emptyList() },
     private val functionalApiKey: (String) -> String? = { null },
+    /** App-workspace and global-skills worldbook stores, used when the chat workspace has none. */
+    private val worldBookFallbacks: () -> List<com.androidharness.app.data.WorldBook.Candidate> = { emptyList() },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -478,7 +480,7 @@ class AgentEngine(
         val worldBookTail = if (agentContextEnabled && replySettings.worldBookEnabled &&
             conversation.personalizationEnabled) {
             withContext(kotlinx.coroutines.Dispatchers.IO) {
-                when (val loaded = com.androidharness.app.data.WorldBook.load(workspace)) {
+                when (val loaded = com.androidharness.app.data.WorldBook.load(workspace, worldBookFallbacks())) {
                     is com.androidharness.app.data.WorldBook.LoadResult.Loaded ->
                         com.androidharness.app.data.WorldBook.matchText(
                             book = loaded.book,

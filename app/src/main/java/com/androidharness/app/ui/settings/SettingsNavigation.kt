@@ -54,6 +54,12 @@ internal enum class SettingsPage(
         R.string.settings_group_your_assistant,
         "memory remember saved facts preferences projects decisions forget delete clear recall",
     ),
+    WORLDBOOK(
+        R.string.worldbook_title,
+        R.string.worldbook_page_desc,
+        R.string.settings_group_your_assistant,
+        "worldbook world book keyword entries lore character groups related always injection operit manager",
+    ),
     CODING(
         R.string.settings_page_coding_title,
         R.string.settings_page_coding_desc,
@@ -312,7 +318,7 @@ internal val settingsHomePages = listOf(
     SettingsPage.LEARN,
     SettingsPage.ASSISTANT,
     SettingsPage.MODELS, SettingsPage.CONNECTED_ACCOUNTS, SettingsPage.LOCAL_MODELS, SettingsPage.NINE_ROUTER,
-    SettingsPage.CHAT_OPTIONS, SettingsPage.CODING, SettingsPage.MEMORY, SettingsPage.VOICE, SettingsPage.LIVE_MODE,
+    SettingsPage.CHAT_OPTIONS, SettingsPage.CODING, SettingsPage.MEMORY, SettingsPage.WORLDBOOK, SettingsPage.VOICE, SettingsPage.LIVE_MODE,
     SettingsPage.SEARCH, SettingsPage.MCP, SettingsPage.GITHUB, SettingsPage.TELEGRAM,
     SettingsPage.APPEARANCE, SettingsPage.LANGUAGE, SettingsPage.RUMBLE,
     SettingsPage.PRIVACY, SettingsPage.BACKGROUND, SettingsPage.STORAGE,
@@ -453,6 +459,7 @@ internal fun settingsDeepLink(target: String): SettingsPage? = when (target) {
     "configuration", "config" -> SettingsPage.CONFIGURATION
     "agent" -> SettingsPage.AGENT
     "coding" -> SettingsPage.CODING
+    "worldbook", "world-book" -> SettingsPage.WORLDBOOK
     "background", "notifications" -> SettingsPage.BACKGROUND
     "storage" -> SettingsPage.STORAGE
     else -> parseSettingsTarget(target)?.first

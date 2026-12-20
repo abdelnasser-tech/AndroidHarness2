@@ -1,0 +1,90 @@
+package com.androidharness.app.data
+
+import com.androidharness.app.workspace.FileFs
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WorldBookManagerTest {
+    private fun tempDir(): File = Files.createTempDirectory("wb").toFile()
+
+    @Test fun crudRoundTripsThroughSerialize() {
+        var book = WorldBook.Book()
+        book = WorldBook.upsertGroup(book, WorldBook.Group("core", "Core Rules"))
+        book = WorldBook.upsertEntry(book, WorldBook.Entry(
+            id = "dragon", title = "Dragon", keywords = listOf("dragon"), always = false,
+            content = "Guards the gate.", groupId = "core", groupPath = "",
+            characterCardIds = setOf("alice"), related = setOf("castle")),
+            now = "2026-12-19T00:00:00Z")
+        val parsed = WorldBook.parse(WorldBook.serialize(book))
+        val entry = parsed.entries.single()
+        assertEquals("Core Rules", entry.groupPath)
+        assertEquals(setOf("alice"), entry.characterCardIds)
+        assertEquals("2026-12-19T00:00:00Z", entry.createdAt)
+        // Update preserves created, bumps updated.
+        val updated = WorldBook.upsertEntry(parsed, entry.copy(title = "Dragon 2"),
+            now = "2026-12-20T00:00:00Z").entries.single()
+        assertEquals("2026-12-19T00:00:00Z", updated.createdAt)
+        assertEquals("2026-12-20T00:00:00Z", updated.updatedAt)
+        // Delete group moves entries to Ungrouped; delete entry cleans related.
+        val ungrouped = WorldBook.deleteGroup(book, "core")
+        assertEquals(WorldBook.UNGROUPED_ID, ungrouped.entries.single().groupId)
+        assertTrue(WorldBook.deleteEntry(book, "dragon").entries.isEmpty())
+    }
+
+    @Test fun mergeImportWinsByIdAndKeepsCurrent() {
+        val current = WorldBook.parse("""{"version":2,"groups":[{"id":"a","name":"A","entries":[
+            {"id":"x","title":"Old","content":"old"},{"id":"y","title":"Keep","content":"keep"}]}]}""")
+        val imported = WorldBook.parse("""{"entries":[{"id":"x","title":"New","content":"new"}]}""")
+        val merged = WorldBook.merge(current, imported)
+        assertEquals("New", merged.entries.first { it.id == "x" }.title)
+        assertTrue(merged.entries.any { it.id == "y" })
+    }
+
+    @Test fun fallbackResolutionAppWorkspaceThenGlobalSkills() {
+        val workspace = tempDir(); val appRoot = tempDir(); val skills = tempDir()
+        val fallbacks = WorldBook.fallbacks(appRoot, skills)
+        assertTrue(WorldBook.load(FileFs(workspace), fallbacks) is WorldBook.LoadResult.Missing)
+        File(skills, "worldbook").mkdirs()
+        File(skills, "worldbook/entries.json").writeText(
+            """{"entries":[{"id":"g","title":"Global","content":"g"}]}""")
+        var loaded = WorldBook.load(FileFs(workspace), fallbacks) as WorldBook.LoadResult.Loaded
+        assertEquals(WorldBook.Source.GLOBAL_SKILLS, loaded.source)
+        File(appRoot, ".harness/skills/worldbook").mkdirs()
+        File(appRoot, ".harness/skills/worldbook/entries.json").writeText(
+            """{"entries":[{"id":"a","title":"App","content":"a"}]}""")
+        loaded = WorldBook.load(FileFs(workspace), fallbacks) as WorldBook.LoadResult.Loaded
+        assertEquals(WorldBook.Source.APP_WORKSPACE, loaded.source)
+        File(workspace, ".harness/skills/worldbook").mkdirs()
+        File(workspace, ".harness/skills/worldbook/entries.json").writeText(
+            """{"entries":[{"id":"w","title":"Ws","content":"w"}]}""")
+        loaded = WorldBook.load(FileFs(workspace), fallbacks) as WorldBook.LoadResult.Loaded
+        assertEquals(WorldBook.Source.WORKSPACE, loaded.source)
+        assertEquals("w", loaded.book.entries.single().id)
+    }
+
+    @Test fun invalidWorkspaceStoreDoesNotFallThrough() {
+        val workspace = tempDir(); val appRoot = tempDir(); val skills = tempDir()
+        File(workspace, ".harness/skills/worldbook").mkdirs()
+        File(workspace, ".harness/skills/worldbook/entries.json").writeText("{broken")
+        File(appRoot, ".harness/skills/worldbook").mkdirs()
+        File(appRoot, ".harness/skills/worldbook/entries.json").writeText(
+            """{"entries":[{"id":"a","title":"App","content":"a"}]}""")
+        assertTrue(WorldBook.load(FileFs(workspace), WorldBook.fallbacks(appRoot, skills))
+            is WorldBook.LoadResult.Failed)
+    }
+
+    @Test fun atomicSaveWritesBackup() {
+        val dir = tempDir(); val file = File(dir, "entries.json")
+        file.writeText("""{"entries":[]}""")
+        val book = WorldBook.upsertEntry(WorldBook.Book(), WorldBook.Entry(
+            id = "x", title = "X", content = "x",
+            groupId = WorldBook.UNGROUPED_ID, groupPath = ""))
+        val backup = WorldBook.saveAtomic(file, book, now = "2026-12-19T12:00:00Z")
+        assertTrue(backup!!.isFile)
+        assertEquals("x", WorldBook.parse(file.readText()).entries.single().id)
+        assertTrue(dir.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
+    }
+}

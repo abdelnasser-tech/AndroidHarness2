@@ -1457,4 +1457,27 @@
     <string name="thinking_orb_ribbon">缎带</string>
     <string name="thinking_orb_ring">圆环</string>
     <string name="thinking_orb_morph">变形</string>
+    <string name="worldbook_page_desc">按关键词触发的知识条目与分组</string>
+    <string name="worldbook_source">来源：%1$s</string>
+    <string name="worldbook_search">搜索条目</string>
+    <string name="worldbook_refresh">刷新</string>
+    <string name="worldbook_add_group">添加分组</string>
+    <string name="worldbook_add_entry">添加条目</string>
+    <string name="worldbook_ungrouped">未分组</string>
+    <string name="worldbook_always">始终</string>
+    <string name="worldbook_entry_title">标题</string>
+    <string name="worldbook_id">ID（可选）</string>
+    <string name="worldbook_keywords">关键词（逗号分隔）</string>
+    <string name="worldbook_content">内容</string>
+    <string name="worldbook_characters">角色卡（逗号分隔）</string>
+    <string name="worldbook_related">相关条目 ID（逗号分隔）</string>
+    <string name="worldbook_group_id">分组 ID（%1$s）</string>
+    <string name="worldbook_group_name">分组名称</string>
+    <string name="worldbook_group_description">描述</string>
+    <string name="worldbook_group_parent">父分组 ID（%1$s）</string>
+    <string name="worldbook_delete_group">删除分组 %1$s？其条目将移至未分组。</string>
+    <string name="worldbook_delete_entry">删除条目 %1$s？</string>
+    <string name="worldbook_import_hint">粘贴 worldbook entries.json（v2 分组或旧版扁平）。合并保留现有条目；替换则覆盖。会先保存带时间戳的备份。</string>
+    <string name="worldbook_merge">合并</string>
+    <string name="worldbook_replace">替换</string>
 </resources>

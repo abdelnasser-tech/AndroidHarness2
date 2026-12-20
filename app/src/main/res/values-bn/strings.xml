@@ -1437,4 +1437,27 @@
     <string name="thinking_orb_ribbon">ফিতা</string>
     <string name="thinking_orb_ring">বলয়</string>
     <string name="thinking_orb_morph">রূপান্তর</string>
+    <string name="worldbook_page_desc">কীওয়ার্ড দ্বারা সক্রিয় জ্ঞান এন্ট্রি ও গ্রুপ</string>
+    <string name="worldbook_source">উৎস: %1$s</string>
+    <string name="worldbook_search">এন্ট্রি খুঁজুন</string>
+    <string name="worldbook_refresh">রিফ্রেশ</string>
+    <string name="worldbook_add_group">গ্রুপ যোগ করুন</string>
+    <string name="worldbook_add_entry">এন্ট্রি যোগ করুন</string>
+    <string name="worldbook_ungrouped">গ্রুপহীন</string>
+    <string name="worldbook_always">সর্বদা</string>
+    <string name="worldbook_entry_title">শিরোনাম</string>
+    <string name="worldbook_id">ID (ঐচ্ছিক)</string>
+    <string name="worldbook_keywords">কীওয়ার্ড (কমা দিয়ে আলাদা)</string>
+    <string name="worldbook_content">বিষয়বস্তু</string>
+    <string name="worldbook_characters">চরিত্র কার্ড (কমা দিয়ে আলাদা)</string>
+    <string name="worldbook_related">সম্পর্কিত এন্ট্রি ID (কমা দিয়ে আলাদা)</string>
+    <string name="worldbook_group_id">গ্রুপ ID (%1$s)</string>
+    <string name="worldbook_group_name">গ্রুপের নাম</string>
+    <string name="worldbook_group_description">বিবরণ</string>
+    <string name="worldbook_group_parent">মূল গ্রুপ ID (%1$s)</string>
+    <string name="worldbook_delete_group">গ্রুপ %1$s মুছবেন? এন্ট্রিগুলি গ্রুপহীনে যাবে।</string>
+    <string name="worldbook_delete_entry">এন্ট্রি %1$s মুছবেন?</string>
+    <string name="worldbook_import_hint">entries.json পেস্ট করুন (v2 বা পুরনো)। মার্জ রাখে; প্রতিস্থাপন ওভাররাইট করে। আগে ব্যাকআপ সংরক্ষিত হয়।</string>
+    <string name="worldbook_merge">মার্জ</string>
+    <string name="worldbook_replace">প্রতিস্থাপন</string>
 </resources>

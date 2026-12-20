@@ -1437,4 +1437,27 @@
     <string name="thinking_orb_ribbon">පීත්ත පටිය</string>
     <string name="thinking_orb_ring">මුද්ද</string>
     <string name="thinking_orb_morph">රූප විපර්යාසය</string>
+    <string name="worldbook_page_desc">මූල පදවලින් සක්‍රිය වන දැනුම් ඇතුළත් කිරීම් සහ කණ්ඩායම්</string>
+    <string name="worldbook_source">මූලාශ්‍රය: %1$s</string>
+    <string name="worldbook_search">ඇතුළත් කිරීම් සොයන්න</string>
+    <string name="worldbook_refresh">නැවත පූරණය කරන්න</string>
+    <string name="worldbook_add_group">කණ්ඩායමක් එක් කරන්න</string>
+    <string name="worldbook_add_entry">ඇතුළත් කිරීමක් එක් කරන්න</string>
+    <string name="worldbook_ungrouped">කණ්ඩායමක් නැත</string>
+    <string name="worldbook_always">සැමවිටම</string>
+    <string name="worldbook_entry_title">මාතෘකාව</string>
+    <string name="worldbook_id">ID (විකල්ප)</string>
+    <string name="worldbook_keywords">මූල පද (කොමාවෙන් වෙන් කරන්න)</string>
+    <string name="worldbook_content">අන්තර්ගතය</string>
+    <string name="worldbook_characters">චරිත කාඩ්පත් (කොමාවෙන් වෙන් කරන්න)</string>
+    <string name="worldbook_related">අදාළ ඇතුළත් කිරීම් ID (කොමාවෙන් වෙන් කරන්න)</string>
+    <string name="worldbook_group_id">කණ්ඩායම් ID (%1$s)</string>
+    <string name="worldbook_group_name">කණ්ඩායම් නම</string>
+    <string name="worldbook_group_description">විස්තරය</string>
+    <string name="worldbook_group_parent">මව් කණ්ඩායම් ID (%1$s)</string>
+    <string name="worldbook_delete_group">%1$s කණ්ඩායම මකන්නද? ඇතුළත් කිරීම් කණ්ඩායමක් නැත වෙත යයි.</string>
+    <string name="worldbook_delete_entry">%1$s ඇතුළත් කිරීම මකන්නද?</string>
+    <string name="worldbook_import_hint">entries.json අලවන්න (v2 හෝ පැරණි). ඒකාබද්ධ කිරීම තබා ගනී; ප්‍රතිස්ථාපනය උඩින් ලියයි. මුලින් උපස්ථයක් සුරකියි.</string>
+    <string name="worldbook_merge">ඒකාබද්ධ කරන්න</string>
+    <string name="worldbook_replace">ප්‍රතිස්ථාපනය කරන්න</string>
 </resources>

@@ -277,7 +277,7 @@ internal object AgentSettingsCatalog {
         AgentSetting("memory", R.string.settings_memory, SettingsPage.MEMORY, SettingKind.Toggle,
             "Master switch for saved memories.", keywords = "remember recall memories",
             read = { it.memoryEnabled.toString() }, write = { r, v -> r.setMemoryEnabled(bool(v)) }),
-        AgentSetting("worldbook", R.string.worldbook_title, SettingsPage.MEMORY, SettingKind.Toggle,
+        AgentSetting("worldbook", R.string.worldbook_title, SettingsPage.WORLDBOOK, SettingKind.Toggle,
             "Inject keyword-matched worldbook entries into the volatile context tail, capped at 8,000 characters.",
             keywords = "worldbook keyword lore entries character groups", sensitive = true,
             read = { it.worldBookEnabled.toString() }, write = { r, v -> r.setWorldBookEnabled(bool(v)) }),

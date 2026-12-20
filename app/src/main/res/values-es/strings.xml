@@ -1437,4 +1437,27 @@
     <string name="thinking_orb_ribbon">Cinta</string>
     <string name="thinking_orb_ring">Anillo</string>
     <string name="thinking_orb_morph">Morph</string>
+    <string name="worldbook_page_desc">Entradas y grupos de conocimiento por palabras clave</string>
+    <string name="worldbook_source">Fuente: %1$s</string>
+    <string name="worldbook_search">Buscar entradas</string>
+    <string name="worldbook_refresh">Actualizar</string>
+    <string name="worldbook_add_group">Añadir grupo</string>
+    <string name="worldbook_add_entry">Añadir entrada</string>
+    <string name="worldbook_ungrouped">Sin grupo</string>
+    <string name="worldbook_always">Siempre</string>
+    <string name="worldbook_entry_title">Título</string>
+    <string name="worldbook_id">ID (opcional)</string>
+    <string name="worldbook_keywords">Palabras clave (separadas por comas)</string>
+    <string name="worldbook_content">Contenido</string>
+    <string name="worldbook_characters">Tarjetas de personaje (separadas por comas)</string>
+    <string name="worldbook_related">IDs de entradas relacionadas (separados por comas)</string>
+    <string name="worldbook_group_id">ID de grupo (%1$s)</string>
+    <string name="worldbook_group_name">Nombre del grupo</string>
+    <string name="worldbook_group_description">Descripción</string>
+    <string name="worldbook_group_parent">ID de grupo padre (%1$s)</string>
+    <string name="worldbook_delete_group">¿Eliminar el grupo %1$s? Sus entradas pasan a Sin grupo.</string>
+    <string name="worldbook_delete_entry">¿Eliminar la entrada %1$s?</string>
+    <string name="worldbook_import_hint">Pega un entries.json (v2 o antiguo). Fusionar conserva las entradas; Reemplazar sobrescribe. Primero se guarda una copia.</string>
+    <string name="worldbook_merge">Fusionar</string>
+    <string name="worldbook_replace">Reemplazar</string>
 </resources>

@@ -1437,4 +1437,27 @@
     <string name="thinking_orb_ribbon">Fita</string>
     <string name="thinking_orb_ring">Anel</string>
     <string name="thinking_orb_morph">Morph</string>
+    <string name="worldbook_page_desc">Entradas e grupos de conhecimento por palavras-chave</string>
+    <string name="worldbook_source">Fonte: %1$s</string>
+    <string name="worldbook_search">Pesquisar entradas</string>
+    <string name="worldbook_refresh">Atualizar</string>
+    <string name="worldbook_add_group">Adicionar grupo</string>
+    <string name="worldbook_add_entry">Adicionar entrada</string>
+    <string name="worldbook_ungrouped">Sem grupo</string>
+    <string name="worldbook_always">Sempre</string>
+    <string name="worldbook_entry_title">Título</string>
+    <string name="worldbook_id">ID (opcional)</string>
+    <string name="worldbook_keywords">Palavras-chave (separadas por vírgula)</string>
+    <string name="worldbook_content">Conteúdo</string>
+    <string name="worldbook_characters">Cartões de personagem (separados por vírgula)</string>
+    <string name="worldbook_related">IDs de entradas relacionadas (separados por vírgula)</string>
+    <string name="worldbook_group_id">ID do grupo (%1$s)</string>
+    <string name="worldbook_group_name">Nome do grupo</string>
+    <string name="worldbook_group_description">Descrição</string>
+    <string name="worldbook_group_parent">ID do grupo pai (%1$s)</string>
+    <string name="worldbook_delete_group">Excluir o grupo %1$s? As entradas vão para Sem grupo.</string>
+    <string name="worldbook_delete_entry">Excluir a entrada %1$s?</string>
+    <string name="worldbook_import_hint">Cole um entries.json (v2 ou antigo). Mesclar mantém as entradas atuais; Substituir sobrescreve. Um backup é salvo antes.</string>
+    <string name="worldbook_merge">Mesclar</string>
+    <string name="worldbook_replace">Substituir</string>
 </resources>

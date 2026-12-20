@@ -431,6 +431,10 @@ class AppContainer(val appContext: Context) {
         learnContextLimit = { key, tokens -> settings.learnContextLimit(key, tokens) },
         functionalProviders = { providers.providers.first() },
         functionalApiKey = { providers.apiKey(it) },
+        worldBookFallbacks = {
+            com.androidharness.app.data.WorldBook.fallbacks(
+                workspace.appPrivateRoot, java.io.File(appContext.filesDir, "skills"))
+        },
         todoStore = todoStore,
         repoMap = repoMap,
         cavemanSettings = { settings.settings.first().also { cavemanSettings.set(it); disabledSkills.set(it.disabledSkills) } },

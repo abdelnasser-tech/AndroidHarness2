@@ -8,6 +8,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import java.io.File
+import java.time.Instant
 import java.util.Locale
 
 /**
@@ -43,6 +45,8 @@ object WorldBook {
         val groupPath: String,
         val characterCardIds: Set<String> = emptySet(),
         val related: Set<String> = emptySet(),
+        val createdAt: String = "",
+        val updatedAt: String = "",
     )
 
     data class Book(
@@ -58,27 +62,67 @@ object WorldBook {
         val truncated: Boolean = false,
     )
 
+    /** Where a loaded store came from, shown in Settings so the path is never a guess. */
+    enum class Source { WORKSPACE, APP_WORKSPACE, GLOBAL_SKILLS }
+
+    /** A fallback entries file outside the current workspace. */
+    data class Candidate(val file: File, val source: Source)
+
     sealed interface LoadResult {
-        data class Loaded(val book: Book) : LoadResult
+        data class Loaded(
+            val book: Book,
+            val source: Source = Source.WORKSPACE,
+            val displayPath: String = ENTRIES_PATH,
+            /** Real file when known, enabling atomic save with backup. */
+            val file: File? = null,
+        ) : LoadResult
         data object Missing : LoadResult
         data class Failed(val message: String) : LoadResult
     }
 
+    const val UNGROUPED_ID = "ungrouped"
+
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** Blocking workspace read; callers run this on IO. Missing or invalid stores fail closed. */
-    fun load(workspace: WorkspaceFs): LoadResult = try {
+    /**
+     * Blocking read; callers run this on IO. Resolution order: the current
+     * workspace store, then each fallback candidate (App workspace, then the
+     * global user-skills store). A present but invalid store fails closed
+     * instead of silently falling through to a different book.
+     */
+    fun load(workspace: WorkspaceFs, fallbacks: List<Candidate> = emptyList()): LoadResult = try {
         val node = workspace.resolve(ENTRIES_PATH)
         when {
-            !node.exists || !node.isFile -> LoadResult.Missing
-            node.length > MAX_FILE_BYTES -> LoadResult.Failed("entries.json is larger than 4 MB")
-            else -> LoadResult.Loaded(parse(node.readText()))
+            node.exists && node.isFile -> {
+                if (node.length > MAX_FILE_BYTES) LoadResult.Failed("entries.json is larger than 4 MB")
+                else LoadResult.Loaded(
+                    parse(node.readText()), Source.WORKSPACE,
+                    workspace.displayPath.trimEnd('/') + "/" + ENTRIES_PATH,
+                    workspace.shellRoot?.resolve(ENTRIES_PATH),
+                )
+            }
+            else -> {
+                val candidate = fallbacks.firstOrNull { it.file.isFile }
+                when {
+                    candidate == null -> LoadResult.Missing
+                    candidate.file.length() > MAX_FILE_BYTES ->
+                        LoadResult.Failed("entries.json is larger than 4 MB")
+                    else -> LoadResult.Loaded(
+                        parse(candidate.file.readText()), candidate.source,
+                        candidate.file.absolutePath, candidate.file,
+                    )
+                }
+            }
         }
     } catch (e: Exception) {
-        // Do not echo file content. Parser messages can include offsets only,
-        // but keep the settings surface short and predictable.
         LoadResult.Failed(e.message?.lineSequence()?.firstOrNull()?.take(160) ?: "invalid JSON")
     }
+
+    /** Fallback candidates in resolution order: App workspace, then global user skills. */
+    fun fallbacks(appWorkspaceRoot: File, userSkillsDir: File): List<Candidate> = listOf(
+        Candidate(appWorkspaceRoot.resolve(ENTRIES_PATH), Source.APP_WORKSPACE),
+        Candidate(userSkillsDir.resolve("worldbook/entries.json"), Source.GLOBAL_SKILLS),
+    )
 
     /**
      * Parse v2 grouped stores and the legacy flat `{"entries": [...]}` store.
@@ -156,6 +200,8 @@ object WorldBook {
                 related = obj.stringList("related", "related_ids", "relatedIds")
                     .map { it.trim() }.filter { it.isNotBlank() }
                     .take(MAX_RELATED_PER_ENTRY).toSet(),
+                createdAt = obj.string("created_at") ?: obj.string("createdAt") ?: "",
+                updatedAt = obj.string("updated_at") ?: obj.string("updatedAt") ?: "",
             )
         }
 
@@ -242,6 +288,113 @@ object WorldBook {
         group: String? = null,
         maxChars: Int = MAX_INJECTION_CHARS,
     ): String = match(book, latestUserText, characterIds, group, maxChars).rendered
+
+
+    /** Serialize back to the v2 grouped store the skill reads. */
+    fun serialize(book: Book): String {
+        val groups = book.groups.ifEmpty { listOf(Group(UNGROUPED_ID, "Ungrouped")) }
+        val known = groups.map { it.id }.toSet()
+        fun entryJson(e: Entry) = kotlinx.serialization.json.buildJsonObject {
+            put("id", JsonPrimitive(e.id)); put("title", JsonPrimitive(e.title))
+            put("keywords", JsonArray(e.keywords.map(::JsonPrimitive)))
+            put("always", JsonPrimitive(e.always)); put("content", JsonPrimitive(e.content))
+            put("created_at", JsonPrimitive(e.createdAt)); put("updated_at", JsonPrimitive(e.updatedAt))
+            put("character_card_ids", JsonArray(e.characterCardIds.sorted().map(::JsonPrimitive)))
+            put("related", JsonArray(e.related.sorted().map(::JsonPrimitive)))
+        }
+        val root = kotlinx.serialization.json.buildJsonObject {
+            put("version", JsonPrimitive(2))
+            put("character_cards", kotlinx.serialization.json.buildJsonObject {
+                book.characterCards.forEach { (id, name) ->
+                    put(id, kotlinx.serialization.json.buildJsonObject { put("name", JsonPrimitive(name)) })
+                }
+            })
+            put("groups", JsonArray(groups.map { g ->
+                kotlinx.serialization.json.buildJsonObject {
+                    put("id", JsonPrimitive(g.id)); put("name", JsonPrimitive(g.name))
+                    put("description", JsonPrimitive(g.description))
+                    g.parentId?.let { put("parent_id", JsonPrimitive(it)) }
+                    val members = book.entries.filter {
+                        it.groupId == g.id || (g.id == UNGROUPED_ID && it.groupId !in known)
+                    }
+                    put("entries", JsonArray(members.map(::entryJson)))
+                }
+            }))
+        }
+        return Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), root) + "\n"
+    }
+
+    private fun withPaths(book: Book): Book {
+        val byId = book.groups.associateBy { it.id }
+        fun path(id: String): String {
+            val names = mutableListOf<String>(); val seen = mutableSetOf<String>()
+            var cur = byId[id]
+            while (cur != null && seen.add(cur.id)) { names += cur.name; cur = cur.parentId?.let(byId::get) }
+            return names.asReversed().joinToString(" / ").ifBlank { id }
+        }
+        return book.copy(entries = book.entries.map { it.copy(groupPath = path(it.groupId)) }
+            .sortedWith(entryOrder))
+    }
+
+    /** Insert or replace an entry by id, stamping created/updated metadata. */
+    fun upsertEntry(book: Book, entry: Entry, now: String = Instant.now().toString()): Book {
+        val existing = book.entries.firstOrNull { it.id == entry.id }
+        val stamped = entry.copy(
+            createdAt = existing?.createdAt?.takeIf { it.isNotBlank() }
+                ?: entry.createdAt.takeIf { it.isNotBlank() } ?: now,
+            updatedAt = now,
+        )
+        val groups = if (book.groups.any { it.id == stamped.groupId }) book.groups
+            else book.groups + Group(stamped.groupId, if (stamped.groupId == UNGROUPED_ID) "Ungrouped" else stamped.groupId)
+        return withPaths(book.copy(groups = groups,
+            entries = book.entries.filterNot { it.id == entry.id } + stamped))
+    }
+
+    fun deleteEntry(book: Book, entryId: String): Book = withPaths(book.copy(
+        entries = book.entries.filterNot { it.id == entryId }
+            .map { it.copy(related = it.related - entryId) }))
+
+    fun upsertGroup(book: Book, group: Group): Book {
+        require(group.parentId != group.id) { "A group cannot be its own parent" }
+        return withPaths(book.copy(groups = book.groups.filterNot { it.id == group.id } + group))
+    }
+
+    /** Delete a group; its entries move to Ungrouped, child groups become top level. */
+    fun deleteGroup(book: Book, groupId: String): Book {
+        if (groupId == UNGROUPED_ID) return book
+        val groups = book.groups.filterNot { it.id == groupId }
+            .map { if (it.parentId == groupId) it.copy(parentId = null) else it }
+            .let { if (it.any { g -> g.id == UNGROUPED_ID }) it else it + Group(UNGROUPED_ID, "Ungrouped") }
+        return withPaths(book.copy(groups = groups, entries = book.entries.map {
+            if (it.groupId == groupId) it.copy(groupId = UNGROUPED_ID) else it
+        }))
+    }
+
+    /** Merge an imported book into [book] by id; imported entries and groups win. */
+    fun merge(book: Book, imported: Book): Book {
+        var out = book.copy(characterCards = book.characterCards + imported.characterCards)
+        imported.groups.forEach { out = upsertGroup(out, it) }
+        imported.entries.forEach { out = upsertEntry(out, it, it.updatedAt.ifBlank { Instant.now().toString() }) }
+        return out
+    }
+
+    /**
+     * Atomic save to a real file: timestamped backup of the previous store,
+     * write to a sibling temp file, then rename over the target.
+     */
+    fun saveAtomic(file: File, book: Book, now: String = Instant.now().toString()): File? {
+        file.parentFile?.mkdirs()
+        var backup: File? = null
+        if (file.isFile) {
+            val stamp = now.replace(Regex("[^0-9]"), "").take(14)
+            backup = File(file.parentFile, "entries.backup-$stamp.json")
+            file.copyTo(backup, overwrite = true)
+        }
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeText(serialize(book))
+        if (!tmp.renameTo(file)) { tmp.copyTo(file, overwrite = true); tmp.delete() }
+        return backup
+    }
 
     private const val LEGACY_GROUP_ID = "imported"
     private const val HEADER =
