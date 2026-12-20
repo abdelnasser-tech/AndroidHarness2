@@ -17,6 +17,12 @@ internal object HistoryCompactor {
      */
     const val MAX_INPUT_CHARS = 64_000
 
+    /** Larger chunks on large-context models: fewer zero-cache requests. */
+    const val MAX_LARGE_INPUT_CHARS = 160_000
+
+    /** Hard cap on summary requests per compaction; no billing loop. */
+    const val MAX_REQUESTS = 24
+
     /**
      * Reply budget for one summary. Thinking models served by some local
      * engines reason even with thinking off, and that reasoning comes out of
@@ -52,7 +58,7 @@ internal object HistoryCompactor {
     ): String = withContext(Dispatchers.IO) {
         val outputTokens = minOf(maxSummaryTokens ?: MAX_SUMMARY_TOKENS, MAX_SUMMARY_TOKENS, maxContextTokens / 8)
         // Conservative allowance for non-English text, prompt and completion.
-        val limit = minOf(MAX_INPUT_CHARS, (maxContextTokens - outputTokens - 1_024) / 3)
+        val limit = minOf(MAX_LARGE_INPUT_CHARS, (maxContextTokens - outputTokens - 1_024) / 3)
         require(limit >= 1_024) { "This model's context is too small to compact this chat. Choose a model with a larger context." }
         var cfg = config
         // Cleared once a server rejects the thinking-off dial, so the rest of the
@@ -60,6 +66,10 @@ internal object HistoryCompactor {
         var thinkingDial = true
         suspend fun request(input: String, part: Int, merging: Boolean): String {
             coroutineContext[TaskBudget]?.check()
+            check(part <= MAX_REQUESTS) {
+                "Compaction stopped after $MAX_REQUESTS summary requests to avoid a billing loop. " +
+                    "History was kept. Choose a larger-context or auxiliary compaction model and retry /compact."
+            }
             progress(if (merging) "Combining summaries · part $part" else "Summarizing chat · part $part")
             val text = StringBuilder()
             var finishReason: String? = null
@@ -117,7 +127,8 @@ internal object HistoryCompactor {
             // The reply ran out of output tokens: callers split the input and retry,
             // because a smaller transcript needs less output from the model.
             if (reason == "length" || reason == "max_tokens") throw SummaryCutByBudget(finishReason)
-            check(reason !in listOf("content_filter", "tool_calls", "tool_use")) {
+            if (reason == "content_filter") throw SummaryContentFiltered()
+            check(reason !in listOf("tool_calls", "tool_use")) {
                 "The provider returned an incomplete summary ($finishReason). Choose another model and retry /compact."
             }
             return text.toString().trim().also { check(it.isNotEmpty()) { "The provider returned an empty summary. Retry /compact with another model." } }
@@ -134,6 +145,19 @@ internal object HistoryCompactor {
                 if (chunk.length <= MIN_SPLIT_CHARS || at <= 0) throw cut
                 summarizeChunk(chunk.substring(0, at), merging, into)
                 summarizeChunk(chunk.substring(at), merging, into)
+            } catch (filtered: SummaryContentFiltered) {
+                // Isolate the filtered segment by splitting; a segment that
+                // still filters at minimum size becomes an explicit omission
+                // note instead of failing the whole compaction after several
+                // billed zero-cache chunk requests.
+                val at = splitPoint(chunk)
+                if (chunk.length <= MIN_SPLIT_CHARS || at <= 0) {
+                    into += "[A transcript segment was omitted because the provider " +
+                        "content filter rejected it during compaction.]"
+                } else {
+                    summarizeChunk(chunk.substring(0, at), merging, into)
+                    summarizeChunk(chunk.substring(at), merging, into)
+                }
             }
         }
         transcriptChunks(history, limit).forEach { chunk -> summarizeChunk(chunk, false, summaries) }
@@ -152,6 +176,10 @@ internal object HistoryCompactor {
         }
         summaries.single()
     }
+
+    /** Provider content filter rejected this chunk; split to isolate it. */
+    private class SummaryContentFiltered :
+        IllegalStateException("The provider content filter rejected a compaction segment.")
 
     /** The summary reply ended at its output budget, so the request is split and tried again. */
     private class SummaryCutByBudget(reason: String?) :

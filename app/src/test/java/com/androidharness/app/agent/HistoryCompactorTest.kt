@@ -189,4 +189,41 @@ class HistoryCompactorTest {
         }.exceptionOrNull()
         assertTrue(e?.message.orEmpty().contains("incomplete summary (length)"))
     }
+
+    @Test fun `content filter splits to isolate then omits only the filtered segment`() = runBlocking {
+        var calls = 0
+        val result = compact(provider { messages ->
+            calls++
+            val text = messages.single().text
+            when {
+                text.contains("FILTERME") -> flowOf(StreamEvent.Done("content_filter"))
+                text.contains("omitted because") -> flowOf(
+                    StreamEvent.TextDelta("summary [segment omitted because the provider content filter rejected it]"),
+                    StreamEvent.Done("stop"))
+                else -> flowOf(StreamEvent.TextDelta("summary"), StreamEvent.Done("stop"))
+            }
+        }, history = listOf(ChatMessage(role = Role.USER,
+            text = "goal " + "x".repeat(6_000) + " FILTERME " + "y".repeat(6_000))))
+        assertTrue(result.contains("omitted because the provider"))
+        assertTrue(calls <= HistoryCompactor.MAX_REQUESTS)
+    }
+
+    @Test fun `content filter on a small chunk omits instead of failing compaction`() = runBlocking {
+        val result = compact(provider {
+            flowOf(StreamEvent.Done("content_filter"))
+        }, history = listOf(ChatMessage(role = Role.USER, text = "small history")))
+        assertTrue(result.contains("content filter rejected"))
+    }
+
+    @Test fun `large context models get larger chunks and fewer requests`() = runBlocking {
+        val inputs = mutableListOf<String>()
+        HistoryCompactor.summarize(provider { messages ->
+            inputs += messages.single().text
+            flowOf(StreamEvent.TextDelta("summary"), StreamEvent.Done("stop"))
+        }, config, "key",
+            listOf(ChatMessage(role = Role.USER, text = "x".repeat(300_000))),
+            1_000_000, "sid")
+        assertTrue(inputs.all { it.length <= HistoryCompactor.MAX_LARGE_INPUT_CHARS })
+        assertTrue(inputs.size <= 4)
+    }
 }
