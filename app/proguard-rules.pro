@@ -1,3 +1,5 @@
+# R8 optimization OOM-killed CI runners during minify; shrink/obfuscate only.
+-dontoptimize
 # SPAKE2 registers these private native methods against a literal class name.
 -keep class com.androidharness.app.data.env.adb.PairingContext { *; }
 
