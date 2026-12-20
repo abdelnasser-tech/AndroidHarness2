@@ -11,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.androidharness.app.agent.PermissionMode
 import com.androidharness.app.agent.ThinkingLevel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 val Context.settingsStore by preferencesDataStore(name = "settings")
@@ -143,6 +144,14 @@ data class AppSettings(
     val cacheKeepaliveEnabled: Boolean = true,
     val cacheKeepaliveIntervalMinutes: Int = 10,
     val cacheKeepaliveMaxPings: Int = 24,
+    /**
+     * Provider model auto-refresh: catalogs refresh on app start and
+     * Providers screen open when stale, plus a periodic background pass.
+     * New models are added automatically and visible; removed models are
+     * kept marked unavailable, never silently deleted.
+     */
+    val modelAutoRefreshEnabled: Boolean = true,
+    val modelAutoRefreshIntervalHours: Int = 6,
     /**
      * Opt-in cap on the saved-memory block sent per request, in characters.
      * 0 (default) keeps the scaled budget, up to 24,000 chars on large
@@ -474,6 +483,8 @@ class SettingsRepository(private val context: Context) {
         val CACHE_KEEPALIVE_ENABLED = booleanPreferencesKey("cache_keepalive_enabled")
         val CACHE_KEEPALIVE_INTERVAL = intPreferencesKey("cache_keepalive_interval_minutes")
         val CACHE_KEEPALIVE_MAX_PINGS = intPreferencesKey("cache_keepalive_max_pings")
+        val MODEL_AUTO_REFRESH_ENABLED = booleanPreferencesKey("model_auto_refresh_enabled")
+        val MODEL_AUTO_REFRESH_INTERVAL = intPreferencesKey("model_auto_refresh_interval_hours")
         val MEMORY_TAIL_CAP_CHARS = intPreferencesKey("memory_tail_cap_chars")
         val WORLD_BOOK_ENABLED = booleanPreferencesKey("world_book_enabled")
         val PLANNING_MODELS_ENABLED = booleanPreferencesKey("planning_models_enabled")
@@ -651,6 +662,9 @@ class SettingsRepository(private val context: Context) {
                 ?.takeIf { it in setOf(10, 15, 25, 30, 45, 60) } ?: 10,
             cacheKeepaliveMaxPings = prefs[Keys.CACHE_KEEPALIVE_MAX_PINGS]
                 ?.takeIf { it in setOf(4, 8, 12, 24, 36) } ?: 24,
+            modelAutoRefreshEnabled = prefs[Keys.MODEL_AUTO_REFRESH_ENABLED] ?: true,
+            modelAutoRefreshIntervalHours = prefs[Keys.MODEL_AUTO_REFRESH_INTERVAL]
+                ?.takeIf { it in setOf(1, 6, 12, 24) } ?: 6,
             memoryTailCapChars = prefs[Keys.MEMORY_TAIL_CAP_CHARS]
                 ?.takeIf { it == MemoryPrompt.COMPACT_MAX_CHARS } ?: 0,
             worldBookEnabled = prefs[Keys.WORLD_BOOK_ENABLED] ?: true,
@@ -868,6 +882,9 @@ class SettingsRepository(private val context: Context) {
                 .takeIf { it in setOf(10, 15, 25, 30, 45, 60) } ?: 10
             p[Keys.CACHE_KEEPALIVE_MAX_PINGS] = s.cacheKeepaliveMaxPings
                 .takeIf { it in setOf(4, 8, 12, 24, 36) } ?: 24
+            p[Keys.MODEL_AUTO_REFRESH_ENABLED] = s.modelAutoRefreshEnabled
+            p[Keys.MODEL_AUTO_REFRESH_INTERVAL] = s.modelAutoRefreshIntervalHours
+                .takeIf { it in setOf(1, 6, 12, 24) } ?: 6
             p[Keys.SHOW_LIVE_CODE] = s.showLiveCode
             p[Keys.AUTO_CONTINUE_QUESTIONS] = s.autoContinueQuestions
             p[Keys.SHOW_TODO_LIST] = s.showTodoList
@@ -1186,6 +1203,19 @@ class SettingsRepository(private val context: Context) {
     suspend fun setCacheKeepaliveMaxPings(maxPings: Int) {
         val value = maxPings.takeIf { it in setOf(4, 8, 12, 24, 36) } ?: 24
         context.settingsStore.edit { it[Keys.CACHE_KEEPALIVE_MAX_PINGS] = value }
+    }
+
+    suspend fun setModelAutoRefreshEnabled(enabled: Boolean) {
+        context.settingsStore.edit { it[Keys.MODEL_AUTO_REFRESH_ENABLED] = enabled }
+        val hours = settings.first().modelAutoRefreshIntervalHours
+        ModelAutoRefreshScheduler.schedule(context, enabled, hours)
+    }
+
+    suspend fun setModelAutoRefreshIntervalHours(hours: Int) {
+        val value = hours.takeIf { it in setOf(1, 6, 12, 24) } ?: 6
+        context.settingsStore.edit { it[Keys.MODEL_AUTO_REFRESH_INTERVAL] = value }
+        val enabled = settings.first().modelAutoRefreshEnabled
+        ModelAutoRefreshScheduler.schedule(context, enabled, value)
     }
 
     /** Only 0 (full scaled budget) and the compact cap are valid choices. */

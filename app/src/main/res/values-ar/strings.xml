@@ -1552,4 +1552,15 @@
     <string name="meta_reasoning_summary_auto">Auto</string>
     <string name="meta_reasoning_summary_concise">Concise</string>
     <string name="meta_reasoning_summary_detailed">Detailed</string>
+    <string name="model_auto_refresh_title">Model auto-refresh</string>
+    <string name="model_auto_refresh_on">On: provider model lists refresh when stale, new models are added automatically, removed models stay marked unavailable.</string>
+    <string name="model_auto_refresh_off">Off: model lists only refresh when you tap refresh.</string>
+    <string name="model_auto_refresh_every_hours">Every %1$d h</string>
+    <string name="model_auto_refresh_all">Refresh all now</string>
+    <string name="model_auto_refresh_now">Refresh</string>
+    <string name="model_auto_refresh_last">Models refreshed %1$s</string>
+    <string name="model_auto_refresh_failed">Model refresh failed: %1$s. Saved models remain available.</string>
+    <string name="model_auto_refresh_never">Models not refreshed yet</string>
+    <string name="ui_model_new">New</string>
+    <string name="ui_model_unavailable">Unavailable</string>
 </resources>

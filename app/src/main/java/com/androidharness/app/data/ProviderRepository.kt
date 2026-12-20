@@ -7,7 +7,9 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.androidharness.app.llm.HarnessProvider
+import com.androidharness.app.llm.CatalogSyncState
 import com.androidharness.app.llm.ModelCatalog
+import com.androidharness.app.llm.ModelCatalogSync
 import com.androidharness.app.llm.ModelEntry
 import com.androidharness.app.llm.ProviderApiKey
 import com.androidharness.app.llm.ProviderKeyPool
@@ -37,7 +39,6 @@ class ProviderRepository(
     private val listKey = stringPreferencesKey("provider_list")
     private val headersRevision = longPreferencesKey("provider_headers_revision")
     private val catalogRefreshLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
-    private val automaticCatalogChecks = java.util.concurrent.ConcurrentHashMap<ProviderConfig, Long>()
 
     val providers: Flow<List<ProviderConfig>> = kotlinx.coroutines.flow.combine(context.providerStore.data, localModels.installed, chatGpt.state) { prefs, installed, accounts ->
         HarnessProvider.restoreModels(harnessModels(prefs))
@@ -127,42 +128,139 @@ class ProviderRepository(
     suspend fun catalog(providerId: String): List<ModelEntry> =
         catalogs.first()[providerId].orEmpty()
 
+    /** Per-provider auto-refresh freshness and last error, for the Providers screen. */
+    val catalogSyncStates: Flow<Map<String, CatalogSyncState>> =
+        context.providerStore.data.map { prefs ->
+            prefs.asMap().asSequence()
+                .filter { it.key.name.startsWith(CATALOG_SYNC_PREFIX) }
+                .mapNotNull { (key, value) ->
+                    runCatching {
+                        json.decodeFromString(CatalogSyncState.serializer(), value as String)
+                    }.getOrNull()?.let { key.name.removePrefix(CATALOG_SYNC_PREFIX) to it }
+                }.toMap()
+        }
+
+    private suspend fun syncState(providerId: String): CatalogSyncState? =
+        catalogSyncStates.first()[providerId]
+
+    private suspend fun saveSyncState(providerId: String, state: CatalogSyncState) {
+        context.providerStore.edit { prefs ->
+            prefs[catalogSyncKey(providerId)] =
+                json.encodeToString(CatalogSyncState.serializer(), state)
+        }
+    }
+
+    /** Raw stored fetched catalog, without custom-model merging. */
+    private suspend fun storedCatalog(providerId: String): List<ModelEntry> {
+        val prefs = context.providerStore.data.first()
+        if (providerId == HarnessProvider.ID) return harnessModels(prefs)
+        val raw = prefs[catalogKey(providerId)] ?: return emptyList()
+        return runCatching {
+            json.decodeFromString(ListSerializer(ModelEntry.serializer()), raw)
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Models that must survive an upstream removal for this provider:
+     * its selected model, the active selection, planning/execution,
+     * subagent, prompt-improve, and every functional assignment/fallback.
+     * Custom models, hidden state, favorites, and pricing overrides live
+     * in their own stores and are never touched by a catalog refresh.
+     */
+    private suspend fun boundModelIds(provider: ProviderConfig): Set<String> {
+        val s = settings.settings.first()
+        val bound = mutableSetOf(provider.model)
+        if (s.activeProviderId == provider.id) s.activeModel?.let { bound += it }
+        if (s.planningProviderId == provider.id) s.planningModel?.let { bound += it }
+        if (s.executionProviderId == provider.id) s.executionModel?.let { bound += it }
+        if (s.subagentProviderId == provider.id) s.subagentModel?.let { bound += it }
+        if (s.promptImproveProviderId == provider.id) s.promptImproveModel?.let { bound += it }
+        s.functionalModels.models.values.forEach {
+            if (it.providerId == provider.id) it.model?.let { model -> bound += model }
+        }
+        s.functionalModels.fallbacks.values.flatten().forEach {
+            if (it.providerId == provider.id) it.model?.let { model -> bound += model }
+        }
+        return bound.filter { it.isNotBlank() }.toSet()
+    }
+
+    /**
+     * Refresh every provider whose catalog is stale. Automatic passes
+     * respect the auto-refresh toggle, interval, and per-provider
+     * backoff; [force] is the manual refresh-all. Local and ChatGPT
+     * providers manage their own model lists. Silent, sequential, and
+     * a failure keeps that provider's last known catalog.
+     */
+    suspend fun refreshAllStaleCatalogs(force: Boolean = false): List<Pair<String, String>> {
+        val failures = mutableListOf<Pair<String, String>>()
+        for (provider in current()) {
+            if (com.androidharness.app.local.LocalModelCatalog.isLocal(provider.id)) continue
+            if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(provider.id)) continue
+            val error = refreshCatalog(provider.id, automatic = !force)
+            if (error != null) failures += provider.name to error
+        }
+        return failures
+    }
+
     suspend fun refreshCatalog(providerId: String, automatic: Boolean = false): String? =
         catalogRefreshLocks.getOrPut(providerId) { Mutex() }.withLock {
             val provider = current().firstOrNull { it.id == providerId } ?: return@withLock "Provider unavailable"
             if (com.androidharness.app.local.LocalModelCatalog.isLocal(providerId)) return@withLock null
+            if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(providerId)) return@withLock null
             val connection = provider.copy(name = "", model = "", enabled = true)
-            val now = System.nanoTime()
-            if (automatic && automaticCatalogChecks[connection]?.let { now - it < 300_000_000_000L } == true)
-                return@withLock null
-            // Cache failures briefly too: switching models must not repeatedly hit an unavailable /models endpoint.
-            automaticCatalogChecks[connection] = now
+            val nowMs = System.currentTimeMillis()
+            val priorState = syncState(providerId)
+            if (automatic) {
+                val appSettings = settings.settings.first()
+                if (!appSettings.modelAutoRefreshEnabled) return@withLock null
+                if (ModelCatalogSync.inBackoff(priorState, nowMs)) return@withLock null
+                if (!ModelCatalogSync.isStale(priorState, nowMs, appSettings.modelAutoRefreshIntervalHours))
+                    return@withLock null
+            }
             val key = if (providerId == HarnessProvider.ID) harnessApiKey()
                 else provider.effectiveApiKey(apiKey(providerId))
             val pool = if (com.androidharness.app.llm.ProviderHeaders.editable(provider)) keys.providerKeyPool(providerId) else null
-            if (pool?.keys?.isNotEmpty() == true && pool.keys.none { it.enabled }) return@withLock "Enable an API key in connection controls."
+            if (pool?.keys?.isNotEmpty() == true && pool.keys.none { it.enabled }) {
+                val message = "Enable an API key in connection controls."
+                saveSyncState(providerId, ModelCatalogSync.onFailure(priorState, nowMs, message, null))
+                return@withLock message
+            }
             val candidates = pool?.let { com.androidharness.app.llm.RotatingKeyProvider.orderedKeys(providerId, it).map { entry -> entry.value } }.orEmpty().ifEmpty { listOf(key) }
             val result = try {
                 var response: ModelCatalog.Result = ModelCatalog.Result.Failed("Provider unavailable")
                 for (candidate in candidates) {
                     response = ModelCatalog.listModels(provider, candidate)
-                    if (response !is ModelCatalog.Result.Failed || response.status !in setOf(401, 402, 403, 429)) break
+                    // Key failover on auth rejection only. A 429 stops the
+                    // pass and backs off instead of trying every key.
+                    if (response !is ModelCatalog.Result.Failed || response.status !in setOf(401, 402, 403)) break
                 }
                 response
             }
             catch (e: kotlinx.coroutines.CancellationException) {
-                automaticCatalogChecks.remove(connection)
                 throw e
             }
             when (result) {
                 is ModelCatalog.Result.Models -> {
-                    if (result.models.isEmpty()) return@withLock "No model capabilities reported"
+                    if (result.models.isEmpty()) {
+                        // An empty listing is a fetch failure, never a
+                        // reason to clear the last known catalog.
+                        val message = "No model capabilities reported"
+                        saveSyncState(providerId, ModelCatalogSync.onFailure(priorState, nowMs, message, null))
+                        return@withLock message
+                    }
                     val currentConnection = current().firstOrNull { it.id == providerId }?.copy(name = "", model = "", enabled = true)
                     if (currentConnection != connection) return@withLock "Provider connection changed. Try again."
                     saveCatalog(providerId, result.models)
+                    saveSyncState(providerId, ModelCatalogSync.onSuccess(priorState, nowMs))
                     null
                 }
-                is ModelCatalog.Result.Failed -> result.message
+                is ModelCatalog.Result.Failed -> {
+                    saveSyncState(
+                        providerId,
+                        ModelCatalogSync.onFailure(priorState, nowMs, result.message, result.status),
+                    )
+                    result.message
+                }
             }
         }
 
@@ -235,13 +333,27 @@ class ProviderRepository(
         }
     }
 
+    /**
+     * Store a fetched catalog through the auto-sync merge, so every refresh
+     * path adds new models visibly and keeps removed bound models marked
+     * unavailable instead of silently deleting them. An empty listing
+     * never clears the last known catalog.
+     */
     suspend fun saveCatalog(providerId: String, entries: List<ModelEntry>) {
+        if (entries.isEmpty()) return
+        val provider = current().firstOrNull { it.id == providerId }
+        val merged = ModelCatalogSync.merge(
+            previous = storedCatalog(providerId),
+            fetched = entries,
+            boundModelIds = provider?.let { boundModelIds(it) }.orEmpty(),
+            nowEpochMs = System.currentTimeMillis(),
+        )
         context.providerStore.edit { prefs ->
             prefs[catalogKey(providerId)] =
-                json.encodeToString(ListSerializer(ModelEntry.serializer()), entries)
+                json.encodeToString(ListSerializer(ModelEntry.serializer()), merged)
             if (providerId == HarnessProvider.ID) prefs[harnessCatalogSource] = HarnessProvider.CATALOG_SOURCE
         }
-        if (providerId == HarnessProvider.ID) HarnessProvider.restoreModels(entries)
+        if (providerId == HarnessProvider.ID) HarnessProvider.restoreModels(merged)
     }
 
     // Old catalog_harness snapshots came from Zen or the hardcoded pool, not Kilo.
@@ -283,7 +395,6 @@ class ProviderRepository(
     }
 
     private suspend fun updateConnection(config: ProviderConfig, saveKeys: () -> Unit) {
-        automaticCatalogChecks.keys.removeIf { it.id == config.id }
         if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(config.id)) return
         if (com.androidharness.app.local.LocalModelCatalog.isLocal(config.id)) return
         if (config.id == HarnessProvider.ID) {
@@ -308,7 +419,6 @@ class ProviderRepository(
 
     suspend fun saveGlobalProxy(proxy: com.androidharness.app.llm.ProviderProxy) {
         keys.putGlobalProviderProxy(proxy)
-        automaticCatalogChecks.clear()
         context.providerStore.edit { it[headersRevision] = (it[headersRevision] ?: 0L) + 1L }
     }
 
@@ -317,12 +427,10 @@ class ProviderRepository(
         check(live != null && live.type == config.type && live.baseUrl == config.baseUrl) { "Provider connection changed. Reopen its controls." }
         check(!com.androidharness.app.local.LocalModelCatalog.isLocal(config.id)) { "On-device models do not use provider controls." }
         keys.putProviderControls(config.id, if (com.androidharness.app.llm.ProviderHeaders.editable(config)) pool else null, proxy)
-        automaticCatalogChecks.keys.removeIf { it.id == config.id }
         context.providerStore.edit { it[headersRevision] = (it[headersRevision] ?: 0L) + 1L }
     }
 
     suspend fun delete(id: String) {
-        automaticCatalogChecks.keys.removeIf { it.id == id }
         if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(id)) return
         if (com.androidharness.app.local.LocalModelCatalog.isLocal(id)) {
             localModels.remove(id.removePrefix(com.androidharness.app.local.LocalModelCatalog.PROVIDER_PREFIX))
@@ -334,6 +442,7 @@ class ProviderRepository(
         context.providerStore.edit {
             it.remove(catalogKey(id))
             it.remove(customModelsKey(id))
+            it.remove(catalogSyncKey(id))
         }
         ModelVisibility.get(context).remove(id)
         save(current().filterNot { it.id == id })
@@ -385,6 +494,7 @@ class ProviderRepository(
     }
 
     private fun catalogKey(providerId: String) = stringPreferencesKey(CATALOG_PREFIX + providerId)
+    private fun catalogSyncKey(providerId: String) = stringPreferencesKey(CATALOG_SYNC_PREFIX + providerId)
     private fun customModelsKey(providerId: String) = stringPreferencesKey(CUSTOM_MODELS_PREFIX + providerId)
 
     private suspend fun current(): List<ProviderConfig> = providers.first()
@@ -400,6 +510,7 @@ class ProviderRepository(
 
     private companion object {
         const val CATALOG_PREFIX = "catalog_"
+        const val CATALOG_SYNC_PREFIX = "catalog_sync_"
         const val CUSTOM_MODELS_PREFIX = "custom_models_"
         const val WIRE_PREFIX = "wire_harness_"
     }

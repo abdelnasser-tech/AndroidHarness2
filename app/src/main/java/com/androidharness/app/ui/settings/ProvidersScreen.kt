@@ -9,6 +9,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -43,6 +45,10 @@ fun ProvidersScreen(
     val providers by container.providers.providers.collectAsStateWithLifecycle(initialValue = emptyList())
     val settings by container.settings.settings.collectAsStateWithLifecycle(initialValue = AppSettings())
     val catalogs by container.providers.catalogs.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val syncStates by container.providers.catalogSyncStates.collectAsStateWithLifecycle(initialValue = emptyMap())
+    var refreshingAll by remember { mutableStateOf(false) }
+    // Opening Providers refreshes stale catalogs in the background.
+    LaunchedEffect(Unit) { runCatching { container.providers.refreshAllStaleCatalogs() } }
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf<ProviderConfig?>(null) }
     var showDialog by remember { mutableStateOf(false) }
@@ -120,6 +126,49 @@ fun ProvidersScreen(
                     Text(stringResource(R.string.settings_providers_disabled_note),
                         style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 }
+                item {
+                    Surface(color = scheme.surfaceContainerLow, shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(stringResource(R.string.model_auto_refresh_title),
+                                        style = MaterialTheme.typography.titleSmallEmphasized)
+                                    Text(stringResource(
+                                        if (settings.modelAutoRefreshEnabled) R.string.model_auto_refresh_on
+                                        else R.string.model_auto_refresh_off),
+                                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                                }
+                                Switch(checked = settings.modelAutoRefreshEnabled, onCheckedChange = { enabled ->
+                                    scope.launch { container.settings.setModelAutoRefreshEnabled(enabled) }
+                                })
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                listOf(1, 6, 12, 24).forEach { hours ->
+                                    FilterChip(
+                                        selected = settings.modelAutoRefreshIntervalHours == hours,
+                                        enabled = settings.modelAutoRefreshEnabled,
+                                        onClick = { scope.launch { container.settings.setModelAutoRefreshIntervalHours(hours) } },
+                                        label = { Text(stringResource(R.string.model_auto_refresh_every_hours, hours)) },
+                                    )
+                                }
+                                TextButton(enabled = !refreshingAll, onClick = {
+                                    refreshingAll = true
+                                    scope.launch {
+                                        runCatching { container.providers.refreshAllStaleCatalogs(force = true) }
+                                        refreshingAll = false
+                                    }
+                                }) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(stringResource(R.string.model_auto_refresh_all))
+                                }
+                            }
+                        }
+                    }
+                }
                 items(visibleProviders, key = { it.id }) { provider ->
                     ProviderListCard(
                         provider = provider,
@@ -162,6 +211,35 @@ fun ProvidersScreen(
                         onToggleSelection = { if (!selection.busy) selection.toggle(provider.id) },
                         onLongPress = { if (!selection.busy) selection.start(provider.id) },
                     )
+                    val sync = syncStates[provider.id]
+                    if (!com.androidharness.app.local.LocalModelCatalog.isLocal(provider.id) &&
+                        !com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(provider.id)) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                when {
+                                    sync?.lastError != null -> stringResource(
+                                        R.string.model_auto_refresh_failed, sync.lastError)
+                                    sync?.lastSuccessEpochMs != null -> stringResource(
+                                        R.string.model_auto_refresh_last,
+                                        java.text.DateFormat.getDateTimeInstance(
+                                            java.text.DateFormat.SHORT, java.text.DateFormat.SHORT,
+                                        ).format(java.util.Date(sync.lastSuccessEpochMs)))
+                                    else -> stringResource(R.string.model_auto_refresh_never)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (sync?.lastError != null) scheme.error else scheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = {
+                                scope.launch { container.providers.refreshCatalog(provider.id) }
+                            }) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.model_auto_refresh_now))
+                            }
+                        }
+                    }
                 }
                 if (visibleProviders.isEmpty()) {
                     item {
@@ -263,22 +341,8 @@ fun ProvidersScreen(
                 }
             },
             onRefreshCatalog = { providerId ->
-                val provider = providers.firstOrNull { it.id == providerId }
-                when {
-                    provider == null -> uiContext.getString(R.string.ui_unknown_provider)
-                    else -> when (
-                        val result = com.androidharness.app.llm.ModelCatalog.listModels(
-                            provider,
-                            provider.effectiveApiKey(container.providers.apiKey(providerId)),
-                        )
-                    ) {
-                        is com.androidharness.app.llm.ModelCatalog.Result.Models -> {
-                            container.providers.saveCatalog(providerId, result.models)
-                            null
-                        }
-                        is com.androidharness.app.llm.ModelCatalog.Result.Failed -> result.message
-                    }
-                }
+                if (providers.none { it.id == providerId }) uiContext.getString(R.string.ui_unknown_provider)
+                else container.providers.refreshCatalog(providerId)
             },
             onAddCustomModel = { providerId, model, reasoning ->
                 scope.launch { container.providers.addCustomModel(providerId, model, reasoning) }

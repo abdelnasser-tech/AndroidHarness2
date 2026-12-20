@@ -39,7 +39,25 @@ data class ModelEntry(
     /** Explicit catalog metadata only. Null means this connection did not report it. */
     val tools: Boolean? = null,
     val imageInput: Boolean? = null,
-)
+    /**
+     * Set by catalog auto-sync when the provider listing no longer reports
+     * this model. The entry is kept, never silently deleted, so configured
+     * and bound models survive an upstream removal.
+     */
+    val unavailable: Boolean = false,
+    /** When auto-sync first saw this model appear after a prior catalog existed. */
+    val firstSeenAtEpochMs: Long? = null,
+    /** When auto-sync first noticed this model missing from the listing. */
+    val unavailableSinceEpochMs: Long? = null,
+) {
+    /** New badge window: first seen within the last 7 days. */
+    fun isNew(nowEpochMs: Long): Boolean =
+        firstSeenAtEpochMs?.let { nowEpochMs - it in 0 until NEW_BADGE_WINDOW_MS } == true
+
+    companion object {
+        const val NEW_BADGE_WINDOW_MS = 7L * 24 * 60 * 60 * 1000
+    }
+}
 
 /** Family-based thinking-capability hint for endpoints that don't report it. */
 fun reasoningCapable(modelId: String): Boolean {

@@ -440,7 +440,7 @@ private fun ModelRow(
                 ModelProviderMark(provider.name, 28.dp)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(entry.displayName ?: entry.id, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(listOfNotNull(provider.name, if (current) uiContext.getString(R.string.ui_current) else null, if (hidden) uiContext.getString(R.string.ui_hidden) else null, if (entry.custom) uiContext.getString(R.string.ui_custom) else null, context).joinToString(" · "),
+                    Text(listOfNotNull(provider.name, if (entry.isNew(System.currentTimeMillis())) uiContext.getString(R.string.ui_model_new) else null, if (entry.unavailable) uiContext.getString(R.string.ui_model_unavailable) else null, if (current) uiContext.getString(R.string.ui_current) else null, if (hidden) uiContext.getString(R.string.ui_hidden) else null, if (entry.custom) uiContext.getString(R.string.ui_custom) else null, context).joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     if (!provider.enabled) Text(uiContext.getString(R.string.ui_disabled_enable_and_use), style = MaterialTheme.typography.labelSmall, color = scheme.primary)
                     ModelCapabilityLabels(capabilities)

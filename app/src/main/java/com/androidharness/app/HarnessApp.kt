@@ -61,6 +61,19 @@ class HarnessApp : Application() {
         // WorkManager survives reboot; re-anchor after force-stop or time changes.
         memoryScope.launch { runCatching { container.dailyBackup.reschedule() } }
         com.androidharness.app.plugins.PluginAutoUpdateScheduler.schedule(this)
+        // Provider model auto-refresh: schedule the periodic pass from the
+        // saved toggle/interval, and refresh stale catalogs shortly after
+        // start, away from the first screen's work. Silent either way.
+        memoryScope.launch {
+            runCatching {
+                val saved = container.settings.settings.first()
+                com.androidharness.app.data.ModelAutoRefreshScheduler.schedule(
+                    this@HarnessApp, saved.modelAutoRefreshEnabled, saved.modelAutoRefreshIntervalHours,
+                )
+            }
+            kotlinx.coroutines.delay(20_000)
+            runCatching { container.providers.refreshAllStaleCatalogs() }
+        }
     }
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
