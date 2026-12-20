@@ -1450,12 +1450,12 @@
     <string name="worldbook_keywords">Anahtar kelimeler (virgülle ayırın)</string>
     <string name="worldbook_content">İçerik</string>
     <string name="worldbook_characters">Karakter kartları (virgülle ayırın)</string>
-    <string name="worldbook_related">İlgili kayıt ID'leri (virgülle ayırın)</string>
+    <string name="worldbook_related">İlgili kayıt ID\'leri (virgülle ayırın)</string>
     <string name="worldbook_group_id">Grup ID (%1$s)</string>
     <string name="worldbook_group_name">Grup adı</string>
     <string name="worldbook_group_description">Açıklama</string>
     <string name="worldbook_group_parent">Üst grup ID (%1$s)</string>
-    <string name="worldbook_delete_group">%1$s grubu silinsin mi? Kayıtlar Grubsuz'a taşınır.</string>
+    <string name="worldbook_delete_group">%1$s grubu silinsin mi? Kayıtlar Grubsuz\'a taşınır.</string>
     <string name="worldbook_delete_entry">%1$s kaydı silinsin mi?</string>
     <string name="worldbook_import_hint">entries.json yapıştırın (v2 veya eski). Birleştir korur; Değiştir üzerine yazar. Önce yedek kaydedilir.</string>
     <string name="worldbook_merge">Birleştir</string>

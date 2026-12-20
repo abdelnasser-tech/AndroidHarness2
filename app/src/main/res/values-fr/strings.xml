@@ -1469,8 +1469,8 @@
     <string name="worldbook_group_description">Description</string>
     <string name="worldbook_group_parent">ID du groupe parent (%1$s)</string>
     <string name="worldbook_delete_group">Supprimer le groupe %1$s ? Ses entrées passent dans Sans groupe.</string>
-    <string name="worldbook_delete_entry">Supprimer l'entrée %1$s ?</string>
-    <string name="worldbook_import_hint">Collez un entries.json (v2 ou ancien). Fusionner conserve, Remplacer écrase. Une sauvegarde est d'abord enregistrée.</string>
+    <string name="worldbook_delete_entry">Supprimer l\'entrée %1$s ?</string>
+    <string name="worldbook_import_hint">Collez un entries.json (v2 ou ancien). Fusionner conserve, Remplacer écrase. Une sauvegarde est d\'abord enregistrée.</string>
     <string name="worldbook_merge">Fusionner</string>
     <string name="worldbook_replace">Remplacer</string>
 </resources>
