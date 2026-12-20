@@ -109,6 +109,20 @@ class CacheUsageTest {
         assertEquals(0.0357, totalInputCost(ember, cachePricesFor(ember))!!, 0.0001)
     }
 
+    @Test fun `miss reason names prefix change versus idle eviction`() {
+        fun low(diff: String?, cls: String? = "main") =
+            row(300000, 4084).copy(firstDiff = diff, cacheClass = cls)
+        assertTrue(cacheMissReason(low("system"))!!.contains("System prefix changed"))
+        assertTrue(cacheMissReason(low("tools"))!!.contains("Tool set changed"))
+        assertTrue(cacheMissReason(low("none"))!!.contains("idle eviction"))
+        assertTrue(cacheMissReason(low("msg[42](USER(tail))"))!!.contains("idle eviction"))
+        assertTrue(cacheMissReason(low("firstRequest"))!!.contains("cold cache expected"))
+        assertTrue(cacheMissReason(low("none", "keepalive"))!!.startsWith("Keepalive ping:"))
+        // High hits and missing diagnostics show no reason.
+        assertNull(cacheMissReason(row(300000, 290000).copy(firstDiff = "system")))
+        assertNull(cacheMissReason(low(null)))
+    }
+
     @Test fun `explicit free variant rows price at zero in the dashboard path`() {
         val free = row(1_000_000, 800_000, model = "deepseek-v4.1-flash:free")
         val price = cachePricesFor(free)!!

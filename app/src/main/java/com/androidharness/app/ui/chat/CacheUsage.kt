@@ -62,6 +62,29 @@ internal fun cachePercentage(cached: Long, input: Long): String = when {
         .stripTrailingZeros().toPlainString()
 }
 
+/**
+ * Human reason for a low cache hit, from the sanitized firstDiff persisted on
+ * the usage row. Null when the hit was high or no diagnostic was recorded.
+ * "none" and a user-tail-only diff mean the prefix was stable, so a miss
+ * there points at provider idle eviction or cold-shard routing, not churn.
+ */
+internal fun cacheMissReason(row: UsageEventEntity): String? {
+    if (!validCacheUsage(row)) return null
+    if (row.cachedTokens * 100 >= row.inputTokens * 90) return null
+    val diff = row.firstDiff ?: return null
+    val base = when {
+        diff == "firstRequest" -> "First request in this session, cold cache expected"
+        diff == "system" -> "System prefix changed (skills, settings, agent or worldbook)"
+        diff == "tools" -> "Tool set changed (plugins, MCP or deferred tools)"
+        diff == "msgCount" -> "History length changed (compaction or edit)"
+        diff == "none" -> "Prefix identical, likely idle eviction or cold routing"
+        diff.contains("(tail)") -> "Only the new tail changed, likely idle eviction or cold routing"
+        diff.startsWith("msg[") -> "History changed at $diff"
+        else -> return null
+    }
+    return if (row.cacheClass == "keepalive") "Keepalive ping: $base" else base
+}
+
 internal fun validCacheUsage(row: UsageEventEntity): Boolean = row.cacheReported &&
     row.inputTokens > 0 && row.cachedTokens in 0..row.inputTokens &&
     row.cacheWriteTokens in 0..(row.inputTokens - row.cachedTokens)
@@ -346,6 +369,9 @@ private fun CacheRequestRow(index: Int, row: UsageEventEntity, success: androidx
         Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(scheme.surfaceContainerHighest)) {
             if (valid) Box(Modifier.fillMaxHeight().fillMaxWidth(fill.value.coerceIn(0f, 1f)).clip(CircleShape)
                 .background(if (row.cachedTokens > 0) success else scheme.error))
+        }
+        cacheMissReason(row)?.let { reason ->
+            Text(reason, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
         }
     }
 }
