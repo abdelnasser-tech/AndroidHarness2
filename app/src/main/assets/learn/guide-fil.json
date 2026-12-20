@@ -1665,6 +1665,11 @@
           "label": "Buksan ang memorya"
         },
         {
+          "kind": "settings",
+          "target": "WORLDBOOK",
+          "label": "Open worldbook"
+        },
+        {
           "kind": "screen",
           "target": "PROJECTS",
           "label": "Buksan ang memorya ng proyekto"

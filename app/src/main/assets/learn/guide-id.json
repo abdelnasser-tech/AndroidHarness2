@@ -1665,6 +1665,11 @@
           "label": "Buka memori"
         },
         {
+          "kind": "settings",
+          "target": "WORLDBOOK",
+          "label": "Open worldbook"
+        },
+        {
           "kind": "screen",
           "target": "PROJECTS",
           "label": "Buka memori proyek"

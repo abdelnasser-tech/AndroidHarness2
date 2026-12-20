@@ -1437,4 +1437,27 @@
     <string name="thinking_orb_ribbon">ரிப்பன்</string>
     <string name="thinking_orb_ring">வளையம்</string>
     <string name="thinking_orb_morph">உருமாற்றம்</string>
+    <string name="worldbook_page_desc">முக்கியச்சொல்லால் தூண்டப்படும் அறிவு பதிவுகள் மற்றும் குழுக்கள்</string>
+    <string name="worldbook_source">மூலம்: %1$s</string>
+    <string name="worldbook_search">பதிவுகளைத் தேடு</string>
+    <string name="worldbook_refresh">புதுப்பி</string>
+    <string name="worldbook_add_group">குழுவைச் சேர்</string>
+    <string name="worldbook_add_entry">பதிவைச் சேர்</string>
+    <string name="worldbook_ungrouped">குழுவற்றது</string>
+    <string name="worldbook_always">எப்போதும்</string>
+    <string name="worldbook_entry_title">தலைப்பு</string>
+    <string name="worldbook_id">ID (விருப்பம்)</string>
+    <string name="worldbook_keywords">முக்கியச்சொற்கள் (காற்புள்ளியால் பிரிக்கவும்)</string>
+    <string name="worldbook_content">உள்ளடக்கம்</string>
+    <string name="worldbook_characters">எழுத்து அட்டைகள் (காற்புள்ளியால் பிரிக்கவும்)</string>
+    <string name="worldbook_related">தொடர்புடைய பதிவு IDகள் (காற்புள்ளியால் பிரிக்கவும்)</string>
+    <string name="worldbook_group_id">குழு ID (%1$s)</string>
+    <string name="worldbook_group_name">குழு பெயர்</string>
+    <string name="worldbook_group_description">விளக்கம்</string>
+    <string name="worldbook_group_parent">பெற்றோர் குழு ID (%1$s)</string>
+    <string name="worldbook_delete_group">%1$s குழுவை நீக்கவா? அதன் பதிவுகள் குழுவற்றதற்கு நகரும்.</string>
+    <string name="worldbook_delete_entry">%1$s பதிவை நீக்கவா?</string>
+    <string name="worldbook_import_hint">worldbook entries.json ஐ ஒட்டவும் (v2 குழுவாக்கப்பட்டது அல்லது பழைய தட்டையானது). இணைப்பது தற்போதைய பதிவுகளை வைத்திருக்கும்; மாற்றுவது மேலெழுதும். நேர முத்திரையுடன் காப்புப்பிரதி முதலில் சேமிக்கப்படும்.</string>
+    <string name="worldbook_merge">இணை</string>
+    <string name="worldbook_replace">மாற்று</string>
 </resources>

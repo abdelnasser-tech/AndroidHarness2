@@ -1665,6 +1665,11 @@
           "label": "開啟記憶體"
         },
         {
+          "kind": "settings",
+          "target": "WORLDBOOK",
+          "label": "Open worldbook"
+        },
+        {
           "kind": "screen",
           "target": "PROJECTS",
           "label": "開啟項目記憶體"

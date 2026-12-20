@@ -1665,6 +1665,11 @@
           "label": "打开内存"
         },
         {
+          "kind": "settings",
+          "target": "WORLDBOOK",
+          "label": "Open worldbook"
+        },
+        {
           "kind": "screen",
           "target": "PROJECTS",
           "label": "打开项目内存"

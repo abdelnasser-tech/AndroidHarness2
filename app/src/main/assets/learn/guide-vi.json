@@ -1665,6 +1665,11 @@
           "label": "Mở bộ nhớ"
         },
         {
+          "kind": "settings",
+          "target": "WORLDBOOK",
+          "label": "Open worldbook"
+        },
+        {
           "kind": "screen",
           "target": "PROJECTS",
           "label": "Mở bộ nhớ dự án"

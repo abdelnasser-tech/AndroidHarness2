@@ -1665,6 +1665,11 @@
           "label": "মেমরি খুলুন"
         },
         {
+          "kind": "settings",
+          "target": "WORLDBOOK",
+          "label": "Open worldbook"
+        },
+        {
           "kind": "screen",
           "target": "PROJECTS",
           "label": "প্রকল্প মেমরি খুলুন"

@@ -1665,6 +1665,11 @@
           "label": "මතකය විවෘත කරන්න"
         },
         {
+          "kind": "settings",
+          "target": "WORLDBOOK",
+          "label": "Open worldbook"
+        },
+        {
           "kind": "screen",
           "target": "PROJECTS",
           "label": "ව්යාපෘති මතකය විවෘත කරන්න"

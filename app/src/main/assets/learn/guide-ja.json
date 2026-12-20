@@ -1665,6 +1665,11 @@
           "label": "メモリを開く"
         },
         {
+          "kind": "settings",
+          "target": "WORLDBOOK",
+          "label": "Open worldbook"
+        },
+        {
           "kind": "screen",
           "target": "PROJECTS",
           "label": "プロジェクトメモリを開く"

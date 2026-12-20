@@ -1665,6 +1665,11 @@
           "label": "Abrir memória"
         },
         {
+          "kind": "settings",
+          "target": "WORLDBOOK",
+          "label": "Open worldbook"
+        },
+        {
           "kind": "screen",
           "target": "PROJECTS",
           "label": "Abrir memória do projeto"
