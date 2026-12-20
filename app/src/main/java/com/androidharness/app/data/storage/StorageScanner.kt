@@ -223,11 +223,19 @@ internal class StorageScanner(
             val owner = l.workspaces.first { it.root != null && n(it.root) == n(root) }
             val projectSkills = File(root, ".harness/skills")
             if (projectSkills.isDirectory) {
-                projectSkills.walkTopDown().maxDepth(3).onEnter { it == projectSkills || !File(it, "SKILL.md").isFile }
-                    .filter { it.isDirectory && it != projectSkills && File(it, "SKILL.md").isFile }
-                    .sortedBy { it.path }.forEach { dir ->
-                        tasks += Task(StorageItem(StorageRole.SKILL_PROJECT, dir.path, dir.name, dir.path, scope = owner.name), listOf(dir))
+                // Ungrouped skills plus grouped ones two folders deep; a
+                // skill folder is listed once and never descended into.
+                val found = mutableListOf<File>()
+                fun collect(dir: File, depth: Int) {
+                    dir.listFiles().orEmpty().filter { it.isDirectory }.sortedBy { it.name }.forEach { child ->
+                        if (File(child, "SKILL.md").isFile) found += child
+                        else if (depth < 2) collect(child, depth + 1)
                     }
+                }
+                collect(projectSkills, 0)
+                found.sortedBy { it.path }.forEach { dir ->
+                    tasks += Task(StorageItem(StorageRole.SKILL_PROJECT, dir.path, dir.name, dir.path, scope = owner.name), listOf(dir))
+                }
             }
         }
         val appPackageId = StorageItem(StorageRole.APP_PACKAGE, "apk").id
