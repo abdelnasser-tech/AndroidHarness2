@@ -144,8 +144,11 @@ android {
             } else {
                 signingConfigs.getByName("debug")
             }
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // Minify off: R8 OOM-killed CI runners repeatedly (runs 15/18/19/21),
+            // even with -dontoptimize and full mode off. Signed release build
+            // without R8 is the deliverable; revisit with a larger runner.
+            isMinifyEnabled = false
+            isShrinkResources = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         debug {
