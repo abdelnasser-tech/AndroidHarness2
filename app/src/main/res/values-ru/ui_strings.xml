@@ -1647,7 +1647,7 @@
     <string name="background_run_blocked">Фоновая работа отключена. Откройте AndroidHarness, чтобы начать или продолжить задачу.</string>
     <string name="background_service_notice">Фоновая служба работает</string>
     <string name="local_gpu_download_title">Поддержка GPU</string>
-    <string name="local_gpu_runtime_repository">Источник: Sanuu7/AH-GPU-Runtime</string>
+    <string name="local_gpu_runtime_repository">Источник: abdelnasser-tech/AH2-GPU-Runtime</string>
     <string name="local_gpu_delivery_play">Устанавливается безопасно через Google Play.</string>
     <string name="local_gpu_delivery_github">Загружает с GitHub пакет GPU, подходящий для этого приложения и устройства.</string>
     <string name="local_gpu_optional_download">Необязательная загрузка. Вывод на CPU работает и без неё; поддержка GPU остаётся доступной офлайн после установки.</string>

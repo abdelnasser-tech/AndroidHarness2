@@ -1646,7 +1646,7 @@
     <string name="background_run_blocked">"Naka-off ang background running. Buksan ang AndroidHarness upang simulan o ipagpatuloy ang isang gawain."</string>
     <string name="background_service_notice">"Ang serbisyo sa background ay tumatakbo"</string>
     <string name="local_gpu_download_title">"Suporta sa GPU"</string>
-    <string name="local_gpu_runtime_repository">"Pinagmulan: Sanuu7/AH-GPU-Runtime"</string>
+    <string name="local_gpu_runtime_repository">"Pinagmulan: abdelnasser-tech/AH2-GPU-Runtime"</string>
     <string name="local_gpu_delivery_play">"Naka-install nang secure sa pamamagitan ng Google Play."</string>
     <string name="local_gpu_delivery_github">"Nagda-download ng GPU package na tumutugma sa app at device na ito mula sa GitHub."</string>
     <string name="local_gpu_optional_download">"Opsyonal na pag-download. Gumagana ang CPU inference nang wala ito; Ang suporta ng GPU ay mananatiling available offline pagkatapos ng pag-install."</string>

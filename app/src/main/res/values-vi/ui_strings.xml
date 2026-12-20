@@ -1644,7 +1644,7 @@
     <string name="background_run_blocked">"Chạy nền bị tắt. Mở AndroidHarness để bắt đầu hoặc tiếp tục một tác vụ."</string>
     <string name="background_service_notice">"Dịch vụ nền đang chạy"</string>
     <string name="local_gpu_download_title">"Hỗ trợ GPU"</string>
-    <string name="local_gpu_runtime_repository">"Nguồn: Sanuu7/AH-GPU-Runtime"</string>
+    <string name="local_gpu_runtime_repository">"Nguồn: abdelnasser-tech/AH2-GPU-Runtime"</string>
     <string name="local_gpu_delivery_play">"Được cài đặt an toàn thông qua Google Play."</string>
     <string name="local_gpu_delivery_github">"Tải xuống gói GPU phù hợp với ứng dụng và thiết bị này từ GitHub."</string>
     <string name="local_gpu_optional_download">"Tùy chọn tải xuống. Suy luận CPU hoạt động mà không cần nó; Hỗ trợ GPU vẫn khả dụng ngoại tuyến sau khi cài đặt."</string>

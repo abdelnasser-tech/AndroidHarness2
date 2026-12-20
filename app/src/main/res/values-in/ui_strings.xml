@@ -1637,7 +1637,7 @@
     <string name="background_run_blocked">Proses latar belakang nonaktif. Buka AndroidHarness untuk memulai atau melanjutkan tugas.</string>
     <string name="background_service_notice">Layanan latar belakang berjalan</string>
     <string name="local_gpu_download_title">Dukungan GPU</string>
-    <string name="local_gpu_runtime_repository">Sumber: Sanuu7/AH-GPU-Runtime</string>
+    <string name="local_gpu_runtime_repository">Sumber: abdelnasser-tech/AH2-GPU-Runtime</string>
     <string name="local_gpu_delivery_play">Dipasang dengan aman melalui Google Play.</string>
     <string name="local_gpu_delivery_github">Mengunduh paket GPU yang cocok dengan aplikasi dan perangkat ini dari GitHub.</string>
     <string name="local_gpu_optional_download">Unduhan opsional. Inferensi CPU tetap berfungsi tanpanya; dukungan GPU tetap tersedia secara offline setelah dipasang.</string>

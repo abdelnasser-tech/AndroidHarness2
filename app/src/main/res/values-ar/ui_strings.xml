@@ -1651,7 +1651,7 @@
     <string name="background_run_blocked">التشغيل في الخلفية متوقف. افتح AndroidHarness لبدء مهمة أو متابعتها.</string>
     <string name="background_service_notice">خدمة في الخلفية قيد التشغيل</string>
     <string name="local_gpu_download_title">دعم GPU</string>
-    <string name="local_gpu_runtime_repository">المصدر: Sanuu7/AH-GPU-Runtime</string>
+    <string name="local_gpu_runtime_repository">المصدر: abdelnasser-tech/AH2-GPU-Runtime</string>
     <string name="local_gpu_delivery_play">يُثبَّت بأمان عبر Google Play.</string>
     <string name="local_gpu_delivery_github">ينزّل حزمة GPU المطابقة لهذا التطبيق والجهاز من GitHub.</string>
     <string name="local_gpu_optional_download">تنزيل اختياري. يعمل الاستدلال على المعالج بدونها؛ ويظل دعم GPU متاحًا دون اتصال بعد التثبيت.</string>

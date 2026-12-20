@@ -41,7 +41,7 @@ internal fun LocalGpuSupportCard(manager: LocalModelManager) {
             Text(stringResource(R.string.local_gpu_download_title), style = MaterialTheme.typography.titleMedium)
             Text(stringResource(if (BuildConfig.PLAY_DISTRIBUTION) R.string.local_gpu_delivery_play else R.string.local_gpu_delivery_github),
                 style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = { uri.openUri("https://github.com/Sanuu7/AH-GPU-Runtime") }) {
+            TextButton(onClick = { uri.openUri("https://github.com/abdelnasser-tech/AH2-GPU-Runtime") }) {
                 Text(stringResource(R.string.local_gpu_runtime_repository))
             }
             val phase = when (state.phase) {

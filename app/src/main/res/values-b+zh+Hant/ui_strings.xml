@@ -1641,7 +1641,7 @@
     <string name="background_run_blocked">"後臺執行已關閉。請開啟 AndroidHarness 以開始或繼續任務。"</string>
     <string name="background_service_notice">"後臺服務正在執行"</string>
     <string name="local_gpu_download_title">"GPU 支援"</string>
-    <string name="local_gpu_runtime_repository">"來源：Sanuu7/AH-GPU-Runtime"</string>
+    <string name="local_gpu_runtime_repository">"來源：abdelnasser-tech/AH2-GPU-Runtime"</string>
     <string name="local_gpu_delivery_play">"透過 Google Play 安全安裝。"</string>
     <string name="local_gpu_delivery_github">"從 GitHub 下載與此應用和裝置匹配的 GPU 軟體包。"</string>
     <string name="local_gpu_optional_download">"可選下載。沒有它 CPU 推理仍可執行；安裝後 GPU 支援可離線使用。"</string>

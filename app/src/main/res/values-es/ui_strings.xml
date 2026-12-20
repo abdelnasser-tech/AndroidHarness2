@@ -1643,7 +1643,7 @@
     <string name="background_run_blocked">La ejecución en segundo plano está desactivada. Abre AndroidHarness para iniciar o continuar una tarea.</string>
     <string name="background_service_notice">Servicio en segundo plano activo</string>
     <string name="local_gpu_download_title">Compatibilidad con GPU</string>
-    <string name="local_gpu_runtime_repository">Fuente: Sanuu7/AH-GPU-Runtime</string>
+    <string name="local_gpu_runtime_repository">Fuente: abdelnasser-tech/AH2-GPU-Runtime</string>
     <string name="local_gpu_delivery_play">Se instala de forma segura a través de Google Play.</string>
     <string name="local_gpu_delivery_github">Descarga desde GitHub el paquete de GPU correspondiente a esta aplicación y dispositivo.</string>
     <string name="local_gpu_optional_download">Descarga opcional. La inferencia en CPU funciona sin ella; la compatibilidad con GPU sigue disponible sin conexión tras la instalación.</string>

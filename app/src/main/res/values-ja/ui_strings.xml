@@ -1641,7 +1641,7 @@
     <string name="background_run_blocked">バックグラウンド実行はオフです。タスクを開始または続行するには AndroidHarness を開いてください。</string>
     <string name="background_service_notice">バックグラウンドサービスを実行中</string>
     <string name="local_gpu_download_title">GPU サポート</string>
-    <string name="local_gpu_runtime_repository">ソース: Sanuu7/AH-GPU-Runtime</string>
+    <string name="local_gpu_runtime_repository">ソース: abdelnasser-tech/AH2-GPU-Runtime</string>
     <string name="local_gpu_delivery_play">Google Play から安全にインストールされます。</string>
     <string name="local_gpu_delivery_github">このアプリとデバイスに一致する GPU パッケージを GitHub からダウンロードします。</string>
     <string name="local_gpu_optional_download">任意のダウンロードです。CPU 推論はこれがなくても動作し、インストール後は GPU サポートをオフラインで利用できます。</string>

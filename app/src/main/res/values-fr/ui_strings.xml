@@ -1648,7 +1648,7 @@
     <string name="background_run_blocked">"L\'exécution en arrière-plan est désactivée. Ouvrez AndroidHarness pour démarrer ou poursuivre une tâche."</string>
     <string name="background_service_notice">"Le service en arrière-plan est en cours d\'exécution"</string>
     <string name="local_gpu_download_title">"Prise en charge de GPU"</string>
-    <string name="local_gpu_runtime_repository">"Source : Sanuu7/AH-GPU-Runtime"</string>
+    <string name="local_gpu_runtime_repository">"Source : abdelnasser-tech/AH2-GPU-Runtime"</string>
     <string name="local_gpu_delivery_play">"Installé en toute sécurité via Google Play."</string>
     <string name="local_gpu_delivery_github">"Télécharge le package GPU correspondant à cette application et à cet appareil à partir de GitHub."</string>
     <string name="local_gpu_optional_download">"Téléchargement facultatif. L\'inférence CPU fonctionne sans cela ; La prise en charge de GPU reste disponible hors ligne après l\'installation."</string>

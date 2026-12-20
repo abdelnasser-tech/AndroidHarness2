@@ -164,6 +164,28 @@ jobs:
           name: androidharness2-gpu-runtime
           path: app/build/outputs/gpuRuntime/release/*.so.gz
           if-no-files-found: warn
+      # The GPU asset is content-addressed by this build's native library
+      # hash, so upstream's release never contains it. Publish the exact
+      # artifact from this run to the public AH2 runtime repo; the APK
+      # bundles the expected SHA-256 and verifies before loading, so the
+      # public host cannot substitute different code. Needs a token with
+      # contents write on that repo, stored as AH2_GPU_PUBLISH_TOKEN.
+      - name: Publish GPU runtime package
+        env:
+          GH_TOKEN: ${{ secrets.AH2_GPU_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::warning::AH2_GPU_PUBLISH_TOKEN not set; GPU package not published, in-app GPU download will 404."
+            exit 0
+          fi
+          ls app/build/outputs/gpuRuntime/release/*.so.gz
+          gh release view 1 --repo abdelnasser-tech/AH2-GPU-Runtime >/dev/null 2>&1 || \
+            gh release create 1 --repo abdelnasser-tech/AH2-GPU-Runtime \
+              --title "AndroidHarness 2 GPU runtime" \
+              --notes "Content-addressed arm64-v8a Vulkan backend packages for AndroidHarness 2. Each APK bundles the expected SHA-256 and verifies before loading."
+          gh release upload 1 --repo abdelnasser-tech/AH2-GPU-Runtime \
+            app/build/outputs/gpuRuntime/release/*.so.gz --clobber
 
   # Delivery gate: artifact exists once assemble finishes, but the run
   # only succeeds when unit tests pass too.

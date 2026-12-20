@@ -1643,7 +1643,7 @@
     <string name="background_run_blocked">Hintergrundausführung ist aus. Öffne AndroidHarness, um eine Aufgabe zu starten oder fortzusetzen.</string>
     <string name="background_service_notice">Hintergrunddienst läuft</string>
     <string name="local_gpu_download_title">GPU-Unterstützung</string>
-    <string name="local_gpu_runtime_repository">Quelle: Sanuu7/AH-GPU-Runtime</string>
+    <string name="local_gpu_runtime_repository">Quelle: abdelnasser-tech/AH2-GPU-Runtime</string>
     <string name="local_gpu_delivery_play">Wird sicher über Google Play installiert.</string>
     <string name="local_gpu_delivery_github">Lädt das zu dieser App und diesem Gerät passende GPU-Paket von GitHub herunter.</string>
     <string name="local_gpu_optional_download">Optionaler Download. CPU-Inferenz funktioniert auch ohne; die GPU-Unterstützung bleibt nach der Installation offline verfügbar.</string>

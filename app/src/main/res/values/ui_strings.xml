@@ -1646,7 +1646,7 @@
     <string name="background_run_blocked">Background running is off. Open AndroidHarness to start or continue a task.</string>
     <string name="background_service_notice">Background service is running</string>
     <string name="local_gpu_download_title">GPU support</string>
-    <string name="local_gpu_runtime_repository">Source: Sanuu7/AH-GPU-Runtime</string>
+    <string name="local_gpu_runtime_repository">Source: abdelnasser-tech/AH2-GPU-Runtime</string>
     <string name="local_gpu_delivery_play">Installed securely through Google Play.</string>
     <string name="local_gpu_delivery_github">Downloads the GPU package matching this app and device from GitHub.</string>
     <string name="local_gpu_optional_download">Optional download. CPU inference works without it; GPU support stays available offline after installation.</string>

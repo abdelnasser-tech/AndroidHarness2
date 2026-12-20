@@ -1637,7 +1637,7 @@
     <string name="background_run_blocked">后台运行已关闭。请打开 AndroidHarness 以开始或继续任务。</string>
     <string name="background_service_notice">后台服务正在运行</string>
     <string name="local_gpu_download_title">GPU 支持</string>
-    <string name="local_gpu_runtime_repository">来源：Sanuu7/AH-GPU-Runtime</string>
+    <string name="local_gpu_runtime_repository">来源：abdelnasser-tech/AH2-GPU-Runtime</string>
     <string name="local_gpu_delivery_play">通过 Google Play 安全安装。</string>
     <string name="local_gpu_delivery_github">从 GitHub 下载与此应用和设备匹配的 GPU 软件包。</string>
     <string name="local_gpu_optional_download">可选下载。没有它 CPU 推理仍可运行；安装后 GPU 支持可离线使用。</string>
