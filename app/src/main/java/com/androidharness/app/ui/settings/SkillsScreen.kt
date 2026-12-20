@@ -96,7 +96,8 @@ fun SkillsScreen(
     var detail by rememberSaveable { mutableStateOf<String?>(null) }
     var editor by remember { mutableStateOf<SkillEditRequest?>(null) }
     var confirmDelete by remember { mutableStateOf<List<String>?>(null) }
-    var collapsedGroups by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var groupExpansion by remember { mutableStateOf(SkillGroupExpansion()) }
+    LaunchedEffect(query) { groupExpansion = groupExpansion.resetSearchCollapse() }
     var creatingGroup by remember { mutableStateOf(false) }
     var renamingGroup by remember { mutableStateOf<String?>(null) }
     var deletingGroup by remember { mutableStateOf<String?>(null) }
@@ -280,13 +281,13 @@ fun SkillsScreen(
                         val group = displayGroup.label
                         val groupMembers = displayGroup.members
                         val collapseKey = "${origin.name}|${displayGroup.key}"
-                        val expanded = query.isNotBlank() || collapseKey !in collapsedGroups
+                        val expanded = groupExpansion.isExpanded(collapseKey, searching = query.isNotBlank())
                         item(key = "group-$collapseKey") {
                             var menuOpen by remember { mutableStateOf(false) }
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                                     .combinedClickable(onClick = {
-                                        collapsedGroups = if (expanded) collapsedGroups + collapseKey else collapsedGroups - collapseKey
+                                        groupExpansion = groupExpansion.toggle(collapseKey, searching = query.isNotBlank())
                                     }, role = Role.Button,
                                         onClickLabel = stringResource(if (expanded) R.string.sk_collapse_group else R.string.sk_expand_group))
                                     .padding(start = 8.dp, end = 4.dp, top = 10.dp, bottom = 6.dp),
