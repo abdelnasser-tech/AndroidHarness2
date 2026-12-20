@@ -52,8 +52,8 @@ import com.androidharness.app.core.ToolCallData
 import com.androidharness.app.ui.common.IconButton
 import com.androidharness.app.data.RumbleCue
 import com.androidharness.app.ui.common.TextButton
-import com.androidharness.app.data.ThinkingOrbStyle
 import com.androidharness.app.ui.effects.orbs.ThinkingOrb
+import com.androidharness.app.ui.effects.orbs.thinkingOrbVisible
 import com.androidharness.app.ui.theme.LocalThinkingOrb
 
 /** One chronological disclosure for a Chat turn; the final answer stays outside. */
@@ -387,10 +387,12 @@ private fun ChatActivityRow(
         val header: @Composable () -> Unit = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Live thinking wears the animated orb; tool rows keep their glyphs,
-                    // and a finished turn keeps the classic sparkle.
+                    // Top-level live header wears the selected orb in every phase,
+                    // thinking, writing, and tool work alike. Nested tool rows keep
+                    // their glyphs, finished turns keep the classic sparkle, and
+                    // Classic preserves the original glyphs throughout.
                     val orbStyle = LocalThinkingOrb.current
-                    if (live && tool == null && orbStyle != ThinkingOrbStyle.CLASSIC) {
+                    if (depth == 0 && thinkingOrbVisible(orbStyle, live)) {
                         ThinkingOrb(orbStyle, displaySize = 28.dp, color = scheme.primary, paused = !motion)
                     } else ChatActivityGlyph(tool, live, motion)
                     AnimatedContent(title, transitionSpec = {

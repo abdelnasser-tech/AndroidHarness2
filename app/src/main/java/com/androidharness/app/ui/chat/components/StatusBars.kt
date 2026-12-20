@@ -68,6 +68,9 @@ import com.androidharness.app.agent.TodoItem
 import com.androidharness.app.ui.chat.ChatUiState
 import com.androidharness.app.ui.common.DotLoading
 import com.androidharness.app.ui.theme.LocalStatusColors
+import com.androidharness.app.ui.effects.orbs.ThinkingOrb
+import com.androidharness.app.ui.effects.orbs.thinkingOrbVisible
+import com.androidharness.app.ui.theme.LocalThinkingOrb
 import com.androidharness.app.ui.theme.fastSpatialSpec
 import com.androidharness.app.ui.common.IconButton
 import com.androidharness.app.ui.common.TextButton
@@ -96,7 +99,12 @@ internal fun AgentStatusBar(action: String?, busy: Boolean, shape: LogoShape = L
                 .background(scheme.surface)
                 .padding(horizontal = 14.dp, vertical = 6.dp),
         ) {
-            HarnessActivityLogo(shape, scheme.primary, Modifier.size(18.dp), animate = motion)
+            val orbStyle = LocalThinkingOrb.current
+            if (thinkingOrbVisible(orbStyle, busy)) {
+                ThinkingOrb(orbStyle, displaySize = 24.dp, color = scheme.primary, paused = !motion)
+            } else {
+                HarnessActivityLogo(shape, scheme.primary, Modifier.size(18.dp), animate = motion)
+            }
             Spacer(Modifier.width(10.dp))
             androidx.compose.animation.AnimatedContent(action.orEmpty(), transitionSpec = {
                 (androidx.compose.animation.slideInVertically(tween(240)) { it } + fadeIn(tween(200))) togetherWith

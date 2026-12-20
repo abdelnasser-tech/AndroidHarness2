@@ -2,6 +2,7 @@ package com.androidharness.app.ui.effects.orbs
 
 import com.androidharness.app.data.ThinkingOrbStyle
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
@@ -60,5 +61,20 @@ class OrbGeometryTest {
         }
         assertEquals(ThinkingOrbStyle.RIBBON, ThinkingOrbStyle.entries
             .firstOrNull { it.name == "missing" } ?: ThinkingOrbStyle.RIBBON)
+    }
+
+    @Test fun selectedOrbShowsInEveryLiveWorkingState() {
+        // Header thinking/writing/tool phases and the Working footer all gate
+        // on this policy with live=true, whatever the phase.
+        ThinkingOrbStyle.entries.filter { it != ThinkingOrbStyle.CLASSIC }.forEach { style ->
+            assertTrue("$style live", thinkingOrbVisible(style, live = true))
+            assertFalse("$style finished", thinkingOrbVisible(style, live = false))
+        }
+        assertTrue(thinkingOrbVisible(ThinkingOrbStyle.BRAID, live = true))
+    }
+
+    @Test fun classicPreservesOriginalGlyphs() {
+        assertFalse(thinkingOrbVisible(ThinkingOrbStyle.CLASSIC, live = true))
+        assertFalse(thinkingOrbVisible(ThinkingOrbStyle.CLASSIC, live = false))
     }
 }
