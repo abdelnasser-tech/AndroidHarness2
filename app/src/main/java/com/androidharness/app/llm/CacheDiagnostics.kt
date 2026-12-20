@@ -38,7 +38,7 @@ data class CacheDiagnostics(
         val CACHE_CLASSES = setOf(
             "main", "code", "chat", "compaction", "live", "aside", "title",
             "improve", "automation", "subagent", "memory", "planning",
-            "execution", "assistant", "vision", "audio", "web_search", "tool_calls",
+            "execution", "assistant", "vision", "audio", "web_search", "tool_calls", "keepalive",
         )
         val ATTEMPT_KINDS = setOf("first", "retry", "fallback")
 

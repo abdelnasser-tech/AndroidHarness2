@@ -332,6 +332,9 @@ class RunManager(
         acquireKeepalive = ::acquireKeepalive,
         releaseKeepalive = ::releaseKeepalive,
     )
+    /** Cache keepalive hooks installed by AppContainer after construction. */
+    @Volatile var cacheKeepaliveCancel: ((String) -> Unit)? = null
+    @Volatile var cacheKeepaliveSchedule: (suspend (String, ProviderConfig, Int) -> Unit)? = null
     private val mainRunningSessionIds = MutableStateFlow<Set<String>>(emptySet())
     val runningSessionIds = MutableStateFlow<Set<String>>(emptySet())
     /** Chats whose goal check is running between two goal turns, so the UI does not call the goal stopped. */
@@ -523,6 +526,7 @@ class RunManager(
             projectId = workspace.currentProjectOnce().id,
         )
         if (onlyIfIdle && isRunning(sid)) throw RunBusyException()
+        cacheKeepaliveCancel?.invoke("new user turn")
         if (!subagentContinuation) {
             stoppedSubagentSessions.remove(sid)
             subagentFollowUps.remove(sid)?.cancel()
@@ -729,6 +733,7 @@ class RunManager(
             var usageJob: Job? = null
             var completed = false
             var finishedNormally = false
+            var lastMainInputTokens = 0
             var recoverableInterruption = false
             try {
                 startSignal.await()
@@ -813,7 +818,8 @@ class RunManager(
                     options = RequestOptions(maxOutputTokens = runMaxOutputTokens, thinking = runThinking,
                         modelCatalogs = providers.catalogs.first(), customReasoning = reasoningPrefs.reasoningConfigs,
                         customThinkingLevels = customLevels, temperature = runTemperature,
-                        metaCacheRetention24h = reasoningPrefs.metaCacheRetention24h),
+                        metaCacheRetention24h = reasoningPrefs.metaCacheRetention24h,
+                        metaReasoningSummary = reasoningPrefs.metaReasoningSummary),
                     maxContextTokens = contextLimit,
                     autoCompactTokens = { controls.flow(sid).value.autoCompactTokens
                         ?: settings.settings.first().autoCompactTokens },
@@ -837,6 +843,9 @@ class RunManager(
                         if (event is AgentEvent.Finished) finishedNormally = event.reason == null
                         if (event is AgentEvent.Error) recoverableInterruption = event.recoverable
                         if (event is AgentEvent.Usage) {
+                            if (event.diagnostics?.cacheClass in setOf("main", "code", "chat")) {
+                                lastMainInputTokens = event.inputTokens
+                            }
                             val price = if (event.providerName.startsWith("ChatGPT · ")) null else com.androidharness.app.llm.ModelPrices.estimateAt(
                                 model = event.model, totalInputTokens = event.inputTokens.toLong(),
                                 outputTokens = event.outputTokens.toLong(), cachedTokens = event.cachedInputTokens.toLong(),
@@ -914,6 +923,13 @@ class RunManager(
                         queuedMessage = null,
                         pendingPlan = pendingPlan,
                     )
+                }
+                if (completed && !cancelled && lastMainInputTokens > 0) {
+                    val schedule = cacheKeepaliveSchedule
+                    val actualConfig = sideContext(sid)?.config ?: runConfig
+                    if (schedule != null) appScope.launch {
+                        runCatching { schedule(sid, actualConfig, lastMainInputTokens) }
+                    }
                 }
                 mainRunningSessionIds.update { it - sid }
                 runningSessionIds.update { if (hasActiveSubagents(sid)) it else it - sid }

@@ -138,7 +138,7 @@ class OpenAiResponsesProvider(
             // "user" field; retention is documented on this wire.
             if (options.cacheStrip < 2) {
                 put("prompt_cache_key", PromptCachePolicy.metaKey(
-                    config.model, "responses", options.cacheClass,
+                    config.model, "responses", options.cacheRoutingClass ?: options.cacheClass,
                     PromptCachePolicy.prefixHash(systemPrompt, tools.map { it.name }),
                 ))
             }
@@ -164,7 +164,10 @@ class OpenAiResponsesProvider(
         if (thinking.effort != null || metaSummary) {
             putJsonObject("reasoning") {
                 thinking.effort?.let { put("effort", it) }
-                if (thinking.effort != "none") put("summary", "auto")
+                if (thinking.effort != "none") put(
+                    "summary",
+                    if (metaSummary) options.metaReasoningSummary.wireValue else "auto",
+                )
             }
             if (thinking.effort != "none") putJsonArray("include") { add(kotlinx.serialization.json.JsonPrimitive("reasoning.encrypted_content")) }
         }

@@ -26,6 +26,12 @@ enum class ProgressBarStyle { FLAT, SQUIGGLY }
 @kotlinx.serialization.Serializable
 enum class ThinkingOrbStyle { CLASSIC, ORBITS, GLOBE, RUBIK, WAVE, WEB, BRAID, RIBBON, RING, MORPH }
 
+/** Meta Responses reasoning summary detail. Raw chain of thought stays private. */
+@kotlinx.serialization.Serializable
+enum class MetaReasoningSummary(val wireValue: String) {
+    AUTO("auto"), CONCISE("concise"), DETAILED("detailed")
+}
+
 /** How much rewriting the prompt improver may do. */
 @kotlinx.serialization.Serializable
 enum class PromptImproveStyle { BALANCED, SHORTER, STRUCTURED }
@@ -126,6 +132,17 @@ data class AppSettings(
      * for sensitive chats; the cache key and in-memory caching still apply.
      */
     val metaCacheRetention24h: Boolean = true,
+    /** Detailed by default on exact Meta Responses; other providers keep their existing summary behavior. */
+    val metaReasoningSummary: MetaReasoningSummary = MetaReasoningSummary.DETAILED,
+    /**
+     * Exact-prefix cache keepalive for recently active large Ember chats.
+     * Default on only because policy gates it to exact Meta Ember 1.1,
+     * at least 100k context tokens, a 30 minute interval, 12 pings,
+     * 6 hours, and a 5 cent total cap. Other models never ping.
+     */
+    val cacheKeepaliveEnabled: Boolean = true,
+    val cacheKeepaliveIntervalMinutes: Int = 30,
+    val cacheKeepaliveMaxPings: Int = 12,
     /**
      * Opt-in cap on the saved-memory block sent per request, in characters.
      * 0 (default) keeps the scaled budget, up to 24,000 chars on large
@@ -453,6 +470,10 @@ class SettingsRepository(private val context: Context) {
         val DISABLED_SEARCH_PROVIDERS = stringSetPreferencesKey("disabled_search_providers")
         val ALLOW_SCREENSHOTS = booleanPreferencesKey("allow_screenshots")
         val META_CACHE_RETENTION_24H = booleanPreferencesKey("meta_cache_retention_24h")
+        val META_REASONING_SUMMARY = stringPreferencesKey("meta_reasoning_summary")
+        val CACHE_KEEPALIVE_ENABLED = booleanPreferencesKey("cache_keepalive_enabled")
+        val CACHE_KEEPALIVE_INTERVAL = intPreferencesKey("cache_keepalive_interval_minutes")
+        val CACHE_KEEPALIVE_MAX_PINGS = intPreferencesKey("cache_keepalive_max_pings")
         val MEMORY_TAIL_CAP_CHARS = intPreferencesKey("memory_tail_cap_chars")
         val WORLD_BOOK_ENABLED = booleanPreferencesKey("world_book_enabled")
         val PLANNING_MODELS_ENABLED = booleanPreferencesKey("planning_models_enabled")
@@ -622,6 +643,14 @@ class SettingsRepository(private val context: Context) {
             disabledSearchProviders = prefs[Keys.DISABLED_SEARCH_PROVIDERS].orEmpty().filterTo(HashSet()) { it in WEB_SEARCH_PROVIDERS },
             allowScreenshots = prefs[Keys.ALLOW_SCREENSHOTS] ?: true,
             metaCacheRetention24h = prefs[Keys.META_CACHE_RETENTION_24H] ?: true,
+            metaReasoningSummary = prefs[Keys.META_REASONING_SUMMARY]
+                ?.let { runCatching { MetaReasoningSummary.valueOf(it) }.getOrNull() }
+                ?: MetaReasoningSummary.DETAILED,
+            cacheKeepaliveEnabled = prefs[Keys.CACHE_KEEPALIVE_ENABLED] ?: true,
+            cacheKeepaliveIntervalMinutes = prefs[Keys.CACHE_KEEPALIVE_INTERVAL]
+                ?.takeIf { it in setOf(15, 25, 30, 45, 60) } ?: 30,
+            cacheKeepaliveMaxPings = prefs[Keys.CACHE_KEEPALIVE_MAX_PINGS]
+                ?.takeIf { it in setOf(4, 8, 12, 24) } ?: 12,
             memoryTailCapChars = prefs[Keys.MEMORY_TAIL_CAP_CHARS]
                 ?.takeIf { it == MemoryPrompt.COMPACT_MAX_CHARS } ?: 0,
             worldBookEnabled = prefs[Keys.WORLD_BOOK_ENABLED] ?: true,
@@ -833,6 +862,12 @@ class SettingsRepository(private val context: Context) {
                 if (s.memoryTailCapChars == MemoryPrompt.COMPACT_MAX_CHARS) s.memoryTailCapChars else 0
             p[Keys.WORLD_BOOK_ENABLED] = s.worldBookEnabled
             p[Keys.META_CACHE_RETENTION_24H] = s.metaCacheRetention24h
+            p[Keys.META_REASONING_SUMMARY] = s.metaReasoningSummary.name
+            p[Keys.CACHE_KEEPALIVE_ENABLED] = s.cacheKeepaliveEnabled
+            p[Keys.CACHE_KEEPALIVE_INTERVAL] = s.cacheKeepaliveIntervalMinutes
+                .takeIf { it in setOf(15, 25, 30, 45, 60) } ?: 30
+            p[Keys.CACHE_KEEPALIVE_MAX_PINGS] = s.cacheKeepaliveMaxPings
+                .takeIf { it in setOf(4, 8, 12, 24) } ?: 12
             p[Keys.SHOW_LIVE_CODE] = s.showLiveCode
             p[Keys.AUTO_CONTINUE_QUESTIONS] = s.autoContinueQuestions
             p[Keys.SHOW_TODO_LIST] = s.showTodoList
@@ -1133,6 +1168,24 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setMetaCacheRetention24h(enabled: Boolean) {
         context.settingsStore.edit { it[Keys.META_CACHE_RETENTION_24H] = enabled }
+    }
+
+    suspend fun setMetaReasoningSummary(summary: MetaReasoningSummary) {
+        context.settingsStore.edit { it[Keys.META_REASONING_SUMMARY] = summary.name }
+    }
+
+    suspend fun setCacheKeepaliveEnabled(enabled: Boolean) {
+        context.settingsStore.edit { it[Keys.CACHE_KEEPALIVE_ENABLED] = enabled }
+    }
+
+    suspend fun setCacheKeepaliveIntervalMinutes(minutes: Int) {
+        val value = minutes.takeIf { it in setOf(15, 25, 30, 45, 60) } ?: 30
+        context.settingsStore.edit { it[Keys.CACHE_KEEPALIVE_INTERVAL] = value }
+    }
+
+    suspend fun setCacheKeepaliveMaxPings(maxPings: Int) {
+        val value = maxPings.takeIf { it in setOf(4, 8, 12, 24) } ?: 12
+        context.settingsStore.edit { it[Keys.CACHE_KEEPALIVE_MAX_PINGS] = value }
     }
 
     /** Only 0 (full scaled budget) and the compact cap are valid choices. */

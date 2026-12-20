@@ -7,10 +7,11 @@ import org.junit.Test
 class CostDashboardTest {
     private fun row(
         input: Long, cached: Long, reported: Boolean = true, writes: Long = 0,
-        model: String = "muse-ember-1.1", output: Long = 0,
+        model: String = "muse-ember-1.1", output: Long = 0, cacheClass: String? = "main",
     ) = UsageEventEntity(sessionId = "s", providerName = "p", model = model,
         inputTokens = input, outputTokens = output, cachedTokens = cached,
-        cacheWriteTokens = writes, createdAt = 1, turnId = "t", cacheReported = reported)
+        cacheWriteTokens = writes, createdAt = 1, turnId = "t", cacheReported = reported,
+        cacheClass = cacheClass)
 
     @Test fun `baseline week aggregates to 36 point 4 weighted with ember input cost`() {
         // User baseline Dec 13 to 19, 2026: 32.6M input, 36.4% cached.
@@ -77,6 +78,18 @@ class CostDashboardTest {
         assertEquals(0.0088, dash.knownInputCost, 0.0000001)
         assertEquals(0.0612, dash.knownSavings, 0.0000001)
         assertEquals((0.0088 + 0.0612) / 0.0088, dash.noCacheMultiple!!, 0.0001)
+    }
+
+    @Test fun `keepalive usage is visible separately`() {
+        val dash = costDashboardSummary(listOf(
+            row(850_000, 838_000),
+            row(850_000, 845_000, cacheClass = "keepalive"),
+        ))
+        assertEquals(1, dash.keepaliveRequests)
+        assertEquals(850_000L, dash.keepaliveInput)
+        assertEquals(845_000L, dash.keepaliveCached)
+        assertEquals(99.4117647, dash.keepaliveHitRatePercent!!, 0.0001)
+        assertTrue(dash.keepaliveKnownInputCost > 0.0)
     }
 
     @Test fun `empty and all unknown have no hit rate`() {

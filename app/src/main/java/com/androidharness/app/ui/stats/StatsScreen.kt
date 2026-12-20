@@ -138,6 +138,13 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
                             dashMoney(dash.knownSavings), Modifier.weight(1f))
                         UsageMetric("Requests · unknown usage", "${dash.requests} · ${dash.unknownRequests}", Modifier.weight(1f))
                     }
+                    if (dash.keepaliveRequests > 0) Text(
+                        "Cache keepalive: ${dash.keepaliveRequests} ping(s), " +
+                            "${dash.keepaliveCached} of ${dash.keepaliveInput} input tokens cached" +
+                            (dash.keepaliveHitRatePercent?.let { " (${"%.1f".format(it)}%)" } ?: "") +
+                            ", est. input cost ${dashMoney(dash.keepaliveKnownInputCost)}. " +
+                            "Counted in totals above and shown separately here, never as a user turn.",
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                     dash.noCacheMultiple?.let {
                         Text("Without cache this would have cost about ${"%.2f".format(it)}x as much on priced rows.",
                             style = MaterialTheme.typography.bodySmall, color = green)

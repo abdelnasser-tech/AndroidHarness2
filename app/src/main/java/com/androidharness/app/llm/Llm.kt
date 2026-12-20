@@ -88,6 +88,15 @@ data class RequestOptions(
     val cacheKey: String? = null,
     /** Prompt-cache function class: main, compaction, live, aside, title, improve, automation. */
     val cacheClass: String = "main",
+    /**
+     * Wire routing class for the Meta prompt_cache_key. Null uses cacheClass.
+     * Keepalive sets this to main so its key matches the main turn exactly,
+     * while usage diagnostics still record cacheClass keepalive.
+     */
+    val cacheRoutingClass: String? = null,
+    /** Exact Meta Responses reasoning summary detail; ignored elsewhere. */
+    val metaReasoningSummary: com.androidharness.app.data.MetaReasoningSummary =
+        com.androidharness.app.data.MetaReasoningSummary.DETAILED,
     /** Meta cache-field strip level after a 400 fallback: 1 no retention, 2 no key either. */
     val cacheStrip: Int = 0,
     /**

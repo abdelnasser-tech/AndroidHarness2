@@ -397,6 +397,10 @@ internal val settingsControlEntries: List<SettingsSearchEntry> = listOfNotNull(
     ),
     control(SettingsPage.PRIVACY, R.string.meta_cache_retention_title, R.string.meta_cache_retention_on,
         "meta cache retention 24h prompt cache retention prompt_cache_retention cached prompt sensitive privacy idle spark ember muse api meta ai"),
+    control(SettingsPage.PRIVACY, R.string.cache_keepalive_title, R.string.cache_keepalive_on,
+        "meta cache keepalive ping idle eviction ember prompt cache background cost interval"),
+    control(SettingsPage.PRIVACY, R.string.meta_reasoning_summary_title, R.string.meta_reasoning_summary_desc,
+        "meta reasoning summary detailed concise auto thoughts responses ember spark wonder"),
     SettingsSearchEntry(
         R.string.settings_search_github_title,
         R.string.settings_search_github_desc,

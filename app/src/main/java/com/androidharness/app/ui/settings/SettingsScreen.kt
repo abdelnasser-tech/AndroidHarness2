@@ -2310,6 +2310,7 @@ private fun ChatBehaviorSection(container: AppContainer, settings: AppSettings, 
 @Composable
 private fun PrivacySection(container: AppContainer, settings: AppSettings, scope: kotlinx.coroutines.CoroutineScope) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
+    val keepaliveStatus by container.cacheKeepalive.status.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val biometricTitle = if (settings.biometricLockEnabled)
         stringResource(R.string.settings_privacy_lock_disable_title)
@@ -2385,6 +2386,87 @@ private fun PrivacySection(container: AppContainer, settings: AppSettings, scope
                         onCheckedChange = { scope.launch { container.settings.setMetaCacheRetention24h(it) } })
                 },
             )
+        }
+        item(onClick = {
+            val next = !settings.cacheKeepaliveEnabled
+            scope.launch { container.settings.setCacheKeepaliveEnabled(next) }
+            if (!next) container.cacheKeepalive.cancel("disabled in settings")
+        }) {
+            SettingsItemRow(
+                title = stringResource(R.string.cache_keepalive_title),
+                subtitle = stringResource(
+                    if (settings.cacheKeepaliveEnabled) R.string.cache_keepalive_on else R.string.cache_keepalive_off,
+                ),
+                modifier = Modifier.settingsAnchor(R.string.cache_keepalive_title),
+                leading = { SettingsIconBadge(Icons.Rounded.Timer, SettingsTone.PRIMARY) },
+                trailing = {
+                    Switch(checked = settings.cacheKeepaliveEnabled, onCheckedChange = { next ->
+                        scope.launch { container.settings.setCacheKeepaliveEnabled(next) }
+                        if (!next) container.cacheKeepalive.cancel("disabled in settings")
+                    })
+                },
+            )
+        }
+        if (settings.cacheKeepaliveEnabled) item {
+            Column(
+                Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(stringResource(R.string.cache_keepalive_interval), style = MaterialTheme.typography.titleMedium)
+                SettingsChoiceGroup(
+                    options = listOf(15, 25, 30, 45, 60).map { it to "${it}m" },
+                    selected = { it == settings.cacheKeepaliveIntervalMinutes },
+                    onSelect = { mins -> scope.launch { container.settings.setCacheKeepaliveIntervalMinutes(mins) } },
+                )
+                Text(stringResource(R.string.cache_keepalive_max_pings), style = MaterialTheme.typography.titleMedium)
+                SettingsChoiceGroup(
+                    options = listOf(4, 8, 12, 24).map { it to it.toString() },
+                    selected = { it == settings.cacheKeepaliveMaxPings },
+                    onSelect = { count -> scope.launch { container.settings.setCacheKeepaliveMaxPings(count) } },
+                )
+                Text(
+                    stringResource(
+                        R.string.cache_keepalive_status,
+                        keepaliveStatus.state,
+                        keepaliveStatus.pingsSent,
+                        "%.1f".format(keepaliveStatus.lastHitPercent),
+                        "$" + "%.4f".format(keepaliveStatus.lastCostUsd),
+                        "$" + "%.4f".format(keepaliveStatus.totalCostUsd),
+                        keepaliveStatus.detail,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    stringResource(R.string.cache_keepalive_cost_disclosure),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        item {
+            Column(
+                Modifier.fillMaxWidth()
+                    .settingsAnchor(R.string.meta_reasoning_summary_title)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(stringResource(R.string.meta_reasoning_summary_title), style = MaterialTheme.typography.titleMedium)
+                Text(
+                    stringResource(R.string.meta_reasoning_summary_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                SettingsChoiceGroup(
+                    options = listOf(
+                        com.androidharness.app.data.MetaReasoningSummary.AUTO to stringResource(R.string.meta_reasoning_summary_auto),
+                        com.androidharness.app.data.MetaReasoningSummary.CONCISE to stringResource(R.string.meta_reasoning_summary_concise),
+                        com.androidharness.app.data.MetaReasoningSummary.DETAILED to stringResource(R.string.meta_reasoning_summary_detailed),
+                    ),
+                    selected = { it == settings.metaReasoningSummary },
+                    onSelect = { summary -> scope.launch { container.settings.setMetaReasoningSummary(summary) } },
+                )
+            }
         }
     }
 }

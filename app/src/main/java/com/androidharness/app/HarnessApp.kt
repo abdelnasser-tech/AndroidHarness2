@@ -492,6 +492,13 @@ class AppContainer(val appContext: Context) {
         chatModels = chatModels,
         canRun = runtimePolicy::canRun,
     )
+    val cacheKeepalive = com.androidharness.app.agent.CacheKeepaliveManager(appContext, this)
+    init {
+        runManager.cacheKeepaliveCancel = { reason -> cacheKeepalive.cancel(reason) }
+        runManager.cacheKeepaliveSchedule = { sessionId, config, inputTokens ->
+            cacheKeepalive.scheduleAfterMainTurn(sessionId, config, inputTokens)
+        }
+    }
     val githubRepositories = com.androidharness.app.github.GitHubWorkspaces(this)
     val automation = com.androidharness.app.automation.AutomationManager(this)
     val reminders = com.androidharness.app.reminders.ReminderManager(appContext)

@@ -186,7 +186,7 @@ class OpenAiCompatProvider(
                 // "user" field. Retention is documented on this wire too.
                 if (options.cacheStrip < 2) {
                     put("prompt_cache_key", PromptCachePolicy.metaKey(
-                        config.model, "chat", options.cacheClass,
+                        config.model, "chat", options.cacheRoutingClass ?: options.cacheClass,
                         PromptCachePolicy.prefixHash(systemPrompt, tools.map { it.name }),
                     ))
                 }

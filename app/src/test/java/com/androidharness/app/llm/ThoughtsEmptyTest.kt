@@ -118,7 +118,7 @@ class ThoughtsEmptyTest {
             RequestOptions(thinking = ThinkingLevel.MAX),
         )
         assertEquals("max", body["reasoning"]!!.jsonObject["effort"]!!.jsonPrimitive.content)
-        assertEquals("auto", body["reasoning"]!!.jsonObject["summary"]!!.jsonPrimitive.content)
+        assertEquals("detailed", body["reasoning"]!!.jsonObject["summary"]!!.jsonPrimitive.content)
     }
 
     @Test

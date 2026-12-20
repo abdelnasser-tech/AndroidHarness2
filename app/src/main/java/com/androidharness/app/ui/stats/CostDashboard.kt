@@ -44,7 +44,13 @@ internal data class CostDashboardSummary(
     // Paired cost/savings subtotal backing noCacheMultiple; not shown directly.
     val pairedCost: Double = 0.0,
     val pairedSavings: Double = 0.0,
+    val keepaliveRequests: Int = 0,
+    val keepaliveInput: Long = 0,
+    val keepaliveCached: Long = 0,
+    val keepaliveKnownInputCost: Double = 0.0,
 ) {
+    val keepaliveHitRatePercent: Double? get() =
+        if (keepaliveInput > 0) keepaliveCached * 100.0 / keepaliveInput else null
     val uncached: Long get() = (validInput - cached - cacheWrite).coerceAtLeast(0)
 
     /** Weighted hit rate in percent, or null when no valid input exists. */
@@ -82,6 +88,10 @@ internal fun costDashboardSummary(rows: List<UsageEventEntity>): CostDashboardSu
     var unknownPriceInput = 0L
     var pairedCost = 0.0
     var pairedSavings = 0.0
+    var keepaliveRequests = 0
+    var keepaliveInput = 0L
+    var keepaliveCached = 0L
+    var keepaliveKnownInputCost = 0.0
 
     for (row in rows) {
         if (!validCacheUsage(row)) {
@@ -107,6 +117,12 @@ internal fun costDashboardSummary(rows: List<UsageEventEntity>): CostDashboardSu
             pairedCost += cost
             pairedSavings += savings
         }
+        if (row.cacheClass == "keepalive") {
+            keepaliveRequests++
+            keepaliveInput += row.inputTokens
+            keepaliveCached += row.cachedTokens
+            if (cost != null) keepaliveKnownInputCost += cost
+        }
     }
 
     return CostDashboardSummary(
@@ -126,5 +142,9 @@ internal fun costDashboardSummary(rows: List<UsageEventEntity>): CostDashboardSu
         unknownPriceInput = unknownPriceInput,
         pairedCost = pairedCost,
         pairedSavings = pairedSavings,
+        keepaliveRequests = keepaliveRequests,
+        keepaliveInput = keepaliveInput,
+        keepaliveCached = keepaliveCached,
+        keepaliveKnownInputCost = keepaliveKnownInputCost,
     )
 }
