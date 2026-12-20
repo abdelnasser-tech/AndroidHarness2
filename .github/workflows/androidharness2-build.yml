@@ -158,6 +158,12 @@ jobs:
           name: androidharness2-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+      - name: Upload GPU runtime package
+        uses: actions/upload-artifact@v7
+        with:
+          name: androidharness2-gpu-runtime
+          path: app/build/outputs/gpuRuntime/release/*.so.gz
+          if-no-files-found: warn
 
   # Delivery gate: artifact exists once assemble finishes, but the run
   # only succeeds when unit tests pass too.

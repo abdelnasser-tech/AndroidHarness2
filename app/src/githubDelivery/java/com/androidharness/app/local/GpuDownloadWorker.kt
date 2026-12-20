@@ -25,7 +25,10 @@ class GpuDownloadWorker(context: Context, params: WorkerParameters) : CoroutineW
             active = call
             try {
                 call.execute().use { response ->
-                    check(response.isSuccessful) { "GPU download failed (HTTP ${response.code}). Please retry when this app's GPU package is available." }
+                    check(response.isSuccessful) {
+                        if (response.code == 404) "GPU runtime is not available for AndroidHarness 2 yet: this build's arm64 GPU package has not been published (HTTP 404). Local models still run on CPU."
+                        else "GPU download failed (HTTP ${response.code}). Please retry when this app's GPU package is available."
+                    }
                     val body = checkNotNull(response.body)
                     check(body.contentLength() == -1L || body.contentLength() == spec.downloadBytes) { "GPU package size does not match this app version." }
                     val input = object : FilterInputStream(body.byteStream()) {
