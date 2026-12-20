@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"Kelola model"</string>
     <string name="settings_providers_page_cd">"halaman pengelola penyedia"</string>
     <string name="settings_providers_title">"Penyedia"</string>
+    <string name="settings_providers_strip_restored_suffixes">Hapus akhiran (restored)</string>
     <string name="settings_providers_disabled_note">"Penyedia nonaktif tetap dapat dicari. Chat yang ada mempertahankan modelnya."</string>
     <string name="settings_providers_add">"Tambah penyedia"</string>
     <string name="settings_providers_search">"Cari penyedia"</string>
@@ -1372,6 +1373,18 @@
     <string name="meta_cache_retention_title">Retensi cache Meta 24h</string>
     <string name="meta_cache_retention_on">Aktif: Meta diminta menyimpan status prompt yang di-cache hingga 24 jam. Lebih murah setelah jeda tidak aktif.</string>
     <string name="meta_cache_retention_off">Nonaktif: tidak ada permintaan retensi 24h yang dikirim. Gunakan untuk obrolan sensitif; cache dalam memori tetap berlaku.</string>
+    <string name="worldbook_title">Buku Dunia</string>
+    <string name="worldbook_desc">Menyuntikkan entri yang cocok dengan kata kunci dari .harness/skills/worldbook/entries.json ke bagian akhir konteks yang berubah, dibatasi hingga 8,000 karakter. Jangan simpan rahasia dalam entri.</string>
+    <string name="worldbook_status">%1$d entri dalam %2$d grup</string>
+    <string name="worldbook_missing">Tidak ada file entri di ruang kerja saat ini.</string>
+    <string name="worldbook_error">Tidak dapat membaca file entri: %1$s</string>
+    <string name="worldbook_test_query">Pesan pengujian</string>
+    <string name="worldbook_test_character">Karakter (opsional)</string>
+    <string name="worldbook_test_group">Grup (opsional)</string>
+    <string name="worldbook_test_match">Uji kecocokan</string>
+    <string name="worldbook_test_result">%1$d entri yang cocok, %2$d karakter</string>
+    <string name="worldbook_test_none">Tidak ada entri yang akan disuntikkan.</string>
+    <string name="worldbook_disabled">Buku Dunia mati. Pengujian menunjukkan apa yang akan disuntikkan jika aktif.</string>
     <string name="functional_models_title">Model fungsional</string>
     <string name="functional_models_desc">Penyedia dan model opsional per fungsi. Jika tidak diatur, mewarisi model saat ini.</string>
     <string name="daily_backup_encrypt">Enkripsi cadangan dengan kata sandi</string>

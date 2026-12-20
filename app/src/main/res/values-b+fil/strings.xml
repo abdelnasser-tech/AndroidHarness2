@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"Pamahalaan ang mga modelo"</string>
     <string name="settings_providers_page_cd">"pahina ng tagapamahala ng provider"</string>
     <string name="settings_providers_title">"Mga tagapagbigay"</string>
+    <string name="settings_providers_strip_restored_suffixes">Alisin ang mga hulaping (restored)</string>
     <string name="settings_providers_disabled_note">"Ang mga provider na may kapansanan ay mananatiling nahahanap. Pinapanatili ng mga kasalukuyang chat ang kanilang modelo."</string>
     <string name="settings_providers_add">"Magdagdag ng provider"</string>
     <string name="settings_providers_search">"Mga provider ng paghahanap"</string>
@@ -1385,6 +1386,18 @@
     <string name="meta_cache_retention_title">Pagpapanatili ng cache ng Meta nang 24h</string>
     <string name="meta_cache_retention_on">Naka-on: hinihiling sa Meta na panatilihin ang naka-cache na estado ng prompt nang hanggang 24 na oras. Mas mura pagkatapos ng mga panahong walang aktibidad.</string>
     <string name="meta_cache_retention_off">Naka-off: walang ipinapadalang kahilingan sa pagpapanatili nang 24h. Gamitin para sa mga sensitibong chat; nalalapat pa rin ang caching sa memorya.</string>
+    <string name="worldbook_title">Aklat ng Mundo</string>
+    <string name="worldbook_desc">Naglalagay ng mga entry na tumutugma sa keyword mula sa .harness/skills/worldbook/entries.json sa nagbabagong dulo ng konteksto, hanggang 8,000 character. Huwag mag-imbak ng mga lihim sa mga entry.</string>
+    <string name="worldbook_status">%1$d entry sa %2$d grupo</string>
+    <string name="worldbook_missing">Walang file ng mga entry sa kasalukuyang workspace.</string>
+    <string name="worldbook_error">Hindi mabasa ang file ng mga entry: %1$s</string>
+    <string name="worldbook_test_query">Mensahe ng pagsubok</string>
+    <string name="worldbook_test_character">Tauhan (opsyonal)</string>
+    <string name="worldbook_test_group">Grupo (opsyonal)</string>
+    <string name="worldbook_test_match">Subukan ang tugma</string>
+    <string name="worldbook_test_result">%1$d tumutugmang entry, %2$d character</string>
+    <string name="worldbook_test_none">Walang entry na ilalagay.</string>
+    <string name="worldbook_disabled">Naka-off ang Aklat ng Mundo. Ipinapakita ng pagsubok kung ano ang ilalagay kung naka-on ito.</string>
     <string name="functional_models_title">Mga functional na modelo</string>
     <string name="functional_models_desc">Opsyonal na provider at modelo bawat function. Kapag hindi itinakda, minamana nito ang kasalukuyang modelo.</string>
     <string name="daily_backup_encrypt">I-encrypt ang mga backup gamit ang password</string>

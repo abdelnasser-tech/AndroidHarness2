@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"إدارة النماذج"</string>
     <string name="settings_providers_page_cd">"صفحة إدارة المزوّدين"</string>
     <string name="settings_providers_title">"المزوّدون"</string>
+    <string name="settings_providers_strip_restored_suffixes">إزالة لاحقات (restored)</string>
     <string name="settings_providers_disabled_note">"يبقى المزوّدون المعطّلون قابلين للبحث. تحتفظ المحادثات الحالية بنموذجها."</string>
     <string name="settings_providers_add">"إضافة مزوّد"</string>
     <string name="settings_providers_search">"البحث عن مزوّدين"</string>
@@ -1437,6 +1438,18 @@
     <string name="meta_cache_retention_title">احتفاظ Meta بذاكرة التخزين المؤقت لمدة 24h</string>
     <string name="meta_cache_retention_on">قيد التشغيل: يُطلب من Meta الاحتفاظ بحالة المطالبة المخزنة مؤقتاً لمدة تصل إلى 24 ساعة. أرخص بعد فترات الخمول.</string>
     <string name="meta_cache_retention_off">إيقاف: لا يُرسل أي طلب احتفاظ لمدة 24h. استخدمه للمحادثات الحساسة؛ ويظل التخزين المؤقت في الذاكرة مطبقاً.</string>
+    <string name="worldbook_title">كتاب العالم</string>
+    <string name="worldbook_desc">حقن الإدخالات المطابقة للكلمات المفتاحية من .harness/skills/worldbook/entries.json في ذيل السياق المتغير، بحد أقصى 8,000 حرف. لا تخزن الأسرار في الإدخالات.</string>
+    <string name="worldbook_status">%1$d إدخال في %2$d مجموعة</string>
+    <string name="worldbook_missing">لا يوجد ملف إدخالات في مساحة العمل الحالية.</string>
+    <string name="worldbook_error">تعذر قراءة ملف الإدخالات: %1$s</string>
+    <string name="worldbook_test_query">رسالة الاختبار</string>
+    <string name="worldbook_test_character">الشخصية (اختياري)</string>
+    <string name="worldbook_test_group">المجموعة (اختياري)</string>
+    <string name="worldbook_test_match">اختبار المطابقة</string>
+    <string name="worldbook_test_result">%1$d إدخال مطابق، %2$d حرف</string>
+    <string name="worldbook_test_none">لن يتم حقن أي إدخالات.</string>
+    <string name="worldbook_disabled">كتاب العالم متوقف. يوضح الاختبار ما سيتم حقنه إذا كان قيد التشغيل.</string>
     <string name="functional_models_title">النماذج الوظيفية</string>
     <string name="functional_models_desc">موفر ونموذج اختياريان لكل وظيفة. إذا لم يُعيّن، يرث النموذج الحالي.</string>
     <string name="daily_backup_encrypt">تشفير النسخ الاحتياطية بكلمة مرور</string>

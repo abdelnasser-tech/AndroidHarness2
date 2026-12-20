@@ -166,6 +166,43 @@ class SettingsBackupPolicyTest {
         assertNull(settings.lastActiveSessionId)
     }
 
+    @Test fun restoredProviderKeepsOriginalNameWhenFree() {
+        assertEquals("Meta", SettingsBackupPolicy.restoredProviderName("Meta", listOf("DeepSeek", "9Router")))
+        // A name already carrying the suffix from an older restore is cleaned, not compounded.
+        assertEquals("Meta", SettingsBackupPolicy.restoredProviderName("Meta (restored)", emptyList()))
+        assertEquals("Meta", SettingsBackupPolicy.restoredProviderName("Meta (restored 2)", listOf("DeepSeek")))
+    }
+
+    @Test fun restoredProviderSuffixOnlyMarksCollisions() {
+        assertEquals("Meta (restored)", SettingsBackupPolicy.restoredProviderName("Meta", listOf("Meta")))
+        assertEquals("Meta (restored)", SettingsBackupPolicy.restoredProviderName("Meta", listOf(" meta ")))
+        assertEquals("Meta (restored 2)",
+            SettingsBackupPolicy.restoredProviderName("Meta", listOf("Meta", "Meta (restored)")))
+        assertEquals("Meta (restored 3)",
+            SettingsBackupPolicy.restoredProviderName("Meta (restored)", listOf("Meta", "Meta (restored)", "Meta (restored 2)")))
+    }
+
+    @Test fun restoredSuffixCleanupPreservesIdentityAndSkipsCollisions() {
+        val meta = api("meta-id").copy(name = "Meta (restored)", model = "muse-ember-1.1")
+        val deepSeek = api("deepseek-id").copy(name = "DeepSeek (restored)")
+        val collision = api("collision-id").copy(name = "Meta")
+        val second = api("second-id").copy(name = "Meta (restored 2)")
+        val renames = SettingsBackupPolicy.restoredSuffixRenames(listOf(meta, deepSeek, second))
+        assertEquals(mapOf("meta-id" to "Meta", "deepseek-id" to "DeepSeek"), renames)
+        // Applying a rename is a name-only copy: id, endpoint, model, and type survive,
+        // so id-keyed keys/catalogs/selections and cache identity are unchanged.
+        val renamed = meta.copy(name = renames.getValue(meta.id))
+        assertEquals(meta.id, renamed.id)
+        assertEquals(meta.type, renamed.type)
+        assertEquals(meta.baseUrl, renamed.baseUrl)
+        assertEquals(meta.model, renamed.model)
+        // With a real "Meta" present, neither suffixed copy is renamed into a collision.
+        assertEquals(emptyMap<String, String>(),
+            SettingsBackupPolicy.restoredSuffixRenames(listOf(collision, meta, second)))
+        assertNull(SettingsBackupPolicy.withoutRestoredSuffix("Meta"))
+        assertNull(SettingsBackupPolicy.withoutRestoredSuffix("(restored)"))
+    }
+
     @Test fun exportErrorsGiveSafeRecoveryHintsWithoutExceptionDetails() {
         val secret = "secret-key-in-provider-url"
         val cases = listOf(

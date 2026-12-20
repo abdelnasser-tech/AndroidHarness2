@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"Управление моделями"</string>
     <string name="settings_providers_page_cd">"страница управления провайдерами"</string>
     <string name="settings_providers_title">"Провайдеры"</string>
+    <string name="settings_providers_strip_restored_suffixes">Убрать суффиксы (restored)</string>
     <string name="settings_providers_disabled_note">"Отключённые провайдеры остаются доступны в поиске. Текущие чаты сохраняют свою модель."</string>
     <string name="settings_providers_add">"Добавить провайдера"</string>
     <string name="settings_providers_search">"Поиск провайдеров"</string>
@@ -1414,6 +1415,18 @@
     <string name="meta_cache_retention_title">Хранение кэша Meta на 24h</string>
     <string name="meta_cache_retention_on">Включено: Meta просят хранить кэшированное состояние запроса до 24 часов. Дешевле после периодов бездействия.</string>
     <string name="meta_cache_retention_off">Выключено: запрос на хранение на 24h не отправляется. Используйте для конфиденциальных чатов; кэширование в памяти по-прежнему применяется.</string>
+    <string name="worldbook_title">Книга мира</string>
+    <string name="worldbook_desc">Внедряет записи, совпадающие по ключевым словам, из .harness/skills/worldbook/entries.json в изменчивую часть контекста, с ограничением в 8,000 символов. Не храните секреты в записях.</string>
+    <string name="worldbook_status">%1$d записей в %2$d группах</string>
+    <string name="worldbook_missing">В текущем рабочем пространстве нет файла записей.</string>
+    <string name="worldbook_error">Не удалось прочитать файл записей: %1$s</string>
+    <string name="worldbook_test_query">Тестовое сообщение</string>
+    <string name="worldbook_test_character">Персонаж (необязательно)</string>
+    <string name="worldbook_test_group">Группа (необязательно)</string>
+    <string name="worldbook_test_match">Проверить совпадение</string>
+    <string name="worldbook_test_result">%1$d совпавших записей, %2$d символов</string>
+    <string name="worldbook_test_none">Записи не будут внедрены.</string>
+    <string name="worldbook_disabled">Книга мира отключена. Тест показывает, что было бы внедрено, если бы она была включена.</string>
     <string name="functional_models_title">Функциональные модели</string>
     <string name="functional_models_desc">Необязательные провайдер и модель для каждой функции. Если не задано, используется текущая модель.</string>
     <string name="daily_backup_encrypt">Шифровать резервные копии паролем</string>

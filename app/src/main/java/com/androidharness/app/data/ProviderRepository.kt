@@ -62,6 +62,19 @@ class ProviderRepository(
 
     suspend fun setEnabled(id: String, enabled: Boolean) = settings.setProviderEnabled(id, enabled)
 
+    /**
+     * Drop generated "(restored)" display suffixes where the original name is free.
+     * Only the name changes: provider ids, keys, catalogs, selections, and cache
+     * identity are keyed by id or model and are not touched.
+     */
+    suspend fun stripRestoredSuffixes(): Int {
+        val providers = current()
+        val renames = SettingsBackupPolicy.restoredSuffixRenames(providers)
+        if (renames.isEmpty()) return 0
+        save(providers.map { provider -> renames[provider.id]?.let { provider.copy(name = it) } ?: provider })
+        return renames.size
+    }
+
     suspend fun move(id: String, direction: Int, visibleIds: List<String>) =
         settings.moveProvider(id, direction, providers.first().map { it.id }, visibleIds)
 

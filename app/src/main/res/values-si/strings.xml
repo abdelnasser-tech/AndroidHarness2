@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"Models කළමනාකරණය"</string>
     <string name="settings_providers_page_cd">"සැපයුම්කරු කළමනාකරණය පිටුව"</string>
     <string name="settings_providers_title">"සැපයුම්කරුවන්"</string>
+    <string name="settings_providers_strip_restored_suffixes">(restored) උපසර්ග ඉවත් කරන්න</string>
     <string name="settings_providers_disabled_note">"අසීරු සැපයුම්කරුවන් සොයාගත හැකිය. පවතින චැට් ඔවුන්ගේ ආකෘතිය තබා ගන්න."</string>
     <string name="settings_providers_add">"සැපයුම්කරුවන් එකතු කරන්න"</string>
     <string name="settings_providers_search">"සෙවුම් සේවාදායකයින්"</string>
@@ -1385,6 +1386,18 @@
     <string name="meta_cache_retention_title">Meta 24h හැඹිලි රඳවා තැබීම</string>
     <string name="meta_cache_retention_on">ක්‍රියාත්මකයි: හැඹිලිගත කළ විමසුම් තත්ත්වය පැය 24 ක් දක්වා තබා ගන්නා ලෙස Meta වෙත ඉල්ලනු ලැබේ. අක්‍රිය කාලයෙන් පසු ලාභදායී වේ.</string>
     <string name="meta_cache_retention_off">අක්‍රියයි: 24h රඳවා තැබීමේ ඉල්ලීමක් යවනු නොලැබේ. සංවේදී කතාබස් සඳහා භාවිතා කරන්න; මතකයේ හැඹිලිගත කිරීම තවමත් අදාළ වේ.</string>
+    <string name="worldbook_title">ලෝක පොත</string>
+    <string name="worldbook_desc">.harness/skills/worldbook/entries.json වෙතින් මූල පදවලට ගැලපෙන ඇතුළත් කිරීම්, අක්ෂර 8,000 කට සීමා කර, වෙනස් වන සන්දර්භයේ අවසානයට ඇතුළත් කරයි. ඇතුළත් කිරීම්වල රහස් ගබඩා නොකරන්න.</string>
+    <string name="worldbook_status">ඇතුළත් කිරීම් %1$d ක්, කණ්ඩායම් %2$d ක</string>
+    <string name="worldbook_missing">වත්මන් වැඩබිමේ ඇතුළත් කිරීම් ගොනුවක් නැත.</string>
+    <string name="worldbook_error">ඇතුළත් කිරීම් ගොනුව කියවිය නොහැක: %1$s</string>
+    <string name="worldbook_test_query">පරීක්ෂණ පණිවිඩය</string>
+    <string name="worldbook_test_character">චරිතය (විකල්ප)</string>
+    <string name="worldbook_test_group">කණ්ඩායම (විකල්ප)</string>
+    <string name="worldbook_test_match">ගැලපීම පරීක්ෂා කරන්න</string>
+    <string name="worldbook_test_result">ගැලපෙන ඇතුළත් කිරීම් %1$d ක්, අක්ෂර %2$d ක්</string>
+    <string name="worldbook_test_none">ඇතුළත් කිරීම් කිසිවක් ඇතුළත් නොකෙරේ.</string>
+    <string name="worldbook_disabled">ලෝක පොත අක්‍රියයි. එය සක්‍රිය නම් ඇතුළත් කෙරෙන දේ පරීක්ෂණයෙන් පෙන්වයි.</string>
     <string name="functional_models_title">ක්‍රියාකාරී ආකෘති</string>
     <string name="functional_models_desc">එක් එක් ක්‍රියාව සඳහා විකල්ප සපයන්නා සහ ආකෘතිය. සකසා නැත්නම් වත්මන් ආකෘතිය උරුම වේ.</string>
     <string name="daily_backup_encrypt">මුරපදයකින් උපස්ථ සංකේතනය කරන්න</string>

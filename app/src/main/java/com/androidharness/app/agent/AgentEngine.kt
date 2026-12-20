@@ -469,6 +469,29 @@ class AgentEngine(
             options.modelCatalogs[config.id]?.firstOrNull { it.id == config.model }?.contextTokens,
             replySettings.learnedContextLimits[TextFileWrites.modelKey(config.id, config.model)], localChat))
         val agentContextEnabled = !localChat || replySettings.localModelAgentContext
+        // Native worldbook: match once, pre-dispatch, against the latest
+        // user message only. The rendered block is appended to the volatile
+        // tail below and nowhere else, so keyword changes cannot rewrite
+        // the frozen system prompt, tools, history prefix, or cache key.
+        // Personalization-off chats skip it with saved memory. A missing or
+        // invalid entries file fails closed and never blocks the turn.
+        val worldBookTail = if (agentContextEnabled && replySettings.worldBookEnabled &&
+            conversation.personalizationEnabled) {
+            withContext(kotlinx.coroutines.Dispatchers.IO) {
+                when (val loaded = com.androidharness.app.data.WorldBook.load(workspace)) {
+                    is com.androidharness.app.data.WorldBook.LoadResult.Loaded ->
+                        com.androidharness.app.data.WorldBook.matchText(
+                            book = loaded.book,
+                            latestUserText = history.lastOrNull { it.role == Role.USER }?.text.orEmpty(),
+                            characterIds = listOfNotNull(
+                                conversation.agent?.id,
+                                conversation.agent?.name,
+                            ),
+                        )
+                    else -> ""
+                }
+            }
+        } else ""
         var suppliedMemories = emptyList<com.androidharness.app.core.SuppliedMemory>()
         var memoryQuery = recentMemoryQuery(history)
         // Memory gets a share of this model's window; it shrinks with the window when a server rejects a request as too long.
@@ -688,6 +711,9 @@ class AgentEngine(
                         append("If one conflicts with the current request, follow the request and update its ID with remember(memory_id, previous_text, text). ")
                         append("Recall relevant facts before saving; reuse an existing memory instead of saving the same fact again. ")
                         append("Other-section lookup is explicit and controlled in Settings.\n").append(block)
+                    }
+                    if (worldBookTail.isNotBlank()) {
+                        append("\n\n").append(worldBookTail)
                     }
                     // Hook text rides the volatile tail only; start notes
                     // once, drained/prompt instructions exactly once.

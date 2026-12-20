@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"Modelle verwalten"</string>
     <string name="settings_providers_page_cd">"Seite zur Anbieterverwaltung"</string>
     <string name="settings_providers_title">"Anbieter"</string>
+    <string name="settings_providers_strip_restored_suffixes">(restored)-Suffixe entfernen</string>
     <string name="settings_providers_disabled_note">"Deaktivierte Anbieter bleiben durchsuchbar. Bestehende Chats behalten ihr Modell."</string>
     <string name="settings_providers_add">"Anbieter hinzufügen"</string>
     <string name="settings_providers_search">"Anbieter suchen"</string>
@@ -1385,6 +1386,18 @@
     <string name="meta_cache_retention_title">Meta 24h-Cache-Aufbewahrung</string>
     <string name="meta_cache_retention_on">Ein: Meta wird gebeten, den zwischengespeicherten Prompt-Status bis zu 24 Stunden aufzubewahren. Günstiger nach Leerlaufphasen.</string>
     <string name="meta_cache_retention_off">Aus: Es wird keine Anfrage zur 24h-Aufbewahrung gesendet. Für sensible Chats verwenden; Zwischenspeicherung im Arbeitsspeicher gilt weiterhin.</string>
+    <string name="worldbook_title">Weltbuch</string>
+    <string name="worldbook_desc">Fügt Einträge mit übereinstimmenden Schlüsselwörtern aus .harness/skills/worldbook/entries.json in das veränderliche Ende des Kontexts ein, begrenzt auf 8,000 Zeichen. Speichern Sie keine Geheimnisse in Einträgen.</string>
+    <string name="worldbook_status">%1$d Einträge in %2$d Gruppen</string>
+    <string name="worldbook_missing">Keine Eintragsdatei im aktuellen Arbeitsbereich.</string>
+    <string name="worldbook_error">Eintragsdatei konnte nicht gelesen werden: %1$s</string>
+    <string name="worldbook_test_query">Testnachricht</string>
+    <string name="worldbook_test_character">Charakter (optional)</string>
+    <string name="worldbook_test_group">Gruppe (optional)</string>
+    <string name="worldbook_test_match">Übereinstimmung testen</string>
+    <string name="worldbook_test_result">%1$d übereinstimmende Einträge, %2$d Zeichen</string>
+    <string name="worldbook_test_none">Es würden keine Einträge eingefügt.</string>
+    <string name="worldbook_disabled">Das Weltbuch ist aus. Der Test zeigt, was eingefügt würde, wenn es an wäre.</string>
     <string name="functional_models_title">Funktionale Modelle</string>
     <string name="functional_models_desc">Optionaler Anbieter und optionales Modell pro Funktion. Nicht festgelegt bedeutet, dass das aktuelle Modell übernommen wird.</string>
     <string name="daily_backup_encrypt">Sicherungen mit einem Passwort verschlüsseln</string>

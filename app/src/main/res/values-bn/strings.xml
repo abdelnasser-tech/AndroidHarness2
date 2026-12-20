@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"মডেল পরিচালনা করুন"</string>
     <string name="settings_providers_page_cd">"প্রদানকারী ম্যানেজার পৃষ্ঠা"</string>
     <string name="settings_providers_title">"প্রদানকারী"</string>
+    <string name="settings_providers_strip_restored_suffixes">(restored) প্রত্যয় সরান</string>
     <string name="settings_providers_disabled_note">"অক্ষম প্রদানকারী অনুসন্ধানযোগ্য থাকুন। বিদ্যমান চ্যাট তাদের মডেল রাখা."</string>
     <string name="settings_providers_add">"প্রদানকারী যোগ করুন"</string>
     <string name="settings_providers_search">"অনুসন্ধান প্রদানকারী"</string>
@@ -1385,6 +1386,18 @@
     <string name="meta_cache_retention_title">Meta 24h ক্যাশ ধরে রাখা</string>
     <string name="meta_cache_retention_on">চালু: Meta-কে ক্যাশ করা প্রম্পটের অবস্থা 24 ঘণ্টা পর্যন্ত ধরে রাখতে বলা হয়। নিষ্ক্রিয় বিরতির পর খরচ কম হয়।</string>
     <string name="meta_cache_retention_off">বন্ধ: কোনো 24h ধরে রাখার অনুরোধ পাঠানো হয় না। সংবেদনশীল চ্যাটে ব্যবহার করুন; মেমরিতে ক্যাশ করা তখনও প্রযোজ্য থাকে।</string>
+    <string name="worldbook_title">বিশ্ব বই</string>
+    <string name="worldbook_desc">.harness/skills/worldbook/entries.json থেকে কীওয়ার্ডের সঙ্গে মেলা এন্ট্রিগুলো প্রসঙ্গের পরিবর্তনশীল শেষ অংশে যোগ করে, সর্বোচ্চ 8,000 অক্ষর পর্যন্ত। এন্ট্রিতে গোপন তথ্য সংরক্ষণ করবেন না।</string>
+    <string name="worldbook_status">%1$dটি এন্ট্রি, %2$dটি গ্রুপে</string>
+    <string name="worldbook_missing">বর্তমান ওয়ার্কস্পেসে কোনো এন্ট্রি ফাইল নেই।</string>
+    <string name="worldbook_error">এন্ট্রি ফাইল পড়া যায়নি: %1$s</string>
+    <string name="worldbook_test_query">পরীক্ষার বার্তা</string>
+    <string name="worldbook_test_character">চরিত্র (ঐচ্ছিক)</string>
+    <string name="worldbook_test_group">গ্রুপ (ঐচ্ছিক)</string>
+    <string name="worldbook_test_match">মিল পরীক্ষা করুন</string>
+    <string name="worldbook_test_result">মেলা এন্ট্রি %1$dটি, %2$d অক্ষর</string>
+    <string name="worldbook_test_none">কোনো এন্ট্রি যোগ করা হবে না।</string>
+    <string name="worldbook_disabled">বিশ্ব বই বন্ধ আছে। চালু থাকলে কী যোগ করা হতো তা পরীক্ষায় দেখা যায়।</string>
     <string name="functional_models_title">কার্যকরী মডেল</string>
     <string name="functional_models_desc">প্রতিটি কাজের জন্য ঐচ্ছিক প্রদানকারী ও মডেল। সেট না করা থাকলে বর্তমান মডেলই ব্যবহৃত হয়।</string>
     <string name="daily_backup_encrypt">পাসওয়ার্ড দিয়ে ব্যাকআপ এনক্রিপ্ট করুন</string>

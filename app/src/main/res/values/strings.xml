@@ -332,6 +332,7 @@
     <string name="settings_provider_manage_models">Manage models</string>
     <string name="settings_providers_page_cd">provider manager page</string>
     <string name="settings_providers_title">Providers</string>
+    <string name="settings_providers_strip_restored_suffixes">Remove (restored) suffixes</string>
     <string name="settings_providers_disabled_note">Disabled providers stay searchable. Existing chats keep their model.</string>
     <string name="settings_providers_add">Add provider</string>
     <string name="settings_providers_search">Search providers</string>
@@ -500,6 +501,18 @@
     <string name="meta_cache_retention_title">Meta 24h cache retention</string>
     <string name="meta_cache_retention_on">On: Meta is asked to keep cached prompt state up to 24 hours. Cheaper after idle gaps.</string>
     <string name="meta_cache_retention_off">Off: no 24h retention request is sent. Use for sensitive chats; in-memory caching still applies.</string>
+    <string name="worldbook_title">Worldbook</string>
+    <string name="worldbook_desc">Inject keyword-matched entries from .harness/skills/worldbook/entries.json into the volatile context tail, capped at 8,000 characters. Do not store secrets in entries.</string>
+    <string name="worldbook_status">%1$d entries in %2$d groups</string>
+    <string name="worldbook_missing">No entries file in the current workspace.</string>
+    <string name="worldbook_error">Could not read the entries file: %1$s</string>
+    <string name="worldbook_test_query">Test message</string>
+    <string name="worldbook_test_character">Character (optional)</string>
+    <string name="worldbook_test_group">Group (optional)</string>
+    <string name="worldbook_test_match">Test match</string>
+    <string name="worldbook_test_result">%1$d matched entries, %2$d characters</string>
+    <string name="worldbook_test_none">No entries would be injected.</string>
+    <string name="worldbook_disabled">Worldbook is off. Test shows what would be injected if it were on.</string>
     <string name="functional_models_title">Functional models</string>
     <string name="functional_models_desc">Optional provider and model per function. Unset inherits the current model.</string>
     <string name="daily_backup_desc">Backs up chats every day to Download/AndroidHarness2/backups, or a folder you choose. By default this archive is not encrypted, like the manual chat backup. Turn on encryption below to password-protect it instead. API keys and credentials are never included. Settings, workspace files, skills and plugins are not part of this backup.</string>

@@ -41,6 +41,49 @@ class BackupProvider(val config: ProviderConfig, val customModels: List<String> 
 
 /** Local models and device sign-ins are not portable API connections. */
 object SettingsBackupPolicy {
+    private val restoredSuffix = Regex("""^(.*\S)\s+\(restored(?:\s+\d+)?\)$""")
+
+    private fun normalizedProviderName(name: String): String = name.trim().lowercase(java.util.Locale.ROOT)
+
+    /** The display name without one generated restore suffix, or null when there is none. */
+    fun withoutRestoredSuffix(name: String): String? =
+        restoredSuffix.matchEntire(name.trim())?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Name for a provider being restored. The original name is kept whenever it is free,
+     * including when an older restore already added the suffix. The suffix is only a
+     * collision marker, numbered when that marker is taken too.
+     */
+    fun restoredProviderName(originalName: String, existingNames: Collection<String>): String {
+        val base = withoutRestoredSuffix(originalName) ?: originalName.trim()
+        val taken = existingNames.mapTo(mutableSetOf(), ::normalizedProviderName)
+        if (normalizedProviderName(base) !in taken) return base
+        var candidate = "$base (restored)"
+        var suffix = 2
+        while (normalizedProviderName(candidate) in taken) {
+            candidate = "$base (restored ${suffix++})"
+        }
+        return candidate
+    }
+
+    /**
+     * Existing providers that can drop a generated restore suffix without colliding.
+     * Returns provider id to new display name; ids and every other field stay untouched.
+     */
+    fun restoredSuffixRenames(providers: List<ProviderConfig>): Map<String, String> {
+        val taken = providers.mapTo(mutableSetOf()) { normalizedProviderName(it.name) }
+        val renames = linkedMapOf<String, String>()
+        providers.forEach { provider ->
+            if (provider.id == HarnessProvider.ID || isLocal(provider) ||
+                com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(provider.id)) return@forEach
+            val base = withoutRestoredSuffix(provider.name) ?: return@forEach
+            if (normalizedProviderName(base) in taken) return@forEach
+            renames[provider.id] = base
+            taken += normalizedProviderName(base)
+        }
+        return renames
+    }
+
     private fun isLocal(config: ProviderConfig): Boolean =
         LocalModelCatalog.isLocal(config.id) || config.baseUrl.startsWith("local://")
 
@@ -283,9 +326,12 @@ class SettingsBackup(private val c: AppContainer) {
         SettingsBackupValidation.validate(file)
         require(c.runManager.runningSessionIds.value.isEmpty()) { "Stop running tasks before restoring settings." }
         val ids = mutableMapOf(HarnessProvider.ID to HarnessProvider.ID)
+        val takenNames = c.providers.providers.first().mapTo(mutableListOf()) { it.name }
         file.providers.filterNot { it.config.id == HarnessProvider.ID }.forEach { entry ->
             val p = entry.config
-            val restored = c.providers.add(p.name + " (restored)", p.type, p.baseUrl, p.model, entry.apiKey.orEmpty(), entry.headers)
+            val restoredName = SettingsBackupPolicy.restoredProviderName(p.name, takenNames)
+            takenNames += restoredName
+            val restored = c.providers.add(restoredName, p.type, p.baseUrl, p.model, entry.apiKey.orEmpty(), entry.headers)
             ids[p.id] = restored.id
             c.providers.saveControls(restored, entry.keyPool, entry.proxy)
             entry.customModels.forEach { c.providers.addCustomModel(restored.id, it) }

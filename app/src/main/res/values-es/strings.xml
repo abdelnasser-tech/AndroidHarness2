@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"Gestionar modelos"</string>
     <string name="settings_providers_page_cd">"página del gestor de proveedores"</string>
     <string name="settings_providers_title">"Proveedores"</string>
+    <string name="settings_providers_strip_restored_suffixes">Quitar sufijos (restored)</string>
     <string name="settings_providers_disabled_note">"Los proveedores desactivados siguen siendo buscables. Los chats existentes mantienen su modelo."</string>
     <string name="settings_providers_add">"Añadir proveedor"</string>
     <string name="settings_providers_search">"Buscar proveedores"</string>
@@ -1385,6 +1386,18 @@
     <string name="meta_cache_retention_title">Retención de caché de Meta de 24h</string>
     <string name="meta_cache_retention_on">Activado: se pide a Meta que conserve el estado del prompt en caché hasta 24 horas. Más económico tras periodos de inactividad.</string>
     <string name="meta_cache_retention_off">Desactivado: no se envía ninguna solicitud de retención de 24h. Úsalo para chats sensibles; la caché en memoria sigue aplicándose.</string>
+    <string name="worldbook_title">Libro del mundo</string>
+    <string name="worldbook_desc">Inyecta entradas que coinciden con palabras clave desde .harness/skills/worldbook/entries.json en la parte final volátil del contexto, con un límite de 8,000 caracteres. No almacenes secretos en las entradas.</string>
+    <string name="worldbook_status">%1$d entradas en %2$d grupos</string>
+    <string name="worldbook_missing">No hay archivo de entradas en el espacio de trabajo actual.</string>
+    <string name="worldbook_error">No se pudo leer el archivo de entradas: %1$s</string>
+    <string name="worldbook_test_query">Mensaje de prueba</string>
+    <string name="worldbook_test_character">Personaje (opcional)</string>
+    <string name="worldbook_test_group">Grupo (opcional)</string>
+    <string name="worldbook_test_match">Probar coincidencia</string>
+    <string name="worldbook_test_result">%1$d entradas coincidentes, %2$d caracteres</string>
+    <string name="worldbook_test_none">No se inyectaría ninguna entrada.</string>
+    <string name="worldbook_disabled">El Libro del mundo está desactivado. La prueba muestra lo que se inyectaría si estuviera activado.</string>
     <string name="functional_models_title">Modelos funcionales</string>
     <string name="functional_models_desc">Proveedor y modelo opcionales por función. Si no se establece, hereda el modelo actual.</string>
     <string name="daily_backup_encrypt">Cifrar las copias con una contraseña</string>

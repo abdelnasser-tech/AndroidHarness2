@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"Quản lý mô hình"</string>
     <string name="settings_providers_page_cd">"trang quản lý nhà cung cấp"</string>
     <string name="settings_providers_title">"Nhà cung cấp"</string>
+    <string name="settings_providers_strip_restored_suffixes">Xóa hậu tố (restored)</string>
     <string name="settings_providers_disabled_note">"Các nhà cung cấp bị vô hiệu hóa vẫn có thể tìm kiếm được. Các cuộc trò chuyện hiện có vẫn giữ nguyên mô hình của họ."</string>
     <string name="settings_providers_add">"Thêm nhà cung cấp"</string>
     <string name="settings_providers_search">"Tìm kiếm nhà cung cấp"</string>
@@ -1372,6 +1373,18 @@
     <string name="meta_cache_retention_title">Giữ bộ nhớ đệm Meta trong 24h</string>
     <string name="meta_cache_retention_on">Bật: Meta được yêu cầu giữ trạng thái prompt đã lưu trong bộ nhớ đệm tối đa 24 giờ. Rẻ hơn sau thời gian không hoạt động.</string>
     <string name="meta_cache_retention_off">Tắt: không gửi yêu cầu giữ trong 24h. Dùng cho các cuộc trò chuyện nhạy cảm; bộ nhớ đệm trong bộ nhớ vẫn áp dụng.</string>
+    <string name="worldbook_title">Sách thế giới</string>
+    <string name="worldbook_desc">Chèn các mục khớp từ khóa từ .harness/skills/worldbook/entries.json vào phần cuối biến động của ngữ cảnh, giới hạn ở 8,000 ký tự. Không lưu bí mật trong các mục.</string>
+    <string name="worldbook_status">%1$d mục trong %2$d nhóm</string>
+    <string name="worldbook_missing">Không có tệp mục trong không gian làm việc hiện tại.</string>
+    <string name="worldbook_error">Không thể đọc tệp mục: %1$s</string>
+    <string name="worldbook_test_query">Tin nhắn kiểm tra</string>
+    <string name="worldbook_test_character">Nhân vật (tùy chọn)</string>
+    <string name="worldbook_test_group">Nhóm (tùy chọn)</string>
+    <string name="worldbook_test_match">Kiểm tra khớp</string>
+    <string name="worldbook_test_result">%1$d mục khớp, %2$d ký tự</string>
+    <string name="worldbook_test_none">Không có mục nào sẽ được chèn.</string>
+    <string name="worldbook_disabled">Sách thế giới đang tắt. Kiểm tra cho thấy nội dung sẽ được chèn nếu bật.</string>
     <string name="functional_models_title">Mô hình chức năng</string>
     <string name="functional_models_desc">Nhà cung cấp và mô hình tùy chọn cho mỗi chức năng. Nếu không đặt, sẽ kế thừa mô hình hiện tại.</string>
     <string name="daily_backup_encrypt">Mã hóa bản sao lưu bằng mật khẩu</string>

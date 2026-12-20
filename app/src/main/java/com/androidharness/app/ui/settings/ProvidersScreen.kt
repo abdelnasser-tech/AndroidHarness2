@@ -85,6 +85,11 @@ fun ProvidersScreen(
                 item {
                     FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         TextButton(onClick = { controlsFor = null; showControls = true }) { Text(stringResource(R.string.provider_global_proxy_action)) }
+                        if (com.androidharness.app.data.SettingsBackupPolicy.restoredSuffixRenames(providers).isNotEmpty()) {
+                            TextButton(enabled = !selection.busy, onClick = {
+                                scope.launch { container.providers.stripRestoredSuffixes() }
+                            }) { Text(stringResource(R.string.settings_providers_strip_restored_suffixes)) }
+                        }
                         TextButton(enabled = !selection.busy, onClick = {
                             if (selection.selecting) selection.done() else selection.selecting = true
                         }) { Text(if (selection.selecting) uiContext.getString(R.string.settings_action_done) else uiContext.getString(R.string.ui_select_providers)) }

@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"จัดการโมเดล"</string>
     <string name="settings_providers_page_cd">"หน้าผู้จัดการผู้ให้บริการ"</string>
     <string name="settings_providers_title">"ผู้ให้บริการ"</string>
+    <string name="settings_providers_strip_restored_suffixes">ลบส่วนต่อท้าย (restored)</string>
     <string name="settings_providers_disabled_note">"ผู้ให้บริการที่พิการสามารถค้นหาได้ แชทที่มีอยู่จะเก็บโมเดลไว้"</string>
     <string name="settings_providers_add">"เพิ่มผู้ให้บริการ"</string>
     <string name="settings_providers_search">"ผู้ให้บริการค้นหา"</string>
@@ -1372,6 +1373,18 @@
     <string name="meta_cache_retention_title">การเก็บแคชของ Meta ไว้ 24h</string>
     <string name="meta_cache_retention_on">เปิด: ขอให้ Meta เก็บสถานะพรอมต์ที่แคชไว้ได้นานถึง 24 ชั่วโมง ค่าใช้จ่ายจะถูกลงหลังช่วงที่ไม่ได้ใช้งาน</string>
     <string name="meta_cache_retention_off">ปิด: ไม่ส่งคำขอเก็บไว้ 24h ใช้สำหรับแชตที่ละเอียดอ่อน การแคชในหน่วยความจำยังคงใช้อยู่</string>
+    <string name="worldbook_title">หนังสือโลก</string>
+    <string name="worldbook_desc">แทรกรายการที่ตรงกับคำหลักจาก .harness/skills/worldbook/entries.json ลงในส่วนท้ายของบริบทที่เปลี่ยนแปลงได้ โดยจำกัดที่ 8,000 อักขระ อย่าเก็บความลับไว้ในรายการ</string>
+    <string name="worldbook_status">%1$d รายการใน %2$d กลุ่ม</string>
+    <string name="worldbook_missing">ไม่มีไฟล์รายการในพื้นที่ทำงานปัจจุบัน</string>
+    <string name="worldbook_error">ไม่สามารถอ่านไฟล์รายการได้: %1$s</string>
+    <string name="worldbook_test_query">ข้อความทดสอบ</string>
+    <string name="worldbook_test_character">ตัวละคร (ไม่บังคับ)</string>
+    <string name="worldbook_test_group">กลุ่ม (ไม่บังคับ)</string>
+    <string name="worldbook_test_match">ทดสอบการจับคู่</string>
+    <string name="worldbook_test_result">รายการที่ตรงกัน %1$d รายการ, %2$d อักขระ</string>
+    <string name="worldbook_test_none">จะไม่มีการแทรกใดๆ</string>
+    <string name="worldbook_disabled">หนังสือโลกปิดอยู่ การทดสอบจะแสดงสิ่งที่จะถูกแทรกหากเปิดอยู่</string>
     <string name="functional_models_title">โมเดลตามฟังก์ชัน</string>
     <string name="functional_models_desc">ผู้ให้บริการและโมเดลที่เป็นตัวเลือกสำหรับแต่ละฟังก์ชัน หากไม่ได้ตั้งค่า จะใช้โมเดลปัจจุบัน</string>
     <string name="daily_backup_encrypt">เข้ารหัสข้อมูลสำรองด้วยรหัสผ่าน</string>

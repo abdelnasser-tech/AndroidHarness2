@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"Modelleri yönet"</string>
     <string name="settings_providers_page_cd">"sağlayıcı yöneticisi sayfası"</string>
     <string name="settings_providers_title">"Sağlayıcılar"</string>
+    <string name="settings_providers_strip_restored_suffixes">(restored) son eklerini kaldır</string>
     <string name="settings_providers_disabled_note">"Devre dışı bırakılan sağlayıcılar aranabilir durumda kalır. Mevcut sohbetler modellerini korur."</string>
     <string name="settings_providers_add">"Sağlayıcı ekle"</string>
     <string name="settings_providers_search">"Arama sağlayıcıları"</string>
@@ -1385,6 +1386,18 @@
     <string name="meta_cache_retention_title">Meta 24h önbellek saklama</string>
     <string name="meta_cache_retention_on">Açık: Meta\'dan önbelleğe alınmış prompt durumunu 24 saate kadar saklaması istenir. Boşta kalma aralıklarından sonra daha ucuzdur.</string>
     <string name="meta_cache_retention_off">Kapalı: 24h saklama isteği gönderilmez. Hassas sohbetler için kullanın; bellekte önbelleğe alma yine de uygulanır.</string>
+    <string name="worldbook_title">Dünya Kitabı</string>
+    <string name="worldbook_desc">.harness/skills/worldbook/entries.json dosyasındaki anahtar kelimeyle eşleşen girdileri, 8,000 karakterle sınırlı olarak bağlamın değişken sonuna ekler. Girdilerde gizli bilgi saklamayın.</string>
+    <string name="worldbook_status">%1$d girdi, %2$d grup</string>
+    <string name="worldbook_missing">Geçerli çalışma alanında girdi dosyası yok.</string>
+    <string name="worldbook_error">Girdi dosyası okunamadı: %1$s</string>
+    <string name="worldbook_test_query">Test mesajı</string>
+    <string name="worldbook_test_character">Karakter (isteğe bağlı)</string>
+    <string name="worldbook_test_group">Grup (isteğe bağlı)</string>
+    <string name="worldbook_test_match">Eşleşmeyi test et</string>
+    <string name="worldbook_test_result">%1$d eşleşen girdi, %2$d karakter</string>
+    <string name="worldbook_test_none">Hiçbir girdi eklenmezdi.</string>
+    <string name="worldbook_disabled">Dünya Kitabı kapalı. Test, açık olsaydı neyin ekleneceğini gösterir.</string>
     <string name="functional_models_title">İşlevsel modeller</string>
     <string name="functional_models_desc">İşlev başına isteğe bağlı sağlayıcı ve model. Ayarlanmazsa geçerli modeli devralır.</string>
     <string name="daily_backup_encrypt">Yedekleri parolayla şifrele</string>

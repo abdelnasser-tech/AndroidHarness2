@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"மாதிரிகளை நிர்வகிக்கவும்"</string>
     <string name="settings_providers_page_cd">"வழங்குநர் மேலாளர் பக்கம்"</string>
     <string name="settings_providers_title">"வழங்குபவர்கள்"</string>
+    <string name="settings_providers_strip_restored_suffixes">(restored) பின்னொட்டுகளை நீக்கு</string>
     <string name="settings_providers_disabled_note">"முடக்கப்பட்ட வழங்குநர்கள் தேடக்கூடிய நிலையில் இருக்கிறார்கள். ஏற்கனவே உள்ள அரட்டைகள் அவற்றின் மாதிரியை வைத்திருக்கின்றன."</string>
     <string name="settings_providers_add">"வழங்குநரைச் சேர்க்கவும்"</string>
     <string name="settings_providers_search">"தேடல் வழங்குநர்கள்"</string>
@@ -1385,6 +1386,18 @@
     <string name="meta_cache_retention_title">Meta 24h கேச் தக்கவைப்பு</string>
     <string name="meta_cache_retention_on">இயக்கத்தில்: கேச் செய்யப்பட்ட ப்ராம்ப்ட் நிலையை 24 மணி நேரம் வரை வைத்திருக்க Meta கேட்கப்படுகிறது. செயலற்ற இடைவெளிகளுக்குப் பிறகு மலிவானது.</string>
     <string name="meta_cache_retention_off">முடக்கத்தில்: 24h தக்கவைப்பு கோரிக்கை எதுவும் அனுப்பப்படாது. உணர்திறன் மிக்க உரையாடல்களுக்குப் பயன்படுத்தவும்; நினைவகத்தில் கேச் செய்வது தொடர்ந்து பொருந்தும்.</string>
+    <string name="worldbook_title">உலகப் புத்தகம்</string>
+    <string name="worldbook_desc">.harness/skills/worldbook/entries.json இலிருந்து முக்கியச்சொல்லுடன் பொருந்தும் உள்ளீடுகளை, 8,000 எழுத்துகளுக்கு வரம்பிட்டு, மாறும் சூழலின் இறுதிப் பகுதியில் செலுத்துகிறது. உள்ளீடுகளில் ரகசியங்களைச் சேமிக்காதீர்கள்.</string>
+    <string name="worldbook_status">%1$d உள்ளீடுகள், %2$d குழுக்கள்</string>
+    <string name="worldbook_missing">தற்போதைய பணியிடத்தில் உள்ளீட்டுக் கோப்பு இல்லை.</string>
+    <string name="worldbook_error">உள்ளீட்டுக் கோப்பைப் படிக்க முடியவில்லை: %1$s</string>
+    <string name="worldbook_test_query">சோதனைச் செய்தி</string>
+    <string name="worldbook_test_character">கதாபாத்திரம் (விருப்பம்)</string>
+    <string name="worldbook_test_group">குழு (விருப்பம்)</string>
+    <string name="worldbook_test_match">பொருத்தத்தைச் சோதி</string>
+    <string name="worldbook_test_result">பொருந்தும் உள்ளீடுகள் %1$d, %2$d எழுத்துகள்</string>
+    <string name="worldbook_test_none">எந்த உள்ளீடும் செலுத்தப்படாது.</string>
+    <string name="worldbook_disabled">உலகப் புத்தகம் அணைக்கப்பட்டுள்ளது. இயக்கத்தில் இருந்தால் என்ன செலுத்தப்படும் என்பதைச் சோதனை காட்டுகிறது.</string>
     <string name="functional_models_title">செயல்பாட்டு மாதிரிகள்</string>
     <string name="functional_models_desc">ஒவ்வொரு செயல்பாட்டிற்கும் விருப்பமான வழங்குநர் மற்றும் மாதிரி. அமைக்காவிட்டால் தற்போதைய மாதிரியையே பெறும்.</string>
     <string name="daily_backup_encrypt">கடவுச்சொல்லால் காப்புப்பிரதிகளை மறைகுறியாக்கு</string>

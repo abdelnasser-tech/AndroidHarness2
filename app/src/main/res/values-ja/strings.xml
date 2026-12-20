@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"モデルを管理"</string>
     <string name="settings_providers_page_cd">"プロバイダーマネージャーページ"</string>
     <string name="settings_providers_title">"プロバイダー"</string>
+    <string name="settings_providers_strip_restored_suffixes">(restored) 接尾辞を削除</string>
     <string name="settings_providers_disabled_note">"無効なプロバイダーは検索可能です。既存のチャットはモデルを保持します。"</string>
     <string name="settings_providers_add">"プロバイダーを追加"</string>
     <string name="settings_providers_search">"プロバイダーを検索"</string>
@@ -1372,6 +1373,18 @@
     <string name="meta_cache_retention_title">Meta 24h キャッシュ保持</string>
     <string name="meta_cache_retention_on">オン: Metaに、キャッシュされたプロンプトの状態を最大24時間保持するよう要求します。アイドル期間の後でも安くなります。</string>
     <string name="meta_cache_retention_off">オフ: 24h保持リクエストは送信されません。機密性の高いチャットに使用してください。メモリ内キャッシュは引き続き適用されます。</string>
+    <string name="worldbook_title">ワールドブック</string>
+    <string name="worldbook_desc">.harness/skills/worldbook/entries.json からキーワードに一致するエントリを、変化するコンテキストの末尾に最大 8,000 文字まで注入します。エントリに秘密情報を保存しないでください。</string>
+    <string name="worldbook_status">%1$d 件のエントリ、%2$d グループ</string>
+    <string name="worldbook_missing">現在のワークスペースにエントリファイルがありません。</string>
+    <string name="worldbook_error">エントリファイルを読み取れませんでした: %1$s</string>
+    <string name="worldbook_test_query">テストメッセージ</string>
+    <string name="worldbook_test_character">キャラクター（任意）</string>
+    <string name="worldbook_test_group">グループ（任意）</string>
+    <string name="worldbook_test_match">一致をテスト</string>
+    <string name="worldbook_test_result">一致したエントリ %1$d 件、%2$d 文字</string>
+    <string name="worldbook_test_none">注入されるエントリはありません。</string>
+    <string name="worldbook_disabled">ワールドブックはオフです。テストでは、オンの場合に注入される内容が表示されます。</string>
     <string name="functional_models_title">機能別モデル</string>
     <string name="functional_models_desc">機能ごとに任意のプロバイダーとモデルを設定できます。未設定の場合は現在のモデルを引き継ぎます。</string>
     <string name="daily_backup_encrypt">パスワードでバックアップを暗号化する</string>

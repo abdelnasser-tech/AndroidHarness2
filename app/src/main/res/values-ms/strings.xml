@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"Urus model"</string>
     <string name="settings_providers_page_cd">"halaman pengurus pembekal"</string>
     <string name="settings_providers_title">"Pembekal"</string>
+    <string name="settings_providers_strip_restored_suffixes">Alih keluar akhiran (restored)</string>
     <string name="settings_providers_disabled_note">"Pembekal yang kurang upaya kekal boleh dicari. Sembang sedia ada mengekalkan model mereka."</string>
     <string name="settings_providers_add">"Tambah pembekal"</string>
     <string name="settings_providers_search">"Penyedia carian"</string>
@@ -1372,6 +1373,18 @@
     <string name="meta_cache_retention_title">Pengekalan cache Meta 24h</string>
     <string name="meta_cache_retention_on">Hidup: Meta diminta menyimpan keadaan prompt yang dicache sehingga 24 jam. Lebih murah selepas tempoh tidak aktif.</string>
     <string name="meta_cache_retention_off">Mati: tiada permintaan pengekalan 24h dihantar. Gunakan untuk sembang sensitif; cache dalam memori masih terpakai.</string>
+    <string name="worldbook_title">Buku Dunia</string>
+    <string name="worldbook_desc">Menyuntik entri yang sepadan dengan kata kunci daripada .harness/skills/worldbook/entries.json ke bahagian akhir konteks yang berubah, dihadkan kepada 8,000 aksara. Jangan simpan rahsia dalam entri.</string>
+    <string name="worldbook_status">%1$d entri dalam %2$d kumpulan</string>
+    <string name="worldbook_missing">Tiada fail entri dalam ruang kerja semasa.</string>
+    <string name="worldbook_error">Tidak dapat membaca fail entri: %1$s</string>
+    <string name="worldbook_test_query">Mesej ujian</string>
+    <string name="worldbook_test_character">Watak (pilihan)</string>
+    <string name="worldbook_test_group">Kumpulan (pilihan)</string>
+    <string name="worldbook_test_match">Uji padanan</string>
+    <string name="worldbook_test_result">%1$d entri sepadan, %2$d aksara</string>
+    <string name="worldbook_test_none">Tiada entri akan disuntik.</string>
+    <string name="worldbook_disabled">Buku Dunia dimatikan. Ujian menunjukkan apa yang akan disuntik jika ia dihidupkan.</string>
     <string name="functional_models_title">Model fungsian</string>
     <string name="functional_models_desc">Pembekal dan model pilihan bagi setiap fungsi. Jika tidak ditetapkan, ia mewarisi model semasa.</string>
     <string name="daily_backup_encrypt">Sulitkan sandaran dengan kata laluan</string>

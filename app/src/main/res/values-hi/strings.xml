@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"मॉडल प्रबंधित करें"</string>
     <string name="settings_providers_page_cd">"प्रदाता प्रबंधक पृष्ठ"</string>
     <string name="settings_providers_title">"प्रदाता"</string>
+    <string name="settings_providers_strip_restored_suffixes">(restored) प्रत्यय हटाएँ</string>
     <string name="settings_providers_disabled_note">"अक्षम प्रदाता खोज योग्य बने रहते हैं। मौजूदा चैट अपना मॉडल बनाए रखती हैं."</string>
     <string name="settings_providers_add">"प्रदाता जोड़ें"</string>
     <string name="settings_providers_search">"प्रदाता खोजें"</string>
@@ -1385,6 +1386,18 @@
     <string name="meta_cache_retention_title">Meta 24h कैश प्रतिधारण</string>
     <string name="meta_cache_retention_on">चालू: Meta से कैश की गई प्रॉम्प्ट स्थिति को 24 घंटे तक रखने के लिए कहा जाता है। निष्क्रिय अंतराल के बाद सस्ता पड़ता है।</string>
     <string name="meta_cache_retention_off">बंद: कोई 24h प्रतिधारण अनुरोध नहीं भेजा जाता। संवेदनशील चैट के लिए उपयोग करें; मेमोरी में कैशिंग फिर भी लागू रहती है।</string>
+    <string name="worldbook_title">विश्व पुस्तक</string>
+    <string name="worldbook_desc">.harness/skills/worldbook/entries.json से कीवर्ड से मेल खाने वाली प्रविष्टियों को संदर्भ के परिवर्तनशील अंतिम भाग में डालता है, जिसकी सीमा 8,000 वर्ण है। प्रविष्टियों में रहस्य संग्रहीत न करें।</string>
+    <string name="worldbook_status">%1$d प्रविष्टियाँ, %2$d समूहों में</string>
+    <string name="worldbook_missing">वर्तमान कार्यक्षेत्र में कोई प्रविष्टि फ़ाइल नहीं है।</string>
+    <string name="worldbook_error">प्रविष्टि फ़ाइल पढ़ी नहीं जा सकी: %1$s</string>
+    <string name="worldbook_test_query">परीक्षण संदेश</string>
+    <string name="worldbook_test_character">पात्र (वैकल्पिक)</string>
+    <string name="worldbook_test_group">समूह (वैकल्पिक)</string>
+    <string name="worldbook_test_match">मिलान का परीक्षण करें</string>
+    <string name="worldbook_test_result">%1$d मेल खाने वाली प्रविष्टियाँ, %2$d वर्ण</string>
+    <string name="worldbook_test_none">कोई प्रविष्टि नहीं डाली जाएगी।</string>
+    <string name="worldbook_disabled">विश्व पुस्तक बंद है। परीक्षण दिखाता है कि चालू होने पर क्या डाला जाता।</string>
     <string name="functional_models_title">कार्यात्मक मॉडल</string>
     <string name="functional_models_desc">प्रत्येक कार्य के लिए वैकल्पिक प्रदाता और मॉडल। सेट न होने पर वर्तमान मॉडल ही लागू होता है।</string>
     <string name="daily_backup_encrypt">पासवर्ड से बैकअप एन्क्रिप्ट करें</string>

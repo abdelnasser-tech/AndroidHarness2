@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"مدل ها را مدیریت کنید"</string>
     <string name="settings_providers_page_cd">"صفحه مدیر ارائه دهنده"</string>
     <string name="settings_providers_title">"ارائه دهندگان"</string>
+    <string name="settings_providers_strip_restored_suffixes">حذف پسوندهای (restored)</string>
     <string name="settings_providers_disabled_note">"ارائه دهندگان غیرفعال قابل جستجو هستند. گفتگوهای موجود مدل خود را حفظ می کنند."</string>
     <string name="settings_providers_add">"ارائه دهنده را اضافه کنید"</string>
     <string name="settings_providers_search">"جستجوی ارائه دهندگان"</string>
@@ -1385,6 +1386,18 @@
     <string name="meta_cache_retention_title">نگهداری حافظه پنهان Meta به مدت 24h</string>
     <string name="meta_cache_retention_on">روشن: از Meta خواسته می‌شود وضعیت اعلان ذخیره‌شده در حافظه پنهان را تا 24 ساعت نگه دارد. پس از وقفه‌های بی‌کاری ارزان‌تر است.</string>
     <string name="meta_cache_retention_off">خاموش: هیچ درخواست نگهداری 24h ارسال نمی‌شود. برای گفتگوهای حساس استفاده کنید؛ حافظه پنهان درون حافظه همچنان اعمال می‌شود.</string>
+    <string name="worldbook_title">کتاب جهان</string>
+    <string name="worldbook_desc">ورودی‌های منطبق با کلیدواژه از .harness/skills/worldbook/entries.json را به بخش پایانی متغیر زمینه تزریق می‌کند، با سقف 8,000 نویسه. اسرار را در ورودی‌ها ذخیره نکنید.</string>
+    <string name="worldbook_status">%1$d ورودی در %2$d گروه</string>
+    <string name="worldbook_missing">هیچ فایل ورودی‌ای در فضای کاری فعلی وجود ندارد.</string>
+    <string name="worldbook_error">خواندن فایل ورودی‌ها ممکن نشد: %1$s</string>
+    <string name="worldbook_test_query">پیام آزمایشی</string>
+    <string name="worldbook_test_character">شخصیت (اختیاری)</string>
+    <string name="worldbook_test_group">گروه (اختیاری)</string>
+    <string name="worldbook_test_match">آزمایش تطابق</string>
+    <string name="worldbook_test_result">%1$d ورودی منطبق، %2$d نویسه</string>
+    <string name="worldbook_test_none">هیچ ورودی‌ای تزریق نخواهد شد.</string>
+    <string name="worldbook_disabled">کتاب جهان خاموش است. آزمایش نشان می‌دهد اگر روشن بود چه چیزی تزریق می‌شد.</string>
     <string name="functional_models_title">مدل‌های عملکردی</string>
     <string name="functional_models_desc">ارائه‌دهنده و مدل اختیاری برای هر عملکرد. اگر تنظیم نشده باشد، مدل فعلی را به ارث می‌برد.</string>
     <string name="daily_backup_encrypt">رمزگذاری پشتیبان‌ها با گذرواژه</string>

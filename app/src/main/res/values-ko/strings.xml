@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"모델 관리"</string>
     <string name="settings_providers_page_cd">"공급자 관리자 페이지"</string>
     <string name="settings_providers_title">"공급자"</string>
+    <string name="settings_providers_strip_restored_suffixes">(restored) 접미사 제거</string>
     <string name="settings_providers_disabled_note">"비활성화된 공급자는 계속 검색 가능합니다. 기존 채팅은 해당 모델을 유지합니다."</string>
     <string name="settings_providers_add">"제공업체 추가"</string>
     <string name="settings_providers_search">"검색 공급자"</string>
@@ -1372,6 +1373,18 @@
     <string name="meta_cache_retention_title">Meta 24h 캐시 유지</string>
     <string name="meta_cache_retention_on">켜짐: Meta에 캐시된 프롬프트 상태를 최대 24시간 유지하도록 요청합니다. 유휴 시간이 지난 뒤에도 더 저렴합니다.</string>
     <string name="meta_cache_retention_off">꺼짐: 24h 유지 요청이 전송되지 않습니다. 민감한 채팅에 사용하세요. 메모리 내 캐싱은 계속 적용됩니다.</string>
+    <string name="worldbook_title">월드북</string>
+    <string name="worldbook_desc">.harness/skills/worldbook/entries.json에서 키워드가 일치하는 항목을 변동성 컨텍스트의 끝에 최대 8,000자까지 주입합니다. 항목에 비밀을 저장하지 마세요.</string>
+    <string name="worldbook_status">%1$d개 항목, %2$d개 그룹</string>
+    <string name="worldbook_missing">현재 작업 공간에 항목 파일이 없습니다.</string>
+    <string name="worldbook_error">항목 파일을 읽을 수 없습니다: %1$s</string>
+    <string name="worldbook_test_query">테스트 메시지</string>
+    <string name="worldbook_test_character">캐릭터(선택 사항)</string>
+    <string name="worldbook_test_group">그룹(선택 사항)</string>
+    <string name="worldbook_test_match">일치 테스트</string>
+    <string name="worldbook_test_result">일치하는 항목 %1$d개, %2$d자</string>
+    <string name="worldbook_test_none">주입될 항목이 없습니다.</string>
+    <string name="worldbook_disabled">월드북이 꺼져 있습니다. 테스트는 켜져 있을 때 주입될 내용을 보여줍니다.</string>
     <string name="functional_models_title">기능별 모델</string>
     <string name="functional_models_desc">기능마다 선택적으로 공급자와 모델을 지정할 수 있습니다. 설정하지 않으면 현재 모델을 상속합니다.</string>
     <string name="daily_backup_encrypt">비밀번호로 백업 암호화</string>

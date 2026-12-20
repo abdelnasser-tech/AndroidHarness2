@@ -541,6 +541,8 @@ internal val settingsControlEntries: List<SettingsSearchEntry> = listOfNotNull(
     control(SettingsPage.MEMORY, R.string.settings_memory, R.string.settings_memory_on,
         "memory on off enable disable remember"),
     control(SettingsPage.MEMORY, R.string.memory_chat_enabled, R.string.memory_chat_enabled_desc, "chat memory remember"),
+    control(SettingsPage.MEMORY, R.string.worldbook_title, R.string.worldbook_desc,
+        "worldbook world book keyword entries lore character groups related always injection operit"),
     control(SettingsPage.MEMORY, R.string.memory_code_enabled, R.string.memory_code_enabled_desc, "code memory project notes remember"),
     control(SettingsPage.MEMORY, R.string.memory_entry_unlimited, R.string.memory_entry_unlimited_desc, "memory entries unlimited character length size cap limit 600"),
     control(SettingsPage.MEMORY, R.string.memory_entry_max_chars, R.string.memory_entry_max_chars_desc, "memory entries custom characters length size limit maximum 600"),

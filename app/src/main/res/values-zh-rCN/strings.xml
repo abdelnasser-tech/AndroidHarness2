@@ -320,6 +320,7 @@
     <string name="settings_provider_manage_models">管理模型</string>
     <string name="settings_providers_page_cd">提供商管理页面</string>
     <string name="settings_providers_title">提供商</string>
+    <string name="settings_providers_strip_restored_suffixes">移除 (restored) 后缀</string>
     <string name="settings_providers_disabled_note">已停用的提供商仍可搜索。现有对话会保留其模型。</string>
     <string name="settings_providers_add">添加提供商</string>
     <string name="settings_providers_search">搜索提供商</string>
@@ -1408,6 +1409,18 @@
     <string name="meta_cache_retention_title">Meta 24h 缓存保留</string>
     <string name="meta_cache_retention_on">开启：请求 Meta 将缓存的提示状态保留长达 24 小时。闲置一段时间后费用更低。</string>
     <string name="meta_cache_retention_off">关闭：不发送 24h 保留请求。适用于敏感对话；内存缓存仍然适用。</string>
+    <string name="worldbook_title">世界书</string>
+    <string name="worldbook_desc">将 .harness/skills/worldbook/entries.json 中与关键词匹配的条目注入到易变的上下文尾部，上限为 8,000 个字符。请勿在条目中存储机密信息。</string>
+    <string name="worldbook_status">%1$d 个条目，位于 %2$d 个分组中</string>
+    <string name="worldbook_missing">当前工作区中没有条目文件。</string>
+    <string name="worldbook_error">无法读取条目文件：%1$s</string>
+    <string name="worldbook_test_query">测试消息</string>
+    <string name="worldbook_test_character">角色（可选）</string>
+    <string name="worldbook_test_group">分组（可选）</string>
+    <string name="worldbook_test_match">测试匹配</string>
+    <string name="worldbook_test_result">匹配到 %1$d 个条目，共 %2$d 个字符</string>
+    <string name="worldbook_test_none">不会注入任何条目。</string>
+    <string name="worldbook_disabled">世界书已关闭。测试显示开启时会注入的内容。</string>
     <string name="functional_models_title">功能模型</string>
     <string name="functional_models_desc">可为每个功能选择提供商和模型。未设置时继承当前模型。</string>
     <string name="daily_backup_encrypt">使用密码加密备份</string>

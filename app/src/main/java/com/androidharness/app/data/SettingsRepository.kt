@@ -136,6 +136,12 @@ data class AppSettings(
      */
     val memoryTailCapChars: Int = 0,
     /**
+     * Native worldbook injection from .harness/skills/worldbook/entries.json.
+     * On by default, but inert without that file. Matched entries ride the
+     * volatile tail only, capped at 8,000 chars, never the frozen prefix.
+     */
+    val worldBookEnabled: Boolean = true,
+    /**
      * Separate models per agent mode: plan-mode runs use the planning
      * provider/model, everything else uses the execution one. Off (default)
      * runs everything on the single active model.
@@ -448,6 +454,7 @@ class SettingsRepository(private val context: Context) {
         val ALLOW_SCREENSHOTS = booleanPreferencesKey("allow_screenshots")
         val META_CACHE_RETENTION_24H = booleanPreferencesKey("meta_cache_retention_24h")
         val MEMORY_TAIL_CAP_CHARS = intPreferencesKey("memory_tail_cap_chars")
+        val WORLD_BOOK_ENABLED = booleanPreferencesKey("world_book_enabled")
         val PLANNING_MODELS_ENABLED = booleanPreferencesKey("planning_models_enabled")
         val PLANNING_PROVIDER = stringPreferencesKey("planning_provider_id")
         val PLANNING_MODEL = stringPreferencesKey("planning_model")
@@ -617,6 +624,7 @@ class SettingsRepository(private val context: Context) {
             metaCacheRetention24h = prefs[Keys.META_CACHE_RETENTION_24H] ?: true,
             memoryTailCapChars = prefs[Keys.MEMORY_TAIL_CAP_CHARS]
                 ?.takeIf { it == MemoryPrompt.COMPACT_MAX_CHARS } ?: 0,
+            worldBookEnabled = prefs[Keys.WORLD_BOOK_ENABLED] ?: true,
             planningModelsEnabled = prefs[Keys.PLANNING_MODELS_ENABLED] ?: false,
             planningProviderId = prefs[Keys.PLANNING_PROVIDER],
             planningModel = prefs[Keys.PLANNING_MODEL],
@@ -823,6 +831,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.MEMORY_ENTRY_MAX_CHARS] = s.memoryEntryMaxChars.takeIf { it > 0 } ?: MemoryText.DEFAULT_MAX_ENTRY_CHARS
             p[Keys.MEMORY_TAIL_CAP_CHARS] =
                 if (s.memoryTailCapChars == MemoryPrompt.COMPACT_MAX_CHARS) s.memoryTailCapChars else 0
+            p[Keys.WORLD_BOOK_ENABLED] = s.worldBookEnabled
             p[Keys.SHOW_LIVE_CODE] = s.showLiveCode
             p[Keys.AUTO_CONTINUE_QUESTIONS] = s.autoContinueQuestions
             p[Keys.SHOW_TODO_LIST] = s.showTodoList
@@ -1131,6 +1140,10 @@ class SettingsRepository(private val context: Context) {
             it[Keys.MEMORY_TAIL_CAP_CHARS] =
                 if (capChars == MemoryPrompt.COMPACT_MAX_CHARS) capChars else 0
         }
+    }
+
+    suspend fun setWorldBookEnabled(enabled: Boolean) {
+        context.settingsStore.edit { it[Keys.WORLD_BOOK_ENABLED] = enabled }
     }
 
     suspend fun setPlanningModelsEnabled(enabled: Boolean) {

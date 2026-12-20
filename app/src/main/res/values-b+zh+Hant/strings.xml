@@ -300,6 +300,7 @@
     <string name="settings_provider_manage_models">"管理模型"</string>
     <string name="settings_providers_page_cd">"提供商管理頁面"</string>
     <string name="settings_providers_title">"提供商"</string>
+    <string name="settings_providers_strip_restored_suffixes">移除 (restored) 後綴</string>
     <string name="settings_providers_disabled_note">"已停用的提供商仍可搜尋。現有對話會保留其模型。"</string>
     <string name="settings_providers_add">"新增提供商"</string>
     <string name="settings_providers_search">"搜尋提供商"</string>
@@ -1372,6 +1373,18 @@
     <string name="meta_cache_retention_title">Meta 24h 快取保留</string>
     <string name="meta_cache_retention_on">開啟：要求 Meta 將快取的提示狀態保留長達 24 小時。閒置一段時間後費用更低。</string>
     <string name="meta_cache_retention_off">關閉：不傳送 24h 保留要求。適用於敏感對話；記憶體快取仍然適用。</string>
+    <string name="worldbook_title">世界書</string>
+    <string name="worldbook_desc">將 .harness/skills/worldbook/entries.json 中與關鍵字相符的條目注入到易變的上下文尾部，上限為 8,000 個字元。請勿在條目中儲存機密資訊。</string>
+    <string name="worldbook_status">%1$d 個條目，位於 %2$d 個群組中</string>
+    <string name="worldbook_missing">目前工作區中沒有條目檔案。</string>
+    <string name="worldbook_error">無法讀取條目檔案：%1$s</string>
+    <string name="worldbook_test_query">測試訊息</string>
+    <string name="worldbook_test_character">角色（可選）</string>
+    <string name="worldbook_test_group">群組（可選）</string>
+    <string name="worldbook_test_match">測試相符</string>
+    <string name="worldbook_test_result">相符條目 %1$d 個，共 %2$d 個字元</string>
+    <string name="worldbook_test_none">不會注入任何條目。</string>
+    <string name="worldbook_disabled">世界書已關閉。測試顯示開啟時會注入的內容。</string>
     <string name="functional_models_title">功能模型</string>
     <string name="functional_models_desc">可為每個功能選擇供應商和模型。未設定時繼承目前模型。</string>
     <string name="daily_backup_encrypt">使用密碼加密備份</string>
