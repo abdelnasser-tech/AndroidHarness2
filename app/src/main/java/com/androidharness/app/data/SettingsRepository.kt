@@ -832,6 +832,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.MEMORY_TAIL_CAP_CHARS] =
                 if (s.memoryTailCapChars == MemoryPrompt.COMPACT_MAX_CHARS) s.memoryTailCapChars else 0
             p[Keys.WORLD_BOOK_ENABLED] = s.worldBookEnabled
+            p[Keys.META_CACHE_RETENTION_24H] = s.metaCacheRetention24h
             p[Keys.SHOW_LIVE_CODE] = s.showLiveCode
             p[Keys.AUTO_CONTINUE_QUESTIONS] = s.autoContinueQuestions
             p[Keys.SHOW_TODO_LIST] = s.showTodoList

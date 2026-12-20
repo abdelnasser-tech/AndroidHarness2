@@ -22,6 +22,54 @@ import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
 /**
+ * Backup-everything payload gathered by the caller (settings, skills,
+ * worldbook, plugins, workspace files) and written after the chats, memories,
+ * snippets and images. The JSON blobs are opaque here; counts feed the
+ * manifest. [pluginFiles] and [workspaceFiles] pair a relative path with the
+ * file on disk, written under plugins-files/ and workspace/ respectively.
+ */
+data class EverythingPayload(
+    val settingsJson: String? = null,
+    val skillsJson: String? = null,
+    val worldbookJson: String? = null,
+    val pluginsJson: String? = null,
+    val pluginFiles: List<Pair<String, File>> = emptyList(),
+    val workspaceFiles: List<Pair<String, File>> = emptyList(),
+    val skills: Int = 0,
+    val worldbookEntries: Int = 0,
+    val plugins: Int = 0,
+    val includesKeys: Boolean = false,
+    val skipped: List<String> = emptyList(),
+    val appDataJson: String? = null,
+)
+
+/**
+ * What an everything-restore is handed after chats and memories are in. The
+ * JSON blobs are null when the archive did not carry them. [stagingDir] holds
+ * the extracted files at their archive paths, so plugin files are under
+ * stagingDir/plugins-files/ and workspace files under stagingDir/workspace/;
+ * it is deleted as soon as the restorer returns, so copy anything kept.
+ */
+data class EverythingRestore(
+    val settingsJson: String?,
+    val skillsJson: String?,
+    val worldbookJson: String?,
+    val pluginsJson: String?,
+    val stagingDir: File,
+    val mode: MassImportMode,
+    val appDataJson: String? = null,
+)
+
+data class EverythingResult(
+    val settings: Int = 0,
+    val skills: Int = 0,
+    val worldbook: Int = 0,
+    val plugins: Int = 0,
+    val workspaceFiles: Int = 0,
+    val notes: List<String> = emptyList(),
+)
+
+/**
  * Backs chats up to, and restores them from, SAF documents. Export streams one chat at a time
  * into a [ChatBackupArchive], so a phone with hundreds of long coding chats never holds more than
  * one of them in memory. Restore reads the same way and saves each chat in its own transaction.
@@ -40,6 +88,8 @@ class ChatBackupManager(
         val usage: Boolean = true,
         /** Non-null encrypts the archive with this password. Null keeps the plaintext default. */
         val password: CharArray? = null,
+        /** Non-null adds the backup-everything extras after the images. */
+        val everything: EverythingPayload? = null,
     )
     data class ExportResult(val sessions: Int, val messages: Int, val memories: Int = 0, val snippets: Int = 0, val images: Int = 0)
     data class ImportResult(
@@ -50,6 +100,7 @@ class ChatBackupManager(
         val snippets: Int = 0,
         val images: Int = 0,
         val copies: Int = 0,
+        val everything: EverythingResult = EverythingResult(),
     )
 
     private val dao get() = db.dao()
@@ -85,6 +136,15 @@ class ChatBackupManager(
         val sessions = dao.allSessions().filter { options.chatIds == null || it.id in options.chatIds }
         val memories = if (options.memories) dao.allMemories().toBackupMemories(dao.memoryFolders()) else emptyList()
         val snippets = if (options.snippets) dao.allSnippets().map { it.toBackupSnippet() } else emptyList()
+        val everything = options.everything
+        // Only files still on disk are promised in the manifest or written;
+        // unsafe or duplicate relative paths fail before the file is opened.
+        val pluginFiles = everything?.pluginFiles.orEmpty().filter { it.second.isFile }
+        val workspaceFiles = everything?.workspaceFiles.orEmpty().filter { it.second.isFile }
+        require(pluginFiles.all { ChatBackupArchive.safeEntryPath(ChatBackupArchive.PLUGIN_FILES_PREFIX + it.first) } &&
+            pluginFiles.distinctBy { it.first }.size == pluginFiles.size) { "Unsafe plugin file path in backup" }
+        require(workspaceFiles.all { ChatBackupArchive.safeEntryPath(ChatBackupArchive.WORKSPACE_PREFIX + it.first) } &&
+            workspaceFiles.distinctBy { it.first }.size == workspaceFiles.size) { "Unsafe workspace file path in backup" }
         val manifest = BackupManifest(
             exportedAt = System.currentTimeMillis(),
             chats = sessions.map { it.info(counts[it.id] ?: 0) },
@@ -95,6 +155,15 @@ class ChatBackupManager(
                 .mapNotNull { it.projectId?.takeIf(String::isNotBlank) }.distinct(),
             workProjects = sessions.mapNotNull { it.workProjectId }.distinct().mapNotNull { dao.workProject(it) }
                 .map { BackupWorkProject(it.id, it.name, it.selectionJson, it.createdAt, it.chatNamePattern) },
+            settings = everything?.settingsJson != null,
+            appData = everything?.appDataJson != null,
+            skills = everything?.skills ?: 0,
+            worldbookEntries = everything?.worldbookEntries ?: 0,
+            plugins = everything?.plugins ?: 0,
+            workspaceFiles = workspaceFiles.size,
+            workspaceBytes = workspaceFiles.sumOf { it.second.length() },
+            includesKeys = everything?.includesKeys ?: false,
+            skipped = everything?.skipped ?: emptyList(),
         )
         val resolver = appContext.contentResolver
         val rawOut = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull() ?: resolver.openOutputStream(uri)
@@ -129,6 +198,21 @@ class ChatBackupManager(
                 File(File(imagesDir, "originals"), name).takeIf { it.isFile }
                     ?.inputStream()?.use { archive.image(name, original = true, it) }
             }
+            if (everything != null) {
+                everything.settingsJson?.let { archive.text(ChatBackupArchive.SETTINGS, it) }
+                everything.appDataJson?.let { archive.text(ChatBackupArchive.APPDATA, it) }
+                everything.skillsJson?.let { archive.text(ChatBackupArchive.SKILLS, it) }
+                everything.worldbookJson?.let { archive.text(ChatBackupArchive.WORLDBOOK, it) }
+                everything.pluginsJson?.let { archive.text(ChatBackupArchive.PLUGINS, it) }
+                for ((relative, file) in pluginFiles) {
+                    coroutineContext.ensureActive()
+                    archive.file(ChatBackupArchive.PLUGIN_FILES_PREFIX + relative, file)
+                }
+                for ((relative, file) in workspaceFiles) {
+                    coroutineContext.ensureActive()
+                    archive.file(ChatBackupArchive.WORKSPACE_PREFIX + relative, file)
+                }
+            }
         }
         return ExportResult(sessions.size, messages, memories.size, snippets.size, images)
     }
@@ -141,7 +225,11 @@ class ChatBackupManager(
             val manifest = openArchive(uri, encrypted, password).use { ChatBackupArchive.readManifest(it) }
             ChatImportPreview(uri, manifest.chats.map { ImportChat(it, it.id in existing) }, manifest.workspaces,
                 manifest.exportedAt, manifest.memories, manifest.snippets, manifest.memoryProjects,
-                workProjects = manifest.workProjects, encrypted = encrypted)
+                workProjects = manifest.workProjects, encrypted = encrypted,
+                settings = manifest.settings, appData = manifest.appData, skills = manifest.skills,
+                worldbookEntries = manifest.worldbookEntries, plugins = manifest.plugins,
+                workspaceFiles = manifest.workspaceFiles, workspaceBytes = manifest.workspaceBytes,
+                includesKeys = manifest.includesKeys, skipped = manifest.skipped)
         } else {
             val file = open(uri).use { ChatBackupCodec.decode(it) }
             ChatImportPreview(
@@ -185,6 +273,8 @@ class ChatBackupManager(
         extras: Boolean = true,
         onProgress: (BackupProgress) -> Unit = {},
         password: CharArray? = null,
+        everythingMode: MassImportMode? = null,
+        everythingRestorer: (suspend (EverythingRestore) -> EverythingResult)? = null,
     ): ImportResult = withContext(Dispatchers.IO) {
         require(missingWorkspaces(preview, selected, policy, extras).all { !workspaceMapping[it.id].isNullOrBlank() }) {
             "Choose a workspace for each restored project before importing."
@@ -200,6 +290,16 @@ class ChatBackupManager(
         var memories = emptyList<BackupMemory>()
         var snippets = emptyList<BackupSnippet>()
         val wanted = HashSet<String>()
+        // Backup-everything extras collected during the read; only gathered
+        // when a restorer and mode were supplied, otherwise ignored as before.
+        val stagingDir = File(appContext.cacheDir, "backup-everything-${UUID.randomUUID()}")
+        var settingsJson: String? = null
+        var appDataJson: String? = null
+        var skillsJson: String? = null
+        var worldbookJson: String? = null
+        var pluginsJson: String? = null
+        var sawExtras = false
+        var stagedBytes = 0L
         val available = dao.projectsFlow().first().map { it.id }.toSet()
         val backupProjects = preview.workProjects.associateBy { it.id }
 
@@ -248,47 +348,96 @@ class ChatBackupManager(
         }
 
         val uri = preview.uri
-        if (preview.legacy) {
-            val file = open(uri).use { ChatBackupCodec.decode(it) }
-            file.sessions.forEach { restoreChat(it) }
-            memories = file.memories
-            snippets = file.snippets
-        } else openArchive(uri, preview.encrypted, password).use { input ->
-            ChatBackupArchive.read(input, object : ChatBackupArchive.Visitor {
-                override suspend fun chat(session: BackupSession) = restoreChat(session)
-                override suspend fun memories(found: List<BackupMemory>) { memories = found }
-                override suspend fun snippets(found: List<BackupSnippet>) { snippets = found }
-                override suspend fun image(name: String, original: Boolean, input: InputStream) {
-                    job?.ensureActive()
-                    if (name !in wanted) return
-                    val target = if (original) File(File(imagesDir, "originals"), name) else File(imagesDir, name)
-                    if (target.exists()) return
-                    target.parentFile?.mkdirs()
-                    val temp = File(target.parentFile, ".restore-${UUID.randomUUID()}")
-                    try {
-                        temp.outputStream().use { input.copyTo(it, 64 * 1024) }
-                        if (!temp.renameTo(target)) error("Could not save a restored image")
-                        if (!original) images++
-                    } finally { temp.delete() }
-                }
-            })
-        }
-        onProgress(BackupProgress(total, total))
+        try {
+            if (preview.legacy) {
+                val file = open(uri).use { ChatBackupCodec.decode(it) }
+                file.sessions.forEach { restoreChat(it) }
+                memories = file.memories
+                snippets = file.snippets
+            } else openArchive(uri, preview.encrypted, password).use { input ->
+                ChatBackupArchive.read(input, object : ChatBackupArchive.Visitor {
+                    override suspend fun chat(session: BackupSession) = restoreChat(session)
+                    override suspend fun memories(found: List<BackupMemory>) { memories = found }
+                    override suspend fun snippets(found: List<BackupSnippet>) { snippets = found }
+                    override suspend fun image(name: String, original: Boolean, input: InputStream) {
+                        job?.ensureActive()
+                        if (name !in wanted) return
+                        val target = if (original) File(File(imagesDir, "originals"), name) else File(imagesDir, name)
+                        if (target.exists()) return
+                        target.parentFile?.mkdirs()
+                        val temp = File(target.parentFile, ".restore-${UUID.randomUUID()}")
+                        try {
+                            temp.outputStream().use { input.copyTo(it, 64 * 1024) }
+                            if (!temp.renameTo(target)) error("Could not save a restored image")
+                            if (!original) images++
+                        } finally { temp.delete() }
+                    }
+                    override suspend fun extra(name: String, input: InputStream) {
+                        job?.ensureActive()
+                        if (everythingMode == null || everythingRestorer == null) return
+                        sawExtras = true
+                        when (name) {
+                            ChatBackupArchive.SETTINGS -> settingsJson = input.readBytes().decodeToString()
+                            ChatBackupArchive.APPDATA -> appDataJson = input.readBytes().decodeToString()
+                            ChatBackupArchive.SKILLS -> skillsJson = input.readBytes().decodeToString()
+                            ChatBackupArchive.WORLDBOOK -> worldbookJson = input.readBytes().decodeToString()
+                            ChatBackupArchive.PLUGINS -> pluginsJson = input.readBytes().decodeToString()
+                            else -> {
+                                // plugins-files/... or workspace/...; the archive
+                                // already rejected traversal, checked again here
+                                // before anything touches the filesystem.
+                                if (!ChatBackupArchive.safeEntryPath(name)) return
+                                val target = File(stagingDir, name)
+                                val stagingPath = stagingDir.canonicalFile.path
+                                if (!target.canonicalFile.path.startsWith(stagingPath + File.separator)) return
+                                target.parentFile?.mkdirs()
+                                var fileBytes = 0L
+                                target.outputStream().use { out ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    while (true) {
+                                        job?.ensureActive()
+                                        val read = input.read(buffer)
+                                        if (read < 0) break
+                                        fileBytes += read
+                                        stagedBytes += read
+                                        if (fileBytes > MAX_EXTRA_FILE_BYTES || stagedBytes > MAX_STAGED_BYTES) {
+                                            throw ChatBackupException("The extra files in this backup are too large")
+                                        }
+                                        out.write(buffer, 0, read)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                })
+            }
+            onProgress(BackupProgress(total, total))
 
-        var restoredMemories = 0
-        var restoredSnippets = 0
-        if (extras && (memories.isNotEmpty() || snippets.isNotEmpty())) db.withTransaction {
-            val memoryPlan = MemoryBackupMerge.plan(dao.allMemories(), memories) { id -> id?.let { workspaceMapping[it] ?: it } }
-            val now = System.currentTimeMillis()
-            val known = dao.memoryFolders().map { it.name } + dao.allMemories().mapNotNull { it.folder }
-            MemoryBackupMerge.newFolders(memoryPlan, known, now).forEach { dao.insertMemoryFolder(it) }
-            memoryPlan.forEach { dao.upsertMemory(MemoryBackupMerge.entity(it, now)) }
-            restoredMemories = memoryPlan.size
-            val snippetPlan = SnippetBackupMerge.plan(dao.allSnippets(), snippets)
-            snippetPlan.forEach { dao.insertSnippet(SnippetBackupMerge.entity(it)) }
-            restoredSnippets = snippetPlan.size
+            var restoredMemories = 0
+            var restoredSnippets = 0
+            if (extras && (memories.isNotEmpty() || snippets.isNotEmpty())) db.withTransaction {
+                val memoryPlan = MemoryBackupMerge.plan(dao.allMemories(), memories) { id -> id?.let { workspaceMapping[it] ?: it } }
+                val now = System.currentTimeMillis()
+                val known = dao.memoryFolders().map { it.name } + dao.allMemories().mapNotNull { it.folder }
+                MemoryBackupMerge.newFolders(memoryPlan, known, now).forEach { dao.insertMemoryFolder(it) }
+                memoryPlan.forEach { dao.upsertMemory(MemoryBackupMerge.entity(it, now)) }
+                restoredMemories = memoryPlan.size
+                val snippetPlan = SnippetBackupMerge.plan(dao.allSnippets(), snippets)
+                snippetPlan.forEach { dao.insertSnippet(SnippetBackupMerge.entity(it)) }
+                restoredSnippets = snippetPlan.size
+            }
+            val everythingResult = if (sawExtras && everythingMode != null && everythingRestorer != null) {
+                everythingRestorer(EverythingRestore(settingsJson, skillsJson, worldbookJson, pluginsJson, stagingDir, everythingMode, appDataJson))
+            } else EverythingResult()
+            ImportResult(sessions, messages, skipped, restoredMemories, restoredSnippets, images, copies, everythingResult)
+        } finally {
+            stagingDir.deleteRecursively()
         }
-        ImportResult(sessions, messages, skipped, restoredMemories, restoredSnippets, images, copies)
+    }
+
+    private companion object {
+        const val MAX_EXTRA_FILE_BYTES = 128L * 1024 * 1024
+        const val MAX_STAGED_BYTES = 2L * 1024 * 1024 * 1024
     }
 
     private fun open(uri: Uri): InputStream =

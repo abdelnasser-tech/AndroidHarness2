@@ -100,6 +100,7 @@ import com.androidharness.app.data.ChatImportPreview
 import com.androidharness.app.data.BackupPasswordRequiredException
 import com.androidharness.app.data.DuplicatePolicy
 import com.androidharness.app.data.EncryptedBackupStream
+import com.androidharness.app.data.MassImportMode
 import com.androidharness.app.ui.common.OutlinedButton
 import com.androidharness.app.ui.common.TextButton
 import com.androidharness.app.ui.theme.HarnessGlassModalBottomSheet
@@ -339,6 +340,7 @@ private fun RestoreFlow(
     var preview by remember { mutableStateOf<ChatImportPreview?>(null) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var policy by remember { mutableStateOf(DuplicatePolicy.SKIP) }
+    var everythingMode by remember { mutableStateOf(MassImportMode.MERGE) }
     var extras by remember { mutableStateOf(true) }
     var missing by remember { mutableStateOf<List<BackupWorkspace>?>(null) }
     var progress by remember { mutableStateOf(BackupProgress(0, 0)) }
@@ -395,7 +397,11 @@ private fun RestoreFlow(
             try {
                 val chars = if (source.encrypted) restorePassword.toCharArray() else null
                 val done = try {
-                    container.chatBackup.importPrepared(source, mapping, selected, policy, extras, { progress = it }, chars)
+                    container.chatBackup.importPrepared(
+                        source, mapping, selected, policy, extras, { progress = it }, chars,
+                        everythingMode = everythingMode,
+                        everythingRestorer = { container.fullBackup.restore(it) },
+                    )
                 } finally {
                     chars?.fill('\u0000')
                 }
@@ -426,12 +432,38 @@ private fun RestoreFlow(
                 }
                 SheetHeader(Icons.Rounded.Unarchive, stringResource(R.string.restore_review_title),
                     date?.let { stringResource(R.string.restore_from, it) })
+                val hasEverything = source.settings || source.appData || source.skills > 0 ||
+                    source.worldbookEntries > 0 || source.plugins > 0 ||
+                    source.workspaceFiles > 0 || source.includesKeys
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val messages = source.chats.sumOf { it.info.messages }
                     StatPill(pluralStringResource(R.plurals.backup_chip_chats, source.chats.size, source.chats.size), 0)
                     StatPill(pluralStringResource(R.plurals.backup_chip_messages, messages, messages), 1)
                     if (source.memories > 0) StatPill(pluralStringResource(R.plurals.backup_chip_memories, source.memories, source.memories), 2)
                     if (source.snippets > 0) StatPill(pluralStringResource(R.plurals.backup_chip_snippets, source.snippets, source.snippets), 3)
+                    if (source.settings) StatPill(stringResource(R.string.restore_everything_settings), 4)
+                    if (source.skills > 0) StatPill(stringResource(R.string.restore_everything_skills, source.skills), 5)
+                    if (source.worldbookEntries > 0) StatPill(
+                        stringResource(R.string.restore_everything_worldbook, source.worldbookEntries), 6)
+                    if (source.plugins > 0) StatPill(stringResource(R.string.restore_everything_plugins, source.plugins), 7)
+                    if (source.workspaceFiles > 0) StatPill(
+                        stringResource(R.string.restore_everything_workspace_files, source.workspaceFiles), 8)
+                }
+                if (source.includesKeys) Text(stringResource(R.string.restore_everything_includes_keys),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (hasEverything) {
+                    Text(stringResource(R.string.restore_everything_mode_label), style = MaterialTheme.typography.labelLarge)
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        listOf(MassImportMode.MERGE to R.string.restore_everything_merge,
+                            MassImportMode.REPLACE to R.string.restore_everything_replace)
+                            .forEachIndexed { index, (value, label) ->
+                                SegmentedButton(
+                                    selected = everythingMode == value, onClick = { everythingMode = value },
+                                    shape = SegmentedButtonDefaults.itemShape(index, 2),
+                                ) { Text(stringResource(label)) }
+                            }
+                    }
                 }
                 if (source.legacy) Text(stringResource(R.string.restore_legacy_note), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -456,7 +488,7 @@ private fun RestoreFlow(
                         Text(stringResource(R.string.restore_extras), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-                if (source.chats.isEmpty() && source.memories + source.snippets == 0) {
+                if (source.chats.isEmpty() && source.memories + source.snippets == 0 && !hasEverything) {
                     EmptyNote(stringResource(R.string.restore_empty))
                 } else if (source.chats.isNotEmpty()) {
                     SelectionBar(selected.size, source.chats.size,
@@ -475,7 +507,10 @@ private fun RestoreFlow(
                 }
                 notice?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 val count = source.chats.count { it.info.id in selected && (!it.exists || policy == DuplicatePolicy.KEEP_BOTH) }
-                val extrasOnly = count == 0 && extras && source.memories + source.snippets > 0
+                // Extras-only restore also covers a backup with no chats to
+                // restore but settings/skills/worldbook/plugins/workspace files.
+                val extrasOnly = count == 0 &&
+                    ((extras && source.memories + source.snippets > 0) || hasEverything)
                 Button(
                     onClick = {
                         scope.launch {
@@ -536,6 +571,17 @@ private fun RestoreFlow(
                             if (r.snippets > 0) add(ResultChip(pluralStringResource(R.plurals.backup_chip_snippets, r.snippets, r.snippets)))
                             if (r.copies > 0) add(ResultChip(pluralStringResource(R.plurals.restore_chip_copies, r.copies, r.copies)))
                             if (r.skipped > 0) add(ResultChip(pluralStringResource(R.plurals.restore_chip_skipped, r.skipped, r.skipped)))
+                            r.everything.let { everything ->
+                                if (everything.settings > 0) add(ResultChip(stringResource(R.string.restore_everything_settings)))
+                                if (everything.skills > 0) add(ResultChip(
+                                    stringResource(R.string.restore_everything_skills, everything.skills)))
+                                if (everything.worldbook > 0) add(ResultChip(
+                                    stringResource(R.string.restore_everything_worldbook, everything.worldbook)))
+                                if (everything.plugins > 0) add(ResultChip(
+                                    stringResource(R.string.restore_everything_plugins, everything.plugins)))
+                                if (everything.workspaceFiles > 0) add(ResultChip(
+                                    stringResource(R.string.restore_everything_workspace_files, everything.workspaceFiles)))
+                            }
                         }
                     },
                     primary = stringResource(R.string.backup_done) to onDismiss,

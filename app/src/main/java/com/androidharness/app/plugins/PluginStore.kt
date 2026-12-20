@@ -2,6 +2,8 @@ package com.androidharness.app.plugins
 
 import com.androidharness.app.config.ConfigSource
 import com.androidharness.app.config.HarnessConfig
+import com.androidharness.app.data.MassImportMode
+import com.androidharness.app.data.MassTransfer
 import com.androidharness.app.workspace.FileFs
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.*
@@ -101,6 +103,74 @@ class PluginStore(private val root: File, private val onChanged: () -> Unit = {}
         catch (e: Exception) { destination.deleteRecursively(); throw e }
         record
     }
+    /**
+     * Every file of [record]'s package as relative-path to file pairs, for a
+     * full backup. Symlinks are never followed or included and
+     * secret-looking paths (see [MassTransfer.isSecretPath]) are left out,
+     * so a restored package may fail its digest check if it genuinely
+     * contained such a file; that is deliberate, credentials do not travel.
+     * A missing package folder exports as empty.
+     */
+    fun exportPackageFiles(record: InstalledPlugin): List<Pair<String, File>> = synchronized(lock) {
+        val folder = runCatching { directory(record) }.getOrNull()?.takeIf { it.isDirectory }
+            ?: return@synchronized emptyList()
+        val out = mutableListOf<Pair<String, File>>()
+        folder.walkTopDown()
+            .onEnter { dir -> dir == folder || !Files.isSymbolicLink(dir.toPath()) }
+            .forEach { file ->
+                if (!file.isFile || Files.isSymbolicLink(file.toPath())) return@forEach
+                val relative = file.relativeTo(folder).invariantSeparatorsPath
+                if (!MassTransfer.isSecretPath(relative)) out += relative to file
+            }
+        out.sortedBy { it.first }
+    }
+
+    /**
+     * Restores one backed-up package from [stagedDir] (the extracted files
+     * of [record]). The staged tree must digest-match [record] exactly or
+     * nothing is installed. An existing plugin with the same scope and name
+     * is kept and this returns false unless [mode] is
+     * [MassImportMode.REPLACE], which removes that record first. The
+     * restored plugin always lands disabled with no per-project overrides:
+     * restoring a backup must never silently start running plugin code, the
+     * user re-enables it in Plugins. Returns true when a record was added.
+     */
+    fun restorePackage(record: InstalledPlugin, stagedDir: File, mode: MassImportMode): Boolean = synchronized(lock) {
+        require(stagedDir.isDirectory) { "Plugin '${record.name}' files are missing from the backup." }
+        require(PluginManifest.digest(stagedDir) == record.digest) {
+            "Plugin '${record.name}' files do not match the backup record; not restored."
+        }
+        val records = read()
+        val existing = records.filter { it.scope == record.scope && it.name == record.name }
+        if (existing.isNotEmpty() && mode != MassImportMode.REPLACE) return@synchronized false
+        val dirName = UUID.randomUUID().toString()
+        val destination = packages.resolve(dirName)
+        try {
+            stagedDir.walkTopDown()
+                .onEnter { dir -> dir == stagedDir || !Files.isSymbolicLink(dir.toPath()) }
+                .forEach { file ->
+                    if (!file.isFile || Files.isSymbolicLink(file.toPath())) return@forEach
+                    val target = File(destination, file.relativeTo(stagedDir).invariantSeparatorsPath)
+                    target.parentFile?.mkdirs()
+                    file.copyTo(target, overwrite = false)
+                }
+            require(PluginManifest.digest(destination) == record.digest) {
+                "Plugin '${record.name}' changed while restoring; not restored."
+            }
+            val restored = record.copy(
+                id = UUID.randomUUID().toString(),
+                directory = dirName,
+                enabled = false,
+                projectOverrides = emptyMap(),
+            )
+            write(records.filterNot { it in existing } + restored)
+            true
+        } catch (e: Exception) {
+            destination.deleteRecursively()
+            throw e
+        }
+    }
+
     fun setEnabled(id: String, enabled: Boolean) = synchronized(lock) {
         val records = read(); require(records.any { it.id == id }) { "Plugin no longer exists." }
         write(records.map { if (it.id == id) it.copy(enabled = enabled) else it })

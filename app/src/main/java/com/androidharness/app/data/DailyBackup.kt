@@ -31,12 +31,14 @@ import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
 /**
- * Daily automatic chat backups (issue #154), reusing [ChatBackupManager] so the
- * archive format and restore path are exactly the manual backup's, optionally
- * wrapped in [EncryptedBackupStream] when the user opts in. The chat
- * archive contains chats, memories, snippets and images only: no API keys, no
- * provider or MCP credentials. Settings backup stays manual because it is
- * password encrypted and credentials are opt-in there.
+ * Daily automatic everything backups (issue #154), reusing
+ * [ChatBackupManager] so the archive format and restore path are exactly
+ * the manual backup's, optionally wrapped in [EncryptedBackupStream] when
+ * the user opts in. Every run carries chats, memories, snippets, images
+ * and, when a container is available, the [FullBackup] payload: settings,
+ * skills, worldbook, plugins, App-workspace files and app data. API keys
+ * are included only when encryption is on, so keys never land in a
+ * plaintext archive. Runs are fixed at 02:00 local and always notify.
  */
 data class DailyBackupSettings(
     val enabled: Boolean = false,
@@ -138,6 +140,12 @@ class DailyBackupManager(
     private val appContext: Context,
     private val chatBackup: ChatBackupManager,
     private val keys: KeyStoreManager = KeyStoreManager(appContext),
+    /**
+     * Supplies the app container for the everything payload. A provider
+     * rather than the container itself because the container owns this
+     * manager. Null (tests, early startup) backs up chats only.
+     */
+    private val containerProvider: () -> com.androidharness.app.AppContainer? = { null },
 ) {
     val store = DailyBackupStore(appContext)
     val settings: StateFlow<DailyBackupSettings> get() = store.settings
@@ -150,7 +158,8 @@ class DailyBackupManager(
             work.cancelUniqueWork(WORK_NAME)
             return
         }
-        val next = DailyBackupSchedule.nextRunMillis(s.hour, s.minute)
+        // Fixed 02:00 local; the stored hour/minute no longer apply.
+        val next = DailyBackupSchedule.nextRunMillis(2, 0)
         work.enqueueUniquePeriodicWork(
             WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE,
             PeriodicWorkRequestBuilder<DailyBackupWorker>(24, TimeUnit.HOURS)
@@ -200,27 +209,37 @@ class DailyBackupManager(
             }
             val name = DailyBackupRetention.fileName(System.currentTimeMillis(), encrypted = s.encrypt)
             val target = createTarget(s, name)
+            // Everything, every run. Keys ride along only inside the
+            // encrypted form; a plaintext daily archive never carries them.
+            val payload = containerProvider()?.let { FullBackup(it).buildPayload(includeKeys = s.encrypt) }
             val result = chatBackup.exportTo(
                 target.uri,
                 ChatBackupManager.ExportOptions(
-                    memories = s.includeMemories,
-                    snippets = s.includeSnippets,
-                    images = s.includeImages,
+                    memories = true,
+                    snippets = true,
+                    images = true,
                     password = password,
+                    everything = payload,
                 ),
             )
             target.publish()
             prune(s)
-            val message = "Backed up ${result.sessions} chats to ${target.displayName}"
+            val message = if (payload != null) {
+                "Backed up ${result.sessions} chats, ${payload.skills} skills, " +
+                    "${payload.plugins} plugins and ${payload.workspaceFiles.size} workspace files " +
+                    "to ${target.displayName}"
+            } else {
+                "Backed up ${result.sessions} chats to ${target.displayName}"
+            }
             store.update { it.copy(lastSuccessAt = System.currentTimeMillis(), lastStatus = message) }
-            if (s.notify) notify("Daily backup complete", message)
+            notify("Daily backup complete", message)
             true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             val message = "Backup failed: ${e.message ?: e.javaClass.simpleName}"
             store.update { it.copy(lastFailureAt = System.currentTimeMillis(), lastStatus = message) }
-            if (s.notify) notify("Daily backup failed", message)
+            notify("Daily backup failed", message)
             false
         } finally {
             password?.fill('\u0000')

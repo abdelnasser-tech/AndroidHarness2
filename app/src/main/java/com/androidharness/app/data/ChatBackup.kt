@@ -55,6 +55,17 @@ data class ChatImportPreview(
     val workProjects: List<BackupWorkProject> = emptyList(),
     /** True when the file is an [EncryptedBackupStream] envelope; import needs the password again. */
     val encrypted: Boolean = false,
+    // Backup-everything extras from the manifest; all defaulted for chat-only
+    // and legacy backups.
+    val settings: Boolean = false,
+    val appData: Boolean = false,
+    val skills: Int = 0,
+    val worldbookEntries: Int = 0,
+    val plugins: Int = 0,
+    val workspaceFiles: Int = 0,
+    val workspaceBytes: Long = 0,
+    val includesKeys: Boolean = false,
+    val skipped: List<String> = emptyList(),
 )
 
 enum class DuplicatePolicy { SKIP, KEEP_BOTH }

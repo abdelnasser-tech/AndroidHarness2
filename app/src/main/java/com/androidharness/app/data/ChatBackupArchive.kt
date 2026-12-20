@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.encodeToStream
+import java.io.File
 import java.io.FilterInputStream
 import java.io.FilterOutputStream
 import java.io.InputStream
@@ -43,6 +44,18 @@ data class BackupManifest(
     val memoryProjects: List<String> = emptyList(),
     /** The user-made projects the chats are filed under. */
     val workProjects: List<BackupWorkProject> = emptyList(),
+    // Backup-everything extras. Defaulted so older archives decode, and older
+    // readers (same FORMAT/VERSION) simply skip the unknown entries below.
+    val settings: Boolean = false,
+    val appData: Boolean = false,
+    val skills: Int = 0,
+    val worldbookEntries: Int = 0,
+    val plugins: Int = 0,
+    val workspaceFiles: Int = 0,
+    val workspaceBytes: Long = 0,
+    val includesKeys: Boolean = false,
+    /** Human-readable notes about anything the exporter deliberately left out. */
+    val skipped: List<String> = emptyList(),
 )
 
 @Serializable
@@ -57,7 +70,9 @@ data class BackupWorkProject(
 /**
  * Zip backup written and read one entry at a time, so memory use stays flat no matter how many
  * chats a phone holds. Layout: manifest.json first, then chats/NNNNN.json, memories.json,
- * snippets.json, and the image files chats point at under images/ and images/originals/.
+ * snippets.json, the image files chats point at under images/ and images/originals/, and,
+ * for a backup-everything archive, settings/appdata/skills/worldbook/plugins JSON plus files under
+ * plugins-files/ and workspace/.
  */
 @OptIn(ExperimentalSerializationApi::class)
 object ChatBackupArchive {
@@ -69,6 +84,16 @@ object ChatBackupArchive {
     private const val SNIPPETS = "snippets.json"
     private const val MAX_JSON_ENTRY = 512L * 1024 * 1024
     private const val MAX_IMAGE_ENTRY = 64L * 1024 * 1024
+    private const val MAX_EXTRA_TEXT_ENTRY = 32L * 1024 * 1024
+    private const val MAX_EXTRA_FILE_ENTRY = 128L * 1024 * 1024
+    const val SETTINGS = "settings.json"
+    const val APPDATA = "appdata.json"
+    const val SKILLS = "skills.json"
+    const val WORLDBOOK = "worldbook.json"
+    const val PLUGINS = "plugins.json"
+    const val PLUGIN_FILES_PREFIX = "plugins-files/"
+    const val WORKSPACE_PREFIX = "workspace/"
+    private val EXTRA_TEXT_ENTRIES = setOf(SETTINGS, APPDATA, SKILLS, WORLDBOOK, PLUGINS)
     private const val MAX_ENTRIES = 200_000
     private val CHAT_ENTRY = Regex("chats/\\d{1,6}\\.json")
 
@@ -87,6 +112,17 @@ object ChatBackupArchive {
 
     fun safeName(name: String): Boolean = name.isNotBlank() && name.length <= 255 && !name.startsWith('.') &&
         '/' !in name && '\\' !in name && name.none { it.isISOControl() }
+
+    /**
+     * A relative entry path that cannot escape the folder it is extracted
+     * into: no leading slash, no backslash, no control characters, and no
+     * empty, "." or ".." segments. Capped in length so a hostile archive
+     * cannot hand the filesystem an absurd path.
+     */
+    fun safeEntryPath(name: String): Boolean = name.isNotBlank() && name.length <= 1024 &&
+        !name.startsWith('/') && !name.endsWith('/') && '\\' !in name &&
+        name.none { it.isISOControl() } &&
+        name.split('/').all { it.isNotEmpty() && it != "." && it != ".." }
 
     class Writer(output: OutputStream) : java.io.Closeable {
         private val zip = ZipOutputStream(output.buffered(256 * 1024)).apply { setLevel(Deflater.BEST_SPEED) }
@@ -107,6 +143,22 @@ object ChatBackupArchive {
         fun memories(memories: List<BackupMemory>) = put(MEMORIES, ListSerializer(BackupMemory.serializer()), memories)
         fun snippets(snippets: List<BackupSnippet>) = put(SNIPPETS, ListSerializer(BackupSnippet.serializer()), snippets)
 
+        /** A generic text entry (settings/skills/worldbook/plugins JSON). */
+        fun text(name: String, text: String) {
+            require(safeEntryPath(name)) { "Unsafe backup entry name" }
+            zip.putNextEntry(ZipEntry(name))
+            zip.write(text.toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+
+        /** A generic file entry, streamed so large workspace files stay flat in memory. */
+        fun file(name: String, file: File) {
+            require(safeEntryPath(name)) { "Unsafe backup entry name" }
+            zip.putNextEntry(ZipEntry(name))
+            file.inputStream().use { it.copyTo(zip, 64 * 1024) }
+            zip.closeEntry()
+        }
+
         fun image(name: String, original: Boolean, input: InputStream) {
             require(safeName(name)) { "Unsafe image name" }
             zip.putNextEntry(ZipEntry((if (original) "images/originals/" else "images/") + name))
@@ -124,6 +176,13 @@ object ChatBackupArchive {
         suspend fun memories(memories: List<BackupMemory>) {}
         suspend fun snippets(snippets: List<BackupSnippet>) {}
         suspend fun image(name: String, original: Boolean, input: InputStream) {}
+        /**
+         * A backup-everything entry: one of settings.json, appdata.json, skills.json,
+         * worldbook.json, plugins.json (capped at 32 MB), or a file under
+         * plugins-files/ or workspace/ (capped at 128 MB). The default
+         * ignores it, which is how older readers treat these entries.
+         */
+        suspend fun extra(name: String, input: InputStream) {}
     }
 
     /** Throws [ChatBackupException] for anything that is not a backup this app can read. */
@@ -164,6 +223,11 @@ object ChatBackupArchive {
                         ?.let { visitor.image(it, true, Limited(zip, MAX_IMAGE_ENTRY)) }
                     name.startsWith("images/") -> name.removePrefix("images/").takeIf(::safeName)
                         ?.let { visitor.image(it, false, Limited(zip, MAX_IMAGE_ENTRY)) }
+                    name in EXTRA_TEXT_ENTRIES -> visitor.extra(name, Limited(zip, MAX_EXTRA_TEXT_ENTRY))
+                    (name.startsWith(PLUGIN_FILES_PREFIX) || name.startsWith(WORKSPACE_PREFIX)) &&
+                        safeEntryPath(name) &&
+                        name.removePrefix(PLUGIN_FILES_PREFIX).removePrefix(WORKSPACE_PREFIX).isNotEmpty() ->
+                        visitor.extra(name, Limited(zip, MAX_EXTRA_FILE_ENTRY))
                     // Entries from later versions are skipped rather than rejected.
                     else -> Unit
                 }

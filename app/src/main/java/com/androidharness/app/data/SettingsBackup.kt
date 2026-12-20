@@ -87,8 +87,76 @@ object SettingsBackupPolicy {
     private fun isLocal(config: ProviderConfig): Boolean =
         LocalModelCatalog.isLocal(config.id) || config.baseUrl.startsWith("local://")
 
+    private val secretArgName = Regex("(?i)(api[_-]?key|access[_-]?token|auth|bearer|credential|password|secret|token)")
+
+    /** Drops credential-looking MCP CLI args (flag plus value, or name=value) for plaintext backups. */
+    fun scrubMcpArgs(args: List<String>): List<String> {
+        val out = mutableListOf<String>()
+        var i = 0
+        while (i < args.size) {
+            val arg = args[i]
+            val name = arg.trimStart('-').substringBefore('=')
+            when {
+                secretArgName.containsMatchIn(name) && '=' in arg -> i++
+                secretArgName.containsMatchIn(name) && arg.startsWith("-") -> i += 2
+                else -> { out += arg; i++ }
+            }
+        }
+        return out
+    }
+
+    /** Strips userinfo and credential-looking query params from an MCP endpoint URL. */
+    fun scrubUrlCredentials(url: String): String = runCatching {
+        val uri = java.net.URI(url)
+        val query = uri.rawQuery?.split('&')?.filterNot { secretArgName.containsMatchIn(it.substringBefore('=')) }
+            ?.joinToString("&")?.takeIf { it.isNotEmpty() }
+        java.net.URI(uri.scheme, null, uri.host, uri.port, uri.path, null, null).toString() +
+            (query?.let { "?$it" } ?: "")
+    }.getOrDefault(url.substringBefore('?'))
+
     fun canExport(config: ProviderConfig): Boolean =
         !isLocal(config) && !com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(config.id)
+
+    /**
+     * Drops functional-model provider ids that [keep] rejects, so an export
+     * never points at a provider the backup does not carry. The AUDIO
+     * function's providerId is a voice preset id, not a provider, and is
+     * always kept. Fallback entries without a surviving providerId are
+     * dropped; a primary override keeps its other fields and inherits the
+     * provider instead.
+     */
+    fun scrubFunctionalModels(config: FunctionalModelsConfig, keep: (String) -> Boolean): FunctionalModelsConfig =
+        FunctionalModelsConfig(
+            models = config.models.mapValues { (key, entry) ->
+                if (key == FunctionalFunction.AUDIO.key) entry
+                else entry.copy(providerId = entry.providerId?.takeIf(keep))
+            },
+            fallbacks = config.fallbacks.mapValues { (key, entries) ->
+                if (key == FunctionalFunction.AUDIO.key) entries
+                else entries.mapNotNull { entry ->
+                    entry.providerId?.takeIf(keep)?.let { entry.copy(providerId = it) }
+                }
+            }.filterValues { it.isNotEmpty() },
+        )
+
+    /**
+     * Rewrites functional-model provider ids through a restore's old-to-new
+     * provider id map. Unmapped ids drop to inherit (fallbacks drop the
+     * entry); AUDIO voice preset ids pass through unchanged.
+     */
+    fun remapFunctionalModels(config: FunctionalModelsConfig, ids: Map<String, String>): FunctionalModelsConfig =
+        FunctionalModelsConfig(
+            models = config.models.mapValues { (key, entry) ->
+                if (key == FunctionalFunction.AUDIO.key) entry
+                else entry.copy(providerId = entry.providerId?.let(ids::get))
+            },
+            fallbacks = config.fallbacks.mapValues { (key, entries) ->
+                if (key == FunctionalFunction.AUDIO.key) entries
+                else entries.mapNotNull { entry ->
+                    entry.providerId?.let(ids::get)?.let { entry.copy(providerId = it) }
+                }
+            }.filterValues { it.isNotEmpty() },
+        )
 
     private fun filterSelections(settings: AppSettings, keep: (String) -> Boolean): AppSettings {
         val active = settings.activeProviderId?.let(keep) == true
@@ -96,6 +164,7 @@ object SettingsBackupPolicy {
         val execution = settings.executionProviderId?.let(keep) == true
         val subagent = settings.subagentProviderId?.let(keep) == true
         val assistant = settings.assistantProviderId?.let(keep) == true
+        val promptImprove = settings.promptImproveProviderId?.let(keep) == true
         return settings.copy(
             chatAgents = settings.chatAgents.map { it.copy(model = it.model?.takeIf { choice -> keep(choice.providerId) }) },
             activeProviderId = settings.activeProviderId.takeIf { active },
@@ -108,6 +177,9 @@ object SettingsBackupPolicy {
             subagentModel = settings.subagentModel.takeIf { subagent },
             assistantProviderId = settings.assistantProviderId.takeIf { assistant },
             assistantModel = settings.assistantModel.takeIf { assistant },
+            promptImproveProviderId = settings.promptImproveProviderId.takeIf { promptImprove },
+            promptImproveModel = settings.promptImproveModel.takeIf { promptImprove },
+            functionalModels = scrubFunctionalModels(settings.functionalModels, keep),
             providerOrder = settings.providerOrder.filter(keep),
             disabledProviderIds = settings.disabledProviderIds.filter(keep).toSet(),
             fallbackPolicy = settings.fallbackPolicy.copy(targets = settings.fallbackPolicy.targets.filter { keep(it.providerId) }),
@@ -260,37 +332,86 @@ internal fun legacyCodeStart(file: SettingsBackupFile, text: String): SettingsBa
     return file.copy(settings = file.settings.copy(codeStart = derived))
 }
 
+/**
+ * Settings, provider, MCP server and memory backup.
+ *
+ * When [buildFile] is called with `includeKeys = true` the result contains
+ * live credentials. Callers must only ever write that form into a
+ * password-encrypted archive; enforcing encryption is the caller's job and
+ * this class cannot check it. The `includeKeys = false` form carries no
+ * provider keys, key pools, search or voice keys, provider headers or proxy
+ * credentials, and MCP servers are scrubbed of env and headers.
+ */
 class SettingsBackup(private val c: AppContainer) {
-    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
+    companion object {
+        // ignoreUnknownKeys plus a default on every AppSettings field is
+        // what lets an original AndroidHarness settings backup decode here:
+        // AH2-only fields (granularColors, thinkingOrb,
+        // metaCacheRetention24h, memoryTailCapChars, worldBookEnabled,
+        // functionalModels, ...) fall back to their defaults and upstream
+        // fields this build does not know are skipped.
+        private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
+
+        fun encodeFile(file: SettingsBackupFile): String =
+            json.encodeToString(SettingsBackupFile.serializer(), file)
+
+        /** Parses, migrates and validates backup text; the inverse of [encodeFile]. */
+        fun decodeText(text: String): SettingsBackupFile {
+            val decoded = json.decodeFromString(SettingsBackupFile.serializer(), text)
+            return legacyCodeStart(decoded, text)
+                .let(SettingsBackupPolicy::withoutLocalModels)
+                .also(SettingsBackupValidation::validate)
+        }
+    }
 
     private fun <T> credential(read: () -> T?): T? = try { read() }
         catch (e: Exception) { throw SettingsBackupCredentialsException(e) }
 
+    /**
+     * Builds and validates the backup payload without writing it anywhere.
+     * MCP servers are always listed, always disabled, and scrubbed of env
+     * and headers when [includeKeys] is false.
+     */
+    suspend fun buildFile(includeKeys: Boolean): SettingsBackupFile = withContext(Dispatchers.IO) {
+        val current = c.settings.settings.first()
+        val configs = c.providers.providers.first().distinctBy { it.id }.filter(SettingsBackupPolicy::canExport)
+        val s = SettingsBackupPolicy.exportSettings(current, configs.map { it.id }.toSet() + HarnessProvider.ID)
+        val providers = configs.map { config ->
+            BackupProvider(config, c.providers.customModels(config.id).map { it.id },
+                if (includeKeys && config.id != HarnessProvider.ID) credential { c.keys.getKey(config.id) } else null,
+                if (includeKeys) config.headers else emptyList(),
+                if (com.androidharness.app.llm.ProviderHeaders.editable(config)) c.keys.providerKeyPool(config.id).let { pool ->
+                    if (includeKeys) pool else pool.copy(keys = emptyList())
+                } else null,
+                c.keys.providerProxy(config.id).let { if (includeKeys) it else it.withoutCredentials() })
+        }
+        val file = SettingsBackupFile(settings = s, providers = providers,
+            servers = c.mcp.servers.value.map { server ->
+                if (includeKeys) server.copy(enabled = false)
+                else server.copy(enabled = false, env = emptyMap(), headers = emptyMap(),
+                    args = SettingsBackupPolicy.scrubMcpArgs(server.args),
+                    url = server.url?.let { SettingsBackupPolicy.scrubUrlCredentials(it) })
+            },
+            searchKeys = if (includeKeys) com.androidharness.app.tools.SearchProviders.apiIds.mapNotNull { name -> credential { c.keys.searchApiKey(name) }?.let { name to it } }.toMap() else emptyMap(),
+            searchKeyPools = if (includeKeys) com.androidharness.app.tools.SearchProviders.apiIds.mapNotNull { name ->
+                credential { c.keys.searchKeyPool(name) }?.takeIf { it.keys.isNotEmpty() }?.let { name to it }
+            }.toMap() else emptyMap(),
+            groqKey = if (includeKeys) credential { c.keys.groqApiKey() } else null,
+            memories = c.memory.backup(),
+            providerProxy = c.keys.providerProxy(null).let { if (includeKeys) it else it.withoutCredentials() })
+        SettingsBackupValidation.validate(file)
+        file
+    }
+
+    fun encodeFile(file: SettingsBackupFile): String = Companion.encodeFile(file)
+
+    /** Parses, migrates and validates backup text; the inverse of [encodeFile]. */
+    fun decodeText(text: String): SettingsBackupFile = Companion.decodeText(text)
+
     suspend fun exportTo(uri: Uri, password: CharArray, includeKeys: Boolean) = withContext(Dispatchers.IO) {
         try {
-            val current = c.settings.settings.first()
-            val configs = c.providers.providers.first().distinctBy { it.id }.filter(SettingsBackupPolicy::canExport)
-            val s = SettingsBackupPolicy.exportSettings(current, configs.map { it.id }.toSet() + HarnessProvider.ID)
-            val providers = configs.map { config ->
-                BackupProvider(config, c.providers.customModels(config.id).map { it.id },
-                    if (includeKeys && config.id != HarnessProvider.ID) credential { c.keys.getKey(config.id) } else null,
-                    if (includeKeys) config.headers else emptyList(),
-                    if (com.androidharness.app.llm.ProviderHeaders.editable(config)) c.keys.providerKeyPool(config.id).let { pool ->
-                        if (includeKeys) pool else pool.copy(keys = emptyList())
-                    } else null,
-                    c.keys.providerProxy(config.id).let { if (includeKeys) it else it.withoutCredentials() })
-            }
-            val file = SettingsBackupFile(settings = s, providers = providers,
-                servers = if (includeKeys) c.mcp.servers.value.map { it.copy(enabled = false) } else emptyList(),
-                searchKeys = if (includeKeys) com.androidharness.app.tools.SearchProviders.apiIds.mapNotNull { name -> credential { c.keys.searchApiKey(name) }?.let { name to it } }.toMap() else emptyMap(),
-                searchKeyPools = if (includeKeys) com.androidharness.app.tools.SearchProviders.apiIds.mapNotNull { name ->
-                    credential { c.keys.searchKeyPool(name) }?.takeIf { it.keys.isNotEmpty() }?.let { name to it }
-                }.toMap() else emptyMap(),
-                groqKey = if (includeKeys) credential { c.keys.groqApiKey() } else null,
-                memories = c.memory.backup(),
-                providerProxy = c.keys.providerProxy(null).let { if (includeKeys) it else it.withoutCredentials() })
-            SettingsBackupValidation.validate(file)
-            val plain = json.encodeToString(SettingsBackupFile.serializer(), file).toByteArray(Charsets.UTF_8)
+            val file = buildFile(includeKeys)
+            val plain = encodeFile(file).toByteArray(Charsets.UTF_8)
             val encrypted = try { BackupEncryption.encrypt(plain, password) } finally { plain.fill(0) }
             c.appContext.contentResolver.openOutputStream(uri, "wt")?.use { it.write(encrypted) }
                 ?: throw java.io.IOException("Cannot open backup destination.")
@@ -311,20 +432,37 @@ class SettingsBackup(private val c: AppContainer) {
                 out.toByteArray()
             } ?: error("Cannot open backup.")
             val plain = BackupEncryption.decrypt(bytes, password)
-            val text = plain.toString(Charsets.UTF_8)
             try {
-                val decoded = json.decodeFromString(SettingsBackupFile.serializer(), text)
-                legacyCodeStart(decoded, text)
-                    .let(SettingsBackupPolicy::withoutLocalModels)
-                    .also(SettingsBackupValidation::validate)
+                decodeText(plain.toString(Charsets.UTF_8))
             } finally { plain.fill(0) }
         } finally { password.fill('\u0000') }
     }
 
-    suspend fun restore(backup: SettingsBackupFile) = withContext(Dispatchers.IO) {
+    /**
+     * Restores [backup]. [MassImportMode.MERGE] and
+     * [MassImportMode.SKIP_DUPLICATES] keep the historical behavior:
+     * providers and MCP servers are added beside what exists (with a
+     * "(restored)" name on collision) and saved keys are only filled in
+     * where none exist. [MassImportMode.REPLACE] first deletes every
+     * existing exportable provider (never the built-in Harness provider,
+     * local models or the ChatGPT sign-in, which backups never carry) and
+     * removes every existing MCP server, then runs the same merge logic, so
+     * the result is exactly the backup's providers and servers. All MCP
+     * servers are removed rather than only those missing from the backup
+     * because the import always adds servers under a new name; keeping the
+     * ones in the backup would duplicate them. Search and voice keys are
+     * still only filled where missing, in every mode.
+     */
+    suspend fun restore(backup: SettingsBackupFile, mode: MassImportMode = MassImportMode.MERGE) = withContext(Dispatchers.IO) {
         val file = SettingsBackupPolicy.withoutLocalModels(backup)
         SettingsBackupValidation.validate(file)
         require(c.runManager.runningSessionIds.value.isEmpty()) { "Stop running tasks before restoring settings." }
+        if (mode == MassImportMode.REPLACE) {
+            c.providers.providers.first()
+                .filter { it.id != HarnessProvider.ID && SettingsBackupPolicy.canExport(it) }
+                .forEach { c.providers.delete(it.id) }
+            c.mcp.servers.value.forEach { c.mcp.removeServer(it.name) }
+        }
         val ids = mutableMapOf(HarnessProvider.ID to HarnessProvider.ID)
         val takenNames = c.providers.providers.first().mapTo(mutableListOf()) { it.name }
         file.providers.filterNot { it.config.id == HarnessProvider.ID }.forEach { entry ->
@@ -359,6 +497,9 @@ class SettingsBackup(private val c: AppContainer) {
             planningProviderId = ids[s.planningProviderId], executionProviderId = ids[s.executionProviderId],
             subagentProviderId = ids[s.subagentProviderId],
             assistantProviderId = ids[s.assistantProviderId],
+            promptImproveProviderId = ids[s.promptImproveProviderId],
+            promptImproveModel = s.promptImproveModel.takeIf { ids[s.promptImproveProviderId] != null },
+            functionalModels = SettingsBackupPolicy.remapFunctionalModels(s.functionalModels, ids),
             providerOrder = s.providerOrder.mapNotNull(ids::get),
             disabledProviderIds = s.disabledProviderIds.mapNotNull(ids::get).toSet(),
             fallbackPolicy = s.fallbackPolicy.copy(targets = s.fallbackPolicy.targets.mapNotNull { target ->

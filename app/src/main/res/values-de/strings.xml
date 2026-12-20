@@ -1362,7 +1362,7 @@
     <string name="goal_cleared">"Ziel entfernt."</string>
     <string name="goal_none">"Kein Ziel in diesem Chat. Gib /goal und wie „fertig“ aussieht ein, z. B. /goal alle Tests bestehen."</string>
     <string name="daily_backup_title">Tägliche automatische Sicherungen</string>
-    <string name="daily_backup_desc">Backs up chats every day to Download/AndroidHarness2/backups, or a folder you choose. This archive is not encrypted, like the manual chat backup. API keys and credentials are never included. Settings, workspace files, skills and plugins are not part of this backup.</string>
+    <string name="daily_backup_desc">Backs up everything every day at about 2 AM to Download/AndroidHarness2/backups, or a folder you choose: chats, memories, snippets, images, skills, worldbook, settings, providers, preferences, functional models, colors, plugins, MCP config and workspace files. API keys and credentials are included only when encryption is on. Local models, sign-ins and caches are not included.</string>
     <string name="daily_backup_enable">Täglich sichern</string>
     <string name="daily_backup_hour">Stunde</string>
     <string name="daily_backup_minute">Minute</string>
@@ -1476,4 +1476,14 @@
     <string name="mass_backup_note">A backup of the current store is saved before applying. Bundles contain no credentials.</string>
     <string name="mass_exported">Export saved</string>
     <string name="mass_paste_hint">Paste bundle JSON</string>
+    <string name="daily_backup_keep_error">Enter a number from 1 to 365.</string>
+    <string name="restore_everything_settings">Settings included</string>
+    <string name="restore_everything_skills">Skills: %1$d</string>
+    <string name="restore_everything_worldbook">Worldbook entries: %1$d</string>
+    <string name="restore_everything_plugins">Plugins: %1$d</string>
+    <string name="restore_everything_workspace_files">Workspace files: %1$d</string>
+    <string name="restore_everything_includes_keys">This backup includes API keys and credentials, because it was encrypted. Restoring will bring them back.</string>
+    <string name="restore_everything_mode_label">For settings, skills, worldbook, plugins and workspace files</string>
+    <string name="restore_everything_merge">Merge</string>
+    <string name="restore_everything_replace">Replace</string>
 </resources>

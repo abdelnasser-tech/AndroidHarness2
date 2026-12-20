@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -35,14 +34,18 @@ import com.androidharness.app.data.EncryptedBackupStream
 import java.text.DateFormat
 import java.util.Date
 
-/** Daily automatic chat backups, issue #154. See DailyBackupManager. */
+/**
+ * Daily automatic backup of everything, issue #154. See DailyBackupManager.
+ * The only choice is how many backups to keep; it runs daily at about 2 AM
+ * and always includes everything (see R.string.daily_backup_desc).
+ */
 @Composable
 internal fun DailyBackupSection(container: AppContainer) {
     val context = LocalContext.current
     val settings by container.dailyBackup.settings.collectAsState()
-    var hourText by remember(settings.hour) { mutableStateOf(settings.hour.toString()) }
-    var minuteText by remember(settings.minute) { mutableStateOf(settings.minute.toString().padStart(2, '0')) }
     var keepText by remember(settings.keep) { mutableStateOf(settings.keep.toString()) }
+    val keepValue = keepText.toIntOrNull()
+    val keepValid = keepValue != null && keepValue in 1..365
     var encryptPassword by remember { mutableStateOf("") }
     var encryptConfirm by remember { mutableStateOf("") }
     var hasPassword by remember { mutableStateOf(container.dailyBackup.hasEncryptionPassword()) }
@@ -60,11 +63,12 @@ internal fun DailyBackupSection(container: AppContainer) {
         }
     }
 
-    fun commitNumbers() {
-        val hour = hourText.toIntOrNull()?.coerceIn(0, 23) ?: settings.hour
-        val minute = minuteText.toIntOrNull()?.coerceIn(0, 59) ?: settings.minute
-        val keep = keepText.toIntOrNull()?.coerceIn(1, 365) ?: settings.keep
-        container.dailyBackup.update { it.copy(hour = hour, minute = minute, keep = keep) }
+    /** Commits the keep count only when it is a valid 1..365 value. Never clamps. */
+    fun commitKeep(): Boolean {
+        val keep = keepText.toIntOrNull()
+        if (keep == null || keep !in 1..365) return false
+        if (keep != settings.keep) container.dailyBackup.update { it.copy(keep = keep) }
+        return true
     }
 
     SettingsPanel(Modifier.fillMaxWidth().settingsAnchor(R.string.daily_backup_title)) {
@@ -80,34 +84,30 @@ internal fun DailyBackupSection(container: AppContainer) {
                 Switch(
                     checked = settings.enabled,
                     onCheckedChange = { on ->
-                        commitNumbers()
                         container.dailyBackup.update { it.copy(enabled = on) }
                     },
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    hourText, { hourText = it.filter(Char::isDigit).take(2) },
-                    label = { Text(stringResource(R.string.daily_backup_hour)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.width(96.dp),
-                )
-                OutlinedTextField(
-                    minuteText, { minuteText = it.filter(Char::isDigit).take(2) },
-                    label = { Text(stringResource(R.string.daily_backup_minute)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.width(96.dp),
-                )
-                OutlinedTextField(
-                    keepText, { keepText = it.filter(Char::isDigit).take(3) },
-                    label = { Text(stringResource(R.string.daily_backup_keep)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.width(96.dp),
-                )
-            }
+            OutlinedTextField(
+                keepText,
+                { input ->
+                    keepText = input.filter(Char::isDigit)
+                    // Commit on every valid change; an invalid value stays
+                    // uncommitted and shows the error below instead of clamping.
+                    val keep = keepText.toIntOrNull()
+                    if (keep != null && keep in 1..365 && keep != settings.keep) {
+                        container.dailyBackup.update { it.copy(keep = keep) }
+                    }
+                },
+                label = { Text(stringResource(R.string.daily_backup_keep)) },
+                singleLine = true,
+                isError = !keepValid,
+                supportingText = if (keepValid) null else ({
+                    Text(stringResource(R.string.daily_backup_keep_error))
+                }),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.width(220.dp),
+            )
             Text(
                 if (settings.folderUri == null) stringResource(R.string.daily_backup_default_folder)
                 else stringResource(R.string.daily_backup_custom_folder),
@@ -123,30 +123,6 @@ internal fun DailyBackupSection(container: AppContainer) {
                         container.dailyBackup.update { it.copy(folderUri = null) }
                     }) { Text(stringResource(R.string.daily_backup_use_default)) }
                 }
-            }
-            Row {
-                Checkbox(settings.includeMemories, { on ->
-                    container.dailyBackup.update { it.copy(includeMemories = on) }
-                })
-                Text(stringResource(R.string.daily_backup_memories), Modifier.padding(top = 12.dp))
-            }
-            Row {
-                Checkbox(settings.includeSnippets, { on ->
-                    container.dailyBackup.update { it.copy(includeSnippets = on) }
-                })
-                Text(stringResource(R.string.daily_backup_snippets), Modifier.padding(top = 12.dp))
-            }
-            Row {
-                Checkbox(settings.includeImages, { on ->
-                    container.dailyBackup.update { it.copy(includeImages = on) }
-                })
-                Text(stringResource(R.string.daily_backup_images), Modifier.padding(top = 12.dp))
-            }
-            Row {
-                Checkbox(settings.notify, { on ->
-                    container.dailyBackup.update { it.copy(notify = on) }
-                })
-                Text(stringResource(R.string.daily_backup_notify), Modifier.padding(top = 12.dp))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(stringResource(R.string.daily_backup_encrypt), Modifier.padding(top = 12.dp))
@@ -221,15 +197,11 @@ internal fun DailyBackupSection(container: AppContainer) {
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
-                    commitNumbers()
-                    container.dailyBackup.backupNow()
-                }) { Text(stringResource(R.string.daily_backup_now)) }
-                OutlinedButton(onClick = { commitNumbers() }) {
-                    Text(stringResource(R.string.daily_backup_save_schedule))
-                }
-            }
+            Button(onClick = {
+                // Validate first: an invalid keep count blocks the backup and
+                // the error under the field explains why.
+                if (commitKeep()) container.dailyBackup.backupNow()
+            }) { Text(stringResource(R.string.daily_backup_now)) }
             if (settings.lastSuccessAt > 0) {
                 Text(
                     stringResource(

@@ -10,6 +10,7 @@ import com.androidharness.app.agent.AgentEngine
 import com.androidharness.app.agent.TodoStore
 import com.androidharness.app.data.ChatBackupManager
 import com.androidharness.app.data.DailyBackupManager
+import com.androidharness.app.data.FullBackup
 import com.androidharness.app.data.CheckpointStore
 import com.androidharness.app.data.ImageStore
 import com.androidharness.app.data.KeyStoreManager
@@ -241,7 +242,8 @@ class AppContainer(val appContext: Context) {
             com.androidharness.app.data.ConversationConfig.decode(destination.conversationJson), settings.settings.first())
     }
     val chatBackup by lazy { ChatBackupManager(db, appContext, workspace) }
-    val dailyBackup by lazy { DailyBackupManager(appContext, chatBackup) }
+    val fullBackup by lazy { FullBackup(this) }
+    val dailyBackup by lazy { DailyBackupManager(appContext, chatBackup, containerProvider = { this }) }
     val snippets = com.androidharness.app.data.SnippetRepository(db.dao())
 
     val sshConnections = com.androidharness.app.workspace.SshConnections(keys)
