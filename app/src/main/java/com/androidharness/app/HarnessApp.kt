@@ -60,6 +60,7 @@ class HarnessApp : Application() {
         memoryScope.launch { runCatching { container.reminders.rescheduleAll() } }
         // WorkManager survives reboot; re-anchor after force-stop or time changes.
         memoryScope.launch { runCatching { container.dailyBackup.reschedule() } }
+        com.androidharness.app.plugins.PluginAutoUpdateScheduler.schedule(this)
     }
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
@@ -164,9 +165,12 @@ class AppContainer(val appContext: Context) {
     val pluginHooks = com.androidharness.app.config.PluginHooks(appContext) { linuxEnv.shellProcessBuilder(it) }
     init {
         // Plugins with automatic updates are checked shortly after start, away from the first screen's work.
+        // The periodic worker covers long-running installs; failures notify either way.
         kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             kotlinx.coroutines.delay(30_000)
-            runCatching { pluginManager.autoUpdate() }
+            runCatching { pluginManager.autoUpdate() }.getOrNull()
+                ?.failures?.takeIf { it.isNotEmpty() }
+                ?.let { com.androidharness.app.plugins.PluginAutoUpdateWorker.notifyFailure(appContext, it) }
         }
     }
     internal val runtimePolicy = AppRuntimePolicy(appContext, settings)

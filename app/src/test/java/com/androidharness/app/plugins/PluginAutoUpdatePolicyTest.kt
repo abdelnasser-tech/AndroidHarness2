@@ -1,0 +1,91 @@
+package com.androidharness.app.plugins
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PluginAutoUpdatePolicyTest {
+    private fun record(
+        id: String,
+        scope: String = "global",
+        kind: String = "github",
+        enabled: Boolean = true,
+        autoUpdate: Boolean = true,
+        checkedAt: Long = 0,
+        name: String = id,
+        description: String = "",
+    ) = InstalledPlugin(
+        id = id, name = name, version = "1.0.0", description = description,
+        origin = PluginOrigin(kind, "owner/$id"), revision = "abc",
+        scope = scope, scopeLabel = scope, directory = "00000000-0000-0000-0000-000000000000",
+        digest = "digest", enabled = enabled, autoUpdate = autoUpdate, checkedAt = checkedAt,
+    )
+
+    @Test fun updatesFilterShowsGlobalAndProjectPlugins() {
+        // Regression: "updates" fell through to the project-scope branch, so a
+        // global plugin with an update (the common case) showed an empty list
+        // while the banner counted it.
+        val global = record("global-one")
+        val project = record("project-one", scope = "project:abc")
+        val current = record("current")
+        val visible = PluginAutoUpdatePolicy.visible(
+            listOf(global, project, current), "updates", "project:abc",
+            setOf("global-one", "project-one"), "",
+        )
+        assertEquals(listOf("global-one", "project-one"), visible.map { it.id })
+    }
+
+    @Test fun scopeFiltersStillSeparateGlobalAndProject() {
+        val global = record("g")
+        val project = record("p", scope = "project:abc")
+        val other = record("o", scope = "project:xyz")
+        val all = listOf(global, project, other)
+        assertEquals(listOf("g"), PluginAutoUpdatePolicy.visible(all, "global", "project:abc", emptySet(), "").map { it.id })
+        assertEquals(listOf("p"), PluginAutoUpdatePolicy.visible(all, "project", "project:abc", emptySet(), "").map { it.id })
+        assertEquals(3, PluginAutoUpdatePolicy.visible(all, "all", "project:abc", emptySet(), "").size)
+    }
+
+    @Test fun visibleAppliesSearchWords() {
+        val a = record("a", name = "academy-guide", description = "Claude courses")
+        val b = record("b", name = "other", description = "nothing")
+        assertEquals(
+            listOf("a"),
+            PluginAutoUpdatePolicy.visible(listOf(a, b), "all", null, emptySet(), "academy courses").map { it.id },
+        )
+    }
+
+    @Test fun eligibleCoversGlobalProjectAndDisabled() {
+        val now = 100_000_000L
+        val every = 6 * 60 * 60 * 1000L
+        assertTrue(PluginAutoUpdatePolicy.eligible(record("g"), now, every))
+        assertTrue(PluginAutoUpdatePolicy.eligible(record("p", scope = "project:abc"), now, every))
+        // The toggle is the consent; a disabled plugin still stays current,
+        // and installing preserves its disabled state.
+        assertTrue(PluginAutoUpdatePolicy.eligible(record("d", enabled = false), now, every))
+        assertTrue(PluginAutoUpdatePolicy.eligible(record("n", kind = "npm"), now, every))
+        assertTrue(PluginAutoUpdatePolicy.eligible(record("t", kind = "git"), now, every))
+    }
+
+    @Test fun toggleOffAndLocalSourcesNeverAutoUpdate() {
+        val now = 100_000_000L
+        val every = 6 * 60 * 60 * 1000L
+        assertFalse(PluginAutoUpdatePolicy.eligible(record("off", autoUpdate = false), now, every))
+        assertFalse(PluginAutoUpdatePolicy.eligible(record("off", autoUpdate = false), now, every, force = true))
+        for (kind in listOf("archive", "folder", "builtin", "installer", "mcp", "url")) {
+            assertFalse(kind, PluginAutoUpdatePolicy.eligible(record("x", kind = kind), now, every, force = true))
+        }
+    }
+
+    @Test fun intervalGateAndForce() {
+        val every = 6 * 60 * 60 * 1000L
+        val checked = record("c", checkedAt = 1_000_000L)
+        assertFalse(PluginAutoUpdatePolicy.eligible(checked, 1_000_000L + every, every))
+        assertTrue(PluginAutoUpdatePolicy.eligible(checked, 1_000_001L + every, every))
+        assertTrue(PluginAutoUpdatePolicy.eligible(checked, 1_000_000L, every, force = true))
+        assertEquals(
+            listOf("c"),
+            PluginAutoUpdatePolicy.due(listOf(checked, record("off", autoUpdate = false)), 1_000_000L, every, force = true).map { it.id },
+        )
+    }
+}

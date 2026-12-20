@@ -78,28 +78,52 @@ class PluginManager(
         return declared + referenced.toList()
     }
 
+    private val autoUpdateMutex = kotlinx.coroutines.sync.Mutex()
+
     /**
-     * Updates every plugin that has automatic updates on and comes from npm or a git host, at most once per [every].
-     * A plugin whose source has not moved is not downloaded again. Returns the names of updated plugins.
+     * Updates every plugin whose own automatic-update toggle is on, global and
+     * project alike, enabled or not, at most once per [every] unless [force]
+     * (the UI's update-all). A plugin whose source has not moved is not
+     * downloaded again. Installing over the old record preserves its scope,
+     * enabled state, project overrides and toggle. Failures are reported to
+     * the caller instead of swallowed, and the installed version keeps
+     * working; the check time is still stamped so a broken source is retried
+     * on the next interval, not on every app start. Overlapping passes (app
+     * start plus the periodic worker) collapse into one.
      */
-    suspend fun autoUpdate(every: Long = 6 * 60 * 60 * 1000L): List<String> {
-        val now = System.currentTimeMillis()
-        val due = withContext(Dispatchers.IO) { runCatching { store.list() }.getOrDefault(emptyList()) }
-            .filter { it.autoUpdate && it.enabled && it.origin.kind in setOf("npm", "github", "git") && now - it.checkedAt > every }
-        val updated = mutableListOf<String>()
-        for (record in due) {
-            try {
-                val latest = downloads.resolve(record.origin)
-                if (latest.revision != record.revision) {
-                    val prepared = prepare(record.origin, record)
-                    if (prepared.digest == record.digest) withContext(Dispatchers.IO) { discard(prepared) }
-                    else { install(prepared, record.scope, record.scopeLabel); updated += record.name }
+    suspend fun autoUpdate(every: Long = 6 * 60 * 60 * 1000L, force: Boolean = false): PluginAutoUpdateResult {
+        if (!autoUpdateMutex.tryLock()) return PluginAutoUpdateResult()
+        try {
+            val now = System.currentTimeMillis()
+            val due = PluginAutoUpdatePolicy.due(
+                withContext(Dispatchers.IO) { runCatching { store.list() }.getOrDefault(emptyList()) },
+                now, every, force,
+            )
+            val updated = mutableListOf<String>()
+            val failures = mutableListOf<Pair<String, String>>()
+            for (record in due) {
+                try {
+                    val latest = downloads.resolve(record.origin)
+                    if (latest.revision != record.revision) {
+                        val prepared = prepare(record.origin, record)
+                        if (prepared.digest == record.digest) withContext(Dispatchers.IO) { discard(prepared) }
+                        else {
+                            val (_, runtimeProblem) = install(prepared, record.scope, record.scopeLabel)
+                            if (runtimeProblem != null) failures += record.name to runtimeProblem
+                            else updated += record.name
+                        }
+                    }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) {
+                    failures += record.name to (e.message ?: "Update failed.")
+                } finally {
+                    withContext(NonCancellable + Dispatchers.IO) { runCatching { store.touchChecked(record.id) } }
                 }
-                withContext(Dispatchers.IO) { store.touchChecked(record.id) }
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { /* Tried again on the next check; the installed version keeps working. */ }
+            }
+            return PluginAutoUpdateResult(updated, failures)
+        } finally {
+            autoUpdateMutex.unlock()
         }
-        return updated
     }
 
     /** Reads a pasted command, package, link or JSON. Only package metadata and marketplace files are fetched. */

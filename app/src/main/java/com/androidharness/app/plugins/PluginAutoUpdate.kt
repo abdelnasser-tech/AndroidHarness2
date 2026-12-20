@@ -1,0 +1,133 @@
+package com.androidharness.app.plugins
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.androidharness.app.HarnessApp
+import java.util.concurrent.TimeUnit
+
+/** Outcome of one automatic-update pass: what changed, and what failed and why. */
+data class PluginAutoUpdateResult(
+    val updated: List<String> = emptyList(),
+    val failures: List<Pair<String, String>> = emptyList(),
+)
+
+/**
+ * Pure decisions behind automatic plugin updates and the Installed list filter, kept
+ * separate from IO so both are unit-testable.
+ */
+object PluginAutoUpdatePolicy {
+    /** Sources whose latest revision can be resolved without running anything. */
+    val updatableKinds = setOf("npm", "github", "git")
+
+    /**
+     * A plugin updates by itself when its own toggle is on, whatever its scope
+     * (global or project) and whether it is currently enabled: the toggle is the
+     * consent, and updating preserves the enabled state and project overrides.
+     * [force] skips the interval gate for an explicit "update all" from the UI,
+     * but never overrides the per-plugin toggle.
+     */
+    fun eligible(record: InstalledPlugin, now: Long, every: Long, force: Boolean = false): Boolean =
+        record.autoUpdate && record.origin.kind in updatableKinds &&
+            (force || now - record.checkedAt > every)
+
+    fun due(records: List<InstalledPlugin>, now: Long, every: Long, force: Boolean = false): List<InstalledPlugin> =
+        records.filter { eligible(it, now, every, force) }
+
+    /**
+     * Which installed plugins the Installed tab shows. "updates" is its own filter
+     * across both scopes; it must not fall through to the project-scope branch,
+     * which hid every global plugin with an update behind an empty list.
+     */
+    fun visible(
+        records: List<InstalledPlugin>,
+        scopeFilter: String,
+        projectScope: String?,
+        updateIds: Set<String>,
+        query: String,
+    ): List<InstalledPlugin> {
+        val words = query.trim().split(Regex("\\s+")).filter(String::isNotBlank)
+        return records.filter { record ->
+            when (scopeFilter) {
+                "global" -> record.scope == "global"
+                "project" -> record.scope == projectScope
+                "updates" -> record.id in updateIds
+                else -> true
+            }
+        }.filter { record ->
+            words.all { record.name.contains(it, true) || record.description.contains(it, true) }
+        }
+    }
+}
+
+/** Periodic background checks so updates land even when the app is rarely opened. */
+object PluginAutoUpdateScheduler {
+    const val WORK_NAME = "plugin-auto-update"
+    const val INTERVAL_HOURS = 6L
+
+    fun schedule(context: Context) {
+        runCatching {
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<PluginAutoUpdateWorker>(INTERVAL_HOURS, TimeUnit.HOURS)
+                    .setConstraints(
+                        Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
+                    )
+                    .build(),
+            )
+        }
+    }
+}
+
+class PluginAutoUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = applicationContext as? HarnessApp ?: return Result.failure()
+        val result = runCatching { app.container.pluginManager.autoUpdate() }
+            .getOrElse { return if (runAttemptCount < 2) Result.retry() else Result.failure() }
+        if (result.failures.isNotEmpty()) {
+            notifyFailure(applicationContext, result.failures)
+            // One retry for transient network failures; the interval gate in
+            // autoUpdate keeps a persistently broken source from being hammered.
+            return if (runAttemptCount < 1) Result.retry() else Result.success()
+        }
+        return Result.success()
+    }
+
+    companion object {
+        private const val CHANNEL = "plugin-updates"
+        private const val NOTIFICATION_ID = 0x504C
+
+        /** Failure notice naming the plugins; no plugin content or credentials. */
+        fun notifyFailure(context: Context, failures: List<Pair<String, String>>) {
+            runCatching {
+                val manager = context.getSystemService(NotificationManager::class.java) ?: return
+                manager.createNotificationChannel(
+                    NotificationChannel(CHANNEL, "Plugin updates", NotificationManager.IMPORTANCE_LOW),
+                )
+                val names = failures.joinToString(", ") { it.first }
+                manager.notify(
+                    NOTIFICATION_ID,
+                    Notification.Builder(context, CHANNEL)
+                        .setSmallIcon(android.R.drawable.stat_sys_warning)
+                        .setContentTitle("Plugin update failed")
+                        .setContentText(names)
+                        .setStyle(Notification.BigTextStyle().bigText(
+                            failures.joinToString("\n") { "${it.first}: ${it.second}" },
+                        ))
+                        .setAutoCancel(true)
+                        .setVisibility(Notification.VISIBILITY_PRIVATE)
+                        .build(),
+                )
+            }
+        }
+    }
+}

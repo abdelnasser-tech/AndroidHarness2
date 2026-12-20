@@ -261,6 +261,23 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                 Icon(Icons.Rounded.NewReleases, null)
                                 Text(pluralStringResource(R.plurals.pm_updates_found, updates.size, updates.size), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                                 TextButton(onClick = { scopeFilter = "updates" }) { Text(stringResource(R.string.pm_show_updates)) }
+                                // Explicit update-all: skips the check interval but still respects
+                                // each plugin's own automatic-update toggle.
+                                FilledTonalButton(onClick = {
+                                    scope.launch {
+                                        busy = true; error = null; notice = null
+                                        try {
+                                            val result = manager.autoUpdate(force = true)
+                                            if (result.updated.isNotEmpty())
+                                                notice = container.appContext.getString(R.string.pm_auto_updated, result.updated.joinToString(", "))
+                                            if (result.failures.isNotEmpty())
+                                                error = result.failures.joinToString("\n") { "${it.first}: ${it.second}" }
+                                            sections = null
+                                        } catch (e: CancellationException) { throw e }
+                                        catch (e: Exception) { error = e.message ?: failed }
+                                        finally { busy = false }
+                                    }
+                                }, enabled = !busy) { Text(stringResource(R.string.pm_update)) }
                             }
                         }
                     }
@@ -271,10 +288,7 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                             scopeFilter, { scopeFilter = it })
                     }
                     val projectScope = fs?.let(manager::workspaceScope)
-                    val words = installedQuery.trim().split(Regex("\\s+")).filter(String::isNotBlank)
-                    val visible = installed.filter { scopeFilter == "all" || if (scopeFilter == "global") it.scope == "global" else it.scope == projectScope }
-                        .filter { scopeFilter != "updates" || it.id in updates }
-                        .filter { record -> words.all { record.name.contains(it, true) || record.description.contains(it, true) } }
+                    val visible = PluginAutoUpdatePolicy.visible(installed, scopeFilter, projectScope, updates.keys, installedQuery)
                     if (!loading && visible.isEmpty()) item {
                         PluginPanel {
                             Text(stringResource(R.string.pm_empty), style = MaterialTheme.typography.titleMedium)
