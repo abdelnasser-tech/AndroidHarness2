@@ -55,6 +55,7 @@ import com.androidharness.app.skills.SkillMeta
 import com.androidharness.app.skills.SkillParseException
 import com.androidharness.app.skills.SkillParser
 import com.androidharness.app.skills.SkillSource
+import com.androidharness.app.skills.skillDisplayGroups
 import com.androidharness.app.tools.skillTemplate
 import com.androidharness.app.ui.chat.MarkdownText
 import com.androidharness.app.ui.common.AppHeader
@@ -267,17 +268,20 @@ fun SkillsScreen(
                                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    val byGroup = members.groupBy { it.group }
                     val showEmptyGroups = origin == SkillSource.USER && !filtering
-                    val groupNames = (byGroup.keys + if (showEmptyGroups) userGroups + "" else emptyList())
-                        .distinct().sortedWith(compareBy({ it.isNotEmpty() }, { it.lowercase() }))
-                    // Flat when a read-only layer has no groups at all.
-                    val flat = origin != SkillSource.USER && groupNames.all { it.isEmpty() }
-                    groupNames.forEach { group ->
-                        val groupMembers = byGroup[group].orEmpty()
-                        val collapseKey = "${origin.name}|$group"
+                    // Every layer displays expandable sections. Folder
+                    // groups win; workspace and bundled canonical skills
+                    // group by frontmatter category without moving folders.
+                    val displayGroups = skillDisplayGroups(
+                        members,
+                        emptyFolderGroups = if (showEmptyGroups) userGroups else emptyList(),
+                    )
+                    displayGroups.forEach { displayGroup ->
+                        val group = displayGroup.label
+                        val groupMembers = displayGroup.members
+                        val collapseKey = "${origin.name}|${displayGroup.key}"
                         val expanded = query.isNotBlank() || collapseKey !in collapsedGroups
-                        if (!flat) item(key = "group-$collapseKey") {
+                        item(key = "group-$collapseKey") {
                             var menuOpen by remember { mutableStateOf(false) }
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
@@ -289,7 +293,11 @@ fun SkillsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Icon(if (group.isEmpty()) Icons.Rounded.FolderOff else Icons.Rounded.Folder, null,
+                                Icon(when {
+                                    group.isEmpty() -> Icons.Rounded.FolderOff
+                                    displayGroup.isFolderGroup -> Icons.Rounded.Folder
+                                    else -> Icons.Rounded.Label
+                                }, null,
                                     Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                                 Text(if (group.isEmpty()) stringResource(R.string.sk_ungrouped) else group,
                                     Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
@@ -303,7 +311,7 @@ fun SkillsScreen(
                                             else (chosen + groupMembers.map { it.name }).toList()
                                     }) { Text(stringResource(if (all) R.string.sk_clear_selection else R.string.sk_select_all)) }
                                 }
-                                if (origin == SkillSource.USER && group.isNotEmpty() && !selecting) {
+                                if (origin == SkillSource.USER && displayGroup.isFolderGroup && group.isNotEmpty() && !selecting) {
                                     Box {
                                         IconButton(onClick = { menuOpen = true }) {
                                             Icon(Icons.Rounded.MoreVert, stringResource(R.string.sk_group_actions))
@@ -327,12 +335,12 @@ fun SkillsScreen(
                             }
                         }
                         if (expanded) {
-                            if (groupMembers.isEmpty() && !flat) item(key = "group-empty-$collapseKey") {
+                            if (groupMembers.isEmpty()) item(key = "group-empty-$collapseKey") {
                                 Text(stringResource(R.string.sk_group_empty),
                                     Modifier.padding(start = 36.dp, top = 2.dp, bottom = 8.dp),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            itemsIndexed(groupMembers, key = { _, skill -> "${origin.name}-${skill.group}-${skill.name}" }) { index, skill ->
+                            itemsIndexed(groupMembers, key = { _, skill -> "${origin.name}-${displayGroup.key}-${skill.name}" }) { index, skill ->
                                 SkillRow(
                                     skill = skill,
                                     shape = segmentShape(index, groupMembers.size),
@@ -357,7 +365,10 @@ fun SkillsScreen(
                 HorizontalFloatingToolbar(expanded = true, colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()) {
                     ToolbarAction(Icons.Rounded.ToggleOn, stringResource(R.string.sk_turn_on), chosen.isNotEmpty()) { bulkEnable(true) }
                     ToolbarAction(Icons.Rounded.ToggleOff, stringResource(R.string.sk_turn_off), chosen.isNotEmpty()) { bulkEnable(false) }
-                    ToolbarAction(Icons.Rounded.DriveFileMove, stringResource(R.string.sk_move), deletable.isNotEmpty()) { moveTargets = deletable }
+                    ToolbarAction(Icons.Rounded.DriveFileMove, stringResource(R.string.sk_move), chosen.isNotEmpty()) {
+                        if (deletable.isNotEmpty()) moveTargets = deletable
+                        else scope.launch { snackbar.showSnackbar(context.getString(R.string.sk_move_readonly)) }
+                    }
                     ToolbarAction(Icons.Rounded.DeleteOutline, stringResource(R.string.settings_action_delete), deletable.isNotEmpty()) { confirmDelete = deletable }
                 }
             }

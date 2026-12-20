@@ -83,7 +83,7 @@
     <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
     <string name="sk_move">Переместить</string>
     <string name="sk_move_hint">Only your own skills move. The whole skill folder moves, including its files.</string>
-    <string name="sk_move_readonly">Workspace and bundled skills keep their group. Only your own skills can be moved here.</string>
+    <string name="sk_move_readonly">Workspace and bundled skills group by category here and keep their canonical folders. Only your own skills can be moved into folder groups.</string>
     <string name="sk_group_actions">Действия с группой</string>
     <string name="sk_expand_group">Развернуть группу</string>
     <string name="sk_collapse_group">Свернуть группу</string>

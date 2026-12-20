@@ -58,3 +58,49 @@ data class ParsedSkill(
 }
 
 class SkillParseException(message: String) : Exception(message)
+
+
+/** Display-only skill section. Folder groups win; otherwise frontmatter category groups the skill. */
+data class SkillDisplayGroup(
+    val key: String,
+    val label: String,
+    val isFolderGroup: Boolean,
+    val members: List<SkillMeta>,
+) {
+    val enabledCount: Int get() = members.count { it.enabled }
+    val totalCount: Int get() = members.size
+}
+
+/**
+ * Groups skills for display in every layer without moving folders.
+ * Workspace canonical skills stay top-level and group by category;
+ * bundled skills do the same. A real folder group always takes
+ * precedence over category metadata. Blank and general categories
+ * are Ungrouped. Empty folder groups can be supplied for the user layer.
+ */
+fun skillDisplayGroups(
+    members: List<SkillMeta>,
+    emptyFolderGroups: List<String> = emptyList(),
+): List<SkillDisplayGroup> {
+    data class Bucket(val label: String, val folder: Boolean, val members: MutableList<SkillMeta> = mutableListOf())
+    val buckets = linkedMapOf<String, Bucket>()
+    fun bucket(key: String, label: String, folder: Boolean): Bucket =
+        buckets.getOrPut(key) { Bucket(label, folder) }
+    for (group in emptyFolderGroups) {
+        if (group.isNotBlank()) bucket("folder:$group", group, true)
+    }
+    if (emptyFolderGroups.isNotEmpty()) bucket("", "", false)
+    for (skill in members) {
+        val folderGroup = skill.group.trim()
+        val category = skill.category.trim()
+        when {
+            folderGroup.isNotEmpty() -> bucket("folder:$folderGroup", folderGroup, true).members += skill
+            category.isNotEmpty() && !category.equals("general", true) ->
+                bucket("category:${category.lowercase()}", category, false).members += skill
+            else -> bucket("", "", false).members += skill
+        }
+    }
+    return buckets.entries
+        .map { (key, bucket) -> SkillDisplayGroup(key, bucket.label, bucket.folder, bucket.members.sortedBy { it.name.lowercase() }) }
+        .sortedWith(compareBy({ it.key.isNotEmpty() }, { it.label.lowercase() }, { it.key }))
+}

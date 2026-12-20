@@ -226,6 +226,32 @@ class SkillGroupsTest {
         assertTrue(File(user, "alpha/SKILL.md").isFile)
     }
 
+    @Test fun `workspace and bundled display groups use category with folder precedence`() {
+        fun meta(name: String, source: SkillSource, category: String, group: String = "", enabled: Boolean = true) =
+            SkillMeta(name, "desc", category, source, name, enabled, group = group)
+        val workspace = skillDisplayGroups(listOf(
+            meta("alpha", SkillSource.PROJECT, "medical"),
+            meta("beta", SkillSource.PROJECT, "medical", enabled = false),
+            meta("gamma", SkillSource.PROJECT, "coding", group = "folder-group"),
+            meta("delta", SkillSource.PROJECT, "general"),
+        ))
+        assertEquals(listOf("", "folder-group", "medical"), workspace.map { it.label })
+        val medical = workspace.first { it.label == "medical" }
+        assertEquals(1, medical.enabledCount)
+        assertEquals(2, medical.totalCount)
+        assertFalse(medical.isFolderGroup)
+        assertTrue(workspace.first { it.label == "folder-group" }.isFolderGroup)
+        assertEquals(listOf("delta"), workspace.first { it.label.isEmpty() }.members.map { it.name })
+
+        val bundled = skillDisplayGroups(listOf(
+            meta("one", SkillSource.BUNDLED, "repo"),
+            meta("two", SkillSource.BUNDLED, "repo"),
+            meta("three", SkillSource.BUNDLED, "writing"),
+        ))
+        assertEquals(listOf("repo", "writing"), bundled.map { it.label })
+        assertEquals(listOf(2, 1), bundled.map { it.totalCount })
+    }
+
     @Test fun `invalid group names are rejected`() {
         val user = tmp.newFolder("user")
         val s = store(user)
