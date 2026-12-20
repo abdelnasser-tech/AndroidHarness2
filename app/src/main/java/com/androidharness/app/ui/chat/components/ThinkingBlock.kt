@@ -72,6 +72,7 @@ internal fun ThinkingBlock(
     reasoningTokens: Int? = null,
     timing: ThinkingTiming? = null,
     autoExpand: Boolean = true,
+    format: String? = null,
 ) {
     if (thinking.isBlank() && !live && (reasoningTokens ?: 0) <= 0) return
     ChatActivity(
@@ -79,7 +80,8 @@ internal fun ThinkingBlock(
             role = com.androidharness.app.core.Role.ASSISTANT,
             thinking = thinking,
             thinkingMs = timing?.durationMs(ThinkingTiming.now()) ?: thinkingMs,
-            generation = com.androidharness.app.core.GenerationMetadata(reasoningTokens = reasoningTokens),
+            generation = com.androidharness.app.core.GenerationMetadata(reasoningTokens = reasoningTokens,
+                state = format?.let { com.androidharness.app.core.ProviderMessageState("", "", "", it) }),
         )),
         live = live,
         streamingThinking = if (live) thinking else "",

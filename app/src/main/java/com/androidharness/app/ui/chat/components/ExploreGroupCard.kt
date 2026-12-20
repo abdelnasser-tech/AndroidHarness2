@@ -100,7 +100,7 @@ internal fun ExploreGroupCard(
         }) { entry ->
             when (entry) {
                 is CodeActivityGroups.Entry.Thought -> ThinkingBlock(entry.message.thinking,
-                    thinkingMs = entry.message.thinkingMs, reasoningTokens = entry.message.generation.reasoningTokens)
+                    thinkingMs = entry.message.thinkingMs, reasoningTokens = entry.message.generation.reasoningTokens, format = entry.message.generation.state?.format)
                 is CodeActivityGroups.Entry.Call -> ToolCallCard(
                     call = entry.call,
                     result = results[entry.call.id],

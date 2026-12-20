@@ -4,6 +4,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ReasoningTextChunksTest {
+    @Test fun normalizeSummaryJoinsPartsAndDedupesSentences() {
+        val raw = "Checked the loader.Then checked the loader. Checked the loader! " +
+            "Moved the files.\n\nChecked the loader. Moved the files and verified the result."
+        assertEquals(
+            "Checked the loader. Then checked the loader. Moved the files.\n\nMoved the files and verified the result.",
+            ReasoningTextChunks.normalizeSummary(raw),
+        )
+    }
+
     @Test fun appendCacheReusesCompletedChunksAndResetsForReplacement() {
         val cache = ReasoningTextChunks.Stream()
         val initial = "A careful reasoning step.\n".repeat(200)

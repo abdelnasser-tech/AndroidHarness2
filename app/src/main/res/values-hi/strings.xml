@@ -722,7 +722,9 @@
     <string name="chat_thinking">"सोच रहा हूँ"</string>
     <string name="chat_thought">"विचार"</string>
     <string name="chat_thoughts_not_returned">The provider did not return readable thoughts for this reply. The reasoning text is private on this endpoint, so there is nothing to show here.</string>
-    <string name="chat_thoughts_not_returned_tokens">The provider did not return readable thoughts for this reply. It used %1$d reasoning tokens, but the reasoning text is private on this endpoint, so there is nothing to show here. A Responses API provider can return a readable reasoning summary instead.</string>
+    <string name="chat_thoughts_not_returned_tokens">The provider did not return readable thoughts for this reply. It used %1$d reasoning tokens, but the reasoning text is private on this endpoint, so there is nothing to show here.</string>
+    <string name="chat_thoughts_not_returned_responses">The provider did not return a reasoning summary for this reply, so there is nothing to show here.</string>
+    <string name="chat_thoughts_not_returned_responses_tokens">The provider did not return a reasoning summary for this reply. It used %1$d reasoning tokens, but no summary text came back, so there is nothing to show here.</string>
     <string name="chat_settings_title">"Chat सेटिंग्स"</string>
     <string name="chat_global_instructions">"वैश्विक Chat निर्देश"</string>
     <string name="chat_global_instructions_summary">"सभी चैट के लिए डिफ़ॉल्ट मार्गदर्शन."</string>

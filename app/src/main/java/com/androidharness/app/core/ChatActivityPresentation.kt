@@ -63,6 +63,8 @@ internal object ChatActivityPresentation {
             val text: String,
             val milliseconds: Long,
             val reasoningTokens: Int? = null,
+            /** Provider wire format ("responses", "chat_completions", ...), for opaque wording. */
+            val format: String? = null,
         ) : Entry {
             /** Reasoning happened but no readable text came back (opaque/private CoT). */
             val opaque: Boolean get() = text.isBlank()
@@ -81,13 +83,13 @@ internal object ChatActivityPresentation {
             for ((index, message) in parents) {
                 val key = message.id ?: "message-$index"
                 if (message.thinking.isNotBlank() || message.thinkingMs > 0 || (message.generation.reasoningTokens ?: 0) > 0)
-                    add(Entry.Thought("$key-thinking", message.thinking, message.thinkingMs, message.generation.reasoningTokens))
+                    add(Entry.Thought("$key-thinking", ReasoningTextChunks.normalizeSummary(message.thinking), message.thinkingMs, message.generation.reasoningTokens, message.generation.state?.format))
                 if (message.text.isNotBlank() && index != answerIndex) add(Entry.Commentary("$key-commentary", message.text))
                 message.toolCalls.filter { it.name != "offer_code_handoff" }.forEach { call ->
                     if (seenCalls.add(call.id)) add(Entry.Tool("tool-${call.id}", call, results[call.id]))
                 }
             }
-            if (streamingThinking.isNotBlank()) add(Entry.Thought("$streamId-thinking", streamingThinking, 0))
+            if (streamingThinking.isNotBlank()) add(Entry.Thought("$streamId-thinking", ReasoningTextChunks.normalizeSummary(streamingThinking), 0))
             if (streamingCommentary.isNotBlank()) add(Entry.Commentary("$streamId-commentary", streamingCommentary))
             running.filter { it.name != "offer_code_handoff" && seenCalls.add(it.id) }.forEach {
                 add(Entry.Tool("tool-${it.id}", it, results[it.id]))

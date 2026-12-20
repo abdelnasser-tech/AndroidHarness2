@@ -19,6 +19,37 @@ internal object ReasoningTextChunks {
         }
     }
 
+    /**
+     * Display normalization for provider reasoning summaries. Detailed
+     * summaries arrive as multiple parts that can repeat the same sentences
+     * and concatenate without a separator ("...loader.Checked...").
+     * Insert missing sentence spaces and drop exact or near-duplicate
+     * sentences, preserving first-seen order and paragraph breaks.
+     */
+    fun normalizeSummary(text: String): String {
+        if (text.isBlank()) return text
+        val spaced = text.replace(Regex("([.!?])([A-Z0-9])"), "$1 $2")
+        val seen = mutableListOf<String>()
+        fun key(sentence: String): String =
+            sentence.lowercase().replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
+        val paragraphs = spaced.split(Regex("\\n\\s*\\n")).mapNotNull { paragraph ->
+            val sentences = Regex("[^.!?]+[.!?]+|[^.!?]+$").findAll(paragraph.replace(Regex("\\s+"), " ").trim())
+                .map { it.value.trim() }.filter { it.isNotEmpty() }
+            val kept = sentences.filter { sentence ->
+                val k = key(sentence)
+                if (k.isEmpty()) return@filter false
+                val duplicate = seen.any { prior ->
+                    prior == k || (k.length >= 24 && prior.contains(k)) ||
+                        (prior.length >= 24 && k.contains(prior) && prior.length * 100 >= k.length * 85)
+                }
+                if (!duplicate) seen += k
+                !duplicate
+            }.toList()
+            kept.joinToString(" ").ifEmpty { null }
+        }
+        return paragraphs.joinToString("\n\n")
+    }
+
     fun split(text: String): List<String> {
         if (text.isEmpty()) return emptyList()
         return buildList {

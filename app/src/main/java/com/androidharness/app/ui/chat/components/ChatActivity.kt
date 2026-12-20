@@ -160,8 +160,14 @@ internal fun ChatActivity(
                         item(key = entry.key + "-opaque") {
                             val tokens = entry.reasoningTokens?.takeIf { it > 0 }
                             Text(
-                                if (tokens != null) stringResource(R.string.chat_thoughts_not_returned_tokens, tokens)
-                                else stringResource(R.string.chat_thoughts_not_returned),
+                                when {
+                                    entry.format == "responses" && tokens != null ->
+                                        stringResource(R.string.chat_thoughts_not_returned_responses_tokens, tokens)
+                                    entry.format == "responses" ->
+                                        stringResource(R.string.chat_thoughts_not_returned_responses)
+                                    tokens != null -> stringResource(R.string.chat_thoughts_not_returned_tokens, tokens)
+                                    else -> stringResource(R.string.chat_thoughts_not_returned)
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

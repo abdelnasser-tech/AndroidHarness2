@@ -396,7 +396,7 @@ internal fun TurnActivityCard(
                 CardHistory(rows, key = { it.key }) { row ->
                     when (row) {
                         is ActivityRow.Thinking -> ThinkingBlock(row.message.thinking,
-                            thinkingMs = row.message.thinkingMs, reasoningTokens = row.message.generation.reasoningTokens)
+                            thinkingMs = row.message.thinkingMs, reasoningTokens = row.message.generation.reasoningTokens, format = row.message.generation.state?.format)
                         is ActivityRow.Text -> Box(Modifier.padding(horizontal = 8.dp)) { AssistantText(row.text) }
                         is ActivityRow.Explore -> ExploreGroupCard(row.group, results, emptySet(), live = false, onOpenFile = onOpenFile,
                             onWatchBrowser = onWatchBrowser, browserTargets = browserTargets)

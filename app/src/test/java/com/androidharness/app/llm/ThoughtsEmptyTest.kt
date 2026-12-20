@@ -90,6 +90,22 @@ class ThoughtsEmptyTest {
     }
 
     @Test
+    fun `responses repeated summary under new item id is not emitted twice`() {
+        val acc = LinkedHashMap<String, Triple<String, String, StringBuilder>>()
+        val streamed = mutableMapOf<String, StringBuilder>()
+        fun event(payload: String) =
+            responses.parseEvent(ProviderFactory.json.parseToJsonElement(payload), acc, streamed)
+        assertEquals(listOf("Checked the loader."), thinking(event(
+            "{\"type\":\"response.reasoning_summary_text.done\",\"item_id\":\"rs_1\",\"summary_index\":0,\"text\":\"Checked the loader.\"}")))
+        // Completed payload repeats it under a different item id and index;
+        // only the genuinely new suffix of the cumulative part is emitted.
+        assertEquals(listOf(" Then moved files."), thinking(event(
+            "{\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"reasoning\",\"id\":\"rs_2\"," +
+                "\"summary\":[{\"type\":\"summary_text\",\"text\":\"Checked the loader.\"}, " +
+                "{\"type\":\"summary_text\",\"text\":\"Checked the loader. Then moved files.\"}]}]}}")))
+    }
+
+    @Test
     fun `responses item summary surfaces when no deltas streamed`() {
         val acc = LinkedHashMap<String, Triple<String, String, StringBuilder>>()
         val out = responses.parseEvent(
@@ -139,12 +155,14 @@ class ThoughtsEmptyTest {
         val messages = listOf(
             ChatMessage(
                 Role.ASSISTANT, "Answer", thinking = "", id = "a",
-                generation = GenerationMetadata(reasoningTokens = 8500),
+                generation = GenerationMetadata(reasoningTokens = 8500,
+                    state = com.androidharness.app.core.ProviderMessageState("p", "h", "m", "responses")),
             ),
         )
         val thought = ChatActivityPresentation.timeline(messages)
             .filterIsInstance<ChatActivityPresentation.Entry.Thought>().single()
         assertTrue(thought.opaque)
+        assertEquals("responses", thought.format)
         assertEquals(8500, thought.reasoningTokens)
     }
 

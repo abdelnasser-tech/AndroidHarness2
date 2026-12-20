@@ -340,7 +340,7 @@ class OpenAiResponsesProvider(
             // streamed, never a duplicate of it.
             type == "response.reasoning_summary_text.done" || type == "response.reasoning_text.done" ->
                 event["text"]?.jsonPrimitive?.contentOrNull
-                    ?.let { full -> reasoningRemainder(reasoningStreamed, reasoningPartKey(event, type), full) }
+                    ?.let { full -> reasoningRemainder(reasoningStreamed, reasoningPartKey(event, type), full, dedupeAcrossKeys = true) }
                     ?.takeIf { it.isNotEmpty() }
                     ?.let { events += StreamEvent.ThinkingDelta(it) }
 
@@ -454,9 +454,19 @@ class OpenAiResponsesProvider(
         streamed: MutableMap<String, StringBuilder>,
         key: String,
         full: String,
+        dedupeAcrossKeys: Boolean = false,
     ): String {
         val seen = streamed.getOrPut(key) { StringBuilder() }
+        // Detailed summaries repeat cumulative text under new part keys and
+        // item ids between delta, done, item and completed events. Suppress
+        // text another part already streamed; emit only a true suffix.
+        val cross = if (dedupeAcrossKeys) streamed.entries
+            .filter { it.key != key && it.value.isNotEmpty() }
+            .map { it.value.toString() }
+            .maxByOrNull { it.length } else null
         val remainder = when {
+            cross != null && cross.contains(full.trim()) && full.isNotBlank() -> ""
+            seen.isEmpty() && cross != null && full.startsWith(cross) -> full.substring(cross.length)
             seen.isEmpty() -> full
             full.startsWith(seen.toString()) -> full.substring(seen.length)
             else -> ""
@@ -488,7 +498,7 @@ class OpenAiResponsesProvider(
             "$itemId:content:$index" to text
         }
         return parts.mapNotNull { (key, text) ->
-            text?.let { reasoningRemainder(streamed, key, it) }
+            text?.let { reasoningRemainder(streamed, key, it, dedupeAcrossKeys = true) }
                 ?.takeIf { it.isNotEmpty() }
                 ?.let { StreamEvent.ThinkingDelta(it) }
         }
