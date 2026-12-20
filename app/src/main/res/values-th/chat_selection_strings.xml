@@ -19,4 +19,14 @@
     <plurals name="sidebar_restored_count">
         <item quantity="other">"กู้คืนการแชท %1$d แล้ว"</item>
     </plurals>
+    <string name="sidebar_move_workspace">ย้าย</string>
+    <string name="sidebar_export_selected">ส่งออกแชทที่เลือกหรือไม่</string>
+    <string name="sidebar_export_selected_message">ส่งออกแชท %1$d รายการเป็นไฟล์สำรองข้อความธรรมดาหรือไม่ มีเฉพาะข้อความ รูปภาพ และการใช้งานของแชทเหล่านี้ ไม่รวมความจำ สนิปเป็ต ผู้ให้บริการ และคีย์ API</string>
+    <string name="sidebar_move_selected">ย้ายแชทที่เลือก</string>
+    <string name="sidebar_move_selected_message">ย้ายแชท %1$d รายการไปยังพื้นที่ทำงาน แชทที่กำลังทำงาน งานที่ทำต่อได้ แชทโครงการ และแชทที่มีการเปลี่ยนแปลงไฟล์ที่บันทึกไว้ย้ายไม่ได้</string>
+    <string name="sidebar_current_workspace">ปัจจุบัน</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">ปักหมุดแชท %1$d รายการ</item><item quantity="other">ปักหมุดแชท %1$d รายการ</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">เลิกปักหมุดแชท %1$d รายการ</item><item quantity="other">เลิกปักหมุดแชท %1$d รายการ</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">ส่งออกแชท %1$d รายการ</item><item quantity="other">ส่งออกแชท %1$d รายการ</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">ย้ายแชท %1$d รายการไปยัง %2$s</item><item quantity="other">ย้ายแชท %1$d รายการไปยัง %2$s</item></plurals>
 </resources>

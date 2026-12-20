@@ -14,6 +14,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.R
+import com.androidharness.app.data.db.ProjectEntity
 import com.androidharness.app.data.db.SessionEntity
 import com.androidharness.app.ui.common.formatRelativeTime
 import com.androidharness.app.ui.common.formatTokens
@@ -22,7 +23,8 @@ import com.androidharness.app.ui.common.IconButton
 import com.androidharness.app.ui.common.TextButton
 
 @Composable
-internal fun ChatSelectionToolbar(count: Int, allSelected: Boolean, allArchived: Boolean, busy: Boolean,
+internal fun ChatSelectionToolbar(count: Int, allSelected: Boolean, allArchived: Boolean, allPinned: Boolean,
+    moveEnabled: Boolean, busy: Boolean,
     onClose: () -> Unit, onSelectAll: () -> Unit, onAction: (SidebarChatAction) -> Unit) {
     Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.secondaryContainer,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
@@ -32,16 +34,25 @@ internal fun ChatSelectionToolbar(count: Int, allSelected: Boolean, allArchived:
                 Text(stringResource(R.string.sidebar_selected_count, count), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                 TextButton(onClick = onSelectAll, enabled = !busy) { Text(stringResource(if (allSelected) R.string.sidebar_clear_selection else R.string.sidebar_select_all), style = MaterialTheme.typography.labelMedium) }
             }
-            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(Triple(SidebarChatAction.DETAILS, R.string.sidebar_details, Icons.Outlined.Info),
-                    Triple(SidebarChatAction.ARCHIVE, if (allArchived) R.string.ui_unarchive else R.string.ui_archive, Icons.Outlined.Archive),
-                    Triple(SidebarChatAction.DELETE, R.string.settings_action_delete, Icons.Outlined.DeleteOutline)).forEach { (action, label, icon) ->
-                    FilledTonalButton(onClick = { onAction(action) }, enabled = !busy, modifier = Modifier.weight(1f).fillMaxHeight(),
-                        shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(horizontal = 5.dp, vertical = 10.dp)) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(icon, null, Modifier.size(20.dp), tint = if (action == SidebarChatAction.DELETE) MaterialTheme.colorScheme.error else LocalContentColor.current)
-                            Text(stringResource(label), style = MaterialTheme.typography.labelMedium, maxLines = 2,
-                                color = if (action == SidebarChatAction.DELETE) MaterialTheme.colorScheme.error else LocalContentColor.current)
+            listOf(
+                Triple(SidebarChatAction.DETAILS, R.string.sidebar_details, Icons.Outlined.Info),
+                Triple(SidebarChatAction.PIN, if (allPinned) R.string.ui_unpin else R.string.ui_pin, Icons.Outlined.PushPin),
+                Triple(SidebarChatAction.ARCHIVE, if (allArchived) R.string.ui_unarchive else R.string.ui_archive, Icons.Outlined.Archive),
+                Triple(SidebarChatAction.EXPORT, R.string.settings_action_export, Icons.Outlined.FileUpload),
+                Triple(SidebarChatAction.MOVE, R.string.sidebar_move_workspace, Icons.Outlined.DriveFileMove),
+                Triple(SidebarChatAction.DELETE, R.string.settings_action_delete, Icons.Outlined.DeleteOutline),
+            ).chunked(3).forEach { actions ->
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    actions.forEach { (action, label, icon) ->
+                        FilledTonalButton(onClick = { onAction(action) },
+                            enabled = !busy && (action != SidebarChatAction.MOVE || moveEnabled),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            shape = RoundedCornerShape(16.dp), contentPadding = PaddingValues(horizontal = 5.dp, vertical = 10.dp)) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(icon, null, Modifier.size(20.dp), tint = if (action == SidebarChatAction.DELETE) MaterialTheme.colorScheme.error else LocalContentColor.current)
+                                Text(stringResource(label), style = MaterialTheme.typography.labelMedium, maxLines = 2,
+                                    color = if (action == SidebarChatAction.DELETE) MaterialTheme.colorScheme.error else LocalContentColor.current)
+                            }
                         }
                     }
                 }
@@ -82,5 +93,38 @@ internal fun ChatBatchDeleteDialog(sessions: List<SessionEntity>, running: Boole
             }
         } },
         confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.settings_action_delete), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_action_cancel)) } })
+}
+
+
+@Composable
+internal fun ChatBatchExportDialog(count: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.sidebar_export_selected)) },
+        text = { Text(stringResource(R.string.sidebar_export_selected_message, count)) },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.settings_action_export)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_action_cancel)) } })
+}
+
+@Composable
+internal fun ChatBatchMoveDialog(count: Int, workspaces: List<ProjectEntity>, currentWorkspaceIds: Set<String?>,
+    onDismiss: () -> Unit, onMove: (ProjectEntity) -> Unit) {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(stringResource(R.string.sidebar_move_selected)) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.sidebar_move_selected_message, count))
+            LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(workspaces, key = { it.id }) { workspace ->
+                    val alreadyThere = currentWorkspaceIds == setOf(workspace.id)
+                    FilledTonalButton(onClick = { onMove(workspace) }, enabled = !alreadyThere,
+                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                        Icon(Icons.Outlined.FolderOpen, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(workspace.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (alreadyThere) Text(stringResource(R.string.sidebar_current_workspace),
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        } },
+        confirmButton = {},
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_action_cancel)) } })
 }

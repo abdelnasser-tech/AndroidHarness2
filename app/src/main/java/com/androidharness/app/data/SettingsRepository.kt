@@ -1531,10 +1531,18 @@ class SettingsRepository(private val context: Context) {
         context.settingsStore.edit { it[Keys.LIVE_UPDATES_ENABLED] = enabled }
     }
 
-    suspend fun setPinned(sessionId: String, pinned: Boolean) {
+    suspend fun setPinned(sessionId: String, pinned: Boolean) = setPinned(setOf(sessionId), pinned)
+
+    suspend fun setPinned(sessionIds: Set<String>, pinned: Boolean) {
         context.settingsStore.edit { prefs ->
             val current = prefs[Keys.PINNED] ?: emptySet()
-            prefs[Keys.PINNED] = if (pinned) current + sessionId else current - sessionId
+            prefs[Keys.PINNED] = if (pinned) current + sessionIds else current - sessionIds
+        }
+    }
+
+    suspend fun restorePinned(sessionIds: Set<String>, previouslyPinned: Set<String>) {
+        context.settingsStore.edit { prefs ->
+            prefs[Keys.PINNED] = ((prefs[Keys.PINNED] ?: emptySet()) - sessionIds) + (previouslyPinned intersect sessionIds)
         }
     }
 

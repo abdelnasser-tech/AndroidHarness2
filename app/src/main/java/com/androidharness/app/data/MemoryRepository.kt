@@ -504,6 +504,58 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
         return plan.size
     }
 
+    /** Conflict preview for a mass import file, without writing anything. */
+    suspend fun previewMass(text: String): MassPreview {
+        val existing = dao.allMemories()
+        return MassTransfer.previewMemories(
+            text,
+            existing.map { it.id }.toSet(),
+            existing.map { MemoryMatch.key(it.text) }.toSet(),
+        )
+    }
+
+    /**
+     * Mass import in one transaction. The caller writes the pre-import export
+     * backup file first (see MassTransferSection); REPLACE clears memories
+     * and folders, MERGE upserts by id (duplicate facts under a new id are
+     * skipped), SKIP_DUPLICATES only adds what is missing.
+     */
+    suspend fun importMass(text: String, mode: MassImportMode): MassResult {
+        val (incoming, _) = MassTransfer.parseMemories(text)
+        val now = System.currentTimeMillis()
+        var imported = 0
+        var skipped = 0
+        db.withTransaction {
+            val existing = dao.allMemories()
+            val existingIds = existing.map { it.id }.toSet()
+            val existingFacts = existing.map { MemoryMatch.key(it.text) }.toSet()
+            if (mode == MassImportMode.REPLACE) {
+                dao.deleteAllMemories()
+                dao.memoryFolders().forEach { dao.deleteMemoryFolder(it.name) }
+            }
+            val known = if (mode == MassImportMode.REPLACE) emptyList() else folderNames()
+            MemoryBackupMerge.newFolders(incoming, known, now).forEach { dao.insertMemoryFolder(it) }
+            val summaries = (if (mode == MassImportMode.REPLACE) emptyList() else existing.filter { it.isSummary }.map { it.id }) +
+                incoming.filter { it.isSummary }.map { it.id }
+            incoming.forEach { raw ->
+                val entry = raw.copy(consolidatedInto = raw.consolidatedInto?.takeIf { it in summaries && it != raw.id })
+                val duplicateFact = entry.id !in existingIds && MemoryMatch.key(entry.text) in existingFacts
+                when {
+                    mode == MassImportMode.SKIP_DUPLICATES && (entry.id in existingIds || duplicateFact) -> skipped++
+                    mode == MassImportMode.MERGE && duplicateFact -> skipped++
+                    else -> {
+                        val folder = entry.folder?.let { name ->
+                            known.firstOrNull { MemoryFolders.same(it, name) } ?: name
+                        }
+                        dao.upsertMemory(MemoryBackupMerge.entity(entry.copy(folder = folder), now))
+                        imported++
+                    }
+                }
+            }
+        }
+        return MassResult(imported, skipped)
+    }
+
     suspend fun recallById(id: String, sessionId: String?, requestedSection: MemorySection? = null): MemoryEntity {
         check(isEnabled(sessionId)) { "Memory is off for this conversation." }
         val viewer = viewer(sessionId)

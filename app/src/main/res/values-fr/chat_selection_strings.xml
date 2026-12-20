@@ -23,4 +23,14 @@
         <item quantity="other">"Discussions %1$d restaurées"</item>
         <item quantity="many">"Discussions %1$d restaurées"</item>
     </plurals>
+    <string name="sidebar_move_workspace">Déplacer</string>
+    <string name="sidebar_export_selected">Exporter les discussions sélectionnées ?</string>
+    <string name="sidebar_export_selected_message">Exporter %1$d discussions dans un fichier de sauvegarde en texte clair ? Il contient uniquement les messages, images et l’utilisation de ces discussions. Mémoires, extraits, fournisseurs et clés API exclus.</string>
+    <string name="sidebar_move_selected">Déplacer les discussions sélectionnées</string>
+    <string name="sidebar_move_selected_message">Déplacer %1$d discussions vers un espace de travail. Discussions en cours, tâches reprenables, discussions de projet et changements de fichiers enregistrés ne peuvent pas être déplacés.</string>
+    <string name="sidebar_current_workspace">Actuel</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">%1$d discussion épinglée</item><item quantity="other">%1$d discussion épinglée</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">%1$d discussion désépinglée</item><item quantity="other">%1$d discussion désépinglée</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">%1$d discussion exportée</item><item quantity="other">%1$d discussion exportée</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">%1$d discussion déplacée vers %2$s</item><item quantity="other">%1$d discussion déplacée vers %2$s</item></plurals>
 </resources>

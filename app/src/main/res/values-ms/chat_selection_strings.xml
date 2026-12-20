@@ -19,4 +19,14 @@
     <plurals name="sidebar_restored_count">
         <item quantity="other">"Sembang %1$d dipulihkan"</item>
     </plurals>
+    <string name="sidebar_move_workspace">Alih</string>
+    <string name="sidebar_export_selected">Eksport sembang terpilih?</string>
+    <string name="sidebar_export_selected_message">Eksport %1$d sembang sebagai fail sandaran teks biasa? Mengandungi mesej, imej dan penggunaan sembang ini sahaja. Memori, coretan, penyedia dan kunci API tidak disertakan.</string>
+    <string name="sidebar_move_selected">Alih sembang terpilih</string>
+    <string name="sidebar_move_selected_message">Alihkan %1$d sembang ke ruang kerja. Sembang berjalan, tugas boleh disambung, sembang projek dan sembang dengan perubahan fail tersimpan tidak boleh dialih.</string>
+    <string name="sidebar_current_workspace">Semasa</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">%1$d sembang disemat</item><item quantity="other">%1$d sembang disemat</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">%1$d sembang dinyahsemat</item><item quantity="other">%1$d sembang dinyahsemat</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">%1$d sembang dieksport</item><item quantity="other">%1$d sembang dieksport</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">%1$d sembang dialih ke %2$s</item><item quantity="other">%1$d sembang dialih ke %2$s</item></plurals>
 </resources>

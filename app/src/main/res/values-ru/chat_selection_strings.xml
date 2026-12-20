@@ -14,4 +14,14 @@
     <string name="sidebar_selection_error">Не удалось выполнить это действие. Попробуйте ещё раз.</string>
     <plurals name="sidebar_archived_count"><item quantity="one">%1$d чат заархивирован</item><item quantity="few">%1$d чата заархивированы</item><item quantity="many">%1$d чатов заархивировано</item><item quantity="other">%1$d чата заархивированы</item></plurals>
     <plurals name="sidebar_restored_count"><item quantity="one">%1$d чат восстановлен</item><item quantity="few">%1$d чата восстановлены</item><item quantity="many">%1$d чатов восстановлено</item><item quantity="other">%1$d чата восстановлены</item></plurals>
+    <string name="sidebar_move_workspace">Переместить</string>
+    <string name="sidebar_export_selected">Экспортировать выбранные чаты?</string>
+    <string name="sidebar_export_selected_message">Экспортировать чатов: %1$d в файл резервной копии открытым текстом? Только сообщения, изображения и использование этих чатов. Память, фрагменты, провайдеры и ключи API не включены.</string>
+    <string name="sidebar_move_selected">Переместить выбранные чаты</string>
+    <string name="sidebar_move_selected_message">Переместить чатов: %1$d в рабочую область. Запущенные чаты, возобновляемые задачи, чаты проектов и чаты с сохранёнными изменениями файлов переместить нельзя.</string>
+    <string name="sidebar_current_workspace">Текущая</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">Закреплено чатов: %1$d</item><item quantity="other">Закреплено чатов: %1$d</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">Откреплено чатов: %1$d</item><item quantity="other">Откреплено чатов: %1$d</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">Экспортировано чатов: %1$d</item><item quantity="other">Экспортировано чатов: %1$d</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">Перемещено чатов: %1$d в %2$s</item><item quantity="other">Перемещено чатов: %1$d в %2$s</item></plurals>
 </resources>

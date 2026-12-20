@@ -19,4 +19,14 @@
     <plurals name="sidebar_restored_count">
         <item quantity="other">"%1$d 채팅이 복원되었습니다."</item>
     </plurals>
+    <string name="sidebar_move_workspace">이동</string>
+    <string name="sidebar_export_selected">선택한 채팅을 내보낼까요?</string>
+    <string name="sidebar_export_selected_message">채팅 %1$d개를 일반 텍스트 백업 파일로 내보낼까요? 이 채팅의 메시지, 이미지, 사용량만 포함됩니다. 메모리, 스니펫, 제공자, API 키는 포함되지 않습니다.</string>
+    <string name="sidebar_move_selected">선택한 채팅 이동</string>
+    <string name="sidebar_move_selected_message">채팅 %1$d개를 작업 공간으로 이동합니다. 실행 중 채팅, 재개 가능 작업, 프로젝트 채팅, 저장된 파일 변경이 있는 채팅은 이동할 수 없습니다.</string>
+    <string name="sidebar_current_workspace">현재</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">채팅 %1$d개 고정됨</item><item quantity="other">채팅 %1$d개 고정됨</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">채팅 %1$d개 고정 해제됨</item><item quantity="other">채팅 %1$d개 고정 해제됨</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">채팅 %1$d개 내보냄</item><item quantity="other">채팅 %1$d개 내보냄</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">채팅 %1$d개를 %2$s(으)로 이동함</item><item quantity="other">채팅 %1$d개를 %2$s(으)로 이동함</item></plurals>
 </resources>

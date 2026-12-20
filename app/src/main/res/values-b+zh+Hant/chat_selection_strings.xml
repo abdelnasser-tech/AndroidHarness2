@@ -19,4 +19,14 @@
     <plurals name="sidebar_restored_count">
         <item quantity="other">"已恢復 %1$d 個聊天"</item>
     </plurals>
+    <string name="sidebar_move_workspace">移動</string>
+    <string name="sidebar_export_selected">匯出所選聊天？</string>
+    <string name="sidebar_export_selected_message">將 %1$d 個聊天匯出為純文字備份檔？僅包含這些聊天的訊息、圖片和使用量。不包含記憶、片段、供應商或 API 金鑰。</string>
+    <string name="sidebar_move_selected">移動所選聊天</string>
+    <string name="sidebar_move_selected_message">將 %1$d 個聊天移到工作區。執行中的聊天、可恢復任務、專案聊天和有已儲存檔案變更的聊天無法移動。</string>
+    <string name="sidebar_current_workspace">目前</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">已置頂 %1$d 個聊天</item><item quantity="other">已置頂 %1$d 個聊天</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">已取消置頂 %1$d 個聊天</item><item quantity="other">已取消置頂 %1$d 個聊天</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">已匯出 %1$d 個聊天</item><item quantity="other">已匯出 %1$d 個聊天</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">已將 %1$d 個聊天移到 %2$s</item><item quantity="other">已將 %1$d 個聊天移到 %2$s</item></plurals>
 </resources>

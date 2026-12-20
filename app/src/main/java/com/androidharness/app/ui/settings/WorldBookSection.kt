@@ -183,6 +183,34 @@ internal fun WorldBookPage(container: AppContainer, settings: AppSettings) {
                             Icon(Icons.Rounded.Add, null); Text(stringResource(R.string.worldbook_add_entry))
                         }
                     }
+                    MassTransferSection(
+                        fileName = "ah2-worldbook.json",
+                        selectedCount = if (search.isBlank()) 0 else book.entries.count { entry ->
+                            val needle = search.trim().lowercase()
+                            entry.title.lowercase().contains(needle) || entry.id.lowercase().contains(needle) ||
+                                entry.content.lowercase().contains(needle) ||
+                                entry.keywords.any { it.lowercase().contains(needle) }
+                        },
+                        onExportAll = { com.androidharness.app.data.MassTransfer.exportWorldBook(book) },
+                        onExportSelected = {
+                            val needle = search.trim().lowercase()
+                            val ids = book.entries.filter { entry ->
+                                entry.title.lowercase().contains(needle) || entry.id.lowercase().contains(needle) ||
+                                    entry.content.lowercase().contains(needle) ||
+                                    entry.keywords.any { it.lowercase().contains(needle) }
+                            }.map { it.id }.toSet()
+                            com.androidharness.app.data.MassTransfer.exportWorldBook(book, ids)
+                        },
+                        onPreview = { text ->
+                            com.androidharness.app.data.MassTransfer.previewWorldBook(text, book) },
+                        onBackup = { "" },
+                        onApply = { text, mode ->
+                            val (next, result) = com.androidharness.app.data.MassTransfer
+                                .applyWorldBook(book, text, mode)
+                            save(next)
+                            result
+                        },
+                    )
                     // Groups, expandable with counts; Ungrouped always present.
                     val needle = search.trim().lowercase()
                     fun visible(e: WorldBook.Entry) = needle.isBlank() ||

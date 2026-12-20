@@ -241,6 +241,92 @@ class SkillStore(
         return parsed
     }
 
+    /** Names of skills stored in the user layer, the only layer mass import writes. */
+    fun userSkillNames(): Set<String> = scanDirFiles(userDir).map { it.first }.toSet()
+
+    /**
+     * Exportable form of the winning skill for each name (all listed when
+     * [names] is null), including text support files. Secret-looking file
+     * names and binary files are excluded; see MassTransfer.
+     */
+    fun exportEntries(names: Collection<String>? = null): List<com.androidharness.app.data.MassTransfer.SkillEntry> {
+        val wanted = names?.toSet() ?: list().map { it.name }.toSet()
+        return list().filter { it.name in wanted }.mapNotNull { meta ->
+            val winner = pickWinner(findAll(meta.name)) ?: return@mapNotNull null
+            val files = linkedMapOf<String, String>()
+            winner.support.forEach { (path, text) ->
+                if (!com.androidharness.app.data.MassTransfer.isSecretPath(path) && '\u0000' !in text) files[path] = text
+            }
+            winner.directory?.let { folder ->
+                for (dir in SUPPORT_DIRS) {
+                    val sub = File(folder, dir)
+                    if (!sub.isDirectory) continue
+                    sub.walkTopDown().filter { it.isFile && it.length() <= 512_000 }.take(300).forEach { f ->
+                        val rel = "$dir/${f.relativeTo(sub).invariantSeparatorsPath}"
+                        if (rel in files || com.androidharness.app.data.MassTransfer.isSecretPath(rel)) return@forEach
+                        val text = runCatching { f.readText() }.getOrNull() ?: return@forEach
+                        if ('\u0000' !in text) files[rel] = text
+                    }
+                }
+            }
+            com.androidharness.app.data.MassTransfer.SkillEntry(
+                name = meta.name, source = meta.source.name, enabled = meta.enabled,
+                content = winner.content, files = files,
+            )
+        }
+    }
+
+    /**
+     * Mass import into the user layer. The whole user skills folder is copied
+     * to a timestamped sibling backup first; each skill is written to a temp
+     * folder and renamed into place, so a failure never leaves a half skill.
+     * REPLACE clears only user skills; bundled and workspace skills stay.
+     */
+    fun importEntries(
+        entries: List<com.androidharness.app.data.MassTransfer.SkillEntry>,
+        mode: com.androidharness.app.data.MassImportMode,
+    ): com.androidharness.app.data.MassResult {
+        userDir.mkdirs()
+        var backupPath = ""
+        if (userDir.listFiles().orEmpty().isNotEmpty()) {
+            val stamp = java.time.Instant.now().toString().replace(Regex("[^0-9]"), "").take(14)
+            val backup = File(userDir.parentFile, userDir.name + "-backup-" + stamp)
+            userDir.copyRecursively(backup, overwrite = false)
+            backupPath = backup.absolutePath
+        }
+        val existing = userSkillNames()
+        if (mode == com.androidharness.app.data.MassImportMode.REPLACE) {
+            userDir.listFiles().orEmpty().forEach { it.deleteRecursively() }
+        }
+        var imported = 0
+        var skipped = 0
+        entries.forEach { entry ->
+            if (mode == com.androidharness.app.data.MassImportMode.SKIP_DUPLICATES && entry.name in existing) {
+                skipped++; return@forEach
+            }
+            val tmp = File(userDir, ".import-" + entry.name)
+            tmp.deleteRecursively()
+            tmp.mkdirs()
+            try {
+                File(tmp, "SKILL.md").writeText(entry.content)
+                entry.files.forEach { (path, text) ->
+                    val target = File(tmp, path)
+                    target.parentFile?.mkdirs()
+                    target.writeText(text)
+                }
+                val dest = File(userDir, entry.name)
+                dest.deleteRecursively()
+                check(tmp.renameTo(dest)) { "Could not install skill ${entry.name}" }
+                imported++
+            } finally {
+                tmp.deleteRecursively()
+            }
+        }
+        frozen = null
+        folderMemo = null
+        return com.androidharness.app.data.MassResult(imported, skipped, backupPath)
+    }
+
     fun deleteUser(name: String): Boolean {
         val dir = File(userDir, name)
         if (!dir.exists()) return false

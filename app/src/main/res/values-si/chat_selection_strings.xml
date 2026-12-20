@@ -14,4 +14,14 @@
     <string name="sidebar_selection_error">මෙම ක්‍රියාව සම්පූර්ණ කළ නොහැකි විය. කරුණාකර නැවත උත්සාහ කරන්න.</string>
     <plurals name="sidebar_archived_count"><item quantity="one">චැට් %1$dක් සංරක්ෂිතයට යොදන ලදී</item><item quantity="other">චැට් %1$dක් සංරක්ෂිතයට යොදන ලදී</item></plurals>
     <plurals name="sidebar_restored_count"><item quantity="one">චැට් %1$dක් යළි පිහිටුවන ලදී</item><item quantity="other">චැට් %1$dක් යළි පහිටුවන ලදී</item></plurals>
+    <string name="sidebar_move_workspace">ගෙන යන්න</string>
+    <string name="sidebar_export_selected">තෝරාගත් කතාබස් අපනයනය කරන්නද?</string>
+    <string name="sidebar_export_selected_message">කතාබස් %1$d ක් සරල පෙළ උපස්ථ ගොනුවක් ලෙස අපනයනය කරන්නද? මෙම කතාබස්වල පණිවිඩ, රූප සහ භාවිතය පමණි. මතක, කොටස්, සැපයුම්කරුවන් සහ API යතුරු ඇතුළත් නැත.</string>
+    <string name="sidebar_move_selected">තෝරාගත් කතාබස් ගෙන යන්න</string>
+    <string name="sidebar_move_selected_message">කතාබස් %1$d ක් වැඩබිමකට ගෙන යන්න. ධාවනය වන, නැවත ආරම්භ කළ හැකි කාර්ය, ව්‍යාපෘති සහ සුරකින ලද ගොනු වෙනස්කම් ඇති කතාබස් ගෙන යා නොහැක.</string>
+    <string name="sidebar_current_workspace">වත්මන්</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">කතාබස් %1$d ක් අමුණන ලදී</item><item quantity="other">කතාබස් %1$d ක් අමුණන ලදී</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">කතාබස් %1$d ක් ඉවත් කරන ලදී</item><item quantity="other">කතාබස් %1$d ක් ඉවත් කරන ලදී</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">කතාබස් %1$d ක් අපනයනය කරන ලදී</item><item quantity="other">කතාබස් %1$d ක් අපනයනය කරන ලදී</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">කතාබස් %1$d ක් %2$s වෙත ගෙන යන ලදී</item><item quantity="other">කතාබස් %1$d ක් %2$s වෙත ගෙන යන ලදී</item></plurals>
 </resources>

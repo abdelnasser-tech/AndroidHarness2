@@ -1447,4 +1447,20 @@
     <string name="worldbook_import_hint">วาง entries.json (v2 หรือแบบเก่า) รวมจะเก็บไว้ แทนที่จะเขียนทับ สำรองข้อมูลก่อน</string>
     <string name="worldbook_merge">รวม</string>
     <string name="worldbook_replace">แทนที่</string>
+    <string name="mass_transfer_title">Mass export / import</string>
+    <string name="mass_export_all">Export all</string>
+    <string name="mass_export_selected">Export selected (%1$d)</string>
+    <string name="mass_import_file">Import file</string>
+    <string name="mass_import_paste">Paste import</string>
+    <string name="mass_share">Share export</string>
+    <string name="mass_preview_title">Import preview</string>
+    <string name="mass_preview_counts">%1$d in file · %2$d new · %3$d conflicts · %4$d duplicates · %5$d invalid</string>
+    <string name="mass_mode_merge">Merge (imported wins conflicts)</string>
+    <string name="mass_mode_replace">Replace everything</string>
+    <string name="mass_mode_skip">Skip duplicates</string>
+    <string name="mass_apply">Apply import</string>
+    <string name="mass_done">Imported %1$d, skipped %2$d</string>
+    <string name="mass_backup_note">A backup of the current store is saved before applying. Bundles contain no credentials.</string>
+    <string name="mass_exported">Export saved</string>
+    <string name="mass_paste_hint">Paste bundle JSON</string>
 </resources>

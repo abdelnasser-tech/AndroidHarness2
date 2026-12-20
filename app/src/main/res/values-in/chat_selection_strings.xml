@@ -14,4 +14,14 @@
     <string name="sidebar_selection_error">Tindakan ini tidak dapat diselesaikan. Coba lagi.</string>
     <plurals name="sidebar_archived_count"><item quantity="other">%1$d chat diarsipkan</item></plurals>
     <plurals name="sidebar_restored_count"><item quantity="other">%1$d chat dipulihkan</item></plurals>
+    <string name="sidebar_move_workspace">Pindah</string>
+    <string name="sidebar_export_selected">Ekspor chat terpilih?</string>
+    <string name="sidebar_export_selected_message">Ekspor %1$d chat sebagai file cadangan teks biasa? Berisi pesan, gambar, dan penggunaan chat ini saja. Memori, cuplikan, penyedia, dan kunci API tidak disertakan.</string>
+    <string name="sidebar_move_selected">Pindah chat terpilih</string>
+    <string name="sidebar_move_selected_message">Pindahkan %1$d chat ke ruang kerja. Chat berjalan, tugas yang dapat dilanjutkan, chat proyek, dan chat dengan perubahan file tersimpan tidak dapat dipindah.</string>
+    <string name="sidebar_current_workspace">Saat ini</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">%1$d chat disematkan</item><item quantity="other">%1$d chat disematkan</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">%1$d chat dilepas sematannya</item><item quantity="other">%1$d chat dilepas sematannya</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">%1$d chat diekspor</item><item quantity="other">%1$d chat diekspor</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">%1$d chat dipindah ke %2$s</item><item quantity="other">%1$d chat dipindah ke %2$s</item></plurals>
 </resources>

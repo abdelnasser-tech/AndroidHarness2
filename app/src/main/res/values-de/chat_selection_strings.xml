@@ -14,4 +14,14 @@
     <string name="sidebar_selection_error">Diese Aktion konnte nicht abgeschlossen werden. Bitte versuche es erneut.</string>
     <plurals name="sidebar_archived_count"><item quantity="one">%1$d Chat archiviert</item><item quantity="other">%1$d Chats archiviert</item></plurals>
     <plurals name="sidebar_restored_count"><item quantity="one">%1$d Chat wiederhergestellt</item><item quantity="other">%1$d Chats wiederhergestellt</item></plurals>
+    <string name="sidebar_move_workspace">Verschieben</string>
+    <string name="sidebar_export_selected">Ausgewählte Chats exportieren?</string>
+    <string name="sidebar_export_selected_message">%1$d Chats als Klartext-Sicherungsdatei exportieren? Enthält nur Nachrichten, Bilder und Nutzung dieser Chats. Erinnerungen, Snippets, Anbieter und API-Schlüssel sind nicht enthalten.</string>
+    <string name="sidebar_move_selected">Ausgewählte Chats verschieben</string>
+    <string name="sidebar_move_selected_message">%1$d Chats in einen Arbeitsbereich verschieben. Laufende Chats, fortsetzbare Aufgaben, Projekt-Chats und Chats mit gespeicherten Dateiänderungen können nicht verschoben werden.</string>
+    <string name="sidebar_current_workspace">Aktuell</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">%1$d Chat angeheftet</item><item quantity="other">%1$d Chat angeheftet</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">%1$d Chat losgelöst</item><item quantity="other">%1$d Chat losgelöst</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">%1$d Chat exportiert</item><item quantity="other">%1$d Chat exportiert</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">%1$d Chat nach %2$s verschoben</item><item quantity="other">%1$d Chat nach %2$s verschoben</item></plurals>
 </resources>

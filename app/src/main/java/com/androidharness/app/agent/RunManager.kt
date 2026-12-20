@@ -155,12 +155,38 @@ class RunManager(
 
     suspend fun assignWorkspace(sessionId: String, projectId: String) = workspaceGuard.withLock {
         if (sessions.session(sessionId)?.projectId == projectId) return@withLock
+        checkWorkspaceMove(sessionId)
+        workspace.assignSession(sessionId, projectId)
+        synchronized(lock) { allowedTools.remove(sessionId) }
+    }
+
+    /**
+     * Bulk move is all-or-nothing at the guard level: every selected chat is
+     * preflighted before the first assignment, so one running or checkpointed
+     * chat cannot leave the rest half-moved. Project chats are rejected because
+     * they inherit their project's workspace selection.
+     */
+    suspend fun assignWorkspace(sessionIds: Collection<String>, projectId: String) = workspaceGuard.withLock {
+        val ids = sessionIds.distinct()
+        require(ids.isNotEmpty()) { "Select at least one chat." }
+        val saved = ids.map { id -> requireNotNull(sessions.session(id)) { "This chat no longer exists." } }
+        check(saved.all { it.workProjectId == null }) {
+            "Project chats follow their project's workspaces. Move the project instead."
+        }
+        val changed = saved.filter { it.projectId != projectId || it.workspaceSelectionJson != null }
+        changed.forEach { checkWorkspaceMove(it.id) }
+        if (changed.isNotEmpty()) {
+            workspace.assignSessions(changed.map { it.id }, projectId)
+            synchronized(lock) { changed.forEach { allowedTools.remove(it.id) } }
+        }
+    }
+
+    private suspend fun checkWorkspaceMove(sessionId: String) {
         check(!isRunning(sessionId) && !hasActiveSubagents(sessionId)) { "Wait for this chat's task to finish before changing its workspace." }
         check(!controls.flow(sessionId).value.resumable) { "Resume or stop this chat's saved task before changing its workspace." }
         check(checkpoints.turnsWithCheckpoints(sessionId).isEmpty() && sessions.fileChangesFor(sessionId).first().isEmpty()) {
             "This chat has saved file changes. Start a new chat to work in another workspace."
         }
-        workspace.assignSession(sessionId, projectId)
     }
 
     private fun workspaceBusy(fs: com.androidharness.app.workspace.WorkspaceFs, except: String? = null): Boolean =

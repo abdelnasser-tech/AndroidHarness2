@@ -69,7 +69,7 @@ import com.androidharness.app.ui.common.Checkbox
 import com.androidharness.app.ui.common.TextButton
 
 internal enum class SidebarProjectAction { OPEN, RENAME, PIN, ARCHIVE, DELETE }
-internal enum class SidebarChatAction { SELECT, RENAME, PIN, ARCHIVE, DETAILS, DELETE }
+internal enum class SidebarChatAction { SELECT, RENAME, PIN, ARCHIVE, DETAILS, DELETE, EXPORT, MOVE }
 internal enum class SidebarActivity { WORKING, NEEDS_YOU }
 
 internal fun sidebarActivity(running: Boolean, pendingPlan: String?, live: RunManager.LiveRunState? = null): SidebarActivity? = when {
@@ -157,13 +157,14 @@ internal fun ProjectNavigationSidebar(
         showArchived -> grouped.archived.mapTo(mutableSetOf()) { it.id }
         else -> sessions.filter { it.id !in archived }.mapTo(mutableSetOf()) { it.id }
     }
-    fun toggle(id: String) { if (!selectionBusy) onSelectedChatsChange(if (id in selection) selection - id else selection + id) }
+    fun toggle(id: String) { if (!selectionBusy) onSelectedChatsChange(ChatSelectionPolicy.toggle(selection, id)) }
     androidx.activity.compose.BackHandler(selecting && !selectionBusy) { onSelectedChatsChange(emptySet()) }
     @Composable fun Chat(chat: SessionEntity, indented: Boolean = false, showProject: Boolean = false) {
         SidebarChatRow(chat, chat.id == selectedSession, chat.id in pinned, chat.id in archived, activity(chat),
             projectName = if (showProject) projects.firstOrNull { it.id == chat.projectId }?.name else null,
             indented = indented, onClick = { keyboard?.hide(); if (selecting) toggle(chat.id) else onChat(chat.id) },
             onActions = { if (selecting) toggle(chat.id) else onChatActions(chat) },
+            onLongClick = { toggle(chat.id) },
             onAction = { if (it == SidebarChatAction.SELECT) onSelectedChatsChange(selection + chat.id) else onAction(chat, it) },
             selecting = selecting, checked = chat.id in selection)
         if (glass) HorizontalDivider(Modifier.padding(start = if (indented) 40.dp else 20.dp, end = 20.dp),
@@ -243,9 +244,11 @@ internal fun ProjectNavigationSidebar(
     val uiContext = androidx.compose.ui.platform.LocalContext.current
                 Column {
                     if (selecting) ChatSelectionToolbar(if (selectionBusy) selectedChats.size else selection.size, selectableIds.isNotEmpty() && selection.containsAll(selectableIds),
-                        selection.all { it in archived }, selectionBusy,
+                        selection.all { it in archived }, selection.all { it in pinned },
+                        ChatSelectionPolicy.canMoveToWorkspace(chatOnly,
+                            sessions.filter { it.id in selection }.map { it.workProjectId }), selectionBusy,
                         onClose = { onSelectedChatsChange(emptySet()) },
-                        onSelectAll = { onSelectedChatsChange(if (selection.containsAll(selectableIds)) emptySet() else selection + selectableIds) },
+                        onSelectAll = { onSelectedChatsChange(ChatSelectionPolicy.selectAllOrClear(selection, selectableIds)) },
                         onAction = { onSelectedChatsAction(selection, it) })
                     if (!selecting) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(start = 18.dp, end = 8.dp, top = 4.dp),
@@ -347,7 +350,8 @@ internal fun ProjectNavigationSidebar(
                         if (messageHits.isNotEmpty()) {
                             item { SidebarSectionHeader(uiContext.getString(R.string.ui_messages), true, null) }
                             items(messageHits, key = { "message:${it.messageId}" }) { hit ->
-                                MessageHitRow(hit, query, fuzzy, selectionChecked = if (selecting) hit.sessionId in selection else null) {
+                                MessageHitRow(hit, query, fuzzy, selectionChecked = if (selecting) hit.sessionId in selection else null,
+                                    onLongClick = { toggle(hit.sessionId) }) {
                                     keyboard?.hide(); if (selecting) toggle(hit.sessionId) else onMessage(hit)
                                 }
                             }
@@ -591,7 +595,8 @@ private fun SidebarWorkspaceHeader(workspace: ProjectEntity?, count: Int, open: 
 @Composable
 private fun SidebarChatRow(chat: SessionEntity, selected: Boolean, pinned: Boolean, archived: Boolean,
     activity: SidebarActivity?, projectName: String?, indented: Boolean, onClick: () -> Unit,
-    onActions: () -> Unit, onAction: (SidebarChatAction) -> Unit, selecting: Boolean = false, checked: Boolean = false) {
+    onActions: () -> Unit, onAction: (SidebarChatAction) -> Unit, selecting: Boolean = false, checked: Boolean = false,
+    onLongClick: () -> Unit = onActions) {
     val press = remember { MutableInteractionSource() }
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -616,7 +621,7 @@ private fun SidebarChatRow(chat: SessionEntity, selected: Boolean, pinned: Boole
                     if (event.key == Key.Menu || event.key == Key.F10 && event.isShiftPressed) {
                         if (event.type == KeyEventType.KeyUp) onActions(); true
                     } else false
-                }.combinedClickable(interactionSource = press, indication = ripple(color = scheme.primary), onClick = onClick, onLongClick = onActions, onLongClickLabel = uiContext.getString(R.string.ui_chat_actions))
+                }.combinedClickable(interactionSource = press, indication = ripple(color = scheme.primary), onClick = onClick, onLongClick = onLongClick, onLongClickLabel = uiContext.getString(R.string.sidebar_select))
                 .semantics {
                     this.selected = if (selecting) checked else selected
                     if (selecting) { role = Role.Checkbox; toggleableState = if (checked) androidx.compose.ui.state.ToggleableState.On else androidx.compose.ui.state.ToggleableState.Off }

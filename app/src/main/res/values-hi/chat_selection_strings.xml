@@ -21,4 +21,14 @@
         <item quantity="one">"%1$d चैट बहाल हो गई"</item>
         <item quantity="other">"%1$d चैट बहाल हो गईं"</item>
     </plurals>
+    <string name="sidebar_move_workspace">ले जाएं</string>
+    <string name="sidebar_export_selected">चयनित चैट निर्यात करें?</string>
+    <string name="sidebar_export_selected_message">%1$d चैट को प्लेनटेक्स्ट बैकअप फ़ाइल के रूप में निर्यात करें? इसमें केवल इन चैट के संदेश, छवियां और उपयोग हैं। मेमोरी, स्निपेट, प्रदाता और API कुंजियां शामिल नहीं हैं।</string>
+    <string name="sidebar_move_selected">चयनित चैट ले जाएं</string>
+    <string name="sidebar_move_selected_message">%1$d चैट को वर्कस्पेस में ले जाएं। चल रही चैट, फिर शुरू होने वाले कार्य, प्रोजेक्ट चैट और सहेजे गए फ़ाइल बदलाव वाली चैट नहीं ले जाई जा सकतीं।</string>
+    <string name="sidebar_current_workspace">वर्तमान</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">%1$d चैट पिन हुई</item><item quantity="other">%1$d चैट पिन हुई</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">%1$d चैट अनपिन हुई</item><item quantity="other">%1$d चैट अनपिन हुई</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">%1$d चैट निर्यात हुई</item><item quantity="other">%1$d चैट निर्यात हुई</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">%1$d चैट %2$s में ले जाई गई</item><item quantity="other">%1$d चैट %2$s में ले जाई गई</item></plurals>
 </resources>

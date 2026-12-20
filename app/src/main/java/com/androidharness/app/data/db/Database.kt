@@ -347,6 +347,9 @@ interface HarnessDao {
     @Query("UPDATE sessions SET projectId = :projectId, workspaceSelectionJson = NULL WHERE id = :id")
     suspend fun setSessionProject(id: String, projectId: String)
 
+    @Query("UPDATE sessions SET projectId = :projectId, workspaceSelectionJson = NULL WHERE id IN (:ids)")
+    suspend fun setSessionsProject(ids: List<String>, projectId: String)
+
     @Query("UPDATE sessions SET projectId = :projectId, workspaceSelectionJson = :selection WHERE id = :id")
     suspend fun setChatWorkspaces(id: String, projectId: String, selection: String)
 

@@ -14,4 +14,14 @@
     <string name="sidebar_selection_error">انجام این اقدام ممکن نشد. لطفاً دوباره تلاش کنید.</string>
     <plurals name="sidebar_archived_count"><item quantity="one">%1$d گفتگو بایگانی شد</item><item quantity="other">%1$d گفتگو بایگانی شد</item></plurals>
     <plurals name="sidebar_restored_count"><item quantity="one">%1$d گفتگو بازیابی شد</item><item quantity="other">%1$d گفتگو بازیابی شد</item></plurals>
+    <string name="sidebar_move_workspace">انتقال</string>
+    <string name="sidebar_export_selected">گفتگوهای انتخاب‌شده صادر شوند؟</string>
+    <string name="sidebar_export_selected_message">%1$d گفتگو به‌صورت فایل پشتیبان متنی ساده صادر شود؟ فقط پیام‌ها، تصاویر و میزان استفاده همین گفتگوها را دارد. حافظه‌ها، قطعه‌ها، ارائه‌دهنده‌ها و کلیدهای API نیستند.</string>
+    <string name="sidebar_move_selected">انتقال گفتگوهای انتخاب‌شده</string>
+    <string name="sidebar_move_selected_message">%1$d گفتگو به فضای کاری منتقل شود. گفتگوهای در حال اجرا، کارهای قابل ادامه، گفتگوهای پروژه و گفتگوهای دارای تغییرات ذخیره‌شده فایل قابل انتقال نیستند.</string>
+    <string name="sidebar_current_workspace">فعلی</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">%1$d گفتگو سنجاق شد</item><item quantity="other">%1$d گفتگو سنجاق شد</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">سنجاق %1$d گفتگو برداشته شد</item><item quantity="other">سنجاق %1$d گفتگو برداشته شد</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">%1$d گفتگو صادر شد</item><item quantity="other">%1$d گفتگو صادر شد</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">%1$d گفتگو به %2$s منتقل شد</item><item quantity="other">%1$d گفتگو به %2$s منتقل شد</item></plurals>
 </resources>

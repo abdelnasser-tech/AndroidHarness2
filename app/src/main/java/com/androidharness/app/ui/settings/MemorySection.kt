@@ -241,6 +241,28 @@ internal fun MemoryManagerSection(container: AppContainer) {
                 OutlinedButton(onClick = { adding = true }) { Text(stringResource(R.string.settings_memory_add)) }
             }
             if (entries.isNotEmpty()) MemoryMapEntry(onClick = { mapOpen = true })
+            MassTransferSection(
+                fileName = "ah2-memories.json",
+                selectedCount = selected.size,
+                onExportAll = { com.androidharness.app.data.MassTransfer.exportMemories(container.memory.backup()) },
+                onExportSelected = {
+                    val ids = selected
+                    com.androidharness.app.data.MassTransfer.exportMemories(
+                        container.memory.backup().filter { it.id in ids || it.consolidatedInto in ids })
+                },
+                onPreview = { text -> container.memory.previewMass(text) },
+                onBackup = {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val dir = java.io.File(container.appContext.filesDir, "mass-backups").apply { mkdirs() }
+                        val stamp = java.time.Instant.now().toString().replace(Regex("[^0-9]"), "").take(14)
+                        java.io.File(dir, "memories-backup-$stamp.json").apply {
+                            writeText(com.androidharness.app.data.MassTransfer.exportMemories(container.memory.backup()))
+                        }.absolutePath
+                    }
+                },
+                onApply = { text, mode -> container.memory.importMass(text, mode) },
+                onChanged = { selected = emptySet() },
+            )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(selected = section == null, onClick = { section = null }, label = { Text(stringResource(R.string.memory_all_sections)) })
                 MemorySection.entries.forEach { option ->

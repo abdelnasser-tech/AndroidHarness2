@@ -21,4 +21,14 @@
         <item quantity="one">"Na-restore ang %1$d chat"</item>
         <item quantity="other">"Na-restore ang %1$d chat"</item>
     </plurals>
+    <string name="sidebar_move_workspace">Ilipat</string>
+    <string name="sidebar_export_selected">I-export ang mga napiling chat?</string>
+    <string name="sidebar_export_selected_message">I-export ang %1$d chat bilang plaintext backup file? Kasama ang mga mensahe, larawan, at usage para sa mga chat na ito lamang. Hindi kasama ang memories, snippets, providers, o API keys.</string>
+    <string name="sidebar_move_selected">Ilipat ang mga napiling chat</string>
+    <string name="sidebar_move_selected_message">Ilipat ang %1$d chat sa workspace. Hindi maililipat ang tumatakbong chat, resumable task, project chat, o chat na may saved file changes.</string>
+    <string name="sidebar_current_workspace">Kasalukuyan</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">Na-pin ang %1$d chat</item><item quantity="other">Na-pin ang %1$d chat</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">Na-unpin ang %1$d chat</item><item quantity="other">Na-unpin ang %1$d chat</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">Na-export ang %1$d chat</item><item quantity="other">Na-export ang %1$d chat</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">Inilipat ang %1$d chat sa %2$s</item><item quantity="other">Inilipat ang %1$d chat sa %2$s</item></plurals>
 </resources>

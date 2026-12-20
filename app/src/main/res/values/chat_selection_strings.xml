@@ -14,4 +14,14 @@
     <string name="sidebar_selection_error">Couldn’t complete this action. Please try again.</string>
     <plurals name="sidebar_archived_count"><item quantity="one">%1$d chat archived</item><item quantity="other">%1$d chats archived</item></plurals>
     <plurals name="sidebar_restored_count"><item quantity="one">%1$d chat restored</item><item quantity="other">%1$d chats restored</item></plurals>
+    <string name="sidebar_move_workspace">Move</string>
+    <string name="sidebar_export_selected">Export selected chats?</string>
+    <string name="sidebar_export_selected_message">Export %1$d chats as a plaintext backup file? It includes messages, images, and usage for these chats only. Memories, snippets, providers, and API keys are not included.</string>
+    <string name="sidebar_move_selected">Move selected chats</string>
+    <string name="sidebar_move_selected_message">Move %1$d chats to a workspace. Running chats, resumable tasks, project chats, and chats with saved file changes cannot be moved.</string>
+    <string name="sidebar_current_workspace">Current</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">%1$d chat pinned</item><item quantity="other">%1$d chats pinned</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">%1$d chat unpinned</item><item quantity="other">%1$d chats unpinned</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">%1$d chat exported</item><item quantity="other">%1$d chats exported</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">%1$d chat moved to %2$s</item><item quantity="other">%1$d chats moved to %2$s</item></plurals>
 </resources>

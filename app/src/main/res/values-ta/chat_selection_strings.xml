@@ -21,4 +21,14 @@
         <item quantity="one">"%1$d அரட்டை மீட்டமைக்கப்பட்டது"</item>
         <item quantity="other">"%1$d அரட்டைகள் மீட்டமைக்கப்பட்டன"</item>
     </plurals>
+    <string name="sidebar_move_workspace">நகர்த்து</string>
+    <string name="sidebar_export_selected">தேர்ந்தெடுத்த அரட்டைகளை ஏற்றுமதி செய்யவா?</string>
+    <string name="sidebar_export_selected_message">%1$d அரட்டைகளை வெற்று உரை காப்புக் கோப்பாக ஏற்றுமதி செய்யவா? இந்த அரட்டைகளின் செய்திகள், படங்கள், பயன்பாடு மட்டுமே. நினைவுகள், துணுக்குகள், வழங்குநர்கள், API விசைகள் இல்லை.</string>
+    <string name="sidebar_move_selected">தேர்ந்தெடுத்த அரட்டைகளை நகர்த்து</string>
+    <string name="sidebar_move_selected_message">%1$d அரட்டைகளை பணியிடத்திற்கு நகர்த்தவும். இயங்கும், மீண்டும் தொடங்கக்கூடிய பணி, திட்ட அரட்டைகள் மற்றும் சேமித்த கோப்பு மாற்றங்கள் உள்ள அரட்டைகளை நகர்த்த முடியாது.</string>
+    <string name="sidebar_current_workspace">தற்போதைய</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">%1$d அரட்டை பொருத்தப்பட்டது</item><item quantity="other">%1$d அரட்டை பொருத்தப்பட்டது</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">%1$d அரட்டை அகற்றப்பட்டது</item><item quantity="other">%1$d அரட்டை அகற்றப்பட்டது</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">%1$d அரட்டை ஏற்றுமதி செய்யப்பட்டது</item><item quantity="other">%1$d அரட்டை ஏற்றுமதி செய்யப்பட்டது</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">%1$d அரட்டை %2$s க்கு நகர்த்தப்பட்டது</item><item quantity="other">%1$d அரட்டை %2$s க்கு நகர்த்தப்பட்டது</item></plurals>
 </resources>

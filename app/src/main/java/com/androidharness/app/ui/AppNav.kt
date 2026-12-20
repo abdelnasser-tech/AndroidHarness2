@@ -300,13 +300,36 @@ fun AppNav(container: AppContainer) {
     var selectedChatIds by androidx.compose.runtime.saveable.rememberSaveable(activeKind) { mutableStateOf(emptyList<String>()) }
     var batchDetails by remember { mutableStateOf(emptySet<String>()) }
     var batchDelete by remember { mutableStateOf(emptySet<String>()) }
+    var batchExport by remember { mutableStateOf(emptySet<String>()) }
+    var batchMove by remember { mutableStateOf(emptySet<String>()) }
+    var pendingExportIds by remember { mutableStateOf(emptySet<String>()) }
     var batchBusy by remember { mutableStateOf(false) }
     val chatSelectionMutex = remember { kotlinx.coroutines.sync.Mutex() }
-    androidx.compose.runtime.LaunchedEffect(activeKind) { batchDetails = emptySet(); batchDelete = emptySet() }
+    androidx.compose.runtime.LaunchedEffect(activeKind) { batchDetails = emptySet(); batchDelete = emptySet(); batchExport = emptySet(); batchMove = emptySet() }
     androidx.compose.runtime.LaunchedEffect(drawerState.currentValue, desktopNavigation) {
         if (!desktopNavigation && drawerState.currentValue == DrawerValue.Closed) selectedChatIds = emptyList()
     }
     val sidebarSnackbar = remember { androidx.compose.material3.SnackbarHostState() }
+    val exportSelectedChats = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val ids = pendingExportIds
+        pendingExportIds = emptySet()
+        if (uri == null || ids.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            batchBusy = true
+            try {
+                val result = chatSelectionMutex.withLock {
+                    container.chatBackup.exportTo(uri, com.androidharness.app.data.ChatBackupManager.ExportOptions(
+                        chatIds = ids, memories = false, snippets = false, images = true, usage = true))
+                }
+                selectedChatIds = emptyList()
+                sidebarSnackbar.showSnackbar(uiContext.resources.getQuantityString(
+                    R.plurals.sidebar_exported_count, result.sessions, result.sessions))
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                sidebarSnackbar.showSnackbar(e.message ?: uiContext.getString(R.string.sidebar_selection_error))
+            } finally { batchBusy = false }
+        }
+    }
     var showWorkspaceSheet by remember { mutableStateOf(false) }
 
     // One-time notice for installs whose Linux environment predates a package
@@ -393,40 +416,55 @@ fun AppNav(container: AppContainer) {
         val targets = sessions.filter { it.id in ids && sessionKinds[it.id] == activeKind }
         if (targets.isEmpty()) { selectedChatIds = emptyList(); return }
         val selectedIds = targets.mapTo(mutableSetOf()) { it.id }
+        fun bulkFlag(pin: Boolean) = scope.launch {
+            batchBusy = true
+            val change = try {
+                chatSelectionMutex.withLock {
+                    val current = container.settings.settings.first()
+                    val previous = (if (pin) current.pinnedSessions else current.archivedSessions).toSet()
+                    val flag = ChatSelectionPolicy.bulkFlagTarget(selectedIds, previous)
+                    if (pin) container.settings.setPinned(selectedIds, flag)
+                    else container.settings.setArchived(selectedIds, flag)
+                    previous to flag
+                }
+            } catch (e: Exception) {
+                batchBusy = false
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                sidebarSnackbar.showSnackbar(uiContext.getString(R.string.sidebar_selection_error))
+                return@launch
+            }
+            selectedChatIds = emptyList()
+            batchBusy = false
+            val (previous, flag) = change
+            try {
+                val message = uiContext.resources.getQuantityString(
+                    when {
+                        pin && flag -> R.plurals.sidebar_pinned_count
+                        pin -> R.plurals.sidebar_unpinned_count
+                        flag -> R.plurals.sidebar_archived_count
+                        else -> R.plurals.sidebar_restored_count
+                    }, selectedIds.size, selectedIds.size)
+                if (sidebarSnackbar.showSnackbar(message, actionLabel = uiContext.getString(R.string.ui_undo)) ==
+                    androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                    chatSelectionMutex.withLock {
+                        val existing = container.sessions.sessions.first().mapTo(mutableSetOf()) { it.id }
+                        val restoreIds = selectedIds intersect existing
+                        if (pin) container.settings.restorePinned(restoreIds, previous)
+                        else container.settings.restoreArchived(restoreIds, previous)
+                    }
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                sidebarSnackbar.showSnackbar(uiContext.getString(R.string.sidebar_selection_error))
+            }
+        }
         when (action) {
             SidebarChatAction.DETAILS -> batchDetails = selectedIds
             SidebarChatAction.DELETE -> batchDelete = selectedIds
-            SidebarChatAction.ARCHIVE -> scope.launch {
-                batchBusy = true
-                val change = try {
-                    chatSelectionMutex.withLock {
-                        val previous = container.settings.settings.first().archivedSessions.toSet()
-                        val archive = !selectedIds.all { it in previous }
-                        container.settings.setArchived(selectedIds, archive)
-                        previous to archive
-                    }
-                } catch (e: Exception) {
-                    batchBusy = false
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    sidebarSnackbar.showSnackbar(uiContext.getString(R.string.sidebar_selection_error))
-                    return@launch
-                }
-                selectedChatIds = emptyList()
-                batchBusy = false
-                val (previous, archive) = change
-                try {
-                    val message = uiContext.resources.getQuantityString(if (archive) R.plurals.sidebar_archived_count else R.plurals.sidebar_restored_count, selectedIds.size, selectedIds.size)
-                    if (sidebarSnackbar.showSnackbar(message, actionLabel = uiContext.getString(R.string.ui_undo)) == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-                        chatSelectionMutex.withLock {
-                            val existing = container.sessions.sessions.first().mapTo(mutableSetOf()) { it.id }
-                            container.settings.restoreArchived(selectedIds intersect existing, previous)
-                        }
-                    }
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    sidebarSnackbar.showSnackbar(uiContext.getString(R.string.sidebar_selection_error))
-                }
-            }
+            SidebarChatAction.EXPORT -> batchExport = selectedIds
+            SidebarChatAction.MOVE -> batchMove = selectedIds
+            SidebarChatAction.PIN -> bulkFlag(pin = true)
+            SidebarChatAction.ARCHIVE -> bulkFlag(pin = false)
             else -> Unit
         }
     }
@@ -1180,6 +1218,34 @@ fun AppNav(container: AppContainer) {
             batchDelete = emptySet()
             if (desktopNavigation && currentSessionId in ids) desktopGuard.navigate(remove) else remove()
         })
+    val exportTargets = sessions.filter { it.id in batchExport }
+    if (exportTargets.isNotEmpty()) ChatBatchExportDialog(exportTargets.size,
+        onDismiss = { batchExport = emptySet() }, onConfirm = {
+            pendingExportIds = exportTargets.mapTo(mutableSetOf()) { it.id }
+            batchExport = emptySet()
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+            exportSelectedChats.launch("androidharness-chats-$stamp." +
+                com.androidharness.app.data.ChatBackupArchive.EXTENSION)
+        })
+    val moveTargets = sessions.filter { it.id in batchMove }
+    if (moveTargets.isNotEmpty()) ChatBatchMoveDialog(moveTargets.size, allWorkspaces,
+        currentWorkspaceIds = moveTargets.mapTo(mutableSetOf()) { it.projectId },
+        onDismiss = { if (!batchBusy) batchMove = emptySet() }, onMove = { workspace ->
+            val ids = moveTargets.mapTo(mutableSetOf()) { it.id }
+            batchMove = emptySet()
+            scope.launch {
+                batchBusy = true
+                try {
+                    chatSelectionMutex.withLock { container.runManager.assignWorkspace(ids, workspace.id) }
+                    selectedChatIds = emptyList()
+                    sidebarSnackbar.showSnackbar(uiContext.resources.getQuantityString(
+                        R.plurals.sidebar_moved_count, ids.size, ids.size, workspace.name))
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    sidebarSnackbar.showSnackbar(e.message ?: uiContext.getString(R.string.sidebar_selection_error))
+                } finally { batchBusy = false }
+            }
+        })
     deletingSession?.let { session ->
         AlertDialog(onDismissRequest = { deletingSession = null }, title = { Text(uiContext.getString(R.string.ui_delete_chat)) },
             text = { Text(uiContext.getString(R.string.ui_delete_and_its_conversation_history, (session.title).toString())) },
@@ -1263,6 +1329,7 @@ internal fun MessageHitRow(
     query: String,
     fuzzy: Boolean,
     selectionChecked: Boolean? = null,
+    onLongClick: () -> Unit = {},
     onClick: () -> Unit,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
@@ -1285,7 +1352,7 @@ internal fun MessageHitRow(
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 2.dp)
             .clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 12.dp, vertical = 9.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

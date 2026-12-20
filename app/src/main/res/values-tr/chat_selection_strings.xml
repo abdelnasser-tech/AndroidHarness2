@@ -21,4 +21,14 @@
         <item quantity="one">"%1$d sohbetleri geri yüklendi"</item>
         <item quantity="other">"%1$d sohbetleri geri yüklendi"</item>
     </plurals>
+    <string name="sidebar_move_workspace">Taşı</string>
+    <string name="sidebar_export_selected">Seçili sohbetler dışa aktarılsın mı?</string>
+    <string name="sidebar_export_selected_message">%1$d sohbet düz metin yedek dosyası olarak dışa aktarılsın mı? Yalnızca bu sohbetlerin mesajları, görselleri ve kullanımı bulunur. Anılar, parçacıklar, sağlayıcılar ve API anahtarları bulunmaz.</string>
+    <string name="sidebar_move_selected">Seçili sohbetleri taşı</string>
+    <string name="sidebar_move_selected_message">%1$d sohbeti çalışma alanına taşı. Çalışan sohbetler, sürdürülebilir görevler, proje sohbetleri ve kayıtlı dosya değişiklikleri olan sohbetler taşınamaz.</string>
+    <string name="sidebar_current_workspace">Geçerli</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">%1$d sohbet sabitlendi</item><item quantity="other">%1$d sohbet sabitlendi</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">%1$d sohbetin sabitlemesi kaldırıldı</item><item quantity="other">%1$d sohbetin sabitlemesi kaldırıldı</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">%1$d sohbet dışa aktarıldı</item><item quantity="other">%1$d sohbet dışa aktarıldı</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">%1$d sohbet %2$s alanına taşındı</item><item quantity="other">%1$d sohbet %2$s alanına taşındı</item></plurals>
 </resources>

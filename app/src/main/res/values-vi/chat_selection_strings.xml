@@ -19,4 +19,14 @@
     <plurals name="sidebar_restored_count">
         <item quantity="other">"Đã khôi phục cuộc trò chuyện %1$d"</item>
     </plurals>
+    <string name="sidebar_move_workspace">Di chuyển</string>
+    <string name="sidebar_export_selected">Xuất các cuộc trò chuyện đã chọn?</string>
+    <string name="sidebar_export_selected_message">Xuất %1$d cuộc trò chuyện thành tệp sao lưu văn bản thuần? Chỉ gồm tin nhắn, hình ảnh và mức sử dụng của các cuộc trò chuyện này. Không gồm bộ nhớ, đoạn trích, nhà cung cấp và khóa API.</string>
+    <string name="sidebar_move_selected">Di chuyển các cuộc trò chuyện đã chọn</string>
+    <string name="sidebar_move_selected_message">Di chuyển %1$d cuộc trò chuyện tới không gian làm việc. Không thể di chuyển cuộc trò chuyện đang chạy, tác vụ có thể tiếp tục, trò chuyện dự án và trò chuyện có thay đổi tệp đã lưu.</string>
+    <string name="sidebar_current_workspace">Hiện tại</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">Đã ghim %1$d cuộc trò chuyện</item><item quantity="other">Đã ghim %1$d cuộc trò chuyện</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">Đã bỏ ghim %1$d cuộc trò chuyện</item><item quantity="other">Đã bỏ ghim %1$d cuộc trò chuyện</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">Đã xuất %1$d cuộc trò chuyện</item><item quantity="other">Đã xuất %1$d cuộc trò chuyện</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">Đã di chuyển %1$d cuộc trò chuyện tới %2$s</item><item quantity="other">Đã di chuyển %1$d cuộc trò chuyện tới %2$s</item></plurals>
 </resources>

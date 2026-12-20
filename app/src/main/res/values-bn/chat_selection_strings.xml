@@ -21,4 +21,14 @@
         <item quantity="one">"%1$d চ্যাট পুনরুদ্ধার করা হয়েছে৷"</item>
         <item quantity="other">"%1$d চ্যাট পুনরুদ্ধার করা হয়েছে৷"</item>
     </plurals>
+    <string name="sidebar_move_workspace">সরান</string>
+    <string name="sidebar_export_selected">নির্বাচিত চ্যাট রপ্তানি করবেন?</string>
+    <string name="sidebar_export_selected_message">%1$dটি চ্যাট প্লেইনটেক্সট ব্যাকআপ ফাইল হিসেবে রপ্তানি করবেন? এতে শুধু এই চ্যাটগুলোর বার্তা, ছবি ও ব্যবহার থাকবে। স্মৃতি, স্নিপেট, প্রদানকারী বা API কী থাকবে না।</string>
+    <string name="sidebar_move_selected">নির্বাচিত চ্যাট সরান</string>
+    <string name="sidebar_move_selected_message">%1$dটি চ্যাট ওয়ার্কস্পেসে সরান। চলমান চ্যাট, পুনরায় শুরুযোগ্য কাজ, প্রকল্প চ্যাট এবং সংরক্ষিত ফাইল পরিবর্তনসহ চ্যাট সরানো যাবে না।</string>
+    <string name="sidebar_current_workspace">বর্তমান</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">%1$dটি চ্যাট পিন করা হয়েছে</item><item quantity="other">%1$dটি চ্যাট পিন করা হয়েছে</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">%1$dটি চ্যাট আনপিন করা হয়েছে</item><item quantity="other">%1$dটি চ্যাট আনপিন করা হয়েছে</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">%1$dটি চ্যাট রপ্তানি করা হয়েছে</item><item quantity="other">%1$dটি চ্যাট রপ্তানি করা হয়েছে</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">%1$dটি চ্যাট %2$s-এ সরানো হয়েছে</item><item quantity="other">%1$dটি চ্যাট %2$s-এ সরানো হয়েছে</item></plurals>
 </resources>

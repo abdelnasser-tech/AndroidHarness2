@@ -228,6 +228,16 @@ class WorkspaceManager(
         setActiveProject(projectId)
     }
 
+    /** Call through RunManager, which preflights every chat before any row changes. */
+    suspend fun assignSessions(sessionIds: Collection<String>, projectId: String) {
+        val ids = sessionIds.distinct()
+        require(ids.isNotEmpty()) { "Select at least one chat." }
+        requireNotNull(dao.project(projectId)) { "This workspace no longer exists" }
+        ids.forEach { requireNotNull(dao.session(it)) { "This chat no longer exists" } }
+        dao.setSessionsProject(ids, projectId)
+        setActiveProject(projectId)
+    }
+
     private suspend fun ensureDefaultProject(existing: List<ProjectEntity>): ProjectEntity {
         // migrate: first access creates the app workspace project
         val project = existing.firstOrNull() ?: ProjectEntity(

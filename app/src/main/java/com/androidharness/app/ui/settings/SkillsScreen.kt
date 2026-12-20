@@ -200,6 +200,23 @@ fun SkillsScreen(
                         }
                         Text(stringResource(R.string.ui_the_model_sees_these_names_every_turn), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        MassTransferSection(
+                            fileName = "ah2-skills.json",
+                            selectedCount = chosen.size,
+                            onExportAll = { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                com.androidharness.app.data.MassTransfer.exportSkills(container.skills.exportEntries()) } },
+                            onExportSelected = { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                com.androidharness.app.data.MassTransfer.exportSkills(container.skills.exportEntries(chosen)) } },
+                            onPreview = { text -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                com.androidharness.app.data.MassTransfer.previewSkills(text,
+                                    container.skills.userSkillNames(),
+                                    container.skills.list().filter { it.source != SkillSource.USER }.map { it.name }.toSet()) } },
+                            onBackup = { "" },
+                            onApply = { text, mode -> kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                container.skills.importEntries(
+                                    com.androidharness.app.data.MassTransfer.parseSkills(text).first, mode) } },
+                            onChanged = { revision++; stopSelecting() },
+                        )
                     }
                 }
                 if (visible.isEmpty()) item(key = "empty") {

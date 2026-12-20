@@ -14,4 +14,14 @@
     <string name="sidebar_selection_error">无法完成此操作。请重试。</string>
     <plurals name="sidebar_archived_count"><item quantity="one">已归档 %1$d 个聊天</item><item quantity="other">已归档 %1$d 个聊天</item></plurals>
     <plurals name="sidebar_restored_count"><item quantity="one">已恢复 %1$d 个聊天</item><item quantity="other">已恢复 %1$d 个聊天</item></plurals>
+    <string name="sidebar_move_workspace">移动</string>
+    <string name="sidebar_export_selected">导出所选聊天？</string>
+    <string name="sidebar_export_selected_message">将 %1$d 个聊天导出为纯文本备份文件？仅包含这些聊天的消息、图片和使用量。不包含记忆、片段、提供商或 API 密钥。</string>
+    <string name="sidebar_move_selected">移动所选聊天</string>
+    <string name="sidebar_move_selected_message">将 %1$d 个聊天移到工作区。运行中的聊天、可恢复任务、项目聊天和有已保存文件变更的聊天无法移动。</string>
+    <string name="sidebar_current_workspace">当前</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">已置顶 %1$d 个聊天</item><item quantity="other">已置顶 %1$d 个聊天</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">已取消置顶 %1$d 个聊天</item><item quantity="other">已取消置顶 %1$d 个聊天</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">已导出 %1$d 个聊天</item><item quantity="other">已导出 %1$d 个聊天</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">已将 %1$d 个聊天移到 %2$s</item><item quantity="other">已将 %1$d 个聊天移到 %2$s</item></plurals>
 </resources>

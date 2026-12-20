@@ -14,4 +14,14 @@
     <string name="sidebar_selection_error">تعذّر إكمال هذا الإجراء. حاول مرة أخرى.</string>
     <plurals name="sidebar_archived_count"><item quantity="zero">لا دردشات مؤرشفة (%1$d)</item><item quantity="one">أُرشفت دردشة واحدة (%1$d)</item><item quantity="two">أُرشفت دردشتان (%1$d)</item><item quantity="few">أُرشفت %1$d دردشات</item><item quantity="many">أُرشفت %1$d دردشةً</item><item quantity="other">أُرشفت %1$d دردشة</item></plurals>
     <plurals name="sidebar_restored_count"><item quantity="zero">لا دردشات مستعادة (%1$d)</item><item quantity="one">استُعيدت دردشة واحدة (%1$d)</item><item quantity="two">استُعيدت دردشتان (%1$d)</item><item quantity="few">استُعيدت %1$d دردشات</item><item quantity="many">استُعيدت %1$d دردشةً</item><item quantity="other">استُعيدت %1$d دردشة</item></plurals>
+    <string name="sidebar_move_workspace">نقل</string>
+    <string name="sidebar_export_selected">تصدير المحادثات المحددة؟</string>
+    <string name="sidebar_export_selected_message">تصدير %1$d محادثة كملف نسخة احتياطية نصي؟ يتضمن الرسائل والصور والاستخدام لهذه المحادثات فقط. لا يتضمن الذكريات أو المقتطفات أو الموفرين أو مفاتيح API.</string>
+    <string name="sidebar_move_selected">نقل المحادثات المحددة</string>
+    <string name="sidebar_move_selected_message">نقل %1$d محادثة إلى مساحة عمل. لا يمكن نقل المحادثات الجارية أو المهام القابلة للاستئناف أو محادثات المشاريع أو المحادثات ذات تغييرات الملفات المحفوظة.</string>
+    <string name="sidebar_current_workspace">الحالية</string>
+    <plurals name="sidebar_pinned_count"><item quantity="one">تم تثبيت %1$d محادثة</item><item quantity="other">تم تثبيت %1$d محادثة</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">تم إلغاء تثبيت %1$d محادثة</item><item quantity="other">تم إلغاء تثبيت %1$d محادثة</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">تم تصدير %1$d محادثة</item><item quantity="other">تم تصدير %1$d محادثة</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">تم نقل %1$d محادثة إلى %2$s</item><item quantity="other">تم نقل %1$d محادثة إلى %2$s</item></plurals>
 </resources>
