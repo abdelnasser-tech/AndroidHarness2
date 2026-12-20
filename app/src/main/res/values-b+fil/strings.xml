@@ -1377,6 +1377,8 @@
     <string name="daily_backup_snippets">Isama ang mga snippet</string>
     <string name="daily_backup_images">Isama ang mga larawan</string>
     <string name="daily_backup_notify">Mag-abiso kung magtagumpay o mabigo</string>
+    <string name="daily_backup_notify_permission">Android notifications are off, so backup results cannot be shown. Allow notifications to use this.</string>
+    <string name="daily_backup_notify_desc">Show a notification when a manual or daily backup succeeds or fails, with destination, size and time.</string>
     <string name="daily_backup_now">Mag-backup ngayon</string>
     <string name="daily_backup_save_schedule">I-save ang iskedyul</string>
     <string name="daily_backup_last_success">Huling matagumpay na backup: %1$s</string>

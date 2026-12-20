@@ -1,6 +1,7 @@
 package com.androidharness.app.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneId
@@ -91,5 +92,47 @@ class DailyBackupTest {
             listOf("androidharness2-auto-20261217-020000.harnessbackup.enc"),
             DailyBackupRetention.selectPrune(names, keep = 2),
         )
+    }
+
+    @Test fun `backup notifications default on`() {
+        assertTrue(DailyBackupSettings().notify)
+    }
+
+    @Test fun `manual backup notification includes destination size and time`() {
+        val at = at(2026, 12, 20, 14, 54).toInstant().toEpochMilli()
+        val content = BackupNotificationContentBuilder.build(
+            BackupNotificationKind.MANUAL,
+            success = true,
+            destinationName = "Download/AndroidHarness2/backups/androidharness2-auto-20261220-145400.harnessbackup",
+            sizeBytes = 12_582_912,
+            atMillis = at,
+            zone = zone,
+        )
+        assertEquals("Manual backup complete", content.title)
+        assertTrue(content.text.contains("Download/AndroidHarness2/backups/"))
+        assertTrue(content.text.contains("12.0 MB"))
+        assertTrue(content.text.contains("2:54 PM"))
+        assertTrue(content.bigText.contains("Destination:"))
+        assertTrue(content.bigText.contains("Size: 12.0 MB"))
+    }
+
+    @Test fun `daily backup failure notification sanitizes secrets and paths`() {
+        val at = at(2026, 12, 20, 2, 0).toInstant().toEpochMilli()
+        val content = BackupNotificationContentBuilder.build(
+            BackupNotificationKind.DAILY,
+            success = false,
+            destinationName = "Chosen backup folder",
+            sizeBytes = null,
+            atMillis = at,
+            error = "Failed password=hunter2 token=abc123 at content://com.example/tree/secret /storage/emulated/0/Download/private",
+            zone = zone,
+        )
+        assertEquals("Daily backup failed", content.title)
+        assertTrue(content.bigText.contains("Chosen backup folder"))
+        assertTrue(content.bigText.contains("2:00 AM"))
+        assertFalse(content.bigText.contains("hunter2"))
+        assertFalse(content.bigText.contains("abc123"))
+        assertFalse(content.bigText.contains("content://"))
+        assertFalse(content.bigText.contains("/storage/emulated"))
     }
 }

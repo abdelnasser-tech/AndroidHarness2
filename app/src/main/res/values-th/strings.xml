@@ -1364,6 +1364,8 @@
     <string name="daily_backup_snippets">รวมข้อความย่อย</string>
     <string name="daily_backup_images">รวมรูปภาพ</string>
     <string name="daily_backup_notify">แจ้งเตือนเมื่อสำเร็จหรือล้มเหลว</string>
+    <string name="daily_backup_notify_permission">Android notifications are off, so backup results cannot be shown. Allow notifications to use this.</string>
+    <string name="daily_backup_notify_desc">Show a notification when a manual or daily backup succeeds or fails, with destination, size and time.</string>
     <string name="daily_backup_now">สำรองข้อมูลตอนนี้</string>
     <string name="daily_backup_save_schedule">บันทึกตารางเวลา</string>
     <string name="daily_backup_last_success">การสำรองข้อมูลสำเร็จล่าสุด: %1$s</string>

@@ -1411,6 +1411,8 @@
     <string name="daily_backup_snippets">Включать фрагменты</string>
     <string name="daily_backup_images">Включать изображения</string>
     <string name="daily_backup_notify">Уведомлять об успехе или ошибке</string>
+    <string name="daily_backup_notify_permission">Android notifications are off, so backup results cannot be shown. Allow notifications to use this.</string>
+    <string name="daily_backup_notify_desc">Show a notification when a manual or daily backup succeeds or fails, with destination, size and time.</string>
     <string name="daily_backup_now">Создать резервную копию сейчас</string>
     <string name="daily_backup_save_schedule">Сохранить расписание</string>
     <string name="daily_backup_last_success">Последняя успешная резервная копия: %1$s</string>

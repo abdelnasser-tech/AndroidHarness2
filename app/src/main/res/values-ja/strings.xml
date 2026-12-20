@@ -1364,6 +1364,8 @@
     <string name="daily_backup_snippets">スニペットを含める</string>
     <string name="daily_backup_images">画像を含める</string>
     <string name="daily_backup_notify">成功または失敗時に通知する</string>
+    <string name="daily_backup_notify_permission">Android notifications are off, so backup results cannot be shown. Allow notifications to use this.</string>
+    <string name="daily_backup_notify_desc">Show a notification when a manual or daily backup succeeds or fails, with destination, size and time.</string>
     <string name="daily_backup_now">今すぐバックアップ</string>
     <string name="daily_backup_save_schedule">スケジュールを保存</string>
     <string name="daily_backup_last_success">前回のバックアップ成功: %1$s</string>

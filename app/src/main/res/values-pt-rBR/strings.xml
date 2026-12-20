@@ -1377,6 +1377,8 @@
     <string name="daily_backup_snippets">Incluir trechos</string>
     <string name="daily_backup_images">Incluir imagens</string>
     <string name="daily_backup_notify">Notificar em caso de sucesso ou falha</string>
+    <string name="daily_backup_notify_permission">Android notifications are off, so backup results cannot be shown. Allow notifications to use this.</string>
+    <string name="daily_backup_notify_desc">Show a notification when a manual or daily backup succeeds or fails, with destination, size and time.</string>
     <string name="daily_backup_now">Fazer backup agora</string>
     <string name="daily_backup_save_schedule">Salvar agendamento</string>
     <string name="daily_backup_last_success">Último backup bem-sucedido: %1$s</string>

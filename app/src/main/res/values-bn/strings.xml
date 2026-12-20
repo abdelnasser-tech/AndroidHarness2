@@ -1377,6 +1377,8 @@
     <string name="daily_backup_snippets">স্নিপেট অন্তর্ভুক্ত করুন</string>
     <string name="daily_backup_images">ছবি অন্তর্ভুক্ত করুন</string>
     <string name="daily_backup_notify">সাফল্য বা ব্যর্থতায় জানান</string>
+    <string name="daily_backup_notify_permission">Android notifications are off, so backup results cannot be shown. Allow notifications to use this.</string>
+    <string name="daily_backup_notify_desc">Show a notification when a manual or daily backup succeeds or fails, with destination, size and time.</string>
     <string name="daily_backup_now">এখনই ব্যাকআপ নিন</string>
     <string name="daily_backup_save_schedule">সময়সূচি সংরক্ষণ করুন</string>
     <string name="daily_backup_last_success">শেষ সফল ব্যাকআপ: %1$s</string>

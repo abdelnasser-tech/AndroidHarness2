@@ -1,8 +1,5 @@
 package com.androidharness.app.data
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -38,7 +35,7 @@ import java.util.concurrent.TimeUnit
  * and, when a container is available, the [FullBackup] payload: settings,
  * skills, worldbook, plugins, App-workspace files and app data. API keys
  * are included only when encryption is on, so keys never land in a
- * plaintext archive. Runs are fixed at 02:00 local and always notify.
+ * plaintext archive. Runs are fixed at 02:00 local and notify when the backup notification setting is on.
  */
 data class DailyBackupSettings(
     val enabled: Boolean = false,
@@ -190,12 +187,14 @@ class DailyBackupManager(
     fun backupNow() {
         work.enqueueUniqueWork(
             WORK_NOW_NAME, ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<DailyBackupWorker>().build(),
+            OneTimeWorkRequestBuilder<DailyBackupWorker>()
+                .setInputData(workDataOf(KEY_SCHEDULED to false))
+                .build(),
         )
     }
 
     /** Runs one backup; returns true on success. Records status either way. */
-    suspend fun runBackup(): Boolean {
+    suspend fun runBackup(scheduled: Boolean = false): Boolean {
         val s = settings.value
         var password: CharArray? = null
         return try {
@@ -223,6 +222,7 @@ class DailyBackupManager(
                 ),
             )
             target.publish()
+            val sizeBytes = BackupNotifications.sizeBytes(appContext, target.uri)
             prune(s)
             val message = if (payload != null) {
                 "Backed up ${result.sessions} chats, ${payload.skills} skills, " +
@@ -231,22 +231,42 @@ class DailyBackupManager(
             } else {
                 "Backed up ${result.sessions} chats to ${target.displayName}"
             }
-            store.update { it.copy(lastSuccessAt = System.currentTimeMillis(), lastStatus = message) }
-            notify("Daily backup complete", message)
+            val completedAt = System.currentTimeMillis()
+            store.update { it.copy(lastSuccessAt = completedAt, lastStatus = message) }
+            BackupNotifications.post(
+                appContext,
+                if (scheduled) BackupNotificationKind.DAILY else BackupNotificationKind.MANUAL,
+                success = true,
+                destinationName = target.destinationName,
+                sizeBytes = sizeBytes,
+                enabledSetting = s.notify,
+                atMillis = completedAt,
+            )
             true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val message = "Backup failed: ${e.message ?: e.javaClass.simpleName}"
-            store.update { it.copy(lastFailureAt = System.currentTimeMillis(), lastStatus = message) }
-            notify("Daily backup failed", message)
+            val safeError = BackupNotificationContentBuilder.sanitizeError(e.message ?: e.javaClass.simpleName)
+            val message = "Backup failed: $safeError"
+            val failedAt = System.currentTimeMillis()
+            store.update { it.copy(lastFailureAt = failedAt, lastStatus = message) }
+            BackupNotifications.post(
+                appContext,
+                if (scheduled) BackupNotificationKind.DAILY else BackupNotificationKind.MANUAL,
+                success = false,
+                destinationName = if (s.folderUri == null) "Download/AndroidHarness2/backups" else "Chosen backup folder",
+                sizeBytes = null,
+                error = safeError,
+                enabledSetting = s.notify,
+                atMillis = failedAt,
+            )
             false
         } finally {
             password?.fill('\u0000')
         }
     }
 
-    private class Target(val uri: Uri, val displayName: String, val publish: () -> Unit = {})
+    private class Target(val uri: Uri, val displayName: String, val destinationName: String, val publish: () -> Unit = {})
 
     private fun createTarget(s: DailyBackupSettings, name: String): Target {
         s.folderUri?.let { tree ->
@@ -262,7 +282,7 @@ class DailyBackupManager(
             }
             val file = dir.createFile("application/octet-stream", candidate)
                 ?: throw ChatBackupException("Could not create the backup file.")
-            return Target(file.uri, candidate)
+            return Target(file.uri, candidate, "${dir.name ?: "Chosen backup folder"}/$candidate")
         }
         if (Build.VERSION.SDK_INT >= 29) {
             val resolver = appContext.contentResolver
@@ -274,7 +294,7 @@ class DailyBackupManager(
             }
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 ?: throw ChatBackupException("Could not create the backup file in Downloads.")
-            return Target(uri, name) {
+            return Target(uri, name, "Download/AndroidHarness2/backups/$name") {
                 resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
             }
         }
@@ -282,7 +302,7 @@ class DailyBackupManager(
         val dir = File(appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "AndroidHarness2/backups")
         dir.mkdirs()
         val file = File(dir, name)
-        return Target(Uri.fromFile(file), name)
+        return Target(Uri.fromFile(file), name, "Download/AndroidHarness2/backups/$name")
     }
 
     private fun prune(s: DailyBackupSettings) {
@@ -325,32 +345,11 @@ class DailyBackupManager(
         }
     }
 
-    private fun notify(title: String, text: String) {
-        runCatching {
-            val manager = appContext.getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Daily backups", NotificationManager.IMPORTANCE_LOW),
-            )
-            manager.notify(
-                NOTIFICATION_ID,
-                Notification.Builder(appContext, CHANNEL)
-                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                    .setContentTitle(title)
-                    .setContentText(text)
-                    .setAutoCancel(true)
-                    .setVisibility(Notification.VISIBILITY_PRIVATE)
-                    .build(),
-            )
-        }
-    }
-
     companion object {
         const val WORK_NAME = "daily-backup"
         const val WORK_NOW_NAME = "daily-backup-now"
         const val KEY_SCHEDULED = "scheduled"
-        private const val CHANNEL = "daily-backups"
-        private const val NOTIFICATION_ID = 0xDA11
-        private const val PASSWORD_SLOT = "daily-backup-password"
+                private const val PASSWORD_SLOT = "daily-backup-password"
     }
 }
 
@@ -360,7 +359,7 @@ class DailyBackupWorker(context: Context, params: WorkerParameters) : CoroutineW
         val manager = app.container.dailyBackup
         val scheduled = inputData.getBoolean(DailyBackupManager.KEY_SCHEDULED, false)
         if (scheduled && !manager.settings.value.enabled) return Result.success()
-        val ok = manager.runBackup()
+        val ok = manager.runBackup(scheduled = scheduled)
         // Re-anchor the next run to the configured local time after each run.
         manager.reschedule()
         return when {

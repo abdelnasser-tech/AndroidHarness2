@@ -1377,6 +1377,8 @@
     <string name="daily_backup_snippets">شامل قطعه‌ها</string>
     <string name="daily_backup_images">شامل تصویرها</string>
     <string name="daily_backup_notify">اطلاع‌رسانی در صورت موفقیت یا شکست</string>
+    <string name="daily_backup_notify_permission">Android notifications are off, so backup results cannot be shown. Allow notifications to use this.</string>
+    <string name="daily_backup_notify_desc">Show a notification when a manual or daily backup succeeds or fails, with destination, size and time.</string>
     <string name="daily_backup_now">اکنون پشتیبان بگیر</string>
     <string name="daily_backup_save_schedule">ذخیره برنامه</string>
     <string name="daily_backup_last_success">آخرین پشتیبان‌گیری موفق: %1$s</string>

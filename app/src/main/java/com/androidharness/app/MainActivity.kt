@@ -296,6 +296,9 @@ class MainActivity : AppCompatActivity() {
         if (intent?.getStringExtra(com.androidharness.app.telegram.TelegramService.EXTRA_SETTINGS) == "telegram") {
             container.pendingSettingsScroll.value = "telegram"
         }
+        if (intent?.getStringExtra(com.androidharness.app.data.BackupNotifications.EXTRA_SETTINGS_PAGE) == "backup") {
+            container.pendingSettingsScroll.value = "backup"
+        }
         val sessionId = intent?.getStringExtra(AgentService.EXTRA_SESSION_ID) ?: return
         intent.getStringExtra(AgentService.EXTRA_SUBAGENT_CALL_ID)?.let { callId ->
             container.pendingSubagentChat.value = sessionId to callId

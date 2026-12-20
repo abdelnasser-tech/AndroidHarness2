@@ -1364,6 +1364,8 @@
     <string name="daily_backup_snippets">Bao gồm đoạn trích</string>
     <string name="daily_backup_images">Bao gồm hình ảnh</string>
     <string name="daily_backup_notify">Thông báo khi thành công hoặc thất bại</string>
+    <string name="daily_backup_notify_permission">Android notifications are off, so backup results cannot be shown. Allow notifications to use this.</string>
+    <string name="daily_backup_notify_desc">Show a notification when a manual or daily backup succeeds or fails, with destination, size and time.</string>
     <string name="daily_backup_now">Sao lưu ngay</string>
     <string name="daily_backup_save_schedule">Lưu lịch</string>
     <string name="daily_backup_last_success">Bản sao lưu thành công gần nhất: %1$s</string>

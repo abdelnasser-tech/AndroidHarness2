@@ -1,6 +1,9 @@
 package com.androidharness.app.ui.settings
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +27,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -50,6 +55,25 @@ internal fun DailyBackupSection(container: AppContainer) {
     var encryptConfirm by remember { mutableStateOf("") }
     var hasPassword by remember { mutableStateOf(container.dailyBackup.hasEncryptionPassword()) }
     var passwordError by remember { mutableStateOf(false) }
+    var notificationsAllowed by remember {
+        mutableStateOf(
+            NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+                (Build.VERSION.SDK_INT < 33 ||
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED),
+        )
+    }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notificationsAllowed = granted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+    fun requestNotificationsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            notificationsAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
+    }
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -123,6 +147,30 @@ internal fun DailyBackupSection(container: AppContainer) {
                         container.dailyBackup.update { it.copy(folderUri = null) }
                     }) { Text(stringResource(R.string.daily_backup_use_default)) }
                 }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(stringResource(R.string.daily_backup_notify), Modifier.padding(top = 12.dp))
+                    Text(
+                        stringResource(R.string.daily_backup_notify_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (settings.notify && !notificationsAllowed) {
+                        Text(
+                            stringResource(R.string.daily_backup_notify_permission),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+                Switch(
+                    checked = settings.notify,
+                    onCheckedChange = { on ->
+                        container.dailyBackup.update { it.copy(notify = on) }
+                        if (on) requestNotificationsIfNeeded()
+                    },
+                )
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(stringResource(R.string.daily_backup_encrypt), Modifier.padding(top = 12.dp))
@@ -200,7 +248,7 @@ internal fun DailyBackupSection(container: AppContainer) {
             Button(onClick = {
                 // Validate first: an invalid keep count blocks the backup and
                 // the error under the field explains why.
-                if (commitKeep()) container.dailyBackup.backupNow()
+                if (commitKeep()) { if (settings.notify) requestNotificationsIfNeeded(); container.dailyBackup.backupNow() }
             }) { Text(stringResource(R.string.daily_backup_now)) }
             if (settings.lastSuccessAt > 0) {
                 Text(

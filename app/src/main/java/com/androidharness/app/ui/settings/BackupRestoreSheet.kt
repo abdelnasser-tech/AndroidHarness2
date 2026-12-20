@@ -195,12 +195,29 @@ private fun ExportFlow(container: AppContainer, onWorking: (Boolean) -> Unit, on
             try {
                 result = container.chatBackup.exportTo(uri, options) { progress = it }
                 savedUri = uri
+                com.androidharness.app.data.BackupNotifications.post(
+                    context,
+                    com.androidharness.app.data.BackupNotificationKind.MANUAL,
+                    success = true,
+                    destinationName = com.androidharness.app.data.BackupNotifications.destinationName(context, uri) ?: suggestedName,
+                    sizeBytes = com.androidharness.app.data.BackupNotifications.sizeBytes(context, uri),
+                    enabledSetting = container.dailyBackup.settings.value.notify,
+                )
                 phase = Phase.DONE
             } catch (e: CancellationException) {
                 notice = context.getString(R.string.backup_cancelled)
                 phase = Phase.PICK
             } catch (e: Exception) {
                 error = e.message ?: context.getString(R.string.backup_unknown_error)
+                com.androidharness.app.data.BackupNotifications.post(
+                    context,
+                    com.androidharness.app.data.BackupNotificationKind.MANUAL,
+                    success = false,
+                    destinationName = com.androidharness.app.data.BackupNotifications.destinationName(context, uri) ?: suggestedName,
+                    sizeBytes = null,
+                    error = error,
+                    enabledSetting = container.dailyBackup.settings.value.notify,
+                )
                 phase = Phase.FAILED
             } finally {
                 passwordChars?.fill('\u0000')
@@ -381,6 +398,15 @@ private fun RestoreFlow(
                 phase = Phase.PASSWORD
             } catch (e: Exception) {
                 error = e.message ?: context.getString(R.string.backup_unknown_error)
+                com.androidharness.app.data.BackupNotifications.post(
+                    context,
+                    com.androidharness.app.data.BackupNotificationKind.MANUAL,
+                    success = false,
+                    destinationName = com.androidharness.app.data.BackupNotifications.destinationName(context, uri) ?: suggestedName,
+                    sizeBytes = null,
+                    error = error,
+                    enabledSetting = container.dailyBackup.settings.value.notify,
+                )
                 phase = Phase.FAILED
             } finally {
                 chars.fill('\u0000')
@@ -413,6 +439,15 @@ private fun RestoreFlow(
                 phase = Phase.PICK
             } catch (e: Exception) {
                 error = e.message ?: context.getString(R.string.backup_unknown_error)
+                com.androidharness.app.data.BackupNotifications.post(
+                    context,
+                    com.androidharness.app.data.BackupNotificationKind.MANUAL,
+                    success = false,
+                    destinationName = com.androidharness.app.data.BackupNotifications.destinationName(context, uri) ?: suggestedName,
+                    sizeBytes = null,
+                    error = error,
+                    enabledSetting = container.dailyBackup.settings.value.notify,
+                )
                 phase = Phase.FAILED
             } finally {
                 onWorking(false)

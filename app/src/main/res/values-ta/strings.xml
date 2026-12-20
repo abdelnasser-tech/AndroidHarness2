@@ -1377,6 +1377,8 @@
     <string name="daily_backup_snippets">துணுக்குகளைச் சேர்</string>
     <string name="daily_backup_images">படங்களைச் சேர்</string>
     <string name="daily_backup_notify">வெற்றி அல்லது தோல்வியில் அறிவி</string>
+    <string name="daily_backup_notify_permission">Android notifications are off, so backup results cannot be shown. Allow notifications to use this.</string>
+    <string name="daily_backup_notify_desc">Show a notification when a manual or daily backup succeeds or fails, with destination, size and time.</string>
     <string name="daily_backup_now">இப்போது காப்புப்பிரதி எடு</string>
     <string name="daily_backup_save_schedule">அட்டவணையைச் சேமி</string>
     <string name="daily_backup_last_success">கடைசி வெற்றிகரமான காப்புப்பிரதி: %1$s</string>

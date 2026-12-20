@@ -462,6 +462,7 @@ internal fun settingsDeepLink(target: String): SettingsPage? = when (target) {
     "worldbook", "world-book" -> SettingsPage.WORLDBOOK
     "background", "notifications" -> SettingsPage.BACKGROUND
     "storage" -> SettingsPage.STORAGE
+    "backup", "backups" -> SettingsPage.BACKUP
     else -> parseSettingsTarget(target)?.first
 }
 

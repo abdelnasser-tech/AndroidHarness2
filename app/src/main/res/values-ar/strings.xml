@@ -1429,6 +1429,8 @@
     <string name="daily_backup_snippets">تضمين المقتطفات</string>
     <string name="daily_backup_images">تضمين الصور</string>
     <string name="daily_backup_notify">الإشعار عند النجاح أو الفشل</string>
+    <string name="daily_backup_notify_permission">Android notifications are off, so backup results cannot be shown. Allow notifications to use this.</string>
+    <string name="daily_backup_notify_desc">Show a notification when a manual or daily backup succeeds or fails, with destination, size and time.</string>
     <string name="daily_backup_now">النسخ الاحتياطي الآن</string>
     <string name="daily_backup_save_schedule">حفظ الجدول</string>
     <string name="daily_backup_last_success">آخر نسخة احتياطية ناجحة: %1$s</string>

@@ -1364,6 +1364,8 @@
     <string name="daily_backup_snippets">Sertakan coretan</string>
     <string name="daily_backup_images">Sertakan imej</string>
     <string name="daily_backup_notify">Maklumkan jika berjaya atau gagal</string>
+    <string name="daily_backup_notify_permission">Android notifications are off, so backup results cannot be shown. Allow notifications to use this.</string>
+    <string name="daily_backup_notify_desc">Show a notification when a manual or daily backup succeeds or fails, with destination, size and time.</string>
     <string name="daily_backup_now">Sandarkan sekarang</string>
     <string name="daily_backup_save_schedule">Simpan jadual</string>
     <string name="daily_backup_last_success">Sandaran berjaya terakhir: %1$s</string>
