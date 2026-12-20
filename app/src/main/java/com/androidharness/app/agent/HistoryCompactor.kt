@@ -30,7 +30,7 @@ internal object HistoryCompactor {
      * transcripts also need room for the preserved paths and outcomes, so the
      * cap is twice what a sparse summary takes.
      */
-    const val MAX_SUMMARY_TOKENS = 8_192
+    const val MAX_SUMMARY_TOKENS = 16_384
 
     /** Longest summary text accepted; a longer one is not condensing anything. */
     const val MAX_SUMMARY_CHARS = 24_000
@@ -126,12 +126,19 @@ internal object HistoryCompactor {
             val reason = finishReason?.lowercase()
             // The reply ran out of output tokens: callers split the input and retry,
             // because a smaller transcript needs less output from the model.
-            if (reason == "length" || reason == "max_tokens") throw SummaryCutByBudget(finishReason)
+            if (reason in listOf("length", "max_tokens", "max_output_tokens", "incomplete")) {
+                throw SummaryCutByBudget(finishReason)
+            }
             if (reason == "content_filter") throw SummaryContentFiltered()
             check(reason !in listOf("tool_calls", "tool_use")) {
                 "The provider returned an incomplete summary ($finishReason). Choose another model and retry /compact."
             }
-            return text.toString().trim().also { check(it.isNotEmpty()) { "The provider returned an empty summary. Retry /compact with another model." } }
+            val summary = text.toString().trim()
+            // Empty visible text with reasoning spent is a budget cut in
+            // disguise: split the chunk and retry smaller instead of
+            // failing the whole compaction.
+            if (summary.isEmpty()) throw SummaryEmpty()
+            return summary
         }
         var summaries = mutableListOf<String>()
         var parts = 0
@@ -145,6 +152,15 @@ internal object HistoryCompactor {
                 if (chunk.length <= MIN_SPLIT_CHARS || at <= 0) throw cut
                 summarizeChunk(chunk.substring(0, at), merging, into)
                 summarizeChunk(chunk.substring(at), merging, into)
+            } catch (empty: SummaryEmpty) {
+                val at = splitPoint(chunk)
+                if (chunk.length <= MIN_SPLIT_CHARS || at <= 0) {
+                    into += "[A transcript segment was omitted because the provider " +
+                        "returned an empty summary for it during compaction.]"
+                } else {
+                    summarizeChunk(chunk.substring(0, at), merging, into)
+                    summarizeChunk(chunk.substring(at), merging, into)
+                }
             } catch (filtered: SummaryContentFiltered) {
                 // Isolate the filtered segment by splitting; a segment that
                 // still filters at minimum size becomes an explicit omission
@@ -176,6 +192,10 @@ internal object HistoryCompactor {
         }
         summaries.single()
     }
+
+    /** Provider returned no visible summary text; split and retry smaller. */
+    private class SummaryEmpty :
+        IllegalStateException("The provider returned an empty summary.")
 
     /** Provider content filter rejected this chunk; split to isolate it. */
     private class SummaryContentFiltered :

@@ -137,12 +137,35 @@ class HistoryCompactorTest {
         assertTrue(e?.message.orEmpty().contains("402"))
     }
 
-    @Test fun `empty truncated and abruptly closed summaries fail`() = runBlocking {
-        for (events in listOf(listOf(StreamEvent.Done("stop")),
+    @Test fun `truncated and abruptly closed summaries fail`() = runBlocking {
+        for (events in listOf(
             listOf(StreamEvent.TextDelta("partial"), StreamEvent.Done("MAX_TOKENS")),
             listOf(StreamEvent.TextDelta("partial")))) {
             assertTrue(runCatching { compact(provider { events.asFlow() }) }.isFailure)
         }
+    }
+
+    @Test fun `empty summary splits then omits instead of failing compaction`() = runBlocking {
+        var calls = 0
+        val result = compact(provider { messages ->
+            calls++
+            if (messages.single().text.length > 2_000) flowOf(StreamEvent.Done("stop"))
+            else flowOf(StreamEvent.TextDelta("summary"), StreamEvent.Done("stop"))
+        }, history = listOf(ChatMessage(role = Role.USER, text = "goal " + "x".repeat(8_000))))
+        assertTrue(result.contains("summary"))
+        assertTrue(calls <= HistoryCompactor.MAX_REQUESTS)
+        val omitted = compact(provider { flowOf(StreamEvent.Done("stop")) },
+            history = listOf(ChatMessage(role = Role.USER, text = "small")))
+        assertTrue(omitted.contains("empty summary"))
+    }
+
+    @Test fun `incomplete max_output_tokens splits like a budget cut`() = runBlocking {
+        val result = compact(provider { messages ->
+            if (messages.single().text.length > 2_000)
+                flowOf(StreamEvent.Done("max_output_tokens"))
+            else flowOf(StreamEvent.TextDelta("summary"), StreamEvent.Done("stop"))
+        }, history = listOf(ChatMessage(role = Role.USER, text = "goal " + "x".repeat(8_000))))
+        assertTrue(result.contains("summary"))
     }
 
     @Test fun `stalled stream with partial output exits and cancellation propagates`() = runBlocking {

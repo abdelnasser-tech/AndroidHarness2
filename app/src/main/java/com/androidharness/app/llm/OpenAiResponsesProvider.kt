@@ -61,6 +61,7 @@ class OpenAiResponsesProvider(
             // Readable summary text already streamed, per reasoning item part,
             // so done/item payloads can fill gaps without duplicating deltas.
             val reasoningStreamed = mutableMapOf<String, StringBuilder>()
+            val textStreamed = mutableMapOf<String, StringBuilder>()
             emit(StreamEvent.ThinkingConfigured(thinking.detail))
             ProviderFactory.sseJson(request, ProviderHeaders.client(config, client)).collect { el ->
                 val event = el as? JsonObject
@@ -74,7 +75,7 @@ class OpenAiResponsesProvider(
                     if (obj["type"]?.jsonPrimitive?.contentOrNull == "reasoning")
                         reasoningItems[obj["id"]?.jsonPrimitive?.contentOrNull ?: reasoningItems.size.toString()] = obj
                 }
-                parseEvent(el, acc, reasoningStreamed).forEach { event ->
+                parseEvent(el, acc, reasoningStreamed, textStreamed).forEach { event ->
                     if (event is StreamEvent.Usage) pendingUsage = event else emit(event)
                 }
             }
@@ -282,6 +283,7 @@ class OpenAiResponsesProvider(
         el: kotlinx.serialization.json.JsonElement,
         acc: LinkedHashMap<String, Triple<String, String, StringBuilder>>,
         reasoningStreamed: MutableMap<String, StringBuilder> = mutableMapOf(),
+        textStreamed: MutableMap<String, StringBuilder> = mutableMapOf(),
     ): List<StreamEvent> {
         val event = el as? JsonObject ?: return emptyList()
 
@@ -305,6 +307,20 @@ class OpenAiResponsesProvider(
 
             type == "response.output_text.delta" ->
                 event["delta"]?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { fragment ->
+                        textStreamed.getOrPut(textPartKey(event)) { StringBuilder() }.append(fragment)
+                        events += StreamEvent.TextDelta(fragment)
+                    }
+
+            // Final answer text can arrive only in the done event or the
+            // completed output item when deltas are absent; emit the part
+            // not already streamed so compaction never sees an empty summary
+            // for a reply that actually contained text. Reasoning summary
+            // text is never counted as answer text.
+            type == "response.output_text.done" ->
+                event["text"]?.jsonPrimitive?.contentOrNull
+                    ?.let { full -> reasoningRemainder(textStreamed, textPartKey(event), full) }
                     ?.takeIf { it.isNotEmpty() }
                     ?.let { events += StreamEvent.TextDelta(it) }
 
@@ -352,6 +368,9 @@ class OpenAiResponsesProvider(
 
             type == "response.output_item.done" -> {
                 val item = event["item"]?.jsonObjectOrAbsent()
+                if (item?.get("type")?.jsonPrimitive?.contentOrNull == "message") {
+                    events += messageItemText(item, textStreamed)
+                }
                 if (item?.get("type")?.jsonPrimitive?.contentOrNull == "reasoning") {
                     // Finished reasoning item carries summary[] (readable) and
                     // encrypted_content (opaque, never displayed). Fill any
@@ -376,6 +395,8 @@ class OpenAiResponsesProvider(
                     val obj = output as? JsonObject ?: return@forEach
                     if (obj["type"]?.jsonPrimitive?.contentOrNull == "reasoning")
                         events += reasoningItemText(obj, reasoningStreamed)
+                    if (obj["type"]?.jsonPrimitive?.contentOrNull == "message")
+                        events += messageItemText(obj, textStreamed)
                 }
                 response?.get("usage")?.jsonObjectOrAbsent()?.let { usage -> events += responsesUsage(usage) }
                 drainAccumulated(acc)?.let { events += it }
@@ -391,6 +412,30 @@ class OpenAiResponsesProvider(
         return events
     }
 
+
+    private fun textPartKey(event: JsonObject): String {
+        val itemId = event["item_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val index = event["content_index"]?.jsonPrimitive?.intOrNull ?: 0
+        return "$itemId:text:$index"
+    }
+
+    /** Answer text from a finished message item, minus what already streamed. */
+    private fun messageItemText(
+        item: JsonObject,
+        textStreamed: MutableMap<String, StringBuilder>,
+    ): List<StreamEvent> {
+        val itemId = item["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val events = mutableListOf<StreamEvent>()
+        item["content"]?.jsonArrayOrAbsent()?.forEachIndexed { index, part ->
+            val obj = part as? JsonObject ?: return@forEachIndexed
+            val partType = obj["type"]?.jsonPrimitive?.contentOrNull
+            if (partType != "output_text" && partType != "text") return@forEachIndexed
+            val full = obj["text"]?.jsonPrimitive?.contentOrNull ?: return@forEachIndexed
+            val remainder = reasoningRemainder(textStreamed, "$itemId:text:$index", full)
+            if (remainder.isNotEmpty()) events += StreamEvent.TextDelta(remainder)
+        }
+        return events
+    }
 
     /** Identity of one streamed reasoning part: item plus summary/content index. */
     private fun reasoningPartKey(event: JsonObject, type: String): String {

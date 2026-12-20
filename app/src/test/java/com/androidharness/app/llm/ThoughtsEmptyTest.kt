@@ -161,4 +161,36 @@ class ThoughtsEmptyTest {
         assertFalse(thought.opaque)
         assertEquals("Real summary", thought.text)
     }
+
+    @Test
+    fun `responses final answer text surfaces without deltas and never duplicates`() {
+        val acc = LinkedHashMap<String, Triple<String, String, StringBuilder>>()
+        val reasoning = mutableMapOf<String, StringBuilder>()
+        val text = mutableMapOf<String, StringBuilder>()
+        fun event(payload: String) = responses.parseEvent(
+            ProviderFactory.json.parseToJsonElement(payload), acc, reasoning, text)
+        fun answers(events: List<StreamEvent>) =
+            events.filterIsInstance<StreamEvent.TextDelta>().map { it.text }
+
+        assertEquals(listOf("Sum"), answers(event(
+            "{\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"content_index\":0,\"delta\":\"Sum\"}")))
+        assertEquals(listOf("mary."), answers(event(
+            "{\"type\":\"response.output_text.done\",\"item_id\":\"msg_1\",\"content_index\":0,\"text\":\"Summary.\"}")))
+        // Completed output repeats the message; nothing emitted twice, and
+        // reasoning summary text is not counted as answer text.
+        val completed = event(
+            "{\"type\":\"response.completed\",\"response\":{\"output\":[" +
+                "{\"type\":\"reasoning\",\"id\":\"rs_9\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"thoughts\"}]}," +
+                "{\"type\":\"message\",\"id\":\"msg_1\",\"content\":[{\"type\":\"output_text\",\"text\":\"Summary.\"}]}]}}")
+        assertEquals(emptyList<String>(), answers(completed))
+        assertEquals(listOf("thoughts"), thinking(completed))
+
+        // No deltas at all: completed message text is the summary.
+        val acc2 = LinkedHashMap<String, Triple<String, String, StringBuilder>>()
+        val out = responses.parseEvent(ProviderFactory.json.parseToJsonElement(
+            "{\"type\":\"response.completed\",\"response\":{\"output\":[" +
+                "{\"type\":\"message\",\"id\":\"msg_2\",\"content\":[{\"type\":\"output_text\",\"text\":\"Only final text.\"}]}]}}"),
+            acc2)
+        assertEquals(listOf("Only final text."), answers(out))
+    }
 }
