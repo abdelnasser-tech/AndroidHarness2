@@ -402,6 +402,8 @@ fun AppNav(container: AppContainer) {
             SidebarChatAction.RENAME -> renamingSession = session
             SidebarChatAction.DETAILS -> detailsSession = session
             SidebarChatAction.DELETE -> deletingSession = session
+            SidebarChatAction.EXPORT -> batchExport = setOf(session.id)
+            SidebarChatAction.MOVE -> batchMove = setOf(session.id)
             SidebarChatAction.PIN -> scope.launch { container.settings.setPinned(session.id, session.id !in settings.pinnedSessions) }
             SidebarChatAction.ARCHIVE -> scope.launch {
                 val wasArchived = session.id in settings.archivedSessions
