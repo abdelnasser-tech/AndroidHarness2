@@ -1476,12 +1476,12 @@
     <string name="restore_everything_merge">Merge</string>
     <string name="restore_everything_replace">Replace</string>
     <string name="cache_keepalive_title">Meta cache keepalive</string>
-    <string name="cache_keepalive_on">On: after a large Ember 1.1 chat goes idle, replay its exact cached prefix at the chosen interval. Ember only, hard caps apply.</string>
+    <string name="cache_keepalive_on">On: after a large Ember 1.1 chat goes idle, replay its exact cached prefix every 10 minutes by default. Eviction and routing are probabilistic, so this improves odds and does not guarantee a hit. Ember only, hard caps apply.</string>
     <string name="cache_keepalive_off">Off: no background cache pings are sent. Idle Meta cache may evict and bill the next turn uncached.</string>
     <string name="cache_keepalive_interval">Idle interval</string>
     <string name="cache_keepalive_max_pings">Maximum pings per idle period</string>
     <string name="cache_keepalive_status">Status: %1$s. Pings: %2$d. Last hit: %3$s%%. Last cost: %4$s. Total this idle period: %5$s. %6$s</string>
-    <string name="cache_keepalive_cost_disclosure">Cost disclosure: each ping is a real billed Meta request. At 850k cached Ember tokens it is about $0.0017 plus tiny output, versus about $0.058 extra for one cold miss. Caps: at most the selected pings, 6 hours, and $0.05 total. Android Doze or process death can delay or stop pings. No ping text is added to chat history.</string>
+    <string name="cache_keepalive_cost_disclosure">Cost disclosure: each ping is a real billed Meta request. At 850k cached Ember tokens it is about $0.0017 plus tiny output, versus about $0.058 extra for one cold miss, so 10 minute pings break even after about 34 pings. Caps: at most the selected pings, 6 hours, and the lower of $0.05 or 75 percent of the cold-miss saving. A 20 minute gap has missed completely and a 227 minute gap has hit, so no interval guarantees warmth. Ping hit rate and idle gap are logged to learn the eviction curve. Android Doze or process death can delay or stop pings. No ping text is added to chat history.</string>
     <string name="meta_reasoning_summary_title">Meta reasoning summary</string>
     <string name="meta_reasoning_summary_desc">Exact Meta Responses only. Detailed preserves more reasoning structure in Thoughts. Raw chain of thought remains private.</string>
     <string name="meta_reasoning_summary_auto">Auto</string>

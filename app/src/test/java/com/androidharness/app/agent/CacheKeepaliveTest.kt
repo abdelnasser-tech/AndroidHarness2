@@ -46,13 +46,16 @@ class CacheKeepaliveTest {
 
     @Test
     fun `interval ping duration and cost caps are bounded`() {
-        assertEquals(30, CacheKeepalivePolicy.intervalMinutes(31))
+        assertEquals(10, CacheKeepalivePolicy.intervalMinutes(31))
+        assertEquals(10, CacheKeepalivePolicy.intervalMinutes(10))
         assertEquals(25, CacheKeepalivePolicy.intervalMinutes(25))
-        assertEquals(12, CacheKeepalivePolicy.maxPings(99))
+        assertEquals(24, CacheKeepalivePolicy.maxPings(99))
         assertTrue(CacheKeepalivePolicy.shouldContinue(11, 12, 0L, 1_000L, 0.02, 0.002))
         assertFalse(CacheKeepalivePolicy.shouldContinue(12, 12, 0L, 1_000L, 0.02, 0.002))
         assertFalse(CacheKeepalivePolicy.shouldContinue(1, 12, 0L, CacheKeepalivePolicy.MAX_DURATION_MS, 0.0, 0.002))
         assertFalse(CacheKeepalivePolicy.shouldContinue(1, 12, 0L, 1_000L, 0.049, 0.002))
+        val economics = CacheKeepalivePolicy.economics("muse-ember-1.1", 850_183)!!
+        assertEquals(0.0433, CacheKeepalivePolicy.maxTotalCostUsd(economics), 0.0002)
     }
 
     @Test

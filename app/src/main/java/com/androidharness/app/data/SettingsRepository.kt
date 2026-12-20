@@ -137,12 +137,12 @@ data class AppSettings(
     /**
      * Exact-prefix cache keepalive for recently active large Ember chats.
      * Default on only because policy gates it to exact Meta Ember 1.1,
-     * at least 100k context tokens, a 30 minute interval, 12 pings,
+     * at least 100k context tokens, a 10 minute interval, 24 pings,
      * 6 hours, and a 5 cent total cap. Other models never ping.
      */
     val cacheKeepaliveEnabled: Boolean = true,
-    val cacheKeepaliveIntervalMinutes: Int = 30,
-    val cacheKeepaliveMaxPings: Int = 12,
+    val cacheKeepaliveIntervalMinutes: Int = 10,
+    val cacheKeepaliveMaxPings: Int = 24,
     /**
      * Opt-in cap on the saved-memory block sent per request, in characters.
      * 0 (default) keeps the scaled budget, up to 24,000 chars on large
@@ -648,9 +648,9 @@ class SettingsRepository(private val context: Context) {
                 ?: MetaReasoningSummary.DETAILED,
             cacheKeepaliveEnabled = prefs[Keys.CACHE_KEEPALIVE_ENABLED] ?: true,
             cacheKeepaliveIntervalMinutes = prefs[Keys.CACHE_KEEPALIVE_INTERVAL]
-                ?.takeIf { it in setOf(15, 25, 30, 45, 60) } ?: 30,
+                ?.takeIf { it in setOf(10, 15, 25, 30, 45, 60) } ?: 10,
             cacheKeepaliveMaxPings = prefs[Keys.CACHE_KEEPALIVE_MAX_PINGS]
-                ?.takeIf { it in setOf(4, 8, 12, 24) } ?: 12,
+                ?.takeIf { it in setOf(4, 8, 12, 24, 36) } ?: 24,
             memoryTailCapChars = prefs[Keys.MEMORY_TAIL_CAP_CHARS]
                 ?.takeIf { it == MemoryPrompt.COMPACT_MAX_CHARS } ?: 0,
             worldBookEnabled = prefs[Keys.WORLD_BOOK_ENABLED] ?: true,
@@ -865,9 +865,9 @@ class SettingsRepository(private val context: Context) {
             p[Keys.META_REASONING_SUMMARY] = s.metaReasoningSummary.name
             p[Keys.CACHE_KEEPALIVE_ENABLED] = s.cacheKeepaliveEnabled
             p[Keys.CACHE_KEEPALIVE_INTERVAL] = s.cacheKeepaliveIntervalMinutes
-                .takeIf { it in setOf(15, 25, 30, 45, 60) } ?: 30
+                .takeIf { it in setOf(10, 15, 25, 30, 45, 60) } ?: 10
             p[Keys.CACHE_KEEPALIVE_MAX_PINGS] = s.cacheKeepaliveMaxPings
-                .takeIf { it in setOf(4, 8, 12, 24) } ?: 12
+                .takeIf { it in setOf(4, 8, 12, 24, 36) } ?: 24
             p[Keys.SHOW_LIVE_CODE] = s.showLiveCode
             p[Keys.AUTO_CONTINUE_QUESTIONS] = s.autoContinueQuestions
             p[Keys.SHOW_TODO_LIST] = s.showTodoList
@@ -1179,12 +1179,12 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setCacheKeepaliveIntervalMinutes(minutes: Int) {
-        val value = minutes.takeIf { it in setOf(15, 25, 30, 45, 60) } ?: 30
+        val value = minutes.takeIf { it in setOf(10, 15, 25, 30, 45, 60) } ?: 10
         context.settingsStore.edit { it[Keys.CACHE_KEEPALIVE_INTERVAL] = value }
     }
 
     suspend fun setCacheKeepaliveMaxPings(maxPings: Int) {
-        val value = maxPings.takeIf { it in setOf(4, 8, 12, 24) } ?: 12
+        val value = maxPings.takeIf { it in setOf(4, 8, 12, 24, 36) } ?: 24
         context.settingsStore.edit { it[Keys.CACHE_KEEPALIVE_MAX_PINGS] = value }
     }
 

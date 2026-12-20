@@ -2414,13 +2414,13 @@ private fun PrivacySection(container: AppContainer, settings: AppSettings, scope
             ) {
                 Text(stringResource(R.string.cache_keepalive_interval), style = MaterialTheme.typography.titleMedium)
                 SettingsChoiceGroup(
-                    options = listOf(15, 25, 30, 45, 60).map { it to "${it}m" },
+                    options = listOf(10, 15, 25, 30, 45, 60).map { it to "${it}m" },
                     selected = { it == settings.cacheKeepaliveIntervalMinutes },
                     onSelect = { mins -> scope.launch { container.settings.setCacheKeepaliveIntervalMinutes(mins) } },
                 )
                 Text(stringResource(R.string.cache_keepalive_max_pings), style = MaterialTheme.typography.titleMedium)
                 SettingsChoiceGroup(
-                    options = listOf(4, 8, 12, 24).map { it to it.toString() },
+                    options = listOf(4, 8, 12, 24, 36).map { it to it.toString() },
                     selected = { it == settings.cacheKeepaliveMaxPings },
                     onSelect = { count -> scope.launch { container.settings.setCacheKeepaliveMaxPings(count) } },
                 )

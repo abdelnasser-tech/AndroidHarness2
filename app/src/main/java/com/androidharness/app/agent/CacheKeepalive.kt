@@ -33,8 +33,8 @@ internal object CacheKeepalivePolicy {
     const val MAX_PING_COST_USD = 0.01
     const val MAX_TOTAL_COST_USD = 0.05
     const val MAX_DURATION_MS = 6L * 60L * 60L * 1_000L
-    val INTERVALS = listOf(15, 25, 30, 45, 60)
-    val MAX_PINGS = listOf(4, 8, 12, 24)
+    val INTERVALS = listOf(10, 15, 25, 30, 45, 60)
+    val MAX_PINGS = listOf(4, 8, 12, 24, 36)
 
     data class Economics(
         val cachedPingCostUsd: Double,
@@ -59,8 +59,17 @@ internal object CacheKeepalivePolicy {
             config.type in setOf(ProviderType.OPENAI_COMPAT, ProviderType.OPENAI_RESPONSES) &&
             economics(config.model, inputTokens) != null
 
-    fun intervalMinutes(value: Int): Int = value.takeIf { it in INTERVALS } ?: 30
-    fun maxPings(value: Int): Int = value.takeIf { it in MAX_PINGS } ?: 12
+    fun intervalMinutes(value: Int): Int = value.takeIf { it in INTERVALS } ?: 10
+    fun maxPings(value: Int): Int = value.takeIf { it in MAX_PINGS } ?: 24
+
+    /**
+     * Model and context aware spend cap. Eviction and routing are
+     * probabilistic, so never spend close to the full cold-miss saving:
+     * cap one idle period at 75 percent of that saving and 5 cents.
+     * At 850k Ember tokens this is about $0.043, roughly 25 cached pings.
+     */
+    fun maxTotalCostUsd(economics: Economics): Double =
+        minOf(MAX_TOTAL_COST_USD, economics.coldMissExtraUsd * 0.75)
 
     fun shouldContinue(
         pingsSent: Int,
@@ -69,9 +78,10 @@ internal object CacheKeepalivePolicy {
         now: Long,
         spentUsd: Double,
         nextPingCostUsd: Double,
+        maxTotalCostUsd: Double = MAX_TOTAL_COST_USD,
     ): Boolean = pingsSent < maxPings(maxPings) &&
         now - startedAt < MAX_DURATION_MS &&
-        spentUsd + nextPingCostUsd <= MAX_TOTAL_COST_USD
+        spentUsd + nextPingCostUsd <= maxTotalCostUsd
 }
 
 internal fun cacheKeepaliveMessages(
@@ -257,6 +267,7 @@ class CacheKeepaliveManager(
                 System.currentTimeMillis(),
                 status.totalCostUsd,
                 economics.cachedPingCostUsd,
+                CacheKeepalivePolicy.maxTotalCostUsd(economics),
             )
         ) return stop("ping, duration, or cost cap reached")
 
@@ -271,6 +282,8 @@ class CacheKeepaliveManager(
         val apiKey = container.providers.apiKey(current.id)?.takeIf { it.isNotBlank() }
             ?: return stop("provider key unavailable")
 
+        val lastActivityAt = maxOf(status.lastPingAt, prefs.getLong("lastMainAt", startedAt))
+        val idleGapMinutes = ((System.currentTimeMillis() - lastActivityAt).coerceAtLeast(0L) / 60_000L).toInt()
         save(status.copy(state = "pinging", nextPingAt = 0L, detail = "sending one exact-prefix ping"))
         CachePrefixLogger.record(sessionId, side.systemPrompt, side.tools, messages)
         val firstDiff = CachePrefixLogger.lastFirstDiff(sessionId)
@@ -341,15 +354,16 @@ class CacheKeepaliveManager(
             lastCachedTokens = observed.cachedInputTokens,
             lastCostUsd = cost,
             totalCostUsd = status.totalCostUsd + cost,
-            detail = "last ping ${"%.1f".format(hit)}% cached",
+            detail = "ping ${status.pingsSent + 1} after ${idleGapMinutes}m idle, ${"%.1f".format(hit)}% cached",
         )
         save(updated)
         runCatching {
             android.util.Log.i(
                 "HarnessCache",
                 "keepalive model=${current.model} api=${diagnostics.protocol} class=keepalive " +
+                    "ping=${updated.pingsSent} idleGapMin=$idleGapMinutes intervalMin=${settings.cacheKeepaliveIntervalMinutes} " +
                     "input=${observed.inputTokens} cached=${observed.cachedInputTokens} " +
-                    "ratio=${"%.1f".format(hit)}% costUsd=${"%.6f".format(cost)}",
+                    "ratio=${"%.1f".format(hit)}% costUsd=${"%.6f".format(cost)} totalCostUsd=${"%.6f".format(updated.totalCostUsd)}",
             )
         }
         if (hit < 50.0) {
@@ -365,6 +379,7 @@ class CacheKeepaliveManager(
                 System.currentTimeMillis(),
                 updated.totalCostUsd,
                 economics.cachedPingCostUsd,
+                CacheKeepalivePolicy.maxTotalCostUsd(economics),
             )
         ) {
             save(updated.copy(state = "stopped", nextPingAt = 0L, detail = "ping, duration, or cost cap reached"))
