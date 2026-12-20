@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.androidharness.app.AppContainer
@@ -71,10 +72,13 @@ internal fun WorldBookPage(container: AppContainer, settings: AppSettings) {
     var character by remember { mutableStateOf("") }
     var groupFilter by remember { mutableStateOf("") }
     var testMatch by remember { mutableStateOf<WorldBook.Match?>(null) }
+    var testOpen by remember { mutableStateOf(false) }
 
     fun fallbacks() = WorldBook.fallbacks(
         container.workspace.appPrivateRoot,
         File(container.appContext.filesDir, "skills"),
+        container.workspace.sharedFolder,
+        File(container.workspace.sharedFolder.parentFile, "AndroidHarness"),
     )
     fun reload() {
         val current = workspace ?: return
@@ -139,10 +143,21 @@ internal fun WorldBookPage(container: AppContainer, settings: AppSettings) {
                 Column(Modifier.fillMaxWidth().padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     when (val result = loadResult) {
-                        null, WorldBook.LoadResult.Missing -> Text(
+                        null -> Text(
                             stringResource(R.string.worldbook_missing),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        is WorldBook.LoadResult.Missing -> Column(
+                            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(stringResource(R.string.worldbook_missing),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            result.searchedPaths.forEach { path ->
+                                Text(path, style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                         is WorldBook.LoadResult.Failed -> Text(
                             stringResource(R.string.worldbook_error, result.message),
                             style = MaterialTheme.typography.bodySmall,
@@ -164,23 +179,42 @@ internal fun WorldBookPage(container: AppContainer, settings: AppSettings) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = search, onValueChange = { search = it },
-                            label = { Text(stringResource(R.string.worldbook_search)) },
+                            label = { Text(stringResource(R.string.worldbook_search),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             singleLine = true, modifier = Modifier.weight(1f))
                         IconButton(onClick = { reload() }) {
                             Icon(Icons.Rounded.Refresh, stringResource(R.string.worldbook_refresh))
                         }
                     }
+                    // Two equal-weight rows: a single row squeezed Add entry
+                    // into vertical one-letter-per-line text on narrow screens.
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { addingGroup = true }) {
-                            Icon(Icons.Rounded.Add, null); Text(stringResource(R.string.worldbook_add_group))
+                        OutlinedButton(onClick = { addingEntry = true },
+                            modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.Add, null)
+                            Text(stringResource(R.string.worldbook_add_entry),
+                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
-                        OutlinedButton(onClick = { importing = true }) {
-                            Text(stringResource(R.string.settings_action_import))
+                        OutlinedButton(onClick = { addingGroup = true },
+                            modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.Add, null)
+                            Text(stringResource(R.string.worldbook_add_group),
+                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
-                        OutlinedButton(onClick = { addingEntry = true }) {
-                            Icon(Icons.Rounded.Add, null); Text(stringResource(R.string.worldbook_add_entry))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { importing = true },
+                            modifier = Modifier.weight(1f)) {
+                            Text(stringResource(R.string.settings_action_import),
+                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(onClick = { reload() },
+                            modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Rounded.Refresh, null)
+                            Text(stringResource(R.string.worldbook_refresh),
+                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     MassTransferSection(
@@ -266,34 +300,50 @@ internal fun WorldBookPage(container: AppContainer, settings: AppSettings) {
                         }
                     }
                     HorizontalDivider()
-                    OutlinedTextField(value = query, onValueChange = { query = it; testMatch = null },
-                        label = { Text(stringResource(R.string.worldbook_test_query)) },
-                        modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 4)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(value = character,
-                            onValueChange = { character = it; testMatch = null },
-                            label = { Text(stringResource(R.string.worldbook_test_character)) },
-                            singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = groupFilter,
-                            onValueChange = { groupFilter = it; testMatch = null },
-                            label = { Text(stringResource(R.string.worldbook_test_group)) },
-                            singleLine = true, modifier = Modifier.weight(1f))
+                    Row(Modifier.fillMaxWidth().clickable { testOpen = !testOpen }
+                        .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.worldbook_test_match),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleSmall)
+                        Icon(if (testOpen) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null)
                     }
-                    OutlinedButton(enabled = loaded != null, onClick = {
-                        testMatch = WorldBook.match(book, query, listOf(character),
-                            groupFilter.takeIf { it.isNotBlank() })
-                    }) { Text(stringResource(R.string.worldbook_test_match)) }
-                    testMatch?.let { match ->
-                        if (match.entries.isEmpty()) Text(stringResource(R.string.worldbook_test_none),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else {
-                            Text(stringResource(R.string.worldbook_test_result,
-                                match.entries.size, match.rendered.length),
+                    if (testOpen) {
+                        OutlinedTextField(value = query, onValueChange = { query = it; testMatch = null },
+                            label = { Text(stringResource(R.string.worldbook_test_query),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value = character,
+                                onValueChange = { character = it; testMatch = null },
+                                label = { Text(stringResource(R.string.worldbook_test_character),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = groupFilter,
+                                onValueChange = { groupFilter = it; testMatch = null },
+                                label = { Text(stringResource(R.string.worldbook_test_group),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                singleLine = true, modifier = Modifier.weight(1f))
+                        }
+                        OutlinedButton(enabled = loaded != null, onClick = {
+                            testMatch = WorldBook.match(book, query, listOf(character),
+                                groupFilter.takeIf { it.isNotBlank() })
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.worldbook_test_match),
+                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                        testMatch?.let { match ->
+                            if (match.entries.isEmpty()) Text(stringResource(R.string.worldbook_test_none),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            SelectionContainer { Text(match.rendered,
-                                style = MaterialTheme.typography.bodySmall) }
+                            else {
+                                Text(stringResource(R.string.worldbook_test_result,
+                                    match.entries.size, match.rendered.length),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                SelectionContainer { Text(match.rendered,
+                                    style = MaterialTheme.typography.bodySmall) }
+                            }
                         }
                     }
                 }

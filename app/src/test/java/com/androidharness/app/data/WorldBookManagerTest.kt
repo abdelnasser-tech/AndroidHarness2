@@ -65,6 +65,28 @@ class WorldBookManagerTest {
         assertEquals("w", loaded.book.entries.single().id)
     }
 
+    @Test fun legacySharedFolderStoreIsFoundAndMissingListsSearchedPaths() {
+        val workspace = tempDir(); val appRoot = tempDir(); val skills = tempDir()
+        val shared = tempDir(); val legacy = tempDir()
+        val fallbacks = WorldBook.fallbacks(appRoot, skills, shared, legacy)
+        val missing = WorldBook.load(FileFs(workspace), fallbacks) as WorldBook.LoadResult.Missing
+        assertEquals(5, missing.searchedPaths.size)
+        assertTrue(missing.searchedPaths.any { it.contains("entries.json") })
+        // Duplicate roots collapse instead of listing the same path twice.
+        assertEquals(2, WorldBook.fallbacks(appRoot, appRoot.resolve("skills"), appRoot, appRoot).size)
+        File(legacy, ".harness/skills/worldbook").mkdirs()
+        File(legacy, ".harness/skills/worldbook/entries.json").writeText(
+            """{"entries":[{"id":"old","title":"Legacy","content":"old"}]}""")
+        val loaded = WorldBook.load(FileFs(workspace), fallbacks) as WorldBook.LoadResult.Loaded
+        assertEquals(WorldBook.Source.LEGACY_SHARED_FOLDER, loaded.source)
+        assertEquals("old", loaded.book.entries.single().id)
+        File(shared, ".harness/skills/worldbook").mkdirs()
+        File(shared, ".harness/skills/worldbook/entries.json").writeText(
+            """{"entries":[{"id":"new","title":"Shared","content":"new"}]}""")
+        val sharedLoaded = WorldBook.load(FileFs(workspace), fallbacks) as WorldBook.LoadResult.Loaded
+        assertEquals(WorldBook.Source.SHARED_FOLDER, sharedLoaded.source)
+    }
+
     @Test fun invalidWorkspaceStoreDoesNotFallThrough() {
         val workspace = tempDir(); val appRoot = tempDir(); val skills = tempDir()
         File(workspace, ".harness/skills/worldbook").mkdirs()

@@ -504,7 +504,7 @@
     <string name="worldbook_title">Worldbook</string>
     <string name="worldbook_desc">Inject keyword-matched entries from .harness/skills/worldbook/entries.json into the volatile context tail, capped at 8,000 characters. Do not store secrets in entries.</string>
     <string name="worldbook_status">%1$d entries in %2$d groups</string>
-    <string name="worldbook_missing">No entries file in the current workspace.</string>
+    <string name="worldbook_missing">No entries file found. Searched:</string>
     <string name="worldbook_error">Could not read the entries file: %1$s</string>
     <string name="worldbook_test_query">Test message</string>
     <string name="worldbook_test_character">Character (optional)</string>

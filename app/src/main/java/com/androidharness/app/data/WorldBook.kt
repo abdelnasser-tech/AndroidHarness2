@@ -63,7 +63,7 @@ object WorldBook {
     )
 
     /** Where a loaded store came from, shown in Settings so the path is never a guess. */
-    enum class Source { WORKSPACE, APP_WORKSPACE, GLOBAL_SKILLS }
+    enum class Source { WORKSPACE, APP_WORKSPACE, GLOBAL_SKILLS, SHARED_FOLDER, LEGACY_SHARED_FOLDER }
 
     /** A fallback entries file outside the current workspace. */
     data class Candidate(val file: File, val source: Source)
@@ -76,7 +76,8 @@ object WorldBook {
             /** Real file when known, enabling atomic save with backup. */
             val file: File? = null,
         ) : LoadResult
-        data object Missing : LoadResult
+        /** No store anywhere; [searchedPaths] is shown so the empty state is diagnosable. */
+        data class Missing(val searchedPaths: List<String> = emptyList()) : LoadResult
         data class Failed(val message: String) : LoadResult
     }
 
@@ -104,7 +105,9 @@ object WorldBook {
             else -> {
                 val candidate = fallbacks.firstOrNull { it.file.isFile }
                 when {
-                    candidate == null -> LoadResult.Missing
+                    candidate == null -> LoadResult.Missing(
+                        (listOf(workspace.displayPath.trimEnd('/') + "/" + ENTRIES_PATH) +
+                            fallbacks.map { it.file.absolutePath }).distinct())
                     candidate.file.length() > MAX_FILE_BYTES ->
                         LoadResult.Failed("entries.json is larger than 4 MB")
                     else -> LoadResult.Loaded(
@@ -118,11 +121,23 @@ object WorldBook {
         LoadResult.Failed(e.message?.lineSequence()?.firstOrNull()?.take(160) ?: "invalid JSON")
     }
 
-    /** Fallback candidates in resolution order: App workspace, then global user skills. */
-    fun fallbacks(appWorkspaceRoot: File, userSkillsDir: File): List<Candidate> = listOf(
+    /**
+     * Fallback candidates in resolution order: App workspace, global user
+     * skills, the AH2 shared folder, then the original AndroidHarness shared
+     * folder, where a migrated user's existing store usually still lives.
+     * Duplicates (current workspace is the App workspace) collapse by path.
+     */
+    fun fallbacks(
+        appWorkspaceRoot: File,
+        userSkillsDir: File,
+        sharedFolder: File? = null,
+        legacySharedFolder: File? = null,
+    ): List<Candidate> = listOfNotNull(
         Candidate(appWorkspaceRoot.resolve(ENTRIES_PATH), Source.APP_WORKSPACE),
         Candidate(userSkillsDir.resolve("worldbook/entries.json"), Source.GLOBAL_SKILLS),
-    )
+        sharedFolder?.let { Candidate(it.resolve(ENTRIES_PATH), Source.SHARED_FOLDER) },
+        legacySharedFolder?.let { Candidate(it.resolve(ENTRIES_PATH), Source.LEGACY_SHARED_FOLDER) },
+    ).distinctBy { runCatching { it.file.canonicalPath }.getOrDefault(it.file.absolutePath) }
 
     /**
      * Parse v2 grouped stores and the legacy flat `{"entries": [...]}` store.

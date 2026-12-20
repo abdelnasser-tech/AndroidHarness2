@@ -433,7 +433,9 @@ class AppContainer(val appContext: Context) {
         functionalApiKey = { providers.apiKey(it) },
         worldBookFallbacks = {
             com.androidharness.app.data.WorldBook.fallbacks(
-                workspace.appPrivateRoot, java.io.File(appContext.filesDir, "skills"))
+                workspace.appPrivateRoot, java.io.File(appContext.filesDir, "skills"),
+                workspace.sharedFolder,
+                java.io.File(workspace.sharedFolder.parentFile, "AndroidHarness"))
         },
         todoStore = todoStore,
         repoMap = repoMap,
