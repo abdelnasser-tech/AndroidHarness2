@@ -48,8 +48,8 @@ internal object CacheKeepalivePolicy {
         // unknown or tiered prices never qualify.
         if (model != "muse-ember-1.1" || inputTokens < MIN_CONTEXT_TOKENS) return null
         val prices = ModelsDev.metaCachePrices(model, inputTokens.toLong()) ?: return null
-        val cached = inputTokens * (prices.read ?: return null) / 1_000_000.0
-        val coldExtra = inputTokens * (prices.input - (prices.read ?: return null)) / 1_000_000.0
+        val cached = inputTokens * (prices.read ?: prices.input) / 1_000_000.0
+        val coldExtra = inputTokens * (prices.input - (prices.read ?: prices.input)) / 1_000_000.0
         if (cached <= 0.0 || cached > MAX_PING_COST_USD || coldExtra < cached * 10.0) return null
         return Economics(cached, coldExtra, coldExtra / cached)
     }
@@ -290,7 +290,7 @@ class CacheKeepaliveManager(
                 when (event) {
                     is StreamEvent.Usage -> usage = event
                     is StreamEvent.Failure -> failure = event.message
-                    else -> Unit // Text and tool calls are discarded, never executed or saved.
+                    else -> Unit.also { } // Text and tool calls are discarded, never executed or saved.
                 }
             }
         } catch (e: Exception) {
@@ -305,7 +305,7 @@ class CacheKeepaliveManager(
         val cost = if (prices == null) 0.0 else {
             val fresh = (observed.inputTokens - observed.cachedInputTokens).coerceAtLeast(0)
             fresh * prices.input / 1_000_000.0 +
-                observed.cachedInputTokens * (prices.read ?: return null) / 1_000_000.0 +
+                observed.cachedInputTokens * (prices.read ?: prices.input) / 1_000_000.0 +
                 observed.outputTokens * (prices.output ?: 0.0) / 1_000_000.0
         }
         val turnId = "keepalive:${UUID.randomUUID()}"
