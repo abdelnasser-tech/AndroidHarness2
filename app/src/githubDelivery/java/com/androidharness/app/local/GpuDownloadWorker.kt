@@ -65,7 +65,7 @@ class GpuDownloadWorker(context: Context, params: WorkerParameters) : CoroutineW
     }
     companion object {
         // Content-addressed assets are generated alongside the APK by prepareGpuRuntimeRelease.
-        const val RELEASE = "https://github.com/abdelnasser-tech/AH2-GPU-Runtime/releases/download/1"
+        const val RELEASE = "https://raw.githubusercontent.com/abdelnasser-tech/AH2-GPU-Runtime/main"
         private val client = OkHttpClient.Builder().connectTimeout(30, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).followSslRedirects(false).build()
         @Volatile private var active: Call? = null
         fun cancelActive() { active?.cancel() }
