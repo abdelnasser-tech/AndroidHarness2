@@ -471,29 +471,32 @@ class AgentEngine(
             options.modelCatalogs[config.id]?.firstOrNull { it.id == config.model }?.contextTokens,
             replySettings.learnedContextLimits[TextFileWrites.modelKey(config.id, config.model)], localChat))
         val agentContextEnabled = !localChat || replySettings.localModelAgentContext
-        // Native worldbook: match once, pre-dispatch, against the latest
-        // user message only. The rendered block is appended to the volatile
-        // tail below and nowhere else, so keyword changes cannot rewrite
-        // the frozen system prompt, tools, history prefix, or cache key.
-        // Personalization-off chats skip it with saved memory. A missing or
-        // invalid entries file fails closed and never blocks the turn.
-        val worldBookTail = if (agentContextEnabled && replySettings.worldBookEnabled &&
+        // Native worldbook: match once, pre-dispatch, against recent user
+        // messages per entry scan depth. Cache-safe mapping: always-active
+        // system entries join the frozen snapshot keyed by their hash,
+        // dynamic system and user entries ride the volatile tail, and
+        // assistant or at-depth entries are ephemeral insertions that are
+        // never persisted. Personalization-off chats skip it with saved
+        // memory. A missing or invalid entries file fails closed.
+        val worldBookPlan = if (agentContextEnabled && replySettings.worldBookEnabled &&
             conversation.personalizationEnabled) {
             withContext(kotlinx.coroutines.Dispatchers.IO) {
                 when (val loaded = com.androidharness.app.data.WorldBook.load(workspace, worldBookFallbacks())) {
                     is com.androidharness.app.data.WorldBook.LoadResult.Loaded ->
-                        com.androidharness.app.data.WorldBook.matchText(
+                        com.androidharness.app.data.WorldBook.match(
                             book = loaded.book,
-                            latestUserText = history.lastOrNull { it.role == Role.USER }?.text.orEmpty(),
+                            userTexts = history.filter { it.role == Role.USER }
+                                .takeLast(101).map { it.text },
                             characterIds = listOfNotNull(
                                 conversation.agent?.id,
                                 conversation.agent?.name,
                             ),
                         )
-                    else -> ""
+                    else -> com.androidharness.app.data.WorldBook.Match()
                 }
             }
-        } else ""
+        } else com.androidharness.app.data.WorldBook.Match()
+        val worldBookTail = worldBookPlan.tail
         var suppliedMemories = emptyList<com.androidharness.app.core.SuppliedMemory>()
         var memoryQuery = recentMemoryQuery(history)
         // Memory gets a share of this model's window; it shrinks with the window when a server rejects a request as too long.
@@ -542,15 +545,26 @@ class AgentEngine(
                         conversation.personalizationEnabled),
                 settingsHash = FrozenSystemCache.sha256(prefixSettings.hashInput()),
                 agentContextEnabled = agentContextEnabled,
+                worldBookSystemHash = FrozenSystemCache.sha256(
+                    worldBookPlan.frozenPrepend + "\u0000" + worldBookPlan.frozenAppend),
             )
             return frozenSystemCache.getOrBuild(sessionId, inputs) {
-                if (conversation.isChat) chatSystemPrompt(sessionId, searchDepth, conversation,
+                val base = if (conversation.isChat) chatSystemPrompt(sessionId, searchDepth, conversation,
                     chatImageFrequency, chatInstructions, includeVolatile = false)
                 else systemPrompt(workspace, mode, fullAccess = fullAccess,
                     repoMapEnabled = repoMapEnabled, sessionId = sessionId,
                     memoryAllowed = conversation.personalizationEnabled,
                     includeVolatileMemory = false) +
                     (if (pinnedInstructions.isBlank()) "" else "\n\nPinned user instructions:\n$pinnedInstructions")
+                buildString {
+                    if (worldBookPlan.frozenPrepend.isNotBlank()) {
+                        append(worldBookPlan.frozenPrepend).append("\n\n")
+                    }
+                    append(base)
+                    if (worldBookPlan.frozenAppend.isNotBlank()) {
+                        append("\n\n").append(worldBookPlan.frozenAppend)
+                    }
+                }
             }
         }
         var systemPrompt = runSystemPrompt(false)
@@ -726,8 +740,24 @@ class AgentEngine(
             var volatileTailMessage: ChatMessage? = volatileTailText.takeIf { it.isNotBlank() }
                 ?.let { ChatMessage(role = Role.USER,
                     text = "<harness-context>\n${it.trimStart()}\n</harness-context>", ephemeral = true) }
-            var workingForProvider: List<ChatMessage> =
-                if (volatileTailMessage != null) working + volatileTailMessage!! else working
+            // Assistant and at-depth worldbook entries insert ephemerally:
+            // depth 0 sits after the stable history (cache-safe), larger
+            // depths move up into history and break the prefix from there.
+            fun providerMessages(): List<ChatMessage> {
+                val messages = working.toMutableList()
+                worldBookPlan.ephemeral.sortedByDescending { it.depth }.forEach { injection ->
+                    val index = (messages.size - injection.depth).coerceIn(0, messages.size)
+                    messages.add(index, ChatMessage(
+                        role = if (injection.target ==
+                            com.androidharness.app.data.WorldBook.InjectionTarget.ASSISTANT)
+                            Role.ASSISTANT else Role.USER,
+                        text = "<harness-context>\n" + injection.text + "\n</harness-context>",
+                        ephemeral = true))
+                }
+                volatileTailMessage?.let { messages += it }
+                return messages
+            }
+            var workingForProvider: List<ChatMessage> = providerMessages()
             CachePrefixLogger.record(sessionId, requestSystemPrompt, tools, workingForProvider)
             runContext.stopRequested.get()?.let { reason ->
                 emit(AgentEvent.Notice("A plugin hook stopped the run: $reason"))
@@ -764,7 +794,7 @@ class AgentEngine(
                     // it started with; the tail is rebuilt next round.
                     frozenSystemCache.invalidate(sessionId)
                     CachePrefixLogger.clearSession(sessionId)
-                    workingForProvider = if (volatileTailMessage != null) working + volatileTailMessage!! else working
+                    workingForProvider = providerMessages()
                     // The window just shrank: refresh the context panel now
                     // instead of waiting for the next request's usage row.
                     emit(AgentEvent.EstimatedContext(estimateContext(workingForProvider, requestSystemPrompt, tools, withBreakdown = true)))
@@ -777,7 +807,7 @@ class AgentEngine(
             budget.settle()
 
             // Mirrors what this round sends, so /btw replays the same cached prefix.
-            fun publishSide(messages: List<ChatMessage> = working + listOfNotNull(volatileTailMessage)) = sideContexts.publish(SideContext(
+            fun publishSide(messages: List<ChatMessage> = providerMessages()) = sideContexts.publish(SideContext(
                 sessionId, turnId, config, apiKey, requestSystemPrompt, tools, messages.toList(), requestOptions,
                 roundRegistry, execWorkspace, sandboxOff, effectiveMode, runContext))
 
@@ -986,7 +1016,7 @@ class AgentEngine(
                     else "\nImage input was rejected by the provider. You cannot inspect or zoom images in this turn; say so rather than claiming to see them.\n"
                     volatileTailMessage = ChatMessage(role = Role.USER,
                         text = "<harness-context>\n${volatileTailText.trimStart()}\n</harness-context>", ephemeral = true)
-                    workingForProvider = working + volatileTailMessage!!
+                    workingForProvider = providerMessages()
                 }
                 failure = requestRound(allowRetries = !managedFallback)
             }

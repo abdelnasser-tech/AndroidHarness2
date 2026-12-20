@@ -41,6 +41,8 @@ data class SystemKeyInputs(
     val conversationHash: String,
     val settingsHash: String,
     val agentContextEnabled: Boolean,
+    /** Hash of always-active system-targeted worldbook text in the snapshot. */
+    val worldBookSystemHash: String = "",
 )
 
 /**
@@ -100,7 +102,7 @@ class FrozenSystemCache {
                 inputs.repoMapEnabled.toString(), inputs.memoryAllowed.toString(),
                 inputs.workspaceDisplayPath, inputs.searchDepth, inputs.imageFrequency,
                 inputs.conversationHash, inputs.settingsHash,
-                inputs.agentContextEnabled.toString(),
+                inputs.agentContextEnabled.toString(), inputs.worldBookSystemHash,
             )
             return sha256(fields.joinToString("") { "${it.length}:${it};" })
         }

@@ -1,6 +1,8 @@
 package com.androidharness.app.ui.settings
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +17,9 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -31,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -282,9 +288,17 @@ internal fun WorldBookPage(container: AppContainer, settings: AppSettings) {
                                 .padding(start = 32.dp, top = 6.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(entry.title, style = MaterialTheme.typography.bodyMedium)
+                                    // Full title, wraps cleanly; no data cap.
+                                    Text(entry.title, style = MaterialTheme.typography.bodyMedium,
+                                        softWrap = true)
                                     val meta = buildList {
+                                        if (!entry.enabled) add(stringResource(R.string.worldbook_disabled_entry))
                                         if (entry.always) add(stringResource(R.string.worldbook_always))
+                                        if (entry.regex) add(stringResource(R.string.worldbook_regex))
+                                        add(stringResource(R.string.worldbook_entry_meta,
+                                            entry.priority, entry.scanDepth,
+                                            entry.injectionTarget.name.lowercase(),
+                                            entry.injectionPosition.name.lowercase().replace('_', ' ')))
                                         if (entry.keywords.isNotEmpty()) add(entry.keywords.joinToString(", "))
                                         if (entry.characterCardIds.isNotEmpty())
                                             add(entry.characterCardIds.joinToString(", "))
@@ -341,6 +355,15 @@ internal fun WorldBookPage(container: AppContainer, settings: AppSettings) {
                                     match.entries.size, match.rendered.length),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                match.entries.forEach { entry ->
+                                    Text(stringResource(R.string.worldbook_test_reason,
+                                        entry.title, match.reasons[entry.id].orEmpty(),
+                                        entry.priority,
+                                        entry.injectionTarget.name.lowercase(),
+                                        entry.injectionPosition.name.lowercase().replace('_', ' ')),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                                 SelectionContainer { Text(match.rendered,
                                     style = MaterialTheme.typography.bodySmall) }
                             }
@@ -353,6 +376,9 @@ internal fun WorldBookPage(container: AppContainer, settings: AppSettings) {
 
     if (addingEntry || editingEntry != null) {
         EntryDialog(initial = editingEntry, groups = book.groups,
+            characterOptions = WorldBook.characterOptions(book,
+                settings.chatAgents.associate { it.id to it.name },
+                editingEntry?.characterCardIds.orEmpty()),
             onDismiss = { addingEntry = false; editingEntry = null },
             onSave = { entry -> addingEntry = false; editingEntry = null
                 save(WorldBook.upsertEntry(book, entry)) })
@@ -395,39 +421,198 @@ private fun ConfirmDialog(text: String, onDismiss: () -> Unit, onConfirm: () -> 
 
 @Composable
 private fun EntryDialog(initial: WorldBook.Entry?, groups: List<WorldBook.Group>,
+    characterOptions: List<Pair<String, String>>,
     onDismiss: () -> Unit, onSave: (WorldBook.Entry) -> Unit) {
     var title by remember { mutableStateOf(initial?.title.orEmpty()) }
     var id by remember { mutableStateOf(initial?.id.orEmpty()) }
     var keywords by remember { mutableStateOf(initial?.keywords?.joinToString(", ").orEmpty()) }
-    var content by remember { mutableStateOf(initial?.content.orEmpty()) }
+    var content by remember { mutableStateOf(TextFieldValue(initial?.content.orEmpty())) }
+    var enabled by remember { mutableStateOf(initial?.enabled ?: true) }
     var always by remember { mutableStateOf(initial?.always ?: false) }
-    var characters by remember { mutableStateOf(initial?.characterCardIds?.joinToString(", ").orEmpty()) }
+    var regex by remember { mutableStateOf(initial?.regex ?: false) }
+    var caseSensitive by remember { mutableStateOf(initial?.caseSensitive ?: false) }
+    var priority by remember { mutableStateOf((initial?.priority ?: WorldBook.DEFAULT_PRIORITY).toString()) }
+    var scanDepth by remember { mutableStateOf((initial?.scanDepth ?: 0).toString()) }
+    var target by remember { mutableStateOf(initial?.injectionTarget ?: WorldBook.InjectionTarget.USER) }
+    var position by remember { mutableStateOf(initial?.injectionPosition ?: WorldBook.InjectionPosition.APPEND) }
+    var depth by remember { mutableStateOf((initial?.injectionDepth ?: 0).toString()) }
+    var characters by remember { mutableStateOf(initial?.characterCardIds.orEmpty()) }
     var related by remember { mutableStateOf(initial?.related?.joinToString(", ").orEmpty()) }
     var groupId by remember { mutableStateOf(initial?.groupId ?: WorldBook.UNGROUPED_ID) }
+    var templateMenu by remember { mutableStateOf(false) }
+    var characterMenu by remember { mutableStateOf(false) }
     fun csv(text: String) = text.split(',').map { it.trim() }.filter { it.isNotBlank() }
+    fun draft() = WorldBook.Entry(
+        id = id.trim().ifBlank { "draft" }, title = title.trim(), keywords = csv(keywords),
+        always = always, content = content.text.trim(),
+        groupId = groupId.trim().ifBlank { WorldBook.UNGROUPED_ID }, groupPath = "",
+        characterCardIds = characters, related = csv(related).toSet(),
+        createdAt = initial?.createdAt.orEmpty(), updatedAt = initial?.updatedAt.orEmpty(),
+        enabled = enabled, regex = regex, caseSensitive = caseSensitive,
+        priority = priority.toIntOrNull() ?: WorldBook.DEFAULT_PRIORITY,
+        scanDepth = scanDepth.toIntOrNull() ?: -1,
+        injectionTarget = target, injectionPosition = position,
+        injectionDepth = depth.toIntOrNull() ?: -1,
+        extra = initial?.extra.orEmpty())
+    val errors = WorldBook.validateEntry(draft())
+    @Composable
+    fun toggleRow(label: Int, desc: Int, checked: Boolean, onChange: (Boolean) -> Unit) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(label), style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(desc), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked, onChange)
+        }
+    }
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.worldbook_add_entry)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(title, { title = it }, singleLine = true,
+            Column(Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.worldbook_basic_info),
+                    style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.worldbook_basic_info_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(title, { title = it }, minLines = 1, maxLines = 4,
                     label = { Text(stringResource(R.string.worldbook_entry_title)) },
                     modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(id, { id = it }, singleLine = true, enabled = initial == null,
                     label = { Text(stringResource(R.string.worldbook_id)) },
                     modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(keywords, { keywords = it }, singleLine = true,
+                OutlinedTextField(keywords, { keywords = it }, minLines = 1, maxLines = 3,
                     label = { Text(stringResource(R.string.worldbook_keywords)) },
                     modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(content, { content = it }, minLines = 4, maxLines = 10,
                     label = { Text(stringResource(R.string.worldbook_content)) },
                     modifier = Modifier.fillMaxWidth())
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.worldbook_always), Modifier.weight(1f))
-                    Switch(always, { always = it })
+                Column {
+                    OutlinedButton(onClick = { templateMenu = true },
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.worldbook_insert_template),
+                            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(stringResource(R.string.worldbook_insert_template_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    DropdownMenu(expanded = templateMenu, onDismissRequest = { templateMenu = false }) {
+                        WorldBook.TEMPLATES.forEach { template ->
+                            DropdownMenuItem(text = { Text(template.label) }, onClick = {
+                                val inserted = WorldBook.insertTemplate(content.text,
+                                    content.selection.start, content.selection.end, template)
+                                content = TextFieldValue(inserted,
+                                    androidx.compose.ui.text.TextRange(inserted.length))
+                                templateMenu = false
+                            })
+                        }
+                    }
                 }
-                OutlinedTextField(characters, { characters = it }, singleLine = true,
-                    label = { Text(stringResource(R.string.worldbook_characters)) },
-                    modifier = Modifier.fillMaxWidth())
+                Text(stringResource(R.string.worldbook_character_card),
+                    style = MaterialTheme.typography.titleSmall)
+                Column {
+                    OutlinedButton(onClick = { characterMenu = true },
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text(if (characters.isEmpty())
+                            stringResource(R.string.worldbook_no_character_card)
+                            else characters.joinToString(", ") { cardId ->
+                                characterOptions.firstOrNull { it.first == cardId }?.second ?: cardId
+                            }, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(if (characters.isEmpty())
+                        stringResource(R.string.worldbook_no_character_card_desc)
+                        else stringResource(R.string.worldbook_character_card_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    DropdownMenu(expanded = characterMenu, onDismissRequest = { characterMenu = false }) {
+                        DropdownMenuItem(text = {
+                            Text(stringResource(R.string.worldbook_no_character_card)) },
+                            onClick = { characters = emptySet(); characterMenu = false })
+                        characterOptions.forEach { (cardId, name) ->
+                            DropdownMenuItem(text = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(checked = cardId in characters, onCheckedChange = null)
+                                    Text(name)
+                                }
+                            }, onClick = {
+                                characters = if (cardId in characters) characters - cardId
+                                    else characters + cardId
+                            })
+                        }
+                    }
+                }
+                HorizontalDivider()
+                Text(stringResource(R.string.worldbook_matching_enablement),
+                    style = MaterialTheme.typography.titleSmall)
+                toggleRow(R.string.worldbook_enable_entry, R.string.worldbook_enable_entry_desc,
+                    enabled) { enabled = it }
+                toggleRow(R.string.worldbook_always_active, R.string.worldbook_always_active_desc,
+                    always) { always = it }
+                toggleRow(R.string.worldbook_regex, R.string.worldbook_regex_desc,
+                    regex) { regex = it }
+                toggleRow(R.string.worldbook_case_sensitive, R.string.worldbook_case_sensitive_desc,
+                    caseSensitive) { caseSensitive = it }
+                HorizontalDivider()
+                Text(stringResource(R.string.worldbook_injection_strategy),
+                    style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.worldbook_injection_strategy_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(priority, { priority = it }, singleLine = true,
+                        label = { Text(stringResource(R.string.worldbook_priority)) },
+                        modifier = Modifier.weight(1f))
+                    OutlinedTextField(scanDepth, { scanDepth = it }, singleLine = true,
+                        label = { Text(stringResource(R.string.worldbook_scan_depth)) },
+                        modifier = Modifier.weight(1f))
+                }
+                Text(stringResource(R.string.worldbook_scan_depth_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.worldbook_injection_target),
+                    style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(WorldBook.InjectionTarget.SYSTEM to R.string.worldbook_target_system,
+                        WorldBook.InjectionTarget.USER to R.string.worldbook_target_user,
+                        WorldBook.InjectionTarget.ASSISTANT to R.string.worldbook_target_assistant,
+                    ).forEach { (value, label) ->
+                        OutlinedButton(onClick = { target = value },
+                            modifier = Modifier.weight(1f)) {
+                            Text((if (target == value) "✓ " else "") + stringResource(label),
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                Text(stringResource(R.string.worldbook_injection_target_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.worldbook_injection_position),
+                    style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(WorldBook.InjectionPosition.PREPEND to R.string.worldbook_position_prepend,
+                        WorldBook.InjectionPosition.APPEND to R.string.worldbook_position_append,
+                        WorldBook.InjectionPosition.AT_DEPTH to R.string.worldbook_position_at_depth,
+                    ).forEach { (value, label) ->
+                        OutlinedButton(onClick = { position = value },
+                            modifier = Modifier.weight(1f)) {
+                            Text((if (position == value) "✓ " else "") + stringResource(label),
+                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                Text(stringResource(R.string.worldbook_injection_position_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (position == WorldBook.InjectionPosition.AT_DEPTH ||
+                    target == WorldBook.InjectionTarget.ASSISTANT) {
+                    OutlinedTextField(depth, { depth = it }, singleLine = true,
+                        label = { Text(stringResource(R.string.worldbook_insertion_depth)) },
+                        modifier = Modifier.fillMaxWidth())
+                    Text(stringResource(R.string.worldbook_insertion_depth_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 OutlinedTextField(related, { related = it }, singleLine = true,
                     label = { Text(stringResource(R.string.worldbook_related)) },
                     modifier = Modifier.fillMaxWidth())
@@ -435,22 +620,19 @@ private fun EntryDialog(initial: WorldBook.Entry?, groups: List<WorldBook.Group>
                     label = { Text(stringResource(R.string.worldbook_group_id,
                         groups.joinToString(", ") { it.id })) },
                     modifier = Modifier.fillMaxWidth())
+                errors.forEach { error ->
+                    Text(error, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
-            TextButton(enabled = title.isNotBlank() && content.isNotBlank(), onClick = {
+            TextButton(enabled = errors.isEmpty(), onClick = {
                 val slug = id.trim().ifBlank {
-                    title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+                    title.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(80)
                         .ifBlank { "entry-${System.currentTimeMillis()}" }
                 }
-                onSave(WorldBook.Entry(
-                    id = slug, title = title.trim(), keywords = csv(keywords),
-                    always = always, content = content.trim(),
-                    groupId = groupId.trim().ifBlank { WorldBook.UNGROUPED_ID },
-                    groupPath = "", characterCardIds = csv(characters).toSet(),
-                    related = csv(related).toSet(),
-                    createdAt = initial?.createdAt.orEmpty(),
-                    updatedAt = initial?.updatedAt.orEmpty()))
+                onSave(draft().copy(id = slug))
             }) { Text(stringResource(R.string.settings_action_save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) {
