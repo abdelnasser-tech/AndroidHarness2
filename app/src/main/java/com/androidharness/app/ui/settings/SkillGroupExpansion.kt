@@ -1,5 +1,13 @@
 package com.androidharness.app.ui.settings
 
+internal enum class SkillSelectionAction { ENABLE, DISABLE, MOVE, DELETE }
+
+/** Two actions per row so labels never squeeze into vertical text. */
+internal val skillSelectionToolbarRows: List<List<SkillSelectionAction>> = listOf(
+    listOf(SkillSelectionAction.ENABLE, SkillSelectionAction.DISABLE),
+    listOf(SkillSelectionAction.MOVE, SkillSelectionAction.DELETE),
+)
+
 /**
  * Session-only expansion state for Skills groups.
  *

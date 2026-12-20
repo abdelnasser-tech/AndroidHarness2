@@ -34,7 +34,7 @@
     <string name="sk_saved">已保存 %1$s</string>
     <string name="sk_fix_frontmatter">修复 frontmatter</string>
     <string name="sk_chars">%1$d / %2$d 个字符</string>
-    <string name="sk_delete_hint">只会删除你自己的技能。你编辑过的内置技能会恢复为原始版本。</string>
+    <string name="sk_delete_hint">Your and workspace skills move to a timestamped .trash backup in their own layer. Bundled and plugin skills cannot be deleted here.</string>
     <string name="sk_discard_title">放弃更改？</string>
     <string name="sk_discard">放弃</string>
     <string name="sk_keep_editing">继续编辑</string>
@@ -54,7 +54,7 @@
         <item quantity="other">删除 %1$d 个技能？</item>
     </plurals>
     <string name="sk_new_group">新建分组</string>
-    <string name="sk_groups_hint">Group your skills into folders. Grouping never changes a skill name or how it loads.</string>
+    <string name="sk_groups_hint">Group your and workspace skills into folders. Grouping never changes a skill name or how it loads.</string>
     <string name="sk_ungrouped">未分组</string>
     <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
     <string name="sk_rename_group">重命名分组</string>
@@ -67,8 +67,8 @@
     <string name="sk_group_renamed">分组已重命名为 %1$s</string>
     <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
     <string name="sk_move">移动</string>
-    <string name="sk_move_hint">Only your own skills move. The whole skill folder moves, including its files.</string>
-    <string name="sk_move_readonly">Workspace and bundled skills group by category here and keep their canonical folders. Only your own skills can be moved into folder groups.</string>
+    <string name="sk_move_hint">Your and workspace skills move inside their own layer. The whole skill folder moves, including its files.</string>
+    <string name="sk_move_readonly">Bundled and plugin skills cannot be moved or deleted here. Disable a bundled skill or edit a copy instead.</string>
     <string name="sk_group_actions">分组操作</string>
     <string name="sk_expand_group">展开分组</string>
     <string name="sk_collapse_group">折叠分组</string>
@@ -87,4 +87,7 @@
     <plurals name="sk_duplicate_detail">
         <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
     </plurals>
+    <string name="sk_bundled_readonly">Bundled skills cannot be deleted or moved. Disable it or edit a copy instead.</string>
+    <string name="sk_delete_result">Deleted %1$d skills. Backup saved in .trash.</string>
+    <string name="sk_delete_refused">Could not delete: %1$s. Bundled and plugin skills stay installed.</string>
 </resources>

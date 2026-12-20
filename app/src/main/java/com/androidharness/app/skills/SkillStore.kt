@@ -273,8 +273,13 @@ class SkillStore(
             ?.let { File(userDir, it.fourth) }
 
     /** Every group folder in the user layer, including empty ones, sorted. */
-    fun userGroups(): List<String> {
-        if (!userDir.isDirectory) return emptyList()
+    fun userGroups(): List<String> = groupsIn(userDir)
+
+    /** Every real group folder in the workspace layer, excluding category symlink views. */
+    fun workspaceGroups(): List<String> = projectDir()?.let(::groupsIn).orEmpty()
+
+    private fun groupsIn(root: File): List<String> {
+        if (!root.isDirectory) return emptyList()
         val groups = sortedSetOf<String>()
         fun walk(dir: File, prefix: String, depth: Int) {
             dir.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith(".") }
@@ -293,7 +298,7 @@ class SkillStore(
                     if (depth < MAX_GROUP_DEPTH) walk(child, rel, depth + 1)
                 }
         }
-        walk(userDir, "", 1)
+        walk(root, "", 1)
         return groups.toList()
     }
 
@@ -376,50 +381,96 @@ class SkillStore(
     }
 
     /**
-     * Moves user skills into [groupRaw] (empty means Ungrouped) by renaming
-     * their folders inside the user layer, so support files travel with the
-     * skill. Preflight checks every conflict before the first move; a
-     * failure rolls the already-moved skills back. Returns the moved count.
+     * Moves file-backed user or workspace skills into [groupRaw] inside
+     * their own layer. Bundled and plugin/configured skills are refused.
+     * Preflight checks every conflict before the first move; a failure
+     * rolls already-moved skills back. Returns the moved count.
      */
-    fun moveUserSkills(names: Collection<String>, groupRaw: String): Result<Int> {
+    fun moveUserSkills(names: Collection<String>, groupRaw: String): Result<Int> =
+        planMove(names, groupRaw, userDir, "your skills").mapCatching(::executeMove)
+
+    fun moveWorkspaceSkills(names: Collection<String>, groupRaw: String): Result<Int> {
+        val dir = projectDir() ?: return Result.failure(SkillParseException("No workspace skills folder is available. Nothing was moved."))
+        return planMove(names, groupRaw, dir, "workspace skills").mapCatching(::executeMove)
+    }
+
+    fun moveSelectedSkills(names: Collection<String>, groupRaw: String): Result<Int> {
+        val byName = list().associateBy { it.name }
+        val userNames = mutableListOf<String>()
+        val workspaceNames = mutableListOf<String>()
+        for (name in names.distinct()) {
+            when (byName[name]?.source) {
+                SkillSource.USER -> userNames += name
+                SkillSource.PROJECT -> workspaceNames += name
+                SkillSource.BUNDLED -> return Result.failure(SkillParseException(
+                    "'$name' is bundled with the app, so it cannot be moved. Nothing was moved."))
+                null -> return Result.failure(SkillParseException("'$name' was not found. Nothing was moved."))
+            }
+        }
+        val plans = mutableListOf<Pair<File, File>>()
+        if (userNames.isNotEmpty()) {
+            val plan = planMove(userNames, groupRaw, userDir, "your skills")
+            if (plan.isFailure) return Result.failure(plan.exceptionOrNull()!!)
+            plans += plan.getOrThrow()
+        }
+        if (workspaceNames.isNotEmpty()) {
+            val dir = projectDir() ?: return Result.failure(SkillParseException(
+                "Workspace skills from plugins or configuration cannot be moved here. Nothing was moved."))
+            val plan = planMove(workspaceNames, groupRaw, dir, "workspace skills")
+            if (plan.isFailure) return Result.failure(plan.exceptionOrNull()!!)
+            plans += plan.getOrThrow()
+        }
+        return runCatching { executeMove(plans) }
+    }
+
+    private fun planMove(
+        names: Collection<String>,
+        groupRaw: String,
+        root: File,
+        layerLabel: String,
+    ): Result<List<Pair<File, File>>> {
         val group = normalizeGroup(groupRaw)
             ?: return Result.failure(SkillParseException("Use 1 to $MAX_GROUP_DEPTH group names of letters, numbers, spaces, - or _."))
-        val targetDir = if (group.isEmpty()) userDir else File(userDir, group)
+        val targetDir = if (group.isEmpty()) root else File(root, group)
         if (File(targetDir, "SKILL.md").isFile) {
             return Result.failure(SkillParseException("A skill already uses the folder '$group'. Nothing was moved."))
         }
-        val scanned = scanDirFiles(userDir)
+        val scanned = scanDirFiles(root)
         val plan = mutableListOf<Pair<File, File>>()
         for (name in names.distinct()) {
             val copies = scanned.filter { it.first == name }
             if (copies.isEmpty()) {
-                return Result.failure(SkillParseException("'$name' is not one of your skills, so it cannot be moved. Nothing was moved."))
+                return Result.failure(SkillParseException("'$name' is not in $layerLabel, so it cannot be moved. Nothing was moved."))
             }
             if (copies.size > 1) {
                 return Result.failure(SkillParseException(
-                    "'$name' exists ${copies.size} times in your skills (${copies.joinToString(", ") { it.fourth }}). Resolve the duplicate first. Nothing was moved."))
+                    "'$name' exists ${copies.size} times in $layerLabel (${copies.joinToString(", ") { it.fourth }}). Resolve the duplicate first. Nothing was moved."))
             }
-            val from = File(userDir, copies[0].fourth)
+            val from = File(root, copies[0].fourth)
             val to = File(targetDir, from.name)
             if (from.canonicalPath == to.canonicalPath) continue
-            if (to.exists()) {
+            if (to.exists() || Files.isSymbolicLink(to.toPath())) {
                 return Result.failure(SkillParseException("'${from.name}' already exists in ${group.ifEmpty { "Ungrouped" }}. Nothing was moved."))
             }
             plan += from to to
         }
-        if (plan.isEmpty()) return Result.success(0)
-        targetDir.mkdirs()
+        return Result.success(plan)
+    }
+
+    private fun executeMove(plan: List<Pair<File, File>>): Int {
+        if (plan.isEmpty()) return 0
+        plan.forEach { (_, to) -> to.parentFile?.mkdirs() }
         val moved = mutableListOf<Pair<File, File>>()
         for ((from, to) in plan) {
             if (!from.renameTo(to)) {
                 moved.asReversed().forEach { (f, t) -> t.renameTo(f) }
-                return Result.failure(SkillParseException("Could not move '${from.name}'. Rolled back, nothing was moved."))
+                throw SkillParseException("Could not move '${from.name}'. Rolled back, nothing was moved.")
             }
             moved += from to to
         }
         frozen = null
         folderMemo = null
-        return Result.success(moved.size)
+        return moved.size
     }
 
     /** Names of skills stored in the user layer, the only layer mass import writes. */
@@ -535,6 +586,107 @@ class SkillStore(
         frozen = null
         folderMemo = null
         return ok
+    }
+
+    data class SkillDeleteResult(
+        val deletedNames: List<String>,
+        val backupPaths: List<String>,
+        val refusedNames: List<String>,
+    )
+
+    /**
+     * Safely deletes selected file-backed user or workspace skills by moving
+     * every copy in the winning layer to a timestamped .trash folder inside
+     * that layer. Bundled skills and plugin/configuration skills with no
+     * workspace folder are refused. Category symlink views pointing at a
+     * deleted workspace skill are removed, and empty group folders are
+     * cleaned up. The next catalog build omits deleted skills.
+     */
+    fun deleteSkills(names: Collection<String>): SkillDeleteResult {
+        val byName = list().associateBy { it.name }
+        val deleted = mutableListOf<String>()
+        val backups = mutableListOf<String>()
+        val refused = mutableListOf<String>()
+        val stamp = java.time.Instant.now().toString().replace(Regex("[^0-9]"), "").take(17)
+        for (name in names.distinct()) {
+            val meta = byName[name]
+            val root = when (meta?.source) {
+                SkillSource.USER -> userDir
+                SkillSource.PROJECT -> projectDir()
+                SkillSource.BUNDLED, null -> null
+            }
+            val copies = root?.let { scanDirFiles(it).filter { copy -> copy.first == name } }.orEmpty()
+            if (root == null || copies.isEmpty()) {
+                refused += name
+                continue
+            }
+            var movedAll = true
+            val movedBackups = mutableListOf<String>()
+            for (copy in copies) {
+                val from = File(root, copy.fourth)
+                var dest = File(root, ".trash/$stamp/${copy.fourth}")
+                var suffix = 1
+                while (dest.exists() || Files.isSymbolicLink(dest.toPath())) {
+                    dest = File(root, ".trash/$stamp/${copy.fourth}-$suffix")
+                    suffix++
+                }
+                dest.parentFile?.mkdirs()
+                val moved = from.renameTo(dest) || runCatching {
+                    from.copyRecursively(dest, overwrite = false)
+                    from.deleteRecursively()
+                }.getOrDefault(false)
+                if (!moved) {
+                    movedAll = false
+                    break
+                }
+                movedBackups += dest.absolutePath
+                cleanupCategoryLinks(root, name, copy.fourth)
+                cleanupEmptyParents(root, from.parentFile)
+            }
+            if (movedAll) {
+                deleted += name
+                backups += movedBackups
+            } else {
+                refused += name
+                backups += movedBackups
+            }
+        }
+        if (deleted.isNotEmpty()) {
+            frozen = null
+            folderMemo = null
+        }
+        return SkillDeleteResult(deleted, backups, refused)
+    }
+
+    private fun cleanupCategoryLinks(root: File, name: String, relativeDir: String) {
+        val views = File(root, "_categories")
+        if (!views.isDirectory) return
+        views.walkTopDown().forEach { entry ->
+            if (!Files.isSymbolicLink(entry.toPath())) return@forEach
+            val target = runCatching {
+                val raw = Files.readSymbolicLink(entry.toPath())
+                if (raw.isAbsolute) raw.toFile() else File(entry.parentFile, raw.toString())
+            }.getOrNull()
+            val targetRel = target?.let {
+                runCatching { it.canonicalFile.relativeTo(root.canonicalFile).invariantSeparatorsPath }.getOrNull()
+            }
+            if (entry.name == name || targetRel == relativeDir) {
+                runCatching { Files.deleteIfExists(entry.toPath()) }
+            }
+        }
+        cleanupEmptyParents(root, views)
+    }
+
+    private fun cleanupEmptyParents(root: File, start: File?) {
+        var current = start
+        while (current != null && current.canonicalPath != root.canonicalPath &&
+            current.canonicalPath.startsWith(root.canonicalPath + File.separator)
+        ) {
+            if (current.listFiles().orEmpty().isNotEmpty()) break
+            val parent = current.parentFile
+            if (!current.delete()) break
+            current = parent
+        }
     }
 
     /** Deletes one folder inside the user layer by relative path; storage cleanup uses it for skills and groups. */

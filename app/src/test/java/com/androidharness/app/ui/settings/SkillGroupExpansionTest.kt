@@ -1,5 +1,6 @@
 package com.androidharness.app.ui.settings
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,5 +47,15 @@ class SkillGroupExpansionTest {
         val expanded = collapsed.toggle("PROJECT|device", searching = true)
         assertTrue(expanded.isExpanded("PROJECT|device", searching = true))
         assertTrue(expanded.resetSearchCollapse().isExpanded("PROJECT|device", searching = false))
+    }
+
+    @Test fun `selection toolbar uses two rows with two labeled actions each`() {
+        assertEquals(
+            listOf(
+                listOf(SkillSelectionAction.ENABLE, SkillSelectionAction.DISABLE),
+                listOf(SkillSelectionAction.MOVE, SkillSelectionAction.DELETE),
+            ),
+            skillSelectionToolbarRows,
+        )
     }
 }

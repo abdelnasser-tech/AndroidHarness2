@@ -103,6 +103,8 @@ fun SkillsScreen(
     var deletingGroup by remember { mutableStateOf<String?>(null) }
     var moveTargets by remember { mutableStateOf<List<String>?>(null) }
     val userGroups = remember(revision, skills) { container.skills.userGroups() }
+    val workspaceGroups = remember(revision, skills) { container.skills.workspaceGroups() }
+    val moveGroups = remember(userGroups, workspaceGroups) { (userGroups + workspaceGroups).distinct().sorted() }
 
     val names = remember(skills) { skills.map { it.name }.toSet() }
     val chosen = selected.filter { it in names }.toSet()
@@ -362,15 +364,42 @@ fun SkillsScreen(
                 enter = slideInVertically { it } + fadeIn(),
                 exit = slideOutVertically { it } + fadeOut(),
             ) {
-                val deletable = skills.filter { it.name in chosen && it.source == SkillSource.USER }.map { it.name }
-                HorizontalFloatingToolbar(expanded = true, colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()) {
-                    ToolbarAction(Icons.Rounded.ToggleOn, stringResource(R.string.sk_turn_on), chosen.isNotEmpty()) { bulkEnable(true) }
-                    ToolbarAction(Icons.Rounded.ToggleOff, stringResource(R.string.sk_turn_off), chosen.isNotEmpty()) { bulkEnable(false) }
-                    ToolbarAction(Icons.Rounded.DriveFileMove, stringResource(R.string.sk_move), chosen.isNotEmpty()) {
-                        if (deletable.isNotEmpty()) moveTargets = deletable
-                        else scope.launch { snackbar.showSnackbar(context.getString(R.string.sk_move_readonly)) }
+                val actionable = skills.filter { it.name in chosen && it.source != SkillSource.BUNDLED }.map { it.name }
+                Surface(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shadowElevation = 6.dp,
+                ) {
+                    Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        skillSelectionToolbarRows.forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                row.forEach { action ->
+                                    when (action) {
+                                        SkillSelectionAction.ENABLE -> ToolbarAction(
+                                            Icons.Rounded.ToggleOn, stringResource(R.string.sk_turn_on),
+                                            chosen.isNotEmpty(), Modifier.weight(1f)) { bulkEnable(true) }
+                                        SkillSelectionAction.DISABLE -> ToolbarAction(
+                                            Icons.Rounded.ToggleOff, stringResource(R.string.sk_turn_off),
+                                            chosen.isNotEmpty(), Modifier.weight(1f)) { bulkEnable(false) }
+                                        SkillSelectionAction.MOVE -> ToolbarAction(
+                                            Icons.Rounded.DriveFileMove, stringResource(R.string.sk_move),
+                                            chosen.isNotEmpty(), Modifier.weight(1f)) {
+                                            if (actionable.isNotEmpty()) moveTargets = actionable
+                                            else scope.launch { snackbar.showSnackbar(context.getString(R.string.sk_move_readonly)) }
+                                        }
+                                        SkillSelectionAction.DELETE -> ToolbarAction(
+                                            Icons.Rounded.DeleteOutline, stringResource(R.string.settings_action_delete),
+                                            chosen.isNotEmpty(), Modifier.weight(1f)) {
+                                            if (actionable.isNotEmpty()) confirmDelete = actionable
+                                            else scope.launch { snackbar.showSnackbar(context.getString(R.string.sk_bundled_readonly)) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
-                    ToolbarAction(Icons.Rounded.DeleteOutline, stringResource(R.string.settings_action_delete), deletable.isNotEmpty()) { confirmDelete = deletable }
                 }
             }
         }
@@ -416,12 +445,22 @@ fun SkillsScreen(
             },
             confirmButton = {
                 Button(onClick = {
-                    targets.forEach { container.skills.deleteUser(it) }
+                    val result = container.skills.deleteSkills(targets)
                     confirmDelete = null
-                    if (detail in targets) detail = null
+                    if (detail in result.deletedNames) detail = null
                     stopSelecting()
                     revision++
-                    scope.launch { snackbar.showSnackbar(context.resources.getQuantityString(R.plurals.sk_deleted_snack, targets.size, targets.size)) }
+                    scope.launch {
+                        val message = when {
+                            result.deletedNames.isNotEmpty() && result.refusedNames.isEmpty() ->
+                                context.getString(R.string.sk_delete_result, result.deletedNames.size)
+                            result.deletedNames.isNotEmpty() ->
+                                context.getString(R.string.sk_delete_result, result.deletedNames.size) + " " +
+                                    context.getString(R.string.sk_delete_refused, result.refusedNames.joinToString(", "))
+                            else -> context.getString(R.string.sk_delete_refused, result.refusedNames.joinToString(", "))
+                        }
+                        snackbar.showSnackbar(message)
+                    }
                 }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError)) {
                     Text(stringResource(R.string.settings_action_delete))
                 }
@@ -470,13 +509,13 @@ fun SkillsScreen(
     moveTargets?.let { targets ->
         MoveToGroupDialog(
             count = targets.size,
-            groups = userGroups,
+            groups = moveGroups,
             validate = { container.skills.normalizeGroup(it) != null },
             onDismiss = { moveTargets = null },
             onConfirm = { group ->
                 moveTargets = null
                 stopSelecting()
-                groupOp({ container.skills.moveUserSkills(targets, group) },
+                groupOp({ container.skills.moveSelectedSkills(targets, group) },
                     { context.resources.getQuantityString(R.plurals.sk_moved_snack, it as Int, it) })
             },
         )
@@ -627,13 +666,13 @@ private fun SelectionHeader(count: Int, allSelected: Boolean, onClose: () -> Uni
 }
 
 @Composable
-private fun ToolbarAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
-    Surface(onClick = onClick, enabled = enabled, shape = CircleShape, color = androidx.compose.ui.graphics.Color.Transparent,
+private fun ToolbarAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Surface(onClick = onClick, enabled = enabled, modifier = modifier, shape = CircleShape, color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = LocalContentColor.current.copy(alpha = if (enabled) 1f else .38f)) {
         Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(icon, null, Modifier.size(22.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge)
+            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -786,15 +825,15 @@ private fun SkillDetailSheet(
                 OutlinedButton(onClick = { clipboard.setText(AnnotatedString(document.raw)); onCopied() }, modifier = Modifier.heightIn(min = 52.dp)) {
                     Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.sk_copy))
                 }
-                OutlinedButton(onClick = onMove, enabled = meta.source == SkillSource.USER, modifier = Modifier.heightIn(min = 52.dp)) {
+                OutlinedButton(onClick = onMove, enabled = meta.source != SkillSource.BUNDLED, modifier = Modifier.heightIn(min = 52.dp)) {
                     Icon(Icons.Rounded.DriveFileMove, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.sk_move))
                 }
-                if (meta.source == SkillSource.USER) com.androidharness.app.ui.common.FilledTonalIconButton(onClick = onDelete, modifier = Modifier.size(52.dp),
+                if (meta.source != SkillSource.BUNDLED) com.androidharness.app.ui.common.FilledTonalIconButton(onClick = onDelete, modifier = Modifier.size(52.dp),
                     colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = scheme.errorContainer, contentColor = scheme.onErrorContainer)) {
                     Icon(Icons.Rounded.DeleteOutline, stringResource(R.string.settings_action_delete))
                 }
             }
-            if (meta.source != SkillSource.USER) Text(stringResource(R.string.sk_move_readonly),
+            if (meta.source == SkillSource.BUNDLED) Text(stringResource(R.string.sk_bundled_readonly),
                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             ConnectedChoice(listOf(Triple(false, stringResource(R.string.sk_preview), null), Triple(true, stringResource(R.string.sk_markdown), null)),
                 markdown, { markdown = it })

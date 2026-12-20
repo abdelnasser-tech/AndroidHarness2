@@ -261,4 +261,54 @@ class SkillGroupsTest {
         assertTrue(s.createGroup("Medical USMLE").isSuccess)
         assertEquals(listOf("Medical USMLE"), s.userGroups())
     }
+
+    @Test fun `workspace skill delete moves to trash and cleans category link and empty group`() {
+        val user = tmp.newFolder("user")
+        val project = tmp.newFolder("project")
+        val dir = writeSkill(project, "engineering/openrouter-kilo", "Workspace body.")
+        File(dir, "references").mkdirs()
+        File(dir, "references/notes.md").writeText("Keep me")
+        val category = File(project, "_categories/web").apply { mkdirs() }
+        val link = File(category, "openrouter-kilo")
+        Files.createSymbolicLink(link.toPath(), File("../../engineering/openrouter-kilo").toPath())
+        val s = store(user, project)
+        assertEquals(SkillSource.PROJECT, s.list().first { it.name == "openrouter-kilo" }.source)
+
+        val result = s.deleteSkills(listOf("openrouter-kilo"))
+
+        assertEquals(listOf("openrouter-kilo"), result.deletedNames)
+        assertEquals(emptyList<String>(), result.refusedNames)
+        assertEquals(1, result.backupPaths.size)
+        assertTrue(File(result.backupPaths.single(), "SKILL.md").isFile)
+        assertTrue(File(result.backupPaths.single(), "references/notes.md").isFile)
+        assertFalse(File(project, "engineering").exists())
+        assertFalse(Files.isSymbolicLink(link.toPath()))
+        assertFalse(s.list().any { it.name == "openrouter-kilo" })
+        assertFalse(s.catalog().contains("openrouter-kilo"))
+    }
+
+    @Test fun `bundled skill delete and move are refused`() {
+        val user = tmp.newFolder("user")
+        val bundled = mapOf("git" to SkillStore.BundledSkill("git", skill("git")))
+        val s = SkillStore(bundled, user, { null }, { emptySet() })
+
+        val result = s.deleteSkills(listOf("git"))
+
+        assertEquals(emptyList<String>(), result.deletedNames)
+        assertEquals(listOf("git"), result.refusedNames)
+        assertTrue(s.list().any { it.name == "git" && it.source == SkillSource.BUNDLED })
+        assertTrue(s.moveSelectedSkills(listOf("git"), "engineering").isFailure)
+    }
+
+    @Test fun `workspace skill moves within workspace groups`() {
+        val user = tmp.newFolder("user")
+        val project = tmp.newFolder("project")
+        writeSkill(project, "openrouter-kilo", "Workspace body.")
+        val s = store(user, project)
+
+        assertEquals(1, s.moveSelectedSkills(listOf("openrouter-kilo"), "engineering").getOrThrow())
+        assertTrue(File(project, "engineering/openrouter-kilo/SKILL.md").isFile)
+        assertEquals("engineering", s.list().first { it.name == "openrouter-kilo" }.group)
+        assertEquals(listOf("engineering"), s.workspaceGroups())
+    }
 }

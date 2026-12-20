@@ -34,7 +34,7 @@
     <string name="sk_saved">%1$s сохранён</string>
     <string name="sk_fix_frontmatter">исправить frontmatter</string>
     <string name="sk_chars">%1$d / %2$d символов</string>
-    <string name="sk_delete_hint">Удаляются только ваши собственные навыки. Изменённый встроенный навык возвращается к оригиналу.</string>
+    <string name="sk_delete_hint">Your and workspace skills move to a timestamped .trash backup in their own layer. Bundled and plugin skills cannot be deleted here.</string>
     <string name="sk_discard_title">Отменить изменения?</string>
     <string name="sk_discard">Отменить</string>
     <string name="sk_keep_editing">Продолжить редактирование</string>
@@ -69,7 +69,7 @@
         <item quantity="other">Удалить %1$d навыка?</item>
     </plurals>
     <string name="sk_new_group">Новая группа</string>
-    <string name="sk_groups_hint">Group your skills into folders. Grouping never changes a skill name or how it loads.</string>
+    <string name="sk_groups_hint">Group your and workspace skills into folders. Grouping never changes a skill name or how it loads.</string>
     <string name="sk_ungrouped">Без группы</string>
     <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
     <string name="sk_rename_group">Переименовать группу</string>
@@ -82,8 +82,8 @@
     <string name="sk_group_renamed">Группа переименована в %1$s</string>
     <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
     <string name="sk_move">Переместить</string>
-    <string name="sk_move_hint">Only your own skills move. The whole skill folder moves, including its files.</string>
-    <string name="sk_move_readonly">Workspace and bundled skills group by category here and keep their canonical folders. Only your own skills can be moved into folder groups.</string>
+    <string name="sk_move_hint">Your and workspace skills move inside their own layer. The whole skill folder moves, including its files.</string>
+    <string name="sk_move_readonly">Bundled and plugin skills cannot be moved or deleted here. Disable a bundled skill or edit a copy instead.</string>
     <string name="sk_group_actions">Действия с группой</string>
     <string name="sk_expand_group">Развернуть группу</string>
     <string name="sk_collapse_group">Свернуть группу</string>
@@ -117,4 +117,7 @@
         <item quantity="many">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
         <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
     </plurals>
+    <string name="sk_bundled_readonly">Bundled skills cannot be deleted or moved. Disable it or edit a copy instead.</string>
+    <string name="sk_delete_result">Deleted %1$d skills. Backup saved in .trash.</string>
+    <string name="sk_delete_refused">Could not delete: %1$s. Bundled and plugin skills stay installed.</string>
 </resources>
