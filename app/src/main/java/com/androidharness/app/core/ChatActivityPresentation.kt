@@ -58,7 +58,15 @@ internal object ChatActivityPresentation {
 
     sealed interface Entry {
         val key: String
-        data class Thought(override val key: String, val text: String, val milliseconds: Long) : Entry
+        data class Thought(
+            override val key: String,
+            val text: String,
+            val milliseconds: Long,
+            val reasoningTokens: Int? = null,
+        ) : Entry {
+            /** Reasoning happened but no readable text came back (opaque/private CoT). */
+            val opaque: Boolean get() = text.isBlank()
+        }
         data class Commentary(override val key: String, val text: String) : Entry
         data class Tool(override val key: String, val call: ToolCallData, val result: ChatMessage?) : Entry
     }
@@ -73,7 +81,7 @@ internal object ChatActivityPresentation {
             for ((index, message) in parents) {
                 val key = message.id ?: "message-$index"
                 if (message.thinking.isNotBlank() || message.thinkingMs > 0 || (message.generation.reasoningTokens ?: 0) > 0)
-                    add(Entry.Thought("$key-thinking", message.thinking, message.thinkingMs))
+                    add(Entry.Thought("$key-thinking", message.thinking, message.thinkingMs, message.generation.reasoningTokens))
                 if (message.text.isNotBlank() && index != answerIndex) add(Entry.Commentary("$key-commentary", message.text))
                 message.toolCalls.filter { it.name != "offer_code_handoff" }.forEach { call ->
                     if (seenCalls.add(call.id)) add(Entry.Tool("tool-${call.id}", call, results[call.id]))

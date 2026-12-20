@@ -32,10 +32,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import com.androidharness.app.data.ThinkingOrbStyle
 
-/** Selected orb replaces classic glyphs in every live working state; Classic keeps them. */
-internal fun thinkingOrbVisible(style: ThinkingOrbStyle, live: Boolean): Boolean =
-    live && style != ThinkingOrbStyle.CLASSIC
-
 /**
  * The animated thinking icon: a dotted 3D figure, depth-shaded and z-sorted
  * every frame, tinted with [color]. All orbs share one epoch, so identical

@@ -58,6 +58,9 @@ class OpenAiResponsesProvider(
             // the stream so each request tallies exactly once.
             var pendingUsage: StreamEvent.Usage? = null
             val reasoningItems = linkedMapOf<String, JsonObject>()
+            // Readable summary text already streamed, per reasoning item part,
+            // so done/item payloads can fill gaps without duplicating deltas.
+            val reasoningStreamed = mutableMapOf<String, StringBuilder>()
             emit(StreamEvent.ThinkingConfigured(thinking.detail))
             ProviderFactory.sseJson(request, ProviderHeaders.client(config, client)).collect { el ->
                 val event = el as? JsonObject
@@ -71,7 +74,7 @@ class OpenAiResponsesProvider(
                     if (obj["type"]?.jsonPrimitive?.contentOrNull == "reasoning")
                         reasoningItems[obj["id"]?.jsonPrimitive?.contentOrNull ?: reasoningItems.size.toString()] = obj
                 }
-                parseEvent(el, acc).forEach { event ->
+                parseEvent(el, acc, reasoningStreamed).forEach { event ->
                     if (event is StreamEvent.Usage) pendingUsage = event else emit(event)
                 }
             }
@@ -152,12 +155,18 @@ class OpenAiResponsesProvider(
                 }
             }
         }
-        thinking.effort?.let { effort ->
+        // Meta reasoning is private: raw chain of thought is never returned
+        // as text, and Chat Completions redacts reasoning_content to empty
+        // for external callers. The only readable form is a Responses
+        // reasoning summary, so request one on Meta even when effort is
+        // left at the model default (Ember/Wonder default to max).
+        val metaSummary = PromptCachePolicy.isMeta(config.baseUrl) && thinking.effort != "none"
+        if (thinking.effort != null || metaSummary) {
             putJsonObject("reasoning") {
-                put("effort", effort)
-                if (effort != "none") put("summary", "auto")
+                thinking.effort?.let { put("effort", it) }
+                if (thinking.effort != "none") put("summary", "auto")
             }
-            if (effort != "none") putJsonArray("include") { add(kotlinx.serialization.json.JsonPrimitive("reasoning.encrypted_content")) }
+            if (thinking.effort != "none") putJsonArray("include") { add(kotlinx.serialization.json.JsonPrimitive("reasoning.encrypted_content")) }
         }
         putJsonArray("input") {
             messages.forEach { message -> serializeMessage(message, config).forEach { add(it) } }
@@ -269,6 +278,7 @@ class OpenAiResponsesProvider(
     internal fun parseEvent(
         el: kotlinx.serialization.json.JsonElement,
         acc: LinkedHashMap<String, Triple<String, String, StringBuilder>>,
+        reasoningStreamed: MutableMap<String, StringBuilder> = mutableMapOf(),
     ): List<StreamEvent> {
         val event = el as? JsonObject ?: return emptyList()
 
@@ -295,9 +305,23 @@ class OpenAiResponsesProvider(
                     ?.takeIf { it.isNotEmpty() }
                     ?.let { events += StreamEvent.TextDelta(it) }
 
-            // Reasoning summaries stream as their own item type.
+            // Reasoning summaries stream as their own item type. This is the
+            // only readable reasoning Meta returns; the raw chain of thought
+            // stays private and travels only as encrypted_content.
             type == "response.reasoning_summary_text.delta" || type == "response.reasoning_text.delta" ->
                 event["delta"]?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { fragment ->
+                        reasoningStreamed.getOrPut(reasoningPartKey(event, type)) { StringBuilder() }.append(fragment)
+                        events += StreamEvent.ThinkingDelta(fragment)
+                    }
+
+            // Some servers send no deltas and deliver the summary only in the
+            // done event. Emit whatever part of the full text has not already
+            // streamed, never a duplicate of it.
+            type == "response.reasoning_summary_text.done" || type == "response.reasoning_text.done" ->
+                event["text"]?.jsonPrimitive?.contentOrNull
+                    ?.let { full -> reasoningRemainder(reasoningStreamed, reasoningPartKey(event, type), full) }
                     ?.takeIf { it.isNotEmpty() }
                     ?.let { events += StreamEvent.ThinkingDelta(it) }
 
@@ -325,6 +349,12 @@ class OpenAiResponsesProvider(
 
             type == "response.output_item.done" -> {
                 val item = event["item"]?.jsonObjectOrAbsent()
+                if (item?.get("type")?.jsonPrimitive?.contentOrNull == "reasoning") {
+                    // Finished reasoning item carries summary[] (readable) and
+                    // encrypted_content (opaque, never displayed). Fill any
+                    // summary text the delta stream missed.
+                    events += reasoningItemText(item, reasoningStreamed)
+                }
                 if (item?.get("type")?.jsonPrimitive?.contentOrNull == "function_call") {
                     val itemId = item["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     val entry = acc[itemId]
@@ -339,6 +369,11 @@ class OpenAiResponsesProvider(
 
             type == "response.completed" || type == "response.incomplete" -> {
                 val response = event["response"]?.jsonObjectOrAbsent()
+                response?.get("output")?.jsonArrayOrAbsent()?.forEach { output ->
+                    val obj = output as? JsonObject ?: return@forEach
+                    if (obj["type"]?.jsonPrimitive?.contentOrNull == "reasoning")
+                        events += reasoningItemText(obj, reasoningStreamed)
+                }
                 response?.get("usage")?.jsonObjectOrAbsent()?.let { usage -> events += responsesUsage(usage) }
                 drainAccumulated(acc)?.let { events += it }
                 val reason = if (type == "response.incomplete") {
@@ -353,6 +388,63 @@ class OpenAiResponsesProvider(
         return events
     }
 
+
+    /** Identity of one streamed reasoning part: item plus summary/content index. */
+    private fun reasoningPartKey(event: JsonObject, type: String): String {
+        val itemId = event["item_id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val kind = if ("summary" in type) "summary" else "content"
+        val index = event["summary_index"]?.jsonPrimitive?.intOrNull
+            ?: event["content_index"]?.jsonPrimitive?.intOrNull ?: 0
+        return "$itemId:$kind:$index"
+    }
+
+    /**
+     * The part of [full] not already streamed under [key]. Records [full] as
+     * streamed either way, so a later item/completed payload cannot repeat it.
+     */
+    private fun reasoningRemainder(
+        streamed: MutableMap<String, StringBuilder>,
+        key: String,
+        full: String,
+    ): String {
+        val seen = streamed.getOrPut(key) { StringBuilder() }
+        val remainder = when {
+            seen.isEmpty() -> full
+            full.startsWith(seen.toString()) -> full.substring(seen.length)
+            else -> ""
+        }
+        if (full.length > seen.length) {
+            seen.setLength(0)
+            seen.append(full)
+        }
+        return remainder
+    }
+
+    /**
+     * Readable text from a finished reasoning item: summary parts first,
+     * reasoning_text content parts when no summary exists. Encrypted content
+     * is opaque replay state and is never surfaced as thoughts.
+     */
+    private fun reasoningItemText(
+        item: JsonObject,
+        streamed: MutableMap<String, StringBuilder>,
+    ): List<StreamEvent> {
+        val itemId = item["id"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val summary = item["summary"]?.jsonArrayOrAbsent().orEmpty()
+        val parts = if (summary.isNotEmpty()) summary.mapIndexed { index, part ->
+            "$itemId:summary:$index" to (part as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull
+        } else item["content"]?.jsonArrayOrAbsent().orEmpty().mapIndexed { index, part ->
+            val obj = part as? JsonObject
+            val text = obj?.takeIf { it["type"]?.jsonPrimitive?.contentOrNull == "reasoning_text" }
+                ?.get("text")?.jsonPrimitive?.contentOrNull
+            "$itemId:content:$index" to text
+        }
+        return parts.mapNotNull { (key, text) ->
+            text?.let { reasoningRemainder(streamed, key, it) }
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { StreamEvent.ThinkingDelta(it) }
+        }
+    }
 
     private fun responsesUsage(usage: JsonObject): StreamEvent.Usage {
         val input = usage["input_tokens"]?.jsonPrimitive?.intOrNull

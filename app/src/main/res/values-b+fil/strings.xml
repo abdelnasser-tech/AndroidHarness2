@@ -721,6 +721,8 @@
     <string name="chat_file_requires_code">"Gamitin ang Code para sa file na ito. Ang Chat ay maaaring magbasa ng mga larawan, text file, at PDF na may na-extract na text."</string>
     <string name="chat_thinking">"Nag-iisip"</string>
     <string name="chat_thought">"Mga kaisipan"</string>
+    <string name="chat_thoughts_not_returned">The provider did not return readable thoughts for this reply. The reasoning text is private on this endpoint, so there is nothing to show here.</string>
+    <string name="chat_thoughts_not_returned_tokens">The provider did not return readable thoughts for this reply. It used %1$d reasoning tokens, but the reasoning text is private on this endpoint, so there is nothing to show here. A Responses API provider can return a readable reasoning summary instead.</string>
     <string name="chat_settings_title">"Mga setting ng Chat"</string>
     <string name="chat_global_instructions">"Mga tagubilin sa pandaigdigang Chat"</string>
     <string name="chat_global_instructions_summary">"Default na gabay para sa lahat ng Chat."</string>

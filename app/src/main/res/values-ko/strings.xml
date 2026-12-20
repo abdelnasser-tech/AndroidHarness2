@@ -720,6 +720,8 @@
     <string name="chat_file_requires_code">"이 파일에는 Code를 사용하십시오. Chat는 추출 가능한 텍스트가 포함된 이미지, 텍스트 파일 및 PDF를 읽을 수 있습니다."</string>
     <string name="chat_thinking">"생각"</string>
     <string name="chat_thought">"생각"</string>
+    <string name="chat_thoughts_not_returned">The provider did not return readable thoughts for this reply. The reasoning text is private on this endpoint, so there is nothing to show here.</string>
+    <string name="chat_thoughts_not_returned_tokens">The provider did not return readable thoughts for this reply. It used %1$d reasoning tokens, but the reasoning text is private on this endpoint, so there is nothing to show here. A Responses API provider can return a readable reasoning summary instead.</string>
     <string name="chat_settings_title">"Chat 설정"</string>
     <string name="chat_global_instructions">"글로벌 Chat 지침"</string>
     <string name="chat_global_instructions_summary">"모든 채팅에 대한 기본 지침입니다."</string>

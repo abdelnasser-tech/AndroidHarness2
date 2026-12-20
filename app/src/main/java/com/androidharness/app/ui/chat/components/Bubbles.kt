@@ -63,9 +63,6 @@ import com.androidharness.app.ui.common.DotLoading
 import com.androidharness.app.ui.theme.HarnessMono
 import com.androidharness.app.ui.theme.LocalGranularColors
 import com.androidharness.app.ui.theme.LocalStatusColors
-import com.androidharness.app.ui.effects.orbs.ThinkingOrb
-import com.androidharness.app.ui.effects.orbs.thinkingOrbVisible
-import com.androidharness.app.ui.theme.LocalThinkingOrb
 import com.androidharness.app.ui.common.IconButton
 
 /**
@@ -224,10 +221,7 @@ internal fun AssistantText(
       ) {
         if (text.isBlank() && streaming) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val orbStyle = LocalThinkingOrb.current
-                if (thinkingOrbVisible(orbStyle, streaming)) {
-                    ThinkingOrb(orbStyle, displaySize = 24.dp, color = MaterialTheme.colorScheme.primary)
-                } else DotLoading()
+                DotLoading()
                 Spacer(Modifier.width(10.dp))
                 Text(
                     uiContext.getString(R.string.ui_working_on_it),

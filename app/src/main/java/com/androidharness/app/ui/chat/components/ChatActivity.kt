@@ -52,8 +52,8 @@ import com.androidharness.app.core.ToolCallData
 import com.androidharness.app.ui.common.IconButton
 import com.androidharness.app.data.RumbleCue
 import com.androidharness.app.ui.common.TextButton
+import com.androidharness.app.data.ThinkingOrbStyle
 import com.androidharness.app.ui.effects.orbs.ThinkingOrb
-import com.androidharness.app.ui.effects.orbs.thinkingOrbVisible
 import com.androidharness.app.ui.theme.LocalThinkingOrb
 
 /** One chronological disclosure for a Chat turn; the final answer stays outside. */
@@ -151,9 +151,26 @@ internal fun ChatActivity(
                             else stringResource(R.string.chat_thought), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     }
-                    thoughtChunks.getOrPut(entry.key) { com.androidharness.app.core.ReasoningTextChunks.Stream() }.update(entry.text).forEachIndexed { index, chunk ->
-                        item(key = entry.key + "-text-" + index) {
-                            Text(chunk, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (entry.opaque) {
+                        // The provider billed reasoning tokens but returned no
+                        // readable text (Meta Chat Completions redacts
+                        // reasoning_content for external callers). Say so
+                        // instead of expanding to a blank page; never invent
+                        // a summary the provider did not send.
+                        item(key = entry.key + "-opaque") {
+                            val tokens = entry.reasoningTokens?.takeIf { it > 0 }
+                            Text(
+                                if (tokens != null) stringResource(R.string.chat_thoughts_not_returned_tokens, tokens)
+                                else stringResource(R.string.chat_thoughts_not_returned),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        thoughtChunks.getOrPut(entry.key) { com.androidharness.app.core.ReasoningTextChunks.Stream() }.update(entry.text).forEachIndexed { index, chunk ->
+                            item(key = entry.key + "-text-" + index) {
+                                Text(chunk, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
@@ -387,12 +404,10 @@ private fun ChatActivityRow(
         val header: @Composable () -> Unit = {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Top-level live header wears the selected orb in every phase,
-                    // thinking, writing, and tool work alike. Nested tool rows keep
-                    // their glyphs, finished turns keep the classic sparkle, and
-                    // Classic preserves the original glyphs throughout.
+                    // Live thinking wears the animated orb; tool rows keep their glyphs,
+                    // and a finished turn keeps the classic sparkle.
                     val orbStyle = LocalThinkingOrb.current
-                    if (depth == 0 && thinkingOrbVisible(orbStyle, live)) {
+                    if (live && tool == null && orbStyle != ThinkingOrbStyle.CLASSIC) {
                         ThinkingOrb(orbStyle, displaySize = 28.dp, color = scheme.primary, paused = !motion)
                     } else ChatActivityGlyph(tool, live, motion)
                     AnimatedContent(title, transitionSpec = {

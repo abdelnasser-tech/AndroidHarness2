@@ -285,7 +285,23 @@ object ThinkingSpecs {
             if ("pro" in model) listOf(ThinkingLevel.HIGH) else efforts, outputMax = entry?.outputTokens, defaultLevel = ThinkingLevel.MEDIUM)
         if (model.startsWith("gpt-oss")) return Spec(Style.EFFORT, efforts, outputMax = entry?.outputTokens)
         if (model.startsWith("grok-3-mini")) return Spec(Style.EFFORT, listOf(ThinkingLevel.LOW, ThinkingLevel.HIGH), outputMax = entry?.outputTokens)
-        if ("muse-spark" in model) return Spec(Style.EFFORT, listOf(ThinkingLevel.MINIMAL) + efforts + ThinkingLevel.XHIGH)
+        // Meta Muse family: reasoning cannot be turned off (effort "none"
+        // returns HTTP 400), levels run minimal..max, and Ember/Wonder
+        // default to max server-side when effort is omitted. An explicit
+        // Off request (compaction) resolves to minimal, the cheapest
+        // level the endpoint accepts, instead of inheriting that max.
+        if ("muse-ember" in model || "muse-wonder" in model) return Spec(
+            Style.EFFORT,
+            listOf(ThinkingLevel.MINIMAL) + efforts + ThinkingLevel.XHIGH + ThinkingLevel.MAX,
+            outputMax = entry?.outputTokens,
+            defaultLevel = ThinkingLevel.MINIMAL,
+        )
+        if ("muse-spark" in model) return Spec(
+            Style.EFFORT,
+            listOf(ThinkingLevel.MINIMAL) + efforts + ThinkingLevel.XHIGH + ThinkingLevel.MAX,
+            outputMax = entry?.outputTokens,
+            defaultLevel = ThinkingLevel.MINIMAL,
+        )
         if (model.startsWith("claude-")) return anthropic(model, entry)
         if (model.startsWith("gemini-")) return gemini(model, entry)
         return automatic.copy(outputMax = entry?.outputTokens)

@@ -369,27 +369,63 @@ class OpenAiCompatProvider(
                     events += StreamEvent.TextDelta(content.content)
 
                 // A few gateways deliver content as an array of typed parts.
+                // Reasoning-typed parts are thoughts, not answer text.
                 content is JsonArray -> {
-                    val text = content.joinToString("") { part ->
-                        (part as? JsonObject)?.get("text")?.primitiveOrAbsent()?.contentOrNull.orEmpty()
+                    val text = StringBuilder()
+                    content.forEach { part ->
+                        val obj = part as? JsonObject ?: return@forEach
+                        val partText = obj["text"]?.primitiveOrAbsent()?.contentOrNull.orEmpty()
+                        if (partText.isEmpty()) return@forEach
+                        if (obj["type"]?.primitiveOrAbsent()?.contentOrNull in setOf("reasoning", "thinking", "thought"))
+                            events += StreamEvent.ThinkingDelta(partText)
+                        else text.append(partText)
                     }
-                    if (text.isNotEmpty()) events += StreamEvent.TextDelta(text)
+                    if (text.isNotEmpty()) events += StreamEvent.TextDelta(text.toString())
                 }
             }
         }
 
-        // Reasoning content: DeepSeek/OpenRouter use reasoning_content, others "reasoning".
+        // Reasoning content: DeepSeek/OpenRouter use reasoning_content, others
+        // "reasoning". Meta redacts reasoning_content to empty for external
+        // callers, so an empty string must not suppress reasoning_details.
+        // Encrypted detail blocks carry opaque data only and are never shown.
+        var reasoningEmitted = events.any { it is StreamEvent.ThinkingDelta }
         ((delta?.get("reasoning_content") ?: delta?.get("reasoning")) as? JsonPrimitive)?.let { reasoning ->
             if (reasoning.isString && reasoning.content.isNotEmpty()) {
                 events += StreamEvent.ThinkingDelta(reasoning.content)
+                reasoningEmitted = true
             }
         }
-
-        if (delta?.get("reasoning_content") == null && delta?.get("reasoning") == null) {
+        if (!reasoningEmitted) {
             delta?.get("reasoning_details")?.jsonArrayOrAbsent()?.forEach { item ->
                 val detail = item.jsonObjectOrAbsent() ?: return@forEach
                 (detail["text"] ?: detail["summary"])?.primitiveOrAbsent()?.contentOrNull
-                    ?.takeIf { it.isNotEmpty() }?.let { events += StreamEvent.ThinkingDelta(it) }
+                    ?.takeIf { it.isNotEmpty() }?.let {
+                        events += StreamEvent.ThinkingDelta(it)
+                        reasoningEmitted = true
+                    }
+            }
+        }
+        if (!reasoningEmitted && delta == null) {
+            // Non-streaming shape riding in a stream: finished message object
+            // instead of a delta. Read its reasoning fields once.
+            val message = choice["message"]?.jsonObjectOrAbsent()
+            ((message?.get("reasoning_content") ?: message?.get("reasoning")) as? JsonPrimitive)?.let { reasoning ->
+                if (reasoning.isString && reasoning.content.isNotEmpty()) {
+                    events += StreamEvent.ThinkingDelta(reasoning.content)
+                    reasoningEmitted = true
+                }
+            }
+            if (!reasoningEmitted) {
+                message?.get("reasoning_details")?.jsonArrayOrAbsent()?.forEach { item ->
+                    val detail = item.jsonObjectOrAbsent() ?: return@forEach
+                    (detail["text"] ?: detail["summary"])?.primitiveOrAbsent()?.contentOrNull
+                        ?.takeIf { it.isNotEmpty() }?.let { events += StreamEvent.ThinkingDelta(it) }
+                }
+            }
+            (message?.get("content") as? JsonPrimitive)?.let { content ->
+                if (content.isString && content.content.isNotEmpty())
+                    events += StreamEvent.TextDelta(content.content)
             }
         }
         delta?.get("tool_calls")?.jsonArrayOrAbsent()?.forEach { tcEl ->

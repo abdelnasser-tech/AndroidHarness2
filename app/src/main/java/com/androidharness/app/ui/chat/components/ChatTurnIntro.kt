@@ -42,9 +42,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.ui.common.HarnessActivityLogo
 import com.androidharness.app.ui.common.LogoShape
-import com.androidharness.app.ui.effects.orbs.ThinkingOrb
-import com.androidharness.app.ui.effects.orbs.thinkingOrbVisible
-import com.androidharness.app.ui.theme.LocalThinkingOrb
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -110,12 +107,7 @@ internal fun ChatTurnIntro(started: Boolean, onFinished: () -> Unit, modifier: M
                     size = size.copy(width = size.width - 2.dp.toPx(), height = size.height - 2.dp.toPx()),
                     style = Stroke(1.3.dp.toPx(), cap = StrokeCap.Round))
             }
-            val orbStyle = LocalThinkingOrb.current
-            if (shape == LogoShape.Sparkles && thinkingOrbVisible(orbStyle, live = true)) {
-                ThinkingOrb(orbStyle, displaySize = 24.dp, color = scheme.primary)
-            } else {
-                HarnessActivityLogo(shape, scheme.primary, Modifier.size(15.dp))
-            }
+            HarnessActivityLogo(shape, scheme.primary, Modifier.size(15.dp))
         }
         // Unrolls out of the glyph and rolls back into it: a left-anchored clip, not a scale.
         Box(Modifier.unroll { reveal.value }) {

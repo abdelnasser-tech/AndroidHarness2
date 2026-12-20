@@ -721,6 +721,8 @@
     <string name="chat_file_requires_code">"Verwende Code für diese Datei. Chat kann Bilder, Textdateien und PDFs mit extrahierbarem Text lesen."</string>
     <string name="chat_thinking">"Denke nach"</string>
     <string name="chat_thought">"Gedanken"</string>
+    <string name="chat_thoughts_not_returned">The provider did not return readable thoughts for this reply. The reasoning text is private on this endpoint, so there is nothing to show here.</string>
+    <string name="chat_thoughts_not_returned_tokens">The provider did not return readable thoughts for this reply. It used %1$d reasoning tokens, but the reasoning text is private on this endpoint, so there is nothing to show here. A Responses API provider can return a readable reasoning summary instead.</string>
     <string name="chat_settings_title">"Chat-Einstellungen"</string>
     <string name="chat_global_instructions">"Globale Chat-Anweisungen"</string>
     <string name="chat_global_instructions_summary">"Standardanleitung für alle Chats."</string>

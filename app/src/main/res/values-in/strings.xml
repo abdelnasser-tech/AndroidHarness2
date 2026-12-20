@@ -720,6 +720,8 @@
     <string name="chat_file_requires_code">"Gunakan Kode untuk berkas ini. Chat dapat membaca gambar, berkas teks, dan PDF dengan teks yang dapat diekstrak."</string>
     <string name="chat_thinking">"Pemikiran"</string>
     <string name="chat_thought">"Pemikiran"</string>
+    <string name="chat_thoughts_not_returned">The provider did not return readable thoughts for this reply. The reasoning text is private on this endpoint, so there is nothing to show here.</string>
+    <string name="chat_thoughts_not_returned_tokens">The provider did not return readable thoughts for this reply. It used %1$d reasoning tokens, but the reasoning text is private on this endpoint, so there is nothing to show here. A Responses API provider can return a readable reasoning summary instead.</string>
     <string name="chat_settings_title">"Setelan chat"</string>
     <string name="chat_settings_personalization">"Personalisasi"</string>
     <string name="chat_settings_personalization_desc">"Gunakan memori tersimpan dan instruksi chat ini."</string>

@@ -720,6 +720,8 @@
     <string name="chat_file_requires_code">"請在程式碼中使用此檔案。聊天可以讀取圖片、文字檔案以及可提取文字的 PDF。"</string>
     <string name="chat_thinking">"正在思考"</string>
     <string name="chat_thought">"思考過程"</string>
+    <string name="chat_thoughts_not_returned">The provider did not return readable thoughts for this reply. The reasoning text is private on this endpoint, so there is nothing to show here.</string>
+    <string name="chat_thoughts_not_returned_tokens">The provider did not return readable thoughts for this reply. It used %1$d reasoning tokens, but the reasoning text is private on this endpoint, so there is nothing to show here. A Responses API provider can return a readable reasoning summary instead.</string>
     <string name="chat_settings_title">"聊天設定"</string>
     <string name="chat_settings_personalization">"個性化"</string>
     <string name="chat_settings_personalization_desc">"使用已儲存的記憶和此聊天的指令。"</string>
