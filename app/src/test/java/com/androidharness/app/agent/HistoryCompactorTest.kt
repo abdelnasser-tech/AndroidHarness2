@@ -249,4 +249,26 @@ class HistoryCompactorTest {
         assertTrue(inputs.all { it.length <= HistoryCompactor.MAX_LARGE_INPUT_CHARS })
         assertTrue(inputs.size <= 4)
     }
+
+    @Test fun `oversized summary gets one compression pass over the summary only`() = runBlocking {
+        var calls = 0
+        val result = compact(provider { messages ->
+            calls++
+            if (messages.single().text.contains("Compress this summary"))
+                flowOf(StreamEvent.TextDelta("short summary"), StreamEvent.Done("stop"))
+            else flowOf(StreamEvent.TextDelta("s".repeat(30_000)), StreamEvent.Done("stop"))
+        }, history = listOf(ChatMessage(role = Role.USER, text = "small history")))
+        assertEquals("short summary", result)
+        assertEquals(2, calls)
+    }
+
+    @Test fun `summary still large after compression is accepted capped, not failed`() = runBlocking {
+        var calls = 0
+        val result = compact(provider {
+            calls++
+            flowOf(StreamEvent.TextDelta("s".repeat(60_000)), StreamEvent.Done("stop"))
+        }, history = listOf(ChatMessage(role = Role.USER, text = "small history")))
+        assertEquals(HistoryCompactor.MAX_ACCEPTED_SUMMARY_CHARS, result.length)
+        assertEquals(2, calls)
+    }
 }
