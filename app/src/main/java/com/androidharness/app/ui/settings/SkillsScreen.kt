@@ -194,12 +194,62 @@ fun SkillsScreen(
                 )
             }
         },
+        // Docked in the Scaffold bottom bar, not floated inside the padded
+        // content Box. The content padding already reserves FAB and system
+        // bar space, so a bottom-aligned toolbar in there plus its own
+        // navigationBarsPadding stacked both and floated far above the nav bar.
+        bottomBar = {
+            AnimatedVisibility(
+                selecting,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+            ) {
+                val actionable = skills.filter { it.name in chosen && it.source != SkillSource.BUNDLED }.map { it.name }
+                Surface(
+                    Modifier.fillMaxWidth().navigationBarsPadding()
+                        .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shadowElevation = 6.dp,
+                ) {
+                    Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        skillSelectionToolbarRows.forEach { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                row.forEach { action ->
+                                    when (action) {
+                                        SkillSelectionAction.ENABLE -> ToolbarAction(
+                                            Icons.Rounded.ToggleOn, stringResource(R.string.sk_turn_on),
+                                            chosen.isNotEmpty(), Modifier.weight(1f)) { bulkEnable(true) }
+                                        SkillSelectionAction.DISABLE -> ToolbarAction(
+                                            Icons.Rounded.ToggleOff, stringResource(R.string.sk_turn_off),
+                                            chosen.isNotEmpty(), Modifier.weight(1f)) { bulkEnable(false) }
+                                        SkillSelectionAction.MOVE -> ToolbarAction(
+                                            Icons.Rounded.DriveFileMove, stringResource(R.string.sk_move),
+                                            chosen.isNotEmpty(), Modifier.weight(1f)) {
+                                            if (actionable.isNotEmpty()) moveTargets = actionable
+                                            else scope.launch { snackbar.showSnackbar(context.getString(R.string.sk_move_readonly)) }
+                                        }
+                                        SkillSelectionAction.DELETE -> ToolbarAction(
+                                            Icons.Rounded.DeleteOutline, stringResource(R.string.settings_action_delete),
+                                            chosen.isNotEmpty(), Modifier.weight(1f)) {
+                                            if (actionable.isNotEmpty()) confirmDelete = actionable
+                                            else scope.launch { snackbar.showSnackbar(context.getString(R.string.sk_bundled_readonly)) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             LazyColumn(
                 Modifier.fillMaxSize().motionBlur(listState),
                 state = listState,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = if (selecting) 24.dp else 120.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 item(key = "controls") {
@@ -353,50 +403,6 @@ fun SkillsScreen(
                                     onLongClick = { selectMode = true; toggleSelected(skill.name) },
                                     onToggle = { toggle(skill, it) },
                                 )
-                            }
-                        }
-                    }
-                }
-            }
-            AnimatedVisibility(
-                selecting,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).navigationBarsPadding(),
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut(),
-            ) {
-                val actionable = skills.filter { it.name in chosen && it.source != SkillSource.BUNDLED }.map { it.name }
-                Surface(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    shape = RoundedCornerShape(28.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    shadowElevation = 6.dp,
-                ) {
-                    Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        skillSelectionToolbarRows.forEach { row ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                row.forEach { action ->
-                                    when (action) {
-                                        SkillSelectionAction.ENABLE -> ToolbarAction(
-                                            Icons.Rounded.ToggleOn, stringResource(R.string.sk_turn_on),
-                                            chosen.isNotEmpty(), Modifier.weight(1f)) { bulkEnable(true) }
-                                        SkillSelectionAction.DISABLE -> ToolbarAction(
-                                            Icons.Rounded.ToggleOff, stringResource(R.string.sk_turn_off),
-                                            chosen.isNotEmpty(), Modifier.weight(1f)) { bulkEnable(false) }
-                                        SkillSelectionAction.MOVE -> ToolbarAction(
-                                            Icons.Rounded.DriveFileMove, stringResource(R.string.sk_move),
-                                            chosen.isNotEmpty(), Modifier.weight(1f)) {
-                                            if (actionable.isNotEmpty()) moveTargets = actionable
-                                            else scope.launch { snackbar.showSnackbar(context.getString(R.string.sk_move_readonly)) }
-                                        }
-                                        SkillSelectionAction.DELETE -> ToolbarAction(
-                                            Icons.Rounded.DeleteOutline, stringResource(R.string.settings_action_delete),
-                                            chosen.isNotEmpty(), Modifier.weight(1f)) {
-                                            if (actionable.isNotEmpty()) confirmDelete = actionable
-                                            else scope.launch { snackbar.showSnackbar(context.getString(R.string.sk_bundled_readonly)) }
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
