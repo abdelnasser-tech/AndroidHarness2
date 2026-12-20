@@ -9,6 +9,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.nio.file.Files
 
 class SkillGroupsTest {
 
@@ -197,6 +198,32 @@ class SkillGroupsTest {
         assertEquals(SkillSource.PROJECT, meta.source)
         assertEquals("medical", meta.group)
         assertTrue(s.view("alpha").getOrThrow().content.contains("Project alpha."))
+    }
+
+    @Test fun `category symlink views do not duplicate canonical skills`() {
+        val user = tmp.newFolder("user")
+        val alpha = writeSkill(user, "alpha", "Canonical alpha.")
+        writeSkill(user, "beta", "Canonical beta.")
+        val category = File(user, "_categories/medical").apply { mkdirs() }
+        val alphaView = File(category, "alpha")
+        val betaView = File(category, "beta")
+        Files.createSymbolicLink(alphaView.toPath(), alpha.toPath())
+        Files.createSymbolicLink(betaView.toPath(), File(user, "beta").toPath())
+        // A copied skill under an underscore view container is also ignored.
+        writeSkill(user, "_categories/copied/gamma", "View gamma.")
+        // A direct symlinked skill directory outside _categories is ignored too.
+        Files.createSymbolicLink(File(user, "alpha-link").toPath(), alpha.toPath())
+
+        val s = store(user)
+        val listed = s.list().associateBy { it.name }
+        assertEquals(setOf("alpha", "beta"), listed.keys)
+        assertEquals(0, listed.getValue("alpha").duplicateCount)
+        assertEquals("", listed.getValue("alpha").group)
+        assertTrue(s.view("alpha").getOrThrow().content.contains("Canonical alpha."))
+        assertEquals(emptyList<String>(), s.userGroups())
+        assertTrue(Files.isSymbolicLink(alphaView.toPath()))
+        assertTrue(Files.isSymbolicLink(betaView.toPath()))
+        assertTrue(File(user, "alpha/SKILL.md").isFile)
     }
 
     @Test fun `invalid group names are rejected`() {

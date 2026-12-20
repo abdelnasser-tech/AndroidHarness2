@@ -1,6 +1,7 @@
 package com.androidharness.app.skills
 
 import java.io.File
+import java.nio.file.Files
 
 /**
  * Three-layer skill tree. Project wins, then user, then bundled.
@@ -278,6 +279,11 @@ class SkillStore(
         fun walk(dir: File, prefix: String, depth: Int) {
             dir.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith(".") }
                 .sortedBy { it.name }.forEach { child ->
+                    // Category views such as _categories/<category>/<name>
+                    // are organization links, not real groups. Never list,
+                    // move, rename, or delete through them.
+                    if (Files.isSymbolicLink(child.toPath())) return@forEach
+                    if (child.name.startsWith("_") && !File(child, "SKILL.md").isFile) return@forEach
                     if (File(child, "SKILL.md").isFile) return@forEach
                     val rel = if (prefix.isEmpty()) child.name else "$prefix/${child.name}"
                     // A folder counts as a group when it is empty (just
@@ -695,8 +701,15 @@ class SkillStore(
                 .sortedBy { it.name }
                 .forEach { child ->
                     // Do not follow symlinks: a linked folder could loop or
-                    // pull skills in from outside the layer.
+                    // pull skills in from outside the layer. This also keeps
+                    // canonical top-level skills from reappearing through
+                    // category symlink views as grouped duplicates.
+                    if (Files.isSymbolicLink(child.toPath())) return@forEach
                     if (child.canonicalFile.parentFile?.canonicalPath != current.canonicalPath) return@forEach
+                    // Underscore containers are views or metadata, for
+                    // example _categories. A real underscore skill folder
+                    // with its own SKILL.md still loads.
+                    if (child.name.startsWith("_") && !File(child, "SKILL.md").isFile) return@forEach
                     val rel = if (prefix.isEmpty()) child.name else "$prefix/${child.name}"
                     val skillMd = File(child, "SKILL.md")
                     if (!skillMd.isFile) {
