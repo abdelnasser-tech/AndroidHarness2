@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">Warna granular</string>
+    <string name="theme_granular_hint">Ganti mana-mana elemen tunggal. Penggantian mengatasi warna kertas dinding, palet dan AMOLED. Elemen yang belum ditetapkan terus mengikuti tema anda.</string>
+    <string name="theme_granular_search">Cari elemen</string>
+    <string name="theme_granular_default">Lalai tema</string>
+    <string name="theme_granular_reset_all">Set semula semua</string>
+    <string name="theme_granular_reset_element">Set semula elemen ini</string>
+    <string name="theme_granular_presets">Pratetap</string>
+    <string name="theme_granular_import_export">Import / eksport JSON</string>
+    <string name="theme_granular_export_hint">Salin JSON ini untuk berkongsi atau membuat sandaran penggantian anda, atau tampal satu dan importnya.</string>
+    <string name="theme_granular_copy">Salin</string>
+    <string name="theme_granular_import">Import</string>
+    <string name="theme_granular_import_error">JSON itu bukan eksport warna granular yang sah.</string>
+    <string name="theme_granular_hex">Hex (#RRGGBB atau #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">Masukkan 6 atau 8 digit hex.</string>
+    <string name="theme_granular_alpha">Alfa</string>
+    <string name="theme_granular_red">Merah</string>
+    <string name="theme_granular_green">Hijau</string>
+    <string name="theme_granular_blue">Biru</string>
+    <string name="theme_granular_contrast_warning">Kontras rendah terhadap %1$s: %2$s kepada 1. Teks memerlukan kira-kira 4.5 kepada 1 untuk kekal boleh dibaca.</string>
+    <string name="theme_granular_preview">Pratonton langsung</string>
+    <string name="theme_granular_preview_user">Gelembung pengguna</string>
+    <string name="theme_granular_preview_assistant">Balasan pembantu dengan pautan</string>
+    <string name="theme_granular_preview_code">blok kod</string>
+    <string name="theme_granular_overrides_count">%1$d penggantian aktif</string>
+</resources>

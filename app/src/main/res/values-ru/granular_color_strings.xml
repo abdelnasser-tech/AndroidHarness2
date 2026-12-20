@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">Детальные цвета</string>
+    <string name="theme_granular_hint">Переопределите любой отдельный элемент. Переопределения имеют приоритет над цветами обоев, палитрами и AMOLED. Незаданные элементы продолжают следовать вашей теме.</string>
+    <string name="theme_granular_search">Поиск элементов</string>
+    <string name="theme_granular_default">По умолчанию для темы</string>
+    <string name="theme_granular_reset_all">Сбросить всё</string>
+    <string name="theme_granular_reset_element">Сбросить этот элемент</string>
+    <string name="theme_granular_presets">Пресеты</string>
+    <string name="theme_granular_import_export">Импорт / экспорт JSON</string>
+    <string name="theme_granular_export_hint">Скопируйте этот JSON, чтобы поделиться переопределениями или создать резервную копию, или вставьте один и импортируйте его.</string>
+    <string name="theme_granular_copy">Копировать</string>
+    <string name="theme_granular_import">Импортировать</string>
+    <string name="theme_granular_import_error">Этот JSON не является действительным экспортом детальных цветов.</string>
+    <string name="theme_granular_hex">Hex (#RRGGBB или #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">Введите 6 или 8 шестнадцатеричных цифр.</string>
+    <string name="theme_granular_alpha">Альфа</string>
+    <string name="theme_granular_red">Красный</string>
+    <string name="theme_granular_green">Зелёный</string>
+    <string name="theme_granular_blue">Синий</string>
+    <string name="theme_granular_contrast_warning">Низкий контраст относительно %1$s: %2$s к 1. Для сохранения читаемости тексту нужно около 4,5 к 1.</string>
+    <string name="theme_granular_preview">Предпросмотр в реальном времени</string>
+    <string name="theme_granular_preview_user">Пузырь пользователя</string>
+    <string name="theme_granular_preview_assistant">Ответ помощника со ссылкой</string>
+    <string name="theme_granular_preview_code">блок кода</string>
+    <string name="theme_granular_overrides_count">Активно переопределений: %1$d</string>
+</resources>

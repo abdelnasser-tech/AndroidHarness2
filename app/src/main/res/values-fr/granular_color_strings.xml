@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">Couleurs granulaires</string>
+    <string name="theme_granular_hint">Remplacez n\'importe quel élément individuel. Les remplacements priment sur les couleurs du fond d\'écran, les palettes et AMOLED. Les éléments non définis continuent de suivre votre thème.</string>
+    <string name="theme_granular_search">Rechercher des éléments</string>
+    <string name="theme_granular_default">Valeur par défaut du thème</string>
+    <string name="theme_granular_reset_all">Tout réinitialiser</string>
+    <string name="theme_granular_reset_element">Réinitialiser cet élément</string>
+    <string name="theme_granular_presets">Préréglages</string>
+    <string name="theme_granular_import_export">Importer / exporter JSON</string>
+    <string name="theme_granular_export_hint">Copiez ce JSON pour partager ou sauvegarder vos remplacements, ou collez-en un et importez-le.</string>
+    <string name="theme_granular_copy">Copier</string>
+    <string name="theme_granular_import">Importer</string>
+    <string name="theme_granular_import_error">Ce JSON n\'est pas un export valide de couleurs granulaires.</string>
+    <string name="theme_granular_hex">Hex (#RRGGBB ou #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">Saisissez 6 ou 8 chiffres hexadécimaux.</string>
+    <string name="theme_granular_alpha">Alpha</string>
+    <string name="theme_granular_red">Rouge</string>
+    <string name="theme_granular_green">Vert</string>
+    <string name="theme_granular_blue">Bleu</string>
+    <string name="theme_granular_contrast_warning">Contraste faible par rapport à %1$s : %2$s pour 1. Le texte a besoin d\'environ 4,5 pour 1 pour rester lisible.</string>
+    <string name="theme_granular_preview">Aperçu en direct</string>
+    <string name="theme_granular_preview_user">Bulle utilisateur</string>
+    <string name="theme_granular_preview_assistant">Réponse de l\'assistant avec un lien</string>
+    <string name="theme_granular_preview_code">bloc de code</string>
+    <string name="theme_granular_overrides_count">%1$d remplacements actifs</string>
+</resources>

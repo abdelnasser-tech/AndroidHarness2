@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">詳細カラー</string>
+    <string name="theme_granular_hint">個々の要素を上書きします。上書きは壁紙の色、パレット、AMOLED より優先されます。未設定の要素はテーマに従い続けます。</string>
+    <string name="theme_granular_search">要素を検索</string>
+    <string name="theme_granular_default">テーマのデフォルト</string>
+    <string name="theme_granular_reset_all">すべてリセット</string>
+    <string name="theme_granular_reset_element">この要素をリセット</string>
+    <string name="theme_granular_presets">プリセット</string>
+    <string name="theme_granular_import_export">JSON をインポート / エクスポート</string>
+    <string name="theme_granular_export_hint">この JSON をコピーして上書きを共有またはバックアップするか、貼り付けてインポートしてください。</string>
+    <string name="theme_granular_copy">コピー</string>
+    <string name="theme_granular_import">インポート</string>
+    <string name="theme_granular_import_error">その JSON は有効な詳細カラーのエクスポートではありません。</string>
+    <string name="theme_granular_hex">Hex (#RRGGBB または #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">16進数を6桁または8桁入力してください。</string>
+    <string name="theme_granular_alpha">アルファ</string>
+    <string name="theme_granular_red">赤</string>
+    <string name="theme_granular_green">緑</string>
+    <string name="theme_granular_blue">青</string>
+    <string name="theme_granular_contrast_warning">%1$s に対するコントラストが低いです: %2$s 対 1。テキストが読みやすい状態を保つには約 4.5 対 1 が必要です。</string>
+    <string name="theme_granular_preview">ライブプレビュー</string>
+    <string name="theme_granular_preview_user">ユーザーバブル</string>
+    <string name="theme_granular_preview_assistant">リンク付きのアシスタントの返信</string>
+    <string name="theme_granular_preview_code">コードブロック</string>
+    <string name="theme_granular_overrides_count">%1$d 件の上書きが有効</string>
+</resources>

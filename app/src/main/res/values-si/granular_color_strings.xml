@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">සියුම් වර්ණ</string>
+    <string name="theme_granular_hint">ඕනෑම තනි මූලද්‍රව්‍යයක් අභිබවා යන්න. අභිබවා යෑම් වෝල්පේපර් වර්ණ, පැලට් සහ AMOLED වලට වඩා ප්‍රමුඛ වේ. සකසා නැති මූලද්‍රව්‍ය ඔබේ තේමාව අනුගමනය කරමින් පවතී.</string>
+    <string name="theme_granular_search">මූලද්‍රව්‍ය සොයන්න</string>
+    <string name="theme_granular_default">තේමා පෙරනිමිය</string>
+    <string name="theme_granular_reset_all">සියල්ල යළි සකසන්න</string>
+    <string name="theme_granular_reset_element">මෙම මූලද්‍රව්‍යය යළි සකසන්න</string>
+    <string name="theme_granular_presets">පෙරසිටුවම්</string>
+    <string name="theme_granular_import_export">JSON ආයාත / අපනයනය</string>
+    <string name="theme_granular_export_hint">ඔබේ අභිබවා යෑම් බෙදා ගැනීමට හෝ උපස්ථ කිරීමට මෙම JSON පිටපත් කරන්න, නැතහොත් එකක් අලවා ආයාත කරන්න.</string>
+    <string name="theme_granular_copy">පිටපත් කරන්න</string>
+    <string name="theme_granular_import">ආයාත කරන්න</string>
+    <string name="theme_granular_import_error">එම JSON එක වලංගු සියුම් වර්ණ අපනයනයක් නොවේ.</string>
+    <string name="theme_granular_hex">හෙක්ස් (#RRGGBB හෝ #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">හෙක්ස් ඉලක්කම් 6ක් හෝ 8ක් ඇතුළත් කරන්න.</string>
+    <string name="theme_granular_alpha">ඇල්ෆා</string>
+    <string name="theme_granular_red">රතු</string>
+    <string name="theme_granular_green">කොළ</string>
+    <string name="theme_granular_blue">නිල්</string>
+    <string name="theme_granular_contrast_warning">%1$s ට එරෙහිව අඩු ප්‍රතිවිරුද්ධතාව: %2$s ට 1. කියවිය හැකි ලෙස පැවතීමට පෙළට ආසන්න වශයෙන් 4.5 ට 1 ක් අවශ්‍ය වේ.</string>
+    <string name="theme_granular_preview">සජීවී පෙරදසුන</string>
+    <string name="theme_granular_preview_user">පරිශීලක බුබුල</string>
+    <string name="theme_granular_preview_assistant">සබැඳියක් සහිත සහායක පිළිතුර</string>
+    <string name="theme_granular_preview_code">කේත කොටස</string>
+    <string name="theme_granular_overrides_count">%1$d අභිබවා යෑම් සක්‍රීයයි</string>
+</resources>

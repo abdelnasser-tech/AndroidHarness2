@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">Cores granulares</string>
+    <string name="theme_granular_hint">Substitua qualquer elemento individual. As substituições têm prioridade sobre as cores do papel de parede, paletas e AMOLED. Elementos não definidos continuam seguindo seu tema.</string>
+    <string name="theme_granular_search">Pesquisar elementos</string>
+    <string name="theme_granular_default">Padrão do tema</string>
+    <string name="theme_granular_reset_all">Redefinir tudo</string>
+    <string name="theme_granular_reset_element">Redefinir este elemento</string>
+    <string name="theme_granular_presets">Predefinições</string>
+    <string name="theme_granular_import_export">Importar / exportar JSON</string>
+    <string name="theme_granular_export_hint">Copie este JSON para compartilhar ou fazer backup das suas substituições, ou cole um e importe-o.</string>
+    <string name="theme_granular_copy">Copiar</string>
+    <string name="theme_granular_import">Importar</string>
+    <string name="theme_granular_import_error">Esse JSON não é uma exportação válida de cores granulares.</string>
+    <string name="theme_granular_hex">Hex (#RRGGBB ou #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">Insira 6 ou 8 dígitos hexadecimais.</string>
+    <string name="theme_granular_alpha">Alfa</string>
+    <string name="theme_granular_red">Vermelho</string>
+    <string name="theme_granular_green">Verde</string>
+    <string name="theme_granular_blue">Azul</string>
+    <string name="theme_granular_contrast_warning">Contraste baixo em relação a %1$s: %2$s para 1. O texto precisa de cerca de 4,5 para 1 para continuar legível.</string>
+    <string name="theme_granular_preview">Pré-visualização ao vivo</string>
+    <string name="theme_granular_preview_user">Balão do usuário</string>
+    <string name="theme_granular_preview_assistant">Resposta do assistente com um link</string>
+    <string name="theme_granular_preview_code">bloco de código</string>
+    <string name="theme_granular_overrides_count">%1$d substituições ativas</string>
+</resources>

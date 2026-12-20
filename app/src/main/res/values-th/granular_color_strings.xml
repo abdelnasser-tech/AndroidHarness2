@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">สีแบบละเอียด</string>
+    <string name="theme_granular_hint">แทนที่องค์ประกอบเดี่ยวใดๆ การแทนที่จะมีลำดับความสำคัญเหนือสีวอลเปเปอร์ จานสี และ AMOLED องค์ประกอบที่ไม่ได้ตั้งค่าจะยังคงเป็นไปตามธีมของคุณ</string>
+    <string name="theme_granular_search">ค้นหาองค์ประกอบ</string>
+    <string name="theme_granular_default">ค่าเริ่มต้นของธีม</string>
+    <string name="theme_granular_reset_all">รีเซ็ตทั้งหมด</string>
+    <string name="theme_granular_reset_element">รีเซ็ตองค์ประกอบนี้</string>
+    <string name="theme_granular_presets">ค่าที่ตั้งไว้ล่วงหน้า</string>
+    <string name="theme_granular_import_export">นำเข้า / ส่งออก JSON</string>
+    <string name="theme_granular_export_hint">คัดลอก JSON นี้เพื่อแชร์หรือสำรองการแทนที่ของคุณ หรือวางหนึ่งรายการแล้วนำเข้า</string>
+    <string name="theme_granular_copy">คัดลอก</string>
+    <string name="theme_granular_import">นำเข้า</string>
+    <string name="theme_granular_import_error">JSON นั้นไม่ใช่การส่งออกสีแบบละเอียดที่ถูกต้อง</string>
+    <string name="theme_granular_hex">Hex (#RRGGBB หรือ #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">ป้อนเลขฐานสิบหก 6 หรือ 8 หลัก</string>
+    <string name="theme_granular_alpha">อัลฟา</string>
+    <string name="theme_granular_red">แดง</string>
+    <string name="theme_granular_green">เขียว</string>
+    <string name="theme_granular_blue">น้ำเงิน</string>
+    <string name="theme_granular_contrast_warning">คอนทราสต์ต่ำเมื่อเทียบกับ %1$s: %2$s ต่อ 1 ข้อความต้องมีประมาณ 4.5 ต่อ 1 จึงจะอ่านได้</string>
+    <string name="theme_granular_preview">ตัวอย่างสด</string>
+    <string name="theme_granular_preview_user">ฟองผู้ใช้</string>
+    <string name="theme_granular_preview_assistant">คำตอบของผู้ช่วยพร้อมลิงก์</string>
+    <string name="theme_granular_preview_code">บล็อกโค้ด</string>
+    <string name="theme_granular_overrides_count">การแทนที่ %1$d รายการเปิดใช้งานอยู่</string>
+</resources>

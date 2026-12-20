@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">細粒度顏色</string>
+    <string name="theme_granular_hint">覆寫任何單一元素。覆寫優先於桌布顏色、調色盤和 AMOLED。未設定的元素會繼續跟隨您的主題。</string>
+    <string name="theme_granular_search">搜尋元素</string>
+    <string name="theme_granular_default">主題預設值</string>
+    <string name="theme_granular_reset_all">全部重設</string>
+    <string name="theme_granular_reset_element">重設此元素</string>
+    <string name="theme_granular_presets">預設集</string>
+    <string name="theme_granular_import_export">匯入 / 匯出 JSON</string>
+    <string name="theme_granular_export_hint">複製此 JSON 以分享或備份您的覆寫，或貼上一個並匯入。</string>
+    <string name="theme_granular_copy">複製</string>
+    <string name="theme_granular_import">匯入</string>
+    <string name="theme_granular_import_error">該 JSON 不是有效的細粒度顏色匯出。</string>
+    <string name="theme_granular_hex">十六進位 (#RRGGBB 或 #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">請輸入 6 或 8 位十六進位數字。</string>
+    <string name="theme_granular_alpha">Alpha（透明度）</string>
+    <string name="theme_granular_red">紅色</string>
+    <string name="theme_granular_green">綠色</string>
+    <string name="theme_granular_blue">藍色</string>
+    <string name="theme_granular_contrast_warning">與 %1$s 的對比度低：%2$s 比 1。文字需要約 4.5 比 1 才能保持可讀。</string>
+    <string name="theme_granular_preview">即時預覽</string>
+    <string name="theme_granular_preview_user">使用者氣泡</string>
+    <string name="theme_granular_preview_assistant">附連結的助理回覆</string>
+    <string name="theme_granular_preview_code">程式碼區塊</string>
+    <string name="theme_granular_overrides_count">%1$d 個覆寫已啟用</string>
+</resources>

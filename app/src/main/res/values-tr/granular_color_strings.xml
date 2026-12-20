@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">Ayrıntılı renkler</string>
+    <string name="theme_granular_hint">Tek bir öğeyi geçersiz kılın. Geçersiz kılmalar, duvar kağıdı renklerine, paletlere ve AMOLED\'e göre önceliklidir. Ayarlanmamış öğeler temanızı izlemeye devam eder.</string>
+    <string name="theme_granular_search">Öğeleri ara</string>
+    <string name="theme_granular_default">Tema varsayılanı</string>
+    <string name="theme_granular_reset_all">Tümünü sıfırla</string>
+    <string name="theme_granular_reset_element">Bu öğeyi sıfırla</string>
+    <string name="theme_granular_presets">Hazır ayarlar</string>
+    <string name="theme_granular_import_export">JSON içe / dışa aktar</string>
+    <string name="theme_granular_export_hint">Geçersiz kılmalarınızı paylaşmak veya yedeklemek için bu JSON\'u kopyalayın ya da bir tane yapıştırıp içe aktarın.</string>
+    <string name="theme_granular_copy">Kopyala</string>
+    <string name="theme_granular_import">İçe aktar</string>
+    <string name="theme_granular_import_error">Bu JSON, geçerli bir ayrıntılı renk dışa aktarımı değil.</string>
+    <string name="theme_granular_hex">Hex (#RRGGBB veya #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">6 veya 8 onaltılık basamak girin.</string>
+    <string name="theme_granular_alpha">Alfa</string>
+    <string name="theme_granular_red">Kırmızı</string>
+    <string name="theme_granular_green">Yeşil</string>
+    <string name="theme_granular_blue">Mavi</string>
+    <string name="theme_granular_contrast_warning">%1$s öğesine karşı düşük kontrast: %2$s : 1. Metnin okunabilir kalması için yaklaşık 4,5 : 1 gerekir.</string>
+    <string name="theme_granular_preview">Canlı önizleme</string>
+    <string name="theme_granular_preview_user">Kullanıcı balonu</string>
+    <string name="theme_granular_preview_assistant">Bağlantılı asistan yanıtı</string>
+    <string name="theme_granular_preview_code">kod bloğu</string>
+    <string name="theme_granular_overrides_count">%1$d geçersiz kılma etkin</string>
+</resources>

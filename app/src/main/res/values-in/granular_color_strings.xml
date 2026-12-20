@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">Warna granular</string>
+    <string name="theme_granular_hint">Timpa elemen tunggal apa pun. Penimpaan mengalahkan warna wallpaper, palet, dan AMOLED. Elemen yang belum diatur tetap mengikuti tema Anda.</string>
+    <string name="theme_granular_search">Cari elemen</string>
+    <string name="theme_granular_default">Default tema</string>
+    <string name="theme_granular_reset_all">Atur ulang semua</string>
+    <string name="theme_granular_reset_element">Atur ulang elemen ini</string>
+    <string name="theme_granular_presets">Preset</string>
+    <string name="theme_granular_import_export">Impor / ekspor JSON</string>
+    <string name="theme_granular_export_hint">Salin JSON ini untuk membagikan atau mencadangkan penimpaan Anda, atau tempel salah satu dan impor.</string>
+    <string name="theme_granular_copy">Salin</string>
+    <string name="theme_granular_import">Impor</string>
+    <string name="theme_granular_import_error">JSON itu bukan ekspor warna granular yang valid.</string>
+    <string name="theme_granular_hex">Hex (#RRGGBB atau #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">Masukkan 6 atau 8 digit hex.</string>
+    <string name="theme_granular_alpha">Alfa</string>
+    <string name="theme_granular_red">Merah</string>
+    <string name="theme_granular_green">Hijau</string>
+    <string name="theme_granular_blue">Biru</string>
+    <string name="theme_granular_contrast_warning">Kontras rendah terhadap %1$s: %2$s banding 1. Teks memerlukan sekitar 4,5 banding 1 agar tetap terbaca.</string>
+    <string name="theme_granular_preview">Pratinjau langsung</string>
+    <string name="theme_granular_preview_user">Gelembung pengguna</string>
+    <string name="theme_granular_preview_assistant">Balasan asisten dengan tautan</string>
+    <string name="theme_granular_preview_code">blok kode</string>
+    <string name="theme_granular_overrides_count">%1$d penimpaan aktif</string>
+</resources>

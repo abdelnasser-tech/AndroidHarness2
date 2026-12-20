@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">Colores granulares</string>
+    <string name="theme_granular_hint">Sobrescribe cualquier elemento individual. Las sobrescrituras prevalecen sobre los colores del fondo, las paletas y AMOLED. Los elementos sin configurar siguen tu tema.</string>
+    <string name="theme_granular_search">Buscar elementos</string>
+    <string name="theme_granular_default">Predeterminado del tema</string>
+    <string name="theme_granular_reset_all">Restablecer todo</string>
+    <string name="theme_granular_reset_element">Restablecer este elemento</string>
+    <string name="theme_granular_presets">Preajustes</string>
+    <string name="theme_granular_import_export">Importar / exportar JSON</string>
+    <string name="theme_granular_export_hint">Copia este JSON para compartir o respaldar tus sobrescrituras, o pega uno e impórtalo.</string>
+    <string name="theme_granular_copy">Copiar</string>
+    <string name="theme_granular_import">Importar</string>
+    <string name="theme_granular_import_error">Ese JSON no es una exportación válida de colores granulares.</string>
+    <string name="theme_granular_hex">Hex (#RRGGBB o #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">Introduce 6 u 8 dígitos hexadecimales.</string>
+    <string name="theme_granular_alpha">Alfa</string>
+    <string name="theme_granular_red">Rojo</string>
+    <string name="theme_granular_green">Verde</string>
+    <string name="theme_granular_blue">Azul</string>
+    <string name="theme_granular_contrast_warning">Contraste bajo frente a %1$s: %2$s a 1. El texto necesita aproximadamente 4,5 a 1 para seguir siendo legible.</string>
+    <string name="theme_granular_preview">Vista previa en vivo</string>
+    <string name="theme_granular_preview_user">Burbuja del usuario</string>
+    <string name="theme_granular_preview_assistant">Respuesta del asistente con un enlace</string>
+    <string name="theme_granular_preview_code">bloque de código</string>
+    <string name="theme_granular_overrides_count">%1$d sobrescrituras activas</string>
+</resources>

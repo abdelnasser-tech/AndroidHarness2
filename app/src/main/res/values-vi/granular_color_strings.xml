@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">Màu chi tiết</string>
+    <string name="theme_granular_hint">Ghi đè bất kỳ phần tử đơn lẻ nào. Các ghi đè được ưu tiên hơn màu hình nền, bảng màu và AMOLED. Các phần tử chưa đặt vẫn tiếp tục theo chủ đề của bạn.</string>
+    <string name="theme_granular_search">Tìm kiếm phần tử</string>
+    <string name="theme_granular_default">Mặc định của chủ đề</string>
+    <string name="theme_granular_reset_all">Đặt lại tất cả</string>
+    <string name="theme_granular_reset_element">Đặt lại phần tử này</string>
+    <string name="theme_granular_presets">Cài đặt sẵn</string>
+    <string name="theme_granular_import_export">Nhập / xuất JSON</string>
+    <string name="theme_granular_export_hint">Sao chép JSON này để chia sẻ hoặc sao lưu các ghi đè của bạn, hoặc dán một JSON và nhập nó.</string>
+    <string name="theme_granular_copy">Sao chép</string>
+    <string name="theme_granular_import">Nhập</string>
+    <string name="theme_granular_import_error">JSON đó không phải là bản xuất màu chi tiết hợp lệ.</string>
+    <string name="theme_granular_hex">Hex (#RRGGBB hoặc #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">Nhập 6 hoặc 8 chữ số thập lục phân.</string>
+    <string name="theme_granular_alpha">Alpha</string>
+    <string name="theme_granular_red">Đỏ</string>
+    <string name="theme_granular_green">Xanh lục</string>
+    <string name="theme_granular_blue">Xanh dương</string>
+    <string name="theme_granular_contrast_warning">Độ tương phản thấp so với %1$s: %2$s trên 1. Văn bản cần khoảng 4,5 trên 1 để vẫn dễ đọc.</string>
+    <string name="theme_granular_preview">Xem trước trực tiếp</string>
+    <string name="theme_granular_preview_user">Bong bóng người dùng</string>
+    <string name="theme_granular_preview_assistant">Phản hồi của trợ lý kèm liên kết</string>
+    <string name="theme_granular_preview_code">khối mã</string>
+    <string name="theme_granular_overrides_count">%1$d ghi đè đang hoạt động</string>
+</resources>

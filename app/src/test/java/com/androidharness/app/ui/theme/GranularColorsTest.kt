@@ -111,7 +111,7 @@ class GranularColorsTest {
         GranularColorElement.entries.forEach { element ->
             assertNotNull(element.name, scheme.granularDefault(element, StatusLight))
         }
-        assertEquals(44, GranularColorElement.entries.size)
+        assertEquals(45, GranularColorElement.entries.size)
         assertEquals(Color(0xFF101010).toArgb().toLong() and 0xFFFFFFFF, 0xFF101010)
     }
 

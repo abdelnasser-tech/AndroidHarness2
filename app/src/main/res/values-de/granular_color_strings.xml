@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">Granulare Farben</string>
+    <string name="theme_granular_hint">Überschreibe jedes einzelne Element. Überschreibungen haben Vorrang vor Hintergrundfarben, Paletten und AMOLED. Nicht gesetzte Elemente folgen weiterhin deinem Theme.</string>
+    <string name="theme_granular_search">Elemente suchen</string>
+    <string name="theme_granular_default">Theme-Standard</string>
+    <string name="theme_granular_reset_all">Alle zurücksetzen</string>
+    <string name="theme_granular_reset_element">Dieses Element zurücksetzen</string>
+    <string name="theme_granular_presets">Voreinstellungen</string>
+    <string name="theme_granular_import_export">JSON importieren / exportieren</string>
+    <string name="theme_granular_export_hint">Kopiere dieses JSON, um deine Überschreibungen zu teilen oder zu sichern, oder füge eines ein und importiere es.</string>
+    <string name="theme_granular_copy">Kopieren</string>
+    <string name="theme_granular_import">Importieren</string>
+    <string name="theme_granular_import_error">Dieses JSON ist kein gültiger Export granularer Farben.</string>
+    <string name="theme_granular_hex">Hex (#RRGGBB oder #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">Gib 6 oder 8 Hex-Ziffern ein.</string>
+    <string name="theme_granular_alpha">Alpha</string>
+    <string name="theme_granular_red">Rot</string>
+    <string name="theme_granular_green">Grün</string>
+    <string name="theme_granular_blue">Blau</string>
+    <string name="theme_granular_contrast_warning">Geringer Kontrast zu %1$s: %2$s zu 1. Text braucht etwa 4,5 zu 1, um lesbar zu bleiben.</string>
+    <string name="theme_granular_preview">Live-Vorschau</string>
+    <string name="theme_granular_preview_user">Benutzerblase</string>
+    <string name="theme_granular_preview_assistant">Assistentenantwort mit Link</string>
+    <string name="theme_granular_preview_code">Codeblock</string>
+    <string name="theme_granular_overrides_count">%1$d Überschreibungen aktiv</string>
+</resources>

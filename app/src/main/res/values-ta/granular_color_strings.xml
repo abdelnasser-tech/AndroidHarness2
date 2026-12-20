@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">நுண்ணிய வண்ணங்கள்</string>
+    <string name="theme_granular_hint">எந்தவொரு தனி உறுப்பையும் மேலெழுதவும். மேலெழுதல்கள் வால்பேப்பர் வண்ணங்கள், தட்டுகள் மற்றும் AMOLED ஐ விட முன்னுரிமை பெறுகின்றன. அமைக்கப்படாத உறுப்புகள் உங்கள் தீமைத் தொடர்ந்து பின்பற்றும்.</string>
+    <string name="theme_granular_search">உறுப்புகளைத் தேடு</string>
+    <string name="theme_granular_default">தீம் இயல்புநிலை</string>
+    <string name="theme_granular_reset_all">அனைத்தையும் மீட்டமை</string>
+    <string name="theme_granular_reset_element">இந்த உறுப்பை மீட்டமை</string>
+    <string name="theme_granular_presets">முன்னமைவுகள்</string>
+    <string name="theme_granular_import_export">JSON இறக்குமதி / ஏற்றுமதி</string>
+    <string name="theme_granular_export_hint">உங்கள் மேலெழுதல்களைப் பகிர அல்லது காப்புப் பிரதி எடுக்க இந்த JSON ஐ நகலெடுக்கவும், அல்லது ஒன்றை ஒட்டி இறக்குமதி செய்யவும்.</string>
+    <string name="theme_granular_copy">நகலெடு</string>
+    <string name="theme_granular_import">இறக்குமதி செய்</string>
+    <string name="theme_granular_import_error">அந்த JSON சரியான நுண்ணிய வண்ண ஏற்றுமதி அல்ல.</string>
+    <string name="theme_granular_hex">ஹெக்ஸ் (#RRGGBB அல்லது #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">6 அல்லது 8 ஹெக்ஸ் இலக்கங்களை உள்ளிடவும்.</string>
+    <string name="theme_granular_alpha">ஆல்பா</string>
+    <string name="theme_granular_red">சிவப்பு</string>
+    <string name="theme_granular_green">பச்சை</string>
+    <string name="theme_granular_blue">நீலம்</string>
+    <string name="theme_granular_contrast_warning">%1$s க்கு எதிராக குறைந்த மாறுபாடு: %2$s : 1. உரை படிக்கக்கூடியதாக இருக்க சுமார் 4.5 : 1 தேவை.</string>
+    <string name="theme_granular_preview">நேரடி முன்னோட்டம்</string>
+    <string name="theme_granular_preview_user">பயனர் குமிழ்</string>
+    <string name="theme_granular_preview_assistant">இணைப்புடன் உதவியாளர் பதில்</string>
+    <string name="theme_granular_preview_code">குறியீட்டுத் தொகுதி</string>
+    <string name="theme_granular_overrides_count">%1$d மேலெழுதல்கள் செயலில் உள்ளன</string>
+</resources>

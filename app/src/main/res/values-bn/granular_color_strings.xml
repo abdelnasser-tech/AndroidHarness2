@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">সূক্ষ্ম রঙ</string>
+    <string name="theme_granular_hint">যেকোনো একক উপাদান ওভাররাইড করুন। ওভাররাইড ওয়ালপেপারের রঙ, প্যালেট এবং AMOLED-এর উপর প্রাধান্য পায়। সেট না করা উপাদানগুলি আপনার থিম অনুসরণ করতে থাকবে।</string>
+    <string name="theme_granular_search">উপাদান খুঁজুন</string>
+    <string name="theme_granular_default">থিম ডিফল্ট</string>
+    <string name="theme_granular_reset_all">সব রিসেট করুন</string>
+    <string name="theme_granular_reset_element">এই উপাদানটি রিসেট করুন</string>
+    <string name="theme_granular_presets">প্রিসেট</string>
+    <string name="theme_granular_import_export">JSON আমদানি / রপ্তানি</string>
+    <string name="theme_granular_export_hint">আপনার ওভাররাইড শেয়ার বা ব্যাকআপ করতে এই JSON কপি করুন, অথবা একটি পেস্ট করে আমদানি করুন।</string>
+    <string name="theme_granular_copy">কপি করুন</string>
+    <string name="theme_granular_import">আমদানি করুন</string>
+    <string name="theme_granular_import_error">ওই JSON একটি বৈধ সূক্ষ্ম রঙের রপ্তানি নয়।</string>
+    <string name="theme_granular_hex">হেক্স (#RRGGBB বা #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">6 বা 8টি হেক্স ডিজিট লিখুন।</string>
+    <string name="theme_granular_alpha">আলফা</string>
+    <string name="theme_granular_red">লাল</string>
+    <string name="theme_granular_green">সবুজ</string>
+    <string name="theme_granular_blue">নীল</string>
+    <string name="theme_granular_contrast_warning">%1$s-এর বিপরীতে কম কনট্রাস্ট: %2$s : 1। পাঠযোগ্য থাকতে পাঠ্যের প্রায় 4.5 : 1 প্রয়োজন।</string>
+    <string name="theme_granular_preview">লাইভ প্রিভিউ</string>
+    <string name="theme_granular_preview_user">ব্যবহারকারীর বাবল</string>
+    <string name="theme_granular_preview_assistant">লিঙ্কসহ সহকারীর উত্তর</string>
+    <string name="theme_granular_preview_code">কোড ব্লক</string>
+    <string name="theme_granular_overrides_count">%1$dটি ওভাররাইড সক্রিয়</string>
+</resources>

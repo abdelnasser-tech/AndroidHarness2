@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">رنگ‌های جزئی</string>
+    <string name="theme_granular_hint">هر عنصر منفرد را بازنویسی کنید. بازنویسی‌ها بر رنگ‌های تصویر زمینه، پالت‌ها و AMOLED اولویت دارند. عناصری که تنظیم نشده‌اند همچنان از پوسته شما پیروی می‌کنند.</string>
+    <string name="theme_granular_search">جستجوی عناصر</string>
+    <string name="theme_granular_default">پیش‌فرض پوسته</string>
+    <string name="theme_granular_reset_all">بازنشانی همه</string>
+    <string name="theme_granular_reset_element">بازنشانی این عنصر</string>
+    <string name="theme_granular_presets">پیش‌تنظیم‌ها</string>
+    <string name="theme_granular_import_export">وارد کردن / صادر کردن JSON</string>
+    <string name="theme_granular_export_hint">این JSON را برای اشتراک‌گذاری یا پشتیبان‌گیری از بازنویسی‌های خود کپی کنید، یا یکی را بچسبانید و وارد کنید.</string>
+    <string name="theme_granular_copy">کپی</string>
+    <string name="theme_granular_import">وارد کردن</string>
+    <string name="theme_granular_import_error">آن JSON یک خروجی معتبر رنگ جزئی نیست.</string>
+    <string name="theme_granular_hex">هگز (#RRGGBB یا #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">6 یا 8 رقم هگز وارد کنید.</string>
+    <string name="theme_granular_alpha">آلفا</string>
+    <string name="theme_granular_red">قرمز</string>
+    <string name="theme_granular_green">سبز</string>
+    <string name="theme_granular_blue">آبی</string>
+    <string name="theme_granular_contrast_warning">کنتراست کم در برابر %1$s: %2$s به 1. متن برای خوانا ماندن به حدود 4.5 به 1 نیاز دارد.</string>
+    <string name="theme_granular_preview">پیش‌نمایش زنده</string>
+    <string name="theme_granular_preview_user">حباب کاربر</string>
+    <string name="theme_granular_preview_assistant">پاسخ دستیار همراه با پیوند</string>
+    <string name="theme_granular_preview_code">بلوک کد</string>
+    <string name="theme_granular_overrides_count">%1$d بازنویسی فعال است</string>
+</resources>

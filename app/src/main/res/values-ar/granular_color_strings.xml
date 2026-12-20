@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">ألوان دقيقة</string>
+    <string name="theme_granular_hint">تجاوز أي عنصر منفرد. تتفوق التجاوزات على ألوان الخلفية ولوحات الألوان وAMOLED. تستمر العناصر غير المعينة في اتباع السمة الخاصة بك.</string>
+    <string name="theme_granular_search">بحث عن العناصر</string>
+    <string name="theme_granular_default">افتراضي السمة</string>
+    <string name="theme_granular_reset_all">إعادة تعيين الكل</string>
+    <string name="theme_granular_reset_element">إعادة تعيين هذا العنصر</string>
+    <string name="theme_granular_presets">إعدادات مسبقة</string>
+    <string name="theme_granular_import_export">استيراد / تصدير JSON</string>
+    <string name="theme_granular_export_hint">انسخ JSON هذا لمشاركة تجاوزاتك أو نسخها احتياطيًا، أو الصق واحدًا واستورده.</string>
+    <string name="theme_granular_copy">نسخ</string>
+    <string name="theme_granular_import">استيراد</string>
+    <string name="theme_granular_import_error">JSON هذا ليس تصديرًا صالحًا للألوان الدقيقة.</string>
+    <string name="theme_granular_hex">Hex (#RRGGBB أو #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">أدخل 6 أو 8 أرقام سداسية عشرية.</string>
+    <string name="theme_granular_alpha">الشفافية</string>
+    <string name="theme_granular_red">أحمر</string>
+    <string name="theme_granular_green">أخضر</string>
+    <string name="theme_granular_blue">أزرق</string>
+    <string name="theme_granular_contrast_warning">تباين منخفض مقابل %1$s: %2$s إلى 1. يحتاج النص إلى حوالي 4.5 إلى 1 ليبقى قابلًا للقراءة.</string>
+    <string name="theme_granular_preview">معاينة مباشرة</string>
+    <string name="theme_granular_preview_user">فقاعة المستخدم</string>
+    <string name="theme_granular_preview_assistant">رد المساعد مع رابط</string>
+    <string name="theme_granular_preview_code">كتلة التعليمات البرمجية</string>
+    <string name="theme_granular_overrides_count">%1$d من التجاوزات نشطة</string>
+</resources>

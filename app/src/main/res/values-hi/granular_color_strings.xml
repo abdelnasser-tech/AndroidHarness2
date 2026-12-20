@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">विस्तृत रंग</string>
+    <string name="theme_granular_hint">किसी भी एकल तत्व को ओवरराइड करें। ओवरराइड वॉलपेपर रंगों, पैलेट और AMOLED पर प्राथमिकता लेते हैं। सेट न किए गए तत्व आपकी थीम का अनुसरण करते रहते हैं।</string>
+    <string name="theme_granular_search">तत्व खोजें</string>
+    <string name="theme_granular_default">थीम डिफ़ॉल्ट</string>
+    <string name="theme_granular_reset_all">सभी रीसेट करें</string>
+    <string name="theme_granular_reset_element">इस तत्व को रीसेट करें</string>
+    <string name="theme_granular_presets">प्रीसेट</string>
+    <string name="theme_granular_import_export">JSON आयात / निर्यात</string>
+    <string name="theme_granular_export_hint">अपने ओवरराइड साझा या बैकअप करने के लिए इस JSON की प्रतिलिपि बनाएँ, या एक पेस्ट करके आयात करें।</string>
+    <string name="theme_granular_copy">प्रतिलिपि बनाएँ</string>
+    <string name="theme_granular_import">आयात करें</string>
+    <string name="theme_granular_import_error">वह JSON एक मान्य विस्तृत रंग निर्यात नहीं है।</string>
+    <string name="theme_granular_hex">हेक्स (#RRGGBB या #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">6 या 8 हेक्स अंक दर्ज करें।</string>
+    <string name="theme_granular_alpha">अल्फ़ा</string>
+    <string name="theme_granular_red">लाल</string>
+    <string name="theme_granular_green">हरा</string>
+    <string name="theme_granular_blue">नीला</string>
+    <string name="theme_granular_contrast_warning">%1$s के विरुद्ध कम कंट्रास्ट: %2$s : 1। पठनीय बने रहने के लिए टेक्स्ट को लगभग 4.5 : 1 चाहिए।</string>
+    <string name="theme_granular_preview">लाइव पूर्वावलोकन</string>
+    <string name="theme_granular_preview_user">उपयोगकर्ता बबल</string>
+    <string name="theme_granular_preview_assistant">लिंक के साथ सहायक का उत्तर</string>
+    <string name="theme_granular_preview_code">कोड ब्लॉक</string>
+    <string name="theme_granular_overrides_count">%1$d ओवरराइड सक्रिय</string>
+</resources>

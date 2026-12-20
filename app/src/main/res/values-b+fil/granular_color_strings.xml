@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">Mga detalyadong kulay</string>
+    <string name="theme_granular_hint">I-override ang anumang iisang elemento. Mananaig ang mga override laban sa mga kulay ng wallpaper, palette, at AMOLED. Ang mga elementong hindi nakatakda ay patuloy na susunod sa iyong tema.</string>
+    <string name="theme_granular_search">Maghanap ng mga elemento</string>
+    <string name="theme_granular_default">Default ng tema</string>
+    <string name="theme_granular_reset_all">I-reset lahat</string>
+    <string name="theme_granular_reset_element">I-reset ang elementong ito</string>
+    <string name="theme_granular_presets">Mga preset</string>
+    <string name="theme_granular_import_export">Mag-import / mag-export ng JSON</string>
+    <string name="theme_granular_export_hint">Kopyahin ang JSON na ito upang ibahagi o i-back up ang iyong mga override, o mag-paste ng isa at i-import ito.</string>
+    <string name="theme_granular_copy">Kopyahin</string>
+    <string name="theme_granular_import">Mag-import</string>
+    <string name="theme_granular_import_error">Hindi wastong pag-export ng detalyadong kulay ang JSON na iyon.</string>
+    <string name="theme_granular_hex">Hex (#RRGGBB o #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">Maglagay ng 6 o 8 hex digit.</string>
+    <string name="theme_granular_alpha">Alpha</string>
+    <string name="theme_granular_red">Pula</string>
+    <string name="theme_granular_green">Berde</string>
+    <string name="theme_granular_blue">Asul</string>
+    <string name="theme_granular_contrast_warning">Mababang contrast laban sa %1$s: %2$s sa 1. Kailangan ng teksto ng humigit-kumulang 4.5 sa 1 upang manatiling nababasa.</string>
+    <string name="theme_granular_preview">Live na preview</string>
+    <string name="theme_granular_preview_user">Bubble ng user</string>
+    <string name="theme_granular_preview_assistant">Sagot ng assistant na may link</string>
+    <string name="theme_granular_preview_code">blokeng code</string>
+    <string name="theme_granular_overrides_count">%1$d aktibong override</string>
+</resources>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">세부 색상</string>
+    <string name="theme_granular_hint">개별 요소를 재정의합니다. 재정의는 배경화면 색상, 팔레트 및 AMOLED보다 우선합니다. 설정되지 않은 요소는 테마를 계속 따릅니다.</string>
+    <string name="theme_granular_search">요소 검색</string>
+    <string name="theme_granular_default">테마 기본값</string>
+    <string name="theme_granular_reset_all">모두 재설정</string>
+    <string name="theme_granular_reset_element">이 요소 재설정</string>
+    <string name="theme_granular_presets">프리셋</string>
+    <string name="theme_granular_import_export">JSON 가져오기 / 내보내기</string>
+    <string name="theme_granular_export_hint">이 JSON을 복사하여 재정의 설정을 공유하거나 백업하거나, 붙여넣어 가져오세요.</string>
+    <string name="theme_granular_copy">복사</string>
+    <string name="theme_granular_import">가져오기</string>
+    <string name="theme_granular_import_error">해당 JSON은 유효한 세부 색상 내보내기가 아닙니다.</string>
+    <string name="theme_granular_hex">Hex (#RRGGBB 또는 #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">16진수 6자리 또는 8자리를 입력하세요.</string>
+    <string name="theme_granular_alpha">알파</string>
+    <string name="theme_granular_red">빨간색</string>
+    <string name="theme_granular_green">초록색</string>
+    <string name="theme_granular_blue">파란색</string>
+    <string name="theme_granular_contrast_warning">%1$s에 대한 대비가 낮습니다: %2$s 대 1. 텍스트가 읽기 쉽게 유지되려면 약 4.5 대 1이 필요합니다.</string>
+    <string name="theme_granular_preview">실시간 미리보기</string>
+    <string name="theme_granular_preview_user">사용자 말풍선</string>
+    <string name="theme_granular_preview_assistant">링크가 있는 어시스턴트 답변</string>
+    <string name="theme_granular_preview_code">코드 블록</string>
+    <string name="theme_granular_overrides_count">재정의 %1$d개 활성화됨</string>
+</resources>

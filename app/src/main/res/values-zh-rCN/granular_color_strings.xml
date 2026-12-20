@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_granular_title">细粒度颜色</string>
+    <string name="theme_granular_hint">覆盖任何单个元素。覆盖优先于壁纸颜色、调色板和 AMOLED。未设置的元素将继续跟随您的主题。</string>
+    <string name="theme_granular_search">搜索元素</string>
+    <string name="theme_granular_default">主题默认值</string>
+    <string name="theme_granular_reset_all">全部重置</string>
+    <string name="theme_granular_reset_element">重置此元素</string>
+    <string name="theme_granular_presets">预设</string>
+    <string name="theme_granular_import_export">导入 / 导出 JSON</string>
+    <string name="theme_granular_export_hint">复制此 JSON 以分享或备份您的覆盖，或粘贴一个并导入。</string>
+    <string name="theme_granular_copy">复制</string>
+    <string name="theme_granular_import">导入</string>
+    <string name="theme_granular_import_error">该 JSON 不是有效的细粒度颜色导出。</string>
+    <string name="theme_granular_hex">十六进制 (#RRGGBB 或 #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">请输入 6 或 8 位十六进制数字。</string>
+    <string name="theme_granular_alpha">Alpha（透明度）</string>
+    <string name="theme_granular_red">红色</string>
+    <string name="theme_granular_green">绿色</string>
+    <string name="theme_granular_blue">蓝色</string>
+    <string name="theme_granular_contrast_warning">与 %1$s 的对比度低：%2$s 比 1。文本需要约 4.5 比 1 才能保持可读。</string>
+    <string name="theme_granular_preview">实时预览</string>
+    <string name="theme_granular_preview_user">用户气泡</string>
+    <string name="theme_granular_preview_assistant">带链接的助手回复</string>
+    <string name="theme_granular_preview_code">代码块</string>
+    <string name="theme_granular_overrides_count">%1$d 个覆盖已启用</string>
+</resources>
