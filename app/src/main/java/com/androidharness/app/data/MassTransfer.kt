@@ -49,6 +49,8 @@ object MassTransfer {
         val enabled: Boolean = true,
         val content: String,
         val files: Map<String, String> = emptyMap(),
+        /** Group folder path such as "medical/usmle"; empty or missing (old bundles) means Ungrouped. */
+        val group: String = "",
     )
 
     @Serializable
@@ -81,21 +83,36 @@ object MassTransfer {
                     clean.substringBefore('/') in setOf("references", "templates", "scripts", "assets") &&
                     clean.length <= 300
             }
+            val group = normalizeSkillGroup(entry.group)
             when {
                 parsed == null || parsed.name != entry.name || entry.name.contains('/') ||
-                    entry.name.contains("..") || files.values.any { it.length > 512_000 } -> { invalid++; null }
+                    entry.name.contains("..") || group == null ||
+                    files.values.any { it.length > 512_000 } -> { invalid++; null }
                 !seen.add(entry.name) -> { invalid++; null }
-                else -> entry.copy(content = parsed.raw, files = files)
+                else -> entry.copy(content = parsed.raw, files = files, group = group)
             }
         }
         if (bundle.skills.size > MAX_ITEMS) invalid += bundle.skills.size - MAX_ITEMS
         return valid to invalid
     }
 
+    private val groupSegment = Regex("^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$")
+
+    /** Same group rule as the skill store; null rejects the entry instead of writing outside the user layer. */
+    fun normalizeSkillGroup(raw: String): String? {
+        val cleaned = raw.trim().replace('\\', '/').trim('/')
+        if (cleaned.isEmpty()) return ""
+        val segments = cleaned.split('/').map { it.trim() }
+        if (segments.size > 2 || segments.any { !groupSegment.matches(it) }) return null
+        return segments.joinToString("/")
+    }
+
     fun previewSkills(text: String, existingUser: Set<String>, shadowed: Set<String>): MassPreview {
         val (valid, invalid) = parseSkills(text)
         val conflicts = valid.filter { it.name in existingUser }.map { it.name }
         val shadow = valid.count { it.name in shadowed && it.name !in existingUser }
+        val grouped = valid.count { it.group.isNotEmpty() }
+        val groupNote = if (grouped > 0) " $grouped keep their group folder." else ""
         return MassPreview(
             total = valid.size + invalid,
             newCount = valid.size - conflicts.size,
@@ -103,7 +120,7 @@ object MassTransfer {
             duplicateCount = conflicts.size,
             invalidCount = invalid,
             conflicts = conflicts.take(20),
-            note = if (shadow > 0) "$shadow will shadow bundled/workspace skills of the same name. Replace only replaces your own skills." else "Replace only replaces your own skills.",
+            note = (if (shadow > 0) "$shadow will shadow bundled/workspace skills of the same name. Replace only replaces your own skills." else "Replace only replaces your own skills.") + groupNote,
         )
     }
 

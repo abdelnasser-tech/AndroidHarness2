@@ -13,6 +13,10 @@ data class SkillMeta(
     val modelInvocable: Boolean = true,
     /** False when the skill says user-invocable: false: it is left out of the slash list. */
     val userInvocable: Boolean = true,
+    /** Group folder path inside its layer, such as "medical" or "medical/usmle"; empty means Ungrouped. */
+    val group: String = "",
+    /** Other skills with this name in the same layer that lose to this one by the deterministic rule. */
+    val duplicateCount: Int = 0,
 )
 
 /** One skill's full file as the settings screen shows it; [folder] is set when the skill has a real directory. */

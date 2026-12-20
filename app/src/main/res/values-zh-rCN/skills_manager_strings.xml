@@ -53,4 +53,38 @@
     <plurals name="sk_delete_title">
         <item quantity="other">删除 %1$d 个技能？</item>
     </plurals>
+    <string name="sk_new_group">新建分组</string>
+    <string name="sk_groups_hint">Group your skills into folders. Grouping never changes a skill name or how it loads.</string>
+    <string name="sk_ungrouped">未分组</string>
+    <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
+    <string name="sk_rename_group">重命名分组</string>
+    <string name="sk_delete_group">删除分组</string>
+    <string name="sk_delete_group_title">删除分组 %1$s？</string>
+    <string name="sk_delete_group_hint">The group folder is removed. Its skills move to Ungrouped and are never deleted.</string>
+    <string name="sk_group_name">分组名称</string>
+    <string name="sk_group_name_hint">Letters, numbers, spaces, - or _. Use / for a subgroup, such as medical/usmle.</string>
+    <string name="sk_group_created">已创建分组 %1$s</string>
+    <string name="sk_group_renamed">分组已重命名为 %1$s</string>
+    <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
+    <string name="sk_move">移动</string>
+    <string name="sk_move_hint">Only your own skills move. The whole skill folder moves, including its files.</string>
+    <string name="sk_move_readonly">Workspace and bundled skills keep their group. Only your own skills can be moved here.</string>
+    <string name="sk_group_actions">分组操作</string>
+    <string name="sk_expand_group">展开分组</string>
+    <string name="sk_collapse_group">折叠分组</string>
+    <plurals name="sk_moved_snack">
+        <item quantity="other">Moved %1$d skills</item>
+    </plurals>
+    <plurals name="sk_group_deleted">
+        <item quantity="other">Group deleted, %1$d items moved to Ungrouped</item>
+    </plurals>
+    <plurals name="sk_move_title">
+        <item quantity="other">Move %1$d skills to group</item>
+    </plurals>
+    <plurals name="sk_duplicate_warning">
+        <item quantity="other">%1$d duplicates with this name</item>
+    </plurals>
+    <plurals name="sk_duplicate_detail">
+        <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
+    </plurals>
 </resources>

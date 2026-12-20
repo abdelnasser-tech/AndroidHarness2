@@ -195,7 +195,7 @@ class StorageManager(private val container: AppContainer) {
                 require(item.key.isNotBlank() && '/' !in item.key && item.key != "..") { "Unexpected skill folder." }
                 val folder = File(File(context.filesDir, "skills"), item.key)
                 require(guard.allows(folder)) { "This skill is protected." }
-                check(container.skills.deleteUser(item.key) || !folder.exists()) { "Could not delete the skill." }
+                check(container.skills.deleteUserFolder(item.key) || !folder.exists()) { "Could not delete the skill." }
             }
             CleanupKind.LINUX_PACKAGE -> {
                 // A fresh preview, made under the package lock, so nothing changed since it was checked.

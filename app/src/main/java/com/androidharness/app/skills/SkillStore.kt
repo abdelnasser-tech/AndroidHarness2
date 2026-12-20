@@ -31,12 +31,12 @@ class SkillStore(
                 ?.takeIf { it.meta.name == key }?.let(out::add)
         }
         scanDirFiles(userDir).forEach { (name, content, files, rel) ->
-            parseLocated(content, SkillSource.USER, rel, files, home = File(userDir, rel))
+            parseLocated(content, SkillSource.USER, rel, files, home = File(userDir, rel), group = groupOf(rel))
                 ?.takeIf { it.meta.name == name }?.let(out::add)
         }
         projectDir()?.let { dir ->
             scanDirFiles(dir).forEach { (name, content, files, rel) ->
-                parseLocated(content, SkillSource.PROJECT, rel, files, home = File(dir, rel))
+                parseLocated(content, SkillSource.PROJECT, rel, files, home = File(dir, rel), group = groupOf(rel))
                     ?.takeIf { it.meta.name == name }?.let(out::add)
             }
         }
@@ -74,21 +74,41 @@ class SkillStore(
     )
 
     fun list(): List<SkillMeta> {
-        frozen?.let { entries -> return entries.groupBy { it.meta.name }.values.mapNotNull(::pickWinner)
-            .map { it.meta.copy(enabled = it.meta.name !in disabled() && configuration?.skillEnabled(it.meta.name) != false) }
-            .sortedWith(compareBy({ it.category }, { it.name })) }
-        val byName = linkedMapOf<String, SkillMeta>()
-        scanBundled().forEach { byName[it.name] = it }
-        scanDir(userDir, SkillSource.USER).forEach { byName[it.name] = it }
-        projectDir()?.let { dir ->
-            scanDir(dir, SkillSource.PROJECT).forEach { byName[it.name] = it }
-        }
-        configuredSkills.values.mapNotNull { parseLocated(it.content, SkillSource.PROJECT, it.relativeDir, it.files, it.directory, pluginRoot = it.pluginRoot, listedName = it.name)?.meta }
-            .forEach { byName[it.name] = it }
         val off = disabled()
-        return byName.values
-            .map { it.copy(enabled = it.name !in off && configuration?.skillEnabled(it.name) != false) }
-            .sortedWith(compareBy({ it.category }, { it.name }))
+        fun finish(meta: SkillMeta, duplicates: Int) = meta.copy(
+            enabled = meta.name !in off && configuration?.skillEnabled(meta.name) != false,
+            duplicateCount = duplicates,
+        )
+        frozen?.let { entries ->
+            return entries.groupBy { it.meta.name }.values.mapNotNull { matches ->
+                val winner = pickWinner(matches) ?: return@mapNotNull null
+                finish(winner.meta, matches.count { it.meta.source == winner.meta.source } - 1)
+            }.sortedWith(compareBy({ it.category }, { it.name }))
+        }
+        val all = mutableListOf<SkillMeta>()
+        all += scanBundled()
+        all += scanDir(userDir, SkillSource.USER)
+        projectDir()?.let { all += scanDir(it, SkillSource.PROJECT) }
+        all += configuredSkills.values.mapNotNull {
+            parseLocated(it.content, SkillSource.PROJECT, it.relativeDir, it.files, it.directory, pluginRoot = it.pluginRoot, listedName = it.name)?.meta
+        }
+        return all.groupBy { it.name }.values.map { matches ->
+            val winner = matches.minWithOrNull(metaOrder)!!
+            finish(winner, matches.count { it.source == winner.source } - 1)
+        }.sortedWith(compareBy({ it.category }, { it.name }))
+    }
+
+    /** Layer first (project, user, bundled), then Ungrouped before grouped, then path. Never filesystem order. */
+    private val metaOrder = compareBy<SkillMeta>(
+        { layerRank(it.source) },
+        { it.relativeDir.count { c -> c == '/' } },
+        { it.relativeDir },
+    )
+
+    private fun layerRank(source: SkillSource): Int = when (source) {
+        SkillSource.PROJECT -> 0
+        SkillSource.USER -> 1
+        SkillSource.BUNDLED -> 2
     }
 
     fun enabled(): List<SkillMeta> = list().filter { it.enabled }
@@ -235,10 +255,165 @@ class SkillStore(
 
     fun saveUser(content: String): ParsedSkill {
         val parsed = SkillParser.validateUserContent(content)
-        val dir = File(userDir, parsed.name)
+        // Editing a grouped skill writes back into its group folder; a new
+        // skill starts Ungrouped. Grouping is never lost by an edit.
+        val dir = userSkillFolder(parsed.name) ?: File(userDir, parsed.name)
         dir.mkdirs()
         File(dir, "SKILL.md").writeText(parsed.raw)
+        frozen = null
+        folderMemo = null
         return parsed
+    }
+
+    /** The winning user-layer folder for [name], grouped or not; null when the user layer has no such skill. */
+    fun userSkillFolder(name: String): File? =
+        scanDirFiles(userDir).filter { it.first == name }
+            .minWithOrNull(compareBy({ it.fourth.count { c -> c == '/' } }, { it.fourth }))
+            ?.let { File(userDir, it.fourth) }
+
+    /** Every group folder in the user layer, including empty ones, sorted. */
+    fun userGroups(): List<String> {
+        if (!userDir.isDirectory) return emptyList()
+        val groups = sortedSetOf<String>()
+        fun walk(dir: File, prefix: String, depth: Int) {
+            dir.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith(".") }
+                .sortedBy { it.name }.forEach { child ->
+                    if (File(child, "SKILL.md").isFile) return@forEach
+                    val rel = if (prefix.isEmpty()) child.name else "$prefix/${child.name}"
+                    // A folder counts as a group when it is empty (just
+                    // created) or holds skills or subgroups.
+                    val kids = child.listFiles().orEmpty()
+                    if (kids.isEmpty() || kids.any { it.isDirectory }) groups += rel
+                    if (depth < MAX_GROUP_DEPTH) walk(child, rel, depth + 1)
+                }
+        }
+        walk(userDir, "", 1)
+        return groups.toList()
+    }
+
+    /** Validates and normalizes a group path; null when it is not a safe group name. Empty means Ungrouped. */
+    fun normalizeGroup(raw: String): String? {
+        val cleaned = raw.trim().replace('\\', '/').trim('/')
+        if (cleaned.isEmpty()) return ""
+        val segments = cleaned.split('/').map { it.trim() }
+        if (segments.size > MAX_GROUP_DEPTH) return null
+        if (segments.any { !GROUP_SEGMENT.matches(it) }) return null
+        return segments.joinToString("/")
+    }
+
+    fun createGroup(raw: String): Result<String> {
+        val group = normalizeGroup(raw)?.takeIf { it.isNotEmpty() }
+            ?: return Result.failure(SkillParseException("Use 1 to $MAX_GROUP_DEPTH group names of letters, numbers, spaces, - or _."))
+        val dir = File(userDir, group)
+        if (File(dir, "SKILL.md").isFile) return Result.failure(SkillParseException("A skill already uses the folder '$group'."))
+        if (dir.exists() && !dir.isDirectory) return Result.failure(SkillParseException("A file already uses the name '$group'."))
+        if (!dir.exists() && !dir.mkdirs()) return Result.failure(SkillParseException("Could not create group '$group'."))
+        return Result.success(group)
+    }
+
+    fun renameGroup(oldRaw: String, newRaw: String): Result<String> {
+        val old = normalizeGroup(oldRaw)?.takeIf { it.isNotEmpty() }
+            ?: return Result.failure(SkillParseException("That group cannot be renamed."))
+        val new = normalizeGroup(newRaw)?.takeIf { it.isNotEmpty() }
+            ?: return Result.failure(SkillParseException("Use 1 to $MAX_GROUP_DEPTH group names of letters, numbers, spaces, - or _."))
+        if (old == new) return Result.success(new)
+        val from = File(userDir, old)
+        val to = File(userDir, new)
+        if (!from.isDirectory || File(from, "SKILL.md").isFile) {
+            return Result.failure(SkillParseException("Group '$old' was not found."))
+        }
+        if (new.startsWith("$old/")) return Result.failure(SkillParseException("A group cannot move inside itself."))
+        if (to.exists()) return Result.failure(SkillParseException("'$new' already exists. Nothing was moved."))
+        to.parentFile?.mkdirs()
+        if (!from.renameTo(to)) return Result.failure(SkillParseException("Could not rename group '$old'. Nothing was moved."))
+        frozen = null
+        folderMemo = null
+        return Result.success(new)
+    }
+
+    /**
+     * Deletes a group folder only. Its skills move to Ungrouped and its
+     * subgroups move to the top level; skills are never deleted. Any name
+     * conflict aborts before the first move, and a failed move rolls back.
+     */
+    fun deleteGroup(raw: String): Result<Int> {
+        val group = normalizeGroup(raw)?.takeIf { it.isNotEmpty() }
+            ?: return Result.failure(SkillParseException("That group cannot be deleted."))
+        val dir = File(userDir, group)
+        if (!dir.isDirectory || File(dir, "SKILL.md").isFile) {
+            return Result.failure(SkillParseException("Group '$group' was not found."))
+        }
+        val children = dir.listFiles().orEmpty().filter { it.isDirectory }.sortedBy { it.name }
+        val conflicts = children.filter { File(userDir, it.name).exists() }.map { it.name }
+        if (conflicts.isNotEmpty()) {
+            return Result.failure(SkillParseException(
+                "Cannot ungroup '$group': ${conflicts.joinToString(", ")} already exists in Ungrouped. Nothing was moved."))
+        }
+        val moved = mutableListOf<Pair<File, File>>()
+        for (child in children) {
+            val dest = File(userDir, child.name)
+            if (!child.renameTo(dest)) {
+                moved.asReversed().forEach { (from, to) -> to.renameTo(from) }
+                return Result.failure(SkillParseException("Could not move '${child.name}' out of '$group'. Rolled back."))
+            }
+            moved += child to dest
+        }
+        // Only stray files can remain; keep them by refusing rather than deleting data.
+        if (dir.listFiles().orEmpty().isNotEmpty()) {
+            moved.asReversed().forEach { (from, to) -> to.renameTo(from) }
+            return Result.failure(SkillParseException("Group '$group' still holds files that are not skills. Nothing was moved."))
+        }
+        dir.delete()
+        frozen = null
+        folderMemo = null
+        return Result.success(moved.size)
+    }
+
+    /**
+     * Moves user skills into [groupRaw] (empty means Ungrouped) by renaming
+     * their folders inside the user layer, so support files travel with the
+     * skill. Preflight checks every conflict before the first move; a
+     * failure rolls the already-moved skills back. Returns the moved count.
+     */
+    fun moveUserSkills(names: Collection<String>, groupRaw: String): Result<Int> {
+        val group = normalizeGroup(groupRaw)
+            ?: return Result.failure(SkillParseException("Use 1 to $MAX_GROUP_DEPTH group names of letters, numbers, spaces, - or _."))
+        val targetDir = if (group.isEmpty()) userDir else File(userDir, group)
+        if (File(targetDir, "SKILL.md").isFile) {
+            return Result.failure(SkillParseException("A skill already uses the folder '$group'. Nothing was moved."))
+        }
+        val scanned = scanDirFiles(userDir)
+        val plan = mutableListOf<Pair<File, File>>()
+        for (name in names.distinct()) {
+            val copies = scanned.filter { it.first == name }
+            if (copies.isEmpty()) {
+                return Result.failure(SkillParseException("'$name' is not one of your skills, so it cannot be moved. Nothing was moved."))
+            }
+            if (copies.size > 1) {
+                return Result.failure(SkillParseException(
+                    "'$name' exists ${copies.size} times in your skills (${copies.joinToString(", ") { it.fourth }}). Resolve the duplicate first. Nothing was moved."))
+            }
+            val from = File(userDir, copies[0].fourth)
+            val to = File(targetDir, from.name)
+            if (from.canonicalPath == to.canonicalPath) continue
+            if (to.exists()) {
+                return Result.failure(SkillParseException("'${from.name}' already exists in ${group.ifEmpty { "Ungrouped" }}. Nothing was moved."))
+            }
+            plan += from to to
+        }
+        if (plan.isEmpty()) return Result.success(0)
+        targetDir.mkdirs()
+        val moved = mutableListOf<Pair<File, File>>()
+        for ((from, to) in plan) {
+            if (!from.renameTo(to)) {
+                moved.asReversed().forEach { (f, t) -> t.renameTo(f) }
+                return Result.failure(SkillParseException("Could not move '${from.name}'. Rolled back, nothing was moved."))
+            }
+            moved += from to to
+        }
+        frozen = null
+        folderMemo = null
+        return Result.success(moved.size)
     }
 
     /** Names of skills stored in the user layer, the only layer mass import writes. */
@@ -271,7 +446,7 @@ class SkillStore(
             }
             com.androidharness.app.data.MassTransfer.SkillEntry(
                 name = meta.name, source = meta.source.name, enabled = meta.enabled,
-                content = winner.content, files = files,
+                content = winner.content, files = files, group = meta.group,
             )
         }
     }
@@ -318,7 +493,18 @@ class SkillStore(
                     target.parentFile?.mkdirs()
                     target.writeText(text)
                 }
-                val dest = File(userDir, entry.name)
+                // Group assignment round-trips; old bundles without a group
+                // land Ungrouped. An unsafe group name also lands Ungrouped
+                // rather than writing outside the user layer.
+                val group = normalizeGroup(entry.group).orEmpty()
+                val destDir = if (group.isEmpty()) userDir else File(userDir, group)
+                check(!File(destDir, "SKILL.md").isFile) { "Group folder '$group' is a skill folder" }
+                destDir.mkdirs()
+                // Replace every same-name copy in the user layer so an import
+                // never leaves a shadowed duplicate behind.
+                scanDirFiles(userDir).filter { it.first == entry.name }
+                    .forEach { File(userDir, it.fourth).deleteRecursively() }
+                val dest = File(destDir, entry.name)
                 dest.deleteRecursively()
                 check(tmp.renameTo(dest)) { "Could not install skill ${entry.name}" }
                 imported++
@@ -331,10 +517,31 @@ class SkillStore(
         return com.androidharness.app.data.MassResult(imported, skipped, backupPath)
     }
 
+    /** Deletes every user-layer copy of [name], grouped or not, so no shadowed duplicate resurfaces. */
     fun deleteUser(name: String): Boolean {
-        val dir = File(userDir, name)
+        val copies = scanDirFiles(userDir).filter { it.first == name }
+        if (copies.isEmpty()) {
+            val dir = File(userDir, name)
+            return dir.exists() && File(dir, "SKILL.md").isFile && dir.deleteRecursively()
+        }
+        var ok = true
+        copies.forEach { if (!File(userDir, it.fourth).deleteRecursively()) ok = false }
+        frozen = null
+        folderMemo = null
+        return ok
+    }
+
+    /** Deletes one folder inside the user layer by relative path; storage cleanup uses it for skills and groups. */
+    fun deleteUserFolder(relativeDir: String): Boolean {
+        val cleaned = relativeDir.trim().replace('\\', '/').trim('/')
+        if (cleaned.isEmpty() || cleaned.split('/').any { it.isBlank() || it == "." || it == ".." }) return false
+        val dir = File(userDir, cleaned)
+        if (!dir.canonicalPath.startsWith(userDir.canonicalPath + File.separator)) return false
         if (!dir.exists()) return false
-        return dir.deleteRecursively()
+        val ok = dir.deleteRecursively()
+        frozen = null
+        folderMemo = null
+        return ok
     }
 
     fun patchUserOrCopy(name: String, oldString: String, newString: String): Result<String> {
@@ -354,7 +561,7 @@ class SkillStore(
         val next = current.replaceFirst(oldString, newString)
         val parsed = runCatching { SkillParser.validateUserContent(next) }
             .getOrElse { return Result.failure(it) }
-        val dir = File(userDir, parsed.name)
+        val dir = userSkillFolder(parsed.name) ?: File(userDir, parsed.name)
         dir.mkdirs()
         File(dir, "SKILL.md").writeText(parsed.raw)
         return Result.success("Patched ${parsed.name} (saved to your skills).")
@@ -381,11 +588,11 @@ class SkillStore(
             parseLocated(b.content, SkillSource.BUNDLED, b.relativeDir, b.files)?.let { out += it }
         }
         scanDirFiles(userDir).filter { it.first == name }.forEach { (_, content, files, rel) ->
-            parseLocated(content, SkillSource.USER, rel, files, home = File(userDir, rel))?.let { out += it }
+            parseLocated(content, SkillSource.USER, rel, files, home = File(userDir, rel), group = groupOf(rel))?.let { out += it }
         }
         projectDir()?.let { dir ->
             scanDirFiles(dir).filter { it.first == name }.forEach { (_, content, files, rel) ->
-                parseLocated(content, SkillSource.PROJECT, rel, files, home = File(dir, rel))?.let { out += it }
+                parseLocated(content, SkillSource.PROJECT, rel, files, home = File(dir, rel), group = groupOf(rel))?.let { out += it }
             }
         }
         configuredSkills[name]?.let { b ->
@@ -394,17 +601,15 @@ class SkillStore(
         return out
     }
 
-    private fun pickWinner(matches: List<Located>): Located? {
-        if (matches.isEmpty()) return null
-        val project = matches.filter { it.meta.source == SkillSource.PROJECT }
-        if (project.size == 1) return project[0]
-        if (project.size > 1) return null
-        val user = matches.filter { it.meta.source == SkillSource.USER }
-        if (user.size == 1) return user[0]
-        if (user.size > 1) return null
-        val bundledHits = matches.filter { it.meta.source == SkillSource.BUNDLED }
-        return bundledHits.singleOrNull()
-    }
+    /**
+     * Deterministic winner: project layer, then user, then bundled. Inside
+     * one layer an Ungrouped skill beats a grouped one, then the group path
+     * decides alphabetically. Duplicates stay visible through
+     * [SkillMeta.duplicateCount] instead of breaking the skill outright.
+     */
+    private fun pickWinner(matches: List<Located>): Located? =
+        matches.minWithOrNull(compareBy({ layerRank(it.meta.source) },
+            { it.meta.relativeDir.count { c -> c == '/' } }, { it.meta.relativeDir }))
 
     private fun parseLocated(
         content: String,
@@ -415,6 +620,7 @@ class SkillStore(
         home: File? = null,
         pluginRoot: String? = null,
         listedName: String? = null,
+        group: String = "",
     ): Located? {
         val parsed = runCatching { SkillParser.parse(content) }.getOrNull() ?: return null
         val folder = directory?.let(::File)?.takeIf { it.isDirectory }
@@ -429,6 +635,7 @@ class SkillStore(
             enabled = true,
             modelInvocable = parsed.fields["disable-model-invocation"]?.trim()?.lowercase() != "true",
             userInvocable = parsed.fields["user-invocable"]?.trim()?.lowercase() != "false",
+            group = group,
         )
         if (folder != null) {
             val listed = folder.walkTopDown().onEnter { it == folder || !it.name.startsWith(".") && it.name !in setOf("node_modules", "__pycache__") }
@@ -449,6 +656,8 @@ class SkillStore(
                 source = SkillSource.BUNDLED,
                 relativeDir = b.relativeDir,
                 enabled = true,
+                modelInvocable = parsed.fields["disable-model-invocation"]?.trim()?.lowercase() != "true",
+                userInvocable = parsed.fields["user-invocable"]?.trim()?.lowercase() != "false",
             )
         }
 
@@ -462,29 +671,57 @@ class SkillStore(
                 source = source,
                 relativeDir = rel,
                 enabled = true,
+                modelInvocable = parsed.fields["disable-model-invocation"]?.trim()?.lowercase() != "true",
+                userInvocable = parsed.fields["user-invocable"]?.trim()?.lowercase() != "false",
+                group = groupOf(rel),
             )
         }
 
+    /**
+     * Discovers skills at the top level (Ungrouped) and inside group
+     * folders up to [MAX_GROUP_DEPTH] levels deep. A folder with SKILL.md
+     * is a skill and is never descended into, so support folders stay
+     * support folders. Dot folders (import staging, backups) are skipped
+     * and symlinked folders are not followed, so grouping needs no links
+     * and cannot loop. Order is sorted by relative path, never filesystem
+     * order, which keeps the frozen catalog deterministic.
+     */
     private fun scanDirFiles(dir: File): List<Quad> {
         if (!dir.exists() || !dir.isDirectory) return emptyList()
-        return dir.listFiles().orEmpty()
-            .filter { it.isDirectory }
-            .mapNotNull { child ->
-                val skillMd = File(child, "SKILL.md")
-                if (!skillMd.isFile) return@mapNotNull null
-                val content = runCatching { skillMd.readText() }.getOrNull() ?: return@mapNotNull null
-                val files = mutableMapOf<String, String>()
-                for (folder in SUPPORT_DIRS) {
-                    val sub = File(child, folder)
-                    if (!sub.isDirectory) continue
-                    sub.walkTopDown().filter { it.isFile }.forEach { f ->
-                        val rel = "${folder}/${f.relativeTo(sub).invariantSeparatorsPath}"
-                        files[rel] = runCatching { f.readText() }.getOrDefault("")
+        val out = mutableListOf<Quad>()
+        fun walk(current: File, prefix: String, groupDepth: Int) {
+            current.listFiles().orEmpty()
+                .filter { it.isDirectory && !it.name.startsWith(".") }
+                .sortedBy { it.name }
+                .forEach { child ->
+                    // Do not follow symlinks: a linked folder could loop or
+                    // pull skills in from outside the layer.
+                    if (child.canonicalFile.parentFile?.canonicalPath != current.canonicalPath) return@forEach
+                    val rel = if (prefix.isEmpty()) child.name else "$prefix/${child.name}"
+                    val skillMd = File(child, "SKILL.md")
+                    if (!skillMd.isFile) {
+                        if (groupDepth < MAX_GROUP_DEPTH) walk(child, rel, groupDepth + 1)
+                        return@forEach
                     }
+                    val content = runCatching { skillMd.readText() }.getOrNull() ?: return@forEach
+                    val files = mutableMapOf<String, String>()
+                    for (folder in SUPPORT_DIRS) {
+                        val sub = File(child, folder)
+                        if (!sub.isDirectory) continue
+                        sub.walkTopDown().filter { it.isFile }.forEach { f ->
+                            val fileRel = "${folder}/${f.relativeTo(sub).invariantSeparatorsPath}"
+                            files[fileRel] = runCatching { f.readText() }.getOrDefault("")
+                        }
+                    }
+                    out += Quad(child.name, content, files, rel)
                 }
-                Quad(child.name, content, files, child.name)
-            }
+        }
+        walk(dir, "", 0)
+        return out.sortedBy { it.fourth }
     }
+
+    private fun groupOf(relativeDir: String): String =
+        relativeDir.substringBeforeLast('/', "").takeIf { '/' in relativeDir }.orEmpty()
 
     private fun readSupportFile(located: Located, filePath: String): String? {
         val cleaned = filePath.trim().replace('\\', '/').trimStart('/')
@@ -521,6 +758,9 @@ class SkillStore(
 
     companion object {
         val SUPPORT_DIRS = setOf("references", "templates", "scripts", "assets")
+        /** Group folders may nest this deep: "medical" or "medical/usmle". */
+        const val MAX_GROUP_DEPTH = 2
+        val GROUP_SEGMENT = Regex("^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$")
         const val MAX_PLUGIN_DESCRIPTION = 1024
         private const val MAX_LISTED = 300
         private const val MAX_SUPPORT_READ = 256 * 1024

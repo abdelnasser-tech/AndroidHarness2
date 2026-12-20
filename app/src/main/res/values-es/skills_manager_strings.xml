@@ -58,4 +58,43 @@
         <item quantity="one">¿Eliminar %1$d habilidad?</item>
         <item quantity="other">¿Eliminar %1$d habilidades?</item>
     </plurals>
+    <string name="sk_new_group">Nuevo grupo</string>
+    <string name="sk_groups_hint">Group your skills into folders. Grouping never changes a skill name or how it loads.</string>
+    <string name="sk_ungrouped">Sin grupo</string>
+    <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
+    <string name="sk_rename_group">Renombrar grupo</string>
+    <string name="sk_delete_group">Eliminar grupo</string>
+    <string name="sk_delete_group_title">¿Eliminar el grupo %1$s?</string>
+    <string name="sk_delete_group_hint">The group folder is removed. Its skills move to Ungrouped and are never deleted.</string>
+    <string name="sk_group_name">Nombre del grupo</string>
+    <string name="sk_group_name_hint">Letters, numbers, spaces, - or _. Use / for a subgroup, such as medical/usmle.</string>
+    <string name="sk_group_created">Grupo %1$s creado</string>
+    <string name="sk_group_renamed">Grupo renombrado a %1$s</string>
+    <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
+    <string name="sk_move">Mover</string>
+    <string name="sk_move_hint">Only your own skills move. The whole skill folder moves, including its files.</string>
+    <string name="sk_move_readonly">Workspace and bundled skills keep their group. Only your own skills can be moved here.</string>
+    <string name="sk_group_actions">Acciones del grupo</string>
+    <string name="sk_expand_group">Expandir grupo</string>
+    <string name="sk_collapse_group">Contraer grupo</string>
+    <plurals name="sk_moved_snack">
+        <item quantity="one">Moved %1$d skills</item>
+        <item quantity="other">Moved %1$d skills</item>
+    </plurals>
+    <plurals name="sk_group_deleted">
+        <item quantity="one">Group deleted, %1$d items moved to Ungrouped</item>
+        <item quantity="other">Group deleted, %1$d items moved to Ungrouped</item>
+    </plurals>
+    <plurals name="sk_move_title">
+        <item quantity="one">Move %1$d skills to group</item>
+        <item quantity="other">Move %1$d skills to group</item>
+    </plurals>
+    <plurals name="sk_duplicate_warning">
+        <item quantity="one">%1$d duplicates with this name</item>
+        <item quantity="other">%1$d duplicates with this name</item>
+    </plurals>
+    <plurals name="sk_duplicate_detail">
+        <item quantity="one">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
+        <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
+    </plurals>
 </resources>

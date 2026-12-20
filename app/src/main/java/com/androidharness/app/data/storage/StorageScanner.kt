@@ -221,8 +221,13 @@ internal class StorageScanner(
         val localRoots = l.workspaces.mapNotNull { it.root?.takeIf { _ -> it.gap == null } }.distinctBy { n(it) }
         localRoots.forEach { root ->
             val owner = l.workspaces.first { it.root != null && n(it.root) == n(root) }
-            File(root, ".harness/skills").listFiles().orEmpty().filter { File(it, "SKILL.md").isFile }.sortedBy { it.name }.forEach { dir ->
-                tasks += Task(StorageItem(StorageRole.SKILL_PROJECT, dir.path, dir.name, dir.path, scope = owner.name), listOf(dir))
+            val projectSkills = File(root, ".harness/skills")
+            if (projectSkills.isDirectory) {
+                projectSkills.walkTopDown().maxDepth(3).onEnter { it == projectSkills || !File(it, "SKILL.md").isFile }
+                    .filter { it.isDirectory && it != projectSkills && File(it, "SKILL.md").isFile }
+                    .sortedBy { it.path }.forEach { dir ->
+                        tasks += Task(StorageItem(StorageRole.SKILL_PROJECT, dir.path, dir.name, dir.path, scope = owner.name), listOf(dir))
+                    }
             }
         }
         val appPackageId = StorageItem(StorageRole.APP_PACKAGE, "apk").id

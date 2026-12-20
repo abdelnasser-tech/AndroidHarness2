@@ -73,7 +73,7 @@ private data class SkillEditRequest(val title: String, val initial: String, val 
 
 private val SOURCE_ORDER = listOf(SkillSource.USER, SkillSource.PROJECT, SkillSource.BUNDLED)
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun SkillsScreen(
     container: AppContainer,
@@ -95,6 +95,12 @@ fun SkillsScreen(
     var detail by rememberSaveable { mutableStateOf<String?>(null) }
     var editor by remember { mutableStateOf<SkillEditRequest?>(null) }
     var confirmDelete by remember { mutableStateOf<List<String>?>(null) }
+    var collapsedGroups by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var creatingGroup by remember { mutableStateOf(false) }
+    var renamingGroup by remember { mutableStateOf<String?>(null) }
+    var deletingGroup by remember { mutableStateOf<String?>(null) }
+    var moveTargets by remember { mutableStateOf<List<String>?>(null) }
+    val userGroups = remember(revision, skills) { container.skills.userGroups() }
 
     val names = remember(skills) { skills.map { it.name }.toSet() }
     val chosen = selected.filter { it in names }.toSet()
@@ -106,10 +112,18 @@ fun SkillsScreen(
     val words = query.trim().split(Regex("\\s+")).filter(String::isNotBlank)
     val matching = skills.filter { skill ->
         (source.isBlank() || skill.source.name == source) &&
-            words.all { skill.name.contains(it, true) || skill.description.contains(it, true) || skill.category.contains(it, true) }
+            words.all { skill.name.contains(it, true) || skill.description.contains(it, true) ||
+                skill.category.contains(it, true) || skill.group.contains(it, true) }
     }
     val visible = matching.filter { status == "all" || (status == "on") == it.enabled }
-    val groups = SOURCE_ORDER.mapNotNull { origin -> visible.filter { it.source == origin }.takeIf { it.isNotEmpty() }?.let { origin to it } }
+    val filtering = query.isNotBlank() || status != "all"
+    val sourceGroups = SOURCE_ORDER.mapNotNull { origin ->
+        val members = visible.filter { it.source == origin }
+        // Your skills always show Ungrouped plus every group folder, even
+        // empty ones, unless a search or status filter is narrowing the list.
+        val showEmpty = origin == SkillSource.USER && !filtering && (source.isBlank() || source == origin.name)
+        if (members.isEmpty() && !showEmpty) null else origin to members
+    }
     val enabledCount = skills.count { it.enabled }
 
     /** Applies a bulk switch and offers to put every changed skill back the way it was. */
@@ -126,6 +140,15 @@ fun SkillsScreen(
         }
     }
     fun toggle(skill: SkillMeta, on: Boolean) { scope.launch { container.settings.setSkillEnabled(skill.name, on) } }
+
+    /** Runs a group folder operation off the main thread, then refreshes and reports the real result. */
+    fun groupOp(op: () -> Result<*>, success: (Any?) -> String) {
+        scope.launch {
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { op() }
+            revision++
+            snackbar.showSnackbar(result.fold({ success(it) }, { it.message ?: context.getString(R.string.sk_group_failed) }))
+        }
+    }
     fun edit(document: SkillDocument) {
         editor = when (document.meta.source) {
             SkillSource.USER -> SkillEditRequest(context.getString(R.string.settings_skills_edit_title, document.meta.name), document.raw)
@@ -198,6 +221,15 @@ fun SkillsScreen(
                                 )
                             }
                         }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(onClick = { creatingGroup = true }) {
+                                Icon(Icons.Rounded.CreateNewFolder, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(stringResource(R.string.sk_new_group))
+                            }
+                            Text(stringResource(R.string.sk_groups_hint), Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                         Text(stringResource(R.string.ui_the_model_sees_these_names_every_turn), style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         MassTransferSection(
@@ -222,11 +254,11 @@ fun SkillsScreen(
                 if (visible.isEmpty()) item(key = "empty") {
                     SkillsEmpty(onClear = { query = ""; status = "all"; source = "" })
                 }
-                groups.forEach { (origin, members) ->
+                sourceGroups.forEach { (origin, members) ->
                     item(key = "header-${origin.name}") {
                         Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 14.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(sourceTitle(origin), Modifier.weight(1f), style = MaterialTheme.typography.titleMediumEmphasized)
-                            if (selecting) {
+                            if (selecting && members.isNotEmpty()) {
                                 val all = members.all { it.name in chosen }
                                 TextButton(onClick = {
                                     selected = if (all) (chosen - members.map { it.name }.toSet()).toList() else (chosen + members.map { it.name }).toList()
@@ -235,16 +267,83 @@ fun SkillsScreen(
                                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    itemsIndexed(members, key = { _, skill -> "${origin.name}-${skill.name}" }) { index, skill ->
-                        SkillRow(
-                            skill = skill,
-                            shape = segmentShape(index, members.size),
-                            selecting = selecting,
-                            checked = skill.name in chosen,
-                            onClick = { if (selecting) toggleSelected(skill.name) else detail = skill.name },
-                            onLongClick = { selectMode = true; toggleSelected(skill.name) },
-                            onToggle = { toggle(skill, it) },
-                        )
+                    val byGroup = members.groupBy { it.group }
+                    val showEmptyGroups = origin == SkillSource.USER && !filtering
+                    val groupNames = (byGroup.keys + if (showEmptyGroups) userGroups + "" else emptyList())
+                        .distinct().sortedWith(compareBy({ it.isNotEmpty() }, { it.lowercase() }))
+                    // Flat when a read-only layer has no groups at all.
+                    val flat = origin != SkillSource.USER && groupNames.all { it.isEmpty() }
+                    groupNames.forEach { group ->
+                        val groupMembers = byGroup[group].orEmpty()
+                        val collapseKey = "${origin.name}|$group"
+                        val expanded = query.isNotBlank() || collapseKey !in collapsedGroups
+                        if (!flat) item(key = "group-$collapseKey") {
+                            var menuOpen by remember { mutableStateOf(false) }
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                                    .combinedClickable(onClick = {
+                                        collapsedGroups = if (expanded) collapsedGroups + collapseKey else collapsedGroups - collapseKey
+                                    }, role = Role.Button,
+                                        onClickLabel = stringResource(if (expanded) R.string.sk_collapse_group else R.string.sk_expand_group))
+                                    .padding(start = 8.dp, end = 4.dp, top = 10.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(if (group.isEmpty()) Icons.Rounded.FolderOff else Icons.Rounded.Folder, null,
+                                    Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                                Text(if (group.isEmpty()) stringResource(R.string.sk_ungrouped) else group,
+                                    Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(stringResource(R.string.sk_group_count, groupMembers.count { it.enabled }, groupMembers.size),
+                                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (selecting && groupMembers.isNotEmpty()) {
+                                    val all = groupMembers.all { it.name in chosen }
+                                    TextButton(onClick = {
+                                        selected = if (all) (chosen - groupMembers.map { it.name }.toSet()).toList()
+                                            else (chosen + groupMembers.map { it.name }).toList()
+                                    }) { Text(stringResource(if (all) R.string.sk_clear_selection else R.string.sk_select_all)) }
+                                }
+                                if (origin == SkillSource.USER && group.isNotEmpty() && !selecting) {
+                                    Box {
+                                        IconButton(onClick = { menuOpen = true }) {
+                                            Icon(Icons.Rounded.MoreVert, stringResource(R.string.sk_group_actions))
+                                        }
+                                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.sk_rename_group)) },
+                                                leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, null) },
+                                                onClick = { menuOpen = false; renamingGroup = group },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.sk_delete_group)) },
+                                                leadingIcon = { Icon(Icons.Rounded.FolderDelete, null) },
+                                                onClick = { menuOpen = false; deletingGroup = group },
+                                            )
+                                        }
+                                    }
+                                }
+                                Icon(if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null,
+                                    Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        if (expanded) {
+                            if (groupMembers.isEmpty() && !flat) item(key = "group-empty-$collapseKey") {
+                                Text(stringResource(R.string.sk_group_empty),
+                                    Modifier.padding(start = 36.dp, top = 2.dp, bottom = 8.dp),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            itemsIndexed(groupMembers, key = { _, skill -> "${origin.name}-${skill.group}-${skill.name}" }) { index, skill ->
+                                SkillRow(
+                                    skill = skill,
+                                    shape = segmentShape(index, groupMembers.size),
+                                    selecting = selecting,
+                                    checked = skill.name in chosen,
+                                    onClick = { if (selecting) toggleSelected(skill.name) else detail = skill.name },
+                                    onLongClick = { selectMode = true; toggleSelected(skill.name) },
+                                    onToggle = { toggle(skill, it) },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -258,6 +357,7 @@ fun SkillsScreen(
                 HorizontalFloatingToolbar(expanded = true, colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors()) {
                     ToolbarAction(Icons.Rounded.ToggleOn, stringResource(R.string.sk_turn_on), chosen.isNotEmpty()) { bulkEnable(true) }
                     ToolbarAction(Icons.Rounded.ToggleOff, stringResource(R.string.sk_turn_off), chosen.isNotEmpty()) { bulkEnable(false) }
+                    ToolbarAction(Icons.Rounded.DriveFileMove, stringResource(R.string.sk_move), deletable.isNotEmpty()) { moveTargets = deletable }
                     ToolbarAction(Icons.Rounded.DeleteOutline, stringResource(R.string.settings_action_delete), deletable.isNotEmpty()) { confirmDelete = deletable }
                 }
             }
@@ -273,6 +373,7 @@ fun SkillsScreen(
             onToggle = { toggle(document.meta, it) },
             onEdit = { edit(document) },
             onDelete = { confirmDelete = listOf(document.meta.name) },
+            onMove = { moveTargets = listOf(document.meta.name) },
             onCopied = { scope.launch { snackbar.showSnackbar(context.getString(R.string.sk_copied)) } },
         )
     }
@@ -316,6 +417,151 @@ fun SkillsScreen(
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(stringResource(R.string.settings_action_cancel)) } },
         )
     }
+    if (creatingGroup) GroupNameDialog(
+        title = stringResource(R.string.sk_new_group),
+        initial = "",
+        validate = { container.skills.normalizeGroup(it)?.isNotEmpty() == true },
+        onDismiss = { creatingGroup = false },
+        onConfirm = { name ->
+            creatingGroup = false
+            groupOp({ container.skills.createGroup(name) }, { context.getString(R.string.sk_group_created, it as String) })
+        },
+    )
+    renamingGroup?.let { group ->
+        GroupNameDialog(
+            title = stringResource(R.string.sk_rename_group),
+            initial = group,
+            validate = { container.skills.normalizeGroup(it)?.isNotEmpty() == true },
+            onDismiss = { renamingGroup = null },
+            onConfirm = { name ->
+                renamingGroup = null
+                groupOp({ container.skills.renameGroup(group, name) }, { context.getString(R.string.sk_group_renamed, it as String) })
+            },
+        )
+    }
+    deletingGroup?.let { group ->
+        AlertDialog(
+            onDismissRequest = { deletingGroup = null },
+            icon = { Icon(Icons.Rounded.FolderDelete, null) },
+            title = { Text(stringResource(R.string.sk_delete_group_title, group)) },
+            text = { Text(stringResource(R.string.sk_delete_group_hint)) },
+            confirmButton = {
+                Button(onClick = {
+                    deletingGroup = null
+                    groupOp({ container.skills.deleteGroup(group) },
+                        { context.resources.getQuantityString(R.plurals.sk_group_deleted, it as Int, it) })
+                }) { Text(stringResource(R.string.sk_delete_group)) }
+            },
+            dismissButton = { TextButton(onClick = { deletingGroup = null }) { Text(stringResource(R.string.settings_action_cancel)) } },
+        )
+    }
+    moveTargets?.let { targets ->
+        MoveToGroupDialog(
+            count = targets.size,
+            groups = userGroups,
+            validate = { container.skills.normalizeGroup(it) != null },
+            onDismiss = { moveTargets = null },
+            onConfirm = { group ->
+                moveTargets = null
+                stopSelecting()
+                groupOp({ container.skills.moveUserSkills(targets, group) },
+                    { context.resources.getQuantityString(R.plurals.sk_moved_snack, it as Int, it) })
+            },
+        )
+    }
+}
+
+@Composable
+private fun GroupNameDialog(
+    title: String,
+    initial: String,
+    validate: (String) -> Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var name by rememberSaveable(initial) { mutableStateOf(initial) }
+    val valid = validate(name)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.CreateNewFolder, null) },
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(84) },
+                    label = { Text(stringResource(R.string.sk_group_name)) },
+                    singleLine = true,
+                    isError = name.isNotBlank() && !valid,
+                    supportingText = { Text(stringResource(R.string.sk_group_name_hint)) },
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onConfirm(name.trim()) }, enabled = valid) {
+                Text(stringResource(R.string.settings_action_save))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_action_cancel)) } },
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MoveToGroupDialog(
+    count: Int,
+    groups: List<String>,
+    validate: (String) -> Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var chosen by rememberSaveable { mutableStateOf<String?>(null) }
+    var newGroup by rememberSaveable { mutableStateOf("") }
+    val target = if (newGroup.isNotBlank()) newGroup.trim() else chosen
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Rounded.DriveFileMove, null) },
+        title = { Text(pluralStringResource(R.plurals.sk_move_title, count, count)) },
+        text = {
+            Column(
+                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(stringResource(R.string.sk_move_hint), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                (listOf("") + groups).forEach { group ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .combinedClickable(onClick = { chosen = group; newGroup = "" }, role = Role.RadioButton)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        RadioButton(selected = newGroup.isBlank() && chosen == group,
+                            onClick = { chosen = group; newGroup = "" })
+                        Icon(if (group.isEmpty()) Icons.Rounded.FolderOff else Icons.Rounded.Folder, null, Modifier.size(20.dp))
+                        Text(if (group.isEmpty()) stringResource(R.string.sk_ungrouped) else group,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                OutlinedTextField(
+                    value = newGroup,
+                    onValueChange = { newGroup = it.take(84) },
+                    label = { Text(stringResource(R.string.sk_new_group)) },
+                    singleLine = true,
+                    isError = newGroup.isNotBlank() && !validate(newGroup),
+                    supportingText = { Text(stringResource(R.string.sk_group_name_hint)) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = { target?.let(onConfirm) }, enabled = target != null && validate(target)) {
+                Text(stringResource(R.string.sk_move))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_action_cancel)) } },
+    )
 }
 
 @Composable
@@ -437,6 +683,9 @@ private fun SkillRow(
                     color = scheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (skill.category.isNotBlank() && skill.category != "general") Text(skill.category.replaceFirstChar(Char::titlecase),
                     style = MaterialTheme.typography.labelSmall, color = scheme.primary)
+                if (skill.duplicateCount > 0) Text(
+                    pluralStringResource(R.plurals.sk_duplicate_warning, skill.duplicateCount, skill.duplicateCount),
+                    style = MaterialTheme.typography.labelSmall, color = scheme.error)
             }
             if (!selecting) {
                 val label = stringResource(R.string.sk_enable_named, skill.name)
@@ -470,6 +719,7 @@ private fun SkillDetailSheet(
     onToggle: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onMove: () -> Unit,
     onCopied: () -> Unit,
 ) {
     val meta = document.meta
@@ -489,11 +739,15 @@ private fun SkillDetailSheet(
                     Text(meta.name, style = MaterialTheme.typography.titleLargeEmphasized, fontFamily = HarnessMono)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         StatPill(sourceIcon(meta.source), sourceLabel(meta.source))
+                        StatPill(Icons.Rounded.Folder, if (meta.group.isEmpty()) stringResource(R.string.sk_ungrouped) else meta.group)
                         if (meta.category.isNotBlank()) StatPill(Icons.Rounded.Label, meta.category.replaceFirstChar(Char::titlecase))
                     }
                 }
             }
             parsed?.description?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+            if (meta.duplicateCount > 0) Text(
+                pluralStringResource(R.plurals.sk_duplicate_detail, meta.duplicateCount, meta.duplicateCount, meta.relativeDir),
+                style = MaterialTheme.typography.bodySmall, color = scheme.error)
             Surface(shape = RoundedCornerShape(24.dp), color = if (meta.enabled) scheme.primaryContainer else scheme.surfaceContainerHighest,
                 onClick = { onToggle(!meta.enabled) }) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
@@ -520,11 +774,16 @@ private fun SkillDetailSheet(
                 OutlinedButton(onClick = { clipboard.setText(AnnotatedString(document.raw)); onCopied() }, modifier = Modifier.heightIn(min = 52.dp)) {
                     Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.sk_copy))
                 }
+                OutlinedButton(onClick = onMove, enabled = meta.source == SkillSource.USER, modifier = Modifier.heightIn(min = 52.dp)) {
+                    Icon(Icons.Rounded.DriveFileMove, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.sk_move))
+                }
                 if (meta.source == SkillSource.USER) com.androidharness.app.ui.common.FilledTonalIconButton(onClick = onDelete, modifier = Modifier.size(52.dp),
                     colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = scheme.errorContainer, contentColor = scheme.onErrorContainer)) {
                     Icon(Icons.Rounded.DeleteOutline, stringResource(R.string.settings_action_delete))
                 }
             }
+            if (meta.source != SkillSource.USER) Text(stringResource(R.string.sk_move_readonly),
+                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             ConnectedChoice(listOf(Triple(false, stringResource(R.string.sk_preview), null), Triple(true, stringResource(R.string.sk_markdown), null)),
                 markdown, { markdown = it })
             Surface(shape = RoundedCornerShape(24.dp), color = scheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
