@@ -1,4 +1,3 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="sidebar_select">"Sélectionnez"</string>
     <string name="sidebar_selected_count">"%1$d sélectionné"</string>
@@ -29,8 +28,8 @@
     <string name="sidebar_move_selected">Déplacer les discussions sélectionnées</string>
     <string name="sidebar_move_selected_message">Déplacer %1$d discussions vers un espace de travail. Discussions en cours, tâches reprenables, discussions de projet et changements de fichiers enregistrés ne peuvent pas être déplacés.</string>
     <string name="sidebar_current_workspace">Actuel</string>
-    <plurals name="sidebar_pinned_count"><item quantity="one">%1$d discussion épinglée</item><item quantity="other">%1$d discussion épinglée</item></plurals>
-    <plurals name="sidebar_unpinned_count"><item quantity="one">%1$d discussion désépinglée</item><item quantity="other">%1$d discussion désépinglée</item></plurals>
-    <plurals name="sidebar_exported_count"><item quantity="one">%1$d discussion exportée</item><item quantity="other">%1$d discussion exportée</item></plurals>
-    <plurals name="sidebar_moved_count"><item quantity="one">%1$d discussion déplacée vers %2$s</item><item quantity="other">%1$d discussion déplacée vers %2$s</item></plurals>
+    <plurals name="sidebar_pinned_count"><item quantity="one">%1$d discussion épinglée</item><item quantity="other">%1$d discussion épinglée</item><item quantity="many">%1$d discussion épinglée</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">%1$d discussion désépinglée</item><item quantity="other">%1$d discussion désépinglée</item><item quantity="many">%1$d discussion désépinglée</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">%1$d discussion exportée</item><item quantity="other">%1$d discussion exportée</item><item quantity="many">%1$d discussion exportée</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">%1$d discussion déplacée vers %2$s</item><item quantity="other">%1$d discussion déplacée vers %2$s</item><item quantity="many">%1$d discussion déplacée vers %2$s</item></plurals>
 </resources>

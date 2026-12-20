@@ -20,8 +20,8 @@
     <string name="sidebar_move_selected">Переместить выбранные чаты</string>
     <string name="sidebar_move_selected_message">Переместить чатов: %1$d в рабочую область. Запущенные чаты, возобновляемые задачи, чаты проектов и чаты с сохранёнными изменениями файлов переместить нельзя.</string>
     <string name="sidebar_current_workspace">Текущая</string>
-    <plurals name="sidebar_pinned_count"><item quantity="one">Закреплено чатов: %1$d</item><item quantity="other">Закреплено чатов: %1$d</item></plurals>
-    <plurals name="sidebar_unpinned_count"><item quantity="one">Откреплено чатов: %1$d</item><item quantity="other">Откреплено чатов: %1$d</item></plurals>
-    <plurals name="sidebar_exported_count"><item quantity="one">Экспортировано чатов: %1$d</item><item quantity="other">Экспортировано чатов: %1$d</item></plurals>
-    <plurals name="sidebar_moved_count"><item quantity="one">Перемещено чатов: %1$d в %2$s</item><item quantity="other">Перемещено чатов: %1$d в %2$s</item></plurals>
+    <plurals name="sidebar_pinned_count"><item quantity="one">Закреплено чатов: %1$d</item><item quantity="few">Закреплено чатов: %1$d</item><item quantity="many">Закреплено чатов: %1$d</item><item quantity="other">Закреплено чатов: %1$d</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="one">Откреплено чатов: %1$d</item><item quantity="few">Откреплено чатов: %1$d</item><item quantity="many">Откреплено чатов: %1$d</item><item quantity="other">Откреплено чатов: %1$d</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="one">Экспортировано чатов: %1$d</item><item quantity="few">Экспортировано чатов: %1$d</item><item quantity="many">Экспортировано чатов: %1$d</item><item quantity="other">Экспортировано чатов: %1$d</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="one">Перемещено чатов: %1$d в %2$s</item><item quantity="few">Перемещено чатов: %1$d в %2$s</item><item quantity="many">Перемещено чатов: %1$d в %2$s</item><item quantity="other">Перемещено чатов: %1$d в %2$s</item></plurals>
 </resources>

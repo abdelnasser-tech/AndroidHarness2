@@ -20,8 +20,8 @@
     <string name="sidebar_move_selected">نقل المحادثات المحددة</string>
     <string name="sidebar_move_selected_message">نقل %1$d محادثة إلى مساحة عمل. لا يمكن نقل المحادثات الجارية أو المهام القابلة للاستئناف أو محادثات المشاريع أو المحادثات ذات تغييرات الملفات المحفوظة.</string>
     <string name="sidebar_current_workspace">الحالية</string>
-    <plurals name="sidebar_pinned_count"><item quantity="one">تم تثبيت %1$d محادثة</item><item quantity="other">تم تثبيت %1$d محادثة</item></plurals>
-    <plurals name="sidebar_unpinned_count"><item quantity="one">تم إلغاء تثبيت %1$d محادثة</item><item quantity="other">تم إلغاء تثبيت %1$d محادثة</item></plurals>
-    <plurals name="sidebar_exported_count"><item quantity="one">تم تصدير %1$d محادثة</item><item quantity="other">تم تصدير %1$d محادثة</item></plurals>
-    <plurals name="sidebar_moved_count"><item quantity="one">تم نقل %1$d محادثة إلى %2$s</item><item quantity="other">تم نقل %1$d محادثة إلى %2$s</item></plurals>
+    <plurals name="sidebar_pinned_count"><item quantity="zero">تم تثبيت %1$d محادثة</item><item quantity="one">تم تثبيت %1$d محادثة</item><item quantity="two">تم تثبيت %1$d محادثة</item><item quantity="few">تم تثبيت %1$d محادثة</item><item quantity="many">تم تثبيت %1$d محادثة</item><item quantity="other">تم تثبيت %1$d محادثة</item></plurals>
+    <plurals name="sidebar_unpinned_count"><item quantity="zero">تم إلغاء تثبيت %1$d محادثة</item><item quantity="one">تم إلغاء تثبيت %1$d محادثة</item><item quantity="two">تم إلغاء تثبيت %1$d محادثة</item><item quantity="few">تم إلغاء تثبيت %1$d محادثة</item><item quantity="many">تم إلغاء تثبيت %1$d محادثة</item><item quantity="other">تم إلغاء تثبيت %1$d محادثة</item></plurals>
+    <plurals name="sidebar_exported_count"><item quantity="zero">تم تصدير %1$d محادثة</item><item quantity="one">تم تصدير %1$d محادثة</item><item quantity="two">تم تصدير %1$d محادثة</item><item quantity="few">تم تصدير %1$d محادثة</item><item quantity="many">تم تصدير %1$d محادثة</item><item quantity="other">تم تصدير %1$d محادثة</item></plurals>
+    <plurals name="sidebar_moved_count"><item quantity="zero">تم نقل %1$d محادثة إلى %2$s</item><item quantity="one">تم نقل %1$d محادثة إلى %2$s</item><item quantity="two">تم نقل %1$d محادثة إلى %2$s</item><item quantity="few">تم نقل %1$d محادثة إلى %2$s</item><item quantity="many">تم نقل %1$d محادثة إلى %2$s</item><item quantity="other">تم نقل %1$d محادثة إلى %2$s</item></plurals>
 </resources>

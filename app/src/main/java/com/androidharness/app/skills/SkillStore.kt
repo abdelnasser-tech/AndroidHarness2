@@ -289,8 +289,12 @@ class SkillStore(
         userDir.mkdirs()
         var backupPath = ""
         if (userDir.listFiles().orEmpty().isNotEmpty()) {
-            val stamp = java.time.Instant.now().toString().replace(Regex("[^0-9]"), "").take(14)
-            val backup = File(userDir.parentFile, userDir.name + "-backup-" + stamp)
+            val stamp = java.time.Instant.now().toString().replace(Regex("[^0-9]"), "").take(17)
+            var backup = File(userDir.parentFile, userDir.name + "-backup-" + stamp)
+            var suffix = 1
+            while (backup.exists()) {
+                backup = File(userDir.parentFile, userDir.name + "-backup-" + stamp + "-" + suffix++)
+            }
             userDir.copyRecursively(backup, overwrite = false)
             backupPath = backup.absolutePath
         }

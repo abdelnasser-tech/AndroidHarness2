@@ -93,7 +93,7 @@ class LocalizationResourcesTest {
             assertEquals(name, setOf("one", "few", "many", "other"), forms.keys)
             forms.values.forEach { form ->
                 assertTrue(name, form.contains("%1\$d"))
-                String.format(Locale.forLanguageTag("ru"), form, 21)
+                String.format(Locale.forLanguageTag("ru"), form, 21, "workspace")
             }
         }
     }
@@ -146,7 +146,7 @@ class LocalizationResourcesTest {
             assertEquals(name, setOf("other"), forms.keys)
             forms.values.forEach { form ->
                 assertTrue(name, form.contains("%1\$d"))
-                String.format(Locale.forLanguageTag("id"), form, 21)
+                String.format(Locale.forLanguageTag("id"), form, 21, "workspace")
             }
         }
     }
@@ -199,7 +199,7 @@ class LocalizationResourcesTest {
             assertEquals(name, setOf("zero", "one", "two", "few", "many", "other"), forms.keys)
             forms.values.forEach { form ->
                 assertTrue(name, form.contains("%1\$d"))
-                String.format(Locale.forLanguageTag("ar"), form, 21)
+                String.format(Locale.forLanguageTag("ar"), form, 21, "workspace")
             }
         }
     }
@@ -252,7 +252,7 @@ class LocalizationResourcesTest {
             assertEquals(name, setOf("one", "other"), forms.keys)
             forms.values.forEach { form ->
                 assertTrue(name, form.contains("%1\$d"))
-                String.format(Locale.forLanguageTag("fa"), form, 21)
+                String.format(Locale.forLanguageTag("fa"), form, 21, "workspace")
             }
         }
     }
