@@ -16,7 +16,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Deselect
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -148,6 +151,9 @@ internal fun MemorySelectionToolbar(
     onSelectAll: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit,
+    onEnable: () -> Unit = {},
+    onDisable: () -> Unit = {},
+    onMoveScope: () -> Unit = {},
 ) {
     // Placed against the window, not the page: the page is as tall as all its memories.
     val bottomOfWindow = remember {
@@ -176,6 +182,15 @@ internal fun MemorySelectionToolbar(
                 }
                 IconButton(enabled = enabled, onClick = onMove) {
                     Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = stringResource(R.string.memory_move))
+                }
+                IconButton(enabled = enabled, onClick = onEnable) {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = stringResource(R.string.memory_bulk_enable))
+                }
+                IconButton(enabled = enabled, onClick = onDisable) {
+                    Icon(Icons.Rounded.Block, contentDescription = stringResource(R.string.memory_bulk_disable))
+                }
+                IconButton(enabled = enabled, onClick = onMoveScope) {
+                    Icon(Icons.Rounded.SwapHoriz, contentDescription = stringResource(R.string.memory_move_scope))
                 }
                 IconButton(enabled = enabled, onClick = onDelete) {
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = stringResource(R.string.settings_action_delete))

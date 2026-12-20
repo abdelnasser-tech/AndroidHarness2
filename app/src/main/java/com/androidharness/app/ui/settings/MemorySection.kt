@@ -36,6 +36,10 @@ import com.androidharness.app.data.MemoryFolderTarget
 import com.androidharness.app.data.MemoryFolderAgents
 import com.androidharness.app.data.MemoryRepository
 import com.androidharness.app.data.MemoryScope
+import com.androidharness.app.data.MemoryScopeMovePlan
+import com.androidharness.app.data.MemoryScopeMoveResult
+import com.androidharness.app.data.MemoryStatusFilter
+import com.androidharness.app.data.MemoryStatusFilters
 import com.androidharness.app.data.MemoryText
 import com.androidharness.app.data.db.MemoryEntity
 import com.androidharness.app.data.db.ProjectEntity
@@ -175,6 +179,7 @@ internal fun MemoryManagerSection(container: AppContainer) {
     val agentSettings by container.settings.settings.collectAsStateWithLifecycle(initialValue = com.androidharness.app.data.AppSettings())
     val projectNames = remember(projects) { projects.associate { it.id to it.name } }
     var section by rememberSaveable { mutableStateOf<String?>(null) }
+    var statusFilter by rememberSaveable { mutableStateOf(MemoryStatusFilter.ALL) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var consolidation by remember { mutableStateOf<MemoryConsolidation?>(null) }
@@ -200,11 +205,14 @@ internal fun MemoryManagerSection(container: AppContainer) {
         // A folder renamed or deleted elsewhere (by the agent, or a restore) drops out of the filter.
         if (folderFilter?.startsWith("f:") == true && folderFilter?.removePrefix("f:") !in folderNames) folderFilter = null
     }
-    val visible = inSection.filter {
+    val filteredBase = inSection.filter {
         inFolder(it, folderFilter) &&
             (query.isBlank() || it.text.contains(query.trim(), ignoreCase = true) || it.keywords.contains(query.trim(), ignoreCase = true) ||
                 (it.folder ?: builtInLabels[MemoryCategory.fromStored(it.category)].orEmpty()).contains(query.trim(), ignoreCase = true))
-    }.sortedWith(compareByDescending<MemoryEntity> { it.pinned }.thenByDescending { it.updatedAt })
+    }
+    val statusCounts = MemoryStatusFilters.counts(filteredBase)
+    val visible = MemoryStatusFilters.filter(filteredBase, statusFilter)
+        .sortedWith(compareByDescending<MemoryEntity> { it.pinned }.thenByDescending { it.updatedAt })
     val plans = remember(memories, section) { MemoryConsolidation.plans(entries.filter { section == null || it.section == section }) }
     // Long-press a memory to start selecting; the selection empties itself when its memories go away.
     var selected by remember { mutableStateOf(emptySet<String>()) }
@@ -213,6 +221,8 @@ internal fun MemoryManagerSection(container: AppContainer) {
     LaunchedEffect(entries) { val ids = entries.mapTo(HashSet()) { it.id }; if (!selected.all { it in ids }) selected = selected.filter { it in ids }.toSet() }
     androidx.activity.compose.BackHandler(enabled = selecting) { selected = emptySet() }
     var moving by remember { mutableStateOf(false) }
+    var moveScopeIds by remember { mutableStateOf<Set<String>?>(null) }
+    var moveScopeUndo by remember { mutableStateOf<Pair<MemoryScopeMoveResult, String>?>(null) }
     var deletingSelected by remember { mutableStateOf(false) }
     var mapOpen by rememberSaveable { mutableStateOf(false) }
     val collapsed = remember { mutableStateListOf<String>() }
@@ -268,6 +278,23 @@ internal fun MemoryManagerSection(container: AppContainer) {
                 MemorySection.entries.forEach { option ->
                     FilterChip(selected = section == option.name, onClick = { section = option.name }, label = { Text(stringResource(sectionLabel(option))) })
                 }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(selected = statusFilter == MemoryStatusFilter.ALL,
+                    onClick = { statusFilter = MemoryStatusFilter.ALL },
+                    label = { Text(stringResource(R.string.memory_status_all,
+                        statusCounts[MemoryStatusFilter.ALL] ?: 0)) })
+                FilterChip(selected = statusFilter == MemoryStatusFilter.ENABLED,
+                    onClick = { statusFilter = MemoryStatusFilter.ENABLED },
+                    label = { Text(stringResource(R.string.memory_status_enabled,
+                        statusCounts[MemoryStatusFilter.ENABLED] ?: 0)) })
+                FilterChip(selected = statusFilter == MemoryStatusFilter.DISABLED,
+                    onClick = { statusFilter = MemoryStatusFilter.DISABLED },
+                    label = { Text(stringResource(R.string.memory_status_disabled,
+                        statusCounts[MemoryStatusFilter.DISABLED] ?: 0)) })
+                if (visible.isNotEmpty()) AssistChip(enabled = !saving,
+                    onClick = { moveScopeIds = visible.map { it.id }.toSet(); error = null },
+                    label = { Text(stringResource(R.string.memory_move_all_filtered, visible.size)) })
             }
             Text(stringResource(R.string.memory_folder_label), style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -346,6 +373,17 @@ internal fun MemoryManagerSection(container: AppContainer) {
                 TextButton(enabled = !saving, onClick = { mutate({ container.memory.restoreFolder(deletion) }) { undo = null } }) {
                     Text(stringResource(R.string.memory_folder_undo))
                 }
+            }
+        }
+    }
+    moveScopeUndo?.let { (result, message) ->
+        SettingsPanel(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                TextButton(enabled = !saving, onClick = {
+                    mutate({ container.memory.undoMoveScope(result.prior) }) { moveScopeUndo = null }
+                }) { Text(stringResource(R.string.memory_move_scope_undo)) }
             }
         }
     }
@@ -481,7 +519,7 @@ internal fun MemoryManagerSection(container: AppContainer) {
         )
     }
 
-    if (selecting && !moving && !deletingSelected) MemorySelectionToolbar(
+    if (selecting && !moving && !deletingSelected && moveScopeIds == null) MemorySelectionToolbar(
         count = selected.size,
         allSelected = visible.isNotEmpty() && visible.all { it.id in selected },
         enabled = !saving,
@@ -489,11 +527,37 @@ internal fun MemoryManagerSection(container: AppContainer) {
         onSelectAll = { selected = if (visible.all { it.id in selected }) emptySet() else selected + visible.map { it.id } },
         onMove = { moving = true; error = null },
         onDelete = { deletingSelected = true; error = null },
+        onEnable = { mutate({ container.memory.setEnabledMany(selected, true) }) { selected = emptySet() } },
+        onDisable = { mutate({ container.memory.setEnabledMany(selected, false) }) { selected = emptySet() } },
+        onMoveScope = { moveScopeIds = selected; error = null },
     )
 
     if (moving) MemoryMoveDialog(selected.size, folderNames, builtInLabels, saving, error,
         onDismiss = { if (!saving) { moving = false; error = null } }) { target ->
         mutate({ container.memory.moveMemories(selected, target) }) { moving = false; selected = emptySet() }
+    }
+
+    moveScopeIds?.let { ids ->
+        MemoryScopeMoveDialog(
+            count = ids.size, projects = projects, saving = saving, error = error,
+            preview = { scope, projectId -> container.memory.previewMoveScope(ids, scope, projectId) },
+            onDismiss = { if (!saving) { moveScopeIds = null; error = null } },
+            onMove = { scope, projectId ->
+                mutate({
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val dir = java.io.File(container.appContext.filesDir, "mass-backups").apply { mkdirs() }
+                        val stamp = java.time.Instant.now().toString().replace(Regex("[^0-9]"), "").take(14)
+                        java.io.File(dir, "memories-scope-move-backup-$stamp.json")
+                            .writeText(com.androidharness.app.data.MassTransfer
+                                .exportMemories(container.memory.backup()))
+                    }
+                    val result = container.memory.moveScope(ids, scope, projectId)
+                    moveScopeUndo = result to container.appContext.getString(
+                        R.string.memory_move_scope_done, result.moved,
+                        result.alreadyThere, result.duplicatesSkipped)
+                }) { moveScopeIds = null; selected = emptySet() }
+            },
+        )
     }
 
     if (deletingSelected) AlertDialog(
@@ -636,6 +700,7 @@ private fun MemoryRow(
             )
             Text(
                 listOfNotNull(
+                    if (!memory.enabled) stringResource(R.string.memory_disabled_badge) else null,
                     if (memory.agentId == null) stringResource(sectionLabel(MemorySection.fromStored(memory.section))) else
                         stringResource(R.string.chat_agents_private_memory_label) + " · " + (agentName ?: memory.agentId.take(8)),
                     if (memory.isSummary) stringResource(R.string.memory_consolidated) + " · " + folderLabel else folderLabel,
@@ -1021,4 +1086,67 @@ private fun MemoryConsolidationDialog(plan: MemoryConsolidation, maxChars: Int?,
         },
         confirmButton = { TextButton(enabled = !saving && text.isNotBlank() && (maxChars == null || text.length <= maxChars), onClick = { onSave(text) }) { Text(stringResource(R.string.settings_memory_save)) } },
         dismissButton = { TextButton(enabled = !saving, onClick = onDismiss) { Text(stringResource(R.string.settings_action_cancel)) } })
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MemoryScopeMoveDialog(
+    count: Int,
+    projects: List<ProjectEntity>,
+    saving: Boolean,
+    error: String?,
+    preview: suspend (MemoryScope, String?) -> MemoryScopeMovePlan,
+    onDismiss: () -> Unit,
+    onMove: (MemoryScope, String?) -> Unit,
+) {
+    var scope by remember { mutableStateOf(MemoryScope.GLOBAL) }
+    var projectId by remember(projects) { mutableStateOf(projects.firstOrNull()?.id) }
+    var plan by remember { mutableStateOf<MemoryScopeMovePlan?>(null) }
+    LaunchedEffect(scope, projectId) {
+        plan = runCatching { preview(scope, projectId) }.getOrNull()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.memory_move_scope_title, count)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(R.string.memory_move_scope_destination),
+                    style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(enabled = !saving, selected = scope == MemoryScope.GLOBAL,
+                        onClick = { scope = MemoryScope.GLOBAL },
+                        label = { Text(stringResource(R.string.settings_memory_global)) })
+                    projects.forEach { project ->
+                        FilterChip(enabled = !saving,
+                            selected = scope == MemoryScope.PROJECT && projectId == project.id,
+                            onClick = { scope = MemoryScope.PROJECT; projectId = project.id },
+                            label = { Text(project.name) })
+                    }
+                }
+                plan?.let {
+                    Text(stringResource(R.string.memory_move_scope_preview,
+                        it.toMove.size, it.alreadyThere, it.duplicates.size),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    it.duplicates.take(3).forEach { duplicate ->
+                        Text(duplicate.text, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !saving && (plan?.toMove?.isNotEmpty() == true),
+                onClick = { onMove(scope, projectId) }) {
+                Text(stringResource(R.string.memory_move_scope))
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !saving, onClick = onDismiss) {
+                Text(stringResource(R.string.settings_action_cancel))
+            }
+        },
+    )
 }

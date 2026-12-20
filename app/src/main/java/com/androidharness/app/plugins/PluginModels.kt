@@ -37,6 +37,9 @@ data class InstalledPlugin(
     val autoUpdate: Boolean = true,
     /** The last time the source was checked for an update, in epoch milliseconds. */
     val checkedAt: Long = 0,
+    /** Last automatic-update failure, shown in the manager until a check succeeds. */
+    val lastUpdateError: String = "",
+    val lastUpdateErrorAt: Long = 0,
 ) {
     fun enabledIn(scope: String?): Boolean = scope?.let { projectOverrides[it] } ?: enabled
 }

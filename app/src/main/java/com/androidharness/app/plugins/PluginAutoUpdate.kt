@@ -42,6 +42,25 @@ object PluginAutoUpdatePolicy {
     fun due(records: List<InstalledPlugin>, now: Long, every: Long, force: Boolean = false): List<InstalledPlugin> =
         records.filter { eligible(it, now, every, force) }
 
+    /** When the next automatic attempt is due; 0 when it may run now. */
+    fun nextAttemptAt(record: InstalledPlugin, now: Long, every: Long): Long =
+        if (!record.autoUpdate || record.origin.kind !in updatableKinds) 0
+        else (record.checkedAt + every).takeIf { it > now } ?: 0
+
+    /**
+     * Branch-tracked plugins the catalog already proved have an update and
+     * whose toggle is on: opening the manager updates these promptly
+     * instead of waiting out the interval gate.
+     */
+    /** Short revision label for branch-tracked plugins whose version may not bump. */
+    fun shortRevision(revision: String): String =
+        if (revision.length >= 12 && revision.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' })
+            revision.take(7) else revision
+
+    fun promptUpdateIds(records: List<InstalledPlugin>, updateIds: Set<String>): Set<String> =
+        records.filter { it.id in updateIds && it.autoUpdate && it.origin.kind in updatableKinds }
+            .map { it.id }.toSet()
+
     /**
      * Which installed plugins the Installed tab shows. "updates" is its own filter
      * across both scopes; it must not fall through to the project-scope branch,

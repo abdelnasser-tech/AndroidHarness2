@@ -106,16 +106,32 @@ class PluginManager(
                     val latest = downloads.resolve(record.origin)
                     if (latest.revision != record.revision) {
                         val prepared = prepare(record.origin, record)
-                        if (prepared.digest == record.digest) withContext(Dispatchers.IO) { discard(prepared) }
-                        else {
+                        if (prepared.digest == record.digest) {
+                            // Branch moved outside the plugin folder: record
+                            // the new revision so the badge clears.
+                            withContext(Dispatchers.IO) {
+                                discard(prepared)
+                                store.markCurrent(record.id, latest.revision)
+                            }
+                        } else {
                             val (_, runtimeProblem) = install(prepared, record.scope, record.scopeLabel)
-                            if (runtimeProblem != null) failures += record.name to runtimeProblem
-                            else updated += record.name
+                            if (runtimeProblem != null) {
+                                failures += record.name to runtimeProblem
+                                withContext(Dispatchers.IO) {
+                                    runCatching { store.setUpdateFailure(record.id, runtimeProblem) }
+                                }
+                            } else updated += record.name
                         }
+                    } else {
+                        withContext(Dispatchers.IO) { runCatching { store.clearUpdateFailure(record.id) } }
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
-                    failures += record.name to (e.message ?: "Update failed.")
+                    val message = e.message ?: "Update failed."
+                    failures += record.name to message
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { store.setUpdateFailure(record.id, message) }
+                    }
                 } finally {
                     withContext(NonCancellable + Dispatchers.IO) { runCatching { store.touchChecked(record.id) } }
                 }

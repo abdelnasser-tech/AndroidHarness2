@@ -1568,4 +1568,22 @@
     <string name="worldbook_disabled_entry">Disabled</string>
     <string name="worldbook_entry_meta">Priority %1$d · Scan %2$d · %3$s · %4$s</string>
     <string name="worldbook_test_reason">%1$s (%2$s, priority %3$d, %4$s/%5$s)</string>
+    <string name="memory_status_all">All (%1$d)</string>
+    <string name="memory_status_enabled">Enabled (%1$d)</string>
+    <string name="memory_status_disabled">Disabled (%1$d)</string>
+    <string name="memory_disabled_badge">Disabled</string>
+    <string name="memory_bulk_enable">Enable selected</string>
+    <string name="memory_bulk_disable">Disable selected</string>
+    <string name="memory_move_scope">Move scope</string>
+    <string name="memory_move_scope_title">Move %1$d memories</string>
+    <string name="memory_move_scope_destination">Destination</string>
+    <string name="memory_move_scope_preview">%1$d will move, %2$d already there, %3$d duplicates skipped. A backup is saved first. Enabled state, folder, content, and timestamps are preserved.</string>
+    <string name="memory_move_all_filtered">Move all filtered (%1$d)</string>
+    <string name="memory_move_scope_done">Moved %1$d memories. %2$d already there, %3$d duplicates skipped.</string>
+    <string name="memory_move_scope_undo">Undo move</string>
+    <string name="pm_update_failed_next">Automatic update failed: %1$s Next attempt after %2$s.</string>
+    <string name="pm_update_next_attempt">Next automatic check after %1$s.</string>
+    <string name="pm_revision">rev %1$s</string>
+    <string name="pm_installed_on">installed %1$s</string>
+    <string name="pm_update_pushed">pushed %1$s</string>
 </resources>

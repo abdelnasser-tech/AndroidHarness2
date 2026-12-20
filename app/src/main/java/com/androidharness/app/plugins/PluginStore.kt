@@ -98,7 +98,8 @@ class PluginStore(private val root: File, private val onChanged: () -> Unit = {}
         require(prepared.root.renameTo(destination)) { "Cannot store plugin files. Nothing was changed." }
         val record = InstalledPlugin(old?.id ?: UUID.randomUUID().toString(), checked.name, checked.version, checked.description,
             prepared.origin, prepared.revision, scope, scopeLabel, dirName, prepared.digest, old?.enabled ?: true, format = checked.format,
-            projectOverrides = old?.projectOverrides.orEmpty(), autoUpdate = old?.autoUpdate ?: true)
+            projectOverrides = old?.projectOverrides.orEmpty(), autoUpdate = old?.autoUpdate ?: true,
+            checkedAt = if (old != null) System.currentTimeMillis() else 0)
         try { write(records.filterNot { it.id == old?.id } + record) }
         catch (e: Exception) { destination.deleteRecursively(); throw e }
         record
@@ -214,5 +215,36 @@ class PluginStore(private val root: File, private val onChanged: () -> Unit = {}
         val records = read()
         if (records.none { it.id == id }) return@synchronized
         write(records.map { if (it.id == id) it.copy(checkedAt = at) else it })
+    }
+
+    /**
+     * The source moved but the plugin files did not (a branch push outside
+     * the plugin folder). Record the new revision and check time so the
+     * update badge clears instead of offering the same update forever.
+     */
+    fun markCurrent(id: String, revision: String, at: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val records = read()
+        if (records.none { it.id == id }) return@synchronized
+        write(records.map {
+            if (it.id == id) it.copy(revision = revision, installedAt = at, checkedAt = at,
+                lastUpdateError = "", lastUpdateErrorAt = 0) else it
+        })
+    }
+
+    fun setUpdateFailure(id: String, message: String, at: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val records = read()
+        if (records.none { it.id == id }) return@synchronized
+        write(records.map {
+            if (it.id == id) it.copy(checkedAt = at, lastUpdateError = message.take(300),
+                lastUpdateErrorAt = at) else it
+        })
+    }
+
+    fun clearUpdateFailure(id: String) = synchronized(lock) {
+        val records = read()
+        if (records.none { it.id == id && it.lastUpdateError.isNotBlank() }) return@synchronized
+        write(records.map {
+            if (it.id == id) it.copy(lastUpdateError = "", lastUpdateErrorAt = 0) else it
+        })
     }
 }

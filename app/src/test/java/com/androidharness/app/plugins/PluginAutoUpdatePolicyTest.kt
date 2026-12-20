@@ -88,4 +88,22 @@ class PluginAutoUpdatePolicyTest {
             PluginAutoUpdatePolicy.due(listOf(checked, record("off", autoUpdate = false)), 1_000_000L, every, force = true).map { it.id },
         )
     }
+
+    @Test fun branchTrackedPromptUpdateAndNextAttempt() {
+        val every = 6 * 60 * 60 * 1000L
+        val rea = record("rea", checkedAt = 1_000_000L).copy(
+            origin = PluginOrigin("github", "morluto/rea", "main"),
+            revision = "0123456789abcdef0123456789abcdef01234567", version = "7.1.0")
+        val off = record("off", autoUpdate = false)
+        // Catalog proved an update and the toggle is on: prompt despite the gate.
+        assertEquals(setOf("rea"),
+            PluginAutoUpdatePolicy.promptUpdateIds(listOf(rea, off), setOf("rea", "off")))
+        assertFalse(PluginAutoUpdatePolicy.eligible(rea, 1_000_000L, every))
+        assertTrue(PluginAutoUpdatePolicy.eligible(rea, 1_000_000L, every, force = true))
+        assertEquals(1_000_000L + every,
+            PluginAutoUpdatePolicy.nextAttemptAt(rea, 1_000_000L, every))
+        assertEquals(0L, PluginAutoUpdatePolicy.nextAttemptAt(rea, 1_000_000L + every, every))
+        assertEquals("0123456", PluginAutoUpdatePolicy.shortRevision(rea.revision))
+        assertEquals("7.1.0", PluginAutoUpdatePolicy.shortRevision("7.1.0"))
+    }
 }

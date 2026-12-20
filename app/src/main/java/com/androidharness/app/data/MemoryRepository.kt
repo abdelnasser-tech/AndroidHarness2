@@ -16,6 +16,80 @@ enum class MemoryScope {
     }
 }
 
+enum class MemoryStatusFilter { ALL, ENABLED, DISABLED }
+
+object MemoryStatusFilters {
+    fun counts(entries: List<MemoryEntity>): Map<MemoryStatusFilter, Int> = mapOf(
+        MemoryStatusFilter.ALL to entries.size,
+        MemoryStatusFilter.ENABLED to entries.count { it.enabled },
+        MemoryStatusFilter.DISABLED to entries.count { !it.enabled },
+    )
+
+    fun filter(entries: List<MemoryEntity>, status: MemoryStatusFilter): List<MemoryEntity> =
+        when (status) {
+            MemoryStatusFilter.ALL -> entries
+            MemoryStatusFilter.ENABLED -> entries.filter { it.enabled }
+            MemoryStatusFilter.DISABLED -> entries.filter { !it.enabled }
+        }
+}
+
+/** Prior scope of one memory, for exact undo of a scope move. */
+data class MemoryScopePrior(val id: String, val scope: String, val projectId: String?)
+
+data class MemoryScopeMovePlan(
+    val toMove: List<MemoryEntity> = emptyList(),
+    val alreadyThere: Int = 0,
+    val duplicates: List<MemoryEntity> = emptyList(),
+)
+
+data class MemoryScopeMoveResult(
+    val moved: Int = 0,
+    val alreadyThere: Int = 0,
+    val duplicatesSkipped: Int = 0,
+    val prior: List<MemoryScopePrior> = emptyList(),
+)
+
+object MemoryScopeMoves {
+    private fun key(memory: MemoryEntity): String =
+        listOf(memory.section, memory.agentId.orEmpty(), memory.folder.orEmpty(),
+            memory.category, MemoryText.normalize(memory.text)?.lowercase().orEmpty())
+            .joinToString("\u0000")
+
+    /**
+     * Pure move plan: entries already at the destination are skipped, and
+     * entries whose fact already exists at the destination are duplicates
+     * and skipped, so a mass move never creates duplicate facts.
+     */
+    fun plan(
+        all: List<MemoryEntity>,
+        ids: Collection<String>,
+        scope: MemoryScope,
+        projectId: String?,
+    ): MemoryScopeMovePlan {
+        val wanted = ids.toSet()
+        val destinationKeys = all.filter {
+            it.consolidatedInto == null && it.id !in wanted &&
+                it.scope == scope.name && it.projectId == projectId
+        }.map { key(it) }.toMutableSet()
+        val toMove = mutableListOf<MemoryEntity>()
+        val duplicates = mutableListOf<MemoryEntity>()
+        var already = 0
+        all.filter { it.id in wanted && it.consolidatedInto == null }
+            .distinctBy { it.id }
+            .forEach { memory ->
+                when {
+                    memory.scope == scope.name && memory.projectId == projectId -> already++
+                    key(memory) in destinationKeys -> duplicates += memory
+                    else -> {
+                        toMove += memory
+                        destinationKeys += key(memory)
+                    }
+                }
+            }
+        return MemoryScopeMovePlan(toMove, already, duplicates)
+    }
+}
+
 enum class MemoryCategory {
     PROFILE, PREFERENCE, PROJECT, DECISION, FACT;
 
@@ -475,6 +549,64 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
     suspend fun setEnabled(id: String, enabled: Boolean) {
         dao.setMemoryEnabled(id, enabled, System.currentTimeMillis())
         if (enabled) trim()
+    }
+
+    suspend fun setEnabledMany(ids: Collection<String>, enabled: Boolean): Int {
+        var changed = 0
+        val now = System.currentTimeMillis()
+        db.withTransaction {
+            ids.distinct().forEach { id ->
+                val current = dao.memory(id) ?: return@forEach
+                if (current.consolidatedInto == null && current.enabled != enabled) {
+                    dao.setMemoryEnabled(id, enabled, now)
+                    changed++
+                }
+            }
+        }
+        if (enabled && changed > 0) trim()
+        return changed
+    }
+
+    suspend fun previewMoveScope(
+        ids: Collection<String>, scope: MemoryScope, projectId: String?,
+    ): MemoryScopeMovePlan = MemoryScopeMoves.plan(
+        dao.allMemories(), ids, scope, if (scope == MemoryScope.PROJECT) projectId else null)
+
+    /**
+     * Mass scope move between Global and a workspace. Only scope and
+     * project change; enabled, folder, content, and timestamps are
+     * preserved exactly. Duplicates at the destination are skipped.
+     */
+    suspend fun moveScope(
+        ids: Collection<String>, scope: MemoryScope, projectId: String?,
+    ): MemoryScopeMoveResult = db.withTransaction {
+        val destinationProject = if (scope == MemoryScope.PROJECT) projectId else null
+        require(scope != MemoryScope.PROJECT || destinationProject != null) {
+            "Choose a workspace first."
+        }
+        val plan = MemoryScopeMoves.plan(dao.allMemories(), ids, scope, destinationProject)
+        plan.toMove.forEach { memory ->
+            dao.upsertMemory(memory.copy(scope = scope.name, projectId = destinationProject))
+        }
+        MemoryScopeMoveResult(
+            moved = plan.toMove.size,
+            alreadyThere = plan.alreadyThere,
+            duplicatesSkipped = plan.duplicates.size,
+            prior = plan.toMove.map { MemoryScopePrior(it.id, it.scope, it.projectId) },
+        )
+    }
+
+    /** Restore exact prior scope/project for a scope move. */
+    suspend fun undoMoveScope(prior: List<MemoryScopePrior>): Int = db.withTransaction {
+        var restored = 0
+        prior.forEach { entry ->
+            val current = dao.memory(entry.id) ?: return@forEach
+            if (current.scope != entry.scope || current.projectId != entry.projectId) {
+                dao.upsertMemory(current.copy(scope = entry.scope, projectId = entry.projectId))
+                restored++
+            }
+        }
+        restored
     }
 
     suspend fun setPinned(id: String, pinned: Boolean) = dao.setMemoryPinned(id, pinned, System.currentTimeMillis())

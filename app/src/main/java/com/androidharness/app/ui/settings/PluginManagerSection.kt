@@ -152,6 +152,27 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
     val categories = remember(entries) { PluginCatalog.categories(entries) }
     val updates = remember(entries) { entries.mapNotNull { e -> e.update?.let { it.id to e.listing } }.toMap() }
     LaunchedEffect(tab) { if (tab == 1 && sections == null) search() }
+    // Update available plus the toggle on updates promptly on manager open,
+    // instead of waiting out the 6h interval gate. Once per update set.
+    var promptAttempted by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(updates.keys, installed) {
+        val promptIds = PluginAutoUpdatePolicy.promptUpdateIds(installed, updates.keys)
+        val fresh = promptIds - promptAttempted
+        if (fresh.isNotEmpty() && !busy) {
+            promptAttempted = promptAttempted + fresh
+            busy = true; error = null
+            try {
+                val result = manager.autoUpdate(force = true)
+                if (result.updated.isNotEmpty())
+                    notice = container.appContext.getString(R.string.pm_auto_updated, result.updated.joinToString(", "))
+                if (result.failures.isNotEmpty())
+                    error = result.failures.joinToString("\n") { "${it.first}: ${it.second}" }
+                if (result.updated.isNotEmpty() || result.failures.isEmpty()) sections = null
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = e.message ?: failed }
+            finally { busy = false }
+        }
+    }
     // Installed plugins from a catalog are checked for updates as soon as the manager opens.
     LaunchedEffect(installed.isNotEmpty()) {
         if (sections == null && installed.any { it.origin.kind in setOf("npm", "github", "mcp") }) search()
@@ -302,7 +323,14 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                 KindBadge(when { record.format.contains("MCP", true) -> "mcp"; record.format.contains("skill", true) -> "skill"; else -> "plugin" }, size = 44)
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(record.name, style = MaterialTheme.typography.titleMediumEmphasized)
-                                    Text(listOfNotNull(record.version, record.format.takeIf(String::isNotBlank),
+                                    Text(listOfNotNull(record.version.takeIf(String::isNotBlank),
+                                        PluginAutoUpdatePolicy.shortRevision(record.revision)
+                                            .takeIf { it.isNotBlank() }
+                                            ?.let { stringResource(R.string.pm_revision, it) },
+                                        stringResource(R.string.pm_installed_on,
+                                            java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
+                                                .format(java.util.Date(record.installedAt))),
+                                        record.format.takeIf(String::isNotBlank),
                                         if (record.scope == "global") stringResource(R.string.config_global) else record.scopeLabel).joinToString(" · "),
                                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -317,7 +345,12 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                             }
                             updates[record.id]?.let { listing ->
                                 StatPill(Icons.Rounded.NewReleases, stringResource(R.string.pm_update_available) +
-                                    listing.version.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty(),
+                                    listing.version.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty() +
+                                    listing.updatedAt?.let { pushed ->
+                                        " · " + stringResource(R.string.pm_update_pushed,
+                                            java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
+                                                .format(java.util.Date(pushed)))
+                                    }.orEmpty(),
                                     container = MaterialTheme.colorScheme.primaryContainer, content = MaterialTheme.colorScheme.onPrimaryContainer)
                             }
                             problems[record.name]?.let { reason ->
@@ -345,6 +378,17 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                         catch (e: Exception) { error = e.message }
                                     } }, enabled = !busy)
                                 }
+                            }
+                            if (record.lastUpdateError.isNotBlank()) {
+                                val nextAt = PluginAutoUpdatePolicy.nextAttemptAt(
+                                    record, System.currentTimeMillis(), 6 * 60 * 60 * 1000L)
+                                Text(stringResource(R.string.pm_update_failed_next, record.lastUpdateError,
+                                    if (nextAt > 0) java.text.DateFormat.getDateTimeInstance(
+                                        java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+                                        .format(java.util.Date(nextAt)) else "now"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    maxLines = 4, overflow = TextOverflow.Ellipsis)
                             }
                             if (record.description.isNotBlank()) Text(if (record.origin.kind == "builtin") starterDescription(record.name) else record.description,
                                 style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
