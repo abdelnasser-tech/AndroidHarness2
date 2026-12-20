@@ -13,29 +13,39 @@ class DailyBackupTest {
     private fun at(year: Int, month: Int, day: Int, hour: Int, minute: Int): ZonedDateTime =
         ZonedDateTime.of(year, month, day, hour, minute, 0, 0, zone)
 
-    @Test fun `next run later today when time has not passed`() {
-        val next = DailyBackupSchedule.nextRunMillis(2, 0, at(2026, 12, 19, 1, 30))
-        assertEquals(at(2026, 12, 19, 2, 0).toInstant().toEpochMilli(), next)
+    @Test fun `next run is next local midnight`() {
+        assertEquals(
+            at(2026, 12, 20, 0, 0).toInstant().toEpochMilli(),
+            DailyBackupSchedule.nextMidnightMillis(at(2026, 12, 19, 15, 30)),
+        )
+        // Exactly midnight rolls to the following midnight, never runs twice.
+        assertEquals(
+            at(2026, 12, 21, 0, 0).toInstant().toEpochMilli(),
+            DailyBackupSchedule.nextMidnightMillis(at(2026, 12, 20, 0, 0)),
+        )
+        assertEquals(0, DailyBackupSettings().hour)
+        assertEquals(0, DailyBackupSettings().minute)
     }
 
-    @Test fun `next run tomorrow when time has passed or is exactly now`() {
-        assertEquals(
-            at(2026, 12, 20, 2, 0).toInstant().toEpochMilli(),
-            DailyBackupSchedule.nextRunMillis(2, 0, at(2026, 12, 19, 3, 0)),
-        )
-        assertEquals(
-            at(2026, 12, 20, 2, 0).toInstant().toEpochMilli(),
-            DailyBackupSchedule.nextRunMillis(2, 0, at(2026, 12, 19, 2, 0)),
-        )
+    @Test fun `next midnight keeps local time across DST`() {
+        // Spring forward 2026-03-08 and fall back 2026-11-01 in America/Chicago:
+        // the next run is local 00:00, 23 or 25 elapsed hours later, not fixed 24.
+        val spring = ZonedDateTime.ofInstant(
+            java.time.Instant.ofEpochMilli(DailyBackupSchedule.nextMidnightMillis(at(2026, 3, 8, 12, 0))), zone)
+        assertEquals(at(2026, 3, 9, 0, 0), spring)
+        val fall = ZonedDateTime.ofInstant(
+            java.time.Instant.ofEpochMilli(DailyBackupSchedule.nextMidnightMillis(at(2026, 11, 1, 12, 0))), zone)
+        assertEquals(at(2026, 11, 2, 0, 0), fall)
     }
 
-    @Test fun `next run keeps local time across spring forward`() {
-        // 2026-03-08 clocks jump 02:00 to 03:00 in America/Chicago.
-        val next = DailyBackupSchedule.nextRunMillis(2, 30, at(2026, 3, 7, 12, 0))
-        val local = ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(next), zone)
-        assertEquals(8, local.dayOfMonth)
-        // The nonexistent 02:30 resolves forward, never backward into the past.
-        assertTrue(local.hour >= 2)
+    @Test fun `next midnight follows the current timezone`() {
+        val tokyo = ZoneId.of("Asia/Tokyo")
+        val nowTokyo = at(2026, 12, 19, 15, 30).withZoneSameInstant(tokyo)
+        val next = ZonedDateTime.ofInstant(
+            java.time.Instant.ofEpochMilli(DailyBackupSchedule.nextMidnightMillis(nowTokyo)), tokyo)
+        assertEquals(0, next.hour)
+        assertEquals(0, next.minute)
+        assertTrue(next.toLocalDate().isAfter(nowTokyo.toLocalDate()))
     }
 
     @Test fun `prune keeps newest N own backups only`() {

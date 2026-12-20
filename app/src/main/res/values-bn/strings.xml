@@ -1364,7 +1364,7 @@
     <string name="goal_cleared">"লক্ষ্য মুছে ফেলা হয়েছে।"</string>
     <string name="goal_none">"এই চ্যাটে কোনো লক্ষ্য নেই। /goal লিখে শেষ হওয়ার মানে জানান, যেমন /goal সব টেস্ট পাস।"</string>
     <string name="daily_backup_title">দৈনিক স্বয়ংক্রিয় ব্যাকআপ</string>
-    <string name="daily_backup_desc">Backs up everything every day at about 2 AM to Download/AndroidHarness2/backups, or a folder you choose: chats, memories, snippets, images, skills, worldbook, settings, providers, preferences, functional models, colors, plugins, MCP config and workspace files. API keys and credentials are included only when encryption is on. Local models, sign-ins and caches are not included.</string>
+    <string name="daily_backup_desc">Backs up everything every day at about midnight to Download/AndroidHarness2/backups, or a folder you choose: chats, memories, snippets, images, skills, worldbook, settings, providers, preferences, functional models, colors, plugins, MCP config and workspace files. API keys and credentials are included only when encryption is on. Local models, sign-ins and caches are not included.</string>
     <string name="daily_backup_enable">প্রতিদিন ব্যাকআপ নিন</string>
     <string name="daily_backup_hour">ঘণ্টা</string>
     <string name="daily_backup_minute">মিনিট</string>

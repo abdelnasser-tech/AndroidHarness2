@@ -35,11 +35,11 @@ import java.util.concurrent.TimeUnit
  * and, when a container is available, the [FullBackup] payload: settings,
  * skills, worldbook, plugins, App-workspace files and app data. API keys
  * are included only when encryption is on, so keys never land in a
- * plaintext archive. Runs are fixed at 02:00 local and notify when the backup notification setting is on.
+ * plaintext archive. Runs are fixed at about midnight local (WorkManager is inexact) and notify when the backup notification setting is on.
  */
 data class DailyBackupSettings(
     val enabled: Boolean = false,
-    val hour: Int = 2,
+    val hour: Int = 0,
     val minute: Int = 0,
     val keep: Int = 7,
     /** SAF tree uri chosen by the user; null means Download/AndroidHarness2/backups. */
@@ -61,6 +61,13 @@ data class DailyBackupSettings(
 )
 
 object DailyBackupSchedule {
+    const val HOUR = 0
+    const val MINUTE = 0
+
+    /** Next local midnight strictly after [now], in [now]'s zone. */
+    fun nextMidnightMillis(now: ZonedDateTime = ZonedDateTime.now()): Long =
+        nextRunMillis(HOUR, MINUTE, now)
+
     /** Next local occurrence of hour:minute strictly after [now]. */
     fun nextRunMillis(hour: Int, minute: Int, now: ZonedDateTime = ZonedDateTime.now()): Long {
         require(hour in 0..23 && minute in 0..59)
@@ -94,8 +101,8 @@ class DailyBackupStore(context: Context) {
 
     private fun load() = DailyBackupSettings(
         enabled = prefs.getBoolean("enabled", false),
-        hour = prefs.getInt("hour", 2).coerceIn(0, 23),
-        minute = prefs.getInt("minute", 0).coerceIn(0, 59),
+        hour = DailyBackupSchedule.HOUR,
+        minute = DailyBackupSchedule.MINUTE,
         keep = prefs.getInt("keep", 7).coerceIn(1, 365),
         folderUri = prefs.getString("folderUri", null),
         includeMemories = prefs.getBoolean("includeMemories", true),
@@ -112,8 +119,9 @@ class DailyBackupStore(context: Context) {
     fun update(transform: (DailyBackupSettings) -> DailyBackupSettings): DailyBackupSettings {
         val raw = transform(_settings.value)
         val next = raw.copy(
-            hour = raw.hour.coerceIn(0, 23),
-            minute = raw.minute.coerceIn(0, 59),
+            // Fixed local midnight; migrate any stored 02:00 schedule.
+            hour = DailyBackupSchedule.HOUR,
+            minute = DailyBackupSchedule.MINUTE,
             keep = raw.keep.coerceIn(1, 365),
         )
         prefs.edit()
@@ -155,8 +163,11 @@ class DailyBackupManager(
             work.cancelUniqueWork(WORK_NAME)
             return
         }
-        // Fixed 02:00 local; the stored hour/minute no longer apply.
-        val next = DailyBackupSchedule.nextRunMillis(2, 0)
+        // Fixed local midnight; WorkManager is inexact, so wording is
+        // "about midnight". Re-anchored on app start, setting change, and
+        // after every worker run, which keeps DST and timezone changes on
+        // local midnight instead of drifting by a fixed 24 hours.
+        val next = DailyBackupSchedule.nextMidnightMillis()
         work.enqueueUniquePeriodicWork(
             WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE,
             PeriodicWorkRequestBuilder<DailyBackupWorker>(24, TimeUnit.HOURS)

@@ -1392,7 +1392,7 @@
     <string name="goal_cleared">"目标已清除。"</string>
     <string name="goal_none">"此聊天没有目标。输入 /goal 和完成的样子，例如 /goal 所有测试通过。"</string>
     <string name="daily_backup_title">每日自动备份</string>
-    <string name="daily_backup_desc">Backs up everything every day at about 2 AM to Download/AndroidHarness2/backups, or a folder you choose: chats, memories, snippets, images, skills, worldbook, settings, providers, preferences, functional models, colors, plugins, MCP config and workspace files. API keys and credentials are included only when encryption is on. Local models, sign-ins and caches are not included.</string>
+    <string name="daily_backup_desc">Backs up everything every day at about midnight to Download/AndroidHarness2/backups, or a folder you choose: chats, memories, snippets, images, skills, worldbook, settings, providers, preferences, functional models, colors, plugins, MCP config and workspace files. API keys and credentials are included only when encryption is on. Local models, sign-ins and caches are not included.</string>
     <string name="daily_backup_enable">每日备份</string>
     <string name="daily_backup_hour">小时</string>
     <string name="daily_backup_minute">分钟</string>

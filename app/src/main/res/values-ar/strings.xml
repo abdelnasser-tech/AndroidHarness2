@@ -1416,7 +1416,7 @@
     <string name="goal_cleared">"تم مسح الهدف."</string>
     <string name="goal_none">"لا هدف في هذه الدردشة. اكتب /goal وما يعنيه الانتهاء، مثل /goal نجاح كل الاختبارات."</string>
     <string name="daily_backup_title">النسخ الاحتياطية التلقائية اليومية</string>
-    <string name="daily_backup_desc">Backs up everything every day at about 2 AM to Download/AndroidHarness2/backups, or a folder you choose: chats, memories, snippets, images, skills, worldbook, settings, providers, preferences, functional models, colors, plugins, MCP config and workspace files. API keys and credentials are included only when encryption is on. Local models, sign-ins and caches are not included.</string>
+    <string name="daily_backup_desc">Backs up everything every day at about midnight to Download/AndroidHarness2/backups, or a folder you choose: chats, memories, snippets, images, skills, worldbook, settings, providers, preferences, functional models, colors, plugins, MCP config and workspace files. API keys and credentials are included only when encryption is on. Local models, sign-ins and caches are not included.</string>
     <string name="daily_backup_enable">النسخ الاحتياطي يومياً</string>
     <string name="daily_backup_hour">الساعة</string>
     <string name="daily_backup_minute">الدقيقة</string>
