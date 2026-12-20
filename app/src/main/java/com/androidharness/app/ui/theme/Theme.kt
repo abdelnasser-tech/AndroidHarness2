@@ -14,9 +14,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import com.androidharness.app.data.ThemeMode
 import com.androidharness.app.data.ProgressBarStyle
+import com.androidharness.app.data.ThinkingOrbStyle
 import com.androidharness.app.data.ThemePalette
 
 val LocalProgressBarStyle = staticCompositionLocalOf { ProgressBarStyle.SQUIGGLY }
+
+/** Animated thinking icon style from Appearance settings. */
+val LocalThinkingOrb = staticCompositionLocalOf { ThinkingOrbStyle.RIBBON }
 
 /** Chat density, line spacing and side margin from Appearance settings. */
 val LocalChatLayout = androidx.compose.runtime.compositionLocalOf { com.androidharness.app.data.ChatLayoutStyle() }
@@ -36,6 +40,7 @@ fun HarnessTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     dynamicColor: Boolean = true,
     progressBarStyle: ProgressBarStyle = ProgressBarStyle.SQUIGGLY,
+    thinkingOrb: ThinkingOrbStyle = ThinkingOrbStyle.RIBBON,
     colorPalette: ThemePalette = ThemePalette.BLUE,
     customPalette: com.androidharness.app.data.CustomThemePalette? = null,
     canvasSeed: Long? = null,
@@ -45,6 +50,7 @@ fun HarnessTheme(
     motionBlurEnabled: Boolean = false,
     motionBlurIntensity: Float = .5f,
     chatLayout: com.androidharness.app.data.ChatLayoutStyle = com.androidharness.app.data.ChatLayoutStyle(),
+    granularColors: com.androidharness.app.data.GranularColorOverrides = com.androidharness.app.data.GranularColorOverrides(),
     content: @Composable () -> Unit,
 ) {
     val dark = when (themeMode) {
@@ -68,14 +74,19 @@ fun HarnessTheme(
     }
     // AMOLED blacks out the surface roles but keeps the accent roles, so a
     // wallpaper-derived primary survives the switch to true black.
-    val colorScheme = if (themeMode == ThemeMode.AMOLED) base.amoledSurfaces() else base
+    // Granular overrides apply last: an explicit per-element color beats
+    // dynamic color, palettes, canvas colors and AMOLED surfaces alike.
+    val colorScheme = (if (themeMode == ThemeMode.AMOLED) base.amoledSurfaces() else base)
+        .withGranularColors(granularColors)
     val glass = HarnessGlassStyle(HarnessGlassMode.resolve(
         glassEnabled && com.androidharness.app.data.FeatureAvailability.HARNESS_GLASS,
         liquidGlass, Build.VERSION.SDK_INT), colorScheme.surface, glassTransparency)
 
     CompositionLocalProvider(
-        LocalStatusColors provides (if (dark) StatusDark else StatusLight),
+        LocalStatusColors provides (if (dark) StatusDark else StatusLight).withGranularColors(granularColors),
+        LocalGranularColors provides GranularColors(granularColors),
         LocalProgressBarStyle provides progressBarStyle,
+        LocalThinkingOrb provides thinkingOrb,
         LocalChatLayout provides chatLayout,
         LocalMotionBlur provides MotionBlurStyle(motionBlurEnabled, motionBlurIntensity),
     ) {

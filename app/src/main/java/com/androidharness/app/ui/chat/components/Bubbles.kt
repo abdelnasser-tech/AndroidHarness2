@@ -61,6 +61,7 @@ import com.androidharness.app.core.WebTargetType
 import com.androidharness.app.ui.chat.MarkdownText
 import com.androidharness.app.ui.common.DotLoading
 import com.androidharness.app.ui.theme.HarnessMono
+import com.androidharness.app.ui.theme.LocalGranularColors
 import com.androidharness.app.ui.theme.LocalStatusColors
 import com.androidharness.app.ui.common.IconButton
 
@@ -99,9 +100,10 @@ internal fun UserBubble(
                     onLongPress = onLongPress,
                 )
             }
+            val granular = LocalGranularColors.current
             if (hasBubble) Surface(
-                color = scheme.surfaceContainerHigh,
-                contentColor = scheme.onSurface,
+                color = granular.userBubble ?: scheme.surfaceContainerHigh,
+                contentColor = granular.userBubbleText ?: scheme.onSurface,
                 shape = bubbleShape,
                 modifier = Modifier.widthIn(max = bubbleMaxWidth).let { m ->
                     if (onLongPress != null) {
@@ -204,7 +206,19 @@ internal fun AssistantText(
         }
     }
 
-    Column(modifier = modifier) {
+    val granular = LocalGranularColors.current
+    val assistantBubble = granular.assistantBubble
+    Column(modifier = modifier.then(
+        // Assistant text is un-bubbled by default; an explicit override opts
+        // into a bubble surface with padding, unset renders exactly as before.
+        if (assistantBubble != null) Modifier.background(assistantBubble, RoundedCornerShape(18.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+        else Modifier
+    )) {
+      CompositionLocalProvider(
+        androidx.compose.material3.LocalContentColor provides
+            (granular.assistantText ?: MaterialTheme.colorScheme.onSurface)
+      ) {
         if (text.isBlank() && streaming) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 DotLoading()
@@ -234,6 +248,7 @@ internal fun AssistantText(
                 )
             }
         }
+      }
     }
 }
 

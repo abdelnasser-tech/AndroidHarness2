@@ -1425,4 +1425,16 @@
     <string name="fallback_cost_approval_title">Modèle de secours coûteux</string>
     <string name="fallback_cost_allow_once">Autoriser une fois</string>
     <string name="fallback_cost_decline">Refuser</string>
+    <string name="thinking_orb_title">Icône de réflexion</string>
+    <string name="thinking_orb_subtitle">Icône animée pendant que le modèle réfléchit</string>
+    <string name="thinking_orb_classic">Classique</string>
+    <string name="thinking_orb_orbits">Orbites</string>
+    <string name="thinking_orb_globe">Globe</string>
+    <string name="thinking_orb_rubik">Rubik</string>
+    <string name="thinking_orb_wave">Vague</string>
+    <string name="thinking_orb_web">Toile</string>
+    <string name="thinking_orb_braid">Tresse</string>
+    <string name="thinking_orb_ribbon">Ruban</string>
+    <string name="thinking_orb_ring">Anneau</string>
+    <string name="thinking_orb_morph">Morph</string>
 </resources>

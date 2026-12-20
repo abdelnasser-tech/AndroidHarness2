@@ -1438,4 +1438,16 @@
     <string name="settings_memory_tail_cap_full">Полная (до примерно %1$d токенов)</string>
     <string name="settings_memory_tail_cap_compact">Компактная (до примерно %1$d токенов)</string>
     <string name="settings_memory_tail_cap_desc">Компактный режим вдвое уменьшает блок памяти при больших контекстных окнах. Он повторно отправляется без кэша в каждом раунде, поэтому компактный режим может экономить до примерно 3 000 некэшированных токенов за раунд. Компромисс: заранее предоставляется меньше воспоминаний с низким рейтингом; пропущенные воспоминания по-прежнему можно найти, и модель может их вспомнить.</string>
+    <string name="thinking_orb_title">Значок мышления</string>
+    <string name="thinking_orb_subtitle">Анимированный значок, пока модель думает</string>
+    <string name="thinking_orb_classic">Классика</string>
+    <string name="thinking_orb_orbits">Орбиты</string>
+    <string name="thinking_orb_globe">Глобус</string>
+    <string name="thinking_orb_rubik">Рубик</string>
+    <string name="thinking_orb_wave">Волна</string>
+    <string name="thinking_orb_web">Паутина</string>
+    <string name="thinking_orb_braid">Коса</string>
+    <string name="thinking_orb_ribbon">Лента</string>
+    <string name="thinking_orb_ring">Кольцо</string>
+    <string name="thinking_orb_morph">Морф</string>
 </resources>

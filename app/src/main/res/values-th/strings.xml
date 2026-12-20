@@ -1399,4 +1399,16 @@
     <string name="fallback_cost_approval_title">โมเดลสำรองที่มีค่าใช้จ่ายสูง</string>
     <string name="fallback_cost_allow_once">อนุญาตครั้งเดียว</string>
     <string name="fallback_cost_decline">ปฏิเสธ</string>
+    <string name="thinking_orb_title">ไอคอนการคิด</string>
+    <string name="thinking_orb_subtitle">ไอคอนเคลื่อนไหวขณะโมเดลกำลังคิด</string>
+    <string name="thinking_orb_classic">คลาสสิก</string>
+    <string name="thinking_orb_orbits">วงโคจร</string>
+    <string name="thinking_orb_globe">ลูกโลก</string>
+    <string name="thinking_orb_rubik">รูบิก</string>
+    <string name="thinking_orb_wave">คลื่น</string>
+    <string name="thinking_orb_web">ใย</string>
+    <string name="thinking_orb_braid">เปีย</string>
+    <string name="thinking_orb_ribbon">ริบบิ้น</string>
+    <string name="thinking_orb_ring">วงแหวน</string>
+    <string name="thinking_orb_morph">แปลงร่าง</string>
 </resources>

@@ -103,6 +103,7 @@ class MainActivity : AppCompatActivity() {
                 themeMode = currentSettings.themeMode,
                 dynamicColor = currentSettings.dynamicColor,
                 progressBarStyle = currentSettings.progressBarStyle,
+                thinkingOrb = currentSettings.thinkingOrb,
                 colorPalette = currentSettings.colorPalette,
                 customPalette = currentSettings.customPalettes.firstOrNull { it.id == currentSettings.activeCustomPaletteId }
                     .takeUnless { currentSettings.dynamicColor || currentSettings.harnessCanvas.adaptColors },
@@ -113,6 +114,7 @@ class MainActivity : AppCompatActivity() {
                 motionBlurEnabled = currentSettings.motionBlurEnabled,
                 motionBlurIntensity = currentSettings.motionBlurIntensity,
                 chatLayout = currentSettings.chatLayout,
+                granularColors = currentSettings.granularColors,
             ) {
                 // Biometric lock prompt on start / when enabled.
                 LaunchedEffect(currentSettings.biometricLockEnabled) {

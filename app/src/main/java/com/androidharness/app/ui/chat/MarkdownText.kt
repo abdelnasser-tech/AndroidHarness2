@@ -96,6 +96,7 @@ import com.androidharness.app.ui.chat.components.RemoteLinkCard
 import com.androidharness.app.ui.files.CodeTokenColors
 import com.androidharness.app.ui.files.CodeTokenizer
 import com.androidharness.app.ui.theme.HarnessMono
+import com.androidharness.app.ui.theme.LocalGranularColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.androidharness.app.ui.common.IconButton
@@ -870,8 +871,10 @@ private fun CodeBlock(code: String, language: String, copySource: (() -> String)
     // Highlighting runs on the main thread, so it stays off past a few hundred
     // lines: an expanded multi-thousand-line dump renders plain rather than
     // tokenizing every line to draw it once.
-    val lineCache = remember(language, scheme.surface, scheme.onSurface) { CodeLineCache() }
-    val highlighted = remember(shown, language, scheme.surface) {
+    val granular = LocalGranularColors.current
+    val codeText = granular.codeText ?: scheme.onSurface
+    val lineCache = remember(language, scheme.surface, codeText) { CodeLineCache() }
+    val highlighted = remember(shown, language, scheme.surface, codeText) {
         if (lines.size > CODE_BLOCK_HIGHLIGHT_LIMIT) {
             null
         } else {
@@ -879,7 +882,7 @@ private fun CodeBlock(code: String, language: String, copySource: (() -> String)
                 code = shown,
                 language = language,
                 dark = CodeTokenColors.isDarkSurface(scheme.surface),
-                plain = scheme.onSurface,
+                plain = codeText,
                 cache = lineCache,
             )
         }
@@ -889,7 +892,8 @@ private fun CodeBlock(code: String, language: String, copySource: (() -> String)
     var codeLayout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
 
     Surface(
-        color = scheme.surfaceContainerLowest,
+        color = granular.codeBlock ?: scheme.surfaceContainerLowest,
+        contentColor = codeText,
         shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth(),
@@ -945,7 +949,7 @@ private fun CodeBlock(code: String, language: String, copySource: (() -> String)
                     softWrap = false,
                     fontFamily = HarnessMono,
                     style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurface,
+                    color = codeText,
                     onTextLayout = { codeLayout = it },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1039,9 +1043,10 @@ private fun styled(
     linkIcons: Boolean = true,
     onOpenUrl: ((String) -> Unit)? = null,
 ): StyledResult {
-    val codeColor = MaterialTheme.colorScheme.onSurface
-    val codeBackground = MaterialTheme.colorScheme.surfaceContainerHigh
-    val linkColor = MaterialTheme.colorScheme.primary
+    val granular = LocalGranularColors.current
+    val codeColor = granular.codeText ?: MaterialTheme.colorScheme.onSurface
+    val codeBackground = granular.inlineCode ?: MaterialTheme.colorScheme.surfaceContainerHigh
+    val linkColor = granular.link ?: MaterialTheme.colorScheme.primary
     val mathColor = MaterialTheme.colorScheme.onSurface
     val density = LocalDensity.current
     val context = LocalContext.current

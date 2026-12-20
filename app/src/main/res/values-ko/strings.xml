@@ -1399,4 +1399,16 @@
     <string name="fallback_cost_approval_title">비용이 높은 폴백 모델</string>
     <string name="fallback_cost_allow_once">한 번만 허용</string>
     <string name="fallback_cost_decline">거부</string>
+    <string name="thinking_orb_title">생각 아이콘</string>
+    <string name="thinking_orb_subtitle">모델이 생각하는 동안 표시되는 애니메이션 아이콘</string>
+    <string name="thinking_orb_classic">클래식</string>
+    <string name="thinking_orb_orbits">궤도</string>
+    <string name="thinking_orb_globe">지구본</string>
+    <string name="thinking_orb_rubik">루빅</string>
+    <string name="thinking_orb_wave">파동</string>
+    <string name="thinking_orb_web">웹</string>
+    <string name="thinking_orb_braid">땋기</string>
+    <string name="thinking_orb_ribbon">리본</string>
+    <string name="thinking_orb_ring">링</string>
+    <string name="thinking_orb_morph">모프</string>
 </resources>

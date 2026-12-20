@@ -157,6 +157,7 @@ object SettingsBackupValidation {
         check(s.memoryEntryMaxChars > 0, SettingsBackupProblem.MEMORY)
         check(s.customPalettes.size <= 24 && s.customPalettes.all { it.valid() } && s.customPalettes.map { it.id }.distinct().size == s.customPalettes.size &&
             (s.activeCustomPaletteId == null || s.customPalettes.any { it.id == s.activeCustomPaletteId }), SettingsBackupProblem.APPEARANCE)
+        check(s.granularColors.valid(), SettingsBackupProblem.APPEARANCE)
         check(s.harnessCanvas.dim.isFinite() && s.harnessCanvas.dim in 0f..1f &&
             (s.harnessCanvas.imageId == null || canvasImageIdPattern.matches(s.harnessCanvas.imageId)) &&
             (s.harnessCanvas.seed == null || s.harnessCanvas.seed in 0xFF000000..0xFFFFFFFF), SettingsBackupProblem.APPEARANCE)

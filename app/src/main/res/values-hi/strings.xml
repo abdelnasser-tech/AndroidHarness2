@@ -1412,4 +1412,16 @@
     <string name="fallback_cost_approval_title">महँगा फ़ॉलबैक मॉडल</string>
     <string name="fallback_cost_allow_once">एक बार अनुमति दें</string>
     <string name="fallback_cost_decline">अस्वीकार करें</string>
+    <string name="thinking_orb_title">सोच आइकन</string>
+    <string name="thinking_orb_subtitle">मॉडल के सोचते समय दिखने वाला एनिमेटेड आइकन</string>
+    <string name="thinking_orb_classic">क्लासिक</string>
+    <string name="thinking_orb_orbits">कक्षाएँ</string>
+    <string name="thinking_orb_globe">ग्लोब</string>
+    <string name="thinking_orb_rubik">रुबिक</string>
+    <string name="thinking_orb_wave">लहर</string>
+    <string name="thinking_orb_web">जाल</string>
+    <string name="thinking_orb_braid">चोटी</string>
+    <string name="thinking_orb_ribbon">रिबन</string>
+    <string name="thinking_orb_ring">वलय</string>
+    <string name="thinking_orb_morph">रूपांतरण</string>
 </resources>

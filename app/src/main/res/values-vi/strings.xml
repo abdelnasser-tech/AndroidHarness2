@@ -1399,4 +1399,16 @@
     <string name="fallback_cost_approval_title">Mô hình dự phòng đắt tiền</string>
     <string name="fallback_cost_allow_once">Cho phép một lần</string>
     <string name="fallback_cost_decline">Từ chối</string>
+    <string name="thinking_orb_title">Biểu tượng suy nghĩ</string>
+    <string name="thinking_orb_subtitle">Biểu tượng động khi mô hình đang suy nghĩ</string>
+    <string name="thinking_orb_classic">Cổ điển</string>
+    <string name="thinking_orb_orbits">Quỹ đạo</string>
+    <string name="thinking_orb_globe">Địa cầu</string>
+    <string name="thinking_orb_rubik">Rubik</string>
+    <string name="thinking_orb_wave">Sóng</string>
+    <string name="thinking_orb_web">Mạng</string>
+    <string name="thinking_orb_braid">Bện</string>
+    <string name="thinking_orb_ribbon">Ruy băng</string>
+    <string name="thinking_orb_ring">Vòng</string>
+    <string name="thinking_orb_morph">Biến hình</string>
 </resources>

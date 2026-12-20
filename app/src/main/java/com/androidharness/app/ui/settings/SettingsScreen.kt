@@ -2229,9 +2229,21 @@ private fun AppearanceSection(container: AppContainer, settings: AppSettings, sc
                     onRemove = { scope.launch { container.settings.removeCustomPalette(it) } })
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            SettingsAnchor(R.string.theme_granular_title) {
+                GranularColorSection(settings.granularColors) {
+                    scope.launch { container.settings.setGranularColors(it) }
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
             SettingsAnchor(R.string.settings_anchor_progress_bar_style) {
                 ProgressBarStyleSection(settings.progressBarStyle) {
                     scope.launch { container.settings.setProgressBarStyle(it) }
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            SettingsAnchor(R.string.thinking_orb_title) {
+                ThinkingOrbSection(settings.thinkingOrb) {
+                    scope.launch { container.settings.setThinkingOrb(it) }
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))

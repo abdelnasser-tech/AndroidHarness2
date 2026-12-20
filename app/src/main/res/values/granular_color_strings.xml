@@ -1,0 +1,26 @@
+<resources>
+    <string name="theme_granular_title">Granular colors</string>
+    <string name="theme_granular_hint">Override any single element. Overrides win over wallpaper colors, palettes and AMOLED. Unset elements keep following your theme.</string>
+    <string name="theme_granular_search">Search elements</string>
+    <string name="theme_granular_default">Theme default</string>
+    <string name="theme_granular_reset_all">Reset all</string>
+    <string name="theme_granular_reset_element">Reset this element</string>
+    <string name="theme_granular_presets">Presets</string>
+    <string name="theme_granular_import_export">Import / export JSON</string>
+    <string name="theme_granular_export_hint">Copy this JSON to share or back up your overrides, or paste one and import it.</string>
+    <string name="theme_granular_copy">Copy</string>
+    <string name="theme_granular_import">Import</string>
+    <string name="theme_granular_import_error">That JSON is not a valid granular color export.</string>
+    <string name="theme_granular_hex">Hex (#RRGGBB or #AARRGGBB)</string>
+    <string name="theme_granular_invalid_hex">Enter 6 or 8 hex digits.</string>
+    <string name="theme_granular_alpha">Alpha</string>
+    <string name="theme_granular_red">Red</string>
+    <string name="theme_granular_green">Green</string>
+    <string name="theme_granular_blue">Blue</string>
+    <string name="theme_granular_contrast_warning">Low contrast against %1$s: %2$s to 1. Text needs about 4.5 to 1 to stay readable.</string>
+    <string name="theme_granular_preview">Live preview</string>
+    <string name="theme_granular_preview_user">User bubble</string>
+    <string name="theme_granular_preview_assistant">Assistant reply with a link</string>
+    <string name="theme_granular_preview_code">code block</string>
+    <string name="theme_granular_overrides_count">%1$d overrides active</string>
+</resources>

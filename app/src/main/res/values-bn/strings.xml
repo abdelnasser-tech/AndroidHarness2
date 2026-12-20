@@ -1412,4 +1412,16 @@
     <string name="fallback_cost_approval_title">ব্যয়বহুল ফলব্যাক মডেল</string>
     <string name="fallback_cost_allow_once">একবার অনুমতি দিন</string>
     <string name="fallback_cost_decline">প্রত্যাখ্যান করুন</string>
+    <string name="thinking_orb_title">চিন্তার আইকন</string>
+    <string name="thinking_orb_subtitle">মডেল চিন্তা করার সময় দেখানো অ্যানিমেটেড আইকন</string>
+    <string name="thinking_orb_classic">ক্লাসিক</string>
+    <string name="thinking_orb_orbits">কক্ষপথ</string>
+    <string name="thinking_orb_globe">গ্লোব</string>
+    <string name="thinking_orb_rubik">রুবিক</string>
+    <string name="thinking_orb_wave">ঢেউ</string>
+    <string name="thinking_orb_web">জাল</string>
+    <string name="thinking_orb_braid">বেণী</string>
+    <string name="thinking_orb_ribbon">ফিতা</string>
+    <string name="thinking_orb_ring">বলয়</string>
+    <string name="thinking_orb_morph">রূপান্তর</string>
 </resources>

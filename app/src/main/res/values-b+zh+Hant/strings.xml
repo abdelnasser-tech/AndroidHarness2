@@ -1399,4 +1399,16 @@
     <string name="fallback_cost_approval_title">昂貴的備用模型</string>
     <string name="fallback_cost_allow_once">僅允許一次</string>
     <string name="fallback_cost_decline">拒絕</string>
+    <string name="thinking_orb_title">思考圖示</string>
+    <string name="thinking_orb_subtitle">模型思考時顯示的動畫圖示</string>
+    <string name="thinking_orb_classic">經典</string>
+    <string name="thinking_orb_orbits">軌道</string>
+    <string name="thinking_orb_globe">地球儀</string>
+    <string name="thinking_orb_rubik">魔術方塊</string>
+    <string name="thinking_orb_wave">波浪</string>
+    <string name="thinking_orb_web">網路</string>
+    <string name="thinking_orb_braid">編織</string>
+    <string name="thinking_orb_ribbon">緞帶</string>
+    <string name="thinking_orb_ring">圓環</string>
+    <string name="thinking_orb_morph">變形</string>
 </resources>

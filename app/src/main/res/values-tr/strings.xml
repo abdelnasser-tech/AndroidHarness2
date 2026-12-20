@@ -1412,4 +1412,16 @@
     <string name="fallback_cost_approval_title">Pahalı yedek model</string>
     <string name="fallback_cost_allow_once">Bir kez izin ver</string>
     <string name="fallback_cost_decline">Reddet</string>
+    <string name="thinking_orb_title">Düşünme simgesi</string>
+    <string name="thinking_orb_subtitle">Model düşünürken gösterilen animasyonlu simge</string>
+    <string name="thinking_orb_classic">Klasik</string>
+    <string name="thinking_orb_orbits">Yörüngeler</string>
+    <string name="thinking_orb_globe">Küre</string>
+    <string name="thinking_orb_rubik">Rubik</string>
+    <string name="thinking_orb_wave">Dalga</string>
+    <string name="thinking_orb_web">Ağ</string>
+    <string name="thinking_orb_braid">Örgü</string>
+    <string name="thinking_orb_ribbon">Kurdele</string>
+    <string name="thinking_orb_ring">Halka</string>
+    <string name="thinking_orb_morph">Morph</string>
 </resources>

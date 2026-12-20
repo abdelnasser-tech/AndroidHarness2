@@ -1399,4 +1399,16 @@
     <string name="fallback_cost_approval_title">Model cadangan mahal</string>
     <string name="fallback_cost_allow_once">Izinkan sekali</string>
     <string name="fallback_cost_decline">Tolak</string>
+    <string name="thinking_orb_title">Ikon berpikir</string>
+    <string name="thinking_orb_subtitle">Ikon animasi saat model berpikir</string>
+    <string name="thinking_orb_classic">Klasik</string>
+    <string name="thinking_orb_orbits">Orbit</string>
+    <string name="thinking_orb_globe">Globe</string>
+    <string name="thinking_orb_rubik">Rubik</string>
+    <string name="thinking_orb_wave">Gelombang</string>
+    <string name="thinking_orb_web">Web</string>
+    <string name="thinking_orb_braid">Kepang</string>
+    <string name="thinking_orb_ribbon">Pita</string>
+    <string name="thinking_orb_ring">Cincin</string>
+    <string name="thinking_orb_morph">Morph</string>
 </resources>

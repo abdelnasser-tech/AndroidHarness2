@@ -1438,4 +1438,16 @@
     <string name="components_on_demand_title">Load answer layouts when needed</string>
     <string name="components_on_demand_desc">Keep the details of rarer answer layouts, like charts, galleries and profile cards, out of every message. The AI looks one up the first time it uses it.</string>
     <string name="stream_writes_detected">Models detected so far: %1$d</string>
+    <string name="thinking_orb_title">Thinking icon</string>
+    <string name="thinking_orb_subtitle">Animated icon shown while the model thinks</string>
+    <string name="thinking_orb_classic">Classic</string>
+    <string name="thinking_orb_orbits">Orbits</string>
+    <string name="thinking_orb_globe">Globe</string>
+    <string name="thinking_orb_rubik">Rubik</string>
+    <string name="thinking_orb_wave">Wave</string>
+    <string name="thinking_orb_web">Web</string>
+    <string name="thinking_orb_braid">Braid</string>
+    <string name="thinking_orb_ribbon">Ribbon</string>
+    <string name="thinking_orb_ring">Ring</string>
+    <string name="thinking_orb_morph">Morph</string>
 </resources>

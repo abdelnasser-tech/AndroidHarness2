@@ -1432,4 +1432,16 @@
     <string name="settings_memory_tail_cap_full">完整（最多约 %1$d 个令牌）</string>
     <string name="settings_memory_tail_cap_compact">紧凑（最多约 %1$d 个令牌）</string>
     <string name="settings_memory_tail_cap_desc">紧凑模式会将大上下文窗口中的记忆块减半。它会在每一轮以未缓存方式重新发送，因此紧凑模式每轮最多可节省约 3,000 个未缓存令牌。代价是：预先提供的低排名记忆更少；省略的记忆仍可搜索，模型也可以召回它们。</string>
+    <string name="thinking_orb_title">思考图标</string>
+    <string name="thinking_orb_subtitle">模型思考时显示的动画图标</string>
+    <string name="thinking_orb_classic">经典</string>
+    <string name="thinking_orb_orbits">轨道</string>
+    <string name="thinking_orb_globe">地球仪</string>
+    <string name="thinking_orb_rubik">魔方</string>
+    <string name="thinking_orb_wave">波浪</string>
+    <string name="thinking_orb_web">网络</string>
+    <string name="thinking_orb_braid">编织</string>
+    <string name="thinking_orb_ribbon">缎带</string>
+    <string name="thinking_orb_ring">圆环</string>
+    <string name="thinking_orb_morph">变形</string>
 </resources>

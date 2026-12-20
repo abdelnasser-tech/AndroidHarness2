@@ -66,7 +66,25 @@ object PluginCatalog {
 
     fun installedFor(listing: PluginListing, installed: List<InstalledPlugin>): List<InstalledPlugin> {
         val id = identity(listing.origin)
-        return installed.filter { identity(it.origin) == id }
+        return installed.filter { record ->
+            identity(record.origin) == id || sameGithubPlugin(listing, record)
+        }
+    }
+
+    /**
+     * The same GitHub plugin listed with and without marketplace entry metadata.
+     * Featured superpowers has no entry or origin name, while the Anthropic and
+     * obra marketplace listings carry both, so strict identity adds a #name suffix
+     * to only one side. Match on repository folder plus plugin name instead.
+     * Entries sharing a folder under different names stay distinct because the
+     * listing name must equal the installed plugin name.
+     */
+    private fun sameGithubPlugin(listing: PluginListing, record: InstalledPlugin): Boolean {
+        if (listing.origin.kind != "github" || record.origin.kind != "github") return false
+        fun folder(origin: PluginOrigin) =
+            origin.target.lowercase().removeSuffix(".git") + "/" + origin.subdirectory.trim('/').lowercase()
+        return folder(listing.origin) == folder(record.origin) &&
+            listing.name.equals(record.name, ignoreCase = true)
     }
 
     /**

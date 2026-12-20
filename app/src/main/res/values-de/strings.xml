@@ -1412,4 +1412,16 @@
     <string name="fallback_cost_approval_title">Teures Ausweichmodell</string>
     <string name="fallback_cost_allow_once">Einmal erlauben</string>
     <string name="fallback_cost_decline">Ablehnen</string>
+    <string name="thinking_orb_title">Denksymbol</string>
+    <string name="thinking_orb_subtitle">Animiertes Symbol, während das Modell denkt</string>
+    <string name="thinking_orb_classic">Klassisch</string>
+    <string name="thinking_orb_orbits">Umlaufbahnen</string>
+    <string name="thinking_orb_globe">Globus</string>
+    <string name="thinking_orb_rubik">Rubik</string>
+    <string name="thinking_orb_wave">Welle</string>
+    <string name="thinking_orb_web">Netz</string>
+    <string name="thinking_orb_braid">Zopf</string>
+    <string name="thinking_orb_ribbon">Band</string>
+    <string name="thinking_orb_ring">Ring</string>
+    <string name="thinking_orb_morph">Morph</string>
 </resources>

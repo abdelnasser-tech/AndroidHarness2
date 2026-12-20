@@ -1412,4 +1412,16 @@
     <string name="fallback_cost_approval_title">මිල අධික උපස්ථ ආකෘතිය</string>
     <string name="fallback_cost_allow_once">එක් වරක් අවසර දෙන්න</string>
     <string name="fallback_cost_decline">ප්‍රතික්ෂේප කරන්න</string>
+    <string name="thinking_orb_title">සිතීමේ අයිකනය</string>
+    <string name="thinking_orb_subtitle">ආකෘතිය සිතන විට පෙන්වන සජීවී අයිකනය</string>
+    <string name="thinking_orb_classic">සම්භාව්‍ය</string>
+    <string name="thinking_orb_orbits">කක්ෂ</string>
+    <string name="thinking_orb_globe">ගෝලය</string>
+    <string name="thinking_orb_rubik">රූබික්</string>
+    <string name="thinking_orb_wave">රැල්ල</string>
+    <string name="thinking_orb_web">වෙබ්</string>
+    <string name="thinking_orb_braid">ගෙතුම</string>
+    <string name="thinking_orb_ribbon">පීත්ත පටිය</string>
+    <string name="thinking_orb_ring">මුද්ද</string>
+    <string name="thinking_orb_morph">රූප විපර්යාසය</string>
 </resources>

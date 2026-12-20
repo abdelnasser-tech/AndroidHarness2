@@ -1464,4 +1464,16 @@
     <string name="fallback_cost_approval_title">نموذج احتياطي مكلف</string>
     <string name="fallback_cost_allow_once">اسمح مرة واحدة</string>
     <string name="fallback_cost_decline">ارفض</string>
+    <string name="thinking_orb_title">أيقونة التفكير</string>
+    <string name="thinking_orb_subtitle">أيقونة متحركة تظهر أثناء تفكير النموذج</string>
+    <string name="thinking_orb_classic">كلاسيكي</string>
+    <string name="thinking_orb_orbits">مدارات</string>
+    <string name="thinking_orb_globe">كرة أرضية</string>
+    <string name="thinking_orb_rubik">روبيك</string>
+    <string name="thinking_orb_wave">موجة</string>
+    <string name="thinking_orb_web">شبكة</string>
+    <string name="thinking_orb_braid">ضفيرة</string>
+    <string name="thinking_orb_ribbon">شريط</string>
+    <string name="thinking_orb_ring">حلقة</string>
+    <string name="thinking_orb_morph">تحوّل</string>
 </resources>

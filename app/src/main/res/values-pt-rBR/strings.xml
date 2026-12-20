@@ -1412,4 +1412,16 @@
     <string name="fallback_cost_approval_title">Modelo alternativo caro</string>
     <string name="fallback_cost_allow_once">Permitir uma vez</string>
     <string name="fallback_cost_decline">Recusar</string>
+    <string name="thinking_orb_title">Ícone de pensamento</string>
+    <string name="thinking_orb_subtitle">Ícone animado enquanto o modelo pensa</string>
+    <string name="thinking_orb_classic">Clássico</string>
+    <string name="thinking_orb_orbits">Órbitas</string>
+    <string name="thinking_orb_globe">Globo</string>
+    <string name="thinking_orb_rubik">Rubik</string>
+    <string name="thinking_orb_wave">Onda</string>
+    <string name="thinking_orb_web">Teia</string>
+    <string name="thinking_orb_braid">Trança</string>
+    <string name="thinking_orb_ribbon">Fita</string>
+    <string name="thinking_orb_ring">Anel</string>
+    <string name="thinking_orb_morph">Morph</string>
 </resources>

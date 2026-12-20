@@ -24,6 +24,30 @@ class PluginCatalogTest {
         assertTrue(PluginCatalog.installedFor(PluginListing("example-skills", "", "", examples), installed).isEmpty())
     }
 
+    @Test fun superpowersMatchesAcrossFeaturedAndMarketplaceListings() {
+        // Featured listing: no marketplace entry, no origin name.
+        val featured = PluginListing("superpowers", "", "", PluginOrigin("github", "obra/superpowers"), "obra", kind = "plugin", source = "Featured")
+        // Anthropic and obra marketplace listings: entry JSON plus origin name.
+        val anthropic = PluginListing("superpowers", "", "7.1.0",
+            PluginOrigin("github", "obra/superpowers", entry = """{"name":"superpowers"}""", marketplace = "anthropics/claude-plugins-official", name = "superpowers"),
+            "Anthropic", kind = "plugin", source = "Claude plugins")
+        val obra = PluginListing("superpowers", "", "7.1.0",
+            PluginOrigin("github", "obra/superpowers", entry = """{"name":"superpowers"}""", marketplace = "obra/superpowers-marketplace", name = "superpowers"),
+            "Jesse Vincent", kind = "plugin", source = "Superpowers")
+        // Installed from Featured, global scope, version from the bundle.
+        val fromFeatured = InstalledPlugin("id1", "superpowers", "7.1.0", "", featured.origin, "rev", "global", "Global", "/dir", "digest")
+        assertEquals(1, PluginCatalog.installedFor(featured, listOf(fromFeatured)).size)
+        assertEquals(1, PluginCatalog.installedFor(anthropic, listOf(fromFeatured)).size)
+        assertEquals(1, PluginCatalog.installedFor(obra, listOf(fromFeatured)).size)
+        // Installed from a marketplace listing, Featured must match too.
+        val fromMarketplace = fromFeatured.copy(origin = obra.origin)
+        assertEquals(1, PluginCatalog.installedFor(featured, listOf(fromMarketplace)).size)
+        assertEquals(1, PluginCatalog.installedFor(anthropic, listOf(fromMarketplace)).size)
+        // A different plugin from the same repository folder does not match.
+        val other = PluginListing("superpowers-chrome", "", "", PluginOrigin("github", "obra/superpowers", entry = "{}", name = "superpowers-chrome"))
+        assertTrue(PluginCatalog.installedFor(other, listOf(fromFeatured)).isEmpty())
+    }
+
     @Test fun npmAndMcpMatchIgnoringVersions() {
         val npm = PluginListing("pkg", "", "2.0.0", PluginOrigin("npm", "@team/pkg", "latest"))
         assertEquals(1, PluginCatalog.installedFor(npm, listOf(record(PluginOrigin("npm", "@team/pkg@1.0.0", "1.0.0")))).size)

@@ -1399,4 +1399,16 @@
     <string name="fallback_cost_approval_title">高額なフォールバックモデル</string>
     <string name="fallback_cost_allow_once">1回だけ許可</string>
     <string name="fallback_cost_decline">拒否</string>
+    <string name="thinking_orb_title">思考アイコン</string>
+    <string name="thinking_orb_subtitle">モデルが考えている間に表示されるアニメーションアイコン</string>
+    <string name="thinking_orb_classic">クラシック</string>
+    <string name="thinking_orb_orbits">軌道</string>
+    <string name="thinking_orb_globe">地球儀</string>
+    <string name="thinking_orb_rubik">ルービック</string>
+    <string name="thinking_orb_wave">波</string>
+    <string name="thinking_orb_web">ウェブ</string>
+    <string name="thinking_orb_braid">編み込み</string>
+    <string name="thinking_orb_ribbon">リボン</string>
+    <string name="thinking_orb_ring">リング</string>
+    <string name="thinking_orb_morph">モーフ</string>
 </resources>

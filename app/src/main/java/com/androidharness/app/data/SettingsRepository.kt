@@ -22,6 +22,10 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK, AMOLED }
 @kotlinx.serialization.Serializable
 enum class ProgressBarStyle { FLAT, SQUIGGLY }
 
+/** Animated thinking icon in the chat activity header; CLASSIC is the sparkle glyph. */
+@kotlinx.serialization.Serializable
+enum class ThinkingOrbStyle { CLASSIC, ORBITS, GLOBE, RUBIK, WAVE, WEB, BRAID, RIBBON, RING, MORPH }
+
 /** How much rewriting the prompt improver may do. */
 @kotlinx.serialization.Serializable
 enum class PromptImproveStyle { BALANCED, SHORTER, STRUCTURED }
@@ -50,6 +54,8 @@ data class AppSettings(
     val customSections: List<CustomSettingsSection> = emptyList(),
     val activeCustomPaletteId: String? = null,
     val harnessCanvas: HarnessCanvasSettings = HarnessCanvasSettings(),
+    /** Per-element color overrides layered over the base scheme. Appearance only, never prompt content. */
+    val granularColors: GranularColorOverrides = GranularColorOverrides(),
     val harnessGlassEnabled: Boolean = false,
     val harnessLiquidGlass: Boolean = false,
     val harnessGlassTransparency: Float = 0.5f,
@@ -57,6 +63,7 @@ data class AppSettings(
     val motionBlurEnabled: Boolean = false,
     val motionBlurIntensity: Float = 0.5f,
     val progressBarStyle: ProgressBarStyle = ProgressBarStyle.SQUIGGLY,
+    val thinkingOrb: ThinkingOrbStyle = ThinkingOrbStyle.RIBBON,
     val chatLayout: ChatLayoutStyle = ChatLayoutStyle(),
     val workspaceLayout: WorkspaceLayoutMode = WorkspaceLayoutMode.AUTO,
     val editorWordWrap: Boolean = false,
@@ -396,12 +403,14 @@ class SettingsRepository(private val context: Context) {
         val CUSTOM_SECTIONS = stringPreferencesKey("custom_settings_sections")
         val ACTIVE_CUSTOM_PALETTE = stringPreferencesKey("active_custom_palette")
         val HARNESS_CANVAS = stringPreferencesKey("harness_canvas")
+        val GRANULAR_COLORS = stringPreferencesKey("granular_colors")
         val HARNESS_GLASS_ENABLED = booleanPreferencesKey("harness_glass_enabled")
         val HARNESS_LIQUID_GLASS = booleanPreferencesKey("harness_liquid_glass")
         val HARNESS_GLASS_TRANSPARENCY = floatPreferencesKey("harness_glass_transparency")
         val MOTION_BLUR_ENABLED = booleanPreferencesKey("motion_blur_enabled")
         val MOTION_BLUR_INTENSITY = floatPreferencesKey("motion_blur_intensity")
         val PROGRESS_BAR_STYLE = stringPreferencesKey("progress_bar_style")
+        val THINKING_ORB = stringPreferencesKey("thinking_orb")
         val CHAT_DENSITY = stringPreferencesKey("chat_density")
         val CHAT_LINE_SPACING = floatPreferencesKey("chat_line_spacing")
         val CHAT_SIDE_MARGIN = intPreferencesKey("chat_side_margin")
@@ -553,6 +562,7 @@ class SettingsRepository(private val context: Context) {
             customSections = CustomSettingsSections.decode(prefs[Keys.CUSTOM_SECTIONS]),
             activeCustomPaletteId = prefs[Keys.ACTIVE_CUSTOM_PALETTE],
             harnessCanvas = runCatching { kotlinx.serialization.json.Json.decodeFromString<HarnessCanvasSettings>(prefs[Keys.HARNESS_CANVAS] ?: "{}") }.getOrDefault(HarnessCanvasSettings()),
+            granularColors = runCatching { kotlinx.serialization.json.Json.decodeFromString<GranularColorOverrides>(prefs[Keys.GRANULAR_COLORS] ?: "{}") }.getOrDefault(GranularColorOverrides()).sanitized(),
             harnessGlassEnabled = prefs[Keys.HARNESS_GLASS_ENABLED] ?: false,
             harnessLiquidGlass = prefs[Keys.HARNESS_LIQUID_GLASS] ?: false,
             harnessGlassTransparency = (prefs[Keys.HARNESS_GLASS_TRANSPARENCY] ?: .5f).let { if (it.isFinite()) it.coerceIn(0f, 1f) else .5f },
@@ -560,6 +570,8 @@ class SettingsRepository(private val context: Context) {
             motionBlurIntensity = (prefs[Keys.MOTION_BLUR_INTENSITY] ?: .5f).let { if (it.isFinite()) it.coerceIn(0f, 1f) else .5f },
             progressBarStyle = ProgressBarStyle.entries.firstOrNull { it.name == prefs[Keys.PROGRESS_BAR_STYLE] }
                 ?: ProgressBarStyle.SQUIGGLY,
+            thinkingOrb = ThinkingOrbStyle.entries.firstOrNull { it.name == prefs[Keys.THINKING_ORB] }
+                ?: ThinkingOrbStyle.RIBBON,
             chatLayout = ChatLayoutStyle(
                 density = ChatDensity.entries.firstOrNull { it.name == prefs[Keys.CHAT_DENSITY] } ?: ChatDensity.DEFAULT,
                 lineSpacing = ChatLayoutStyle.clampLineSpacing(prefs[Keys.CHAT_LINE_SPACING]),
@@ -723,12 +735,14 @@ class SettingsRepository(private val context: Context) {
             p[Keys.CUSTOM_SECTIONS] = CustomSettingsSections.encode(s.customSections)
             s.activeCustomPaletteId?.let { p[Keys.ACTIVE_CUSTOM_PALETTE] = it } ?: p.remove(Keys.ACTIVE_CUSTOM_PALETTE)
             p[Keys.HARNESS_CANVAS] = kotlinx.serialization.json.Json.encodeToString(s.harnessCanvas)
+            p[Keys.GRANULAR_COLORS] = kotlinx.serialization.json.Json.encodeToString(s.granularColors.sanitized())
             p[Keys.HARNESS_GLASS_ENABLED] = s.harnessGlassEnabled
             p[Keys.HARNESS_LIQUID_GLASS] = s.harnessLiquidGlass
             p[Keys.HARNESS_GLASS_TRANSPARENCY] = s.harnessGlassTransparency.let { if (it.isFinite()) it.coerceIn(0f, 1f) else .5f }
             p[Keys.MOTION_BLUR_ENABLED] = s.motionBlurEnabled
             p[Keys.MOTION_BLUR_INTENSITY] = s.motionBlurIntensity.let { if (it.isFinite()) it.coerceIn(0f, 1f) else .5f }
             p[Keys.PROGRESS_BAR_STYLE] = s.progressBarStyle.name
+            p[Keys.THINKING_ORB] = s.thinkingOrb.name
             p[Keys.CHAT_DENSITY] = s.chatLayout.density.name
             p[Keys.CHAT_LINE_SPACING] = ChatLayoutStyle.clampLineSpacing(s.chatLayout.lineSpacing)
             p[Keys.CHAT_SIDE_MARGIN] = ChatLayoutStyle.clampSideMargin(s.chatLayout.sideMargin)
@@ -982,6 +996,13 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    /** Replaces all granular color overrides (editor save, preset, import, reset-all). */
+    suspend fun setGranularColors(overrides: GranularColorOverrides) {
+        context.settingsStore.edit {
+            it[Keys.GRANULAR_COLORS] = kotlinx.serialization.json.Json.encodeToString(overrides.sanitized())
+        }
+    }
+
     private fun canvasFrom(raw: String?) = runCatching {
         kotlinx.serialization.json.Json.decodeFromString<HarnessCanvasSettings>(raw ?: "{}")
     }.getOrDefault(HarnessCanvasSettings())
@@ -1075,6 +1096,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setProgressBarStyle(style: ProgressBarStyle) {
         context.settingsStore.edit { it[Keys.PROGRESS_BAR_STYLE] = style.name }
+    }
+
+    suspend fun setThinkingOrb(style: ThinkingOrbStyle) {
+        context.settingsStore.edit { it[Keys.THINKING_ORB] = style.name }
     }
 
     suspend fun setWorkspaceLayout(mode: WorkspaceLayoutMode) {

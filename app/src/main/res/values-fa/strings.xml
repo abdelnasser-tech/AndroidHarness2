@@ -1412,4 +1412,16 @@
     <string name="fallback_cost_approval_title">مدل جایگزین گران</string>
     <string name="fallback_cost_allow_once">یک بار اجازه بده</string>
     <string name="fallback_cost_decline">رد کن</string>
+    <string name="thinking_orb_title">نماد تفکر</string>
+    <string name="thinking_orb_subtitle">نماد متحرک هنگام تفکر مدل</string>
+    <string name="thinking_orb_classic">کلاسیک</string>
+    <string name="thinking_orb_orbits">مدارها</string>
+    <string name="thinking_orb_globe">کره</string>
+    <string name="thinking_orb_rubik">روبیک</string>
+    <string name="thinking_orb_wave">موج</string>
+    <string name="thinking_orb_web">شبکه</string>
+    <string name="thinking_orb_braid">بافت</string>
+    <string name="thinking_orb_ribbon">روبان</string>
+    <string name="thinking_orb_ring">حلقه</string>
+    <string name="thinking_orb_morph">دگرگونی</string>
 </resources>

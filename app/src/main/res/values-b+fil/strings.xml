@@ -1412,4 +1412,16 @@
     <string name="fallback_cost_approval_title">Mahal na modelong fallback</string>
     <string name="fallback_cost_allow_once">Payagan nang isang beses</string>
     <string name="fallback_cost_decline">Tanggihan</string>
+    <string name="thinking_orb_title">Icon ng pag-iisip</string>
+    <string name="thinking_orb_subtitle">Animated na icon habang nag-iisip ang modelo</string>
+    <string name="thinking_orb_classic">Klasiko</string>
+    <string name="thinking_orb_orbits">Mga orbit</string>
+    <string name="thinking_orb_globe">Globo</string>
+    <string name="thinking_orb_rubik">Rubik</string>
+    <string name="thinking_orb_wave">Alon</string>
+    <string name="thinking_orb_web">Web</string>
+    <string name="thinking_orb_braid">Tirintas</string>
+    <string name="thinking_orb_ribbon">Laso</string>
+    <string name="thinking_orb_ring">Singsing</string>
+    <string name="thinking_orb_morph">Morph</string>
 </resources>

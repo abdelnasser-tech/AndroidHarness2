@@ -1412,4 +1412,16 @@
     <string name="fallback_cost_approval_title">விலையுயர்ந்த மாற்று மாதிரி</string>
     <string name="fallback_cost_allow_once">ஒரு முறை அனுமதி</string>
     <string name="fallback_cost_decline">நிராகரி</string>
+    <string name="thinking_orb_title">சிந்தனை ஐகான்</string>
+    <string name="thinking_orb_subtitle">மாதிரி சிந்திக்கும்போது காட்டப்படும் அனிமேஷன் ஐகான்</string>
+    <string name="thinking_orb_classic">கிளாசிக்</string>
+    <string name="thinking_orb_orbits">சுற்றுப்பாதைகள்</string>
+    <string name="thinking_orb_globe">கோளம்</string>
+    <string name="thinking_orb_rubik">ரூபிக்</string>
+    <string name="thinking_orb_wave">அலை</string>
+    <string name="thinking_orb_web">வலை</string>
+    <string name="thinking_orb_braid">பின்னல்</string>
+    <string name="thinking_orb_ribbon">ரிப்பன்</string>
+    <string name="thinking_orb_ring">வளையம்</string>
+    <string name="thinking_orb_morph">உருமாற்றம்</string>
 </resources>

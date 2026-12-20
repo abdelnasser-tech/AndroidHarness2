@@ -128,7 +128,7 @@ internal fun CustomPaletteDialog(existing: CustomThemePalette?, onDismiss: () ->
 }
 
 @Composable
-private fun HsvColorPicker(color: Long, onColor: (Long) -> Unit) {
+internal fun HsvColorPicker(color: Long, onColor: (Long) -> Unit) {
     var hsv by remember { mutableStateOf(FloatArray(3).also { android.graphics.Color.colorToHSV(color.toInt(), it) }) }
     var lastEmitted by remember { mutableLongStateOf(color) }
     LaunchedEffect(color) {

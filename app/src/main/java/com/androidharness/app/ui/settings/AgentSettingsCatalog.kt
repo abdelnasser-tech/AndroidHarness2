@@ -12,6 +12,7 @@ import com.androidharness.app.data.CustomThemePalette
 import com.androidharness.app.data.ImageFrequency
 import com.androidharness.app.data.LiveModeSettings
 import com.androidharness.app.data.ProgressBarStyle
+import com.androidharness.app.data.ThinkingOrbStyle
 import com.androidharness.app.data.RUMBLE_MAX_SPACING_MS
 import com.androidharness.app.data.RUMBLE_MIN_SPACING_MS
 import com.androidharness.app.data.RumbleEngine
@@ -157,7 +158,7 @@ internal object AgentSettingsCatalog {
                 aliases = { s -> s.customPalettes.associate { it.name to "custom:${it.id}" } }),
             "App accent colors: WALLPAPER (dynamic), a preset, or a saved custom palette by its custom: id or name. " +
                 "To make and apply a new one, use create_palette alone; it is applied as soon as it is saved.",
-            R.string.settings_anchor_dynamic_color, "color colour accent dynamic material you wallpaper custom palette",
+            R.string.settings_anchor_dynamic_color, "color colour accent dynamic material you wallpaper custom palette granular per element bubble code link hex alpha",
             read = ::paletteChoice, write = { r, v -> when {
                 v == "WALLPAPER" -> r.setDynamicColor(true)
                 v.startsWith("custom:") -> r.selectCustomPalette(v.removePrefix("custom:"))
@@ -196,6 +197,9 @@ internal object AgentSettingsCatalog {
         AgentSetting("progress_bar_style", R.string.settings_search_progress_bar_title, SettingsPage.APPEARANCE, enumChoice(ProgressBarStyle.entries.toTypedArray()),
             "Flat or squiggly progress bars.", R.string.settings_anchor_progress_bar_style, "progress wavy squiggly",
             read = { it.progressBarStyle.name }, write = { r, v -> r.setProgressBarStyle(ProgressBarStyle.valueOf(v)) }),
+        AgentSetting("thinking_orb", R.string.thinking_orb_title, SettingsPage.APPEARANCE, enumChoice(ThinkingOrbStyle.entries.toTypedArray()),
+            "Animated thinking icon in the chat activity header.", R.string.thinking_orb_title, "thinking orb icon animation spinner loading",
+            read = { it.thinkingOrb.name }, write = { r, v -> r.setThinkingOrb(ThinkingOrbStyle.valueOf(v)) }),
         AgentSetting("workspace_layout", R.string.settings_search_layout_title, SettingsPage.APPEARANCE, enumChoice(WorkspaceLayoutMode.entries.toTypedArray()),
             "Desktop workspace on wide screens, or phone screens.", R.string.settings_anchor_layout, "desktop tablet layout",
             read = { it.workspaceLayout.name }, write = { r, v -> r.setWorkspaceLayout(WorkspaceLayoutMode.valueOf(v)) }),
