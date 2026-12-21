@@ -644,6 +644,8 @@ class TodoWriteTool(
         "Mark work blocked when it waits on the user or an external blocker, and deferred when it is " +
         "postponed on purpose; blocked and deferred items persist into later runs without holding the " +
         "turn open. Update before moving to the next task; do not wait until the final answer. " +
+        "Reconcile silently: the final answer leads with the task outcome, and task list status is " +
+        "at most one short trailing line, never the answer itself unless the user asked for status. " +
         "Replaces the whole list. The todos parameter must be a JSON array like " +
         "[{\"content\": \"Do X\", \"status\": \"pending\"}], with statuses: pending, in_progress, completed, blocked, deferred."
     override val parametersSchema = Schema.obj(

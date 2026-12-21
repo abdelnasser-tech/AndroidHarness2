@@ -259,4 +259,23 @@ class GoalJudgeTest {
         val blocked = GoalVerdict(GoalVerdict.Outcome.BLOCKED, "Needs the user.")
         assertEquals(blocked, GoalJudge.applyTodoGate(blocked, open))
     }
+
+    @Test fun `judge prompt and gate reject status only finals`() {
+        val prompt = GoalJudge.prompt("fix the shift", emptyList())
+        assertTrue(prompt.contains("only task list status"))
+        assertTrue(prompt.contains("substantive final"))
+        val met = GoalVerdict(GoalVerdict.Outcome.MET, "Evidence shows it works.")
+        val statusOnly = "Status only: the list is closed at 19/20, with manual verification " +
+            "blocked pending your check. No state changed since the fix report above."
+        val gated = GoalJudge.applyFinalGate(met, statusOnly, "fix the last line shift")
+        assertEquals(GoalVerdict.Outcome.CONTINUE, gated.outcome)
+        assertTrue(gated.next.contains("substantive final"))
+        assertTrue(gated.next.contains("one short trailing line"))
+        assertEquals(met, GoalJudge.applyFinalGate(met,
+            "Fixed the shift and verified it; one manual check is blocked pending your test.",
+            "fix the last line shift"))
+        assertEquals(met, GoalJudge.applyFinalGate(met, statusOnly, "status of the task list"))
+        val blocked = GoalVerdict(GoalVerdict.Outcome.BLOCKED, "Needs the user.")
+        assertEquals(blocked, GoalJudge.applyFinalGate(blocked, statusOnly, "fix it"))
+    }
 }

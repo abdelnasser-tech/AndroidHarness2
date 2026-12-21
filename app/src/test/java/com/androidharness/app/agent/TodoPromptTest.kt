@@ -81,9 +81,10 @@ class TodoClosureTest {
         TodoItem("Waiting", TodoItem.Status.BLOCKED),
     )
 
-    @Test fun `open items nudge at most twice`() {
+    @Test fun `open items nudge at most once`() {
+        assertEquals(1, TodoClosure.MAX_NUDGES)
         assertTrue(TodoClosure.shouldNudge(open, 0, userStopped = false, answerOnly = false, todoToolAvailable = true))
-        assertTrue(TodoClosure.shouldNudge(open, 1, userStopped = false, answerOnly = false, todoToolAvailable = true))
+        assertFalse(TodoClosure.shouldNudge(open, 1, userStopped = false, answerOnly = false, todoToolAvailable = true))
         assertFalse(TodoClosure.shouldNudge(open, TodoClosure.MAX_NUDGES, userStopped = false, answerOnly = false, todoToolAvailable = true))
     }
 
@@ -109,8 +110,46 @@ class TodoClosureTest {
         assertFalse(first.contains("[blocked] Waiting"))
         assertTrue(first.contains("blocked"))
         assertTrue(first.contains("deferred"))
-        assertTrue(first.contains("do not repeat it"))
-        assertFalse(first.contains("last closure reminder"))
-        assertTrue(TodoClosure.nudgeText(open, 1).contains("last closure reminder"))
+        assertTrue(first.contains("Reconcile the task list silently"))
+        assertTrue(first.contains("do not replace it with task"))
+        assertTrue(first.contains("at most one short trailing line"))
+        assertTrue(first.contains("Never end with status only"))
+        assertFalse(first.contains("only a short final update"))
+    }
+
+    private val deviceFinal = "Status only: the list is closed at 19/20, with manual deep-toggle " +
+        "verification blocked pending your check around Option e and the Etiology list anchor. " +
+        "No state changed since the fix report above."
+
+    @Test fun `status only final is detected and substantive final is not`() {
+        assertTrue(TodoClosure.isStatusOnlyFinal(deviceFinal))
+        assertTrue(TodoClosure.isStatusOnlyFinal("Task list updated (14/14 completed)."))
+        assertFalse(TodoClosure.isStatusOnlyFinal(
+            "Fixed the last line shift by anchoring the mode row; verified in the preview. " +
+                "One manual check remains blocked pending your toggle test."))
+        assertFalse(TodoClosure.isStatusOnlyFinal("The heading residual was inverted; corrected the sign."))
+        assertFalse(TodoClosure.isStatusOnlyFinal(""))
+    }
+
+    @Test fun `status only final nudges once unless user asked status`() {
+        val parked = listOf(TodoItem("Done", TodoItem.Status.COMPLETED),
+            TodoItem("Manual check", TodoItem.Status.BLOCKED))
+        assertTrue(TodoClosure.shouldNudgeFinal(parked, 0, userStopped = false, answerOnly = false,
+            todoToolAvailable = true, finalText = deviceFinal, userRequest = "Look at the last line, fix this"))
+        assertFalse(TodoClosure.shouldNudgeFinal(parked, 1, userStopped = false, answerOnly = false,
+            todoToolAvailable = true, finalText = deviceFinal, userRequest = "fix this"))
+        assertFalse(TodoClosure.shouldNudgeFinal(parked, 0, userStopped = false, answerOnly = false,
+            todoToolAvailable = true, finalText = deviceFinal, userRequest = "status?"))
+        assertFalse(TodoClosure.shouldNudgeFinal(parked, 0, userStopped = true, answerOnly = false,
+            todoToolAvailable = true, finalText = deviceFinal, userRequest = "fix this"))
+    }
+
+    @Test fun `status only nudge demands substantive final leading with outcome`() {
+        val text = TodoClosure.nudgeText(emptyList(), 0, deviceFinal, "fix this")
+        assertTrue(text.contains("lead with the"))
+        assertTrue(text.contains("task outcome"))
+        assertTrue(text.contains("at most one"))
+        assertTrue(text.contains("Never"))
+        assertTrue(text.contains("status only"))
     }
 }

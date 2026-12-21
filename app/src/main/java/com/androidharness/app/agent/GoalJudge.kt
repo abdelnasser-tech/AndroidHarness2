@@ -213,6 +213,10 @@ object GoalJudge {
         append("You are checking whether the goal below has been reached. You are not the agent doing the work: do ")
         append("not continue the task, do not call tools, and do not address the user.\n\n")
         append("Goal:\n").append(goal.trim()).append("\n\n")
+        append("A final message that reports only task list status, counts, or no state changed does not prove ")
+        append("the goal and is not a substantive answer when the goal asked for a fix or a report: answer ")
+        append("\"continue\" and put giving the substantive final, leading with outcome, findings, changes, ")
+        append("and verification, in \"next\". Task list status belongs in at most one short trailing line.\n")
         append("Judge only from what the conversation above shows: tool results, command output, files written and ")
         append("the assistant's messages. A claim without evidence does not count. When the goal names a check, such ")
         append("as tests, a build or a command, it is met only when the conversation shows that check passing after ")
@@ -353,6 +357,24 @@ object GoalJudge {
             reason = "Open task list items remain: $names. ${verdict.reason}".take(MAX_FIELD_CHARS),
             next = "Finish the open items, or mark each one blocked, deferred, or completed with evidence: $names"
                 .take(MAX_FIELD_CHARS),
+        )
+    }
+
+    /**
+     * Deterministic backstop behind the prompt rule: a met or improve
+     * verdict cannot stand on a status-only final when the goal asked
+     * for work or a report. The next turn owes the substantive final.
+     */
+    fun applyFinalGate(verdict: GoalVerdict, finalText: String, goal: String): GoalVerdict {
+        if (verdict.outcome != GoalVerdict.Outcome.MET && verdict.outcome != GoalVerdict.Outcome.IMPROVE) return verdict
+        if (!TodoClosure.isStatusOnlyFinal(finalText) || TodoClosure.userAskedStatus(goal)) return verdict
+        return verdict.copy(
+            outcome = GoalVerdict.Outcome.CONTINUE,
+            reason = "The final message reported only task list status, not the outcome. ${verdict.reason}"
+                .take(MAX_FIELD_CHARS),
+            next = "Give the substantive final answer now: lead with the task outcome, then findings, " +
+                "what changed, what was verified, and the next user action. Task list status gets at " +
+                "most one short trailing line; never status only.",
         )
     }
 

@@ -2111,7 +2111,10 @@ class RunManager(
             }
         }
         val verdict = GoalJudge.parse(reply) ?: error(failure ?: "the check gave no verdict")
-        GoalJudge.applyTodoGate(verdict, todos)
+        val finalText = history.filter { it.turnId == turnId }
+            .lastOrNull { it.role == Role.ASSISTANT && it.toolCalls.isEmpty() && it.text.isNotBlank() }
+            ?.text.orEmpty()
+        GoalJudge.applyFinalGate(GoalJudge.applyTodoGate(verdict, todos), finalText, goal.text)
     }
 
     private suspend fun notifyGoal(sessionId: String, ok: Boolean, summary: String) {

@@ -1077,20 +1077,23 @@ class AgentEngine(
                     pendingNudgeTail = "\n\nStop hook feedback:\n$reason"
                     true
                 } -> continue
-                // End-of-turn closure: open todo items get at most two
-                // tail nudges to finish or park them. Steering above wins
-                // (the user spoke), a stop request or answer-only stage
-                // skips it, and the nudge is append-only tail text, so
+                // End-of-turn closure: open todo items, or a status-only
+                // final, get at most one tail nudge. Steering above wins
+                // (the user spoke) and a stop request skips it; answer-only
+                // skips closure but not the substantive-final nudge. The
+                // nudge is append-only tail text, so
                 // history bytes and the cached prefix never change.
                 calls.isEmpty() && !conversation.isChat && run {
                     val items = todoStore?.takeIf { it.owner.value == sessionId }?.todos?.value.orEmpty()
-                    if (!TodoClosure.shouldNudge(items, todoClosureNudges,
+                    val userRequest = working.lastOrNull { it.role == Role.USER }?.text.orEmpty()
+                    if (!TodoClosure.shouldNudgeFinal(items, todoClosureNudges,
                             userStopped = runContext.stopRequested.get() != null,
                             answerOnly = loopStage == LoopGuardStage.ANSWER_ONLY ||
                                 loopStage == LoopGuardStage.STOP,
-                            todoToolAvailable = roundRegistry.get("todo_write") != null)) false
+                            todoToolAvailable = roundRegistry.get("todo_write") != null,
+                            finalText = text.toString(), userRequest = userRequest)) false
                     else {
-                        pendingNudgeTail = "\n\n" + TodoClosure.nudgeText(items, todoClosureNudges)
+                        pendingNudgeTail = "\n\n" + TodoClosure.nudgeText(items, todoClosureNudges, text.toString(), userRequest)
                         todoClosureNudges++
                         true
                     }
@@ -1780,7 +1783,7 @@ class AgentEngine(
     private fun loopTail(stage: LoopGuardStage, note: String): String =
         if (note.isBlank()) "" else "\n\n# Loop guard\n" + note +
             if (stage == LoopGuardStage.ANSWER_ONLY)
-                " Give the final answer now from evidence already gathered, state what remains unverified, and do not call tools other than a final todo_write to close the task list; any other tool call this round will stop the turn."
+                " Give the substantive final answer now from evidence already gathered, leading with the outcome, findings, changes, and verification, and state what remains unverified. Task list status is at most one short trailing line; never status only. Do not call tools other than a final todo_write to close the task list silently; any other tool call this round will stop the turn."
             else ""
 
     private suspend fun stopAnswerOnlyIgnored(guard: LoopGuard, text: String, thinking: String,
@@ -3750,6 +3753,7 @@ Rules:
         sb.append("- After tool calls complete, either continue with more tool calls or give the user the actual outcome. Lead with the result, not process narration. Mention only meaningful progress.\n")
         sb.append("- Ground every completion claim in tool results you actually received. Never say tests/builds/checks passed unless the corresponding tool call succeeded. If a check failed or was not run, say that plainly.\n")
         sb.append("- Keep simple asks simple. For coding work, the final answer should usually cover: what changed, what you verified, and anything still unresolved. Omit empty sections and routine implementation chatter.\n")
+        sb.append("- The final answer leads with the task outcome, then findings, changes, verification, and the next user action. Task list status is at most one short trailing line, only when a blocked or deferred item needs the user. Never end with status only, list counts, or no state changed unless the user asked for status. Reconcile the task list silently; closing it is never the answer.\n")
         sb.append("- Link relevant source files so the user can open them in the editor: [MainActivity.kt](app/src/main/MainActivity.kt#L42). Use the exact workspace-relative or workspace-qualified path returned by tools, and a verified one-based line when available; omit the line if unknown. Inline `path/to/file.kt:42` references also open in the editor. For spaces or parentheses in a Markdown destination, wrap the destination in angle brackets. Never invent paths or line numbers.\n")
         sb.append("- If a deterministic tool call fails, inspect the current state and change the inputs before retrying. Do not repeat the same failing call unchanged. Edit failures should trigger a fresh read of the affected file.\n")
         sb.append("- Never invent file contents you have not read.\n")

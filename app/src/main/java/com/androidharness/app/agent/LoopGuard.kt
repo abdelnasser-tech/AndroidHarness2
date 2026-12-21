@@ -238,8 +238,10 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             LoopGuardStage.STEER -> "[Loop guard] $detail with no progress since the last " +
                 "change or new result. " + steerAdvice(reason)
             LoopGuardStage.ANSWER_ONLY -> "[Loop guard] $detail again after a steer. " +
-                "No more tool calls this turn except a final todo_write to close the task list. " +
-                "Answer now from evidence already gathered and name any blocker plainly."
+                "No more tool calls this turn except a final todo_write to close the task list silently. " +
+                "Give the substantive final answer now from evidence already gathered, leading with the outcome, " +
+                "findings, changes, and verification, and name any blocker plainly. Task list status is at most " +
+                "one short trailing line; never answer with status only."
             LoopGuardStage.STOP -> "[Loop guard] $detail. Stop this turn instead of " +
                 "looping. Summarize what is done, what is blocked, and the next step."
         }
