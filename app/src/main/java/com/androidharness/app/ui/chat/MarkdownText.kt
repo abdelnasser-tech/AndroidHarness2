@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -630,6 +631,7 @@ private fun TableBlock(
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var copied by remember { mutableStateOf(false) }
+    var copyMenu by remember { mutableStateOf(false) }
     var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
@@ -670,6 +672,20 @@ private fun TableBlock(
                     contentDescription = uiContext.getString(if (copied) R.string.settings_shizuku_copied else R.string.ui_copy_table)
                 }, colors = IconButtonDefaults.iconButtonColors(contentColor = if (copied) scheme.primary else scheme.onSurfaceVariant)) {
                     Icon(if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy, null, modifier = Modifier.size(18.dp))
+                }
+                Box {
+                    ExpressiveIconButton(onClick = { copyMenu = true }, modifier = Modifier.size(44.dp),
+                        colors = IconButtonDefaults.iconButtonColors(contentColor = scheme.onSurfaceVariant)) {
+                        Icon(Icons.Filled.MoreVert, uiContext.getString(R.string.copy_options), modifier = Modifier.size(18.dp))
+                    }
+                    com.androidharness.app.ui.common.ExpressiveDropdownMenu(expanded = copyMenu, onDismissRequest = { copyMenu = false }) {
+                        val rowsText = styledRows.map { row -> row.map { it.text } }
+                        com.androidharness.app.ui.common.CopyOptionsMenuItems(listOf(
+                            com.androidharness.app.ui.common.CopyOption(R.string.ui_copy_table) { tableAsTsv(rowsText) },
+                            com.androidharness.app.ui.common.CopyOption(R.string.copy_table_markdown) { com.androidharness.app.core.CopyText.tableMarkdown(rowsText) },
+                            com.androidharness.app.ui.common.CopyOption(R.string.copy_share_table, { com.androidharness.app.core.CopyText.tableMarkdown(rowsText) }, share = true),
+                        ), title = uiContext.getString(R.string.ui_copy_table), onDone = { copyMenu = false })
+                    }
                 }
             }
             HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.4f))
@@ -855,6 +871,7 @@ private fun CodeBlock(code: String, language: String, copySource: (() -> String)
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val scheme = MaterialTheme.colorScheme
     var copied by remember { mutableStateOf(false) }
+    var copyMenu by remember { mutableStateOf(false) }
     var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -940,6 +957,20 @@ private fun CodeBlock(code: String, language: String, copySource: (() -> String)
                             tint = if (done) scheme.primary else scheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp),
                         )
+                    }
+                }
+                Box {
+                    com.androidharness.app.ui.common.IconButton(onClick = { copyMenu = true }) {
+                        Icon(Icons.Filled.MoreVert, uiContext.getString(R.string.copy_options), tint = scheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    }
+                    com.androidharness.app.ui.common.ExpressiveDropdownMenu(expanded = copyMenu, onDismissRequest = { copyMenu = false }) {
+                        com.androidharness.app.ui.common.CopyOptionsMenuItems(listOf(
+                            com.androidharness.app.ui.common.CopyOption(R.string.copy_code) { copySource?.invoke() ?: code },
+                            com.androidharness.app.ui.common.CopyOption(R.string.copy_code_markdown) {
+                                com.androidharness.app.core.CopyText.codeMarkdown(copySource?.invoke() ?: code, language)
+                            },
+                            com.androidharness.app.ui.common.CopyOption(R.string.copy_share_code, { copySource?.invoke() ?: code }, share = true),
+                        ), title = uiContext.getString(R.string.copy_code), onDone = { copyMenu = false })
                     }
                 }
             }

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="copy_plain_text">Copy plain text</string>
+    <string name="copy_markdown">Copy Markdown</string>
+    <string name="copy_share">Share</string>
+    <string name="copy_code">Copy code</string>
+    <string name="copy_code_markdown">Copy code as Markdown</string>
+    <string name="copy_share_code">Share code</string>
+    <string name="copy_table_markdown">Copy table as Markdown</string>
+    <string name="copy_share_table">Share table</string>
+    <string name="copy_thoughts">Copy thoughts</string>
+    <string name="copy_activity">Copy activity</string>
+    <string name="copy_share_activity">Share activity</string>
+    <string name="copy_tool_input">Copy tool input</string>
+    <string name="copy_tool_output">Copy tool output</string>
+    <string name="copy_tool_both">Copy tool input and output</string>
+    <string name="copy_share_tool">Share tool input and output</string>
+    <string name="copy_options">Copy options</string>
+</resources>

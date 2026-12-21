@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -173,6 +174,7 @@ internal fun ToolCallCard(
             images?.forEach { ref -> ToolResultImage(ref) }
         }),
     ) {
+        ToolCopyButtons(call, result)
         when {
             patchDiff != null -> Surface(color = scheme.surfaceContainerLowest, shape = RoundedCornerShape(16.dp)) {
                 Box(Modifier.padding(6.dp)) {
@@ -202,6 +204,29 @@ internal fun ToolCallCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ToolCopyButtons(call: ToolCallData, result: ChatMessage?) {
+    val context = LocalContext.current
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        com.androidharness.app.ui.common.TextButton(onClick = {
+            com.androidharness.app.ui.common.copyToClipboard(context, call.name,
+                com.androidharness.app.core.CopyText.toolCall(call.name, call.argumentsJson))
+        }) { Text(context.getString(R.string.copy_tool_input), style = MaterialTheme.typography.labelSmall) }
+        com.androidharness.app.ui.common.TextButton(onClick = {
+            com.androidharness.app.ui.common.copyToClipboard(context, call.name,
+                com.androidharness.app.core.CopyText.toolResult(call.name, result?.text.orEmpty(), result?.isError == true))
+        }) { Text(context.getString(R.string.copy_tool_output), style = MaterialTheme.typography.labelSmall) }
+        com.androidharness.app.ui.common.TextButton(onClick = {
+            com.androidharness.app.ui.common.copyToClipboard(context, call.name,
+                com.androidharness.app.core.CopyText.toolBoth(call.name, call.argumentsJson, result?.text, result?.isError == true))
+        }) { Text(context.getString(R.string.copy_tool_both), style = MaterialTheme.typography.labelSmall) }
+        com.androidharness.app.ui.common.TextButton(onClick = {
+            com.androidharness.app.ui.common.shareText(context, call.name,
+                com.androidharness.app.core.CopyText.toolBoth(call.name, call.argumentsJson, result?.text, result?.isError == true))
+        }) { Text(context.getString(R.string.copy_share), style = MaterialTheme.typography.labelSmall) }
     }
 }
 
@@ -380,6 +405,22 @@ internal fun TurnActivityCard(
             subtitle = workedLabel.takeIf { it.isNotBlank() }?.let { uiContext.getString(R.string.ui_worked_for, it) },
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    var copyMenu by remember { mutableStateOf(false) }
+                    Box {
+                        com.androidharness.app.ui.common.IconButton(onClick = { copyMenu = true }) {
+                            Icon(Icons.Filled.MoreVert, uiContext.getString(R.string.copy_options), Modifier.size(18.dp))
+                        }
+                        com.androidharness.app.ui.common.ExpressiveDropdownMenu(expanded = copyMenu, onDismissRequest = { copyMenu = false }) {
+                            com.androidharness.app.ui.common.CopyOptionsMenuItems(listOf(
+                                com.androidharness.app.ui.common.CopyOption(R.string.copy_activity) {
+                                    com.androidharness.app.core.CopyText.activity(activity, results)
+                                },
+                                com.androidharness.app.ui.common.CopyOption(R.string.copy_share_activity, {
+                                    com.androidharness.app.core.CopyText.activity(activity, results)
+                                }, share = true),
+                            ), title = uiContext.getString(R.string.copy_activity), onDone = { copyMenu = false })
+                        }
+                    }
                     if (calls.isNotEmpty()) StatusPill("$completedCount / ${calls.size}", state)
                     ExpandChevron(expanded,
                         if (expanded) uiContext.getString(R.string.ui_collapse_activity) else uiContext.getString(R.string.ui_expand_activity))

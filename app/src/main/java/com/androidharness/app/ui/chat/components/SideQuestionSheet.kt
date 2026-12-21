@@ -333,13 +333,18 @@ private fun ColumnScope.SideQuestionBody(state: SideQuestionUi, latest: Boolean,
                 val copied = stringResource(R.string.btw_copied)
                 FilledTonalButton(onClick = {
                     context.getSystemService(ClipboardManager::class.java)
-                        ?.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.btw_title), answer))
+                        ?.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.btw_title),
+                        com.androidharness.app.core.CopyText.plainMarkdown(answer)))
                     Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
                 }) {
                     Icon(painterResource(R.drawable.ic_chat_copy), null, Modifier.size(16.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.btw_copy))
                 }
+                Spacer(Modifier.width(8.dp))
+                FilledTonalButton(onClick = {
+                    com.androidharness.app.ui.common.shareText(context, context.getString(R.string.btw_title), answer)
+                }) { Text(stringResource(R.string.copy_share)) }
             }
         }
     }

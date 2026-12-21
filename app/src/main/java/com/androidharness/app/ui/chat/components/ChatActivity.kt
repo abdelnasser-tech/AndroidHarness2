@@ -29,6 +29,8 @@ import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -137,7 +139,17 @@ internal fun ChatActivity(
         fadeIn(tween(160)) togetherWith fadeOut(tween(120))
     }, label = "Chat turn intro") { showActivity ->
     if (!showActivity) ChatTurnIntro(started = modelStarted || !live, onFinished = { introDone = true }) else
-    ChatActivityRow(title, if (live && showToolPhase) (active ?: lastTool?.call?.takeIf { completedPhase })?.name else null, live, entries.isNotEmpty(), followLatest = live, autoExpand = autoExpand,
+    val activityCopy = remember(entries) {
+        entries.joinToString("\n\n---\n\n") { entry ->
+            when (entry) {
+                is ChatActivityPresentation.Entry.Thought -> com.androidharness.app.core.CopyText.thoughts(entry.text, entry.activityLabels)
+                is ChatActivityPresentation.Entry.Commentary -> entry.text
+                is ChatActivityPresentation.Entry.Tool -> com.androidharness.app.core.CopyText.toolBoth(
+                    entry.call.name, entry.call.argumentsJson, entry.result?.text, entry.result?.isError == true)
+            }
+        }
+    }
+    ChatActivityRow(title, if (live && showToolPhase) (active ?: lastTool?.call?.takeIf { completedPhase })?.name else null, live, entries.isNotEmpty(), followLatest = live, autoExpand = autoExpand, copyText = activityCopy,
         writing = live && writing && active == null,
         progress = research,
         trailing = if (showThinkingMetrics) ({ ChatThinkingMetrics(messages, streamingThinking, thinkingTiming, reasoningTokens, live,
@@ -152,7 +164,18 @@ internal fun ChatActivity(
                             entry.opaque -> stringResource(R.string.chat_activity_label)
                             entry.milliseconds >= 1000 -> stringResource(R.string.chat_thought_duration, com.androidharness.app.ui.common.formatDuration(entry.milliseconds))
                             else -> stringResource(R.string.chat_thought)
-                        }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        if (entry.text.isNotBlank() || entry.activityLabels.isNotEmpty()) {
+                            val thoughtContext = androidx.compose.ui.platform.LocalContext.current
+                            IconButton(onClick = {
+                                com.androidharness.app.ui.common.copyToClipboard(thoughtContext,
+                                    thoughtContext.getString(R.string.copy_thoughts),
+                                    com.androidharness.app.core.CopyText.thoughts(entry.text, entry.activityLabels))
+                            }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Outlined.ContentCopy, stringResource(R.string.copy_thoughts), Modifier.size(15.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
                     }
                     if (entry.opaque) {
@@ -181,17 +204,19 @@ internal fun ChatActivity(
                     } else {
                         thoughtChunks.getOrPut(entry.key) { com.androidharness.app.core.ReasoningTextChunks.Stream() }.update(entry.text).forEachIndexed { index, chunk ->
                             item(key = entry.key + "-text-" + index) {
-                                Text(chunk, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                androidx.compose.foundation.text.selection.SelectionContainer {
+                                    Text(chunk, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
                 }
-                is ChatActivityPresentation.Entry.Commentary -> item(key = entry.key) { Text(
+                is ChatActivityPresentation.Entry.Commentary -> item(key = entry.key) { androidx.compose.foundation.text.selection.SelectionContainer { Text(
                     com.androidharness.app.core.response.RichResponse.plainText(
                         com.androidharness.app.core.response.ChatRichResponse.normalize(entry.text)),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                ) }
+                ) } }
                 is ChatActivityPresentation.Entry.Tool -> item(key = entry.key) { ChatToolActivity(entry.call, entry.result,
                     running = live && entry.result == null, onOpenUrl) }
             }
@@ -282,7 +307,8 @@ internal fun ChatToolActivity(call: ToolCallData, result: ChatMessage?, running:
         }
     }
     ChatActivityRow(title, call.name, running, result != null || sources.isNotEmpty() || call.argumentsJson.isNotBlank(),
-        compactPreview = imagePreview, inlineDetails = body) { item { body() } }
+        compactPreview = imagePreview, inlineDetails = body,
+        copyText = com.androidharness.app.core.CopyText.toolBoth(call.name, call.argumentsJson, result?.text, result?.isError == true)) { item { body() } }
     if (readerOpen) ToolActivityReader(call, result) { readerOpen = false }
 }
 
@@ -301,6 +327,7 @@ private fun ChatActivityRow(
     progress: ChatActivityPresentation.ResearchProgress? = null,
     trailing: (@Composable () -> Unit)? = null,
     compactPreview: Boolean = false,
+    copyText: String? = null,
     inlineDetails: (@Composable () -> Unit)? = null,
     details: LazyListScope.() -> Unit,
 ) {
@@ -437,6 +464,20 @@ private fun ChatActivityRow(
             if (expandable) TextButton(onClick = { pauseParent(); detailScroll?.pause(); expanded = !expanded; revealOnOpen = expanded }, modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 4.dp)) { header() }
             else Box(Modifier.weight(1f).heightIn(min = 36.dp).padding(horizontal = 4.dp), contentAlignment = Alignment.CenterStart) { header() }
+            if (!copyText.isNullOrBlank()) {
+                var copyMenu by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { copyMenu = true }) {
+                        Icon(Icons.Filled.MoreVert, stringResource(R.string.copy_options), Modifier.size(18.dp))
+                    }
+                    com.androidharness.app.ui.common.ExpressiveDropdownMenu(expanded = copyMenu, onDismissRequest = { copyMenu = false }) {
+                        com.androidharness.app.ui.common.CopyOptionsMenuItems(listOf(
+                            com.androidharness.app.ui.common.CopyOption(R.string.copy_activity) { copyText },
+                            com.androidharness.app.ui.common.CopyOption(R.string.copy_share_activity, { copyText }, share = true),
+                        ), title = title, onDone = { copyMenu = false })
+                    }
+                }
+            }
             if (expanded && inlineDetails == null) IconButton(onClick = { pauseParent(); detailScroll?.pause(); following = false; readerOpen = true }) {
                 Icon(Icons.Outlined.OpenInFull, stringResource(R.string.chat_activity_full_view), Modifier.size(18.dp))
             }

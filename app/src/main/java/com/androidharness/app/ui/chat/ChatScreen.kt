@@ -1029,11 +1029,19 @@ private fun ChatScreenContent(
                 )
             },
             confirmButton = {
-                Row {
+                Column(horizontalAlignment = Alignment.End) {
                     TextButton(onClick = {
                         clipboard.setText(AnnotatedString(UserMessageContent.visibleText(msg.text)))
                         actionsMessage = null
-                    }) { Text(uiContext.getString(R.string.ui_copy)) }
+                    }) { Text(uiContext.getString(R.string.copy_plain_text)) }
+                    TextButton(onClick = {
+                        com.androidharness.app.ui.common.copyToClipboard(uiContext, uiContext.getString(R.string.ui_copy), UserMessageContent.visibleText(msg.text))
+                        actionsMessage = null
+                    }) { Text(uiContext.getString(R.string.copy_markdown)) }
+                    TextButton(onClick = {
+                        com.androidharness.app.ui.common.shareText(uiContext, uiContext.getString(R.string.ui_your_message), UserMessageContent.visibleText(msg.text))
+                        actionsMessage = null
+                    }) { Text(uiContext.getString(R.string.copy_share)) }
                     TextButton(onClick = {
                         viewModel.beginEdit(msg)
                         actionsMessage = null
@@ -2250,6 +2258,7 @@ private fun ChatScreenContent(
                                                     ResponseActions(
                                                         onFork = { viewModel.requestFork(message) { onNavigateToSession(it) } },
                                                         onUndo = null,
+                                                        copyText = replyText,
                                                         details = {
                                                             message.generation.model?.let { model ->
                                                                 Text(
@@ -2376,6 +2385,7 @@ private fun ChatScreenContent(
                                                     ResponseActions(
                                                         onFork = { viewModel.requestFork(message) { onNavigateToSession(it) } },
                                                         onUndo = if (canRewind) ({ message.turnId?.let { confirmRewindTurn = it } }) else null,
+                                                        copyText = message.text,
                                                         details = {
                                                             Column {
                                                                 message.generation.model?.let { model ->
@@ -3192,7 +3202,7 @@ internal fun CopyIconButton(text: String) {
     // No size override: IconButton's own 48dp touch target is what makes these
     // reachable with a thumb. The glyph stays small, the row just gets taller.
     IconButton(onClick = {
-        clipboard.setText(AnnotatedString(com.androidharness.app.core.response.RichResponse.plainText(text)))
+        clipboard.setText(AnnotatedString(com.androidharness.app.core.CopyText.plainMarkdown(com.androidharness.app.core.response.RichResponse.plainText(text))))
         copied = true
     }) {
         Icon(
@@ -3234,7 +3244,7 @@ internal fun SpeakIconButton(active: Boolean, preparing: Boolean, onClick: () ->
 }
 
 @Composable
-internal fun ResponseActions(onFork: () -> Unit, onUndo: (() -> Unit)?, details: @Composable () -> Unit = {}) {
+internal fun ResponseActions(onFork: () -> Unit, onUndo: (() -> Unit)?, copyText: String? = null, details: @Composable () -> Unit = {}) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -3247,6 +3257,17 @@ internal fun ResponseActions(onFork: () -> Unit, onUndo: (() -> Unit)?, details:
                 onClick = { expanded = false; onFork() })
             if (onUndo != null) com.androidharness.app.ui.common.ExpressiveDropdownMenuItem(text = { Text(uiContext.getString(R.string.ui_undo_file_changes_from_this_turn)) },
                 onClick = { expanded = false; onUndo() })
+            if (!copyText.isNullOrBlank()) {
+                HorizontalDivider()
+                com.androidharness.app.ui.common.CopyOptionsMenuItems(
+                    com.androidharness.app.ui.common.plainMarkdownShareOptions(
+                        plain = { com.androidharness.app.core.CopyText.plainMarkdown(com.androidharness.app.core.response.RichResponse.plainText(copyText)) },
+                        markdown = { copyText },
+                    ),
+                    title = uiContext.getString(R.string.ui_copy),
+                    onDone = { expanded = false },
+                )
+            }
             HorizontalDivider()
             details()
         }

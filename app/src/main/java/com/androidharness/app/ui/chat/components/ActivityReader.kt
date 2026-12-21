@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -111,10 +112,28 @@ internal fun ToolActivityReader(call: ToolCallData, result: ChatMessage?, onDism
     val chunks by produceState<List<String>>(emptyList(), text) { value = withContext(Dispatchers.Default) { ToolOutputText.chunks(text) } }
     val context = LocalContext.current
     var copied by remember(text) { mutableStateOf(false) }
+    var copyMenu by remember { mutableStateOf(false) }
     ActivityReader(title = call.name, onDismiss = onDismiss, contentKey = output, itemSpacing = 0.dp, actions = {
         IconButton(enabled = text.isNotEmpty(), onClick = {
             context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(call.name, text)); copied = true
         }) { Icon(Icons.Outlined.ContentCopy, stringResource(if (copied) R.string.chat_activity_copied else R.string.chat_activity_copy)) }
+        Box {
+            IconButton(onClick = { copyMenu = true }) {
+                Icon(Icons.Filled.MoreVert, stringResource(R.string.copy_options))
+            }
+            com.androidharness.app.ui.common.ExpressiveDropdownMenu(expanded = copyMenu, onDismissRequest = { copyMenu = false }) {
+                com.androidharness.app.ui.common.CopyOptionsMenuItems(listOf(
+                    com.androidharness.app.ui.common.CopyOption(R.string.copy_tool_input) { com.androidharness.app.core.CopyText.toolCall(call.name, input) },
+                    com.androidharness.app.ui.common.CopyOption(R.string.copy_tool_output) { com.androidharness.app.core.CopyText.toolResult(call.name, result?.text.orEmpty(), result?.isError == true) },
+                    com.androidharness.app.ui.common.CopyOption(R.string.copy_tool_both) {
+                        com.androidharness.app.core.CopyText.toolBoth(call.name, input, result?.text, result?.isError == true)
+                    },
+                    com.androidharness.app.ui.common.CopyOption(R.string.copy_share_tool, {
+                        com.androidharness.app.core.CopyText.toolBoth(call.name, input, result?.text, result?.isError == true)
+                    }, share = true),
+                ), title = call.name, onDone = { copyMenu = false })
+            }
+        }
     }, tabs = {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(!output, { output = false }, label = { Text(stringResource(R.string.chat_activity_input)) })
