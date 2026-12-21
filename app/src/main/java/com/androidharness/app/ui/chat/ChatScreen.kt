@@ -2200,7 +2200,9 @@ private fun ChatScreenContent(
                                 val isTurnRunning = state.busy && (message.turnId == state.currentTurnId ||
                                     (state.currentTurnId == null && message.turnId == state.messages.lastOrNull { it.turnId != null }?.turnId))
                                 if (state.conversation.isChat) {
-                                    val conversationTurn = message.turnId?.let { chatTurns[it] }.orEmpty().ifEmpty { listOf(message) }
+                                    val conversationTurn = message.turnId?.let { tid ->
+                                        chatTurns[tid] ?: state.messages.filter { it.turnId == tid }
+                                    }.orEmpty().ifEmpty { listOf(message) }
                                     val activityKey = message.turnId ?: messageKey
                                     if (renderedChatActivities.add(activityKey)) {
                                         chatActivityItem(activityKey, conversationTurn, isTurnRunning, chatStreamCommitted)
@@ -3277,6 +3279,7 @@ internal fun ResponseActions(
     details: @Composable () -> Unit = {},
 ) {
     var showCopySheet by remember { mutableStateOf(false) }
+    var copySheetXml by remember { mutableStateOf(false) }
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -3293,7 +3296,7 @@ internal fun ResponseActions(
                 HorizontalDivider()
                 com.androidharness.app.ui.common.ExpressiveDropdownMenuItem(
                     text = { Text(uiContext.getString(R.string.copy_message)) },
-                    onClick = { expanded = false; showCopySheet = true })
+                    onClick = { expanded = false; copySheetXml = false; showCopySheet = true })
                 com.androidharness.app.ui.common.ExpressiveDropdownMenuItem(
                     text = { Text(uiContext.getString(R.string.copy_share_whole_turn)) },
                     onClick = {
@@ -3303,14 +3306,23 @@ internal fun ResponseActions(
                                 com.androidharness.app.core.CopyText.Scope.WHOLE_TURN,
                                 com.androidharness.app.core.CopyText.Format.MARKDOWN, message) { UserMessageContent.visibleText(it.text) })
                     })
-                if (!copyText.isNullOrBlank()) com.androidharness.app.ui.common.CopyOptionsMenuItems(
-                    com.androidharness.app.ui.common.plainMarkdownShareOptions(
-                        plain = { com.androidharness.app.core.CopyText.plainMarkdown(com.androidharness.app.core.response.RichResponse.plainText(copyText)) },
-                        markdown = { copyText },
-                    ),
-                    title = uiContext.getString(R.string.ui_copy),
-                    onDone = { expanded = false },
-                )
+                if (!copyText.isNullOrBlank()) {
+                    com.androidharness.app.ui.common.CopyOptionsMenuItems(
+                        listOf(
+                            com.androidharness.app.ui.common.CopyOption(R.string.copy_plain_text,
+                                text = { com.androidharness.app.core.CopyText.plainMarkdown(
+                                    com.androidharness.app.core.response.RichResponse.plainText(copyText)) }),
+                            com.androidharness.app.ui.common.CopyOption(R.string.copy_markdown, text = { copyText }),
+                            com.androidharness.app.ui.common.CopyOption(R.string.copy_share, share = true, text = { copyText }),
+                        ),
+                        title = uiContext.getString(R.string.ui_copy),
+                        onDone = { expanded = false },
+                    )
+                    // XML source is the whole turn, thoughts and tools included, never this message only.
+                    com.androidharness.app.ui.common.ExpressiveDropdownMenuItem(
+                        text = { Text(uiContext.getString(R.string.copy_xml_source)) },
+                        onClick = { expanded = false; copySheetXml = true; showCopySheet = true })
+                }
             }
             HorizontalDivider()
             details()
@@ -3323,6 +3335,9 @@ internal fun ResponseActions(
                 ) { UserMessageContent.visibleText(it.text) }
                 },
                 onDismiss = { showCopySheet = false },
+                initialScope = com.androidharness.app.core.CopyText.Scope.WHOLE_TURN,
+                initialFormat = if (copySheetXml) com.androidharness.app.core.CopyText.Format.XML
+                    else com.androidharness.app.core.CopyText.Format.MARKDOWN,
             )
         }
     }

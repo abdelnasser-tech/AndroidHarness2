@@ -6,6 +6,9 @@ object CopyText {
 
     fun clipboard(text: String): String = text.take(MAX_CLIPBOARD_CHARS)
 
+    /** Over the clipboard binder cap the full text must travel as a file, never truncated silently. */
+    fun needsFile(text: String): Boolean = text.length > MAX_CLIPBOARD_CHARS
+
     /** Readable plain text from Markdown source. Code contents stay verbatim. */
     fun plainMarkdown(markdown: String): String {
         val out = mutableListOf<String>()
@@ -112,6 +115,7 @@ object CopyText {
         }
         val blocks = mutableListOf<Pair<String, String>>()
         fun add(kind: String, text: String) { if (text.isNotBlank()) blocks += kind to text.trim() }
+        val callIds = selected.flatMap { it.toolCalls }.map { it.id }.toSet()
         selected.forEach { msg ->
             when (msg.role) {
                 Role.USER -> if (scope == Scope.WHOLE_TURN || scope == Scope.USER_ASSISTANT || scope == Scope.MESSAGE) {
@@ -131,7 +135,11 @@ object CopyText {
                         }
                     }
                 }
-                Role.TOOL -> Unit // emitted beside its call, full text, never duplicated
+                Role.TOOL -> if (scope != Scope.ALL_ASSISTANT && scope != Scope.USER_ASSISTANT &&
+                    (msg.toolCallId.isNullOrEmpty() || msg.toolCallId !in callIds)) {
+                    // Orphan result whose call is not in this turn list, still part of everything.
+                    add("tool_result:${msg.toolName ?: "tool"}", msg.text.ifBlank { "(empty)" })
+                }
                 Role.SYSTEM -> Unit
             }
         }

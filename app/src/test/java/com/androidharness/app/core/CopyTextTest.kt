@@ -64,6 +64,30 @@ class CopyTextTest {
         assertTrue(plain.contains("Thoughts")); assertTrue(plain.contains("Final answer"))
     }
 
+    @Test fun wholeTurnXmlLongTurnOverClipboardCapKeepsEverything() {
+        val big = "x".repeat(150_000)
+        val messages = mutableListOf(ChatMessage(Role.USER, text = "Question $big"))
+        val results = mutableMapOf<String, ChatMessage?>()
+        repeat(3) { i ->
+            val call = ToolCallData("c$i", "shell", "{\"cmd\":\"$big\"}")
+            messages += ChatMessage(Role.ASSISTANT, text = "Step $i $big", thinking = "Think $i $big", toolCalls = listOf(call))
+            val result = ChatMessage(Role.TOOL, text = "Result $i $big", toolCallId = "c$i")
+            messages += result
+            results["c$i"] = result
+        }
+        messages += ChatMessage(Role.TOOL, text = "Orphan result kept", toolCallId = "missing", toolName = "shell")
+        messages += ChatMessage(Role.ASSISTANT, text = "Final $big")
+        val xml = CopyText.turn(messages, results, CopyText.Scope.WHOLE_TURN, CopyText.Format.XML)
+        assertTrue(xml.length > CopyText.MAX_CLIPBOARD_CHARS)
+        assertTrue(CopyText.needsFile(xml))
+        assertTrue(xml.contains("Question")); assertTrue(xml.contains("Think 0"))
+        assertTrue(xml.contains("Step 2")); assertTrue(xml.contains("Result 2"))
+        assertTrue(xml.contains("Orphan result kept")); assertTrue(xml.contains("Final"))
+        assertEquals(3, Regex("<tool_call").findAll(xml).count())
+        assertEquals(4, Regex("<tool_result").findAll(xml).count())
+        assertTrue(xml.trimEnd().endsWith("</turn>"))
+    }
+
     @Test fun turnScopesFilter() {
         val call = ToolCallData("1", "search", "{}")
         val messages = listOf(

@@ -4,6 +4,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -36,18 +39,45 @@ import com.androidharness.app.core.CopyText
 
 internal fun copyToClipboard(context: Context, label: String, text: String) {
     if (text.isEmpty()) return
+    if (CopyText.needsFile(text)) {
+        // Never truncate silently. The full text shares as a file instead.
+        Toast.makeText(context, R.string.copy_too_large_shared_file, Toast.LENGTH_LONG).show()
+        shareTextFile(context, label, text)
+        return
+    }
     runCatching {
         context.getSystemService(ClipboardManager::class.java)
-            ?.setPrimaryClip(ClipData.newPlainText(label, CopyText.clipboard(text)))
+            ?.setPrimaryClip(ClipData.newPlainText(label, text))
+    }
+}
+
+/** Full text as a shared file, for payloads past the clipboard binder cap. */
+internal fun shareTextFile(context: Context, title: String, text: String) {
+    if (text.isEmpty()) return
+    runCatching {
+        val directory = File(context.cacheDir, "shared").apply { mkdirs() }
+        directory.listFiles()?.filter { it.name.startsWith("harness-copy-") }?.forEach { it.delete() }
+        val extension = if (text.trimStart().startsWith("<")) "xml" else "txt"
+        val file = File(directory, "harness-copy-${System.currentTimeMillis()}.$extension")
+        file.writeText(text)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.update", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = if (extension == "xml") "text/xml" else "text/plain"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 
 internal fun shareText(context: Context, title: String, text: String) {
     if (text.isEmpty()) return
+    if (CopyText.needsFile(text)) { shareTextFile(context, title, text); return }
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_SUBJECT, title)
-        putExtra(Intent.EXTRA_TEXT, CopyText.clipboard(text))
+        putExtra(Intent.EXTRA_TEXT, text)
     }
     runCatching {
         context.startActivity(Intent.createChooser(intent, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -90,10 +120,12 @@ internal fun plainMarkdownShareOptions(plain: () -> String, markdown: () -> Stri
 internal fun CopyMessageSheet(
     payload: (CopyText.Scope, CopyText.Format) -> String,
     onDismiss: () -> Unit,
+    initialScope: CopyText.Scope = CopyText.Scope.WHOLE_TURN,
+    initialFormat: CopyText.Format = CopyText.Format.MARKDOWN,
 ) {
     val context = LocalContext.current
-    var scope by remember { mutableStateOf(CopyText.Scope.WHOLE_TURN) }
-    var format by remember { mutableStateOf(CopyText.Format.MARKDOWN) }
+    var scope by remember { mutableStateOf(initialScope) }
+    var format by remember { mutableStateOf(initialFormat) }
     val full = remember(scope, format) { payload(scope, format) }
     val exact = remember(full) { CopyText.clipboard(full) }
     com.androidharness.app.ui.theme.HarnessGlassModalBottomSheet(
@@ -154,6 +186,11 @@ internal fun CopyMessageSheet(
                         .padding(vertical = 4.dp),
                 )
             }
+            Text(
+                context.getString(R.string.copy_char_count, full.length.toString()),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             if (full.length > exact.length) {
                 Text(
                     context.getString(R.string.copy_truncated_note, exact.length.toString(), full.length.toString()),
@@ -167,13 +204,20 @@ internal fun CopyMessageSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = {
-                    shareText(context, context.getString(R.string.copy_whole_turn), exact)
+                    shareText(context, context.getString(R.string.copy_whole_turn), full)
                     onDismiss()
                 }) { Text(context.getString(R.string.copy_share)) }
                 Button(onClick = {
-                    copyToClipboard(context, context.getString(R.string.copy_message), exact)
+                    if (CopyText.needsFile(full)) {
+                        shareTextFile(context, context.getString(R.string.copy_message), full)
+                    } else {
+                        copyToClipboard(context, context.getString(R.string.copy_message), full)
+                    }
                     onDismiss()
-                }) { Text(context.getString(R.string.ui_copy)) }
+                }) {
+                    Text(context.getString(
+                        if (CopyText.needsFile(full)) R.string.copy_share_file else R.string.ui_copy))
+                }
             }
         }
     }

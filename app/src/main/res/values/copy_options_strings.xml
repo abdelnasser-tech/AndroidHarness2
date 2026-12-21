@@ -27,6 +27,9 @@
     <string name="copy_format_markdown">Markdown</string>
     <string name="copy_format_xml">XML</string>
     <string name="copy_nothing">Nothing to copy</string>
-    <string name="copy_truncated_note">Preview is exact: first %1$s of %2$s characters fit the clipboard.</string>
+    <string name="copy_truncated_note">Preview shows first %1$s of %2$s characters. Share file sends everything, nothing is cut.</string>
+    <string name="copy_char_count">%1$s characters</string>
+    <string name="copy_share_file">Share file</string>
+    <string name="copy_too_large_shared_file">Too large for the clipboard, sharing the full text as a file.</string>
     <string name="copy_share_whole_turn">Share whole turn</string>
 </resources>
