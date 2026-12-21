@@ -166,7 +166,8 @@ jobs:
           if-no-files-found: warn
       # The GPU asset is content-addressed by this build's native library
       # hash, so upstream's release never contains it. Publish the exact
-      # artifact from this run to the public AH2 runtime repo; the APK
+      # artifact from this run to AH2-GPU-Runtime main, which is where
+      # the app downloads it from (raw.githubusercontent.com/.../main); the APK
       # bundles the expected SHA-256 and verifies before loading, so the
       # public host cannot substitute different code. Needs a token with
       # contents write on that repo, stored as AH2_GPU_PUBLISH_TOKEN.
@@ -176,16 +177,19 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${GH_TOKEN}" ]; then
-            echo "::warning::AH2_GPU_PUBLISH_TOKEN not set; GPU package not published, in-app GPU download will 404."
+            echo "::warning::AH2_GPU_PUBLISH_TOKEN not set; GPU package not published to AH2-GPU-Runtime main, in-app GPU download will 404 if the native hash changed."
             exit 0
           fi
-          ls app/build/outputs/gpuRuntime/release/*.so.gz
-          gh release view 1 --repo abdelnasser-tech/AH2-GPU-Runtime >/dev/null 2>&1 || \
-            gh release create 1 --repo abdelnasser-tech/AH2-GPU-Runtime \
-              --title "AndroidHarness 2 GPU runtime" \
-              --notes "Content-addressed arm64-v8a Vulkan backend packages for AndroidHarness 2. Each APK bundles the expected SHA-256 and verifies before loading."
-          gh release upload 1 --repo abdelnasser-tech/AH2-GPU-Runtime \
-            app/build/outputs/gpuRuntime/release/*.so.gz --clobber
+          PKG=$(ls app/build/outputs/gpuRuntime/release/*.so.gz)
+          NAME=$(basename "${PKG}")
+          if gh api "repos/abdelnasser-tech/AH2-GPU-Runtime/contents/${NAME}" >/dev/null 2>&1; then
+            echo "${NAME} already on AH2-GPU-Runtime main"
+            exit 0
+          fi
+          gh api -X PUT "repos/abdelnasser-tech/AH2-GPU-Runtime/contents/${NAME}" \
+            -f message="AH2 GPU runtime ${NAME}" \
+            -f content="$(base64 -w0 "${PKG}")" \
+            --jq .content.name
 
   # Delivery gate: artifact exists once assemble finishes, but the run
   # only succeeds when unit tests pass too.
