@@ -328,6 +328,8 @@ data class AppSettings(
     /** Set once the user agreed that bodies may hold prompts and replies. */
     val debugConsoleConsent: Boolean = false,
     val cavemanInstalled: Boolean = false,
+    /** Optional APK Analysis JADX MCP. Off by default, explicit opt-in. */
+    val jadxMcpEnabled: Boolean = false,
     val cavemanIntensity: com.androidharness.app.caveman.CavemanIntensity = com.androidharness.app.caveman.CavemanIntensity.OFF,
     val cavemanWenyan: Boolean = false,
 ) {
@@ -571,6 +573,7 @@ class SettingsRepository(private val context: Context) {
         val LOCAL_MODEL_AGENT_CONTEXT = booleanPreferencesKey("local_model_agent_context")
         val LOCAL_MODEL_EXPERIMENTAL = booleanPreferencesKey("local_model_experimental")
         val CAVEMAN_INSTALLED = booleanPreferencesKey("caveman_installed")
+        val JADX_MCP_ENABLED = booleanPreferencesKey("jadx_mcp_enabled")
         val CAVEMAN_INTENSITY = stringPreferencesKey("caveman_intensity")
         val CAVEMAN_WENYAN = booleanPreferencesKey("caveman_wenyan")
     }
@@ -766,6 +769,7 @@ class SettingsRepository(private val context: Context) {
             localModelAgentContext = prefs[Keys.LOCAL_MODEL_AGENT_CONTEXT] ?: false,
             localModelExperimental = prefs[Keys.LOCAL_MODEL_EXPERIMENTAL] ?: false,
             cavemanInstalled = prefs[Keys.CAVEMAN_INSTALLED] ?: false,
+            jadxMcpEnabled = prefs[Keys.JADX_MCP_ENABLED] ?: false,
             cavemanIntensity = prefs[Keys.CAVEMAN_INTENSITY]?.let {
                 runCatching { com.androidharness.app.caveman.CavemanIntensity.valueOf(it) }.getOrNull()
             } ?: com.androidharness.app.caveman.CavemanIntensity.OFF,
@@ -901,6 +905,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.LOCAL_MODEL_AGENT_CONTEXT] = s.localModelAgentContext
             p[Keys.LOCAL_MODEL_EXPERIMENTAL] = s.localModelExperimental
             p[Keys.CAVEMAN_INSTALLED] = s.cavemanInstalled
+            p[Keys.JADX_MCP_ENABLED] = s.jadxMcpEnabled
             p[Keys.CAVEMAN_INTENSITY] = s.cavemanIntensity.name
             p[Keys.CAVEMAN_WENYAN] = s.cavemanWenyan
             p[Keys.PLANNING_MODELS_ENABLED] = s.planningModelsEnabled
@@ -1691,6 +1696,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setShowLiveCode(enabled: Boolean) {
         context.settingsStore.edit { it[Keys.SHOW_LIVE_CODE] = enabled }
+    }
+
+    suspend fun setJadxMcpEnabled(enabled: Boolean) {
+        context.settingsStore.edit { it[Keys.JADX_MCP_ENABLED] = enabled }
     }
 
     suspend fun setCavemanInstalled(installed: Boolean) {

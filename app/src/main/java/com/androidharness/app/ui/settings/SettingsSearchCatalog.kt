@@ -284,7 +284,7 @@ internal val settingsControlEntries: List<SettingsSearchEntry> = listOfNotNull(
         R.string.settings_search_codegraph_title,
         R.string.settings_search_codegraph_desc,
         SettingsPage.CODE_INTELLIGENCE,
-        "codegraph explore node impact affected sync semantic graph",
+        "codegraph explore node impact affected sync semantic graph jadx apk decompile dex apk analysis",
         anchor = R.string.settings_search_codegraph_title,
     ),
     SettingsSearchEntry(

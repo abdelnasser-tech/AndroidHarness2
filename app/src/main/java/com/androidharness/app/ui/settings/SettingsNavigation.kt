@@ -146,7 +146,7 @@ internal enum class SettingsPage(
         R.string.settings_page_codegraph_title,
         R.string.settings_page_codegraph_desc,
         R.string.settings_group_coding,
-        "codegraph graph symbols callers callees impact affected index semantic code intelligence",
+        "codegraph graph symbols callers callees impact affected index semantic code intelligence jadx apk decompile dex apk analysis",
         onHome = false,
     ),
     CAVEMAN(

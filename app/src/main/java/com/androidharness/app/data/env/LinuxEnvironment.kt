@@ -1428,7 +1428,10 @@ class LinuxEnvironmentManager(
             File(prefix, CODEGRAPH_VERSION_MARKER).readText().trim()
         }.getOrDefault("")
         val bundlePatchVersion = CodeGraphBundlePatches.VERSION
-        return ("v24-android-build-launchers-java-env-codegraph-p$bundlePatchVersion\n$codeGraphVersion\n" + installedPackages().sorted().joinToString("\n"))
+        val jadxVersion = runCatching {
+            File(prefix, JadxProvision.MARKER).readText().trim()
+        }.getOrDefault("")
+        return ("v25-android-build-launchers-java-env-codegraph-p$bundlePatchVersion-jadx\n$codeGraphVersion\n$jadxVersion\n" + installedPackages().sorted().joinToString("\n"))
             .let { MessageDigest.getInstance("SHA-256").digest(it.toByteArray()).joinToString("") { b -> "%02x".format(b) } }
     }
 

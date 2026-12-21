@@ -45,6 +45,8 @@ class McpManager(
     private val keys: KeyStoreManager,
     private val codeGraph: com.androidharness.app.data.env.CodeGraphManager? = null,
     private val configuration: com.androidharness.app.config.HarnessConfigRepository? = null,
+    private val jadx: com.androidharness.app.data.env.JadxManager? = null,
+    private val jadxEnabled: () -> Boolean = { false },
 ) {
 
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
@@ -488,7 +490,15 @@ class McpManager(
         } catch (e: Exception) {
             android.util.Log.w("CodeGraph", "MCP startup failed; keeping CLI tools available", e)
         }
-        if (configs.isEmpty()) return tools
+        try {
+            // JADX tools are not read-only, so approval gating applies per call.
+            jadx?.agentTools(workspace, jadxEnabled)?.let { tools.addAll(it) }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("JADX", "MCP startup failed; continuing without APK Analysis", e)
+        }
+        if (configs.isEmpty()) return tools.sortedBy { it.name }
 
         val cwd = workspace.shellRoot ?: context.filesDir
         // Workspace-scoped and SSH-forwarded servers connect lazily on first use in parallel;

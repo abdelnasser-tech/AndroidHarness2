@@ -281,6 +281,8 @@ class AppContainer(val appContext: Context) {
         projectForSession = { sessions.session(it)?.projectId }, dhizuku = dhizuku)
     val shellRouter = com.androidharness.app.data.env.ShellTierRouter(appContext, shizuku, linuxEnv, deviceAccess)
     val codeGraph = com.androidharness.app.data.env.CodeGraphManager(linuxEnv, shellRouter)
+    val jadx = com.androidharness.app.data.env.JadxManager(linuxEnv)
+    val jadxMcpEnabled = AtomicBoolean(false)
     private val deployScope = kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
@@ -407,7 +409,7 @@ class AppContainer(val appContext: Context) {
             manager = { automation },
         ),
     )
-    val mcp = com.androidharness.app.tools.mcp.McpManager(appContext, linuxEnv, keys, codeGraph, configuration)
+    val mcp = com.androidharness.app.tools.mcp.McpManager(appContext, linuxEnv, keys, codeGraph, configuration, jadx, jadxEnabled = { jadxMcpEnabled.get() })
     val github = com.androidharness.app.github.GitHubAuth(BuildConfig.GITHUB_CLIENT_ID,
         keys::githubCredential, keys::putGitHubCredential, { refreshGitHubAuth() })
     fun routedProvider(): com.androidharness.app.llm.LlmProvider =
@@ -587,6 +589,8 @@ class AppContainer(val appContext: Context) {
             settings.settings.collect {
                 disabledSkills.set(it.disabledSkills)
                 cavemanSettings.set(it)
+                jadxMcpEnabled.set(it.jadxMcpEnabled)
+                if (!it.jadxMcpEnabled) jadx.shutdown()
                 // The search key store moved to per-provider slots; attribute
                 // the pre-split key to whichever provider was active first.
                 if (searchKeyMigrated.compareAndSet(false, true)) {

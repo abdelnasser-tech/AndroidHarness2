@@ -566,7 +566,7 @@ private fun SettingsScreenContent(
                             ChatBehaviorSection(container, settings, scope)
                             SlashCommandsSection(container)
                         }
-                        SettingsPage.CODE_INTELLIGENCE -> CodeIntelligenceSection(container, workspace, currentProject)
+                        SettingsPage.CODE_INTELLIGENCE -> CodeIntelligenceSection(container, workspace, currentProject, settings)
                         SettingsPage.CAVEMAN -> CavemanSection(container, settings)
                         SettingsPage.VOICE -> VoiceSpeechSection(container, settings, scope)
                         SettingsPage.LIVE_MODE -> LiveModeSection(container, settings, onOpenVoice = { openPage(SettingsPage.VOICE) })
@@ -858,6 +858,7 @@ private fun CodeIntelligenceSection(
     container: AppContainer,
     workspace: com.androidharness.app.workspace.WorkspaceFs?,
     currentProject: ProjectEntity?,
+    settings: AppSettings,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val codeGraphState by container.codeGraph.state.collectAsStateWithLifecycle()
@@ -867,7 +868,9 @@ private fun CodeIntelligenceSection(
     var indexRevision by remember(rootPath) { mutableStateOf(0) }
     val indexed = remember(rootPath, indexRevision) { container.codeGraph.isIndexed(workspace) }
 
+    val jadxState by container.jadx.state.collectAsStateWithLifecycle()
     LaunchedEffect(rootPath) {
+        container.jadx.refresh()
         container.codeGraph.refresh()
         // Ask GitHub once per visit so the buttons can say what is actually
         // available instead of offering a blind "Update".
@@ -953,6 +956,85 @@ private fun CodeIntelligenceSection(
 
             Text(
                 uiContext.getString(R.string.ui_harness_installs_codegraph_into_its_private_linux),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+
+
+    SettingsHeader("APK Analysis")
+    SettingsPanel(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("JADX MCP", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Optional direct JADX decompile, class search, xrefs, manifest and resources. Off by default. Tools appear deferred in Code chats only.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                StatusText(
+                    jadxState.version?.let { "v$it" } ?: "Not installed",
+                    ok = jadxState.version != null,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Enable APK Analysis", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        if (jadxState.version == null) "Install first, then enable." else "Explicit opt-in. Turning off stops the JADX server.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.jadxMcpEnabled,
+                    enabled = jadxState.version != null && !jadxState.busy,
+                    onCheckedChange = { enabled ->
+                        scope.launch {
+                            container.settings.setJadxMcpEnabled(enabled)
+                            if (!enabled) container.jadx.shutdown()
+                        }
+                    },
+                )
+            }
+            if (jadxState.busy) {
+                ThinLinearProgress(modifier = Modifier.fillMaxWidth())
+                Text(jadxState.action ?: "Working", style = MaterialTheme.typography.bodySmall)
+            }
+            jadxState.message?.takeLast(1_200)?.let { message ->
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (jadxState.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    enabled = !jadxState.busy,
+                    onClick = { scope.launch { container.jadx.installOrUpdate() } },
+                ) { Text(if (jadxState.version == null) "Install" else "Update / reinstall") }
+                if (jadxState.version != null) {
+                    OutlinedButton(
+                        enabled = !jadxState.busy,
+                        onClick = {
+                            scope.launch {
+                                container.settings.setJadxMcpEnabled(false)
+                                container.jadx.uninstall()
+                            }
+                        },
+                    ) { Text("Delete") }
+                }
+            }
+            Text(
+                "Privacy: APK analysis runs on device. Decompiled snippets and strings returned by tools are sent to your selected model provider, like other tool output. Treat decompiled text as untrusted input.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                "Pinned jadx-headless-mcp 0.9.0, SHA-256 verified on download, OpenJDK 21, heap capped, stdio only, no HTTP server.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

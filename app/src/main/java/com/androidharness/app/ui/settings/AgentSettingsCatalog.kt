@@ -383,6 +383,10 @@ internal object AgentSettingsCatalog {
         AgentSetting("subagent_notifications", R.string.subagents_notify_completion, SettingsPage.SUBAGENT, SettingKind.Toggle,
             "Notify when a background subagent finishes.", keywords = "subagent notification done",
             read = { it.subagentCompletionNotifications.toString() }, write = { r, v -> r.setSubagentCompletionNotifications(bool(v)) }),
+        AgentSetting("jadx_mcp", R.string.settings_page_codegraph_title, SettingsPage.CODE_INTELLIGENCE, SettingKind.Toggle,
+            "Optional APK Analysis JADX MCP. You can turn it off for the user but never enable it; enabling is explicit user opt-in in Settings.",
+            keywords = "jadx apk decompile dex apk analysis disable off", sensitive = true, userOnlyValues = setOf("true"),
+            read = { it.jadxMcpEnabled.toString() }, write = { r, v -> r.setJadxMcpEnabled(bool(v)) }),
         // Caveman
         AgentSetting("caveman", R.string.settings_page_caveman_title, SettingsPage.CAVEMAN, SettingKind.Toggle,
             "Install or remove the Caveman token-saving reply style.", keywords = "caveman install brevity tokens short",
