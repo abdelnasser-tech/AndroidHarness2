@@ -620,6 +620,9 @@ class AgentEngine(
         val firstChatAnswer = history.count { it.role == Role.USER } <= 1
         var roundsWithoutTodoUpdate = 0
         var todoClosureNudges = 0
+        // A substantive report already shown this turn. A later status-only
+        // extra after it is discarded, never nudged into a repeated report.
+        var priorSubstantiveReport = false
         // One-round harness notes and nudges ride the ephemeral tail of
         // the next request instead of being appended to a persisted tool
         // result or added as unpersisted history rows, either of which
@@ -628,6 +631,7 @@ class AgentEngine(
         var pendingNudgeTail = ""
         suspend fun takeSteering(): Boolean {
             val messages = steering?.take().orEmpty()
+            if (messages.isNotEmpty()) priorSubstantiveReport = false
             for (message in messages) {
                 working += Steering.forModel(message)
                 emit(AgentEvent.UserMessageInjected(message))
@@ -1025,6 +1029,17 @@ class AgentEngine(
             // answer; if it still won't, end with a visible reason.
             val nudge = nudgeFor(failure != null, text, thinking, calls.isEmpty(), conversation.isChat, scopedSearch?.budget(),
                 alwaysImages, firstChatAnswer, answerNudges, researchNudges, imageNudges)
+            val todoItems = todoStore?.takeIf { it.owner.value == sessionId }?.todos?.value.orEmpty()
+            val userRequest = working.lastOrNull { it.role == Role.USER }?.text.orEmpty()
+            val hadPriorSubstantiveReport = priorSubstantiveReport
+            // Status-only text beside only a final todo_write is the same
+            // extra: blank it, keep the call, never show list closure as
+            // another final after the substantive report.
+            val suppressStatusExtra = failure == null && nudge == Nudge.NONE && !conversation.isChat &&
+                calls.all { it.name == "todo_write" } && TodoClosure.shouldSuppressStatusOnlyExtra(
+                    todoItems, text.toString(), userRequest, hadPriorSubstantiveReport)
+            if (failure == null && nudge == Nudge.NONE && TodoClosure.isSubstantiveReport(
+                    text.toString(), calls.all { it.name == "todo_write" })) priorSubstantiveReport = true
             when (nudge) {
                 Nudge.ANSWER -> {
                     answerNudges++
@@ -1042,10 +1057,13 @@ class AgentEngine(
                         nudgeRequest(nudge, searchDepth, scopedSearch?.budget()).text
                     emit(AgentEvent.DraftDiscarded)
                 }
-                Nudge.NONE -> if (text.isNotBlank() || calls.isNotEmpty()) {
+                Nudge.NONE -> if (suppressStatusExtra && calls.isEmpty()) {
+                    emit(AgentEvent.DraftDiscarded)
+                } else if (text.isNotBlank() || calls.isNotEmpty()) {
+                    if (suppressStatusExtra) emit(AgentEvent.DraftDiscarded)
                     // Clamp at commit so the working copy matches the
                     // bytes SessionRepository can persist.
-                    val assistant = assistantMessage(conversation.isChat, text, calls, working, thinking, thinkingTiming, outputTokens,
+                    val assistant = assistantMessage(conversation.isChat, if (suppressStatusExtra) "" else text, calls, working, thinking, thinkingTiming, outputTokens,
                         requestStartedNs, firstTokenNs, lastTokenNs, reasoningTokens, reasoningSetting, suppliedMemories, config.model, responseState)
                         .let { it.copy(
                             text = com.androidharness.app.data.clampForStorage(it.text),
@@ -1077,23 +1095,25 @@ class AgentEngine(
                     pendingNudgeTail = "\n\nStop hook feedback:\n$reason"
                     true
                 } -> continue
-                // End-of-turn closure: open todo items, or a status-only
-                // final, get at most one tail nudge. Steering above wins
-                // (the user spoke) and a stop request skips it; answer-only
-                // skips closure but not the substantive-final nudge. The
-                // nudge is append-only tail text, so
-                // history bytes and the cached prefix never change.
-                calls.isEmpty() && !conversation.isChat && run {
-                    val items = todoStore?.takeIf { it.owner.value == sessionId }?.todos?.value.orEmpty()
-                    val userRequest = working.lastOrNull { it.role == Role.USER }?.text.orEmpty()
-                    if (!TodoClosure.shouldNudgeFinal(items, todoClosureNudges,
+                // End-of-turn send-back: at most one tail nudge, only for a
+                // status-only final with no prior report or an empty ending
+                // with open items. A substantive final is never sent back
+                // for list closure, and a suppressed status extra above is
+                // finished, not nudged. Steering above wins (the user
+                // spoke) and a stop request skips it. The nudge is
+                // append-only tail text, so history bytes and the cached
+                // prefix never change.
+                calls.isEmpty() && !conversation.isChat && !suppressStatusExtra && run {
+                    if (!TodoClosure.shouldNudgeFinal(todoItems, todoClosureNudges,
                             userStopped = runContext.stopRequested.get() != null,
                             answerOnly = loopStage == LoopGuardStage.ANSWER_ONLY ||
                                 loopStage == LoopGuardStage.STOP,
                             todoToolAvailable = roundRegistry.get("todo_write") != null,
-                            finalText = text.toString(), userRequest = userRequest)) false
+                            finalText = text.toString(), userRequest = userRequest,
+                            priorSubstantiveReport = hadPriorSubstantiveReport)) false
                     else {
-                        pendingNudgeTail = "\n\n" + TodoClosure.nudgeText(items, todoClosureNudges, text.toString(), userRequest)
+                        pendingNudgeTail = "\n\n" + TodoClosure.nudgeText(todoItems, todoClosureNudges,
+                            text.toString(), userRequest, hadPriorSubstantiveReport)
                         todoClosureNudges++
                         true
                     }

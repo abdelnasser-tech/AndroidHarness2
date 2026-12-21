@@ -311,6 +311,16 @@ object ContextHygiene {
         text = "$COMPACTION_NOTICE_PREFIX earlier messages were summarized; full history is still available]",
     )
 
+    fun isCompactionNotice(text: String): Boolean = text.startsWith(COMPACTION_NOTICE_PREFIX)
+
+    /**
+     * Two folds in one turn persist two notices back to back. The second
+     * line tells the user nothing the first did not, so the transcript
+     * renders one. Notices separated by real messages both render.
+     */
+    fun isDuplicateCompactionNotice(previousText: String?, text: String): Boolean =
+        isCompactionNotice(text) && previousText != null && isCompactionNotice(previousText)
+
     /**
      * Model-facing slice: last compaction summary plus everything after it,
      * with stale tool dumps truncated. The UI still sees the full transcript.

@@ -115,15 +115,15 @@ class TodoClosureTest {
         assertTrue(first.contains("blocked"))
         assertTrue(first.contains("deferred"))
         assertTrue(first.contains("Reconcile the task list silently"))
-        assertTrue(first.contains("do not replace it with task"))
+        assertTrue(first.contains("leading with the outcome in the first sentence"))
         assertTrue(first.contains("at most one short trailing line"))
         assertTrue(first.contains("Never end with status only"))
         assertFalse(first.contains("only a short final update"))
     }
 
-    private val deviceFinal = "Status only: the list is closed at 19/20, with manual deep-toggle " +
-        "verification blocked pending your check around Option e and the Etiology list anchor. " +
-        "No state changed since the fix report above."
+    private val deviceFinal = "Status only: the list is closed at 30/31, with manual toggle " +
+        "verification (Brake para-to-para gap and Option e) blocked pending your check. " +
+        "No state changed since the paragap/v4.2 report above."
 
     @Test fun `status only final is detected and substantive final is not`() {
         assertTrue(TodoClosure.isStatusOnlyFinal(deviceFinal))
@@ -148,12 +148,73 @@ class TodoClosureTest {
             todoToolAvailable = true, finalText = deviceFinal, userRequest = "fix this"))
     }
 
+    @Test fun `status only opener wins over outcome words in parked item names`() {
+        assertTrue(TodoClosure.isStatusOnlyFinal(deviceFinal))
+        assertTrue(TodoClosure.isStatusOnlyFinal(
+            "Status only: fixed and verified build delivered, list closed at 30/31, " +
+                "manual check blocked. No state changed since the report above."))
+    }
+
+    @Test fun `status only extra after substantive report is suppressed not nudged`() {
+        val parked = listOf(TodoItem("Done", TodoItem.Status.COMPLETED),
+            TodoItem("Manual toggle verification", TodoItem.Status.BLOCKED),
+            TodoItem("Polish later", TodoItem.Status.DEFERRED))
+        assertTrue(TodoClosure.shouldSuppressStatusOnlyExtra(parked, deviceFinal,
+            "fix the paragap", priorSubstantiveReport = true))
+        assertFalse(TodoClosure.shouldNudgeFinal(parked, 0, userStopped = false, answerOnly = false,
+            todoToolAvailable = true, finalText = deviceFinal, userRequest = "fix the paragap",
+            priorSubstantiveReport = true))
+        // No prior report: the status final is the only answer, send it back.
+        assertFalse(TodoClosure.shouldSuppressStatusOnlyExtra(parked, deviceFinal,
+            "fix the paragap", priorSubstantiveReport = false))
+        assertTrue(TodoClosure.shouldNudgeFinal(parked, 0, userStopped = false, answerOnly = false,
+            todoToolAvailable = true, finalText = deviceFinal, userRequest = "fix the paragap",
+            priorSubstantiveReport = false))
+        // Open work remains: not suppressed, the send-back can still finish it.
+        assertFalse(TodoClosure.shouldSuppressStatusOnlyExtra(open, deviceFinal,
+            "fix the paragap", priorSubstantiveReport = true))
+        assertTrue(TodoClosure.shouldNudgeFinal(open, 0, userStopped = false, answerOnly = false,
+            todoToolAvailable = true, finalText = deviceFinal, userRequest = "fix the paragap",
+            priorSubstantiveReport = true))
+        // The user asked for status: the status text is the answer, keep it.
+        assertFalse(TodoClosure.shouldSuppressStatusOnlyExtra(parked, deviceFinal,
+            "status?", priorSubstantiveReport = true))
+    }
+
+    @Test fun `substantive final never gets a closure nudge`() {
+        val report = "Native Reading eliminates the gap at the cost of the Reading-only image CSS. " +
+            "Do you prefer 10px between paragraphs in both modes, or 0px in both modes?"
+        assertFalse(TodoClosure.shouldNudgeFinal(open, 0, userStopped = false, answerOnly = false,
+            todoToolAvailable = true, finalText = report, userRequest = "fix the paragap"))
+        assertFalse(TodoClosure.shouldNudgeFinal(open, 0, userStopped = false, answerOnly = false,
+            todoToolAvailable = true, finalText = "Fixed the anchor.", userRequest = "fix it"))
+        // An empty ending with open items can still be sent back for the answer.
+        assertTrue(TodoClosure.shouldNudgeFinal(open, 0, userStopped = false, answerOnly = false,
+            todoToolAvailable = true, finalText = "", userRequest = "fix it"))
+    }
+
+    @Test fun `only final candidate reports count as prior substantive`() {
+        val report = "Native Reading eliminates the gap at the cost of the Reading-only image CSS. " +
+            "Do you prefer 10px between paragraphs in both modes, or 0px in both modes?"
+        assertTrue(TodoClosure.isSubstantiveReport(report, finalCandidate = true))
+        assertFalse(TodoClosure.isSubstantiveReport(report, finalCandidate = false))
+        assertFalse(TodoClosure.isSubstantiveReport(
+            "Checking the three screenshots and mapping exactly where rendering stops now.",
+            finalCandidate = true))
+        assertFalse(TodoClosure.isSubstantiveReport(deviceFinal, finalCandidate = true))
+    }
+
     @Test fun `status only nudge demands substantive final leading with outcome`() {
         val text = TodoClosure.nudgeText(emptyList(), 0, deviceFinal, "fix this")
-        assertTrue(text.contains("lead with the"))
-        assertTrue(text.contains("task outcome"))
+        assertTrue(text.contains("first"))
+        assertTrue(text.contains("sentence leads with the task outcome"))
+        assertTrue(text.contains("Do not"))
+        assertTrue(text.contains("open with status only"))
         assertTrue(text.contains("at most one"))
-        assertTrue(text.contains("Never"))
-        assertTrue(text.contains("status only"))
+        assertTrue(text.contains("closing the list is never the answer"))
+        val afterReport = TodoClosure.nudgeText(open, 0, deviceFinal, "fix this",
+            priorSubstantiveReport = true)
+        assertTrue(afterReport.contains("do not repeat it"))
+        assertTrue(afterReport.contains("leading with that substance"))
     }
 }

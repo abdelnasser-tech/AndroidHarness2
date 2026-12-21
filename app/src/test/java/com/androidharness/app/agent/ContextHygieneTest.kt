@@ -147,6 +147,15 @@ class ContextHygieneTest {
     }
 
     @Test
+    fun `adjacent duplicate compaction notices collapse to one line`() {
+        val notice = ContextHygiene.compactionNotice().text
+        assertTrue(ContextHygiene.isDuplicateCompactionNotice(notice, notice))
+        assertFalse(ContextHygiene.isDuplicateCompactionNotice(null, notice))
+        assertFalse(ContextHygiene.isDuplicateCompactionNotice("a real message", notice))
+        assertFalse(ContextHygiene.isDuplicateCompactionNotice(notice, "a real message"))
+    }
+
+    @Test
     fun `forModel starts at the last compaction summary`() {
         val history = listOf(
             ChatMessage(role = Role.USER, text = "old goal"),

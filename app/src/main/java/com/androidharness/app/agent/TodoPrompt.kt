@@ -47,14 +47,16 @@ object TodoPrompt {
 }
 
 /**
- * End-of-turn closure gate: a turn that ends with pending or in_progress
- * items gets one nudge to finish them or park them explicitly, instead of
- * silently dropping them. Blocked and deferred items never trigger it.
- * The same single nudge also fires when the final message is only task
- * list status and the user asked for work or a report, not status: the
- * user needs the outcome, not the list. The nudge rides the ephemeral
- * tail of the next request (append-only), so earlier history bytes and
- * the cached prefix stay untouched.
+ * End-of-turn closure gate. A status-only final that is the turn's only
+ * answer gets one send-back for the substantive outcome. A substantive
+ * final never gets a closure nudge: that nudge manufactured an extra
+ * round whose only product was a status-only message about the list,
+ * after the user already had the report. When a substantive report was
+ * already shown this turn and only blocked or deferred items remain, a
+ * later status-only extra is suppressed outright instead of nudged, so
+ * list closure never produces another final. The send-back rides the
+ * ephemeral tail of the next request (append-only), so earlier history
+ * bytes and the cached prefix stay untouched.
  */
 object TodoClosure {
     const val MAX_NUDGES = 1
@@ -73,20 +75,29 @@ object TodoClosure {
     /**
      * True when [text] reports only task list state: counts, closed or
      * open items, blocked or deferred parking, no state changed. A final
-     * that also states an outcome, finding, change, or verification is
-     * substantive and returns false, however it mentions the list.
+     * that opens by declaring itself status only is status only however
+     * many outcome words the parked item names contain: the device text
+     * "Status only: the list is closed at 30/31, with manual toggle
+     * verification (Brake para-to-para gap and Option e) blocked pending
+     * your check. No state changed since the paragap/v4.2 report above."
+     * names verification and a report, and is still only list state.
+     * Otherwise, a final that also states an outcome, finding, change,
+     * or verification in a sentence of its own is substantive.
      */
     fun isStatusOnlyFinal(text: String): Boolean {
         val body = text.trim()
-        if (body.isEmpty() || body.length > 1_200) return false
+        if (body.isEmpty()) return false
         val lower = body.lowercase()
+        if (lower.startsWith("status only")) return true
+        if (body.length > 1_200) return false
         val listLanguage = listOf(
-            "task list", "the list is", "list closed", "list is closed", "status only",
+            "task list", "the list is", "list closed", "list is closed",
             "no state changed", "nothing changed since", "items remain", "item remains",
         ).any { it in lower } || Regex("""\b\d+/\d+\b""").containsMatchIn(lower) &&
             listOf("blocked", "deferred", "completed", "open").any { it in lower }
         if (!listLanguage) return false
-        // Any sentence carrying real outcome content makes it substantive.
+        // Any sentence carrying real outcome content makes it substantive,
+        // unless that sentence is itself about the list or a parked item.
         val outcome = listOf(
             "fixed", "changed ", "updated ", "added ", "removed ", "verified", "tested",
             "tests pass", "build", "found ", "cause", "because", "file", "commit",
@@ -100,6 +111,25 @@ object TodoClosure {
         }
     }
 
+    /**
+     * True when [text] can stand as the turn's substantive report, so a
+     * later status-only extra adds nothing. Only final candidates count:
+     * narration beside substantive tool calls is not a report, which the
+     * caller enforces by passing [finalCandidate].
+     */
+    fun isSubstantiveReport(text: String, finalCandidate: Boolean): Boolean {
+        if (!finalCandidate || isStatusOnlyFinal(text)) return false
+        val body = text.trim()
+        if (body.length < 40) return false
+        if (body.length >= 240) return true
+        val lower = body.lowercase()
+        return listOf(
+            "fixed", "verified", "found ", "cause", "changed", "updated", "added", "removed",
+            "tested", "build", "commit", "delivered", "works", "broken", "error", "result",
+            "prefer", "choose", "option",
+        ).any { it in lower }
+    }
+
     /** True when the user actually asked for status, so a status final is the answer. */
     fun userAskedStatus(request: String): Boolean {
         val lower = request.lowercase()
@@ -110,10 +140,28 @@ object TodoClosure {
     }
 
     /**
-     * One nudge per turn at most, whichever reason fires first: open items
-     * needing closure, or a status-only final that owes the user the
-     * substantive outcome. A substantive final with open items still gets
-     * the closure nudge, worded so it cannot replace that final.
+     * True when this status-only text is an extra after a substantive
+     * report already shown this turn, with nothing left but blocked,
+     * deferred, or completed items. It is discarded, not nudged: the
+     * user already has the outcome, and a send-back would only buy a
+     * repeated report at full request cost.
+     */
+    fun shouldSuppressStatusOnlyExtra(
+        items: List<TodoItem>,
+        finalText: String,
+        userRequest: String,
+        priorSubstantiveReport: Boolean,
+    ): Boolean = priorSubstantiveReport && openItems(items).isEmpty() &&
+        isStatusOnlyFinal(finalText) && !userAskedStatus(userRequest)
+
+    /**
+     * One send-back per turn at most, and only when it can produce the
+     * substantive answer the user has not seen: a status-only final with
+     * no prior report, or an empty or fragmentary ending with open
+     * items. A substantive final is never sent back for list closure,
+     * and a status-only extra after a substantive report with only
+     * parked items left is suppressed by [shouldSuppressStatusOnlyExtra]
+     * rather than nudged.
      */
     fun shouldNudgeFinal(
         items: List<TodoItem>,
@@ -123,9 +171,16 @@ object TodoClosure {
         todoToolAvailable: Boolean,
         finalText: String,
         userRequest: String,
+        priorSubstantiveReport: Boolean = false,
     ): Boolean {
         if (userStopped || nudgesUsed >= MAX_NUDGES) return false
-        if (isStatusOnlyFinal(finalText) && !userAskedStatus(userRequest)) return true
+        if (isStatusOnlyFinal(finalText)) {
+            if (userAskedStatus(userRequest)) return false
+            return !shouldSuppressStatusOnlyExtra(items, finalText, userRequest, priorSubstantiveReport)
+        }
+        // The user already has an answer in this message. Sending it back
+        // to reconcile the list is what created the extra status final.
+        if (finalText.isNotBlank()) return false
         return shouldNudge(items, nudgesUsed, userStopped, answerOnly, todoToolAvailable)
     }
 
@@ -134,15 +189,22 @@ object TodoClosure {
         nudgesUsed: Int,
         finalText: String = "",
         userRequest: String = "",
+        priorSubstantiveReport: Boolean = false,
     ): String = buildString {
         if (isStatusOnlyFinal(finalText) && !userAskedStatus(userRequest)) {
             append("[Final answer] Your last message reported only task list status. The user asked for the ")
-            append("work or the report, not the list. Give the substantive final answer now: lead with the ")
-            append("task outcome, then findings, what changed, what you verified, and the next action the ")
-            append("user needs to take, from evidence already gathered. Task list status gets at most one ")
-            append("short trailing line, and only when a blocked or deferred item needs the user. Never ")
-            append("answer with status only, counts, or no state changed. Reconcile the task list ")
-            append("silently with todo_write first if it is wrong; do not narrate that update.")
+            append("work or the report, not the list. Give the substantive final answer now: the first ")
+            append("sentence leads with the task outcome, then findings, what changed, what you verified, ")
+            append("and the next action the user needs to take, from evidence already gathered. Do not ")
+            append("open with status only, list counts, a closed list, a blocked item, or no state ")
+            append("changed. Task list status gets at most one short trailing line, and only when a ")
+            append("blocked or deferred item needs the user. ")
+            if (priorSubstantiveReport) {
+                append("A substantive report was already shown this turn; do not repeat it, add only the ")
+                append("missing outcome, blocker, or next user action, still leading with that substance. ")
+            }
+            append("Reconcile the task list silently with todo_write first if it is wrong; do not ")
+            append("narrate that update, and closing the list is never the answer.")
             return@buildString
         }
         append("[Task list closure] Reconcile the task list silently; do not narrate the update. ")
@@ -150,11 +212,9 @@ object TodoClosure {
         openItems(items).forEach { append("- [").append(it.status.name.lowercase()).append("] ").append(it.content).append('\n') }
         append("Either do the remaining work now, or close the list with todo_write: mark verified work completed, ")
         append("work waiting on the user or an external blocker blocked, and work postponed on purpose deferred. ")
-        append("Your previous message is already shown to the user. If it already gave the substantive outcome, ")
-        append("findings, changes, and verification, it stands: do not repeat it and do not replace it with task ")
-        append("list status; add only a missing blocker or next user action, in one short line. If it did not give ")
-        append("that outcome, give the substantive final answer now, leading with the outcome and putting task ")
-        append("list status in at most one short trailing line. Never end with status only unless the user asked ")
-        append("for status.")
+        append("Then give the substantive final answer, leading with the outcome in the first sentence, ")
+        append("then findings, changes, verification, and the next user action. Task list status is at ")
+        append("most one short trailing line. Never end with status only, counts, or no state changed ")
+        append("unless the user asked for status, and never make closing the list the answer.")
     }
 }

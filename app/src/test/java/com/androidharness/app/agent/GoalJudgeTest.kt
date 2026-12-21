@@ -265,8 +265,9 @@ class GoalJudgeTest {
         assertTrue(prompt.contains("only task list status"))
         assertTrue(prompt.contains("substantive final"))
         val met = GoalVerdict(GoalVerdict.Outcome.MET, "Evidence shows it works.")
-        val statusOnly = "Status only: the list is closed at 19/20, with manual verification " +
-            "blocked pending your check. No state changed since the fix report above."
+        val statusOnly = "Status only: the list is closed at 30/31, with manual toggle " +
+            "verification (Brake para-to-para gap and Option e) blocked pending your check. " +
+            "No state changed since the paragap/v4.2 report above."
         val gated = GoalJudge.applyFinalGate(met, statusOnly, "fix the last line shift")
         assertEquals(GoalVerdict.Outcome.CONTINUE, gated.outcome)
         assertTrue(gated.next.contains("substantive final"))

@@ -2616,7 +2616,9 @@ private fun ChatScreenContent(
                                             }?.id == message.id,
                                             busy = state.busy, onRetry = { viewModel.send("/compact") })
                                     }
-                                } else if (message.text.startsWith(com.androidharness.app.agent.ContextHygiene.COMPACTION_NOTICE_PREFIX)) {
+                                } else if (message.text.startsWith(com.androidharness.app.agent.ContextHygiene.COMPACTION_NOTICE_PREFIX) &&
+                                    !com.androidharness.app.agent.ContextHygiene.isDuplicateCompactionNotice(
+                                        state.messages.getOrNull(messageIndex - 1)?.text, message.text)) {
                                     indexedItem(key = "message-$messageKey-system", contentType = ChatListContentType.System) {
                                         Box(Modifier.animateItem(fadeInSpec = fastEffectsSpec(), placementSpec = null, fadeOutSpec = null)) {
                                             CompactionNoticeLine()
