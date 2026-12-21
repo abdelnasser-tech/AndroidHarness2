@@ -65,6 +65,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -88,6 +91,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.text.TextRange
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AltRoute
 import androidx.compose.material.icons.rounded.HourglassTop
@@ -137,6 +142,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.onClick
@@ -238,6 +247,7 @@ internal fun MessageComposer(
     val focusManager = LocalFocusManager.current
     val haptics = LocalHapticFeedback.current
     var focused by remember { mutableStateOf(false) }
+    var editorExpanded by remember { mutableStateOf(false) }
     // Rich-content (image) advertisement is withheld from Yandex Keyboard:
     // on device its strip showed an Image chip where next-word suggestions
     // belong (#127). Plausible mechanism, not proven: advertising image
@@ -745,6 +755,23 @@ internal fun MessageComposer(
                     Box(Modifier.layoutId(ComposerSlot.PERMISSION).width(48.dp), contentAlignment = Alignment.Center) { control() }
                 }
                 Box(Modifier.layoutId(ComposerSlot.FIELD)) { field() }
+                if (!isGroqActive) {
+                    Box(Modifier.layoutId(ComposerSlot.EXPAND).size(40.dp, actionSize), contentAlignment = Alignment.Center) {
+                        ExpressiveIconButton(
+                            onClick = { editorExpanded = true },
+                            glassDecoration = false,
+                            modifier = Modifier.size(36.dp).testTag("composer-expand")
+                                .semantics { contentDescription = uiContext.getString(R.string.ui_expand) },
+                            shape = CircleShape,
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = Color.Transparent,
+                                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                        ) {
+                            Icon(Icons.Outlined.Fullscreen, null, Modifier.size(18.dp))
+                        }
+                    }
+                }
                 if (onImprovePrompt != null && !isGroqActive && value.text.isNotBlank() && !busy &&
                     !value.text.trimStart().startsWith("/")) {
                     Box(Modifier.layoutId(ComposerSlot.IMPROVE).size(48.dp, actionSize), contentAlignment = Alignment.Center) {
@@ -794,6 +821,21 @@ internal fun MessageComposer(
         }
         }
     }
+    if (editorExpanded) {
+        ExpandedComposerEditor(
+            value = value,
+            busy = busy,
+            canSend = canSend,
+            sendAllowed = sendAllowed,
+            attachments = attachments,
+            onValueChange = latestOnValueChange,
+            onSend = {
+                editorExpanded = false
+                onSend()
+            },
+            onDismiss = { editorExpanded = false },
+        )
+    }
     val scheme = MaterialTheme.colorScheme
     val glass = LocalHarnessGlass.current.mode != HarnessGlassMode.OFF
     if (!desktop) {
@@ -825,6 +867,105 @@ internal fun MessageComposer(
                 RoundedCornerShape(if (isGroqActive) 24.dp else 14.dp))) { recorderContent() }
     }
 
+}
+
+/**
+ * Fullscreen editor for a long draft. It edits through the same caller value
+ * as the composer, so draft, cursor, selection, attachments, and queue state
+ * are the composer's own and survive collapse untouched.
+ */
+@Composable
+private fun ExpandedComposerEditor(
+    value: TextFieldValue,
+    busy: Boolean,
+    canSend: Boolean,
+    sendAllowed: Boolean,
+    attachments: @Composable () -> Unit,
+    onValueChange: (TextFieldValue) -> Unit,
+    onSend: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val uiContext = androidx.compose.ui.platform.LocalContext.current
+    val editorState = rememberTextFieldState(value.text, value.selection)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    LaunchedEffect(editorState) {
+        snapshotFlow { TextFieldValue(editorState.text.toString(), editorState.selection, editorState.composition) }
+            .collect { next -> latestOnValueChange(next) }
+    }
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboard?.show()
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            Column(
+                Modifier.fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding(),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("composer-collapse")
+                            .semantics { contentDescription = uiContext.getString(R.string.ui_collapse) },
+                    ) {
+                        Icon(Icons.Outlined.FullscreenExit, null, Modifier.size(20.dp))
+                    }
+                    Text(
+                        uiContext.getString(R.string.ui_message_input),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ExpressiveIconButton(preserveFill = true,
+                        onClick = { if (canSend && sendAllowed) onSend() },
+                        enabled = canSend && sendAllowed,
+                        modifier = Modifier.size(44.dp).testTag("composer-expanded-send")
+                            .semantics {
+                                contentDescription = uiContext.getString(
+                                    if (busy) R.string.ui_queue_message else R.string.ui_send_message)
+                            },
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.iconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = .38f),
+                            disabledContentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_chat_arrow_up), null, Modifier.size(20.dp))
+                    }
+                }
+                attachments()
+                BasicTextField(
+                    state = editorState,
+                    modifier = Modifier.fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .focusRequester(focusRequester)
+                        .semantics { contentDescription = uiContext.getString(R.string.ui_message_input) }
+                        .testTag("composer-expanded-editor"),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        autoCorrectEnabled = true,
+                        keyboardType = KeyboardType.Text,
+                        imeAction = ImeAction.Default,
+                    ),
+                )
+            }
+        }
+    }
 }
 
 /**
@@ -1721,7 +1862,7 @@ internal class ComposerValueSync(initial: TextFieldValue) {
 /** How long typing must pause before the improve button appears. */
 private const val IMPROVE_BUTTON_PAUSE_MS = 1_200L
 
-private enum class ComposerSlot { LEADING, PERMISSION, FIELD, IMPROVE, VOICE, SEND }
+private enum class ComposerSlot { LEADING, PERMISSION, FIELD, EXPAND, IMPROVE, VOICE, SEND }
 
 /**
  * Places the composer's pieces either in one row (buttons beside the text) or, when
@@ -1739,7 +1880,7 @@ private fun ComposerInputLayout(
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         fun slot(id: ComposerSlot) = measurables.firstOrNull { it.layoutId == id }
         val start = listOfNotNull(slot(ComposerSlot.LEADING), slot(ComposerSlot.PERMISSION)).map { it.measure(loose) }
-        val end = listOfNotNull(slot(ComposerSlot.IMPROVE), slot(ComposerSlot.VOICE), slot(ComposerSlot.SEND)).map { it.measure(loose) }
+        val end = listOfNotNull(slot(ComposerSlot.EXPAND), slot(ComposerSlot.IMPROVE), slot(ComposerSlot.VOICE), slot(ComposerSlot.SEND)).map { it.measure(loose) }
         val width = constraints.maxWidth
         val startWidth = start.sumOf { it.width }
         val endWidth = end.sumOf { it.width }

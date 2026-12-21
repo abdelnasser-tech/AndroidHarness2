@@ -561,7 +561,6 @@ private fun ChatScreenContent(
     val quoteComposerFocus = com.androidharness.app.ui.LocalComposerFocus.current
     val clipboard = LocalClipboardManager.current
     var actionsMessage by remember { mutableStateOf<ChatMessage?>(null) }
-    var copySheetMessage by remember { mutableStateOf<ChatMessage?>(null) }
     // True when the pending confirm resends the editor sheet's draft rather than a plain retry.
     var confirmFromDraft by remember { mutableStateOf(false) }
     // Set while the retry choice (same model or another) is open; runs the chosen retry.
@@ -1032,7 +1031,8 @@ private fun ChatScreenContent(
             confirmButton = {
                 Column(horizontalAlignment = Alignment.End) {
                     TextButton(onClick = {
-                        copySheetMessage = msg
+                        // Your own input copies directly, exact text, no scope/format sheet.
+                        clipboard.setText(AnnotatedString(UserMessageContent.visibleText(msg.text)))
                         actionsMessage = null
                     }) { Text(uiContext.getString(R.string.copy_message)) }
                     TextButton(onClick = {
@@ -1068,20 +1068,6 @@ private fun ChatScreenContent(
                     TextButton(onClick = { actionsMessage = null }) { Text(uiContext.getString(R.string.settings_action_close)) }
                 }
             },
-        )
-    }
-
-    copySheetMessage?.let { msg ->
-        val turnMessages = state.messages.filter { it.turnId != null && it.turnId == msg.turnId }.ifEmpty { listOf(msg) }
-        val results = state.messages.filter { it.role == Role.TOOL && !it.toolCallId.isNullOrEmpty() }
-            .associateBy { it.toolCallId!! }
-        com.androidharness.app.ui.common.CopyMessageSheet(
-            payload = { scope, format ->
-                com.androidharness.app.core.CopyText.turn(turnMessages, results, scope, format, msg) {
-                    UserMessageContent.visibleText(it.text)
-                }
-            },
-            onDismiss = { copySheetMessage = null },
         )
     }
 

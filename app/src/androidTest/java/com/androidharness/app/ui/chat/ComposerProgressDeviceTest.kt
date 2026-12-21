@@ -396,6 +396,40 @@ class ComposerProgressDeviceTest {
         }
     }
 
+
+    @Test fun expandEditorPreservesDraftAndCollapseReturnsIt() {
+        val draft = mutableStateOf(TextFieldValue("A long draft\nwith several lines", TextRange(6)))
+        ActivityScenario.launch(ChatListTestActivity::class.java).use { scenario ->
+            scenario.onActivity { activity -> activity.setContent {
+                CompositionLocalProvider(LocalDesktopLayout provides false, LocalDesktopInput provides false) {
+                    HarnessTheme(themeMode = ThemeMode.DARK, dynamicColor = false) {
+                        Surface(Modifier.fillMaxSize().systemBarsPadding()) {
+                            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
+                                MessageComposer(false, draft.value, null, { draft.value = it }, {}, {}, {}, {}, {})
+                            }
+                        }
+                    }
+                }
+            } }
+            fun click(description: String) {
+                await { find { it.contentDescription?.toString() == description } != null }
+                var node = requireNotNull(find { it.contentDescription?.toString() == description })
+                while (!node.isClickable && node.parent != null) node = node.parent
+                assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            }
+            click(context.getString(com.androidharness.app.R.string.ui_expand))
+            await { find { it.isEditable && it.text?.toString() == draft.value.text } != null }
+            val editor = requireNotNull(find { it.isEditable && it.text?.toString() == draft.value.text })
+            assertTrue("Expanded editor must be large", bounds(editor).height() > context.resources.displayMetrics.heightPixels / 3)
+            setText("Edited in the expanded editor")
+            await { draft.value.text == "Edited in the expanded editor" }
+            click(context.getString(com.androidharness.app.R.string.ui_collapse))
+            await { find { it.contentDescription?.toString() ==
+                context.getString(com.androidharness.app.R.string.ui_expand) } != null }
+            assertEquals("Edited in the expanded editor", draft.value.text)
+        }
+    }
+
     private fun setText(text: String) {
         assertTrue(awaitInput().performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
