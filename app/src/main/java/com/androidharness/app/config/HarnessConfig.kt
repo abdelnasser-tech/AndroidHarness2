@@ -1,6 +1,7 @@
 package com.androidharness.app.config
 
 import com.androidharness.app.skills.SkillStore
+import com.androidharness.app.tools.mcp.McpLaunchRepair
 import com.androidharness.app.tools.mcp.McpServerConfig
 import com.androidharness.app.workspace.*
 import kotlinx.serialization.json.*
@@ -484,9 +485,18 @@ class HarnessConfigLoader(
                 }
             }
             val type = if (remote) (v["type"]?.string()?.takeIf { it in setOf("http", "sse") } ?: "http") else "stdio"
-            McpServerConfig(name, words.firstOrNull().orEmpty(), words.drop(1) + v["args"]?.items.orEmpty().map(::resolved),
+            val built = McpServerConfig(name, words.firstOrNull().orEmpty(), words.drop(1) + v["args"]?.items.orEmpty().map(::resolved),
                 v["env"]?.fields.orEmpty().mapValues { resolved(it.value) }, enabled,
                 type, url, v["headers"]?.fields.orEmpty().mapValues { resolved(it.value) }, deviceLocal = fromPlugin)
+            // Self-heal already-installed source plugins at load, before
+            // trust hashing, without mutating the digest-checked bundle.
+            if (fromPlugin && enabled) {
+                val repaired = McpLaunchRepair.repair(built)
+                repaired.note?.let { note ->
+                    warnings += "Plugin ${pluginServerSources[name]?.plugin}: MCP server ${pluginServerSources[name]?.name ?: name}: $note"
+                }
+                repaired.config
+            } else built
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (!fromPlugin) throw e

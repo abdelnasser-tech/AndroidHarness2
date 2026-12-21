@@ -17,6 +17,7 @@ class McpLaunchRepairTest {
         File(root, "package.json").writeText(
             """{"name":"rea-agents","version":"7.1.0","bin":{"rea":"scripts/rea.mjs"},"files":["dist"]${if (deps) ""","dependencies":{"left-pad":"1.0.0"}""" else ""}}""",
         )
+        File(root, "mcp.json").writeText("""{"mcpServers":{"rea":{"command":"npx","args":["-y","rea-agents@7.1.0","mcp"]}}}""")
         File(root, "scripts").mkdirs()
         File(root, "scripts/plugin-mcp-launcher.mjs").writeText("// launcher")
         if (dist) File(root, "dist").mkdirs()
@@ -43,9 +44,17 @@ class McpLaunchRepairTest {
         assertNull(result.note)
     }
 
-    @Test fun `missing dependencies self heal even with dist`() {
-        val result = McpLaunchRepair.repair(config(plugin(dist = true, deps = true)))
-        assertEquals("npx", result.config.command)
+    @Test fun `missing dependencies alone keep local wrapper and get install timeout`() {
+        // GitHub-only plugins such as episodic-memory have no published
+        // package to rewrite to. Their wrapper installs on first launch.
+        val cfg = config(plugin(dist = true, deps = true))
+        assertEquals(cfg, McpLaunchRepair.repair(cfg).config)
+        assertEquals(180_000L, McpReconnectPolicy.handshakeTimeoutMs(cfg))
+    }
+
+    @Test fun `npx github without yes gets yes`() {
+        val cfg = McpServerConfig("journal", "npx", listOf("github:obra/private-journal-mcp"))
+        assertEquals(listOf("-y", "github:obra/private-journal-mcp"), McpLaunchRepair.repair(cfg).config.args)
     }
 
     @Test fun `non node and remote configs untouched`() {

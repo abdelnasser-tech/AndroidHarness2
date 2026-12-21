@@ -30,6 +30,11 @@ object McpLaunchRepair {
     fun repair(config: McpServerConfig): Result {
         if (config.isRemote) return Result(config)
         val command = config.command.substringAfterLast('/')
+        // npx github:... without -y can hang on an install prompt with no TTY.
+        if (command == "npx" && config.args.any { it.startsWith("github:") } && "-y" !in config.args) {
+            return Result(config.copy(args = listOf("-y") + config.args),
+                "Added -y so npx does not wait on an install prompt.")
+        }
         if (command !in setOf("node", "nodejs")) return Result(config)
         val scriptArg = config.args.firstOrNull { it.endsWith(".mjs") || it.endsWith(".js") || it.endsWith(".cjs") }
             ?: return Result(config)
@@ -37,6 +42,7 @@ object McpLaunchRepair {
         if (!script.isAbsolute) return Result(config)
         val root = pluginRoot(script) ?: return Result(config)
         val pkg = readJson(root.resolve("package.json")) ?: return Result(config)
+        if (pkg["private"]?.jsonPrimitive?.contentOrNull == "true") return Result(config)
         val name = pkg["name"]?.jsonPrimitive?.contentOrNull?.takeIf { packageName.matches(it) }
             ?: return Result(config)
         val version = pkg["version"]?.jsonPrimitive?.contentOrNull?.takeIf { packageVersion.matches(it) }
@@ -49,18 +55,34 @@ object McpLaunchRepair {
         val distMissing = "dist" in publishedFiles && !root.resolve("dist").isDirectory
         val deps = (pkg["dependencies"] as? JsonObject)?.keys.orEmpty()
         val depsMissing = deps.isNotEmpty() && !root.resolve("node_modules").isDirectory
-        if (!scriptMissing && !distMissing && !depsMissing) return Result(config)
+        if (!scriptMissing && !distMissing) return Result(config)
 
-        val fallbackArgs = fallbackArgs(root, name) ?: listOf("-y", "$name@$version", "mcp")
+        // Only rewrite when the bundle itself declares the published npx
+        // form in mcp.json. Guessing a registry package breaks plugins
+        // that are GitHub-only, such as episodic-memory and
+        // private-journal-mcp, which have no published npm package.
+        val fallbackArgs = fallbackArgs(root, name) ?: return Result(config)
         val reason = when {
             scriptMissing -> "launcher script is missing"
             distMissing -> "source bundle has no built dist runtime"
-            else -> "source bundle dependencies are not installed"
+            else -> "source bundle has no built dist runtime"
         }
         return Result(
             config.copy(command = "npx", args = fallbackArgs),
             "Plugin MCP $reason, so the published $name@$version npm package will run instead.",
         )
+    }
+
+    /** True when a node launcher will install dependencies on first launch. */
+    fun needsInstall(config: McpServerConfig): Boolean {
+        if (config.isRemote || config.command.substringAfterLast('/') !in setOf("node", "nodejs")) return false
+        val scriptArg = config.args.firstOrNull { it.endsWith(".mjs") || it.endsWith(".js") || it.endsWith(".cjs") } ?: return false
+        val script = File(scriptArg)
+        if (!script.isAbsolute) return false
+        val root = pluginRoot(script) ?: return false
+        val pkg = readJson(root.resolve("package.json")) ?: return false
+        val deps = (pkg["dependencies"] as? JsonObject)?.keys.orEmpty()
+        return deps.isNotEmpty() && !root.resolve("node_modules").isDirectory
     }
 
     /** Walks up from the launcher script to the folder holding package.json and plugin.json. */

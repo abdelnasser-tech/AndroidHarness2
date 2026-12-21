@@ -67,7 +67,7 @@ object McpReconnectPolicy {
         val runner = command in setOf("npx", "uvx", "bunx") ||
             (command in setOf("pnpm", "yarn") && config.args.firstOrNull() == "dlx") ||
             (command == "npm" && config.args.firstOrNull() in setOf("exec", "x"))
-        return if (runner) 180_000L else 30_000L
+        return if (runner || McpLaunchRepair.needsInstall(config)) 180_000L else 30_000L
     }
 
     fun isPackageRunner(config: McpServerConfig): Boolean =

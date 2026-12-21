@@ -724,9 +724,10 @@ class McpManager(
     }
 
     private suspend fun tryConnect(rawConfig: McpServerConfig, cwd: File, remote: com.androidharness.app.workspace.SshFs? = null): McpConnection? {
-        val repaired = if (remote == null) McpLaunchRepair.repair(rawConfig) else McpLaunchRepair.Result(rawConfig)
-        val config = repaired.config
-        _statuses.update { it + (config.name to McpServerStatus("connecting", error = repaired.note)) }
+        // Launch repair already ran in the config loader, before trust
+        // hashing, so the approved command is the command that runs.
+        val config = rawConfig
+        _statuses.update { it + (config.name to McpServerStatus("connecting")) }
         val conn = McpConnection(
             serverName = config.name,
             config = config,
