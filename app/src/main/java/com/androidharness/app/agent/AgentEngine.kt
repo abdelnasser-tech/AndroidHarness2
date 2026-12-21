@@ -1232,7 +1232,6 @@ class AgentEngine(
         agentContextEnabled: Boolean,
         hooksActive: Boolean,
         hook: suspend (String, kotlinx.serialization.json.JsonObject) -> com.androidharness.app.config.HookResult,
-        runContext: com.androidharness.app.config.ConfigRunContext,
         earlyNotices: MutableList<String>,
         conversation: com.androidharness.app.data.ConversationConfig,
         sessionId: String,
@@ -1319,6 +1318,7 @@ class AgentEngine(
         compactionsThisRun: Int,
         hooksActive: Boolean,
         hook: suspend (String, kotlinx.serialization.json.JsonObject) -> com.androidharness.app.config.HookResult,
+        runContext: com.androidharness.app.config.ConfigRunContext,
         earlyNotices: MutableList<String>,
         emit: suspend (AgentEvent) -> Unit,
     ): CompactionStep {
