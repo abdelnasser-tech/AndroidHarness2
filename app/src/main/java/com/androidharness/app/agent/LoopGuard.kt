@@ -283,6 +283,28 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
     // -- Detection ----------------------------------------------------------
 
     private fun detect(infos: List<CallEntry>, text: String, thinking: String): Signal? {
+        // Exact screenshot pattern: unchanged todo list plus repeated
+        // read-only shell/read target plus repeated assistant text is one
+        // composite cycle. Block on the second cycle, not the third.
+        val todoRepeated = epochCalls.mapNotNull { it.todoFp }.groupingBy { it }.eachCount()
+            .values.any { it >= 2 }
+        val readRepeated = epochCalls.filter { it.name != "todo_write" }.any { info ->
+            epochCalls.count { other ->
+                other.name != "todo_write" && (other.exactSig == info.exactSig ||
+                    (info.fuzzyKey != null && other.fuzzyKey == info.fuzzyKey &&
+                        (other.fuzzySig == info.fuzzySig ||
+                            jaccard(other.fuzzyTokens, info.fuzzyTokens) >= config.fuzzySimilarity ||
+                            tokenSubset(other.fuzzyTokens, info.fuzzyTokens))))
+            } >= 2
+        }
+        val textRepeated = epochTexts.any { entry ->
+            epochTexts.count { other -> other.fingerprint == entry.fingerprint ||
+                jaccard(other.tokens, entry.tokens) >= config.textSimilarity } >= 2
+        }
+        if (todoRepeated && readRepeated && textRepeated) return Signal(
+            LoopGuardReason.CYCLE,
+            "Unchanged todo list, repeated read-only target, and repeated assistant text cycled twice",
+        )
         // Error thrashing first: same normalized error, or error round
         // after error round with no progress in between.
         val currentErrorFps = infos.mapNotNull { it.errorFp }.toSet()

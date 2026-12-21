@@ -711,10 +711,7 @@ class AgentEngine(
             // when the tail is small next to a huge stable history, which
             // is the measured case; a giant memory block would erode it,
             // hence the existing memory budget cap still applies.
-            var volatileTailText = round.tailText + if (loopNote.isNotBlank())
-                "\n\n# Loop guard\n" + loopNote + if (loopStage == LoopGuardStage.ANSWER_ONLY)
-                    " Tools are removed for this round. Give the final answer now from evidence already gathered, state what remains unverified, and do not call tools." else ""
-            else ""
+            var volatileTailText = round.tailText + loopTail(loopStage, loopNote)
             if (agentContextEnabled) {
                 val before = if (hooksActive) hook(com.androidharness.app.config.HookEvents.PROMPT, kotlinx.serialization.json.buildJsonObject {
                     put("agent", runContext.agent); put("iteration", iterations)
@@ -780,25 +777,13 @@ class AgentEngine(
             // Auto-compact before the request grows past the context budget.
             val estimate = estimateContext(workingForProvider, requestSystemPrompt, tools, withBreakdown = true)
             emit(AgentEvent.EstimatedContext(estimate))
-            // Unified summary triggers, Chat and Code: ratio, absolute tokens
-            // or auto, and message count, whichever comes first. A per-chat
-            // /autocompact override arrives through autoCompactTokens and wins
-            // as the absolute value, ratio and count still apply.
-            val autoCompactSetting = autoCompactTokens()
-            val compactThreshold = budget.recovery.scaled(
-                AutoCompaction.threshold(autoCompactSetting, budget.limit, requestOptions.maxOutputTokens))
-            val needsCompaction = AutoCompaction.shouldCompact(
-                summary = summarySettings(),
-                estimateTokens = estimate.total,
-                contextLimit = budget.limit,
-                existingThreshold = compactThreshold,
-                messageCount = working.count { !it.ephemeral && it.role != Role.SYSTEM },
-                force = budget.recovery.forceCompaction,
-            )
-            if ((!localChat || agentContextEnabled) && needsCompaction && (conversation.isChat || working.size > 1)) {
-                // A setting the window cannot honor would otherwise look like compaction firing at random.
-                if (!budget.recovery.forceCompaction) AutoCompaction.loweredNotice(autoCompactSetting, compactThreshold, budget.limit)
-                    ?.let { emit(AgentEvent.Notice(it)) }
+            val decision = AutoCompaction.decide(summarySettings(), autoCompactTokens(), estimate.total,
+                budget.limit, requestOptions.maxOutputTokens,
+                working.count { !it.ephemeral && it.role != Role.SYSTEM },
+                budget.recovery.forceCompaction) { budget.recovery.scaled(it) }
+            val compactThreshold = decision.threshold
+            if ((!localChat || agentContextEnabled) && decision.needsCompaction && (conversation.isChat || working.size > 1)) {
+                decision.notice?.let { emit(AgentEvent.Notice(it)) }
                 if (hooksActive) {
                     hook(com.androidharness.app.config.HookEvents.COMPACT, kotlinx.serialization.json.buildJsonObject { put("trigger", "auto") })
                         .instructions.takeIf(String::isNotBlank)?.let { runContext.pendingInstructions.add(it) }
@@ -1430,6 +1415,12 @@ class AgentEngine(
         ).let { it.copy(generation = it.generation.copy(state = responseState?.boundTo(it))) }
     }
 
+
+    private fun loopTail(stage: LoopGuardStage, note: String): String =
+        if (note.isBlank()) "" else "\n\n# Loop guard\n" + note +
+            if (stage == LoopGuardStage.ANSWER_ONLY)
+                " Tools are removed for this round. Give the final answer now from evidence already gathered, state what remains unverified, and do not call tools."
+            else ""
 
     private suspend fun stopAnswerOnlyIgnored(guard: LoopGuard, text: String, thinking: String,
         calls: List<ToolCallData>, emit: suspend (AgentEvent) -> Unit) {

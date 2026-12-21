@@ -53,6 +53,15 @@ internal object AutoCompaction {
         else minOf(configured, ChatContextPolicy.compactAt(contextLimit, outputTokens)).coerceAtLeast(1)
 
     /** Operit-style summary trigger. Force recovery always compacts, disabled summary never does. */
+    data class Decision(val threshold: Int, val needsCompaction: Boolean, val notice: String?)
+
+    fun decide(summary: SummarySettings, configured: Int, estimateTokens: Int, contextLimit: Int,
+        outputTokens: Int, messageCount: Int, force: Boolean, scale: (Int) -> Int): Decision {
+        val threshold = scale(threshold(configured, contextLimit, outputTokens))
+        return Decision(threshold, shouldCompact(summary, estimateTokens, contextLimit, threshold, messageCount, force),
+            if (force) null else loweredNotice(configured, threshold, contextLimit))
+    }
+
     fun shouldCompact(
         summary: SummarySettings,
         estimateTokens: Int,

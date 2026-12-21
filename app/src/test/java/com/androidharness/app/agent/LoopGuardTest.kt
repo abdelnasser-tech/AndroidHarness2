@@ -470,4 +470,27 @@ class LoopGuardTest {
         assertStage(LoopGuardStage.STEER, next)
         assertEquals(LoopGuardReason.EXACT_REPEAT, next.reason)
     }
+
+    @Test fun screenshotTodoShellTextCompositeBlocksAfterTwoCycles() {
+        val guard = LoopGuard()
+        fun cycle(): LoopGuardVerdict {
+            val todoCall = todo("in_progress", "Fix Live Preview")
+            val shellCall = shell("ls src && grep -n LivePreview src/Editor.kt | head -20")
+            return guard.observeRound(
+                text = "Looking at the results rather than relaunching the same check again.",
+                calls = listOf(todoCall, shellCall),
+                results = mapOf(
+                    todoCall.id to ok("Updated task list (4/5 completed). Fix Live Preview in_progress."),
+                    shellCall.id to ok("Editor.kt:42 LivePreview snippet unchanged"),
+                ),
+                readOnlyNames = setOf("shell"),
+            )
+        }
+        assertStage(LoopGuardStage.NONE, cycle())
+        val blocked = cycle()
+        assertStage(LoopGuardStage.STEER, blocked)
+        assertEquals(LoopGuardReason.CYCLE, blocked.reason)
+        assertStage(LoopGuardStage.ANSWER_ONLY, cycle())
+        assertStage(LoopGuardStage.STOP, cycle())
+    }
 }
