@@ -20,10 +20,23 @@ import kotlinx.serialization.json.jsonPrimitive
  * the cache, because state may have changed and a re-read is legitimate.
  */
 internal object ReadOnlyToolCallPolicy {
-    private val neverCache = setOf(
-        "ask_user", "browser_wait_for", "subagent_wait", "subagent_status",
-        "read_screen", "read_logcat", "task", "todo_write",
+    /**
+     * Deterministic reads only. Identical text is not identical effect:
+     * time-varying, network, browser, device-state and image tools are
+     * never cached, even when the tool declares itself read-only.
+     */
+    private val deterministicTools = setOf(
+        "skill_view", "skills_list", "read_file", "list_dir", "search_files",
+        "grep", "file_info", "file_history", "git_diff", "git_log", "git_show",
+        "git_status", "git_branch", "codegraph_explore", "codegraph_node",
+        "codegraph_impact", "codegraph_affected", "reference_read",
+        "memory_read", "memory_search", "recall", "search_agent_knowledge",
+        "read_artifact", "read_tool_output", "tool_search", "visual_guide",
+        "read_chat_text", "read_chat_snippet", "search_chats",
     )
+
+    /** App-state scripts describe a moment; repeats only dedupe briefly. */
+    const val APP_STATE_VALIDITY_MS = 10_000L
 
     fun signature(call: ToolCallData): String {
         val normalized = runCatching {
@@ -40,13 +53,22 @@ internal object ReadOnlyToolCallPolicy {
     }
 
     fun eligible(call: ToolCallData, toolReadOnly: Boolean?): Boolean {
-        if (call.name in neverCache) return false
-        if (toolReadOnly == true) return true
+        if (toolReadOnly == true && call.name in deterministicTools) return true
         if (call.name != "shell") return false
         val command = runCatching {
             Json.parseToJsonElement(call.argumentsJson).jsonObject["command"]?.jsonPrimitive?.contentOrNull
         }.getOrNull() ?: return false
         return shellReadOnly(command)
+    }
+
+    /** How long a cached result stays valid; app-state is a snapshot. */
+    fun validityMs(call: ToolCallData): Long {
+        if (call.name != "shell") return Long.MAX_VALUE
+        val command = runCatching {
+            Json.parseToJsonElement(call.argumentsJson).jsonObject["command"]?.jsonPrimitive?.contentOrNull
+        }.getOrNull().orEmpty().lowercase()
+        return if ("app-state" in command || "app_state" in command) APP_STATE_VALIDITY_MS
+            else Long.MAX_VALUE
     }
 
     /**
@@ -59,6 +81,7 @@ internal object ReadOnlyToolCallPolicy {
         val text = command.trim()
         if (text.isEmpty() || text.any { it == '\n' || it == '>' || it == '<' || it == '`' }) return false
         if ("$(" in text || "\${" in text || "||" in text || ";" in text) return false
+        if (Regex("""\b(date|time|now|today)\b""").containsMatchIn(text.lowercase())) return false
         if (Regex("""(?<!&)&(?!&)""").containsMatchIn(text)) return false
         val segments = text.split(Regex("""\s*(?:&&|\|)\s*""")).filter { it.isNotBlank() }
         return segments.isNotEmpty() && segments.all(::segmentReadOnly)
@@ -73,26 +96,19 @@ internal object ReadOnlyToolCallPolicy {
         val verb = tokens[index].substringAfterLast('/')
         val rest = tokens.drop(index + 1)
         return when (verb) {
-            "cat", "head", "tail", "wc", "ls", "stat", "file", "pwd", "date", "whoami", "id",
-            "uname", "df", "du", "ps", "getprop", "sha256sum", "md5sum", "readlink", "realpath",
-            "basename", "dirname", "echo", "printf", "true", "test", "[", "which", "type",
-            "dumpsys", "logcat" -> rest.none { it in setOf("-i", "--in-place") }
-            "grep", "rg", "egrep", "fgrep" -> rest.none { it.startsWith("--pre") || it == "-f" && false }
-            "find" -> rest.none {
-                it in setOf("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprintf", "-fls")
-            }
+            "cat", "head", "tail", "wc", "ls", "stat", "file", "pwd",
+            "sha256sum", "md5sum", "readlink", "realpath", "basename", "dirname" ->
+                rest.none { it in setOf("-i", "--in-place") }
+            "grep", "rg", "egrep", "fgrep" -> rest.none { it.startsWith("--pre") }
             "sed" -> rest.any { it == "-n" || it.startsWith("-n") } && rest.none { it.startsWith("-i") }
             "git" -> rest.firstOrNull() in setOf(
                 "status", "diff", "log", "show", "rev-parse", "branch", "ls-files", "describe",
             ) && rest.none { it in setOf("-D", "-d", "--delete", "--force") }
-            "pm" -> rest.firstOrNull() in setOf("list", "path", "dump")
-            "settings" -> rest.firstOrNull() == "get"
-            "cmd" -> rest.take(2) == listOf("package", "list") || rest.firstOrNull() == "activity" &&
-                rest.getOrNull(1) in setOf("get-config", "stack")
+            // Scripts are never assumed side-effect free. The one named
+            // exception is an app-state snapshot, cached for seconds only.
             "sh", "bash" -> scriptReadOnly(rest, ".sh")
             "python", "python3" -> scriptReadOnly(rest, ".py")
-            "node" -> scriptReadOnly(rest, ".js")
-            else -> verb.endsWith(".sh") && scriptNameReadOnly(verb) &&
+            else -> (verb == "app-state.sh" || verb == "app_state.sh") &&
                 rest.none(::mutatingFlag)
         }
     }
@@ -101,15 +117,9 @@ internal object ReadOnlyToolCallPolicy {
         if (rest.any { it in setOf("-c", "-m", "-e", "--eval") }) return false
         val script = rest.firstOrNull { !it.startsWith("-") } ?: return false
         if (!script.endsWith(extension)) return false
-        return scriptNameReadOnly(script.substringAfterLast('/')) && rest.none(::mutatingFlag)
-    }
-
-    private fun scriptNameReadOnly(name: String): Boolean {
-        val lower = name.lowercase()
-        return listOf(
-            "app-state", "app_state", "status", "state", "read", "check", "inspect",
-            "list", "show", "report", "diagnose", "doctor", "probe", "snapshot", "info",
-        ).any { it in lower }
+        val base = script.substringAfterLast('/').lowercase()
+        return base in setOf("app-state$extension", "app_state$extension") &&
+            rest.none(::mutatingFlag)
     }
 
     private fun mutatingFlag(token: String): Boolean {
@@ -154,13 +164,25 @@ internal class TurnToolCallCache {
 
     private val lock = Any()
     private val counts = mutableMapOf<String, Int>()
-    private val done = mutableMapOf<String, ToolResult>()
+    private val done = mutableMapOf<String, Pair<ToolResult, Long>>()
     private val inFlight = mutableMapOf<String, CompletableDeferred<ToolResult>>()
 
-    fun begin(signature: String): Decision = synchronized(lock) {
+    fun begin(
+        signature: String,
+        validityMs: Long = Long.MAX_VALUE,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Decision = synchronized(lock) {
+        done[signature]?.let { (result, atMs) ->
+            if (nowMs - atMs <= validityMs) {
+                val count = (counts[signature] ?: 0) + 1
+                counts[signature] = count
+                return@synchronized Decision.Cached(result, count)
+            }
+            // Snapshot expired: a fresh read is legitimate, loop count resets.
+            done.remove(signature); counts.remove(signature)
+        }
         val count = (counts[signature] ?: 0) + 1
         counts[signature] = count
-        done[signature]?.let { return@synchronized Decision.Cached(it, count) }
         inFlight[signature]?.let { return@synchronized Decision.Wait(it, count) }
         val claim = CompletableDeferred<ToolResult>()
         inFlight[signature] = claim
@@ -170,7 +192,7 @@ internal class TurnToolCallCache {
     fun finish(signature: String, claim: CompletableDeferred<ToolResult>, result: ToolResult) {
         synchronized(lock) {
             if (inFlight[signature] === claim) inFlight.remove(signature)
-            if (result.ok) done[signature] = result else counts.remove(signature)
+            if (result.ok) done[signature] = result to System.currentTimeMillis() else counts.remove(signature)
         }
         if (!claim.isCompleted) claim.complete(result)
     }

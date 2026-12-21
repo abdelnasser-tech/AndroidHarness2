@@ -113,7 +113,10 @@ object ThinkingSpecs {
         if (entry.reasoning == false || ReasoningDefaults.isLocal(rawConfig)) return native
         if (reported.isEmpty()) return automatic.copy(outputMax = native.outputMax, reportedLevels = emptyList())
         val config = routedConfig(rawConfig)
+        val model = rawConfig.model.substringAfterLast('/').lowercase()
+        val sparkNoMax = "muse-spark" in model && "muse-spark-1.3" !in model
         val levels = reported.mapNotNull(CustomReasoning::native).distinct()
+            .filter { !sparkNoMax || (it != ThinkingLevel.MAX && it != ThinkingLevel.ULTRA) }
         val toggle = native.toggleField ?: "thinking".takeIf {
             config.type == ProviderType.OPENAI_COMPAT && ModelsDev.providerKeyFor(config.baseUrl) == "deepseek"
         }
@@ -257,6 +260,25 @@ object ThinkingSpecs {
         val toggleField = if (!alwaysOn && ((devKey == "deepseek" && model.startsWith("deepseek-")) ||
             (moonshot && (model.startsWith("kimi-k2.5") || model.startsWith("kimi-k2.6"))) ||
             (zai && model.startsWith("glm-")))) "thinking" else null
+        // Meta Muse family: reasoning cannot be turned off (effort "none"
+        // returns HTTP 400). Max exists only on Spark 1.3, Wonder and
+        // Ember; Spark 1.2 and 1.1 top out at xhigh. Ember/Wonder default
+        // to max server-side when effort is omitted. An explicit Off
+        // request (compaction) resolves to minimal, the cheapest level
+        // the endpoint accepts, instead of inheriting that max.
+        if ("muse-ember" in model || "muse-wonder" in model) return Spec(
+            Style.EFFORT,
+            listOf(ThinkingLevel.MINIMAL) + efforts + ThinkingLevel.XHIGH + ThinkingLevel.MAX,
+            outputMax = entry?.outputTokens,
+            defaultLevel = ThinkingLevel.MINIMAL,
+        )
+        if ("muse-spark" in model) return Spec(
+            Style.EFFORT,
+            listOf(ThinkingLevel.MINIMAL) + efforts + ThinkingLevel.XHIGH +
+                (if ("muse-spark-1.3" in model) listOf(ThinkingLevel.MAX) else emptyList()),
+            outputMax = entry?.outputTokens,
+            defaultLevel = ThinkingLevel.MINIMAL,
+        )
         entry?.effortValues?.mapNotNull(::parse)?.distinct()?.sortedBy { it.rank }?.takeIf { it.isNotEmpty() }?.let { levels ->
             val withOff = when {
                 alwaysOn -> levels.filter { it != ThinkingLevel.OFF }
@@ -285,23 +307,6 @@ object ThinkingSpecs {
             if ("pro" in model) listOf(ThinkingLevel.HIGH) else efforts, outputMax = entry?.outputTokens, defaultLevel = ThinkingLevel.MEDIUM)
         if (model.startsWith("gpt-oss")) return Spec(Style.EFFORT, efforts, outputMax = entry?.outputTokens)
         if (model.startsWith("grok-3-mini")) return Spec(Style.EFFORT, listOf(ThinkingLevel.LOW, ThinkingLevel.HIGH), outputMax = entry?.outputTokens)
-        // Meta Muse family: reasoning cannot be turned off (effort "none"
-        // returns HTTP 400), levels run minimal..max, and Ember/Wonder
-        // default to max server-side when effort is omitted. An explicit
-        // Off request (compaction) resolves to minimal, the cheapest
-        // level the endpoint accepts, instead of inheriting that max.
-        if ("muse-ember" in model || "muse-wonder" in model) return Spec(
-            Style.EFFORT,
-            listOf(ThinkingLevel.MINIMAL) + efforts + ThinkingLevel.XHIGH + ThinkingLevel.MAX,
-            outputMax = entry?.outputTokens,
-            defaultLevel = ThinkingLevel.MINIMAL,
-        )
-        if ("muse-spark" in model) return Spec(
-            Style.EFFORT,
-            listOf(ThinkingLevel.MINIMAL) + efforts + ThinkingLevel.XHIGH + ThinkingLevel.MAX,
-            outputMax = entry?.outputTokens,
-            defaultLevel = ThinkingLevel.MINIMAL,
-        )
         if (model.startsWith("claude-")) return anthropic(model, entry)
         if (model.startsWith("gemini-")) return gemini(model, entry)
         return automatic.copy(outputMax = entry?.outputTokens)

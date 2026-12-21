@@ -1781,7 +1781,7 @@ class AgentEngine(
         if (!eligible) return executeOnce()
 
         while (true) {
-            when (val decision = toolCallCache.begin(signature)) {
+            when (val decision = toolCallCache.begin(signature, ReadOnlyToolCallPolicy.validityMs(call))) {
                 is TurnToolCallCache.Decision.Cached -> {
                     val note = ToolResult(true, TurnToolCallCache.repeatNote(call.name, decision.count))
                     emitResult(note)

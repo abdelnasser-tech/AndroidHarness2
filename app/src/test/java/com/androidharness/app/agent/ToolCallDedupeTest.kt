@@ -24,11 +24,17 @@ class ToolCallDedupeTest {
         assertFalse(ReadOnlyToolCallPolicy.eligible(call("write_file", """{"path":"a"}"""), false))
         assertFalse(ReadOnlyToolCallPolicy.eligible(call("ask_user", """{"question":"x"}"""), true))
         assertFalse(ReadOnlyToolCallPolicy.eligible(call("read_screen", "{}"), true))
+        // Time-varying and network reads are never cached.
+        assertFalse(ReadOnlyToolCallPolicy.eligible(call("web_search", """{"query":"x"}"""), true))
+        assertFalse(ReadOnlyToolCallPolicy.eligible(call("web_fetch", """{"url":"https://example.com"}"""), true))
+        assertFalse(ReadOnlyToolCallPolicy.eligible(call("browser_read", "{}"), true))
+        assertFalse(ReadOnlyToolCallPolicy.eligible(call("env_status", "{}"), true))
+        assertFalse(ReadOnlyToolCallPolicy.eligible(call("github_search", """{"query":"x"}"""), true))
     }
 
     @Test fun shellStatusScriptsAndReadsEligible() {
         assertTrue(ReadOnlyToolCallPolicy.shellReadOnly("sh .harness/skills/study-guard/app-state.sh"))
-        assertTrue(ReadOnlyToolCallPolicy.shellReadOnly("python3 scripts/check_status.py --json"))
+        assertTrue(ReadOnlyToolCallPolicy.shellReadOnly("python3 scripts/app-state.py --json"))
         assertTrue(ReadOnlyToolCallPolicy.shellReadOnly("cat notes.md | grep -i amboss | head -20"))
         assertTrue(ReadOnlyToolCallPolicy.shellReadOnly("git status --short && git diff --stat"))
         assertTrue(ReadOnlyToolCallPolicy.shellReadOnly("ls -la && wc -l app-state.sh"))
@@ -46,6 +52,11 @@ class ToolCallDedupeTest {
         assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("git checkout -- ."))
         assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("cat \$(pwd)/secret"))
         assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("ls; rm x"))
+        assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("date"))
+        assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("python3 scripts/check_status.py"))
+        assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("sh status.sh"))
+        assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("ps aux"))
+        assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("dumpsys activity"))
     }
 
     @Test fun secondCachedThirdLoopGuarded() {
@@ -81,5 +92,18 @@ class ToolCallDedupeTest {
         val attempt = failed.begin("sig") as TurnToolCallCache.Decision.Execute
         failed.finish("sig", attempt.claim, ToolResult(false, "nope"))
         assertTrue(failed.begin("sig") is TurnToolCallCache.Decision.Execute)
+    }
+
+    @Test fun appStateSnapshotExpires() {
+        val cache = TurnToolCallCache()
+        val first = cache.begin("sig", validityMs = 10_000, nowMs = 0) as TurnToolCallCache.Decision.Execute
+        cache.finish("sig", first.claim, ToolResult(true, "state"))
+        val at = System.currentTimeMillis()
+        assertTrue(cache.begin("sig", validityMs = 10_000, nowMs = at + 5_000)
+            is TurnToolCallCache.Decision.Cached)
+        assertTrue(cache.begin("sig", validityMs = 10_000, nowMs = at + 20_000)
+            is TurnToolCallCache.Decision.Execute)
+        assertEquals(10_000L, ReadOnlyToolCallPolicy.validityMs(
+            call("shell", """{"command":"sh app-state.sh"}""")))
     }
 }

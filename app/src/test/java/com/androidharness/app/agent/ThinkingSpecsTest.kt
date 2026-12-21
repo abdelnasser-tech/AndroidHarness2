@@ -190,4 +190,22 @@ class ThinkingSpecsTest {
         assertNull(ModelsDev.providerKeyFor("https://api.openai.com.untrusted.example/v1"))
         assertEquals("opencode-go", ModelsDev.providerKeyFor("https://opencode.ai/zen/go/v1"))
     }
+
+    @Test fun `Meta max only on Spark 1_3 Wonder and Ember`() {
+        fun meta(model: String) = config(model, ProviderType.OPENAI_RESPONSES, "https://api.meta.ai/v1")
+        assertTrue(ThinkingLevel.MAX in ThinkingSpecs.forProvider(meta("muse-spark-1.3")).levels)
+        assertTrue(ThinkingLevel.MAX in ThinkingSpecs.forProvider(meta("muse-wonder-1.0")).levels)
+        assertTrue(ThinkingLevel.MAX in ThinkingSpecs.forProvider(meta("muse-ember-1.1")).levels)
+        for (model in listOf("muse-spark-1.2", "muse-spark-1.1")) {
+            val spec = ThinkingSpecs.forProvider(meta(model))
+            assertFalse(ThinkingLevel.MAX in spec.levels)
+            assertTrue(ThinkingLevel.XHIGH in spec.levels)
+            // A saved Max pick resolves down to xhigh, never sends max.
+            assertEquals("xhigh", ThinkingSpecs.resolve(meta(model), ThinkingLevel.MAX).effort)
+            // A catalog claiming max does not override the family rule.
+            val reported = ModelEntry(model, reasoning = true,
+                reasoningEfforts = listOf("low", "high", "xhigh", "max"))
+            assertFalse(ThinkingLevel.MAX in ThinkingSpecs.forProvider(meta(model), reported).levels)
+        }
+    }
 }
