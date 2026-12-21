@@ -74,7 +74,7 @@ internal fun ThinkingBlock(
     autoExpand: Boolean = true,
     format: String? = null,
     activityCalls: List<com.androidharness.app.core.ToolCallData> = emptyList(),
-    activityResults: Map<*, com.androidharness.app.core.ChatMessage?> = emptyMap(),
+    activityResults: Map<*, com.androidharness.app.core.ChatMessage?> = emptyMap<String, com.androidharness.app.core.ChatMessage?>(),
 ) {
     if (thinking.isBlank() && !live && (reasoningTokens ?: 0) <= 0) return
     // Tiny no-summary reasoning with no segment activity is suppressed.
