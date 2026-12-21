@@ -128,6 +128,71 @@ class CacheUsageTest {
         assertNull(cacheMissReason(low(null)))
     }
 
+    @Test fun `headline excludes aux classes but cost totals keep them`() {
+        val main = row(1000, 900).copy(cacheClass = "main")
+        val compaction = row(5000, 0).copy(cacheClass = "compaction", firstDiff = "compaction")
+        val subagent = row(2000, 100).copy(cacheClass = "subagent")
+        val vision = row(1000, 0).copy(cacheClass = "vision")
+        val rows = listOf(compaction, main, subagent, vision)
+        // Headline is the main request alone, not dragged to 1000/9000.
+        val summary = cacheUsageSummary(rows)
+        assertEquals(1000, summary.input)
+        assertEquals(900, summary.cached)
+        assertEquals(90.0, summary.rate!!, 0.00001)
+        assertEquals(0, summary.misses)
+        assertEquals(0, summary.unknown)
+        // While running, a later aux row does not replace the main rate.
+        assertEquals("Cache hit · 90%", cacheIndicatorSummary(rows, running = true).label)
+        // Cost still counts every row.
+        val price = ModelsDev.CachePrices(input = 10.0, read = 1.0, write = 10.0)
+        val total = rows.sumOf { totalInputCost(it, price)!! }
+        assertEquals(totalInputCost(main, price)!! + totalInputCost(compaction, price)!! +
+            totalInputCost(subagent, price)!! + totalInputCost(vision, price)!!, total, 0.00001)
+        assertTrue(total > totalInputCost(main, price)!!)
+        // An unreported aux row does not make the headline partial.
+        val withUnknownAux = listOf(main, row(5000, 0, reported = false).copy(cacheClass = "compaction"))
+        assertEquals("Cache hit · 90%", cacheUsageSummary(withUnknownAux).label)
+        // Code and chat share the main headline; legacy null rows too.
+        val mixed = listOf(row(100, 50).copy(cacheClass = "code"), row(100, 50),
+            row(10000, 0).copy(cacheClass = "subagent"))
+        assertEquals(50.0, cacheUsageSummary(mixed).rate!!, 0.00001)
+    }
+
+    @Test fun `aux only footer headlines its own rows`() {
+        val aside = listOf(row(100, 80).copy(cacheClass = "aside"), row(100, 0).copy(cacheClass = "aside"))
+        assertEquals("Cache hit · 40%", cacheUsageSummary(aside).label)
+        assertEquals("Cache missed", cacheIndicatorSummary(aside, running = true).label)
+    }
+
+    @Test fun `aux rows are labeled and explained as their own class`() {
+        assertEquals("Compaction", cacheClassLabel(row(1, 0).copy(cacheClass = "compaction")))
+        assertEquals("Subagent", cacheClassLabel(row(1, 0).copy(cacheClass = "subagent")))
+        assertEquals("Vision", cacheClassLabel(row(1, 0).copy(cacheClass = "vision")))
+        assertNull(cacheClassLabel(row(1, 0).copy(cacheClass = "main")))
+        assertNull(cacheClassLabel(row(1, 0)))
+        // Zero-cache compaction is explained, not a main failure, even
+        // with no recorded firstDiff.
+        val zeroCompaction = cacheMissReason(row(5000, 0).copy(cacheClass = "compaction"))!!
+        assertTrue(zeroCompaction.contains("no cached tokens"))
+        assertTrue(zeroCompaction.contains("does not mean the main prefix missed"))
+        val sub = cacheMissReason(row(5000, 10).copy(cacheClass = "subagent", firstDiff = "system"))!!
+        assertTrue(sub.startsWith("Subagent request:"))
+        val vis = cacheMissReason(row(5000, 0).copy(cacheClass = "vision"))!!
+        assertTrue(vis.contains("Vision request under its own cache class"))
+    }
+
+    @Test fun `append and known rewrites get truthful wording`() {
+        fun low(diff: String) = row(300000, 4084).copy(firstDiff = diff, cacheClass = "main")
+        val append = cacheMissReason(low("append"))!!
+        assertTrue(append.contains("Only new messages were appended"))
+        assertFalse(append.contains("History changed"))
+        assertTrue(cacheMissReason(low("toolsAppend"))!!.contains("appended to the tool list"))
+        assertTrue(cacheMissReason(low("compaction"))!!.contains("compacted into a summary"))
+        assertTrue(cacheMissReason(low("shrink"))!!.contains("stepped hygiene batch"))
+        assertTrue(cacheMissReason(low("imageEvicted"))!!.contains("images were evicted"))
+        assertTrue(cacheMissReason(low("msgCount"))!!.contains("History got shorter"))
+    }
+
     @Test fun `explicit free variant rows price at zero in the dashboard path`() {
         val free = row(1_000_000, 800_000, model = "deepseek-v4.1-flash:free")
         val price = cachePricesFor(free)!!

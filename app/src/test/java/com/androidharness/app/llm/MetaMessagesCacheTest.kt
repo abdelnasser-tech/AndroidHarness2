@@ -51,7 +51,7 @@ class MetaMessagesCacheTest {
         ),
     ): JsonObject = provider.buildRequestBody(
         config(baseUrl), system, messages, tools,
-        RequestOptions(cacheKey = cacheKey, anthropicStableCache1h = true),
+        RequestOptions(cacheKey = cacheKey),
     )
 
     private fun cacheControls(element: JsonElement): List<JsonObject> = when (element) {
@@ -101,7 +101,7 @@ class MetaMessagesCacheTest {
     }
 
     @Test
-    fun `non meta anthropic metadata and ttl behavior unchanged`() {
+    fun `non meta anthropic metadata is safety hash and ttl behavior unchanged`() {
         val body = provider.buildRequestBody(
             ProviderConfig("a", "A", ProviderType.ANTHROPIC,
                 "https://api.anthropic.com", "claude-sonnet-4-6"),
@@ -111,9 +111,11 @@ class MetaMessagesCacheTest {
                 ChatMessage(role = Role.USER, text = "second ".repeat(500)),
             ),
             emptyList(),
-            RequestOptions(cacheKey = "session-xyz", anthropicStableCache1h = true),
+            RequestOptions(cacheKey = "session-xyz"),
         )
-        assertEquals("session-xyz",
+        // metadata.user_id is the per-install safety hash on this wire too,
+        // never the session id.
+        assertEquals(PromptCachePolicy.safetyIdentifier,
             body["metadata"]!!.jsonObject["user_id"]!!.jsonPrimitive.content)
         val ttls = cacheControls(body).map { it["ttl"]?.jsonPrimitive?.content }
         assertTrue(ttls.contains("1h"))
@@ -187,4 +189,47 @@ class MetaMessagesCacheTest {
         assertNull(MetaCacheOrigin.modelWarning("https://gateway.example.com", "muse-ember-1.0"))
     }
 
+
+    @Test
+    fun `broken tool pairing downgrades instead of sending unpaired blocks`() {
+        val body = body(
+            "https://api.meta.ai",
+            messages = listOf(
+                ChatMessage(role = Role.TOOL, text = "orphan result", toolCallId = "x"),
+                ChatMessage(
+                    role = Role.ASSISTANT, text = "checking",
+                    toolCalls = listOf(com.androidharness.app.core.ToolCallData("a", "read_file", "{}")),
+                ),
+                ChatMessage(role = Role.USER, text = "next"),
+            ),
+        )
+        val text = body["messages"].toString()
+        assertFalse(text.contains("tool_result"))
+        assertFalse(text.contains("tool_use"))
+        assertTrue(text.contains("orphan result"))
+    }
+
+    @Test
+    fun `native blocks replay only when tool use ids match the message`() {
+        val cfg = config("https://api.anthropic.com", "claude-sonnet-4-6")
+        fun assistantWithState(nativeId: String): ChatMessage {
+            val message = ChatMessage(
+                role = Role.ASSISTANT, text = "checking",
+                toolCalls = listOf(com.androidharness.app.core.ToolCallData("a", "read_file", "{}")),
+            )
+            val state = com.androidharness.app.core.ProviderMessageState.of(
+                cfg, "anthropic",
+                listOf(buildJsonObject {
+                    put("type", "tool_use"); put("id", nativeId); put("name", "read_file")
+                    put("input", buildJsonObject {})
+                }),
+            ).boundTo(message)
+            return message.copy(generation = com.androidharness.app.core.GenerationMetadata(state = state))
+        }
+        val matching = provider.serializeMessages(listOf(assistantWithState("a")), cfg).toString()
+        assertTrue(matching.contains("\"id\":\"a\""))
+        val stale = provider.serializeMessages(listOf(assistantWithState("stale")), cfg).toString()
+        assertFalse(stale.contains("stale"))
+        assertTrue(stale.contains("\"id\":\"a\""))
+    }
 }

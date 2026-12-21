@@ -42,6 +42,17 @@ internal object AutoCompaction {
         else (tokens.toFloat() / contextLimit.toFloat()).coerceIn(0.1f, 0.95f)
 
     /**
+     * Effective ratio when a saved ratio and a legacy absolute value both
+     * exist: the smaller of the two, so migration never raises a trigger
+     * the user had set lower in either form. Null when neither is usable.
+     */
+    fun effectiveRatio(savedRatio: Float?, legacyTokens: Int?, contextLimit: Int): Float? =
+        listOfNotNull(
+            savedRatio?.takeIf { it.isFinite() }?.coerceIn(0.1f, 0.95f),
+            legacyTokens?.let { ratioFromTokens(it, contextLimit) },
+        ).minOrNull()
+
+    /**
      * Per-chat /autocompact argument as a ratio. Accepts a fraction (0.75),
      * a percent (75 or 75%), or a legacy token amount (350K) converted
      * against [contextLimit]. Null means invalid; inherit words are handled
@@ -72,13 +83,13 @@ internal object AutoCompaction {
         return minOf(ratioTokens, ChatContextPolicy.compactAt(contextLimit, outputTokens)).coerceAtLeast(1)
     }
 
-    data class Decision(val threshold: Int, val needsCompaction: Boolean, val notice: String?)
+    data class Decision(val threshold: Int, val needsCompaction: Boolean)
 
     fun decide(summary: SummarySettings, estimateTokens: Int, contextLimit: Int,
         outputTokens: Int, messageCount: Int, force: Boolean, scale: (Int) -> Int): Decision {
         val settings = summary.validated()
         val threshold = scale(threshold(settings.tokenThreshold, contextLimit, outputTokens))
-        return Decision(threshold, shouldCompact(settings, estimateTokens, threshold, messageCount, force), null)
+        return Decision(threshold, shouldCompact(settings, estimateTokens, threshold, messageCount, force))
     }
 
     fun shouldCompact(
@@ -88,9 +99,12 @@ internal object AutoCompaction {
         messageCount: Int,
         force: Boolean = false,
     ): Boolean {
-        if (force) return true
         val settings = summary.validated()
+        // Disabled summary settings win even over overflow force-compaction:
+        // the user turned automatic summaries off. Manual /compact does not
+        // go through here and stays available.
         if (!settings.enabled) return false
+        if (force) return true
         if (estimateTokens >= tokenThreshold.coerceAtLeast(1)) return true
         return settings.byMessageCount && messageCount >= settings.messageCountThreshold
     }

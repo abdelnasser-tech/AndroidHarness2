@@ -23,6 +23,19 @@ class TaskControlTest {
         assertNull(migrated.autoCompactTokens)
         store.update("first") { it.copy(autoCompactRatio = null) }
         assertNull(TaskControlStore(folder.root).flow("first").value.autoCompactRatio)
+        // Both forms saved: the smaller trigger wins, either way round.
+        store.update("both-legacy-lower") {
+            it.copy(autoCompactRatio = 0.75f, autoCompactTokens = 350_000, maxContext = 1_000_000)
+        }
+        val legacyLower = TaskControlStore(folder.root).flow("both-legacy-lower").value
+        assertEquals(0.35f, legacyLower.autoCompactRatio)
+        assertNull(legacyLower.autoCompactTokens)
+        store.update("both-ratio-lower") {
+            it.copy(autoCompactRatio = 0.5f, autoCompactTokens = 900_000, maxContext = 1_000_000)
+        }
+        val ratioLower = TaskControlStore(folder.root).flow("both-ratio-lower").value
+        assertEquals(0.5f, ratioLower.autoCompactRatio)
+        assertNull(ratioLower.autoCompactTokens)
     }
 
     @Test fun `resume prompt resolves from the chat, then the app, then the built in text`() {

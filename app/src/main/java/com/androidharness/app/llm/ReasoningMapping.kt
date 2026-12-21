@@ -49,6 +49,41 @@ object ReasoningMapping {
         return normalized
     }
 
+    /**
+     * Top-level fields a CEL reasoning mapping must never set, change, or
+     * remove on the exact Meta origin. They carry cache routing and the
+     * per-install safety identity, which the provider body already set
+     * correctly (including any 400 strip level); a mapping that could
+     * rewrite them could leak a session id into prompt_cache_key, resurrect
+     * a stripped field, or send unknown fields on the Messages wire.
+     */
+    val PROTECTED_META_KEYS = setOf(
+        "prompt_cache_key", "prompt_cache_retention", "safety_identifier", "user", "metadata",
+    )
+
+    /**
+     * Merge, then re-assert the protected keys from the original body:
+     * present keys keep their original value, absent keys stay absent even
+     * if the patch added them. With [stripReasoningSummary] the reasoning
+     * summary subfield is also removed after the merge, so a mapping cannot
+     * resurrect it at strip level 3. An emptied reasoning object is dropped.
+     */
+    fun mergeProtected(body: JsonObject, patch: JsonObject, stripReasoningSummary: Boolean = false): JsonObject {
+        val result = merge(body, patch).toMutableMap()
+        PROTECTED_META_KEYS.forEach { key ->
+            val original = body[key]
+            if (original == null) result.remove(key) else result[key] = original
+        }
+        if (stripReasoningSummary) {
+            val reasoning = result["reasoning"] as? JsonObject
+            if (reasoning != null && reasoning.containsKey("summary")) {
+                val trimmed = reasoning - "summary"
+                if (trimmed.isEmpty()) result.remove("reasoning") else result["reasoning"] = JsonObject(trimmed)
+            }
+        }
+        return JsonObject(result)
+    }
+
     /** Recursive JSON merge; explicit null removes a field. */
     fun merge(body: JsonObject, patch: JsonObject): JsonObject {
         val result = body.toMutableMap()

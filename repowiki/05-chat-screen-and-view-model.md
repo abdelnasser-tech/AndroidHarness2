@@ -58,7 +58,7 @@ Committed messages never come from the streaming path. The stream is a separate,
   - Stream overlay: `streamingText`, `streamingThinking`, `streamingMessageId`, `streamingCommitted`, `currentTurnId`.
   - Tool activity: `runningCalls`, `codeDrafts`, `packageProgress`, `pendingApproval`, `pendingQuestion`, `pendingEnvironment`, `installingEnvironment`, `currentToolAction`, `subagentSteps`, `thinkingTiming`, `reasoningTokens`.
   - Composer content: `attachments` (image display names), `fileAttachments`, `attachmentImports`, `queuedMessage`.
-  - Per-chat limits and model: `maxContextTokens`, `autoCompactTokens`, `maxOutputTokens`, `maxIterations`, `activeProviderId`, `activeModel`, `sameModelAcrossChats`, `planning*` and `execution*` pairs.
+  - Per-chat limits and model: `maxContextTokens`, `autoCompactRatio` (with legacy `autoCompactTokens` migrated to a ratio on load), `maxOutputTokens`, `maxIterations`, `activeProviderId`, `activeModel`, `sameModelAcrossChats`, `planning*` and `execution*` pairs.
   - Derived: `activeProvider` (line 208), `effectiveModel` (line 220), `modelSelectionTarget` (line 233), `selectedProviderIdFor` and `selectedModelFor` (lines 240 and 246), and `contextUsed` (line 260), which prefers the estimator and falls back to `usage.lastInput`.
 - **`UsageStats`** (lines 56 to 71): token totals and `avgCacheHitRate`, computed as cached over total input so cache writes count as misses.
 - **`ModelSelectionTarget`** (lines 79 to 83): `ACTIVE`, `PLANNING`, `EXECUTION`, used by the header picker.

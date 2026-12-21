@@ -57,7 +57,7 @@ class GeminiProvider(
         val thinking = options.resolveThinking(config)
         val body = buildRequestBody(config, systemPrompt, messages, tools, options, thinking)
 
-        val url = config.baseUrl.trimEnd('/') +
+        val url = canonicalBaseUrl(config.baseUrl) +
             "/models/${config.model}:streamGenerateContent?alt=sse"
         val request = Request.Builder()
             .url(url)
@@ -152,13 +152,13 @@ class GeminiProvider(
         tools: List<ToolSchema>, options: RequestOptions,
         thinking: com.androidharness.app.agent.ThinkingSpecs.ResolvedThinking = options.resolveThinking(config)): JsonObject {
         val body = buildJsonObject {
-            putJsonObject("systemInstruction") {
+            if (systemPrompt.isNotBlank()) putJsonObject("systemInstruction") {
                 putJsonArray("parts") {
                     add(buildJsonObject { put("text", systemPrompt) })
                 }
             }
             putJsonArray("contents") {
-                serializeMessages(messages, config).forEach { add(it) }
+                serializeMessages(CompatHistory.normalize(messages), config).forEach { add(it) }
             }
             if (tools.isNotEmpty()) {
                 putJsonArray("tools") {
@@ -241,6 +241,15 @@ class GeminiProvider(
                     out += buildJsonObject {
                         put("role", "model")
                         val native = m.generation.state?.takeIf { it.matches(config, "gemini", m) }
+                            ?.takeIf { state ->
+                                // Replay native parts only when their function
+                                // calls are exactly this message's tool calls.
+                                val nativeNames = state.items.mapNotNull {
+                                    it["functionCall"]?.jsonObjectOrAbsent()?.get("name")
+                                        ?.jsonPrimitive?.contentOrNull
+                                }
+                                nativeNames == m.toolCalls.map { it.name } && state.items.isNotEmpty()
+                            }
                         if (native != null) put("parts", kotlinx.serialization.json.JsonArray(native.items))
                         else putJsonArray("parts") {
                             if (m.text.isNotBlank()) {
@@ -294,10 +303,12 @@ class GeminiProvider(
 
                 Role.SYSTEM -> {
                     val m = messages[i]
-                    out += buildJsonObject {
+                    if (m.text.isNotBlank()) out += buildJsonObject {
                         put("role", "user")
                         putJsonArray("parts") {
-                            add(buildJsonObject { put("text", m.text) })
+                            add(buildJsonObject {
+                                put("text", "[Note recorded by the app earlier in this conversation]\n" + m.text)
+                            })
                         }
                     }
                     i++

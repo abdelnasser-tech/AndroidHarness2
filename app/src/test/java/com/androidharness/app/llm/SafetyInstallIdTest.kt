@@ -55,7 +55,7 @@ class SafetyInstallIdTest {
     }
 
     @Test fun `meta key model hash separates truncation and punctuation collisions`() {
-        val prefix = PromptCachePolicy.prefixHash("system", listOf("tool"))
+        val prefix = PromptCachePolicy.prefixHash("system")
         // Differ only past the readable fragment.
         val longA = PromptCachePolicy.metaKey("muse-ember-1.1-variant-alpha", "chat", "main", prefix)
         val longB = PromptCachePolicy.metaKey("muse-ember-1.1-variant-beta", "chat", "main", prefix)

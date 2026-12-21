@@ -3,6 +3,8 @@ package com.androidharness.app.agent
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
 import com.androidharness.app.data.LiveModeAccess
+import com.androidharness.app.llm.ModelEntry
+import com.androidharness.app.llm.RequestOptions
 import com.androidharness.app.llm.ToolSchema
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -79,6 +81,33 @@ object LiveMode {
             putJsonArray("required") { add(kotlinx.serialization.json.JsonPrimitive("brief")) }
         },
     )
+
+    /**
+     * Request options for one Live Mode reply. cacheClass "live" is not a
+     * 24h-retention-excluded class, so Meta 24h retention follows the user
+     * toggle exactly: [metaCacheRetention24h] must come from settings, never
+     * from the RequestOptions default.
+     */
+    fun requestOptions(
+        metaCacheRetention24h: Boolean,
+        cacheKey: String? = null,
+        modelCatalogs: Map<String, List<ModelEntry>> = emptyMap(),
+    ): RequestOptions = RequestOptions(
+        maxOutputTokens = MAX_OUTPUT_TOKENS,
+        cacheKey = cacheKey,
+        cacheClass = "live",
+        metaCacheRetention24h = metaCacheRetention24h,
+        modelCatalogs = modelCatalogs,
+    )
+
+    /**
+     * [captured] live options with the user 24h-retention toggle applied.
+     * Used when the context was built elsewhere (RunManager.liveContext)
+     * without the toggle: the class is pinned to "live" for diagnostics and
+     * routing, and retention follows [metaCacheRetention24h] from settings.
+     */
+    fun withRetention(captured: RequestOptions, metaCacheRetention24h: Boolean): RequestOptions =
+        captured.copy(cacheClass = "live", cacheRoutingClass = null, metaCacheRetention24h = metaCacheRetention24h)
 
     fun briefFrom(argumentsJson: String): String? = runCatching {
         kotlinx.serialization.json.Json.parseToJsonElement(argumentsJson).jsonObject["brief"]

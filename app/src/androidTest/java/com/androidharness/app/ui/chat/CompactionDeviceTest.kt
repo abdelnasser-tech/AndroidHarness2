@@ -228,7 +228,7 @@ class CompactionDeviceTest {
             assertEquals("Preserve the goal and tool outcomes", c.sessions.session(sid)!!.compactionSummary)
             assertTrue(requests.all { body -> body["tools"] == null && body["messages"]!!.jsonArray.drop(1).all {
                 val m = it.jsonObject; m["role"]!!.jsonPrimitive.content == "user" &&
-                    m["tool_calls"] == null && m["content"]!!.jsonPrimitive.content.length <= HistoryCompactor.MAX_INPUT_CHARS
+                    m["tool_calls"] == null && m["content"]!!.jsonPrimitive.content.length <= HistoryCompactor.MAX_LARGE_INPUT_CHARS
             } })
             assertEquals(originals.map { it.id }, c.sessions.messages(sid).take(originals.size).map { it.id })
             // A second attempt on fresh history can be stopped without committing a partial summary.

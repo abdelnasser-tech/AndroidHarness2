@@ -3,6 +3,9 @@ package com.androidharness.app.agent
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
 import com.androidharness.app.core.ToolCallData
+import com.androidharness.app.llm.CacheDiagnostics
+import com.androidharness.app.llm.PromptCachePolicy
+import com.androidharness.app.llm.RequestOptions
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,6 +40,17 @@ class GoalJudgeTest {
         for (word in listOf("clear", "OFF", "stop", "cancel", "none")) assertEquals(GoalJudge.Command.Clear, GoalJudge.command(word))
         assertEquals(GoalJudge.Command.Set("all tests pass"), GoalJudge.command(" all tests pass "))
         assertEquals(GoalJudge.MAX_GOAL_CHARS, (GoalJudge.command("y".repeat(9_000)) as GoalJudge.Command.Set).text.length)
+    }
+
+    @Test fun `warm check options record aside, pin main routing, and skip 24h retention`() {
+        val captured = RequestOptions(cacheClass = "code", metaCacheRetention24h = true)
+        val warm = GoalJudge.warmOptions(captured)
+        assertEquals("aside", warm.cacheClass)
+        assertEquals("code", warm.cacheRoutingClass)
+        assertFalse(warm.metaCacheRetention24h)
+        assertFalse(PromptCachePolicy.wantsRetention(warm.cacheClass, enabled = true))
+        assertEquals("aside", CacheDiagnostics(cacheClass = warm.cacheClass).sanitized().cacheClass)
+        assertEquals(warm, GoalJudge.warmOptions(warm))
     }
 
     @Test fun `only active and blocked goals are checked`() {

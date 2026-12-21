@@ -143,23 +143,24 @@ object ModelCatalog {
         val (url, requestBuilder) = when (config.type) {
             // Responses is OpenAI-only; its model listing is identical.
             ProviderType.OPENAI_COMPAT, ProviderType.OPENAI_RESPONSES ->
-                config.baseUrl.trimEnd('/') + "/models" to
+                canonicalBaseUrl(config.baseUrl) + "/models" to
                     Request.Builder().apply { if (authed) header("Authorization", "Bearer $apiKey") }
 
             ProviderType.ANTHROPIC -> (MetaCacheOrigin.messagesModelsUrl(config.baseUrl)
-                ?: (config.baseUrl.trimEnd('/') + "/v1/models")) to
+                ?: (canonicalBaseUrl(config.baseUrl) + "/v1/models")) to
                 Request.Builder()
                     .apply { if (authed) header("x-api-key", apiKey) }
                     .header("anthropic-version", "2023-06-01")
 
             ProviderType.GEMINI ->
-                config.baseUrl.trimEnd('/') + "/models" to
+                canonicalBaseUrl(config.baseUrl) + "/models" to
                     Request.Builder().apply { if (authed) header("x-goog-api-key", apiKey) }
         }
         val rawRequest = requestBuilder.url(url).build()
         val request = when {
             config.id == HarnessProvider.ID -> HarnessProvider.anonymous(rawRequest)
-            HarnessProvider.isOpenCode(config) -> HarnessProvider.withSession(rawRequest.newBuilder(), null).build()
+            // Session header only to the exact opencode.ai HTTPS host.
+            HarnessProvider.isOpenCode(config.baseUrl) -> HarnessProvider.withSession(rawRequest.newBuilder(), null).build()
             else -> rawRequest
         }
         return ProviderHeaders.apply(request.newBuilder(), config).build()

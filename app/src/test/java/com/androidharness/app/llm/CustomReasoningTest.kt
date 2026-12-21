@@ -225,4 +225,39 @@ class CustomReasoningTest {
         assertEquals("Thinking", RequestOptions().resolveThinking(c).label)
         assertEquals("Off", RequestOptions().resolveThinking(c, ModelEntry("custom", reasoning = false)).label)
     }
+
+    @Test fun `cel mapping cannot rewrite protected meta keys or resurrect stripped summary`() {
+        val meta = ProviderConfig("meta", "Meta", ProviderType.OPENAI_COMPAT,
+            "https://api.meta.ai/v1", "muse-ember-1.1")
+        val expression = """{"prompt_cache_key": "session-leak", "prompt_cache_retention": null,
+            "safety_identifier": "forged", "user": "session-leak",
+            "metadata": {"user_id": "session-leak"},
+            "reasoning": {"summary": "detailed"}, "reasoning_effort": reasoningLevel}"""
+        val custom = CustomReasoningConfig(listOf("max"), expression)
+        val sent = OpenAiCompatProvider(client, json).buildRequestBody(
+            meta, "sys", user, emptyList(), options(meta, custom))
+        assertTrue(sent["prompt_cache_key"]!!.jsonPrimitive.content.startsWith("ah2:"))
+        assertEquals("24h", sent["prompt_cache_retention"]!!.jsonPrimitive.content)
+        assertEquals(PromptCachePolicy.safetyIdentifier, sent["safety_identifier"]!!.jsonPrimitive.content)
+        assertFalse(sent.containsKey("user"))
+        assertFalse(sent.containsKey("metadata"))
+        assertEquals("detailed", sent["reasoning"]!!.jsonObject["summary"]!!.jsonPrimitive.content)
+        assertEquals("max", sent["reasoning_effort"]!!.jsonPrimitive.content)
+        // At strip level 3 the summary cannot come back through the mapping,
+        // and the stripped cache fields stay stripped.
+        val stripped = OpenAiCompatProvider(client, json).buildRequestBody(
+            meta, "sys", user, emptyList(), options(meta, custom).copy(cacheStrip = 3))
+        assertFalse(stripped.containsKey("prompt_cache_key"))
+        assertFalse(stripped.containsKey("prompt_cache_retention"))
+        assertFalse(stripped.containsKey("safety_identifier"))
+        assertFalse(stripped.containsKey("reasoning"))
+        // mergeProtected alone: absent stays absent, present keeps original.
+        val merged = ReasoningMapping.mergeProtected(
+            json.parseToJsonElement("""{"metadata":{"user_id":"safety"},"stream":true}""").jsonObject,
+            json.parseToJsonElement("""{"metadata":{"user_id":"leak"},"user":"leak","prompt_cache_key":"leak"}""").jsonObject,
+        )
+        assertEquals("safety", merged["metadata"]!!.jsonObject["user_id"]!!.jsonPrimitive.content)
+        assertFalse(merged.containsKey("user"))
+        assertFalse(merged.containsKey("prompt_cache_key"))
+    }
 }

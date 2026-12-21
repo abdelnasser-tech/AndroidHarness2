@@ -110,9 +110,10 @@ class OpenAiResponsesProvider(
         options: RequestOptions,
     ): Request {
         val requestBuilder = Request.Builder()
-            .url(config.baseUrl.trimEnd('/') + "/responses")
+            .url((MetaCacheOrigin.normalize(config.baseUrl) ?: canonicalBaseUrl(config.baseUrl)) + "/responses")
             .header("Authorization", "Bearer $apiKey")
-        if (HarnessProvider.isOpenCode(config)) {
+        // Session header only to the exact opencode.ai HTTPS host.
+        if (HarnessProvider.isOpenCode(config.baseUrl)) {
             HarnessProvider.withSession(requestBuilder, options.cacheKey)
         }
         return ProviderHeaders.apply(requestBuilder, config, options.debugAttempt, options.debugKeySlot, options.debugGroup, options.cacheKey).post(body).build()
@@ -140,13 +141,16 @@ class OpenAiResponsesProvider(
             if (options.cacheStrip < 2) {
                 put("prompt_cache_key", PromptCachePolicy.metaKey(
                     config.model, "responses", options.cacheRoutingClass ?: options.cacheClass,
-                    PromptCachePolicy.prefixHash(systemPrompt, tools.map { it.name }),
+                    PromptCachePolicy.prefixHash(systemPrompt),
                 ))
             }
             if (options.cacheStrip < 1 && PromptCachePolicy.wantsRetention(options.cacheClass, options.metaCacheRetention24h)) {
                 put("prompt_cache_retention", "24h")
             }
-            put("safety_identifier", PromptCachePolicy.safetyIdentifier)
+            // Strip level 2 removes the key and the safety identifier.
+            if (options.cacheStrip < 2) {
+                put("safety_identifier", PromptCachePolicy.safetyIdentifier)
+            }
         } else {
             options.cacheKey?.takeIf { PromptCachePolicy.supportsKey(config.baseUrl) }?.let { key ->
                 val cleanKey = key.take(64)
@@ -162,10 +166,14 @@ class OpenAiResponsesProvider(
         // reasoning summary, so request one on Meta even when effort is
         // left at the model default (Ember/Wonder default to max).
         val metaSummary = PromptCachePolicy.isMeta(config.baseUrl) && thinking.effort != "none"
-        if (thinking.effort != null || metaSummary) {
+        // Strip level 3 removes the reasoning summary field. With no
+        // explicit effort there is then no reasoning object at all, rather
+        // than an empty one, and no encrypted-content include either.
+        val summaryStripped = PromptCachePolicy.isMeta(config.baseUrl) && options.cacheStrip >= 3
+        if (thinking.effort != null || (metaSummary && !summaryStripped)) {
             putJsonObject("reasoning") {
                 thinking.effort?.let { put("effort", it) }
-                if (thinking.effort != "none") put(
+                if (thinking.effort != "none" && !summaryStripped) put(
                     "summary",
                     if (metaSummary) options.metaReasoningSummary.wireValue else "auto",
                 )
@@ -173,7 +181,7 @@ class OpenAiResponsesProvider(
             if (thinking.effort != "none") putJsonArray("include") { add(kotlinx.serialization.json.JsonPrimitive("reasoning.encrypted_content")) }
         }
         putJsonArray("input") {
-            messages.forEach { message -> serializeMessage(message, config).forEach { add(it) } }
+            serializeMessages(CompatHistory.normalize(messages), config).forEach { add(it) }
         }
         if (tools.isNotEmpty()) {
             putJsonArray("tools") {
@@ -191,7 +199,61 @@ class OpenAiResponsesProvider(
     })
 
     /**
-     * One chat message → zero or more Responses input items. Tool calls and
+     * Whole-history serialization. Tool result images are deferred until
+     * after every function_call_output of the exchange: a user image item
+     * interleaved between parallel outputs breaks strict pairing checks
+     * and returns a generic HTTP 400. The deferred item labels each image
+     * with its tool_call_id in attachment order.
+     */
+    internal fun serializeMessages(messages: List<ChatMessage>, config: ProviderConfig): List<JsonObject> {
+        val out = mutableListOf<JsonObject>()
+        var i = 0
+        while (i < messages.size) {
+            if (messages[i].role != Role.TOOL) {
+                out += serializeMessage(messages[i], config)
+                i++
+                continue
+            }
+            val results = mutableListOf<ChatMessage>()
+            while (i < messages.size && messages[i].role == Role.TOOL) results += messages[i++]
+            results.forEach { result ->
+                out += buildJsonObject {
+                    put("type", "function_call_output")
+                    put("call_id", result.toolCallId ?: "")
+                    put("output", result.text)
+                }
+            }
+            val images = results.flatMap { result ->
+                result.imageData.mapIndexed { index, image ->
+                    Triple(result, index, image)
+                }
+            }
+            if (images.isNotEmpty()) {
+                out += buildJsonObject {
+                    put("role", "user")
+                    putJsonArray("content") {
+                        add(buildJsonObject {
+                            put("type", "input_text")
+                            put("text", "Images actually attached by the preceding tools, in this exact attachment order. " +
+                                images.mapIndexed { position, (result, index, _) ->
+                                    "Image ${position + 1}: tool_call_id=${result.toolCallId}, tool=${result.toolName}, attachment_index=${index + 1}"
+                                }.joinToString("; "))
+                        })
+                        images.forEach { (_, _, image) ->
+                            add(buildJsonObject {
+                                put("type", "input_image")
+                                put("image_url", "data:${image.mime};base64,${image.base64}")
+                            })
+                        }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * One chat message to zero or more Responses input items. Tool calls and
      * their results are standalone items (`function_call` / `function_call_output`),
      * which is also the replay shape the API expects back.
      */
@@ -215,7 +277,12 @@ class OpenAiResponsesProvider(
         })
 
         Role.ASSISTANT -> buildList {
-            m.generation.state?.takeIf { it.matches(config, "responses", m) }?.items?.let { addAll(it) }
+            // Replay reasoning items only. A legacy or corrupt state that
+            // also carries function_call items would duplicate the calls
+            // serialized below and break pairing.
+            m.generation.state?.takeIf { it.matches(config, "responses", m) }?.items
+                ?.filter { it["type"]?.jsonPrimitive?.contentOrNull == "reasoning" }
+                ?.let { addAll(it) }
             if (m.text.isNotBlank()) {
                 add(buildJsonObject {
                     put("role", "assistant")
@@ -237,36 +304,20 @@ class OpenAiResponsesProvider(
             }
         }
 
-        Role.TOOL -> buildList {
-            // Tool outputs are string-only; images must ride in their own user
-            // message item. A bare top-level input_image item 400s on strict
-            // gateways ("did not match any supported type").
-            add(buildJsonObject {
-                put("type", "function_call_output")
-                put("call_id", m.toolCallId ?: "")
-                put("output", m.text)
-            })
-            if (m.imageData.isNotEmpty()) {
-                add(buildJsonObject {
-                    put("role", "user")
-                    putJsonArray("content") {
-                        m.imageData.forEach { image ->
-                            add(buildJsonObject {
-                                put("type", "input_image")
-                                put("image_url", "data:${image.mime};base64,${image.base64}")
-                            })
-                        }
-                    }
-                })
-            }
-        }
+        Role.TOOL -> listOf(buildJsonObject {
+            put("type", "function_call_output")
+            put("call_id", m.toolCallId ?: "")
+            put("output", m.text)
+        })
 
+        // History system notes ride as labeled user items, never as a
+        // second instructions field and never as raw user instructions.
         Role.SYSTEM -> listOf(buildJsonObject {
             put("role", "user")
             putJsonArray("content") {
                 add(buildJsonObject {
                     put("type", "input_text")
-                    put("text", m.text)
+                    put("text", "[Note recorded by the app earlier in this conversation]\n" + m.text)
                 })
             }
         })

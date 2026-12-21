@@ -27,7 +27,7 @@
 | :--- | :--- | :--- |
 | `/clear` | `CLEAR` | Emits `NavEvent.NewChat`; no agent text. |
 | `/compact` | `COMPACT` | Runs `forceCompact`; refused while busy or while a run is starting. |
-| `/autocompact`, `/auto-compact`, `/auto_compact`, `/auto compact` | `AUTO_COMPACT` | Blank shows the threshold; `default` or `reset` clears the per-chat override; otherwise `AutoCompaction.parse` must return a token count. |
+| `/autocompact`, `/auto-compact`, `/auto_compact`, `/auto compact` | `AUTO_COMPACT` | Blank shows the current trigger; `default`, `reset`, or `auto` clears the per-chat override; otherwise the argument must parse as a summary ratio from 0.1 to 0.95 or a percent such as `75%` (`AutoCompaction.parseRatio`). |
 | `/cost` | `COST` | Opens the cost dialog. |
 | `/doctor` | `DOCTOR` | `agentText` is `DOCTOR_PROMPT`, a 16-section self-test covering files, sandbox, patches, shell, background, git, web, subagents, memory, skills, symlinks and regressions. |
 | `/init` | `INIT` | `agentText` is `INIT_PROMPT`: explore the workspace and write or improve `AGENTS.md`. |
@@ -133,7 +133,7 @@ The composer shows the skill as a removable badge (`MessageComposer.kt:293-317`)
 
 - Slash commands are Code-only. In a Chat conversation, everything except `/btw` is plain text.
 - `/clear` and the other local commands work while a run is active. `/compact` is the exception and is refused while busy or starting.
-- `/autocompact` with an unparsable argument returns an error and does not change the override. With no argument it only reports the current threshold.
+- `/autocompact` with an unparsable or out-of-range argument returns an error and does not change the override. With no argument it only reports the current trigger.
 - `/plan` always expands through the skill when available; a missing skill does not fail the command because of the fallback prompt.
 - An unknown slash command sets an error and leaves the composer text intact.
 - `pickAction` sends a snippet immediately only when the user already typed something after the command; otherwise it inserts `/name ` for further editing.

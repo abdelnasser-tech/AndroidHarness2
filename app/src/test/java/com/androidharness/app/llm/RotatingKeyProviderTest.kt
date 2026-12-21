@@ -49,6 +49,21 @@ class RotatingKeyProviderTest {
         }
     }
 
+    @Test fun usageIsStampedWithTheKeyThatActuallyServedAfterFailover() = runBlocking {
+        val rotating = RotatingKeyProvider(provider { key ->
+            if (key == "alpha-key") emit(StreamEvent.Failure("rejected", 401))
+            else {
+                emit(StreamEvent.Batch(listOf(StreamEvent.TextDelta("ok"), StreamEvent.Usage(10, 2))))
+                emit(StreamEvent.Done())
+            }
+        }, { pool(false) })
+        val events = rotating.streamChat(config, "ignored", "", emptyList(), emptyList(), RequestOptions()).toList()
+        val usage = events.filterIsInstance<StreamEvent.Batch>().flatMap { it.events }
+            .filterIsInstance<StreamEvent.Usage>().single()
+        assertEquals("b", usage.keyId)
+        assertEquals(1, usage.keySlot)
+    }
+
     @Test fun exhaustionIsBoundedAndFailureMessagesNeverRevealAnySavedKey() = runBlocking {
         var calls = 0
         val rotating = RotatingKeyProvider(provider { calls++; emit(StreamEvent.Failure("alpha-key / beta-key", 401)) }, { pool(false) })
@@ -93,5 +108,20 @@ class RotatingKeyProviderTest {
         val job = launch { rotating.streamChat(config, "ignored", "", emptyList(), emptyList(), RequestOptions()).collect() }
         started.await(); job.cancelAndJoin()
         assertTrue(cancelled); assertEquals(1, calls)
+    }
+
+    @Test fun orderedKeysWithMetaBaseUrlDoesNotAdvanceRotationCursor() {
+        val providerId = "catalog-meta-${System.nanoTime()}"
+        val meta = "https://api.meta.ai/v1"
+        repeat(3) {
+            assertEquals(listOf("alpha-key", "beta-key"),
+                RotatingKeyProvider.orderedKeys(providerId, pool(), meta).map { it.value })
+        }
+        // The cursor never moved, so the first non-Meta ordering still
+        // starts at the first key and only then rotates.
+        assertEquals(listOf("alpha-key", "beta-key"),
+            RotatingKeyProvider.orderedKeys(providerId, pool(), "https://gateway.example.com/v1").map { it.value })
+        assertEquals(listOf("beta-key", "alpha-key"),
+            RotatingKeyProvider.orderedKeys(providerId, pool(), "https://gateway.example.com/v1").map { it.value })
     }
 }

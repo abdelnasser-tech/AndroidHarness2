@@ -809,21 +809,22 @@ class SettingsRepository(private val context: Context) {
             debugConsolePersist = prefs[Keys.DEBUG_CONSOLE_PERSIST] ?: false,
             debugConsoleConsent = prefs[Keys.DEBUG_CONSOLE_CONSENT] ?: false,
             summaryEnabled = prefs[Keys.SUMMARY_ENABLED] ?: true,
+            // A saved ratio and a legacy absolute value can both be present
+            // (the ratio was saved before the absolute setting was removed,
+            // or the other way round). The smaller trigger wins, computed
+            // the same way on every load. There is no safe persist-once hook
+            // in this flow, so the legacy key stays until the user changes
+            // the ratio or restores a backup, both of which clear it; until
+            // then the legacy value keeps tracking the configured context.
             summaryTokenThreshold = AppSettings.sanitizeSummaryTokenThreshold(
-                prefs[Keys.SUMMARY_TOKEN_THRESHOLD] ?: legacyAutoCompactRatio(prefs)
+                com.androidharness.app.agent.AutoCompaction.effectiveRatio(
+                    prefs[Keys.SUMMARY_TOKEN_THRESHOLD], prefs[Keys.AUTO_COMPACT],
+                    prefs[Keys.MAX_CONTEXT] ?: AppSettings.DEFAULT_MAX_CONTEXT)
                 ?: AppSettings.DEFAULT_SUMMARY_TOKEN_THRESHOLD),
             summaryByMessageCount = prefs[Keys.SUMMARY_BY_MESSAGE_COUNT] ?: false,
             summaryMessageCountThreshold = AppSettings.sanitizeSummaryMessageCountThreshold(
                 prefs[Keys.SUMMARY_MESSAGE_COUNT_THRESHOLD] ?: AppSettings.DEFAULT_SUMMARY_MESSAGE_COUNT_THRESHOLD),
         )
-    }
-
-    /** Old absolute auto-compact value as a ratio, only when no summary ratio was ever saved. */
-    private fun legacyAutoCompactRatio(prefs: Preferences): Float? {
-        val tokens = prefs[Keys.AUTO_COMPACT] ?: return null
-        if (tokens <= 0) return null
-        val context = prefs[Keys.MAX_CONTEXT] ?: AppSettings.DEFAULT_MAX_CONTEXT
-        return (tokens.toFloat() / context.coerceAtLeast(1)).coerceIn(0.1f, 0.95f)
     }
 
     suspend fun restorePortable(s: AppSettings) {
@@ -954,10 +955,13 @@ class SettingsRepository(private val context: Context) {
             p[Keys.CAVEMAN_INTENSITY] = s.cavemanIntensity.name
             p[Keys.CAVEMAN_WENYAN] = s.cavemanWenyan
             p[Keys.SUMMARY_ENABLED] = s.summaryEnabled
+            // Backup restore migrates once and persists: the smaller of the
+            // saved ratio and the legacy absolute value, with the legacy key
+            // removed above so the migrated ratio is final.
             p[Keys.SUMMARY_TOKEN_THRESHOLD] = AppSettings.sanitizeSummaryTokenThreshold(
-                if (s.autoCompactTokens > 0 && s.summaryTokenThreshold == AppSettings.DEFAULT_SUMMARY_TOKEN_THRESHOLD)
-                    (s.autoCompactTokens.toFloat() / s.maxContextTokens.coerceAtLeast(1)).coerceIn(0.1f, 0.95f)
-                else s.summaryTokenThreshold)
+                com.androidharness.app.agent.AutoCompaction.effectiveRatio(
+                    s.summaryTokenThreshold, s.autoCompactTokens, s.maxContextTokens)
+                ?: AppSettings.DEFAULT_SUMMARY_TOKEN_THRESHOLD)
             p[Keys.SUMMARY_BY_MESSAGE_COUNT] = s.summaryByMessageCount
             p[Keys.SUMMARY_MESSAGE_COUNT_THRESHOLD] =
                 AppSettings.sanitizeSummaryMessageCountThreshold(s.summaryMessageCountThreshold)
@@ -1648,6 +1652,9 @@ class SettingsRepository(private val context: Context) {
         if (!threshold.isFinite()) return
         context.settingsStore.edit {
             it[Keys.SUMMARY_TOKEN_THRESHOLD] = AppSettings.sanitizeSummaryTokenThreshold(threshold)
+            // An explicit ratio replaces any legacy absolute value, so the
+            // load-time migration cannot keep overriding the user's choice.
+            it.remove(Keys.AUTO_COMPACT)
         }
     }
 

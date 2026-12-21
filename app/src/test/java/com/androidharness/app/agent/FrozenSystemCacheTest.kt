@@ -81,15 +81,18 @@ class FrozenSystemCacheTest {
     }
 
     @Test
-    fun `logger first diff pinpoints system tools and tail`() {
+    fun `logger first diff strips tail and reports append not mutation`() {
         val tool = ToolSchema("read_file", "read", buildJsonObject { put("type", "object") })
         val history = listOf(ChatMessage(Role.USER, "hi"))
         val tail = ChatMessage(Role.USER, "<harness-context>memory v1</harness-context>", ephemeral = true)
         val prev = CachePrefixLogger.snapshot("# Rules\nstable", listOf(tool), history + tail)
 
+        // A changed volatile tail is not a history change: the stable
+        // prefix is identical, so the diff is none, never msg[1](tail).
         val sameSystemNewTail = history + tail.copy(text = "<harness-context>memory v2</harness-context>")
         val current = CachePrefixLogger.snapshot("# Rules\nstable", listOf(tool), sameSystemNewTail)
-        assertEquals("msg[1](USER(tail))", CachePrefixLogger.firstDiff(prev, current, sameSystemNewTail))
+        assertEquals("none", CachePrefixLogger.firstDiff(prev, current, sameSystemNewTail))
+        assertEquals(prev.messageHashes, current.messageHashes)
 
         val changedSystem = CachePrefixLogger.snapshot("# Rules\nchanged", listOf(tool), history + tail)
         assertEquals("system§Rules", CachePrefixLogger.firstDiff(prev, changedSystem, history + tail))
@@ -98,9 +101,144 @@ class FrozenSystemCacheTest {
             listOf(tool.copy(description = "read v2")), history + tail)
         assertEquals("tools", CachePrefixLogger.firstDiff(prev, changedTools, history + tail))
 
-        val appended = history + ChatMessage(Role.ASSISTANT, "hello") + tail
+        // Previous is a strict prefix: append, no history-change alarm,
+        // even though the tail also moved.
+        val appended = history + ChatMessage(Role.ASSISTANT, "hello") +
+            tail.copy(text = "<harness-context>memory v3</harness-context>")
         val appendedSnap = CachePrefixLogger.snapshot("# Rules\nstable", listOf(tool), appended)
-        assertTrue(CachePrefixLogger.firstDiff(prev, appendedSnap, appended).startsWith("msg["))
+        assertEquals("append", CachePrefixLogger.firstDiff(prev, appendedSnap, appended))
+
+        // A mutation inside the overlapping prefix still pinpoints it.
+        val mutated = listOf(ChatMessage(Role.USER, "hi edited"),
+            ChatMessage(Role.ASSISTANT, "hello")) + tail
+        val mutatedSnap = CachePrefixLogger.snapshot("# Rules\nstable", listOf(tool), mutated)
+        assertEquals("msg[0](USER)", CachePrefixLogger.firstDiff(prev, mutatedSnap, mutated))
+
+        // Pure shrinkage with no overlap mutation is a count change.
+        val longer = CachePrefixLogger.snapshot("# Rules\nstable", listOf(tool),
+            history + ChatMessage(Role.ASSISTANT, "hello"))
+        assertEquals("msgCount(2->1)", CachePrefixLogger.firstDiff(longer, prev, history))
+    }
+
+    @Test
+    fun `snapshot hashes cover wire fields tools order and system order`() {
+        val base = ChatMessage(Role.TOOL, "out", toolCallId = "c1", toolName = "read_file")
+        fun snap(m: ChatMessage) = CachePrefixLogger.snapshot("sys", emptyList(), listOf(m))
+        val baseSnap = snap(base)
+        // Each field alone must move the message hash.
+        assertTrue(snap(base.copy(toolCallId = "c2")).messageHashes != baseSnap.messageHashes)
+        assertTrue(snap(base.copy(toolName = "write_file")).messageHashes != baseSnap.messageHashes)
+        assertTrue(snap(base.copy(isError = true)).messageHashes != baseSnap.messageHashes)
+        assertTrue(snap(base.copy(thinking = "hmm")).messageHashes != baseSnap.messageHashes)
+        val image = com.androidharness.app.core.ImageData("image/png", "AAAA")
+        assertTrue(snap(base.copy(imageData = listOf(image))).messageHashes != baseSnap.messageHashes)
+        assertTrue(snap(base.copy(imageData = listOf(image.copy(base64 = "BBBB")))).messageHashes !=
+            snap(base.copy(imageData = listOf(image))).messageHashes)
+        assertTrue(snap(base.copy(imageData = listOf(image.copy(base64 = "AAAAAA")))).messageHashes !=
+            snap(base.copy(imageData = listOf(image))).messageHashes)
+
+        // Tools hash in wire order: reordering is a wire change, and a
+        // strict-prefix extension is toolsAppend, not a generic rewrite.
+        val a = ToolSchema("a_tool", "a", buildJsonObject { })
+        val b = ToolSchema("b_tool", "b", buildJsonObject { })
+        val ab = CachePrefixLogger.snapshot("sys", listOf(a, b), emptyList())
+        val ba = CachePrefixLogger.snapshot("sys", listOf(b, a), emptyList())
+        assertEquals("tools", CachePrefixLogger.firstDiff(ab, ba, emptyList()))
+        val aOnly = CachePrefixLogger.snapshot("sys", listOf(a), emptyList())
+        assertEquals("toolsAppend", CachePrefixLogger.firstDiff(aOnly, ab, emptyList()))
+
+        // Duplicate and reordered system headings are visible.
+        val dup = CachePrefixLogger.snapshot("# A\none\n# A\ntwo", emptyList(), emptyList())
+        val dupChanged = CachePrefixLogger.snapshot("# A\none\n# A\nchanged", emptyList(), emptyList())
+        assertTrue(CachePrefixLogger.firstDiff(dup, dupChanged, emptyList()).startsWith("system"))
+        val ordered = CachePrefixLogger.snapshot("# A\none\n# B\ntwo", emptyList(), emptyList())
+        val reordered = CachePrefixLogger.snapshot("# B\ntwo\n# A\none", emptyList(), emptyList())
+        assertTrue(CachePrefixLogger.firstDiff(ordered, reordered, emptyList()).startsWith("system"))
+    }
+
+    @Test
+    fun `keepalive record does not overwrite main snapshot`() {
+        val session = "keepalive-session"
+        CachePrefixLogger.clearSession(session)
+        val history = listOf(ChatMessage(Role.USER, "hi"), ChatMessage(Role.ASSISTANT, "hello"))
+        CachePrefixLogger.record(session, "# Rules\nstable", emptyList(), history, identity = "id1")
+        // Ping with the keepalive tail appended ephemerally: diffs clean
+        // against main and leaves the main slot describing the main list.
+        val ping = history + ChatMessage(Role.USER, "Cache keepalive. Reply OK.", ephemeral = true)
+        assertEquals("none", CachePrefixLogger.record(session, "# Rules\nstable",
+            emptyList(), ping, identity = "id1", kind = "keepalive"))
+        assertEquals("none", CachePrefixLogger.lastFirstDiff(session, "keepalive"))
+        // Next main request appends to the main history: still append,
+        // proving the ping never became the main baseline.
+        val next = history + ChatMessage(Role.USER, "again")
+        assertEquals("append", CachePrefixLogger.record(session, "# Rules\nstable",
+            emptyList(), next, identity = "id1"))
+        CachePrefixLogger.clearSession(session)
+    }
+
+    @Test
+    fun `supersede re-record diffs against last sent and labels compaction`() {
+        val session = "supersede-session"
+        CachePrefixLogger.clearSession(session)
+        val history = listOf(ChatMessage(Role.USER, "hi"), ChatMessage(Role.ASSISTANT, "hello"),
+            ChatMessage(Role.USER, "more"))
+        CachePrefixLogger.record(session, "# Rules\nstable", emptyList(), history, identity = "id1")
+        // Recorded before the compaction decision, then compaction folds
+        // history and the actually-sent list is re-recorded superseding.
+        CachePrefixLogger.record(session, "# Rules\nstable", emptyList(),
+            history + ChatMessage(Role.USER, "unsent"), identity = "id1")
+        val compacted = listOf(ChatMessage(Role.SYSTEM, "summary"),
+            ChatMessage(Role.USER, "more"))
+        assertEquals("compaction", CachePrefixLogger.record(session, "# Rules\nstable",
+            emptyList(), compacted, identity = "id1",
+            changeLabel = "compaction", supersede = true))
+        // The compacted list is now the baseline for the next append.
+        assertEquals("append", CachePrefixLogger.record(session, "# Rules\nstable",
+            emptyList(), compacted + ChatMessage(Role.ASSISTANT, "ok"), identity = "id1"))
+        CachePrefixLogger.clearSession(session)
+    }
+
+    @Test
+    fun `change labels explain rewrites but never override append`() {
+        val session = "label-session"
+        CachePrefixLogger.clearSession(session)
+        val toolMsg = ChatMessage(Role.TOOL, "x".repeat(5000), toolCallId = "c1", toolName = "read_file")
+        val history = listOf(ChatMessage(Role.USER, "hi"), toolMsg)
+        CachePrefixLogger.record(session, "sys", emptyList(), history, identity = "id1")
+        val shrunk = listOf(history[0], toolMsg.copy(text = "x".repeat(100)))
+        assertEquals("shrink", CachePrefixLogger.hygieneChangeLabel(history, shrunk))
+        assertEquals("shrink", CachePrefixLogger.record(session, "sys", emptyList(), shrunk,
+            identity = "id1", changeLabel = CachePrefixLogger.hygieneChangeLabel(history, shrunk)))
+        // Image eviction labels the same way.
+        val withImage = shrunk[1].copy(imageData = listOf(
+            com.androidharness.app.core.ImageData("image/png", "AAAA")))
+        val imaged = listOf(shrunk[0], withImage)
+        CachePrefixLogger.record(session, "sys", emptyList(), imaged, identity = "id1")
+        val stripped = listOf(shrunk[0], withImage.copy(imageData = emptyList()))
+        assertEquals("imageEvicted", CachePrefixLogger.hygieneChangeLabel(imaged, stripped))
+        assertEquals("imageEvicted", CachePrefixLogger.record(session, "sys", emptyList(), stripped,
+            identity = "id1", changeLabel = "imageEvicted"))
+        // A label cannot turn a pure append into a rewrite alarm.
+        assertEquals("append", CachePrefixLogger.record(session, "sys", emptyList(),
+            stripped + ChatMessage(Role.USER, "next"), identity = "id1", changeLabel = "shrink"))
+        assertEquals(null, CachePrefixLogger.hygieneChangeLabel(history, history))
+        CachePrefixLogger.clearSession(session)
+    }
+
+    @Test
+    fun `frozen system survives compaction and skill names cannot alias`() = runBlocking {
+        val cache = FrozenSystemCache()
+        var builds = 0
+        val before = cache.getOrBuild("s1", inputs()) { builds++; "stable system" }
+        // Compaction changes history, not SystemKeyInputs, and must not
+        // invalidate: same inputs return the identical frozen text.
+        val afterCompaction = cache.getOrBuild("s1", inputs()) { builds++; "rebuilt" }
+        assertEquals(before, afterCompaction)
+        assertEquals(1, builds)
+        assertNotEquals(
+            FrozenSystemCache.buildKey(inputs().copy(enabledSkillNames = listOf("a,b"))),
+            FrozenSystemCache.buildKey(inputs().copy(enabledSkillNames = listOf("a", "b"))),
+        )
     }
 
     @Test

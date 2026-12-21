@@ -8,7 +8,7 @@ Three layers cooperate. `ContextHygiene` trims what is sent but never what is st
 
 - **`ContextHygiene`**: model-facing slice selection, stale tool truncation, image budget, image stripping, and summary message construction.
 - **`HistoryCompactor`**: chunked, multi-round summarization with strict validation of the model output.
-- **`AutoCompaction`**: parses the configured threshold and resolves the fallback 80% policy.
+- **`AutoCompaction`**: resolves the summary ratio trigger and the optional message-count trigger. The ratio is the only context-size trigger.
 - **`ChatContextPolicy`**: chat-specific context ceiling and output reserve.
 - **`ContextUsageDialog`**: context meter, prompt breakdown, session token totals, cache hit rate, and cost estimate.
 - **`ChatThinkingMetrics`**: reasoning token and duration label above a turn.
@@ -28,7 +28,7 @@ flowchart TD
     I --> E
 ```
 
-Every iteration calls `shrinkToolResults` before building the request (`AgentEngine.kt` lines 431 to 433). `estimateContext` then runs on the pruned list (lines 484 to 485). The threshold comes from `ChatContextPolicy.compactAt` for chat or `AutoCompaction.threshold` for Code (lines 486 to 487). When crossed, `compact` summarizes and replaces the head of the working list. The stored transcript is untouched except for the compaction boundary and the user-visible notice.
+Every iteration calls `shrinkToolResults` before building the request. `estimateContext` then runs on the pruned list, and `AutoCompaction.decide` compares the estimate with the ratio trigger for the run's context limit. The message-count trigger, when enabled, counts non-ephemeral, non-system messages after the last compaction summary. When either trigger fires, `compact` summarizes and replaces the head of the working list. The stored transcript is untouched except for the compaction boundary and the user-visible notice.
 
 ## Token Estimation
 
@@ -51,11 +51,12 @@ Every iteration calls `shrinkToolResults` before building the request (`AgentEng
 - `limit(configured, modelLimit, local)` returns the minimum of 250,000, the configured value (only honored for local models, otherwise `LIMIT`), and the model catalog context length when positive.
 - `compactAt(limit, output)` reserves `max(limit / 20, output)`, capped at half the limit, and returns `limit - reserve`.
 
-`AutoCompaction` (`AutoCompaction.kt` lines 6 to 27):
+`AutoCompaction` (`AutoCompaction.kt`):
 
-- `parse("auto")` returns 0, meaning inherit the percentage policy.
-- `parse` accepts a number with optional `k`, `m`, `thousand`, or `million` suffix, converts with `BigDecimal`, rejects values below 1,024, and rejects overflow.
-- `threshold(configured, contextLimit, outputTokens)` returns 80% of the context limit when `configured <= 0`, otherwise the smaller of the configured value and `ChatContextPolicy.compactAt`.
+- `SummarySettings` carries `enabled`, the summary ratio `tokenThreshold` (internal name; the UI and agent catalog call it the summary ratio, key `summary_ratio`), `byMessageCount`, and `messageCountThreshold`. The ratio defaults to 0.75 and clamps to 0.1 to 0.95; the message count clamps to 1 to 100.
+- `threshold(ratio, contextLimit, outputTokens)` returns the ratio share of the context limit, capped by `ChatContextPolicy.compactAt` so reply headroom always remains.
+- `shouldCompact` fires on the ratio trigger, or on the message-count trigger when it is enabled and the messages since the last compaction summary reach the count. A disabled summary setting blocks both; a forced `/compact` still runs.
+- `parseRatio` reads a per-chat `/autocompact` argument as a fraction (`0.75`) or a percent (`75` or `75%`). Legacy token-count values stored by older versions migrate to a ratio of the context limit on load, both for the app setting and for a per-chat override; they are not a live setting.
 
 Chat gets one extra rule: when the remaining history still exceeds the threshold after compaction, the turn stops with "The latest message is too large for the available context" (`AgentEngine.kt` lines 502 to 505).
 
@@ -87,7 +88,7 @@ Compaction is two phase so a concurrent edit cannot be summarized and then silen
 `AgentEngine.compact` (`AgentEngine.kt` lines 1924 to 1964):
 
 1. Start with `keepCount = min(8, size)`.
-2. `retainedBudget` is half the context limit for chat, half the compact threshold for Code.
+2. `retainedBudget` is a quarter of the compact threshold, leaving room below the trigger for the summary and continued work.
 3. Reduce `keepCount` while the estimated tail still exceeds that budget, never below one message.
 4. Expand `keepCount` while the boundary message is a `TOOL` row, so a tool call and its result are not split.
 5. If nothing is older, emit a size error and return null.
@@ -96,19 +97,20 @@ Compaction is two phase so a concurrent edit cannot be summarized and then silen
 
 Errors are wrapped: chat says the message is too large, Code says the chat is too large and suggests `/compact`, and both keep the existing history.
 
-`HistoryCompactor` (`HistoryCompactor.kt` lines 12 to 121):
+`HistoryCompactor` (`HistoryCompactor.kt`):
 
-- `MAX_INPUT_CHARS = 24_000`.
-- Output budget is `min(1500, maxContextTokens / 8)`.
-- Input limit is `min(24_000, (maxContextTokens - output - 1_024) / 3)`, requiring at least 1,024 tokens.
-- Each chunk is summarized with `ThinkingLevel.OFF` and the session cache key. Tool-call output is rejected as a failure. A summary over 12,000 characters fails.
-- `Done` is required, and the finish reason must not be `length`, `max_tokens`, `content_filter`, `tool_calls`, or `tool_use`.
+- Input chunks are capped by the summary model's context: at most 160,000 transcript characters, and less when that context is smaller. A context too small to leave a usable chunk fails with a message naming the problem.
+- Output budget is at most 16,384 tokens and at most an eighth of the summary model's context.
+- One compaction makes at most 24 summary requests (`MAX_REQUESTS`). Passing the cap stops compaction and keeps history instead of billing in a loop.
+- Each chunk is summarized with thinking off and the session cache key. Tool-call output is rejected as a failure, and a stream that ends without `Done` fails.
+- Split-then-omit: a reply cut by the output budget, an empty reply, or a content-filtered segment is split in half and retried smaller. An empty or filtered segment that still fails at minimum size becomes an explicit omission note in the summary instead of failing the whole compaction; a budget cut at minimum size still fails.
+- Capped accept: a summary over 24,000 characters gets one bounded compression pass. If that pass fails or the result stays large, the summary is accepted capped at 48,000 characters instead of discarding the compaction.
 - Multiple chunks are merged in rounds of at most 8. Each round must reduce either the chunk count or total characters, otherwise compaction fails rather than looping.
 - `transcriptChunks` skips prior compaction notices and error rows, tags each message with its role and tool name, emits tool call arguments, and replaces image bytes with a marker. The chunker avoids splitting surrogate pairs.
 
 ## Chat-Specific Policy
 
-Chat uses `ChatContextPolicy` for both the limit and the trigger (`AgentEngine.kt` lines 330 to 331 and 486). Chat compaction is allowed even when the working list has a single message, because a single oversized user message still needs summarizing; Code requires more than one message (line 489). Chat compaction output is generated with `isChat = true`, which changes the retained budget to the full context limit rather than the compact threshold.
+Chat uses `ChatContextPolicy` for its context ceiling (250,000 tokens at most), and the same summary ratio and message-count triggers as Code, applied to that ceiling. Chat compaction is allowed even when the working list has a single message, because a single oversized user message still needs summarizing; Code requires more than one message.
 
 The chat system prompt also differs. `chatSystemPrompt` adds research depth, image frequency, optional agent policy, user instructions inside the personalization switch, the web search backend note, and the saved memory block (`AgentEngine.kt` lines 2152 to 2189).
 
@@ -124,7 +126,7 @@ The chat system prompt also differs. `chatSystemPrompt` adds research depth, ima
 
 ## `/compact` and `/autocompact`
 
-`SlashCommands.resolve` maps `/compact` to `Kind.COMPACT` and `/autocompact`, `/auto-compact`, `/auto_compact`, or `/compact <value>` to `Kind.AUTO_COMPACT` with an argument (`SlashCommands.kt` lines 154 to 159).
+`SlashCommands.resolve` maps `/compact` to `Kind.COMPACT` and `/autocompact`, `/auto-compact`, `/auto_compact`, or `/compact <value>` to `Kind.AUTO_COMPACT` with an argument.
 
 `/compact` refuses while busy, then launches `forceCompact` on `viewModelScope` (`ChatViewModel.kt` lines 844 to 850). `forceCompact` (lines 2129 to 2199):
 
@@ -139,7 +141,7 @@ The chat system prompt also differs. `chatSystemPrompt` adds research depth, ima
 
 A cancellation before commit writes "Compaction stopped. History was kept." A failure writes either a success-with-refresh-warning or "Compaction failed ... History was kept." as a system message.
 
-`/autocompact` with no argument only reports the effective threshold, formatted with digit grouping (lines 852 to 857). `default` or `reset` clears the per-chat override by storing null. Any other value must parse, otherwise the UI reports an invalid value. The parsed or null value is written to `TaskRecord.autoCompactTokens`, and the confirmation reports the resulting threshold from the per-chat value or the app setting (lines 858 to 884). `RunManager` passes `autoCompactTokens` as a live lambda that prefers `controls.flow(sid).value.autoCompactTokens` over the app setting (`RunManager.kt` lines 607 to 608), so the next iteration picks up a change without restarting the run.
+`/autocompact` with no argument only reports the effective trigger, as the token count the current ratio works out to for this chat, formatted with digit grouping. `default`, `reset`, or `auto` clears the per-chat override by storing null. Any other value must parse as a ratio from 0.1 to 0.95 or a percent such as `75%`, otherwise the UI reports an invalid value and keeps the old override. The parsed ratio or null is written to the task record's `autoCompactRatio`, and the confirmation reports the resulting trigger from the per-chat ratio or the app setting. A legacy `autoCompactTokens` value from an older version migrates to `autoCompactRatio` on load and is then cleared. The run reads the per-chat ratio live, preferring it over the app setting, so the next iteration picks up a change without restarting the run.
 
 ## Thinking Metrics
 
@@ -152,11 +154,11 @@ A cancellation before commit writes "Compaction stopped. History was kept." A fa
 - A summary that arrives after any message, summary, or boundary change is refused at commit time.
 - The retained tail may include fewer than `keepCount` messages if ids are missing; the boundary then uses `lastMessageAt + 1` capped at the current time.
 - `/compact` requires at least four messages and a selected model.
-- `/autocompact` values below 1,024 tokens or unparsable strings are rejected.
+- `/autocompact` values outside the 0.1 to 0.95 ratio range, and unparsable strings, are rejected. The message-count trigger counts messages since the last compaction summary, so a fresh summary resets that count.
 
 ## Extension Points
 
-- `TaskRecord.autoCompactTokens`: null follows the app setting, zero explicitly selects the 80% policy, a positive value is a token threshold.
+- The task record's `autoCompactRatio`: null follows the app summary ratio, a value from 0.1 to 0.95 overrides it for that chat. `autoCompactTokens` is a legacy field kept only so old records migrate to a ratio.
 - `HistoryCompactor.summarize` accepts `progress` and `event` callbacks, so any caller can surface chunk progress and usage.
 - `ContextHygiene.shrinkToolResults` accepts `recentFull`, `maxChars`, and `maxImages` overrides for tests or future policies.
 - `AgentEngine.estimateFor` is public and used by the `/compact` path to recompute the panel estimate.

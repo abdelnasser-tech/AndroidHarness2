@@ -17,7 +17,10 @@ data class ProviderMessageState(
 ) {
     fun matches(config: ProviderConfig, expectedFormat: String, message: ChatMessage? = null): Boolean =
         providerId == config.id && endpointHash == sha256(config.baseUrl.trimEnd('/')) && model == config.model && format == expectedFormat &&
-            (message == null || contentDigest == null || contentDigest == digest(message))
+            // Legacy state without a digest cannot prove it still belongs to
+            // this message after compaction or hygiene edits, so it is not
+            // replayed; the recorded text and tool calls still go out.
+            (message == null || (contentDigest != null && contentDigest == digest(message)))
 
     fun boundTo(message: ChatMessage): ProviderMessageState = copy(contentDigest = digest(message))
 

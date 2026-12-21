@@ -95,12 +95,12 @@ class AnthropicProvider(
             // and do not apply Claude minimums to Muse models.
             val metaMessages = MetaCacheOrigin.isMetaMessages(config.baseUrl)
             val minCacheTokens = if (metaMessages) 0 else minCacheableTokens(config.model)
-            val stableTtl1h = !metaMessages && options.anthropicStableCache1h && supportsOneHourTtl(config)
+            val stableTtl1h = !metaMessages && supportsOneHourTtl(config)
             val toolsTokens = estimateTokens(tools.joinToString("") {
                 it.name + it.description + it.parametersJson.toString()
             })
             val systemTokens = estimateTokens(systemPrompt)
-            putJsonArray("system") {
+            if (systemPrompt.isNotBlank()) putJsonArray("system") {
                 add(buildJsonObject {
                     put("type", "text")
                     put("text", systemPrompt)
@@ -114,9 +114,10 @@ class AnthropicProvider(
                 // serializer, or standalone. Either way the rolling
                 // breakpoint anchors on the last NON-ephemeral block so
                 // volatile text is never written into the cache.
-                val serialized = serializeMessages(messages, config)
-                val hasTail = messages.lastOrNull()?.ephemeral == true
-                val prevRole = messages.getOrNull(messages.lastIndex - 1)?.role
+                val history = CompatHistory.normalize(messages)
+                val serialized = serializeMessages(history, config)
+                val hasTail = history.lastOrNull()?.ephemeral == true
+                val prevRole = history.getOrNull(history.lastIndex - 1)?.role
                 val tailMerged = hasTail && prevRole != null &&
                     prevRole != com.androidharness.app.core.Role.ASSISTANT
                 val tailStandalone = hasTail && !tailMerged
@@ -147,21 +148,15 @@ class AnthropicProvider(
                     }
                 }
             }
-            if (metaMessages) {
-                // Meta maps metadata.user_id to safety_identifier, not to
-                // prompt_cache_key. Send the stable hashed safety value on
-                // every request (a team may require it), never the session
-                // cacheKey: that would rotate the safety identity per chat
-                // and leak the session id. No prompt_cache_key,
-                // prompt_cache_retention, safety_identifier, or user field
-                // is added on this wire; unknown fields return HTTP 400.
-                putJsonObject("metadata") { put("user_id", PromptCachePolicy.safetyIdentifier) }
-            } else {
-                // Stable per-session routing improves prompt-cache locality.
-                options.cacheKey?.let { key ->
-                    putJsonObject("metadata") { put("user_id", key.take(64)) }
-                }
-            }
+            // metadata.user_id is an abuse-detection identity, not a cache
+            // routing key. Meta maps it to safety_identifier; Anthropic
+            // documents it the same way. Send the stable per-install hashed
+            // safety value on every request on this wire, never the session
+            // cacheKey: that would rotate the identity per chat and leak the
+            // session id. No prompt_cache_key, prompt_cache_retention,
+            // safety_identifier, or user field is added on this wire;
+            // unknown fields return HTTP 400 on Meta Messages.
+            putJsonObject("metadata") { put("user_id", PromptCachePolicy.safetyIdentifier) }
         }
 
         return options.applyReasoningMapping(config, body)
@@ -407,10 +402,13 @@ class AnthropicProvider(
         }
     }
 
-    /** 1h TTL only to exact Anthropic host with a Claude model. */
+    /** 1h TTL only to the exact Anthropic HTTPS host (root base) with a Claude model. */
     internal fun supportsOneHourTtl(config: ProviderConfig): Boolean =
         config.model.lowercase().startsWith("claude-") &&
-            config.baseUrl.trimEnd('/') == "https://api.anthropic.com"
+            PromptCachePolicy.isExactHttpsHost(config.baseUrl, "api.anthropic.com") &&
+            runCatching {
+                java.net.URI(config.baseUrl.trim()).path.orEmpty().trimEnd('/').isEmpty()
+            }.getOrDefault(false)
 
     internal fun cacheControl(ttl1h: Boolean, explicitTtl5m: Boolean = false): JsonObject = buildJsonObject {
         put("type", "ephemeral")
@@ -470,6 +468,7 @@ class AnthropicProvider(
                     // Ephemeral volatile tail must not create a second
                     // consecutive user turn; merge as an extra text block
                     // into the preceding user/tool-result message.
+                    if (m.ephemeral && m.text.isBlank() && m.imageData.isEmpty()) { i++; continue }
                     if (m.ephemeral && out.isNotEmpty() &&
                         out.last()["role"]?.jsonPrimitive?.contentOrNull == "user") {
                         val prev = out.removeLast()
@@ -495,6 +494,7 @@ class AnthropicProvider(
                         i++
                         continue
                     }
+                    if (m.imageData.isEmpty() && m.text.isBlank()) { i++; continue }
                     out += if (m.imageData.isEmpty()) {
                         buildJsonObject {
                             put("role", "user")
@@ -514,7 +514,7 @@ class AnthropicProvider(
                                         }
                                     })
                                 }
-                                add(buildJsonObject {
+                                if (m.text.isNotBlank()) add(buildJsonObject {
                                     put("type", "text")
                                     put("text", m.text)
                                 })
@@ -526,9 +526,24 @@ class AnthropicProvider(
 
                 Role.ASSISTANT -> {
                     val m = messages[i]
+                    // An empty assistant turn serializes to an empty content
+                    // array, which this wire rejects. Native state is the
+                    // only reason to keep a textless, call-less turn.
+                    if (m.text.isBlank() && m.toolCalls.isEmpty() &&
+                        m.generation.state?.items.isNullOrEmpty()) { i++; continue }
                     out += buildJsonObject {
                         put("role", "assistant")
                         val native = config?.let { cfg -> m.generation.state?.takeIf { it.matches(cfg, "anthropic", m) } }
+                            ?.takeIf { state ->
+                                // Replay native blocks only when their tool_use
+                                // ids are exactly this message's tool calls.
+                                // A stale or corrupt state would otherwise
+                                // resurrect unpaired tool_use blocks.
+                                val nativeIds = state.items
+                                    .filter { it["type"]?.jsonPrimitive?.contentOrNull == "tool_use" }
+                                    .map { it["id"]?.jsonPrimitive?.contentOrNull }
+                                nativeIds == m.toolCalls.map { it.id } && state.items.isNotEmpty()
+                            }
                         if (native != null) put("content", JsonArray(native.items))
                         else putJsonArray("content") {
                             if (m.text.isNotBlank()) {
@@ -594,10 +609,13 @@ class AnthropicProvider(
                 }
 
                 Role.SYSTEM -> {
+                    // History system notes ride as labeled user text, never
+                    // as a second system prompt. The label also lets the
+                    // cache anchor skip compaction notes.
                     val m = messages[i]
-                    out += buildJsonObject {
+                    if (m.text.isNotBlank()) out += buildJsonObject {
                         put("role", "user")
-                        put("content", m.text)
+                        put("content", "[Note recorded by the app earlier in this conversation]\n" + m.text)
                     }
                     i++
                 }
@@ -614,10 +632,11 @@ class AnthropicProvider(
     ): Request {
         val requestBuilder = Request.Builder()
             .url(MetaCacheOrigin.messagesUrl(config.baseUrl)
-                ?: (config.baseUrl.trimEnd('/') + "/v1/messages"))
+                ?: (canonicalBaseUrl(config.baseUrl) + "/v1/messages"))
             .header("x-api-key", apiKey)
             .header("anthropic-version", "2023-06-01")
-        if (HarnessProvider.isOpenCode(config)) {
+        // Session header only to the exact opencode.ai HTTPS host.
+        if (HarnessProvider.isOpenCode(config.baseUrl)) {
             HarnessProvider.withSession(requestBuilder, options.cacheKey)
         }
         return ProviderHeaders.apply(requestBuilder, config, options.debugAttempt, options.debugKeySlot, options.debugGroup, options.cacheKey).post(body).build()

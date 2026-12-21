@@ -59,6 +59,28 @@ object FunctionalVision {
         }
 
     /**
+     * Options for the vision subcall. cacheClass "vision" labels usage and
+     * diagnostics and routes as its own prefix class (no routing pin: the
+     * vision prefix shares nothing with the main prefix). "vision" is not a
+     * 24h-retention-excluded class, so retention follows the user toggle the
+     * caller passes in; callers must pass it from settings, not rely on the
+     * default.
+     */
+    internal fun options(
+        thinking: ThinkingLevel = ThinkingLevel.OFF,
+        temperature: Double? = null,
+        maxOutputTokens: Int = MAX_OUTPUT_TOKENS,
+        metaCacheRetention24h: Boolean = true,
+    ): RequestOptions = RequestOptions(
+        maxOutputTokens = maxOutputTokens.coerceIn(256, 8_000),
+        thinking = thinking,
+        cacheClass = "vision",
+        cacheRoutingClass = null,
+        metaCacheRetention24h = metaCacheRetention24h,
+        temperature = temperature,
+    )
+
+    /**
      * One description call. Throws on failure; the caller falls back to
      * the previous OCR/omission strip, so a broken vision override can
      * never block the turn.
@@ -79,16 +101,10 @@ object FunctionalVision {
         var cfg = config
         val text = StringBuilder()
         var done = false
-        val options = RequestOptions(
-            maxOutputTokens = maxOutputTokens.coerceIn(256, 8_000),
-            thinking = thinking,
-            cacheClass = "vision",
-            metaCacheRetention24h = metaCacheRetention24h,
-            temperature = temperature,
-        )
+        val requestOptions = options(thinking, temperature, maxOutputTokens, metaCacheRetention24h)
         val failure = StreamRetrier.run(
             streamFor = {
-                provider.streamChat(cfg, apiKey, PROMPT, requestMessages(selected), emptyList(), options)
+                provider.streamChat(cfg, apiKey, PROMPT, requestMessages(selected), emptyList(), requestOptions)
                     .transform { batch ->
                         fun flatten(e: StreamEvent): List<StreamEvent> =
                             if (e is StreamEvent.Batch) e.events.flatMap(::flatten) else listOf(e)
@@ -112,7 +128,7 @@ object FunctionalVision {
             retryReason = { it },
             emitEvent = { },
             stallTimeoutMs = stallTimeoutMs,
-            firstOutputTimeoutMs = StreamRetrier.firstOutputWindow(stallTimeoutMs, options, cfg),
+            firstOutputTimeoutMs = StreamRetrier.firstOutputWindow(stallTimeoutMs, requestOptions, cfg),
             retryStalls = !StreamRetrier.selfHosted(cfg),
         )
         if (failure != null) error(failure)

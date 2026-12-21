@@ -6,6 +6,8 @@ import com.androidharness.app.data.AppSettings
 import com.androidharness.app.data.LiveModeAccess
 import com.androidharness.app.data.LiveModeSettings
 import com.androidharness.app.data.SettingsBackupPolicy
+import com.androidharness.app.llm.PromptCachePolicy
+import com.androidharness.app.llm.RequestOptions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -56,6 +58,24 @@ class LiveModeTest {
         assertTrue(LiveMode.systemPrompt(LiveModeAccess.START_TASKS).contains(LiveMode.START_TASK_TOOL))
         assertFalse(LiveMode.systemPrompt(LiveModeAccess.READ).contains(LiveMode.START_TASK_TOOL))
         assertFalse(LiveMode.systemPrompt(LiveModeAccess.TALK).contains(LiveMode.START_TASK_TOOL))
+    }
+
+    @Test fun retentionFollowsTheUserToggle() {
+        val on = LiveMode.requestOptions(metaCacheRetention24h = true, cacheKey = "live-s")
+        assertEquals("live", on.cacheClass)
+        assertEquals(LiveMode.MAX_OUTPUT_TOKENS, on.maxOutputTokens)
+        assertTrue(on.metaCacheRetention24h)
+        assertTrue(PromptCachePolicy.wantsRetention(on.cacheClass, on.metaCacheRetention24h))
+        val off = LiveMode.requestOptions(metaCacheRetention24h = false)
+        assertFalse(off.metaCacheRetention24h)
+        assertFalse(PromptCachePolicy.wantsRetention(off.cacheClass, off.metaCacheRetention24h))
+        // Options built elsewhere without the toggle get it applied, with
+        // the live class pinned for diagnostics and routing.
+        val built = RequestOptions(cacheClass = "main", metaCacheRetention24h = true)
+        val applied = LiveMode.withRetention(built, metaCacheRetention24h = false)
+        assertEquals("live", applied.cacheClass)
+        assertFalse(applied.metaCacheRetention24h)
+        assertTrue(LiveMode.withRetention(built, metaCacheRetention24h = true).metaCacheRetention24h)
     }
 
     @Test fun liveModeIsNeverCarriedByASettingsBackup() {

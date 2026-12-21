@@ -4,6 +4,8 @@ import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
 import com.androidharness.app.core.ToolCallData
 import com.androidharness.app.llm.ProviderConfig
+import com.androidharness.app.llm.CacheDiagnostics
+import com.androidharness.app.llm.PromptCachePolicy
 import com.androidharness.app.llm.ProviderType
 import com.androidharness.app.llm.RequestOptions
 import com.androidharness.app.tools.Tool
@@ -149,6 +151,35 @@ class SideQuestionTest {
         assertTrue(text.contains("[Earlier conversation omitted]"))
         assertTrue(text.contains("message 400"))
         assertFalse(text.contains("message 1\n"))
+    }
+
+    @Test
+    fun `warm options record aside, pin main routing, and skip 24h retention`() {
+        val captured = RequestOptions(
+            cacheClass = "main", maxOutputTokens = 32_768, thinking = ThinkingLevel.HIGH,
+            metaCacheRetention24h = true,
+        )
+        val warm = SideQuestion.warmOptions(captured)
+        assertEquals("aside", warm.cacheClass)
+        assertEquals("main", warm.cacheRoutingClass)
+        assertFalse(warm.metaCacheRetention24h)
+        assertFalse(PromptCachePolicy.wantsRetention(warm.cacheClass, warm.metaCacheRetention24h))
+        // Excluded even if a caller re-enabled the toggle on the copy.
+        assertFalse(PromptCachePolicy.wantsRetention(warm.cacheClass, enabled = true))
+        assertEquals("aside", CacheDiagnostics(cacheClass = warm.cacheClass).sanitized().cacheClass)
+        // Captured generation params replay unchanged.
+        assertEquals(32_768, warm.maxOutputTokens)
+        assertEquals(ThinkingLevel.HIGH, warm.thinking)
+        // Idempotent, and a captured routing pin wins over the class.
+        assertEquals(warm, SideQuestion.warmOptions(warm))
+        assertEquals("code", SideQuestion.warmOptions(captured.copy(cacheRoutingClass = "code")).cacheRoutingClass)
+        // Warm context relabels; cold and live contexts pass through.
+        val warmContext = context(listOf(user)).copy(options = captured)
+        assertEquals("aside", SideQuestion.warmContext(warmContext).options.cacheClass)
+        val cold = context(listOf(user), warm = false).copy(options = captured.copy(cacheClass = "aside"))
+        assertSame(cold, SideQuestion.warmContext(cold))
+        val live = context(listOf(user), warm = false).copy(options = captured.copy(cacheClass = "live"))
+        assertSame(live, SideQuestion.warmContext(live))
     }
 
     @Test

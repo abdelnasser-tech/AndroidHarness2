@@ -62,6 +62,14 @@ data class ProviderConfig(
     val headers: List<ProviderHeader> = emptyList(),
 )
 
+/**
+ * Base URL spelling used to build request URLs: surrounding whitespace
+ * trimmed and trailing slashes removed, so a saved " https://host/v1/ "
+ * builds the same URL as "https://host/v1" instead of failing URL parsing
+ * or doubling a slash. Origin checks trim the same way.
+ */
+internal fun canonicalBaseUrl(baseUrl: String): String = baseUrl.trim().trimEnd('/')
+
 data class ToolSchema(
     val name: String,
     val description: String,
@@ -76,10 +84,15 @@ data class ToolSchema(
 /**
  * Per-request generation options derived from user settings.
  *
- * [cacheKey] is a stable per-session identifier (the session id). Providers use
- * it where the API supports explicit cache routing, OpenAI's `prompt_cache_key`
- * and Anthropic's `metadata.user_id`, so consecutive requests of one session
- * land on the same cache shard.
+ * [cacheKey] is the session id. It is sent only where session routing is
+ * the documented contract and the origin is exact: prompt_cache_key and
+ * the legacy user field on the exact OpenAI and OpenRouter HTTPS hosts,
+ * and the x-opencode-session header on the exact opencode.ai HTTPS host.
+ * Meta never receives it on any wire: Chat Completions and Responses get
+ * a prefix-class prompt_cache_key with no session data plus a per-install
+ * safety_identifier, and Messages gets that safety value as
+ * metadata.user_id. Anthropic-wire providers also get the per-install
+ * safety value as metadata.user_id, never the session id.
  */
 data class RequestOptions(
     val maxOutputTokens: Int = 32_768,
@@ -97,7 +110,11 @@ data class RequestOptions(
     /** Exact Meta Responses reasoning summary detail; ignored elsewhere. */
     val metaReasoningSummary: com.androidharness.app.data.MetaReasoningSummary =
         com.androidharness.app.data.MetaReasoningSummary.DETAILED,
-    /** Meta cache-field strip level after a 400 fallback: 1 no retention, 2 no key either. */
+    /**
+     * Meta cache-field strip level after a 400 fallback: 1 no
+     * prompt_cache_retention, 2 also no prompt_cache_key or
+     * safety_identifier, 3 also no reasoning summary.
+     */
     val cacheStrip: Int = 0,
     /**
      * Meta only: request prompt_cache_retention 24h. False omits the field
@@ -120,14 +137,6 @@ data class RequestOptions(
      * on reasoning the caller asked to skip.
      */
     val forceThinkingOff: Boolean = false,
-    /**
-     * Anthropic stable-head cache TTL. True requests the 1-hour TTL for the
-     * tools/system/first-user breakpoints on api.anthropic.com Claude models
-     * only; the rolling history breakpoint stays 5-minute. 1h writes bill 2x
-     * base input vs 1.25x for 5m, reads the same, so 1h only pays across
-     * 5-60 minute idle gaps. Set false for steady sub-5-minute cadence.
-     */
-    val anthropicStableCache1h: Boolean = true,
     /** Functional model override temperature (issue #157); null sends nothing, as before. */
     val temperature: Double? = null,
 ) {
@@ -139,7 +148,7 @@ data class RequestOptions(
 
     /** Carry the original connection's overrides across an internal transport-only redirect. */
     fun forTransportRoute(from: ProviderConfig, to: ProviderConfig): RequestOptions {
-        require(from.id == to.id && from.model == to.model && from.baseUrl.trimEnd('/') == to.baseUrl.trimEnd('/'))
+        require(from.id == to.id && from.model == to.model && canonicalBaseUrl(from.baseUrl) == canonicalBaseUrl(to.baseUrl))
         val source = com.androidharness.app.agent.CustomReasoning.key(from)
         val target = com.androidharness.app.agent.CustomReasoning.key(to)
         if (source == target) return this
@@ -156,7 +165,18 @@ data class RequestOptions(
         ReasoningMapping.validate(custom, config, com.androidharness.app.agent.ThinkingSpecs.forProvider(config,
             modelCatalogs[config.id]?.firstOrNull { it.id == config.model }))
         val expression = requireNotNull(resolved.requestMapping) { "No inherited reasoning mapping is available. Add a CEL mapping." }
-        return ReasoningMapping.merge(body, ReasoningMapping.evaluate(expression, requireNotNull(resolved.customLevel)))
+        val patch = ReasoningMapping.evaluate(expression, requireNotNull(resolved.customLevel))
+        // On the exact Meta origin (either wire) a CEL mapping must not
+        // rewrite cache routing or the safety identity, and must not
+        // resurrect fields a 400 strip removed. Elsewhere the mapping
+        // keeps full control, as before.
+        val exactMeta = PromptCachePolicy.supportsMetaCacheFields(config.type, config.baseUrl) ||
+            (config.type == ProviderType.ANTHROPIC && PromptCachePolicy.isMetaMessages(config.baseUrl))
+        return if (exactMeta) {
+            ReasoningMapping.mergeProtected(body, patch, stripReasoningSummary = cacheStrip >= 3)
+        } else {
+            ReasoningMapping.merge(body, patch)
+        }
     }
 }
 
@@ -189,6 +209,11 @@ sealed interface StreamEvent {
         val cacheWriteTokens: Int = 0,
         val cacheReported: Boolean = false,
         val reasoningTokens: Int? = null,
+        /** Saved-key identity that actually served this request, stamped by
+         * key rotation after failover. Id and enabled slot only, never the
+         * key value; null when no pool was involved. */
+        val keyId: String? = null,
+        val keySlot: Int? = null,
     ) : StreamEvent
     /** [code] is the provider's error status, even when the SSE HTTP response is 200. */
     data class Failure(val message: String, val code: Int? = null, val errorCode: String? = null,

@@ -64,6 +64,13 @@ data class ContextBreakdown(
         const val MIN_RESULT_TOKENS = 200
 
         /**
+         * Bounded per-image token allowance, matching the context estimate
+         * in AgentEngine so the slices add up to its total. Actual vision
+         * token cost varies by provider and resolution.
+         */
+        const val IMAGE_ESTIMATE_TOKENS = 1_024
+
+        /**
          * Headings the harness writes into the system prompt itself. Only these start a
          * new section, so a heading inside a skill, AGENTS.md or a memory note stays
          * with the section it belongs to.
@@ -143,6 +150,7 @@ data class ContextBreakdown(
 
         internal fun splitMessages(history: List<ChatMessage>): List<Slice> {
             val chars = LinkedHashMap<Part, Int>()
+            val imageTokens = LinkedHashMap<Part, Int>()
             fun add(part: Part, n: Int) { if (n > 0) chars[part] = (chars[part] ?: 0) + n }
             for (message in history) {
                 val part = when (message.role) {
@@ -153,8 +161,15 @@ data class ContextBreakdown(
                 }
                 add(part, message.text.length)
                 add(Part.TOOL_CALLS, message.toolCalls.sumOf { it.argumentsJson.length })
+                // Images count with the same bounded allowance as the total
+                // estimate; refs and resolved bytes describe the same images,
+                // so the larger count wins instead of adding both.
+                val images = maxOf(message.images.size, message.imageData.size)
+                if (images > 0) imageTokens[part] = (imageTokens[part] ?: 0) + images * IMAGE_ESTIMATE_TOKENS
             }
-            return chars.map { (p, n) -> Slice(p, n / 4) }.filter { it.tokens > 0 }.sortedByDescending { it.tokens }
+            return (chars.keys + imageTokens.keys).map { p ->
+                Slice(p, (chars[p] ?: 0) / 4 + (imageTokens[p] ?: 0))
+            }.filter { it.tokens > 0 }.sortedByDescending { it.tokens }
         }
 
         internal fun largestResults(history: List<ChatMessage>): List<ToolResult> = history

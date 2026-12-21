@@ -63,15 +63,45 @@ internal fun cachePercentage(cached: Long, input: Long): String = when {
 }
 
 /**
+ * Cache classes that share the session's main prefix. Legacy rows recorded
+ * before diagnostics existed have a null class and count as main. Every
+ * other class (compaction, subagent, vision, keepalive, aside, ...) runs
+ * under its own prefix class: its rows stay in cost totals and get their
+ * own labeled row, but they never move the headline hit rate or turn the
+ * pill into a miss alarm.
+ */
+internal val MAIN_CACHE_CLASSES = setOf("main", "code", "chat")
+
+internal fun isMainCacheRow(row: UsageEventEntity): Boolean =
+    row.cacheClass == null || row.cacheClass in MAIN_CACHE_CLASSES
+
+/** Display label for an auxiliary row, null for main rows. */
+internal fun cacheClassLabel(row: UsageEventEntity): String? {
+    val cls = row.cacheClass ?: return null
+    if (cls in MAIN_CACHE_CLASSES) return null
+    return when (cls) {
+        "compaction" -> "Compaction"
+        "subagent" -> "Subagent"
+        "vision" -> "Vision"
+        "keepalive" -> "Keepalive"
+        "web_search" -> "Web search"
+        "tool_calls" -> "Tool calls"
+        else -> cls.replace('_', ' ').replaceFirstChar { it.uppercase() }
+    }
+}
+
+/**
  * Human reason for a low cache hit, from the sanitized firstDiff persisted on
- * the usage row. Null when the hit was high or no diagnostic was recorded.
- * "none" and a user-tail-only diff mean the prefix was stable, so a miss
- * there points at provider idle eviction or cold-shard routing, not churn.
+ * the usage row. Null when the hit was high. "none", "append", and a legacy
+ * user-tail-only diff mean the prefix was stable, so a miss there points at
+ * provider idle eviction or cold-shard routing, not churn. Auxiliary rows
+ * are explained as their own prefix class, never as a main-prefix failure,
+ * even when no firstDiff was recorded for them.
  */
 internal fun cacheMissReason(row: UsageEventEntity): String? {
     if (!validCacheUsage(row)) return null
     if (row.cachedTokens * 100 >= row.inputTokens * 90) return null
-    val diff = row.firstDiff ?: return null
+    val diff = row.firstDiff
     val base = when {
         diff == "firstRequestNewChat" -> "First request in a new chat, cold cache expected"
         diff == "firstRequestRestart" -> "First request since app restart, prefix unchanged, likely idle eviction or cold routing"
@@ -81,33 +111,68 @@ internal fun cacheMissReason(row: UsageEventEntity): String? {
         diff == "firstRequest" -> "First request since app restart or snapshot reset, cold cache possible"
         diff == "system" -> "System prefix changed (skills, settings, agent or worldbook)"
         diff == "tools" -> "Tool set changed (plugins, MCP or deferred tools)"
-        diff == "msgCount" -> "History length changed (compaction or edit)"
+        diff == "toolsAppend" -> "Deferred tools were appended to the tool list, the earlier prefix is still shared"
+        diff == "compaction" -> "History was compacted into a summary, so the folded prefix is cold by design"
+        diff == "shrink" -> "Older tool results were shrunk in a stepped hygiene batch, rewriting early history"
+        diff == "imageEvicted" -> "Older images were evicted or stripped, rewriting early history"
+        diff == "msgCount" -> "History got shorter (compaction, shrink or edit)"
         diff == "none" -> "Prefix identical, likely idle eviction or cold routing"
-        diff.contains("(tail)") -> "Only the new tail changed, likely idle eviction or cold routing"
-        diff.startsWith("msg[") -> "History changed at $diff"
-        else -> return null
+        diff == "append" -> "Only new messages were appended and the earlier prefix is unchanged, likely idle eviction or cold routing"
+        diff != null && diff.contains("(tail)") -> "Only the new tail changed, likely idle eviction or cold routing"
+        diff != null && diff.startsWith("msg[") -> "History changed at $diff"
+        else -> null
     }
-    return if (row.cacheClass == "keepalive") "Keepalive ping: $base" else base
+    val label = cacheClassLabel(row) ?: return base
+    // A compaction request summarizes older history under its own class;
+    // zero cached tokens there is expected, not a main-prefix miss.
+    if (row.cacheClass == "compaction") {
+        return if (row.cachedTokens == 0L) {
+            "Compaction request with no cached tokens: it summarizes older history " +
+                "under its own cache class, so this does not mean the main prefix missed"
+        } else {
+            "Compaction request: it summarizes older history under its own cache " +
+                "class, separate from the main prefix"
+        }
+    }
+    if (row.cacheClass == "keepalive" && base != null) return "Keepalive ping: $base"
+    val own = "$label request under its own cache class, separate from the main prefix"
+    return if (base == null) own else "$label request: ${base.replaceFirstChar { it.lowercase() }}"
 }
 
 internal fun validCacheUsage(row: UsageEventEntity): Boolean = row.cacheReported &&
     row.inputTokens > 0 && row.cachedTokens in 0..row.inputTokens &&
     row.cacheWriteTokens in 0..(row.inputTokens - row.cachedTokens)
 
+/**
+ * Rows the headline hit rate describes: main-class rows when the turn has
+ * any, so compaction, subagent, and vision usage cannot drag the headline
+ * down or fake a miss. A footer with only auxiliary rows (a side question,
+ * a lone compaction) headlines those rows instead of going unavailable.
+ * Cost totals are computed over every row separately and keep aux spend.
+ */
+internal fun headlineCacheRows(rows: List<UsageEventEntity>): List<UsageEventEntity> =
+    rows.filter(::isMainCacheRow).ifEmpty { rows }
+
 internal fun cacheUsageSummary(rows: List<UsageEventEntity>): CacheUsageSummary {
-    val known = rows.filter(::validCacheUsage)
+    val headline = headlineCacheRows(rows)
+    val known = headline.filter(::validCacheUsage)
     return CacheUsageSummary(
         input = known.sumOf { it.inputTokens },
         cached = known.sumOf { it.cachedTokens.coerceIn(0, it.inputTokens) },
         hits = known.count { it.cachedTokens > 0 },
         misses = known.count { it.cachedTokens <= 0 },
-        unknown = rows.size - known.size,
+        unknown = headline.size - known.size,
     )
 }
 
-/** Rows arrive in recorded request order; unknown latest usage must not reuse an older hit. */
+/**
+ * Rows arrive in recorded request order; unknown latest usage must not
+ * reuse an older hit. While running, the indicator follows the latest
+ * headline row, so an auxiliary request landing mid-turn does not replace
+ * the main hit rate with its own cold class.
+ */
 internal fun cacheIndicatorSummary(rows: List<UsageEventEntity>, running: Boolean): CacheUsageSummary =
-    cacheUsageSummary(if (running) rows.takeLast(1) else rows)
+    cacheUsageSummary(if (running) headlineCacheRows(rows).takeLast(1) else rows)
 
 /** Cache reads only; cache writes and uncached input are separate charges. */
 internal fun cacheReadCost(row: UsageEventEntity, price: ModelsDev.CachePrices?): Double? =
@@ -314,6 +379,14 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     if (summary.unknown > 0) Text(uiContext.getString(R.string.ui_requests_did_not_report_cache_usage_excluded, (summary.unknown).toString()),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                    // Aux rows are in the cost total above but not in the
+                    // headline rate; say so instead of letting the numbers
+                    // look inconsistent.
+                    if (rows.any { !isMainCacheRow(it) } && rows.any(::isMainCacheRow)) Text(
+                        "Headline rate covers main requests only. Compaction, subagent, " +
+                            "vision and other auxiliary requests are labeled below and " +
+                            "counted in cost, not in the headline hit rate.",
+                        style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     if (rows.size > 1) rows.forEachIndexed { i, r -> CacheRequestRow(i, r, successColor) }
                 }
             }
@@ -364,7 +437,9 @@ private fun CacheRequestRow(index: Int, row: UsageEventEntity, success: androidx
         translationY = (1f - arrive.value) * 10.dp.toPx()
     }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(uiContext.getString(R.string.ui_request, (index + 1).toString()), style = MaterialTheme.typography.labelSmall,
+            Text(uiContext.getString(R.string.ui_request, (index + 1).toString()) +
+                (cacheClassLabel(row)?.let { " · $it" } ?: ""),
+                style = MaterialTheme.typography.labelSmall,
                 modifier = Modifier.weight(1f))
             Text(
                 if (!valid) uiContext.getString(R.string.ui_unavailable) else "${row.cachedTokens} cached",

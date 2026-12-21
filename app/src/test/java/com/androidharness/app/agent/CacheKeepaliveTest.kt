@@ -7,7 +7,9 @@ import com.androidharness.app.llm.CacheDiagnostics
 import com.androidharness.app.llm.OpenAiCompatProvider
 import com.androidharness.app.llm.OpenAiResponsesProvider
 import com.androidharness.app.llm.ProviderConfig
+import com.androidharness.app.llm.ProviderApiKey
 import com.androidharness.app.llm.ProviderFactory
+import com.androidharness.app.llm.ProviderKeyPool
 import com.androidharness.app.llm.ProviderType
 import com.androidharness.app.llm.RequestOptions
 import com.androidharness.app.llm.ToolSchema
@@ -33,7 +35,7 @@ class CacheKeepaliveTest {
     fun `economics gates to large exact Meta Ember only`() {
         val economics = CacheKeepalivePolicy.economics("muse-ember-1.1", 850_183)
         assertTrue(economics != null)
-        assertEquals(0.001700366, economics!!.cachedPingCostUsd, 0.0000001)
+        assertEquals(0.001700622, economics!!.cachedPingCostUsd, 0.0000001)
         assertTrue(economics.breakEvenPings > 30.0)
         assertNull(CacheKeepalivePolicy.economics("muse-ember-1.1", 99_999))
         assertNull(CacheKeepalivePolicy.economics("muse-spark-1.3", 850_183))
@@ -75,15 +77,91 @@ class CacheKeepaliveTest {
 
     @Test
     fun `keepalive options keep main routing key but record keepalive class`() {
-        val options = cacheKeepaliveOptions(
-            RequestOptions(cacheClass = "main", maxOutputTokens = 32_768, thinking = ThinkingLevel.MAX),
-            MetaReasoningSummary.DETAILED,
+        val captured = RequestOptions(
+            cacheClass = "main", maxOutputTokens = 32_768, thinking = ThinkingLevel.MAX,
+            metaReasoningSummary = MetaReasoningSummary.CONCISE, temperature = 0.2,
+            metaCacheRetention24h = false, debugGroup = "main-turn", debugAttempt = 3, debugKeySlot = 0,
         )
+        val options = cacheKeepaliveOptions(captured, keySlot = 2)
         assertEquals("keepalive", options.cacheClass)
         assertEquals("main", options.cacheRoutingClass)
-        assertEquals(128, options.maxOutputTokens)
-        assertEquals(ThinkingLevel.OFF, options.thinking)
-        assertEquals("keepalive", CacheDiagnostics(cacheClass = "keepalive").sanitized().cacheClass)
+        // Captured generation params replay exactly, never current settings
+        // or a thinking-off small-output variant.
+        assertEquals(32_768, options.maxOutputTokens)
+        assertEquals(ThinkingLevel.MAX, options.thinking)
+        assertEquals(MetaReasoningSummary.CONCISE, options.metaReasoningSummary)
+        assertEquals(0.2, options.temperature!!, 0.0)
+        assertTrue(options.metaCacheRetention24h)
+        assertNull(options.debugGroup)
+        assertEquals(1, options.debugAttempt)
+        assertEquals(2, options.debugKeySlot)
+        assertEquals("keepalive", CacheDiagnostics(cacheClass = options.cacheClass).sanitized().cacheClass)
+        // A captured routing pin is preserved, not re-derived from the class.
+        assertEquals("code", cacheKeepaliveOptions(captured.copy(cacheRoutingClass = "code")).cacheRoutingClass)
+    }
+
+    @Test
+    fun `cold ping reserve bounds total spend at the explicit hard cap`() {
+        val economics = CacheKeepalivePolicy.economics("muse-ember-1.1", 850_183, maxOutputTokens = 32_768)!!
+        // Full input price on main input plus the bounded final reply,
+        // plus captured max output at the output price.
+        assertEquals(0.07327537, economics.coldPingCostUsd, 0.0000001)
+        assertEquals(0.0114688, economics.maxOutputCostUsd, 0.0000001)
+        assertEquals(economics.cachedPingCostUsd + economics.maxOutputCostUsd,
+            economics.worstCachedPingCostUsd, 0.0000001)
+        val budget = CacheKeepalivePolicy.maxTotalCostUsd(economics)
+        val hardCap = CacheKeepalivePolicy.hardCapUsd(economics)
+        assertEquals(budget + economics.coldPingCostUsd, hardCap, 0.0000001)
+        // The cold cost alone exceeds the cached budget, so the allowance
+        // is explicit: at the most spent the budget check allows, one cold
+        // ping still cannot pass the hard cap.
+        assertTrue(economics.coldPingCostUsd > budget)
+        val maxSpent = budget - economics.cachedPingCostUsd
+        assertTrue(maxSpent + economics.coldPingCostUsd <= hardCap)
+        assertTrue(CacheKeepalivePolicy.shouldContinue(
+            1, 24, 0L, 1_000L, maxSpent, economics.cachedPingCostUsd, budget,
+            worstCaseNextPingCostUsd = economics.coldPingCostUsd, hardCapUsd = hardCap))
+        // A tighter hard cap binds on the reserve even when the cached
+        // budget check would pass.
+        assertFalse(CacheKeepalivePolicy.shouldContinue(
+            1, 24, 0L, 1_000L, 0.0, economics.cachedPingCostUsd, budget,
+            worstCaseNextPingCostUsd = economics.coldPingCostUsd,
+            hardCapUsd = economics.coldPingCostUsd - 0.001))
+        // Past the cached budget no ping runs, reserve or not.
+        assertFalse(CacheKeepalivePolicy.shouldContinue(
+            1, 24, 0L, 1_000L, budget, economics.cachedPingCostUsd, budget,
+            worstCaseNextPingCostUsd = economics.coldPingCostUsd, hardCapUsd = hardCap))
+    }
+
+    @Test
+    fun `key identity is recorded by stable id and reused exactly`() {
+        val pool = ProviderKeyPool(listOf(
+            ProviderApiKey(id = "off", value = "sk-off", enabled = false),
+            ProviderApiKey(id = "first", value = "sk-first"),
+            ProviderApiKey(id = "second", value = "sk-second"),
+        ))
+        // Slot counts enabled keys only, matching rotation numbering.
+        assertEquals(KeepaliveKeyIdentity("second", 1), keepaliveKeyIdentity(pool, "sk-second"))
+        assertEquals(KeepaliveKeyIdentity("first", 0), keepaliveKeyIdentity(pool, "sk-first"))
+        assertNull(keepaliveKeyIdentity(pool, "sk-off"))
+        assertNull(keepaliveKeyIdentity(pool, "sk-unknown"))
+        assertNull(keepaliveKeyIdentity(pool, ""))
+        // Successful failover key resolves by id even when the starter differs.
+        assertEquals(KeepaliveKeyIdentity("second", 1), keepaliveKeyIdentityById(pool, "second"))
+        assertNull(keepaliveKeyIdentityById(pool, "off"))
+        assertNull(keepaliveKeyIdentityById(pool, null))
+        // Reuse by id, not by first enabled key; a reorder restamps the slot.
+        assertEquals("sk-second" to 1, keepaliveKeyForReuse(pool, "second", "sk-second"))
+        val reordered = ProviderKeyPool(listOf(pool.keys[2], pool.keys[1]))
+        assertEquals("sk-second" to 0, keepaliveKeyForReuse(reordered, "second", "sk-second"))
+        // Disabled, replaced value, removed, or unrecorded identity stops.
+        val disabled = ProviderKeyPool(listOf(pool.keys[1], pool.keys[2].copy(enabled = false)))
+        assertNull(keepaliveKeyForReuse(disabled, "second", "sk-second"))
+        val replaced = ProviderKeyPool(listOf(pool.keys[1], pool.keys[2].copy(value = "sk-new")))
+        assertNull(keepaliveKeyForReuse(replaced, "second", "sk-second"))
+        assertNull(keepaliveKeyForReuse(pool, "gone", "sk-second"))
+        assertNull(keepaliveKeyForReuse(pool, null, "sk-second"))
+        assertNull(keepaliveKeyForReuse(pool, "second", ""))
     }
 
     @Test
@@ -100,7 +178,7 @@ class CacheKeepaliveTest {
             "system",
             messages + ChatMessage(Role.USER, "Cache keepalive. Reply OK. Do not call tools.", ephemeral = true),
             tools,
-            cacheKeepaliveOptions(RequestOptions(), MetaReasoningSummary.DETAILED),
+            cacheKeepaliveOptions(RequestOptions()),
         )
         assertEquals(main["prompt_cache_key"], keepalive["prompt_cache_key"])
         assertEquals("24h", keepalive["prompt_cache_retention"]!!.jsonPrimitive.content)

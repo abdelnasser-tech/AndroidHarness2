@@ -225,7 +225,7 @@ class ProviderRepository(
                 saveSyncState(providerId, ModelCatalogSync.onFailure(priorState, nowMs, message, null))
                 return@withLock message
             }
-            val candidates = pool?.let { com.androidharness.app.llm.RotatingKeyProvider.orderedKeys(providerId, it).map { entry -> entry.value } }.orEmpty().ifEmpty { listOf(key) }
+            val candidates = pool?.let { com.androidharness.app.llm.RotatingKeyProvider.orderedKeys(providerId, it, provider.baseUrl).map { entry -> entry.value } }.orEmpty().ifEmpty { listOf(key) }
             val result = try {
                 var response: ModelCatalog.Result = ModelCatalog.Result.Failed("Provider unavailable")
                 for (candidate in candidates) {
@@ -460,8 +460,10 @@ class ProviderRepository(
 
     /**
      * Zen ended anonymous access to its free models (keyless calls get a 403
-     * FreeTierError), so the built-in provider rides on the key saved for any
-     * OpenCode-branded provider. Falls back to the keyless sentinel.
+     * FreeTierError), so the built-in provider rides on the key saved for a
+     * provider whose base URL is exactly the opencode.ai HTTPS host. A
+     * provider merely named OpenCode is never borrowed from. Falls back to
+     * the keyless sentinel.
      */
     suspend fun harnessApiKey(): String = harnessApiKey(current())
 

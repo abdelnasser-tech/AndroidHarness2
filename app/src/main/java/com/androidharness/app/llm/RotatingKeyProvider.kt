@@ -51,6 +51,14 @@ class RotatingKeyProvider(
                 debugKeySlot = (start + attempt) % enabled.size)
             var output = false
             var failure: StreamEvent.Failure? = null
+            // Stamp usage with the key that actually served it, so keepalive
+            // reuses the successful failover key, not the rejected starter.
+            fun annotate(event: StreamEvent): StreamEvent = when (event) {
+                is StreamEvent.Usage -> event.copy(keyId = key.id,
+                    keySlot = (start + attempt) % enabled.size)
+                is StreamEvent.Batch -> StreamEvent.Batch(event.events.map(::annotate))
+                else -> event
+            }
             try {
                 delegate.streamChat(config, key.value, systemPrompt, messages, tools, attemptOptions)
                     .takeWhile { event ->
@@ -62,14 +70,14 @@ class RotatingKeyProvider(
                             if (before.isNotEmpty()) {
                                 val prefix = if (before.size == 1) before.single() else StreamEvent.Batch(before)
                                 if (prefix.hasResponseOutput()) output = true
-                                emit(prefix)
+                                emit(annotate(prefix))
                             }
                             failure = batch[failedAt] as StreamEvent.Failure
                             false
                         } else true
                     }.collect { event ->
                         if (event.hasResponseOutput()) output = true
-                        emit(event)
+                        emit(annotate(event))
                     }
             } catch (e: CancellationException) { throw e }
             catch (e: ApiException) { failure = StreamEvent.Failure(e.message.orEmpty(), e.code, e.errorCode) }

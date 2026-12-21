@@ -157,11 +157,19 @@ object HarnessProvider {
     private fun responsesBody(model: String) =
         """{"model":"$model","input":"reply with the single word ok","max_output_tokens":16}"""
 
+    /**
+     * True only for the built-in Harness provider or an exact opencode.ai
+     * HTTPS endpoint. The display name is never evidence: a provider merely
+     * named OpenCode must not receive the session id header, and its saved
+     * key must not be borrowed for the built-in provider. Session headers
+     * are additionally gated on [isOpenCode] of the base URL at each send
+     * site, so even the built-in id pointed at another host gets none.
+     */
     fun isOpenCode(config: ProviderConfig): Boolean =
-        config.id == ID || isOpenCode(config.baseUrl) || "opencode" in config.name.lowercase()
+        config.id == ID || isOpenCode(config.baseUrl)
 
     fun isOpenCode(baseUrl: String): Boolean =
-        "opencode" in baseUrl.lowercase()
+        PromptCachePolicy.isExactHttpsHost(baseUrl, "opencode.ai")
 
     /**
      * The identity header set every Zen client is expected to send: a stable

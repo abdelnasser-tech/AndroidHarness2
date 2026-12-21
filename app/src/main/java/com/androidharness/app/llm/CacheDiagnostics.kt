@@ -46,6 +46,18 @@ data class CacheDiagnostics(
             "firstRequestProviderSwitch", "firstRequestPrefixChanged", "firstRequestNoSnapshot",
         )
 
+        /**
+         * Caller-supplied explanations for a known early-history rewrite.
+         * "compaction" also labels the compaction request's own usage row,
+         * whose summarization prompt is a different prefix class by design.
+         */
+        val CHANGE_LABELS = setOf("compaction", "shrink", "imageEvicted")
+
+        /** Diff labels that describe a stable or knowingly rewritten prefix. */
+        val DIFF_LABELS = setOf(
+            "none", "tools", "toolsAppend", "append", "msgCount",
+        ) + CHANGE_LABELS
+
         private val MSG_DIFF = Regex("""msg\[(\d{1,6})]\((USER|ASSISTANT|SYSTEM|TOOL)(\(tail\))?\)""")
         private val MSG_COUNT = Regex("""msgCount\(\d{1,6}->\d{1,6}\)""")
 
@@ -57,11 +69,39 @@ data class CacheDiagnostics(
          */
         fun sanitizeFirstDiff(raw: String?): String? = when {
             raw == null -> null
-            raw in FIRST_REQUEST_LABELS || raw == "none" || raw == "tools" -> raw
+            raw in FIRST_REQUEST_LABELS || raw in DIFF_LABELS -> raw
             raw.startsWith("system") -> "system"
             MSG_DIFF.matches(raw) -> raw
             MSG_COUNT.matches(raw) -> "msgCount"
             else -> null
+        }
+
+        /**
+         * Meta prompt_cache_key routing hash (K5): the FULL frozen system
+         * prompt, raw and in order, and nothing else.
+         *
+         * Tool names are deliberately excluded. Deferred-tool loading,
+         * loop-guard filtering, and vision filtering all change the tool
+         * list mid-turn; hashing names re-routed the key to a cold backend
+         * exactly when the shared system-plus-history prefix was warmest.
+         * The earlier 16,384-char head cap also let two systems that only
+         * differ past the cap share one routing class. No session id, user
+         * text, or message content enters this hash.
+         *
+         * This is the routing key only. The diagnostic snapshot hash in
+         * CachePrefixLogger still hashes tools in wire order, names
+         * included, because its job is the opposite one: detecting that
+         * the bytes on the wire changed. Do not merge the two.
+         */
+        fun prefixHash(systemPrompt: String): String {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            digest.update("ah2-meta-prefix-v2".toByteArray(Charsets.UTF_8))
+            digest.update(0)
+            // Length prefix so no suffix of one system can alias another.
+            digest.update(systemPrompt.length.toString().toByteArray(Charsets.UTF_8))
+            digest.update(0)
+            digest.update(systemPrompt.toByteArray(Charsets.UTF_8))
+            return digest.digest().joinToString("") { "%02x".format(it) }
         }
 
         /** Attempt classification from the debug attempt counter providers already stamp. */

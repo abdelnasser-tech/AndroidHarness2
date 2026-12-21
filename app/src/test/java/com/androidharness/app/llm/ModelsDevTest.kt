@@ -256,6 +256,14 @@ class ModelsDevTest {
         assertEquals("moonshotai-cn", ModelsDev.providerKeyFor("https://api.moonshot.cn/v1"))
         assertNull(ModelsDev.providerKeyFor("http://127.0.0.1:11434/v1"))
         assertNull(ModelsDev.providerKeyFor(null))
+        // Exact HTTPS origin only: http, userinfo, lookalike, and path forms
+        // must not borrow a known provider identity.
+        assertNull(ModelsDev.providerKeyFor("http://api.openai.com/v1"))
+        assertNull(ModelsDev.providerKeyFor("http://openrouter.ai/api/v1"))
+        assertNull(ModelsDev.providerKeyFor("https://api.openai.com@gateway.example.com/v1"))
+        assertNull(ModelsDev.providerKeyFor("https://api.openai.com.example.com/v1"))
+        assertNull(ModelsDev.providerKeyFor("https://gateway.example.com/api.openai.com/v1"))
+        assertEquals("openai", ModelsDev.providerKeyFor("  https://api.openai.com/v1  "))
     }
 
     @Test
@@ -284,6 +292,14 @@ class ModelsDevTest {
         assertEquals(
             listOf("novagateway"),
             ModelsDev.speakableProviders(parsed.providers + extra).map { it.id },
+        )
+        // A curated host name as a lookalike suffix or in a path is a
+        // different provider and stays speakable.
+        val lookalike = extra.copy(id = "lookalike", api = "https://openrouter.ai.example.com/v1")
+        val inPath = extra.copy(id = "inpath", api = "https://gateway.example.com/openrouter.ai/v1")
+        assertEquals(
+            listOf("lookalike", "inpath"),
+            ModelsDev.speakableProviders(listOf(lookalike, inPath)).map { it.id },
         )
     }
 

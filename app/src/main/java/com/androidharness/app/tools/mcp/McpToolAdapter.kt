@@ -6,7 +6,6 @@ import com.androidharness.app.tools.ToolFailure
 import com.androidharness.app.tools.ToolResult
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -73,6 +72,10 @@ class McpToolAdapter(
  * returns the same schema with keys in a different order after a restart
  * must not change the request bytes and break the prompt-cache prefix.
  * Array order is preserved, it can be meaningful (enum, required).
+ * Canonicalization is lossless: explicit JsonNull values and empty
+ * required/examples arrays are preserved exactly as the server sent them.
+ * Dropping them would change the schema the model sees and could turn a
+ * deliberate null default or const into an absent one.
  */
 internal fun normalizeMcpSchema(raw: JsonObject): JsonObject = canonicalJsonKeys(when {
     raw.isEmpty() -> buildJsonObject {
@@ -110,17 +113,9 @@ internal object McpToolSchemaAccounting {
     }
 }
 
-/** Keys whose empty-array form means exactly the same as omitting the key. */
-private val EMPTY_ARRAY_KEYS = setOf("required", "examples")
-
 private fun canonicalJsonKeys(element: JsonElement): JsonElement = when (element) {
     is JsonObject -> buildJsonObject {
         element.entries
-            .filterNot { (key, value) ->
-                // const:null and default:null are semantic, never dropped.
-                (value is JsonNull && key !in setOf("const", "default")) ||
-                    (key in EMPTY_ARRAY_KEYS && value is JsonArray && value.isEmpty())
-            }
             .sortedBy { it.key }
             .forEach { (key, value) -> put(key, canonicalJsonKeys(value)) }
     }

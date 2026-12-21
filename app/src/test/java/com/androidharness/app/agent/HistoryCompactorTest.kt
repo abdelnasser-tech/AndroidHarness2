@@ -29,7 +29,9 @@ class HistoryCompactorTest {
             val text = messages.single().text; inputs += text
             flowOf(StreamEvent.TextDelta(if (text.contains("keep-me")) "Keep /workspace/keep-me" else "Keep goal"), StreamEvent.Done("stop"))
         })
-        assertTrue(inputs.size >= 4); assertTrue(inputs.all { it.length <= HistoryCompactor.MAX_INPUT_CHARS })
+        assertTrue(inputs.size >= 4)
+        // 32k context: output budget 4000, chunk limit (32000 - 4000 - 1024) / 3.
+        assertTrue(inputs.all { it.length <= 8_992 })
         assertTrue(inputs.any { it.contains("Tool call shell") && it.contains("/workspace/keep-me") })
         assertTrue(result.contains("/workspace/keep-me"))
     }
@@ -137,12 +139,16 @@ class HistoryCompactorTest {
         assertTrue(e?.message.orEmpty().contains("402"))
     }
 
-    @Test fun `truncated and abruptly closed summaries fail`() = runBlocking {
-        for (events in listOf(
-            listOf(StreamEvent.TextDelta("partial"), StreamEvent.Done("MAX_TOKENS")),
-            listOf(StreamEvent.TextDelta("partial")))) {
-            assertTrue(runCatching { compact(provider { events.asFlow() }) }.isFailure)
-        }
+    @Test fun `abruptly closed summary fails but budget cut omits at minimum size`() = runBlocking {
+        assertTrue(runCatching {
+            compact(provider { flowOf(StreamEvent.TextDelta("partial")) })
+        }.isFailure)
+        // A budget cut splits down to minimum size, then omits those segments
+        // with an explicit note instead of failing the whole compaction.
+        val result = compact(provider {
+            flowOf(StreamEvent.TextDelta("partial"), StreamEvent.Done("MAX_TOKENS"))
+        }, history = listOf(ChatMessage(role = Role.USER, text = "x".repeat(4_000))))
+        assertTrue(result.contains("incomplete summary"))
     }
 
     @Test fun `empty summary splits then omits instead of failing compaction`() = runBlocking {
@@ -205,12 +211,14 @@ class HistoryCompactorTest {
         assertTrue(inputs.any { it.length <= 4_000 })
     }
 
-    @Test fun `a chunk too small to split still reports the cut summary`() = runBlocking {
-        val e = runCatching {
-            compact(provider { flowOf(StreamEvent.TextDelta("partial"), StreamEvent.Done("length")) },
-                history = listOf(ChatMessage(role = Role.USER, text = "x".repeat(1_000))))
-        }.exceptionOrNull()
-        assertTrue(e?.message.orEmpty().contains("incomplete summary (length)"))
+    @Test fun `a chunk too small to split omits the cut segment instead of failing`() = runBlocking {
+        for (reason in listOf("length", "max_tokens", "incomplete")) {
+            val result = compact(provider {
+                flowOf(StreamEvent.TextDelta("partial"), StreamEvent.Done(reason))
+            }, history = listOf(ChatMessage(role = Role.USER, text = "x".repeat(1_000))))
+            assertTrue(reason, result.contains("omitted because the provider"))
+            assertTrue(reason, result.contains("incomplete summary"))
+        }
     }
 
     @Test fun `content filter splits to isolate then omits only the filtered segment`() = runBlocking {
@@ -270,5 +278,111 @@ class HistoryCompactorTest {
         }, history = listOf(ChatMessage(role = Role.USER, text = "small history")))
         assertEquals(HistoryCompactor.MAX_ACCEPTED_SUMMARY_CHARS, result.length)
         assertEquals(2, calls)
+    }
+
+    @Test fun `request cap counts compression requests`() = runBlocking {
+        var calls = 0
+        // 12 chunks at the 32k-context limit, each summary oversized, so each
+        // chunk also spends a compression request: 24 attempts in all, and
+        // the merge request that would be the 25th is never sent.
+        val e = runCatching {
+            compact(provider { messages ->
+                calls++
+                if (messages.single().text.contains("Compress this summary"))
+                    flowOf(StreamEvent.TextDelta("short"), StreamEvent.Done("stop"))
+                else flowOf(StreamEvent.TextDelta("s".repeat(25_000)), StreamEvent.Done("stop"))
+            }, history = listOf(ChatMessage(role = Role.USER, text = "x".repeat(100_000))))
+        }.exceptionOrNull()
+        assertTrue(e?.message.orEmpty().contains("${HistoryCompactor.MAX_REQUESTS} summary requests"))
+        assertEquals(HistoryCompactor.MAX_REQUESTS, calls)
+    }
+
+    @Test fun `request cap counts the thinking dial retry`() = runBlocking {
+        var calls = 0
+        val p = object : LlmProvider {
+            override fun streamChat(config: ProviderConfig, apiKey: String, systemPrompt: String,
+                messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions): Flow<StreamEvent> {
+                calls++
+                if (options.forceThinkingOff) return flowOf(StreamEvent.Failure("unknown field", code = 400))
+                return flowOf(StreamEvent.TextDelta("summary"), StreamEvent.Done("stop"))
+            }
+        }
+        // Many chunks; the first chunk spends two attempts (dial rejected,
+        // plain retry), so the cap stops the run at 24 sends in total.
+        val e = runCatching {
+            HistoryCompactor.summarize(p, config, "key",
+                listOf(ChatMessage(role = Role.USER, text = "x".repeat(250_000))), 32_000, "sid")
+        }.exceptionOrNull()
+        assertTrue(e?.message.orEmpty().contains("${HistoryCompactor.MAX_REQUESTS} summary requests"))
+        assertEquals(HistoryCompactor.MAX_REQUESTS, calls)
+    }
+
+    @Test fun `request cap counts fallback hops and in-stream retries`() = runBlocking {
+        // A fallback hop announces its next send with ProviderChanged and a
+        // fallback or key-rotation retry with Retrying; both count before
+        // the send they announce.
+        for (announce in listOf<StreamEvent>(
+            StreamEvent.ProviderChanged(config.copy(id = "other", model = "other-model"), "switched"),
+            StreamEvent.Retrying(1, 0, "retrying"),
+        )) {
+            val e = runCatching {
+                compact(provider {
+                    flow {
+                        repeat(30) { emit(announce) }
+                        emit(StreamEvent.TextDelta("summary"))
+                        emit(StreamEvent.Done("stop"))
+                    }
+                }, history = listOf(ChatMessage(role = Role.USER, text = "small history")))
+            }.exceptionOrNull()
+            assertTrue(announce.toString(),
+                e?.message.orEmpty().contains("${HistoryCompactor.MAX_REQUESTS} summary requests"))
+        }
+    }
+
+    @Test fun `oversized summary stream is capped then compressed, never failed for size`() = runBlocking {
+        var calls = 0
+        var compressionInput = ""
+        val result = compact(provider { messages ->
+            calls++
+            if (messages.single().text.contains("Compress this summary")) {
+                compressionInput = messages.single().text
+                flowOf(StreamEvent.TextDelta("short summary"), StreamEvent.Done("stop"))
+            } else flowOf(
+                StreamEvent.TextDelta("s".repeat(60_000)),
+                StreamEvent.TextDelta("s".repeat(60_000)),
+                StreamEvent.Done("stop"))
+        }, history = listOf(ChatMessage(role = Role.USER, text = "small history")))
+        assertEquals("short summary", result)
+        assertEquals(2, calls)
+        // Collection stopped at the 96,000 char guard (plus the short prompt).
+        assertTrue(compressionInput.length <= 96_000 + 300)
+    }
+
+    @Test fun `oversized compression stream is accepted capped, never failed for size`() = runBlocking {
+        var calls = 0
+        val result = compact(provider {
+            calls++
+            flowOf(StreamEvent.TextDelta("s".repeat(200_000)), StreamEvent.Done("stop"))
+        }, history = listOf(ChatMessage(role = Role.USER, text = "small history")))
+        assertEquals(HistoryCompactor.MAX_ACCEPTED_SUMMARY_CHARS, result.length)
+        assertEquals(2, calls)
+    }
+
+    @Test fun `meta reasoning summary setting reaches the request`() = runBlocking {
+        val seen = mutableListOf<com.androidharness.app.data.MetaReasoningSummary>()
+        val p = object : LlmProvider {
+            override fun streamChat(config: ProviderConfig, apiKey: String, systemPrompt: String,
+                messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions): Flow<StreamEvent> {
+                seen += options.metaReasoningSummary
+                return flowOf(StreamEvent.TextDelta("summary"), StreamEvent.Done("stop"))
+            }
+        }
+        val history = listOf(ChatMessage(role = Role.USER, text = "goal"))
+        HistoryCompactor.summarize(p, config, "key", history, 262_144, "sid",
+            metaReasoningSummary = com.androidharness.app.data.MetaReasoningSummary.CONCISE)
+        HistoryCompactor.summarize(p, config, "key", history, 262_144, "sid")
+        assertEquals(listOf(
+            com.androidharness.app.data.MetaReasoningSummary.CONCISE,
+            com.androidharness.app.data.MetaReasoningSummary.DETAILED), seen)
     }
 }

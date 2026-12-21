@@ -51,6 +51,31 @@ class SummarySettingsTest {
         assertTrue(json.encodeToString(AppSettings.serializer(), settings).contains("\"summaryTokenThreshold\":0.6"))
     }
 
+    @Test fun backupWithBothRatioAndLegacyAbsoluteMigratesToSmallerTrigger() {
+        // Saved ratio 0.75 and legacy 350k of 1M: the legacy trigger is lower.
+        val legacyLower = SettingsBackup.decodeText(SettingsBackup.encodeFile(SettingsBackupFile(
+            settings = AppSettings(summaryTokenThreshold = 0.75f, autoCompactTokens = 350_000,
+                maxContextTokens = 1_000_000))))
+        assertEquals(0.35f, legacyLower.settings.summaryTokenThreshold)
+        assertEquals(0, legacyLower.settings.autoCompactTokens)
+        // Saved ratio 0.5 and legacy 900k of 1M: the saved ratio is lower.
+        val ratioLower = SettingsBackup.decodeText(SettingsBackup.encodeFile(SettingsBackupFile(
+            settings = AppSettings(summaryTokenThreshold = 0.5f, autoCompactTokens = 900_000,
+                maxContextTokens = 1_000_000))))
+        assertEquals(0.5f, ratioLower.settings.summaryTokenThreshold)
+        assertEquals(0, ratioLower.settings.autoCompactTokens)
+        // No ratio field in the backup at all: the legacy value alone decides,
+        // the decoded default does not cap it.
+        val legacyOnly = SettingsBackup.decodeText(
+            """{"version":3,"settings":{"autoCompactTokens":900000,"maxContextTokens":1000000}}""")
+        assertEquals(0.9f, legacyOnly.settings.summaryTokenThreshold)
+        assertEquals(0, legacyOnly.settings.autoCompactTokens)
+        // No legacy value: the saved ratio is untouched.
+        val ratioOnly = SettingsBackup.decodeText(SettingsBackup.encodeFile(SettingsBackupFile(
+            settings = AppSettings(summaryTokenThreshold = 0.6f))))
+        assertEquals(0.6f, ratioOnly.settings.summaryTokenThreshold)
+    }
+
     @Test fun backupValidationAcceptsBoundariesAndRejectsOutOfRangeSummarySettings() {
         for (settings in listOf(
             AppSettings(summaryTokenThreshold = 0.1f, summaryMessageCountThreshold = 1),

@@ -101,7 +101,10 @@ class LiveModeSession(
                 }
                 val (ctx, chat) = c.runManager.liveContext(sessionId, provider, key, maxContextTokens, live.access)
                 if (closed) return@launch
-                context = ctx
+                // RunManager.liveContext builds options without the user
+                // 24h-retention toggle; apply it from settings here so Live
+                // Mode retention follows the toggle, not the default.
+                context = ctx.copy(options = LiveMode.withRetention(ctx.options, settings.metaCacheRetention24h))
                 transcript = chat
                 _state.update { it.copy(model = ctx.config.model, access = live.access) }
                 listen()
@@ -171,7 +174,12 @@ class LiveModeSession(
             var reply = ""
             var failure: String? = null
             try {
-                c.runManager.askLive(ctx, LiveMode.requestMessages(transcript, conversation), ::intercept).collect { event ->
+                // Re-read the toggle per reply so flipping it in settings
+                // mid-session applies to the next Live Mode request.
+                val retention24h = runCatching { c.settings.settings.first().metaCacheRetention24h }
+                    .getOrDefault(settings.metaCacheRetention24h)
+                val effective = ctx.copy(options = LiveMode.withRetention(ctx.options, retention24h))
+                c.runManager.askLive(effective, LiveMode.requestMessages(transcript, conversation), ::intercept).collect { event ->
                     when (event) {
                         is SideEvent.Text -> _state.update { it.copy(streaming = it.streaming + event.text) }
                         is SideEvent.AssistantCommitted -> {

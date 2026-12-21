@@ -124,10 +124,11 @@ object ModelsDev {
         return all.filter { info ->
             protocolFor(info.npm) != null &&
                 info.id !in curatedIds &&
+                // Exact parsed host, never a substring: a curated host name
+                // in a path or as a lookalike suffix is a different provider.
                 (info.api == null ||
-                    curatedHosts.none {
-                        it in info.api.substringAfter("://").lowercase()
-                    })
+                    runCatching { java.net.URI(info.api.trim()).host?.lowercase() }
+                        .getOrNull() !in curatedHosts)
         }
     }
 
@@ -139,7 +140,12 @@ object ModelsDev {
 
     /** models.dev provider key for an endpoint, or null when unmapped. */
     fun providerKeyFor(baseUrl: String?): String? {
-        val endpoint = runCatching { java.net.URI(baseUrl ?: return null) }.getOrNull() ?: return null
+        val endpoint = runCatching { java.net.URI((baseUrl ?: return null).trim()) }.getOrNull() ?: return null
+        // Known public endpoints are HTTPS origins. Plain http to the same
+        // host name is not that provider and must not borrow its pricing,
+        // reasoning defaults, or cache behavior.
+        if (endpoint.scheme?.lowercase() != "https") return null
+        if (!endpoint.userInfo.isNullOrEmpty()) return null
         val host = endpoint.host?.lowercase() ?: return null
         val path = endpoint.path.orEmpty().trimEnd('/')
         val known = when (host) {

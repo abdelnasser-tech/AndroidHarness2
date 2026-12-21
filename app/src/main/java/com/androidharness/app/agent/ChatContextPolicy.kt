@@ -32,6 +32,17 @@ internal object ChatContextPolicy {
             learnedLimit?.takeIf { it > 0 }?.toLong(),
         ).minOrNull())
 
+    /**
+     * The window summary chunk and output sizing budgets against: the
+     * configured setting lowered by the summary model's own catalog,
+     * ModelsDev, server-reported and learned limits. Never the chat ceiling:
+     * a summary model with a larger window may use it.
+     */
+    fun summaryLimit(configured: Int, catalogLimit: Long?, modelsDevLimit: Long?,
+        serverLimit: Long?, learnedLimit: Int?): Int =
+        codeLimit(configured, serverLimit,
+            listOfNotNull(catalogLimit, modelsDevLimit).minOrNull(), learnedLimit)
+
     /** The window a run budgets against, from the request's setting, the model list and any learned window. */
     fun runLimit(chat: Boolean, configured: Int, catalogLimit: Long?, learnedLimit: Int?, local: Boolean): Int =
         if (chat) minOf(configured, limit(configured, modelLimit(catalogLimit, learnedLimit), local))

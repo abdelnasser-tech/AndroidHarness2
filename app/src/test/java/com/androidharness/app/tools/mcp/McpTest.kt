@@ -88,8 +88,11 @@ class McpModelsTest {
             })
         }
         val clean = normalizeMcpSchema(messy)
-        // Empty required/examples are gone; default:null is semantic and stays.
-        assertEquals(listOf("properties", "type"), clean.keys.toList())
+        // Canonicalization is lossless: empty required/examples and every
+        // explicit null survive exactly as the server sent them.
+        assertEquals(listOf("examples", "properties", "required", "type"), clean.keys.toList())
+        assertEquals(JsonArray(emptyList()), clean["required"])
+        assertEquals(JsonArray(emptyList()), clean["examples"])
         val properties = clean["properties"] as kotlinx.serialization.json.JsonObject
         assertEquals(listOf("alpha", "zeta"), properties.keys.toList())
         val zeta = properties["zeta"] as kotlinx.serialization.json.JsonObject

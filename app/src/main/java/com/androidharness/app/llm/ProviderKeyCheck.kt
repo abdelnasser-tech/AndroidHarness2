@@ -67,7 +67,7 @@ object ProviderKeyCheck {
     }
 
     internal fun buildRequest(config: ProviderConfig, apiKey: String): Request {
-        val base = config.baseUrl.trimEnd('/')
+        val base = canonicalBaseUrl(config.baseUrl)
         val authed = apiKey.isNotBlank() && apiKey != OpenAiCompatProvider.LOCAL_KEY
         val builder = Request.Builder()
         val (url, body) = when (config.type) {
@@ -112,7 +112,8 @@ object ProviderKeyCheck {
             }
         }
         builder.url(url).post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-        if (HarnessProvider.isOpenCode(config)) HarnessProvider.withSession(builder, null)
+        // Session header only to the exact opencode.ai HTTPS host.
+        if (HarnessProvider.isOpenCode(config.baseUrl)) HarnessProvider.withSession(builder, null)
         return ProviderHeaders.apply(builder, config).build()
     }
 

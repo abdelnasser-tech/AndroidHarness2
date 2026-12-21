@@ -115,6 +115,23 @@ class ContextBreakdownTest {
     }
 
     @Test
+    fun `images count with a bounded per-image allowance`() {
+        val history = listOf(
+            ChatMessage(Role.USER, filler(400),
+                images = listOf(
+                    com.androidharness.app.core.ImageRef("a.png", "image/png"),
+                    com.androidharness.app.core.ImageRef("b.png", "image/png")),
+                imageData = listOf(com.androidharness.app.core.ImageData("image/png", "AAAA"))),
+            ChatMessage(Role.TOOL, filler(400), toolCallId = "1", toolName = "view_image",
+                imageData = listOf(com.androidharness.app.core.ImageData("image/png", "BBBB"))),
+        )
+        val slices = ContextBreakdown.splitMessages(history)
+        // Refs and bytes describe the same images, so the larger count wins.
+        assertEquals(100 + 2 * ContextBreakdown.IMAGE_ESTIMATE_TOKENS, tokens(slices, Part.USER))
+        assertEquals(100 + ContextBreakdown.IMAGE_ESTIMATE_TOKENS, tokens(slices, Part.TOOL_RESULTS))
+    }
+
+    @Test
     fun `largest results are sorted, capped and skip small outputs`() {
         val history = buildList {
             add(ChatMessage(Role.TOOL, filler(100), toolCallId = "tiny", toolName = "tiny"))

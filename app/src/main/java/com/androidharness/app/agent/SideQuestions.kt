@@ -34,6 +34,10 @@ data class SideContext(
     /** False when no live request was available and the context was rebuilt from history. */
     val warm: Boolean = true,
     val capturedAt: Long = System.currentTimeMillis(),
+    /** Saved-key identity that served the captured main request, when key
+     * rotation reported it. Keepalive pings with this key, not the starter. */
+    val successfulKeyId: String? = null,
+    val successfulKeySlot: Int? = null,
 )
 
 /** Latest [SideContext] per chat, bounded because messages may carry image bytes. */
@@ -92,6 +96,38 @@ object SideQuestion {
 
     const val ROUND_LIMIT_NOTE =
         "The side question tool budget is used up. Answer now from what you already know, without calling tools."
+
+    /**
+     * Options for a warm side question (and, through [GoalJudge.warmOptions],
+     * a warm goal check). The request replays the captured main prefix, so
+     * the wire routing class stays pinned to the captured main class and the
+     * Meta prompt_cache_key matches the main turn exactly, the keepalive
+     * pattern. Diagnostics and usage record cacheClass "aside" instead of
+     * the main class. "aside" is a 24h-retention-excluded class, and
+     * retention is also forced off here, so a warm aside never requests 24h
+     * retention for the shared prefix even when the main turn did. Every
+     * other captured generation option (thinking, reasoning summary, max
+     * output, temperature, custom reasoning) is replayed unchanged.
+     * Idempotent: applying it to already-warm options keeps the pinned
+     * routing class.
+     */
+    fun warmOptions(captured: RequestOptions): RequestOptions = captured.copy(
+        cacheClass = "aside",
+        cacheRoutingClass = captured.cacheRoutingClass ?: captured.cacheClass,
+        metaCacheRetention24h = false,
+        // Own debug-console request, not a retry of the main turn.
+        debugGroup = null,
+        debugAttempt = 1,
+    )
+
+    /**
+     * [context] with [warmOptions] applied when it is a warm captured main
+     * request. Cold aside contexts already carry cacheClass "aside" and
+     * Live Mode contexts carry "live"; both pass through unchanged, so a
+     * caller that serves all three can apply this unconditionally.
+     */
+    fun warmContext(context: SideContext): SideContext =
+        if (context.warm) context.copy(options = warmOptions(context.options)) else context
 
     fun prompt(question: String): String =
         "<side_question>\n" +

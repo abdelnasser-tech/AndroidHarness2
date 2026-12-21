@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (AndroidHarness2)
+
+### Changed
+
+- **Auto-compaction is ratio-only, and the text now says so everywhere**: the summary ratio (0.1 to 0.95, default 0.75, capped so reply headroom remains) is the only context-size trigger in Chat and Code, set in Summary Settings or per chat with `/autocompact 0.75` (`75%` also works, `/autocompact default` follows the app setting). Legacy token-count values from older versions migrate to a ratio on load. The optional message-count trigger counts messages since the last compaction summary. The settings title is now Summary Ratio, the agent catalog key is `summary_ratio` with `summary_enabled`, `summary_by_message_count`, and `summary_message_count_threshold` also agent-settable, and the localized strings, tips, slash usage, FEATURES, and repowiki no longer teach the old token-count trigger; five dead auto-compact strings were removed from every locale. Summarizing one compaction is capped at 24 summary requests, empty or content-filtered segments are split and retried smaller and then omitted with an explicit note at minimum size, and an oversized summary gets one compression pass and is then accepted capped instead of failing the compaction.
+
 ## 4.1 (2026-11-25)
 
 ### Added

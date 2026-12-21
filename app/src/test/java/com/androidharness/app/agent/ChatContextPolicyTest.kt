@@ -34,6 +34,20 @@ class ChatContextPolicyTest {
         assertEquals(1_000_000, ChatContextPolicy.codeLimit(1_000_000, null, 8_192, null))
     }
 
+    @Test fun `summary sizing follows the summary model, not the chat ceiling`() {
+        // Configured 1M, summary model catalog 128k: chunks size to 128k.
+        assertEquals(128_000, ChatContextPolicy.summaryLimit(1_000_000, 128_000, null, null, null))
+        // ModelsDev smaller than the provider catalog wins.
+        assertEquals(64_000, ChatContextPolicy.summaryLimit(1_000_000, 128_000, 64_000, null, null))
+        // Server-reported and learned windows lower it further.
+        assertEquals(32_768, ChatContextPolicy.summaryLimit(1_000_000, 128_000, 64_000, 32_768, null))
+        assertEquals(48_000, ChatContextPolicy.summaryLimit(1_000_000, null, null, null, 48_000))
+        // Nothing known: the configured setting, uncapped by the 250k chat ceiling.
+        assertEquals(1_000_000, ChatContextPolicy.summaryLimit(1_000_000, null, null, null, null))
+        // A reply cap in a catalog is not a window.
+        assertEquals(1_000_000, ChatContextPolicy.summaryLimit(1_000_000, 8_192, null, null, null))
+    }
+
     @Test fun `chat takes the smaller of the listed and learned windows`() {
         assertEquals(197_488L, ChatContextPolicy.modelLimit(1_048_576, 197_488))
         assertEquals(128_000L, ChatContextPolicy.modelLimit(128_000, null))

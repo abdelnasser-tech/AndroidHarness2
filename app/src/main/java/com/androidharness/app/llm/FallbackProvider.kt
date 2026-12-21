@@ -37,7 +37,7 @@ class FallbackProvider(
     private val factory: (ProviderConfig) -> LlmProvider,
     private val resolve: suspend (FallbackTarget) -> ProviderConfig?,
     private val keyFor: suspend (ProviderConfig) -> String,
-    private val destination: (ProviderConfig) -> String = { it.baseUrl.trimEnd('/').lowercase() },
+    private val destination: (ProviderConfig) -> String = { canonicalBaseUrl(it.baseUrl).lowercase() },
     private val sleep: suspend (Long) -> Unit = { delay(it) },
     private val stallTimeoutMs: Long = com.androidharness.app.agent.StreamRetrier.DEFAULT_STALL_TIMEOUT_MS,
     /** The live Settings value; read per attempt so a change applies on the next request. */
@@ -67,10 +67,10 @@ class FallbackProvider(
         var lastFailure: StreamEvent.Failure? = null
         val initialPolicy = consent.policy()
         val approvedPrimary = consent.primary ?: original
-        val rootDestination = destination(approvedPrimary).trimEnd('/').lowercase()
+        val rootDestination = destination(approvedPrimary)
         fun allowed(candidate: ProviderConfig, policy: FallbackPolicy): Boolean =
-            if (policy.sameProviderOnly) candidate.id == approvedPrimary.id && destination(candidate).trimEnd('/').lowercase() == rootDestination
-            else (candidate.id == approvedPrimary.id && destination(candidate).trimEnd('/').lowercase() == rootDestination) ||
+            if (policy.sameProviderOnly) candidate.id == approvedPrimary.id && destination(candidate) == rootDestination
+            else (candidate.id == approvedPrimary.id && destination(candidate) == rootDestination) ||
                 FallbackTarget(candidate.id, candidate.model) in policy.targets
         if (initialPolicy?.enabled == true && !allowed(current, initialPolicy)) {
             emit(StreamEvent.Failure("${current.name} is outside this chat's allowed fallback routes. Review Fallbacks or the subagent model.", retryable = false))

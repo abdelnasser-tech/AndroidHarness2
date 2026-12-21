@@ -201,6 +201,25 @@ class AppSettingsToolsTest {
         assertTrue(whisper.normalize("whisper-9", defaults).isFailure)
     }
 
+    @Test fun summarySettingsAreAgentSettable() {
+        val enabled = AgentSettingsCatalog["summary_enabled"]!!
+        assertEquals("true", enabled.read(defaults))
+        assertEquals("false", enabled.normalize("off", defaults).getOrNull())
+        val byCount = AgentSettingsCatalog["summary_by_message_count"]!!
+        assertEquals("false", byCount.read(defaults))
+        assertEquals("true", byCount.normalize("on", defaults).getOrNull())
+        assertEquals("summary_enabled" to "true", byCount.requires)
+        val count = AgentSettingsCatalog["summary_message_count_threshold"]!!
+        assertEquals("25", count.read(defaults))
+        assertEquals("40", count.normalize("40", defaults).getOrNull())
+        for (invalid in listOf("0", "101", "1.5")) {
+            assertTrue("Reject $invalid", count.normalize(invalid, defaults).isFailure)
+        }
+        assertTrue(AgentSettingsCatalog.search("summary ratio").any { it.key == "summary_ratio" })
+        assertTrue(AgentSettingsCatalog.search("messages since last compaction summary")
+            .any { it.key == "summary_message_count_threshold" })
+    }
+
     @Test fun findListsMatchesWithCurrentValues() = runBlocking {
         val result = AppSettingsFindTool { defaults.copy(rumbleStrength = 42) }.execute(args("""{"query":"rumble strength"}"""), ToolContext(FileFs(File("."))))
         assertTrue(result.output.contains("rumble_strength = 42"))

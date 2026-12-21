@@ -44,7 +44,7 @@ stateDiagram-v2
 ## Key State and Data Structures
 
 - **`LiveRunState`**: `running`, `cancelled`, `turnId`, streaming text and thinking, `liveMessageId`, `lastCommittedId`, `runningCalls`, `codeDrafts`, `packageProgress`, pending approval, question, and environment requests, `subagentSteps`, `error`, `retryStatus`, `thinkingTiming`, `reasoningTokens`, `turnStartedAt`, `queuedMessage`, `pendingPlan`, `estimate`, `compactionNote` (lines 79 to 112).
-- **`TaskRecord`**: status, reason, provider, fallback fields, workspace paths, mode, thinking, output and context limits, `autoCompactTokens`, `maxIterations`, `turnId`, initial prompt and id, `automationRunId`, `completed`, images, queue, pins, `summaryOverride`, `contextAfter`, limits, usage, `autoContinue`, `autoContinueLimit`, `autoContinueAttempts`, `resumePrompt` (`TaskControl.kt` lines 24 to 64).
+- **`TaskRecord`**: status, reason, provider, fallback fields, workspace paths, mode, thinking, output and context limits, `autoCompactRatio` (legacy `autoCompactTokens` migrates to a ratio on load), `maxIterations`, `turnId`, initial prompt and id, `automationRunId`, `completed`, images, queue, pins, `summaryOverride`, `contextAfter`, limits, usage, `autoContinue`, `autoContinueLimit`, `autoContinueAttempts`, `resumePrompt` (`TaskControl.kt` lines 24 to 64).
 - **`TaskLimits`**: tokens, cost in dollars, minutes (lines 19 to 22). `TaskBudget` accumulates input plus output tokens, cost, and elapsed time, and throws `TaskPaused` when any positive limit is reached (lines 102 to 126).
 - **`QueuedPrompt`**: a UUID and text (lines 16 to 17).
 - **`RunFollowUps.End`**: session id, run id, `finishedNotification`, `recoverableInterruption` (`RunFollowUps.kt` lines 7 to 12).

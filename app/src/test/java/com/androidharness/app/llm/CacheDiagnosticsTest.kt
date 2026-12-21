@@ -24,6 +24,11 @@ class CacheDiagnosticsTest {
         assertEquals("msg[12](USER(tail))", CacheDiagnostics.sanitizeFirstDiff("msg[12](USER(tail))"))
         assertEquals("msg[3](TOOL)", CacheDiagnostics.sanitizeFirstDiff("msg[3](TOOL)"))
         assertEquals("msgCount", CacheDiagnostics.sanitizeFirstDiff("msgCount(4->9)"))
+        assertEquals("append", CacheDiagnostics.sanitizeFirstDiff("append"))
+        assertEquals("toolsAppend", CacheDiagnostics.sanitizeFirstDiff("toolsAppend"))
+        assertEquals("compaction", CacheDiagnostics.sanitizeFirstDiff("compaction"))
+        assertEquals("shrink", CacheDiagnostics.sanitizeFirstDiff("shrink"))
+        assertEquals("imageEvicted", CacheDiagnostics.sanitizeFirstDiff("imageEvicted"))
         assertNull(CacheDiagnostics.sanitizeFirstDiff("user typed a secret here"))
         assertNull(CacheDiagnostics.sanitizeFirstDiff("msg[1](USER) extra"))
         assertNull(CacheDiagnostics.sanitizeFirstDiff(null))
@@ -63,6 +68,20 @@ class CacheDiagnosticsTest {
         assertEquals(0.35, diag.outputPrice!!, 0.0)
         assertEquals(1, diag.downgradeLevel)
         assertEquals("retry", diag.attemptKind)
+    }
+
+    @Test
+    fun `prefix hash covers the full frozen system and nothing else`() {
+        val head = "x".repeat(20_000)
+        // Differing only past the old 16,384-char cap must not collide:
+        // two such systems are different routing classes.
+        assertTrue(CacheDiagnostics.prefixHash(head + "a") != CacheDiagnostics.prefixHash(head + "b"))
+        assertEquals(CacheDiagnostics.prefixHash(head), CacheDiagnostics.prefixHash(head))
+        assertEquals(64, CacheDiagnostics.prefixHash("system").length)
+        // Tool names are not an input at all, so deferred loading,
+        // loop-guard filtering, and vision filtering cannot re-route
+        // the Meta key; only a system change can.
+        assertTrue(CacheDiagnostics.prefixHash("system a") != CacheDiagnostics.prefixHash("system b"))
     }
 
     @Test

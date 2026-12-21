@@ -363,9 +363,38 @@ class SettingsBackup(private val c: AppContainer) {
         /** Parses, migrates and validates backup text; the inverse of [encodeFile]. */
         fun decodeText(text: String): SettingsBackupFile {
             val decoded = json.decodeFromString(SettingsBackupFile.serializer(), text)
+            // An old backup without the ratio field decodes to the default;
+            // that default is not a saved ratio and must not cap the legacy
+            // value, so presence is read from the text itself.
+            val savedRatioPresent = runCatching {
+                Json { encodeDefaults = true }.parseToJsonElement(text).jsonObject["settings"]
+                    ?.jsonObject?.containsKey("summaryTokenThreshold") == true
+            }.getOrDefault(true)
             return legacyCodeStart(decoded, text)
                 .let(SettingsBackupPolicy::withoutLocalModels)
                 .also(SettingsBackupValidation::validate)
+                .let { migrateLegacyAutoCompact(it, savedRatioPresent) }
+        }
+
+        /**
+         * A backup can carry both a saved summary ratio and a legacy
+         * absolute auto-compact value. The smaller trigger wins and the
+         * legacy value is dropped, so preview and restore agree and the
+         * migrated ratio is what gets persisted.
+         */
+        internal fun migrateLegacyAutoCompact(
+            file: SettingsBackupFile,
+            savedRatioPresent: Boolean = true,
+        ): SettingsBackupFile {
+            val s = file.settings
+            if (s.autoCompactTokens <= 0) return file
+            val ratio = com.androidharness.app.agent.AutoCompaction.effectiveRatio(
+                s.summaryTokenThreshold.takeIf { savedRatioPresent },
+                s.autoCompactTokens, s.maxContextTokens)
+                ?: return file
+            return file.copy(settings = s.copy(
+                summaryTokenThreshold = AppSettings.sanitizeSummaryTokenThreshold(ratio),
+                autoCompactTokens = 0))
         }
     }
 

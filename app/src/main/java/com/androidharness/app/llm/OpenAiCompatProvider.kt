@@ -137,13 +137,12 @@ class OpenAiCompatProvider(
     internal fun buildRequestBody(config: ProviderConfig, systemPrompt: String, messages: List<ChatMessage>,
         tools: List<ToolSchema>, options: RequestOptions,
         thinking: com.androidharness.app.agent.ThinkingSpecs.ResolvedThinking = options.resolveThinking(config)): JsonObject {
-        val host = config.baseUrl.lowercase()
         val body = buildJsonObject {
             put("model", config.model)
             put("stream", true)
             options.temperature?.let { put("temperature", it) }
             // o-series / gpt-5 models reject legacy max_tokens outright.
-            if (usesMaxCompletionTokens(host, config.model)) {
+            if (usesMaxCompletionTokens(config.baseUrl, config.model)) {
                 put("max_completion_tokens", thinking.maxOutputTokens)
             } else {
                 put("max_tokens", thinking.maxOutputTokens)
@@ -177,9 +176,11 @@ class OpenAiCompatProvider(
                 thinking.customConfig == null && isLocalHost(config.baseUrl)) {
                 putJsonObject("chat_template_kwargs") { put("enable_thinking", false) }
             }
-            // Pins all requests of one session to the same cache shard where
-            // the endpoint supports it; gated by host so strict OpenAI-compat
-            // servers that reject unknown fields keep working.
+            // Cache routing is origin-specific. Meta gets a prefix-class
+            // key with no session data; only the exact OpenAI and OpenRouter
+            // HTTPS hosts get the session-derived key. Every other endpoint
+            // gets neither, so strict servers that reject unknown fields
+            // keep working.
             if (PromptCachePolicy.isMeta(config.baseUrl)) {
                 // Constant app+model key, sent even without a session key so
                 // auxiliary calls share the same sticky routing. No legacy
@@ -187,13 +188,16 @@ class OpenAiCompatProvider(
                 if (options.cacheStrip < 2) {
                     put("prompt_cache_key", PromptCachePolicy.metaKey(
                         config.model, "chat", options.cacheRoutingClass ?: options.cacheClass,
-                        PromptCachePolicy.prefixHash(systemPrompt, tools.map { it.name }),
+                        PromptCachePolicy.prefixHash(systemPrompt),
                     ))
                 }
                 if (options.cacheStrip < 1 && PromptCachePolicy.wantsRetention(options.cacheClass, options.metaCacheRetention24h)) {
                     put("prompt_cache_retention", "24h")
                 }
-                put("safety_identifier", PromptCachePolicy.safetyIdentifier)
+                // Strip level 2 removes the key and the safety identifier.
+                if (options.cacheStrip < 2) {
+                    put("safety_identifier", PromptCachePolicy.safetyIdentifier)
+                }
             } else if (options.cacheKey != null && PromptCachePolicy.supportsKey(config.baseUrl)) {
                 val cleanKey = options.cacheKey.take(64)
                 put("prompt_cache_key", cleanKey)
@@ -203,7 +207,7 @@ class OpenAiCompatProvider(
             }
             // Older llama.cpp/Ollama builds answer 400 to unknown fields; only
             // request usage accounting from endpoint families documenting it.
-            if (supportsUsageAccounting(host)) {
+            if (supportsUsageAccounting(config.baseUrl)) {
                 putJsonObject("stream_options") { put("include_usage", true) }
             }
             // Strict chat templates (Qwen3.5/3.6 on SGLang/vLLM) reject any
@@ -220,7 +224,11 @@ class OpenAiCompatProvider(
             }
             val fullSystemPrompt = systemPrompt
             putJsonArray("messages") {
-                if ("openrouter.ai" in host && (config.model.contains("claude", true) || config.model.contains("anthropic", true))) {
+                // No empty system message: strict templates reject blank
+                // content, and a blank prompt carries no instruction.
+                if (fullSystemPrompt.isBlank()) {
+                    // omitted
+                } else if (PromptCachePolicy.isOpenRouter(config.baseUrl) && (config.model.contains("claude", true) || config.model.contains("anthropic", true))) {
                     add(buildJsonObject {
                         put("role", "system")
                         putJsonArray("content") {
@@ -520,19 +528,19 @@ class OpenAiCompatProvider(
         body: RequestBody,
         options: RequestOptions,
     ): Request {
-        val host = config.baseUrl.lowercase()
         val requestBuilder = Request.Builder()
-            .url(config.baseUrl.trimEnd('/') + "/chat/completions")
+            .url((MetaCacheOrigin.normalize(config.baseUrl) ?: canonicalBaseUrl(config.baseUrl)) + "/chat/completions")
         // A local server with no key must get no header at all: "Bearer local"
         // is not a credential, and some builds reject an empty one.
         if (apiKey.isNotBlank() && apiKey != LOCAL_KEY) {
             requestBuilder.header("Authorization", "Bearer $apiKey")
         }
-        if (HarnessProvider.isOpenCode(config) &&
-            (config.id != HarnessProvider.ID || HarnessProvider.isOpenCode(config.baseUrl))) {
+        // Session header only to the exact opencode.ai HTTPS host, never
+        // to a provider merely named OpenCode or a pooled upstream.
+        if (HarnessProvider.isOpenCode(config.baseUrl)) {
             HarnessProvider.withSession(requestBuilder, options.cacheKey)
         }
-        if ("openrouter.ai" in host) {
+        if (PromptCachePolicy.isOpenRouter(config.baseUrl)) {
             requestBuilder.header("HTTP-Referer", "https://github.com/Sanuu7/AndroidHarness")
             requestBuilder.header("X-Title", "Android Harness")
         }
@@ -591,7 +599,15 @@ class OpenAiCompatProvider(
             put("role", "assistant")
             put("content", m.text)
             val state = m.generation.state?.takeIf { it.matches(config, "chat_completions", m) }
-            state?.items?.firstOrNull()?.let { fields -> fields.forEach { (key, value) -> put(key, value) } }
+            // Replay only the reasoning continuation fields this provider
+            // stored. Anything else in a legacy or corrupt state (role,
+            // content, tool_calls) must not overwrite the serialized
+            // message and break tool pairing.
+            state?.items?.firstOrNull()?.let { fields ->
+                fields.forEach { (key, value) ->
+                    if (key in setOf("reasoning_details", "reasoning_content")) put(key, value)
+                }
+            }
             if (ModelsDev.providerKeyFor(config.baseUrl) == "deepseek" && state == null) {
                 // Legacy messages have no provider-bound continuation; keep the required field present.
                 put("reasoning_content", "")
@@ -649,7 +665,7 @@ class OpenAiCompatProvider(
 
     companion object {
         fun requestConfig(config: ProviderConfig, hasTools: Boolean): ProviderConfig {
-            val nativeOpenAi = runCatching { java.net.URI(config.baseUrl).host == "api.openai.com" }.getOrDefault(false)
+            val nativeOpenAi = PromptCachePolicy.isOpenAi(config.baseUrl)
             return if (config.type == ProviderType.OPENAI_COMPAT && nativeOpenAi && hasTools &&
                 config.model.substringAfterLast('/').startsWith("gpt-6")) config.copy(type = ProviderType.OPENAI_RESPONSES) else config
         }
@@ -672,7 +688,7 @@ class OpenAiCompatProvider(
         private val NEW_TOKEN_PARAM_MODELS = Regex("""^(o\d|gpt-5)""")
 
         fun usesMaxCompletionTokens(baseUrl: String, model: String): Boolean =
-            "api.openai.com" in baseUrl.lowercase() ||
+            PromptCachePolicy.isOpenAi(baseUrl) ||
                 NEW_TOKEN_PARAM_MODELS.containsMatchIn(model.lowercase().trim())
     }
 }

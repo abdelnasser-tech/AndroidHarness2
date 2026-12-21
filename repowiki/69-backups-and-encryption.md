@@ -104,7 +104,7 @@ Limits: password 6 to 1024 characters, plaintext at most `MAX_BYTES - HEADER_SIZ
 - Provider names 1 to 200 characters, custom models at most 1000 entries of 1 to 500 characters each.
 - Provider URLs parsed with `toHttpUrlOrNull` and `java.net.URI`, requiring scheme `http` or `https`, a non-blank authority, and no embedded user info or credentials (`SettingsBackup.kt:166-172`).
 - Provider headers, key pools and proxies must pass their own `error()` checks.
-- Numeric bounds: `autoCompactTokens` is 0 or at least 1024, `maxContextTokens` 8192 to 2000000, `maxOutputTokens` 1 to 1000000, `maxIterations` 0 to 10000, resume prompt bounded by `RunRecovery.MAX_PROMPT_CHARS`.
+- Numeric bounds: the summary ratio is finite and from 0.1 to 0.95, the summary message count is 1 to 100, the legacy `autoCompactTokens` field kept for old backups is 0 or a positive legacy value that migrates to a ratio on restore, `maxContextTokens` 8192 to 2000000, `maxOutputTokens` 1 to 1000000, `maxIterations` 0 to 10000, resume prompt bounded by `RunRecovery.MAX_PROMPT_CHARS`.
 - Memory text non-blank, ids at most 200 characters, project ids at most 500, `consolidatedInto` not self, agent-bound memories use section `CHAT`, counts non-negative.
 
 Export and unlock errors are mapped, never passed through raw. `settingsBackupExportError` returns fixed strings for validation, credential-read, security, IO, crypto and argument failures, because provider URLs and file-provider errors may contain secrets (`SettingsBackup.kt:94-103`). Import failures collapse to `"Could not unlock backup. Check the password."`; restore failures collapse to the restore-failed string (`SettingsBackupSection.kt:151-154`, `196-200`).

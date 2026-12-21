@@ -80,10 +80,12 @@ class TaskControlStore(private val directory: File) {
         val file = file(id)
         MutableStateFlow(if (file.exists()) runCatching { json.decodeFromString<TaskRecord>(file.readText()).let { saved ->
                 // Migrate a legacy absolute /autocompact override to a ratio.
-                val migrated = if (saved.autoCompactRatio == null && (saved.autoCompactTokens ?: 0) > 0)
-                    saved.copy(autoCompactRatio = AutoCompaction.ratioFromTokens(
-                        saved.autoCompactTokens!!, saved.maxContext), autoCompactTokens = null)
-                else saved.copy(autoCompactTokens = null)
+                // When both forms were saved, the smaller trigger wins, so
+                // migration never raises what the user had set.
+                val migrated = saved.copy(
+                    autoCompactRatio = AutoCompaction.effectiveRatio(
+                        saved.autoCompactRatio, saved.autoCompactTokens, saved.maxContext),
+                    autoCompactTokens = null)
                 // Only disk restoration means a running task lost its process.
                 if (migrated.status == "running") migrated.copy(status = "interrupted") else migrated
             } }

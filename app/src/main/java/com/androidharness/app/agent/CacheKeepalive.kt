@@ -13,11 +13,11 @@ import com.androidharness.app.AppContainer
 import com.androidharness.app.HarnessApp
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
-import com.androidharness.app.data.MetaReasoningSummary
 import com.androidharness.app.llm.ModelsDev
 import com.androidharness.app.llm.PromptCachePolicy
 import com.androidharness.app.llm.ProviderConfig
 import com.androidharness.app.llm.ProviderFactory
+import com.androidharness.app.llm.ProviderKeyPool
 import com.androidharness.app.llm.ProviderType
 import com.androidharness.app.llm.RequestOptions
 import com.androidharness.app.llm.StreamEvent
@@ -37,39 +37,78 @@ internal object CacheKeepalivePolicy {
     val MAX_PINGS = listOf(4, 8, 12, 24, 36)
 
     data class Economics(
+        /** Input cost of one ping when the prefix hits, at the cache-read price. */
         val cachedPingCostUsd: Double,
+        /** Extra input cost of one ping when the prefix has evicted, over a hit. */
         val coldMissExtraUsd: Double,
         val breakEvenPings: Double,
-    )
-
-    fun economics(model: String, inputTokens: Int): Economics? {
-        // Default-on background spending is deliberately Ember 1.1 only.
-        // Spark break-even is much tighter and Wonder is far more expensive;
-        // unknown or tiered prices never qualify.
-        if (model != "muse-ember-1.1" || inputTokens < MIN_CONTEXT_TOKENS) return null
-        val prices = ModelsDev.metaCachePrices(model, inputTokens.toLong()) ?: return null
-        val cached = inputTokens * (prices.read ?: prices.input) / 1_000_000.0
-        val coldExtra = inputTokens * (prices.input - (prices.read ?: prices.input)) / 1_000_000.0
-        if (cached <= 0.0 || cached > MAX_PING_COST_USD || coldExtra < cached * 10.0) return null
-        return Economics(cached, coldExtra, coldExtra / cached)
+        /**
+         * Worst case cost of one ping that misses: the whole input at the
+         * full input price plus the captured max output at the output price.
+         * This is the reserve the cap check holds back; see [hardCapUsd].
+         */
+        val coldPingCostUsd: Double = 0.0,
+        /** Worst case output cost of one ping at the captured max output. */
+        val maxOutputCostUsd: Double = 0.0,
+    ) {
+        /** Worst case cost of one ping that hits, output included. */
+        val worstCachedPingCostUsd: Double get() = cachedPingCostUsd + maxOutputCostUsd
     }
 
-    fun eligible(config: ProviderConfig, inputTokens: Int): Boolean =
+    fun economics(model: String, inputTokens: Int, maxOutputTokens: Int = 128): Economics? {
+        // Default-on background spending is deliberately Ember 1.1 only.
+        // Spark break-even is much tighter and Wonder is far more expensive;
+        // unknown or tiered prices never qualify. An unknown output price
+        // also disqualifies: the cold-ping reserve could not be bounded.
+        if (model != "muse-ember-1.1" || inputTokens < MIN_CONTEXT_TOKENS) return null
+        val prices = ModelsDev.metaCachePrices(model, inputTokens.toLong()) ?: return null
+        val outputPrice = prices.output ?: return null
+        // Ping input is the captured main input plus the final assistant
+        // reply that request could not contain, bounded by the captured
+        // max output. Price the bound, not the main input alone.
+        val pingInputTokens = inputTokens.toLong() + maxOutputTokens.coerceAtLeast(0)
+        val cached = pingInputTokens * (prices.read ?: prices.input) / 1_000_000.0
+        val coldExtra = pingInputTokens * (prices.input - (prices.read ?: prices.input)) / 1_000_000.0
+        if (cached <= 0.0 || cached > MAX_PING_COST_USD || coldExtra < cached * 10.0) return null
+        val maxOutputCost = maxOutputTokens.coerceAtLeast(0) * outputPrice / 1_000_000.0
+        val coldPing = pingInputTokens * prices.input / 1_000_000.0 + maxOutputCost
+        return Economics(cached, coldExtra, coldExtra / cached, coldPing, maxOutputCost)
+    }
+
+    fun eligible(config: ProviderConfig, inputTokens: Int, maxOutputTokens: Int = 128): Boolean =
         PromptCachePolicy.isMeta(config.baseUrl) &&
             config.type in setOf(ProviderType.OPENAI_COMPAT, ProviderType.OPENAI_RESPONSES) &&
-            economics(config.model, inputTokens) != null
+            economics(config.model, inputTokens, maxOutputTokens) != null
 
     fun intervalMinutes(value: Int): Int = value.takeIf { it in INTERVALS } ?: 10
     fun maxPings(value: Int): Int = value.takeIf { it in MAX_PINGS } ?: 24
 
     /**
-     * Model and context aware spend cap. Eviction and routing are
+     * Cached-spend budget for one idle period. Eviction and routing are
      * probabilistic, so never spend close to the full cold-miss saving:
-     * cap one idle period at 75 percent of that saving and 5 cents.
+     * cap cached pings at 75 percent of that saving and 5 cents.
      * At 850k Ember tokens this is about $0.043, roughly 25 cached pings.
+     *
+     * This budget alone does not bound total spend: one cold ping at 850k
+     * tokens costs about $0.060 input alone, more than the whole budget,
+     * and a strict reserve of the cold cost against this budget would
+     * never let a ping run at any eligible size (the cold cost always
+     * exceeds 75 percent of the cold-miss extra). The explicit one-miss
+     * allowance in [hardCapUsd] is the total bound instead.
      */
     fun maxTotalCostUsd(economics: Economics): Double =
         minOf(MAX_TOTAL_COST_USD, economics.coldMissExtraUsd * 0.75)
+
+    /**
+     * Hard total cap for one idle period: the cached-spend budget plus an
+     * explicit allowance for exactly one worst case cold ping (full input
+     * price plus captured max output). The cap check reserves that cold
+     * ping before every send, so one eviction cannot push total spend past
+     * this cap, and a miss stops the idle period (see the hit-rate stop in
+     * the manager), so the allowance can only be spent once.
+     */
+    fun hardCapUsd(economics: Economics): Double =
+        maxTotalCostUsd(economics) + economics.coldPingCostUsd
 
     fun shouldContinue(
         pingsSent: Int,
@@ -79,9 +118,18 @@ internal object CacheKeepalivePolicy {
         spentUsd: Double,
         nextPingCostUsd: Double,
         maxTotalCostUsd: Double = MAX_TOTAL_COST_USD,
+        worstCaseNextPingCostUsd: Double? = null,
+        hardCapUsd: Double? = null,
     ): Boolean = pingsSent < maxPings(maxPings) &&
         now - startedAt < MAX_DURATION_MS &&
-        spentUsd + nextPingCostUsd <= maxTotalCostUsd
+        spentUsd + nextPingCostUsd <= maxTotalCostUsd &&
+        // Reserve the worst case cold ping against the hard cap. With
+        // hardCapUsd from hardCapUsd(economics) this is implied by the
+        // budget check above; it is stated explicitly so the bound on
+        // total spend is checked, not assumed, and a tighter hard cap
+        // passed by a caller binds on its own.
+        (worstCaseNextPingCostUsd == null || hardCapUsd == null ||
+            spentUsd + worstCaseNextPingCostUsd <= hardCapUsd)
 }
 
 internal fun cacheKeepaliveMessages(
@@ -98,20 +146,77 @@ internal fun cacheKeepaliveMessages(
     )
 }
 
+/**
+ * Ping options replay the captured main request generation params exactly
+ * (thinking, reasoning summary, max output, temperature, custom reasoning,
+ * forceThinkingOff): they are part of the captured request identity, and
+ * substituting current settings or a thinking-off, small-output variant
+ * would send a different request than the one that warmed the prefix. The
+ * cost of that fidelity is bounded by the cap reserve, which prices the
+ * captured max output at the output rate. Only the cache labels change:
+ * diagnostics and usage record "keepalive", while the wire routing class
+ * stays pinned to the captured main class so the Meta prompt_cache_key
+ * matches the main turn exactly. Retention is requested explicitly; the
+ * manager only schedules and pings while the user toggle is on. The debug
+ * group and attempt are reset so the ping is its own debug-console request,
+ * stamped with the recorded key slot it actually sends on.
+ */
 internal fun cacheKeepaliveOptions(
     captured: RequestOptions,
-    summary: MetaReasoningSummary,
+    keySlot: Int = captured.debugKeySlot,
 ): RequestOptions = captured.copy(
-    maxOutputTokens = 128,
-    thinking = ThinkingLevel.OFF,
     cacheClass = "keepalive",
-    // The wire key must remain the main-turn key. Diagnostics and usage use
-    // keepalive, while routing deliberately stays in the main class.
     cacheRoutingClass = captured.cacheRoutingClass ?: captured.cacheClass,
     cacheStrip = 0,
-    metaReasoningSummary = summary,
-    forceThinkingOff = false,
+    metaCacheRetention24h = true,
+    debugGroup = null,
+    debugAttempt = 1,
+    debugKeySlot = keySlot,
 )
+
+/** The recorded identity of the key a keepalive ping must reuse. Never the key value. */
+internal data class KeepaliveKeyIdentity(val keyId: String, val slot: Int)
+
+/**
+ * Identifies [apiKey] in the provider key pool by its stable key id and its
+ * slot among enabled keys (the RotatingKeyProvider slot numbering). Null
+ * when the key is blank or not in the pool: identity that cannot be named
+ * cannot be reused, and guessing the first enabled key could ping on a
+ * different key or team scope than the main turn warmed.
+ */
+internal fun keepaliveKeyIdentity(pool: ProviderKeyPool, apiKey: String): KeepaliveKeyIdentity? {
+    if (apiKey.isBlank()) return null
+    val enabled = pool.keys.filter { it.enabled }
+    val slot = enabled.indexOfFirst { it.value == apiKey }
+    return if (slot < 0) null else KeepaliveKeyIdentity(enabled[slot].id, slot)
+}
+
+/** Identity by saved-key id, for the key rotation reported as successful. */
+internal fun keepaliveKeyIdentityById(pool: ProviderKeyPool, keyId: String?): KeepaliveKeyIdentity? {
+    if (keyId.isNullOrBlank()) return null
+    val enabled = pool.keys.filter { it.enabled }
+    val slot = enabled.indexOfFirst { it.id == keyId }
+    return if (slot < 0) null else KeepaliveKeyIdentity(enabled[slot].id, slot)
+}
+
+/**
+ * The key value and current enabled slot to ping with, or null to stop.
+ * Reuse is by recorded key id: the key must still exist, still be enabled,
+ * and still hold the captured value. A pool reorder changes only the slot,
+ * which is restamped; a replaced value under the same id is a different
+ * key and stops the ping.
+ */
+internal fun keepaliveKeyForReuse(
+    pool: ProviderKeyPool,
+    recordedKeyId: String?,
+    capturedApiKey: String,
+): Pair<String, Int>? {
+    if (recordedKeyId.isNullOrBlank() || capturedApiKey.isBlank()) return null
+    val enabled = pool.keys.filter { it.enabled }
+    val slot = enabled.indexOfFirst { it.id == recordedKeyId }
+    if (slot < 0 || enabled[slot].value != capturedApiKey) return null
+    return enabled[slot].value to slot
+}
 
 data class CacheKeepaliveStatus(
     val state: String = "idle",
@@ -185,8 +290,27 @@ class CacheKeepaliveManager(
 
     suspend fun scheduleAfterMainTurn(sessionId: String, config: ProviderConfig, inputTokens: Int) {
         val settings = container.settings.settings.first()
+        // Record the successful main request identity now, while the exact
+        // captured request is in memory: provider, model, protocol, the key
+        // identity (stable key id and enabled slot, never the key value),
+        // and the captured generation params the ping must replay. Without
+        // the captured request there is nothing exact to ping, and without
+        // a named key the ping could land on a different key than the one
+        // that warmed the prefix, so neither case schedules.
+        val side = container.runManager.sideContext(sessionId)
+        val keyIdentity = side?.takeIf {
+            it.config.id == config.id && it.config.model == config.model &&
+                it.config.baseUrl == config.baseUrl && it.config.type == config.type
+        }?.let { captured ->
+            val pool = container.providers.apiKeys(config.id)
+            // The key that actually served the main request wins over the
+            // starting key, which failover may have rejected.
+            keepaliveKeyIdentityById(pool, captured.successfulKeyId)
+                ?: keepaliveKeyIdentity(pool, captured.apiKey)
+        }
         if (!settings.cacheKeepaliveEnabled || !settings.metaCacheRetention24h ||
-            !CacheKeepalivePolicy.eligible(config, inputTokens) ||
+            side == null || keyIdentity == null ||
+            !CacheKeepalivePolicy.eligible(config, inputTokens, side.options.maxOutputTokens) ||
             PromptCachePolicy.downgradeLevel(config.model, if (config.type == ProviderType.OPENAI_RESPONSES) "responses" else "chat") != 0
         ) {
             cancel("not eligible")
@@ -199,6 +323,12 @@ class CacheKeepaliveManager(
             .putString("providerId", config.id)
             .putString("baseUrl", config.baseUrl)
             .putString("protocol", config.type.name)
+            .putString("keyId", keyIdentity.keyId)
+            .putInt("keySlot", keyIdentity.slot)
+            .putInt("maxOutputTokens", side.options.maxOutputTokens)
+            .putString("thinking", side.options.thinking.name)
+            .putString("metaReasoningSummary", side.options.metaReasoningSummary.name)
+            .putString("cacheRoutingClass", side.options.cacheRoutingClass ?: side.options.cacheClass)
             .putLong("lastMainAt", now)
             .putLong("startedAt", now)
             .putInt("contextTokens", inputTokens)
@@ -247,10 +377,21 @@ class CacheKeepaliveManager(
             ?: return stop("provider was removed")
         if (current.id != side.config.id || current.model != side.config.model ||
             current.baseUrl != side.config.baseUrl || current.type != side.config.type ||
+            current.headers != side.config.headers ||
+            status.model != current.model ||
             prefs.getString("baseUrl", null) != current.baseUrl ||
             prefs.getString("protocol", null) != current.type.name
         ) return stop("provider or model changed")
-        if (!CacheKeepalivePolicy.eligible(current, prefs.getInt("contextTokens", 0))) {
+        // The captured request in memory must still be the one recorded at
+        // schedule time. A replaced side context (a newer main turn) would
+        // replay different generation params than the reserve was priced on.
+        if (prefs.getInt("maxOutputTokens", -1) != side.options.maxOutputTokens ||
+            prefs.getString("thinking", null) != side.options.thinking.name ||
+            prefs.getString("metaReasoningSummary", null) != side.options.metaReasoningSummary.name ||
+            prefs.getString("cacheRoutingClass", null) !=
+                (side.options.cacheRoutingClass ?: side.options.cacheClass)
+        ) return stop("captured generation params changed")
+        if (!CacheKeepalivePolicy.eligible(current, prefs.getInt("contextTokens", 0), side.options.maxOutputTokens)) {
             return stop("model or context no longer eligible")
         }
         if (PromptCachePolicy.downgradeLevel(current.model, if (current.type == ProviderType.OPENAI_RESPONSES) "responses" else "chat") != 0) return stop("cache fields were downgraded")
@@ -258,6 +399,7 @@ class CacheKeepaliveManager(
         val economics = CacheKeepalivePolicy.economics(
             current.model,
             prefs.getInt("contextTokens", 0),
+            side.options.maxOutputTokens,
         ) ?: return stop("unknown or uneconomical price")
         val startedAt = prefs.getLong("startedAt", System.currentTimeMillis())
         if (!CacheKeepalivePolicy.shouldContinue(
@@ -268,6 +410,8 @@ class CacheKeepaliveManager(
                 status.totalCostUsd,
                 economics.cachedPingCostUsd,
                 CacheKeepalivePolicy.maxTotalCostUsd(economics),
+                worstCaseNextPingCostUsd = economics.coldPingCostUsd,
+                hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
             )
         ) return stop("ping, duration, or cost cap reached")
 
@@ -278,16 +422,28 @@ class CacheKeepaliveManager(
             side.messages,
             afterCapture.filter { it.role == Role.ASSISTANT || it.role == Role.TOOL },
         )
-        val options = cacheKeepaliveOptions(side.options, settings.metaReasoningSummary)
-        val apiKey = container.providers.apiKey(current.id)?.takeIf { it.isNotBlank() }
-            ?: return stop("provider key unavailable")
+        // Reuse the recorded key identity, never the first enabled key: a
+        // different key may sit in a different cache scope than the main
+        // turn warmed, and pinging on it would bill a cold call. A missing
+        // record (scheduled by an older build) stops instead of guessing.
+        val (apiKey, keySlot) = keepaliveKeyForReuse(
+            container.providers.apiKeys(current.id),
+            prefs.getString("keyId", null),
+            side.apiKey,
+        ) ?: return stop("recorded provider key unavailable or changed")
+        val options = cacheKeepaliveOptions(side.options, keySlot)
 
         val lastActivityAt = maxOf(status.lastPingAt, prefs.getLong("lastMainAt", startedAt))
         val idleGapMinutes = ((System.currentTimeMillis() - lastActivityAt).coerceAtLeast(0L) / 60_000L).toInt()
         save(status.copy(state = "pinging", nextPingAt = 0L, detail = "sending one exact-prefix ping"))
-        CachePrefixLogger.record(sessionId, side.systemPrompt, side.tools, messages,
-            identity = current.type.name + "|" + current.baseUrl + "|" + current.model)
-        val firstDiff = CachePrefixLogger.lastFirstDiff(sessionId)
+        // Record under the keepalive kind only: it diffs against the main
+        // prefix without overwriting the main session snapshot, its
+        // persisted copy, or the main last firstDiff.
+        val firstDiff = CachePrefixLogger.record(
+            sessionId, side.systemPrompt, side.tools, messages,
+            identity = current.type.name + "|" + current.baseUrl + "|" + current.model,
+            kind = "keepalive",
+        )
         var usage: StreamEvent.Usage? = null
         var failure: String? = null
         try {
@@ -364,7 +520,8 @@ class CacheKeepaliveManager(
                 "keepalive model=${current.model} api=${diagnostics.protocol} class=keepalive " +
                     "ping=${updated.pingsSent} idleGapMin=$idleGapMinutes intervalMin=${settings.cacheKeepaliveIntervalMinutes} " +
                     "input=${observed.inputTokens} cached=${observed.cachedInputTokens} " +
-                    "ratio=${"%.1f".format(hit)}% costUsd=${"%.6f".format(cost)} totalCostUsd=${"%.6f".format(updated.totalCostUsd)}",
+                    "ratio=${"%.1f".format(hit)}% costUsd=${"%.6f".format(cost)} totalCostUsd=${"%.6f".format(updated.totalCostUsd)} " +
+                    "hardCapUsd=${"%.6f".format(CacheKeepalivePolicy.hardCapUsd(economics))} keySlot=$keySlot",
             )
         }
         if (hit < 50.0) {
@@ -381,6 +538,8 @@ class CacheKeepaliveManager(
                 updated.totalCostUsd,
                 economics.cachedPingCostUsd,
                 CacheKeepalivePolicy.maxTotalCostUsd(economics),
+                worstCaseNextPingCostUsd = economics.coldPingCostUsd,
+                hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
             )
         ) {
             save(updated.copy(state = "stopped", nextPingAt = 0L, detail = "ping, duration, or cost cap reached"))

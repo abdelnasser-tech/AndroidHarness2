@@ -2,6 +2,7 @@ package com.androidharness.app.agent
 
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
+import com.androidharness.app.llm.RequestOptions
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -265,6 +266,20 @@ object GoalJudge {
 
     const val TOOL_REFUSAL =
         "Tools are not available in a goal check. Answer now with the JSON verdict, from the conversation alone."
+
+    /**
+     * Options for a warm goal check. Same contract as a warm side question:
+     * cacheClass "aside" for diagnostics and usage, the wire routing class
+     * pinned to the captured main class so the Meta prompt_cache_key matches
+     * the main turn, and no 24h retention request ("aside" is an excluded
+     * class and retention is forced off). A cold check already runs on the
+     * cold aside context, which carries cacheClass "aside".
+     */
+    fun warmOptions(captured: RequestOptions): RequestOptions = SideQuestion.warmOptions(captured)
+
+    /** [context] with [warmOptions] applied when it is the warm captured main request. */
+    fun warmContext(context: SideContext): SideContext =
+        if (context.warm) context.copy(options = warmOptions(context.options)) else context
 
     /**
      * The conversation a warm check sends: the last request of the turn plus the

@@ -2732,10 +2732,23 @@ class ChatViewModel(
                     com.androidharness.app.llm.effectiveFallback(c.settings.settings.first().fallbackPolicy, record.fallbackMode, record.fallbackOverride)
                 }
                 var compactionProvider = memoryProvider
+                // Chunk and output sizing follow the actual summary model:
+                // configured setting lowered by catalog/server and learned limits.
+                val summaryContextTokens = com.androidharness.app.agent.ChatContextPolicy.summaryLimit(
+                    current.maxContextTokens,
+                    c.providers.catalogs.first()[memoryProvider.id]
+                        ?.firstOrNull { it.id == memoryProvider.model }?.contextTokens,
+                    com.androidharness.app.llm.ModelsDev.entry(
+                        com.androidharness.app.llm.ModelsDev.providerKeyFor(memoryProvider.baseUrl),
+                        memoryProvider.model)?.contextTokens,
+                    com.androidharness.app.llm.ServerContext.tokens(memoryProvider, key),
+                    functionalSettings.learnedContextLimits[
+                        com.androidharness.app.agent.TextFileWrites.modelKey(memoryProvider.id, memoryProvider.model)])
                 val summary = kotlinx.coroutines.withContext(routing) { com.androidharness.app.agent.HistoryCompactor.summarize(
                     c.routedProvider(), memoryProvider, key,
                     com.androidharness.app.agent.RunRecovery.context(snapshot.history, c.runManager.controls.flow(sid).value),
-                    current.maxContextTokens, sid,
+                    summaryContextTokens, sid,
+                    metaReasoningSummary = functionalSettings.metaReasoningSummary,
                     thinkingOverride = resolvedMemory?.takeIf {
                         it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.thinking,
                     temperature = resolvedMemory?.temperature,
@@ -2751,7 +2764,8 @@ class ChatViewModel(
                                 event.cachedInputTokens.toLong(), event.cacheWriteTokens.toLong(),
                                 cacheReported = event.cacheReported, cachePrices = com.androidharness.app.llm.ModelsDev.exactCachePrices(cfg.baseUrl, cfg.model),
                                 diagnostics = com.androidharness.app.agent.cacheDiagnosticsFor(cfg,
-                                    com.androidharness.app.llm.RequestOptions(cacheClass = "compaction"), event.inputTokens))
+                                    com.androidharness.app.llm.RequestOptions(cacheClass = "compaction"), event.inputTokens,
+                                    firstDiff = "compaction"))
                         }
                         // Keep the snapshot unchanged until its summary is committed.
                         is com.androidharness.app.llm.StreamEvent.ProviderChanged -> {

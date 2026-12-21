@@ -474,6 +474,10 @@ class AgentEngine(
             options.modelCatalogs[config.id]?.firstOrNull { it.id == config.model }?.contextTokens,
             replySettings.learnedContextLimits[TextFileWrites.modelKey(config.id, config.model)], localChat))
         val agentContextEnabled = !localChat || replySettings.localModelAgentContext
+        // Saved-key identity that actually served a main request this run,
+        // reported on usage after rotation failover; keepalive reuses it.
+        var successfulKeyId: String? = null
+        var successfulKeySlot: Int? = null
         // Native worldbook: match once, pre-dispatch, against recent user
         // messages per entry scan depth. Cache-safe mapping: always-active
         // system entries join the frozen snapshot keyed by their hash,
@@ -667,6 +671,7 @@ class AgentEngine(
             // is interrupted and the cached prefix stays unchanged.
             if (iterations > 1) takeSteering()
             val shrunk = ContextHygiene.shrinkToolResults(working)
+            val hygieneLabel = CachePrefixLogger.hygieneChangeLabel(working, shrunk)
             working.clear()
             working.addAll(shrunk)
 
@@ -735,7 +740,8 @@ class AgentEngine(
                 providerMessages(working, worldBookPlan.ephemeral, volatileTailMessage)
             var workingForProvider: List<ChatMessage> = providerMessages()
             CachePrefixLogger.record(sessionId, requestSystemPrompt, tools, workingForProvider,
-                identity = config.type.name + "|" + config.baseUrl + "|" + config.model)
+                identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
+                changeLabel = hygieneLabel)
             runContext.stopRequested.get()?.let { reason ->
                 emit(AgentEvent.Notice("A plugin hook stopped the run: $reason"))
                 emit(AgentEvent.Finished())
@@ -746,13 +752,17 @@ class AgentEngine(
             emit(AgentEvent.EstimatedContext(estimate))
             val decision = AutoCompaction.decide(summarySettings(), estimate.total,
                 budget.limit, requestOptions.maxOutputTokens,
-                working.count { !it.ephemeral && it.role != Role.SYSTEM },
+                working.drop(working.indexOfLast { it.role == Role.SYSTEM &&
+                    it.text.startsWith(COMPACTION_PREFIX) } + 1)
+                    .count { !it.ephemeral && it.role != Role.SYSTEM },
                 budget.recovery.forceCompaction) { budget.recovery.scaled(it) }
             val compactThreshold = decision.threshold
             val compactOutcome = maybeAutoCompact(decision, !localChat || agentContextEnabled,
                 conversation.isChat, working, ::providerMessages, requestSystemPrompt, tools, sessionId, config,
-                compactCall = { threshold, emitEvent -> compact(provider, config, apiKey, working, budget.limit,
-                    sessionId, conversation.isChat, threshold, budget.recovery, projectConfig.functionalModels, emitEvent) },
+                compactCall = { threshold, emitEvent -> compact(provider, config, apiKey, working, maxContextTokens,
+                    sessionId, conversation.isChat, threshold, budget.recovery, projectConfig.functionalModels,
+                    catalogContextFor = { cfg -> options.modelCatalogs[cfg.id]?.firstOrNull { it.id == cfg.model }?.contextTokens },
+                    emit = emitEvent) },
                 beforeCompact = {
                     if (hooksActive) {
                         hook(com.androidharness.app.config.HookEvents.COMPACT,
@@ -768,7 +778,8 @@ class AgentEngine(
             // Mirrors what this round sends, so /btw replays the same cached prefix.
             fun publishSide(messages: List<ChatMessage> = providerMessages()) = sideContexts.publish(SideContext(
                 sessionId, turnId, config, apiKey, requestSystemPrompt, tools, messages.toList(), requestOptions,
-                roundRegistry, execWorkspace, sandboxOff, effectiveMode, runContext))
+                roundRegistry, execWorkspace, sandboxOff, effectiveMode, runContext,
+                successfulKeyId = successfulKeyId, successfulKeySlot = successfulKeySlot))
 
             var text = StringBuilder()
             var thinking = StringBuilder()
@@ -889,6 +900,10 @@ class AgentEngine(
                         }
                     }
                     is StreamEvent.Usage -> {
+                        if (event.keyId != null) {
+                            successfulKeyId = event.keyId
+                            successfulKeySlot = event.keySlot
+                        }
                         CachePrefixLogger.recordUsage(sessionId, event.cachedInputTokens, event.inputTokens)
                         reasoningTokens = event.reasoningTokens
                         outputTokens = event.outputTokens
@@ -977,13 +992,21 @@ class AgentEngine(
                         text = "<harness-context>\n${volatileTailText.trimStart()}\n</harness-context>", ephemeral = true)
                     workingForProvider = providerMessages()
                 }
+                // Snapshot must describe the stripped list actually resent.
+                CachePrefixLogger.record(sessionId, requestSystemPrompt, tools, providerMessages(),
+                    identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
+                    changeLabel = "imageEvicted")
                 failure = requestRound(allowRetries = !managedFallback)
             }
 
             // The server says the request is longer than this model accepts there. Learn the
             // window it names, compact, and send again instead of pausing on a request that
             // would only fail the same way when resumed.
-            if (!responseStarted && (!localChat || agentContextEnabled) && working.size > 1) {
+            // Summary disabled means no overflow compaction either: resending
+            // the identical request would only fail the same way, so the
+            // failure surfaces instead of looping through recoveries.
+            if (!responseStarted && (!localChat || agentContextEnabled) && working.size > 1 &&
+                summarySettings().enabled) {
                 // compact() announces it and saves the learned window, so this path adds no suspension.
                 if (budget.recover(failure, estimate.total, bufferKey)) continue
             }
@@ -1352,17 +1375,18 @@ class AgentEngine(
         var config = configIn; var messages = providerMessages()
         if (!enabled || !decision.needsCompaction || (!isChat && working.size <= 1))
             return CompactOutcome(false, messages, config)
-        decision.notice?.let { emit(AgentEvent.Notice(it)) }
         beforeCompact()
         val compacted = compactCall(decision.threshold) { event ->
             if (event is AgentEvent.ProviderChanged) config = event.config
             emit(event)
         } ?: return CompactOutcome(true, messages, config)
         working.clear(); working.addAll(compacted)
-        frozenSystemCache.invalidate(sessionId)
+        // Frozen system stays: compaction changes history, not system inputs.
+        // getOrBuild rebuilds only when its key inputs actually change.
         messages = providerMessages()
         CachePrefixLogger.record(sessionId, requestSystemPrompt, tools, messages,
-            identity = config.type.name + "|" + config.baseUrl + "|" + config.model)
+            identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
+            changeLabel = "compaction", supersede = true)
         emit(AgentEvent.EstimatedContext(estimateContext(messages, requestSystemPrompt, tools, withBreakdown = true)))
         if (isChat && estimateContext(messages, requestSystemPrompt, tools).total >= decision.threshold) {
             emit(AgentEvent.Error("The latest message is too large for the available context. Shorten it or choose a model with a larger context."))
@@ -1589,6 +1613,10 @@ class AgentEngine(
         refusal: (String) -> String = SideQuestion::refusal,
         intercept: (suspend (ToolCallData) -> ToolResult?)? = null,
     ): Flow<SideEvent> = channelFlow {
+        // Warm aside and warm goal-judge share this loop: cacheClass aside
+        // with routing pinned to the captured main class, no 24h retention.
+        // Cold aside and Live contexts (warm=false) pass through unchanged.
+        val context = SideQuestion.warmContext(context)
         withContext(context.runContext ?: kotlin.coroutines.EmptyCoroutineContext) {
             var config = context.config
             val provider = providerFactory(config)
@@ -2785,6 +2813,7 @@ class AgentEngine(
         val subOptions = requestOptions.copy(
             cacheKey = requestOptions.cacheKey?.let { "$it:subagent" },
             cacheClass = "subagent",
+            cacheRoutingClass = null,
         )
         var iteration = 0
         var nudged = false
@@ -2968,12 +2997,13 @@ class AgentEngine(
     /** Summarize old history into one message when the context is nearly full. */
     private suspend fun compact(
         provider: LlmProvider, config: ProviderConfig, apiKey: String,
-        working: List<ChatMessage>, maxContextTokens: Int, sessionId: String,
+        working: List<ChatMessage>, configuredContextTokens: Int, sessionId: String,
         chat: Boolean,
         compactThreshold: Int,
         overflow: ContextOverflow.Recovery,
         harnessFunctional: com.androidharness.app.data.FunctionalModelsConfig =
             com.androidharness.app.data.FunctionalModelsConfig(),
+        catalogContextFor: (ProviderConfig) -> Long? = { null },
         emit: suspend (AgentEvent) -> Unit,
     ): List<ChatMessage>? {
         if (overflow.forceCompaction) {
@@ -2983,7 +3013,7 @@ class AgentEngine(
         }
         var keepCount = minOf(8, working.size)
         // Leave room below the trigger for a summary and continued work, even with few large turns.
-        val retainedBudget = (if (chat) maxContextTokens else compactThreshold) / 2
+        val retainedBudget = compactThreshold / 4
         while (keepCount > 1 && (keepCount == working.size ||
                 estimateContext(working.takeLast(keepCount), "", emptyList()).total > retainedBudget)) keepCount--
         while (keepCount < working.size && working[working.size - keepCount].role == Role.TOOL) keepCount++
@@ -3006,14 +3036,25 @@ class AgentEngine(
                 provider else providerFactory(memoryConfig)
             val memoryKey = if (memoryConfig.id == config.id) apiKey
                 else memoryConfig.effectiveApiKey(functionalApiKey(memoryConfig.id))
-            val summary = HistoryCompactor.summarize(memoryProvider, memoryConfig, memoryKey, older, maxContextTokens, sessionId,
+            val settings = cavemanSettings()
+            // Chunk and output sizing follow the actual summary model:
+            // configured setting lowered by catalog/server and learned limits.
+            val summaryContextTokens = ChatContextPolicy.summaryLimit(configuredContextTokens,
+                catalogContextFor(memoryConfig),
+                com.androidharness.app.llm.ModelsDev.entry(
+                    com.androidharness.app.llm.ModelsDev.providerKeyFor(memoryConfig.baseUrl),
+                    memoryConfig.model)?.contextTokens,
+                com.androidharness.app.llm.ServerContext.tokens(memoryConfig, memoryKey),
+                settings.learnedContextLimits[TextFileWrites.modelKey(memoryConfig.id, memoryConfig.model)])
+            val summary = HistoryCompactor.summarize(memoryProvider, memoryConfig, memoryKey, older, summaryContextTokens, sessionId,
+                metaReasoningSummary = settings.metaReasoningSummary,
                 thinkingOverride = resolvedMemory?.takeIf {
                     it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.thinking,
                 temperature = resolvedMemory?.temperature,
                 maxSummaryTokens = resolvedMemory?.takeIf {
                     it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.maxTokens,
                 stallTimeoutMs = stallSettingMs(),
-                metaCacheRetention24h = cavemanSettings().metaCacheRetention24h,
+                metaCacheRetention24h = settings.metaCacheRetention24h,
                 progress = { emit(AgentEvent.Compacting(it)) },
                 event = { event, cfg -> when (event) {
                     is StreamEvent.ProviderChanged -> emit(AgentEvent.ProviderChanged(event.config, event.reason, event.persistSelection))
@@ -3022,7 +3063,8 @@ class AgentEngine(
                         event.cacheWriteTokens, cfg.model, cfg.name, event.cacheReported, com.androidharness.app.llm.ModelsDev.exactCachePrices(cfg.baseUrl, cfg.model),
                         providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(cfg.baseUrl),
                         diagnostics = cacheDiagnosticsFor(cfg,
-                            RequestOptions(cacheClass = "compaction"), event.inputTokens)))
+                            RequestOptions(cacheClass = "compaction"), event.inputTokens,
+                            firstDiff = "compaction")))
                     else -> Unit
                 } })
             emit(AgentEvent.Compacted(summary, keepCount))
@@ -3071,9 +3113,13 @@ class AgentEngine(
         val messagesChars = history.sumOf {
             it.text.length + it.toolCalls.sumOf { c -> c.argumentsJson.length }
         }
+        // Bounded per-image allowance so image-heavy chats compact on time;
+        // actual vision token cost varies by provider and resolution.
+        val imageTokens = history.sumOf { maxOf(it.images.size, it.imageData.size) } *
+            IMAGE_ESTIMATE_TOKENS
         val toolsChars = tools.sumOf { it.wireChars }
         return ContextEstimate(
-            messagesTokens = messagesChars / 4,
+            messagesTokens = messagesChars / 4 + imageTokens,
             systemTokens = systemPrompt.length / 4,
             toolsTokens = toolsChars / 4,
             breakdown = if (withBreakdown) ContextBreakdown.of(history, systemPrompt, tools) else null,
@@ -3453,6 +3499,9 @@ ${if (appSettings.subagentsEnabled) "- For broad exploration whose raw output wo
             "Subagents are turned off in Settings, so task cannot run. Do the work yourself with your own tools. " +
                 "Only the user can turn subagents back on."
         const val COMPACTION_PREFIX = "[Auto-compacted context: summary of the earlier conversation]"
+
+        /** Bounded per-image token allowance in context estimates. */
+        const val IMAGE_ESTIMATE_TOKENS = 1_024
 
         /** How many times a silent (reasoning-only, no answer) model is asked to answer. */
         const val MAX_ANSWER_NUDGES = 1

@@ -271,6 +271,202 @@ class PromptCacheCompatibilityTest {
         assertEquals("24h", (sub["prompt_cache_retention"] as kotlinx.serialization.json.JsonPrimitive).content)
     }
 
+
+    @Test fun `exact https host only for openai and openrouter session hints`() {
+        for (url in listOf(
+            "https://api.openai.com/v1", "https://openrouter.ai/api/v1",
+            "  https://API.OPENAI.COM/v1  ",
+        )) {
+            assertTrue(url, PromptCachePolicy.supportsKey(url))
+            assertTrue(url, PromptCachePolicy.supportsLegacyUserField(url))
+        }
+        for (url in listOf(
+            "http://api.openai.com/v1",
+            "http://openrouter.ai/api/v1",
+            "https://api.openai.com.example.com/v1",
+            "https://openrouter.ai.example.com/api/v1",
+            "https://api.openai.com@gateway.example.com/v1",
+            "https://gateway.example.com/api.openai.com/v1",
+            "https://gateway.example.com/openrouter.ai/api/v1",
+            "https://sub.openrouter.ai/api/v1",
+        )) {
+            assertFalse(url, PromptCachePolicy.supportsKey(url))
+            assertFalse(url, PromptCachePolicy.supportsLegacyUserField(url))
+            assertFalse(url, PromptCachePolicy.isOpenAi(url))
+            assertFalse(url, PromptCachePolicy.isOpenRouter(url))
+        }
+        assertFalse(OpenAiCompatProvider.usesMaxCompletionTokens(
+            "https://gateway.example.com/api.openai.com/v1", "gpt-4o"))
+        assertFalse(OpenAiCompatProvider.usesMaxCompletionTokens(
+            "http://api.openai.com/v1", "gpt-4o"))
+    }
+
+    @Test fun `retention excluded classes and toggle`() {
+        for (cls in listOf("title", "improve", "aside", "automation")) {
+            assertFalse(cls, PromptCachePolicy.wantsRetention(cls, enabled = true))
+        }
+        assertTrue(PromptCachePolicy.wantsRetention("main", enabled = true))
+        assertTrue(PromptCachePolicy.wantsRetention("subagent", enabled = true))
+        assertFalse(PromptCachePolicy.wantsRetention("main", enabled = false))
+    }
+
+    private fun generic400Delegate(
+        succeedAtStrip: Int,
+        strips: MutableList<Int>,
+        outputFirst: Boolean = false,
+    ) = object : LlmProvider {
+        override fun streamChat(
+            config: ProviderConfig, apiKey: String, systemPrompt: String,
+            messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions,
+        ) = kotlinx.coroutines.flow.flow<StreamEvent> {
+            strips += options.cacheStrip
+            if (outputFirst) emit(StreamEvent.TextDelta("partial"))
+            if (options.cacheStrip < succeedAtStrip) {
+                emit(StreamEvent.Failure(
+                    "HTTP 400: {\"error\":{\"code\":null,\"message\":\"The request contains invalid parameters. Check the request body for missing or invalid fields.\",\"param\":null,\"type\":\"invalid_request_error\"}}",
+                    400, errorCode = "invalid_request_error"))
+            } else {
+                emit(StreamEvent.TextDelta("ok"))
+                emit(StreamEvent.Done())
+            }
+        }
+    }
+
+    @Test fun `generic meta 400 strips progressively until success and remembers`() = runBlocking {
+        for (succeedAt in 1..3) {
+            val strips = mutableListOf<Int>()
+            val model = "generic-strip-model-$succeedAt-${System.nanoTime()}"
+            val config = ProviderConfig("t", "T", ProviderType.OPENAI_RESPONSES,
+                "https://api.meta.ai/v1", model)
+            val events = MetaCacheFallbackProvider(generic400Delegate(succeedAt, strips)).streamChat(
+                config, "k", "sys", listOf(ChatMessage(Role.USER, "hi")), emptyList(), RequestOptions(),
+            ).toList()
+            assertEquals((0..succeedAt).toList(), strips)
+            assertTrue(events.any { it is StreamEvent.TextDelta && it.text == "ok" })
+            assertFalse(events.any { it is StreamEvent.Failure })
+            assertEquals(succeedAt, PromptCachePolicy.downgradeLevel(model, "responses"))
+        }
+    }
+
+    @Test fun `generic meta 400 exhausting strips surfaces stripped fields and does not remember`() = runBlocking {
+        val strips = mutableListOf<Int>()
+        val model = "generic-exhaust-model-${System.nanoTime()}"
+        val config = ProviderConfig("t", "T", ProviderType.OPENAI_COMPAT,
+            "https://api.meta.ai/v1", model)
+        val events = MetaCacheFallbackProvider(generic400Delegate(99, strips)).streamChat(
+            config, "k", "sys", listOf(ChatMessage(Role.USER, "hi")), emptyList(), RequestOptions(),
+        ).toList()
+        assertEquals(listOf(0, 1, 2, 3), strips)
+        val failure = events.filterIsInstance<StreamEvent.Failure>().single()
+        assertEquals(400, failure.code)
+        for (field in listOf("prompt_cache_retention", "prompt_cache_key",
+            "safety_identifier", "reasoning summary")) {
+            assertTrue(field, field in failure.message)
+        }
+        assertTrue("Retried without" in failure.message)
+        // No strip fixed it, so cache routing is not downgraded for hours.
+        assertEquals(0, PromptCachePolicy.downgradeLevel(model, "chat"))
+    }
+
+    @Test fun `generic 400 never retries after output or off exact meta origin`() = runBlocking {
+        val strips = mutableListOf<Int>()
+        val meta = ProviderConfig("t", "T", ProviderType.OPENAI_COMPAT,
+            "https://api.meta.ai/v1", "generic-output-model-${System.nanoTime()}")
+        val events = MetaCacheFallbackProvider(
+            generic400Delegate(99, strips, outputFirst = true)).streamChat(
+            meta, "k", "sys", listOf(ChatMessage(Role.USER, "hi")), emptyList(), RequestOptions(),
+        ).toList()
+        assertEquals(listOf(0), strips)
+        assertEquals(1, events.filterIsInstance<StreamEvent.Failure>().size)
+
+        val offOriginStrips = mutableListOf<Int>()
+        val gateway = meta.copy(baseUrl = "https://gateway.example.com/v1")
+        MetaCacheFallbackProvider(generic400Delegate(99, offOriginStrips)).streamChat(
+            gateway, "k", "sys", listOf(ChatMessage(Role.USER, "hi")), emptyList(), RequestOptions(),
+        ).toList()
+        assertEquals(listOf(0), offOriginStrips)
+
+        val messagesStrips = mutableListOf<Int>()
+        val messages = meta.copy(type = ProviderType.ANTHROPIC, baseUrl = "https://api.meta.ai")
+        MetaCacheFallbackProvider(generic400Delegate(99, messagesStrips)).streamChat(
+            messages, "k", "sys", listOf(ChatMessage(Role.USER, "hi")), emptyList(), RequestOptions(),
+        ).toList()
+        assertEquals(listOf(0), messagesStrips)
+    }
+
+
+    @Test fun `batch wrapped generic 400 still strips and retries`() = runBlocking {
+        val strips = mutableListOf<Int>()
+        val delegate = object : LlmProvider {
+            override fun streamChat(
+                config: ProviderConfig, apiKey: String, systemPrompt: String,
+                messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions,
+            ) = kotlinx.coroutines.flow.flow<StreamEvent> {
+                strips += options.cacheStrip
+                if (options.cacheStrip < 1) {
+                    emit(StreamEvent.Batch(listOf(StreamEvent.Failure("invalid parameters", 400))))
+                } else {
+                    emit(StreamEvent.TextDelta("ok"))
+                    emit(StreamEvent.Done())
+                }
+            }
+        }
+        val config = ProviderConfig("t", "T", ProviderType.OPENAI_COMPAT,
+            "https://api.meta.ai/v1", "generic-batch-model-${System.nanoTime()}")
+        val events = MetaCacheFallbackProvider(delegate).streamChat(
+            config, "k", "sys", listOf(ChatMessage(Role.USER, "hi")), emptyList(), RequestOptions(),
+        ).toList()
+        assertEquals(listOf(0, 1), strips)
+        assertTrue(events.any { it is StreamEvent.TextDelta })
+        assertFalse(events.any { it is StreamEvent.Failure })
+    }
+
+    @Test fun `strip levels remove safety and reasoning summary from bodies`() {
+        val chat = OpenAiCompatProvider(OkHttpClient(), ProviderFactory.json)
+        val responses = OpenAiResponsesProvider(OkHttpClient(), ProviderFactory.json)
+        val chatConfig = ProviderConfig("t", "T", ProviderType.OPENAI_COMPAT,
+            "https://api.meta.ai/v1", "muse-ember-1.1")
+        val responsesConfig = chatConfig.copy(type = ProviderType.OPENAI_RESPONSES)
+        val messages = listOf(ChatMessage(Role.USER, "hi"))
+        for (strip in 0..3) {
+            val options = RequestOptions(cacheStrip = strip, thinking = com.androidharness.app.agent.ThinkingLevel.MAX)
+            val chatBody = chat.buildRequestBody(chatConfig, "sys", messages, emptyList(), options)
+            val responsesBody = responses.buildRequestBody(responsesConfig, "sys", messages, emptyList(), options)
+            assertEquals("chat strip $strip", strip < 1, chatBody.containsKey("prompt_cache_retention"))
+            assertEquals("responses strip $strip", strip < 1, responsesBody.containsKey("prompt_cache_retention"))
+            assertEquals("chat strip $strip", strip < 2, chatBody.containsKey("prompt_cache_key"))
+            assertEquals("responses strip $strip", strip < 2, responsesBody.containsKey("prompt_cache_key"))
+            assertEquals("chat strip $strip", strip < 2, chatBody.containsKey("safety_identifier"))
+            assertEquals("responses strip $strip", strip < 2, responsesBody.containsKey("safety_identifier"))
+            val reasoning = responsesBody["reasoning"]?.jsonObject
+            if (strip < 3) {
+                assertTrue("responses strip $strip", reasoning?.containsKey("summary") == true)
+            } else {
+                assertFalse("responses strip $strip", reasoning?.containsKey("summary") == true)
+            }
+        }
+    }
+
+
+    @Test fun `blank system prompt sends no empty system block on any wire`() {
+        val messages = listOf(ChatMessage(Role.USER, "hi"))
+        val chat = OpenAiCompatProvider(OkHttpClient(), ProviderFactory.json).buildRequestBody(
+            ProviderConfig("t", "T", ProviderType.OPENAI_COMPAT, "https://api.meta.ai/v1", "muse-ember-1.1"),
+            "", messages, emptyList(), RequestOptions())
+        assertEquals("user", chat["messages"]!!.let {
+            (it as kotlinx.serialization.json.JsonArray).first().jsonObject["role"]!!.jsonPrimitive.content
+        })
+        val anthropic = AnthropicProvider(OkHttpClient(), ProviderFactory.json).buildRequestBody(
+            ProviderConfig("t", "T", ProviderType.ANTHROPIC, "https://api.meta.ai", "muse-ember-1.1"),
+            "  ", messages, emptyList(), RequestOptions())
+        assertFalse(anthropic.containsKey("system"))
+        val gemini = GeminiProvider(OkHttpClient(), ProviderFactory.json).buildRequestBody(
+            ProviderConfig("t", "T", ProviderType.GEMINI,
+                "https://generativelanguage.googleapis.com/v1beta", "gemini-2.5-pro"),
+            "", messages, emptyList(), RequestOptions())
+        assertFalse(gemini.containsKey("systemInstruction"))
+    }
+
     @Test fun `burst tracker counts rolling sixty second window per key`() {
         val key = "burst-test-model-${System.nanoTime()}:subagent"
         assertEquals(1, PromptCachePolicy.recordBurst(key, 1_000))

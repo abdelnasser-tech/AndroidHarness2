@@ -31,6 +31,22 @@ class AutoCompactionTest {
         assertEquals(0.95f, AutoCompaction.ratioFromTokens(1_000_000, 1_000_000))
     }
 
+    @Test fun `saved ratio and legacy absolute migrate to the smaller trigger`() {
+        // Both present: min(saved, absolute / context), either way round.
+        assertEquals(0.35f, AutoCompaction.effectiveRatio(0.75f, 350_000, 1_000_000))
+        assertEquals(0.5f, AutoCompaction.effectiveRatio(0.5f, 900_000, 1_000_000))
+        // Only one present.
+        assertEquals(0.6f, AutoCompaction.effectiveRatio(0.6f, null, 1_000_000))
+        assertEquals(0.6f, AutoCompaction.effectiveRatio(0.6f, 0, 1_000_000))
+        assertEquals(0.35f, AutoCompaction.effectiveRatio(null, 350_000, 1_000_000))
+        assertNull(AutoCompaction.effectiveRatio(null, null, 1_000_000))
+        assertNull(AutoCompaction.effectiveRatio(null, 0, 1_000_000))
+        // Clamp and non-finite saved values.
+        assertEquals(0.95f, AutoCompaction.effectiveRatio(2f, null, 1_000_000))
+        assertEquals(0.1f, AutoCompaction.effectiveRatio(null, 10_000, 1_000_000))
+        assertEquals(0.35f, AutoCompaction.effectiveRatio(Float.NaN, 350_000, 1_000_000))
+    }
+
     @Test fun `ratio threshold leaves reply headroom`() {
         assertEquals(750_000, AutoCompaction.threshold(0.75f, 1_000_000, 32_768))
         assertEquals(950_000, AutoCompaction.threshold(0.95f, 1_000_000, 32_768))
@@ -46,7 +62,9 @@ class AutoCompactionTest {
         assertTrue(AutoCompaction.shouldCompact(base, 100_000, threshold, 25))
         assertTrue(!AutoCompaction.shouldCompact(base.copy(byMessageCount = false), 100_000, threshold, 100))
         assertTrue(!AutoCompaction.shouldCompact(base.copy(enabled = false), 900_000, threshold, 100))
-        assertTrue(AutoCompaction.shouldCompact(base.copy(enabled = false), 900_000, threshold, 100, force = true))
+        // Disabled wins even over overflow force-compaction.
+        assertTrue(!AutoCompaction.shouldCompact(base.copy(enabled = false), 900_000, threshold, 100, force = true))
+        assertTrue(AutoCompaction.shouldCompact(base, 100_000, threshold, 0, force = true))
         assertEquals(0.95f, SummarySettings(tokenThreshold = 2f).validated().tokenThreshold)
         assertEquals(100, SummarySettings(messageCountThreshold = 500).validated().messageCountThreshold)
     }

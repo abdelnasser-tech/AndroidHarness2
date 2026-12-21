@@ -15,9 +15,6 @@ internal object HistoryCompactor {
      * requests (and merge rounds) on a long chat; the context limit still bounds
      * this from below when it is smaller than the cap.
      */
-    const val MAX_INPUT_CHARS = 64_000
-
-    /** Larger chunks on large-context models: fewer zero-cache requests. */
     const val MAX_LARGE_INPUT_CHARS = 160_000
 
     /** Hard cap on summary requests per compaction; no billing loop. */
@@ -61,6 +58,9 @@ internal object HistoryCompactor {
         maxSummaryTokens: Int? = null,
         /** False omits Meta 24h cache retention for sensitive chats. */
         metaCacheRetention24h: Boolean = true,
+        /** The user's Meta reasoning summary detail setting. */
+        metaReasoningSummary: com.androidharness.app.data.MetaReasoningSummary =
+            com.androidharness.app.data.MetaReasoningSummary.DETAILED,
     ): String = withContext(Dispatchers.IO) {
         val outputTokens = minOf(maxSummaryTokens ?: MAX_SUMMARY_TOKENS, MAX_SUMMARY_TOKENS, maxContextTokens / 8)
         // Conservative allowance for non-English text, prompt and completion.
@@ -70,22 +70,45 @@ internal object HistoryCompactor {
         // Cleared once a server rejects the thinking-off dial, so the rest of the
         // chunks skip it instead of each paying a rejected request first.
         var thinkingDial = true
-        suspend fun request(input: String, part: Int, merging: Boolean, compressing: Boolean = false): String {
-            coroutineContext[TaskBudget]?.check()
-            check(part <= MAX_REQUESTS) {
+        // Hard cap accounting: every provider attempt counts, not just every
+        // logical chunk. StreamRetrier retries and the thinking-dial retry
+        // each start a fresh attempt (onAttemptStart), and a fallback hop or
+        // key rotation inside one stream announces the next send with a
+        // ProviderChanged or Retrying event before it is sent, so those are
+        // counted in handleEvent. Counting happens before the send, so the
+        // attempt that would pass the cap is never made.
+        var attempts = 0
+        var parts = 0
+        fun countAttempt() {
+            check(attempts < MAX_REQUESTS) {
                 "Compaction stopped after $MAX_REQUESTS summary requests to avoid a billing loop. " +
                     "History was kept. Choose a larger-context or auxiliary compaction model and retry /compact."
             }
+            attempts++
+        }
+        suspend fun request(input: String, merging: Boolean, compressing: Boolean = false): String {
+            coroutineContext[TaskBudget]?.check()
+            // Fail before progress when the cap is already spent; retries
+            // inside the stream are counted as they start.
+            check(attempts < MAX_REQUESTS) {
+                "Compaction stopped after $MAX_REQUESTS summary requests to avoid a billing loop. " +
+                    "History was kept. Choose a larger-context or auxiliary compaction model and retry /compact."
+            }
+            val part = ++parts
             progress(if (merging) "Combining summaries · part $part" else "Summarizing chat · part $part")
             val text = StringBuilder()
             var finishReason: String? = null
             var done = false
             var failureCode: Int? = null
+            // Set when the stream guard stops collecting an oversized summary;
+            // the capped text then goes to compression or capped accept.
+            var streamCapped = false
             val managedFallback = coroutineContext[FallbackRun]?.policy()?.enabled == true
             var requestOptions = RequestOptions(maxOutputTokens = outputTokens,
                 thinking = thinkingOverride ?: ThinkingLevel.OFF,
                 cacheKey = sessionId, cacheClass = "compaction", forceThinkingOff = thinkingDial && thinkingOverride == null,
-                temperature = temperature, metaCacheRetention24h = metaCacheRetention24h)
+                temperature = temperature, metaCacheRetention24h = metaCacheRetention24h,
+                metaReasoningSummary = metaReasoningSummary)
             val stallWindow = if (managedFallback) maxOf(stallTimeoutMs, 600_000) + 10_000 else stallTimeoutMs
             suspend fun runSummary(): String? = StreamRetrier.run(
                 streamFor = {
@@ -96,17 +119,43 @@ internal object HistoryCompactor {
                             for (e in flatten(batch)) { if (e is StreamEvent.Failure) failureCode = e.code; emit(e) }
                         }
                 },
-                onAttemptStart = { text.clear(); finishReason = null; done = false; failureCode = null },
+                onAttemptStart = {
+                    // Runs before each attempt is sent, first try and every
+                    // StreamRetrier retry alike; throwing here stops the send.
+                    countAttempt()
+                    text.clear(); finishReason = null; done = false; failureCode = null; streamCapped = false
+                },
                 hasOutput = { text.isNotEmpty() },
                 handleEvent = { e ->
                     when (e) {
-                        is StreamEvent.TextDelta -> text.append(e.text)
+                        is StreamEvent.TextDelta -> {
+                            val room = HARD_SUMMARY_CHARS - text.length
+                            if (e.text.length > room) {
+                                // Stop collecting past the guard and cut the
+                                // stream instead of failing: the capped text
+                                // still gets its compression pass, or capped
+                                // accept when already compressing.
+                                if (room > 0) text.append(e.text, 0, room)
+                                streamCapped = true
+                                throw SummaryStreamCapped()
+                            }
+                            text.append(e.text)
+                        }
                         is StreamEvent.Done -> { finishReason = e.finishReason; done = true }
-                        is StreamEvent.ProviderChanged -> cfg = e.config
+                        is StreamEvent.ProviderChanged -> {
+                            // A fallback hop sends the next attempt after this
+                            // event, so count it before it goes out.
+                            countAttempt()
+                            cfg = e.config
+                        }
+                        is StreamEvent.Retrying -> {
+                            // Fallback and key-rotation retries inside one
+                            // stream announce the next send the same way.
+                            countAttempt()
+                        }
                         is StreamEvent.ToolCallReady, is StreamEvent.ToolCallBatch -> error("The model returned tool calls instead of a summary.")
                         else -> Unit
                     }
-                    check(text.length <= HARD_SUMMARY_CHARS) { "The summary was too large. Choose another model and retry /compact." }
                     event(e, cfg)
                 },
                 retryReason = { it },
@@ -127,9 +176,12 @@ internal object HistoryCompactor {
                 requestOptions = requestOptions.copy(forceThinkingOff = false)
                 failure = runSummary()
             }
-            if (failure != null) error(listOfNotNull(failureCode?.let { "HTTP $it" }, failure).joinToString(": "))
-            check(done) { "The summary stream ended before completion. Retry /compact." }
-            val reason = finishReason?.lowercase()
+            // A stream cut by the size guard is not a failure: its capped
+            // text proceeds to compression or capped accept below, and the
+            // finish-reason checks do not apply to a stream we cut ourselves.
+            if (failure != null && !streamCapped) error(listOfNotNull(failureCode?.let { "HTTP $it" }, failure).joinToString(": "))
+            if (!streamCapped) check(done) { "The summary stream ended before completion. Retry /compact." }
+            val reason = if (streamCapped) null else finishReason?.lowercase()
             // The reply ran out of output tokens: callers split the input and retry,
             // because a smaller transcript needs less output from the model.
             if (reason in listOf("length", "max_tokens", "max_output_tokens", "incomplete")) {
@@ -149,13 +201,21 @@ internal object HistoryCompactor {
                 // full-context retry. If it fails or stays large, accept a
                 // capped summary instead of discarding the compaction.
                 progress("Compressing oversized summary")
-                val compressed = runCatching {
+                // The compression request counts against the same hard cap;
+                // when the cap is spent it is simply not sent and the capped
+                // summary is accepted, so an oversized summary never fails
+                // the compaction by itself.
+                val compressed = try {
                     request(
                         "Compress this summary to under 12,000 characters, preserving " +
                             "goals, decisions, constraints, exact paths, outcomes, errors " +
                             "and next steps:\n\n" + summary.take(MAX_LARGE_INPUT_CHARS),
-                        part + 1, merging = true, compressing = true)
-                }.getOrNull()
+                        merging = true, compressing = true)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    null
+                }
                 if (!compressed.isNullOrBlank()) {
                     return compressed.take(MAX_ACCEPTED_SUMMARY_CHARS)
                 }
@@ -164,17 +224,23 @@ internal object HistoryCompactor {
             return summary.take(MAX_ACCEPTED_SUMMARY_CHARS)
         }
         var summaries = mutableListOf<String>()
-        var parts = 0
         // A reply cut by the output budget is retried on half of the input, so a
         // thinking model or a long tool-heavy chunk cannot fail the whole chat.
         suspend fun summarizeChunk(chunk: String, merging: Boolean, into: MutableList<String>) {
             try {
-                into += request(chunk, ++parts, merging)
+                into += request(chunk, merging)
             } catch (cut: SummaryCutByBudget) {
                 val at = splitPoint(chunk)
-                if (chunk.length <= MIN_SPLIT_CHARS || at <= 0) throw cut
-                summarizeChunk(chunk.substring(0, at), merging, into)
-                summarizeChunk(chunk.substring(at), merging, into)
+                if (chunk.length <= MIN_SPLIT_CHARS || at <= 0) {
+                    // Even the smallest segment came back incomplete: omit it
+                    // with an explicit note, like the empty and filtered
+                    // cases, instead of failing the whole compaction.
+                    into += "[A transcript segment was omitted because the provider " +
+                        "returned an incomplete summary for it during compaction.]"
+                } else {
+                    summarizeChunk(chunk.substring(0, at), merging, into)
+                    summarizeChunk(chunk.substring(at), merging, into)
+                }
             } catch (empty: SummaryEmpty) {
                 val at = splitPoint(chunk)
                 if (chunk.length <= MIN_SPLIT_CHARS || at <= 0) {
@@ -215,6 +281,10 @@ internal object HistoryCompactor {
         }
         summaries.single()
     }
+
+    /** Summary text reached the stream guard; the capped text is used as-is. */
+    private class SummaryStreamCapped :
+        IllegalStateException("The summary stream reached the size guard.")
 
     /** Provider returned no visible summary text; split and retry smaller. */
     private class SummaryEmpty :

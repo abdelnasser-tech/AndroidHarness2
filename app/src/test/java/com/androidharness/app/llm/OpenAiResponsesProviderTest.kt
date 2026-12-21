@@ -12,6 +12,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 
 class OpenAiResponsesProviderTest {
 
@@ -108,9 +110,11 @@ class OpenAiResponsesProviderTest {
         with(input[3]) {
             assertEquals("user", this["role"]!!.jsonPrimitive.content)
             val parts = this["content"]!!.jsonArray.map { it.jsonObject }
-            assertEquals(1, parts.size)
-            assertEquals("input_image", parts[0]["type"]!!.jsonPrimitive.content)
-            assertEquals("data:image/png;base64,base64data", parts[0]["image_url"]!!.jsonPrimitive.content)
+            assertEquals(2, parts.size)
+            assertEquals("input_text", parts[0]["type"]!!.jsonPrimitive.content)
+            assertTrue(parts[0]["text"]!!.jsonPrimitive.content.contains("tool_call_id=call_1"))
+            assertEquals("input_image", parts[1]["type"]!!.jsonPrimitive.content)
+            assertEquals("data:image/png;base64,base64data", parts[1]["image_url"]!!.jsonPrimitive.content)
         }
     }
 
@@ -176,4 +180,52 @@ class OpenAiResponsesProviderTest {
         assertEquals("none", body["reasoning"]!!.jsonObject["effort"]!!.jsonPrimitive.content)
         assertNull(body["reasoning"]!!.jsonObject["summary"])
     }
+
+    @Test
+    fun `parallel tool images defer until after every output and broken pairing downgrades`() {
+        val body = provider.buildRequestBody(
+            config, "sys",
+            listOf(
+                ChatMessage(role = Role.ASSISTANT, toolCalls = listOf(
+                    ToolCallData("a", "shot", "{}"), ToolCallData("b", "read", "{}"))),
+                ChatMessage(role = Role.TOOL, text = "img", toolCallId = "a", toolName = "shot",
+                    imageData = listOf(com.androidharness.app.core.ImageData("image/png", "bytes-a"))),
+                ChatMessage(role = Role.TOOL, text = "text", toolCallId = "b", toolName = "read"),
+            ),
+            emptyList(), RequestOptions(),
+        )
+        val input = body["input"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(
+            listOf("function_call", "function_call", "function_call_output", "function_call_output", "user"),
+            input.map { it["type"]?.jsonPrimitive?.content ?: it["role"]!!.jsonPrimitive.content },
+        )
+        // Orphan result and missing result never serialize as structured items.
+        val broken = provider.buildRequestBody(
+            config, "sys",
+            listOf(
+                ChatMessage(role = Role.TOOL, text = "orphan", toolCallId = "x"),
+                ChatMessage(role = Role.ASSISTANT, toolCalls = listOf(ToolCallData("a", "read", "{}"))),
+                ChatMessage(role = Role.USER, text = "next"),
+            ),
+            emptyList(), RequestOptions(),
+        )
+        val brokenText = broken["input"].toString()
+        assertFalse(brokenText.contains("function_call_output"))
+        assertFalse(brokenText.contains("\"function_call\""))
+        assertTrue(brokenText.contains("orphan"))
+    }
+
+    @Test
+    fun `base url whitespace and trailing slash canonicalize in request url`() {
+        val body = "{}".toRequestBodyForTest()
+        val request = provider.buildRequest(
+            config.copy(baseUrl = "  https://api.meta.ai/v1/  "), "k", body, RequestOptions())
+        assertEquals("https://api.meta.ai/v1/responses", request.url.toString())
+        val chat = OpenAiCompatProvider(okhttp3.OkHttpClient(), json).buildRequest(
+            config.copy(type = ProviderType.OPENAI_COMPAT, baseUrl = " https://gateway.example.com/v1/ "),
+            "k", "{}".toRequestBodyForTest(), RequestOptions())
+        assertEquals("https://gateway.example.com/v1/chat/completions", chat.url.toString())
+    }
+
+    private fun String.toRequestBodyForTest() = toRequestBody("application/json".toMediaType())
 }

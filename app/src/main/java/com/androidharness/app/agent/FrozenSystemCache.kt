@@ -14,8 +14,8 @@ import java.util.Collections
  * NOT here: it travels in the ephemeral tail, so it can change every round
  * without rewriting the cached prefix.
  *
- * Intentionally frozen as a session snapshot (rebuilt on compaction or any
- * key change): AGENTS.md/HARNESS.md bodies, workspace memory file, repo map,
+ * Intentionally frozen as a session snapshot (rebuilt only on a key
+ * change, never on compaction): AGENTS.md/HARNESS.md bodies, workspace memory file, repo map,
  * auto-loaded skill bodies. Fresh memory recall still arrives every round
  * via the tail; the model is told to use file tools for live workspace state.
  */
@@ -55,7 +55,13 @@ data class SystemKeyInputs(
  *
  * In-memory only, LRU-bounded. Process death rebuilds once, which is
  * acceptable because provider-side cache is likely cold by then too.
- * Call [invalidate] after compaction and on session deletion.
+ * Call [invalidate] on session deletion only. Compaction must NOT
+ * invalidate: it rewrites history, not system inputs, and rebuilding
+ * would re-snapshot AGENTS.md, memory, and the repo map into different
+ * system bytes, cold-missing the whole compacted prefix and re-routing
+ * the Meta prefix-class key. [getOrBuild] rebuilds exactly when a
+ * [SystemKeyInputs] field actually changes, which is the only rebuild
+ * trigger compaction-era code needs.
  */
 class FrozenSystemCache {
 
@@ -75,7 +81,14 @@ class FrozenSystemCache {
         val key = buildKey(inputs)
         entries[sessionId]?.let { if (it.key == key) return it.text }
         val text = build()
-        entries[sessionId] = Entry(key, text)
+        // A concurrent build for the same inputs may have landed while
+        // this one ran. First text wins, so every caller in the session
+        // sends byte-identical system bytes instead of flip-flopping
+        // between two snapshots of the same inputs.
+        synchronized(entries) {
+            entries[sessionId]?.let { if (it.key == key) return it.text }
+            entries[sessionId] = Entry(key, text)
+        }
         return text
     }
 
@@ -97,7 +110,10 @@ class FrozenSystemCache {
                 inputs.cavemanInstalled.toString(), inputs.cavemanIntensity,
                 inputs.cavemanWenyan.toString(), inputs.providerId, inputs.modelId,
                 inputs.baseUrl, inputs.pinnedInstructions,
-                inputs.enabledSkillNames.sorted().joinToString(","),
+                // Count plus one length-prefixed field per name, sorted:
+                // a comma join would alias ["a,b"] with ["a", "b"].
+                inputs.enabledSkillNames.size.toString(),
+                *inputs.enabledSkillNames.sorted().toTypedArray(),
                 inputs.skillCatalogHash, inputs.projectConfigHash,
                 inputs.repoMapEnabled.toString(), inputs.memoryAllowed.toString(),
                 inputs.workspaceDisplayPath, inputs.searchDepth, inputs.imageFrequency,

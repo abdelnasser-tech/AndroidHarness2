@@ -79,15 +79,46 @@ class HarnessProviderTest {
         assertEquals("conversation-123", request.header(HarnessProvider.SESSION_HEADER))
     }
 
-    @Test fun isOpenCodeMatchesEndpointsAndNames() {
+    @Test fun isOpenCodeMatchesExactHostAndBuiltInIdOnly() {
         assertTrue(HarnessProvider.isOpenCode(ProviderConfig("custom-1", "Custom", ProviderType.OPENAI_COMPAT, "https://opencode.ai/zen/v1", "model")))
         assertTrue(HarnessProvider.isOpenCode(ProviderConfig("custom-2", "Custom", ProviderType.OPENAI_COMPAT, "https://opencode.ai/v1", "model")))
-        assertTrue(HarnessProvider.isOpenCode(ProviderConfig("custom-3", "OpenCode Go", ProviderType.OPENAI_COMPAT, "https://proxy.example.com/v1", "model")))
         assertTrue(HarnessProvider.isOpenCode(HarnessProvider.config))
-
+        // The display name is never evidence.
+        assertFalse(HarnessProvider.isOpenCode(ProviderConfig("custom-3", "OpenCode Go", ProviderType.OPENAI_COMPAT, "https://proxy.example.com/v1", "model")))
         assertFalse(HarnessProvider.isOpenCode(ProviderConfig("p1", "OpenAI", ProviderType.OPENAI_COMPAT, "https://api.openai.com/v1", "gpt-4o")))
         assertFalse(HarnessProvider.isOpenCode(ProviderConfig("p2", "Anthropic", ProviderType.ANTHROPIC, "https://api.anthropic.com", "claude-3-5-sonnet")))
         assertFalse(HarnessProvider.isOpenCode(ProviderConfig("p3", "OpenRouter", ProviderType.OPENAI_COMPAT, "https://openrouter.ai/api/v1", "auto")))
+        // Lookalike suffix, subdomain, userinfo, path, and plain http never qualify.
+        for (url in listOf(
+            "https://opencode.ai.example.com/zen/v1",
+            "https://api.opencode.ai/zen/v1",
+            "https://opencode.ai@proxy.example.com/v1",
+            "https://proxy.example.com/opencode.ai/v1",
+            "http://opencode.ai/zen/v1",
+        )) {
+            assertFalse(url, HarnessProvider.isOpenCode(url))
+            assertFalse(url, HarnessProvider.isOpenCode(
+                ProviderConfig("custom-x", "OpenCode", ProviderType.OPENAI_COMPAT, url, "model")))
+        }
+    }
+
+    @Test fun sessionHeaderNeverGoesToProviderMerelyNamedOpenCode() {
+        val named = ProviderConfig("custom-uuid", "OpenCode Go", ProviderType.OPENAI_COMPAT,
+            "https://proxy.example.com/v1", "model")
+        val body = "{}".toRequestBody("application/json".toMediaType())
+        val compat = OpenAiCompatProvider(okhttp3.OkHttpClient(), ProviderFactory.json)
+            .buildRequest(named, "secret-token", body, RequestOptions(cacheKey = "my-chat-session"))
+        assertNull(compat.header(HarnessProvider.SESSION_HEADER))
+        val responses = OpenAiResponsesProvider(okhttp3.OkHttpClient(), ProviderFactory.json)
+            .buildRequest(named.copy(type = ProviderType.OPENAI_RESPONSES), "secret-token", body,
+                RequestOptions(cacheKey = "my-chat-session"))
+        assertNull(responses.header(HarnessProvider.SESSION_HEADER))
+        val anthropic = AnthropicProvider(okhttp3.OkHttpClient(), ProviderFactory.json)
+            .buildRequest(named.copy(type = ProviderType.ANTHROPIC), "secret-token", body,
+                RequestOptions(cacheKey = "my-chat-session"))
+        assertNull(anthropic.header(HarnessProvider.SESSION_HEADER))
+        assertNull(ModelCatalog.buildRequest(named, "secret-token").header(HarnessProvider.SESSION_HEADER))
+        assertNull(ProviderKeyCheck.buildRequest(named, "secret-token").header(HarnessProvider.SESSION_HEADER))
     }
 
     @Test fun withSessionInjectsHeaderAndUserAgent() {

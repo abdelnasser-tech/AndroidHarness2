@@ -2,8 +2,30 @@ package com.androidharness.app.llm
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-/** Optional session routing hints are endpoint-specific, not an OpenAI-compatible capability. */
+/**
+ * Cache routing hints are endpoint-specific, not an OpenAI-compatible
+ * capability. Meta never receives the session id: it gets a prefix-class
+ * prompt_cache_key plus a per-install safety_identifier. Only the exact
+ * OpenAI and OpenRouter HTTPS hosts receive the session-derived key, and
+ * only the exact opencode.ai HTTPS host receives the session header
+ * (see HarnessProvider.isOpenCode).
+ */
 internal object PromptCachePolicy {
+    /**
+     * Exact parsed HTTPS host: scheme https, host equal to [host], and no
+     * userinfo. A lookalike suffix, a host name in the path or userinfo,
+     * or plain http never qualifies. Port is not
+     * pinned here because TLS still authenticates the named host; the Meta
+     * origin check in [MetaCacheOrigin] is stricter and pins port and path.
+     */
+    fun isExactHttpsHost(baseUrl: String, host: String): Boolean {
+        val url = baseUrl.trim().toHttpUrlOrNull() ?: return false
+        return url.scheme == "https" && url.host == host &&
+            url.username.isEmpty() && url.password.isEmpty()
+    }
+
+    fun isOpenAi(baseUrl: String): Boolean = isExactHttpsHost(baseUrl, "api.openai.com")
+    fun isOpenRouter(baseUrl: String): Boolean = isExactHttpsHost(baseUrl, "openrouter.ai")
     // OpenAI documents prompt_cache_key; OpenRouter accepts it for sticky routing:
     // https://developers.openai.com/api/docs/guides/prompt-caching
     // https://openrouter.ai/docs/guides/best-practices/prompt-caching
@@ -12,7 +34,7 @@ internal object PromptCachePolicy {
     // https://dev.meta.ai/docs/prompt-caching
     // Other gateways may cache prompts automatically but reject these request fields (#42).
     fun supportsKey(baseUrl: String): Boolean =
-        baseUrl.toHttpUrlOrNull()?.host in setOf("api.openai.com", "openrouter.ai") || isMeta(baseUrl)
+        isOpenAi(baseUrl) || isOpenRouter(baseUrl) || isMeta(baseUrl)
 
     /**
      * Exact Meta origin only: https, host api.meta.ai, default port, and the
@@ -44,7 +66,8 @@ internal object PromptCachePolicy {
     // per-user or per-request value. One constant key for all traffic would
     // also mix unlike prefixes (main chat, compaction, live, title) onto one
     // routing class, so the key is scoped to model + wire + function class +
-    // a hash of the stable prefix head and tool names. No session id,
+    // a hash of the full frozen system prompt. Tool names are excluded so
+    // deferred loading or tool filtering cannot re-route the key. No session id,
     // timestamp, memory text, or user text ever enters the key. This is a
     // design inference from Meta's guidance, not a documented recipe.
     fun metaKey(model: String, api: String, cacheClass: String, prefixHash: String): String {
@@ -57,7 +80,7 @@ internal object PromptCachePolicy {
         // truncating the prefix hash.
         val frag = model.replace(Regex("[^A-Za-z0-9._-]"), "-").take(16)
         val modelHash = sha256Hex(model).take(8)
-        val cls = cacheClass.replace(Regex("[^a-z0-9_-]"), "-").take(10).ifBlank { "main" }
+        val cls = cacheClass.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "-").take(10).ifBlank { "main" }
         return "ah2:$frag-$modelHash:$api:$cls:${prefixHash.take(12)}".take(64)
     }
 
@@ -66,14 +89,13 @@ internal object PromptCachePolicy {
             .digest(value.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
-    /** Hash of the stable prefix head plus sorted tool names, hex, 12 chars used. */
-    fun prefixHash(systemPrompt: String, toolNames: List<String>): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-        digest.update(systemPrompt.take(16_384).toByteArray(Charsets.UTF_8))
-        digest.update(0)
-        digest.update(toolNames.sorted().joinToString(",").toByteArray(Charsets.UTF_8))
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
+    /**
+     * Routing hash of the full frozen system prompt only. Tool names are
+     * excluded: deferred loading, loop-guard and vision filtering change the
+     * tool list mid-turn and must not re-route the Meta key. The diagnostic
+     * snapshot hash in CacheDiagnostics still hashes tools in wire order.
+     */
+    fun prefixHash(systemPrompt: String): String = CacheDiagnostics.prefixHash(systemPrompt)
 
     /**
      * Stable per-install safety identifier, separate from the cache key.
@@ -132,7 +154,7 @@ internal object PromptCachePolicy {
      * sensitive chats. The cache key is unaffected either way.
      */
     fun wantsRetention(cacheClass: String, enabled: Boolean = true): Boolean =
-        enabled && cacheClass !in setOf("title", "improve", "aside", "automation") // subagent keeps 24h: parallel bursts reuse the shared head
+        enabled && cacheClass.trim().lowercase() !in setOf("title", "improve", "aside", "automation") // subagent keeps 24h: parallel bursts reuse the shared head
 
 
     /**
@@ -154,9 +176,10 @@ internal object PromptCachePolicy {
         }
     }
 
-    // In-memory downgrade registry: if Meta ever 400s naming a cache field,
-    // strip it instead of failing every turn. Level 1 drops retention,
-    // level 2 also drops the key. Entries expire after
+    // In-memory downgrade registry: if Meta ever 400s on a request carrying
+    // cache fields, strip them progressively instead of failing every turn.
+    // Level 1 drops retention, level 2 also drops the key and the safety
+    // identifier, level 3 also drops the reasoning summary. Entries expire after
     // [DOWNGRADE_TTL_MS] so one transient or misattributed 400 cannot
     // strip sticky routing for the whole process lifetime; expiry
     // re-probes once and re-records if the field is still rejected.
@@ -187,17 +210,40 @@ internal object PromptCachePolicy {
 
     // Meta deprecates the legacy "user" routing field in favor of
     // prompt_cache_key, so it is only sent to OpenAI/OpenRouter.
-    fun supportsLegacyUserField(baseUrl: String): Boolean = when (baseUrl.toHttpUrlOrNull()?.host) {
-        "api.openai.com", "openrouter.ai" -> true
-        else -> false
+    fun supportsLegacyUserField(baseUrl: String): Boolean =
+        isOpenAi(baseUrl) || isOpenRouter(baseUrl)
+
+    /** Field names absent at each strip level, for diagnostics and errors. */
+    fun strippedFields(level: Int): List<String> = when {
+        level >= 3 -> listOf("prompt_cache_retention", "prompt_cache_key",
+            "safety_identifier", "reasoning summary")
+        level == 2 -> listOf("prompt_cache_retention", "prompt_cache_key", "safety_identifier")
+        level == 1 -> listOf("prompt_cache_retention")
+        else -> emptyList()
     }
 }
 
 /**
- * One-time 400 fallback for Meta cache fields. If Meta rejects a request
- * naming prompt_cache_retention (then prompt_cache_key), strip that field
- * and retry once, before any output. The downgrade is remembered in
- * [PromptCachePolicy] for the rest of the process.
+ * Progressive pre-output 400 fallback for Meta cache fields, exact Meta
+ * origin only (Chat Completions and Responses; never the Messages wire).
+ *
+ * Meta also returns a generic HTTP 400 invalid_request_error that names no
+ * field ("The request contains invalid parameters"), so a named-field check
+ * alone leaves the turn paused. On any pre-output 400 the optional fields
+ * are stripped one level at a time, each level tried once: level 1 drops
+ * prompt_cache_retention, level 2 also drops prompt_cache_key and
+ * safety_identifier, level 3 also drops the reasoning summary. A 400 that
+ * names a field jumps straight to the level that removes it. The loop is
+ * bounded by the three levels and never retries after any response output
+ * (text, thinking, tool calls, usage, or done), so a retry cannot duplicate
+ * visible output or tool execution.
+ *
+ * A downgrade is remembered in [PromptCachePolicy] with its TTL when the
+ * error named the field, or when a stripped retry then succeeds, which is
+ * the evidence the field caused the rejection. A generic 400 that survives
+ * every strip is not remembered: its cause is elsewhere (history, images,
+ * limits) and stripping cache routing for hours would not fix it. The
+ * surfaced error names the fields that were stripped and tried.
  */
 internal class MetaCacheFallbackProvider(private val delegate: LlmProvider) : LlmProvider {
     override fun streamChat(
@@ -208,37 +254,82 @@ internal class MetaCacheFallbackProvider(private val delegate: LlmProvider) : Ll
         tools: List<ToolSchema>,
         options: RequestOptions,
     ): kotlinx.coroutines.flow.Flow<StreamEvent> = kotlinx.coroutines.flow.flow {
+        if (!PromptCachePolicy.supportsMetaCacheFields(config.type, config.baseUrl)) {
+            delegate.streamChat(config, apiKey, systemPrompt, messages, tools, options)
+                .collect { emit(it) }
+            return@flow
+        }
         val api = if (config.type == ProviderType.OPENAI_RESPONSES) "responses" else "chat"
-        var strip = maxOf(options.cacheStrip, PromptCachePolicy.downgradeLevel(config.model, api))
+        val initialStrip = maxOf(options.cacheStrip, PromptCachePolicy.downgradeLevel(config.model, api))
+            .coerceIn(0, 3)
+        var strip = initialStrip
+        var namedFieldEvidence = false
         while (true) {
             var output = false
             var failure: StreamEvent.Failure? = null
             try {
                 delegate.streamChat(config, apiKey, systemPrompt, messages, tools,
                     options.copy(cacheStrip = strip)).collect { event ->
-                    if (event is StreamEvent.Failure) failure = event
-                    else {
-                        if (event !is StreamEvent.ThinkingConfigured && event !is StreamEvent.Usage) output = true
+                    // A failure can arrive wrapped in a Batch; unwrap it so
+                    // the strip decision sees it instead of treating the
+                    // attempt as a success.
+                    fun flatten(value: StreamEvent): List<StreamEvent> =
+                        if (value is StreamEvent.Batch) value.events.flatMap(::flatten) else listOf(value)
+                    val flat = flatten(event)
+                    val wrappedFailure = flat.filterIsInstance<StreamEvent.Failure>().firstOrNull()
+                    if (wrappedFailure != null) {
+                        failure = wrappedFailure
+                        flat.filterNot { it is StreamEvent.Failure }.forEach { other ->
+                            if (other.hasResponseOutput()) output = true
+                            emit(other)
+                        }
+                    } else {
+                        if (event.hasResponseOutput()) output = true
                         emit(event)
                     }
                 }
             } catch (e: ApiException) {
-                failure = StreamEvent.Failure(e.message.orEmpty(), e.code, e.errorCode)
+                failure = StreamEvent.Failure(e.message.orEmpty(), e.code, e.errorCode,
+                    retryAfterSeconds = e.retryAfterSeconds)
             }
-            val rejected = failure ?: return@flow
+            val rejected = failure
+            if (rejected == null) {
+                // A stripped retry that succeeds proves the strip was needed;
+                // remember it so later turns skip the failing level. A strip
+                // inherited from the registry is not refreshed here, so its
+                // TTL still expires and re-probes the full field set.
+                if (strip > initialStrip) PromptCachePolicy.recordDowngrade(config.model, api, strip)
+                return@flow
+            }
             val message = rejected.message.lowercase()
+            val namedLevel = when {
+                "prompt_cache_key" in message || "safety_identifier" in message -> 2
+                "reasoning" in message && "summary" in message -> 3
+                "prompt_cache_retention" in message -> 1
+                else -> 0
+            }
+            if (namedLevel > 0) namedFieldEvidence = true
             val nextStrip = when {
                 output || rejected.code != 400 -> null
-                strip < 1 && "prompt_cache_retention" in message -> 1
-                strip < 2 && "prompt_cache_key" in message -> 2
+                namedLevel > strip -> namedLevel
+                strip < 3 -> strip + 1
                 else -> null
             }
             if (nextStrip == null) {
-                emit(rejected)
+                if (namedFieldEvidence && strip > initialStrip) {
+                    PromptCachePolicy.recordDowngrade(config.model, api, strip)
+                }
+                val stripped = PromptCachePolicy.strippedFields(strip)
+                emit(if (rejected.code == 400 && stripped.isNotEmpty()) rejected.copy(
+                    message = rejected.message.trimEnd() +
+                        (if (strip > initialStrip) " Retried without " else " Tried without ") +
+                        stripped.joinToString(", ") +
+                        "; the request still failed with HTTP 400.",
+                ) else rejected)
                 return@flow
             }
             strip = nextStrip
-            PromptCachePolicy.recordDowngrade(config.model, api, strip)
+            if (namedFieldEvidence) PromptCachePolicy.recordDowngrade(config.model, api, strip)
         }
     }
 }
