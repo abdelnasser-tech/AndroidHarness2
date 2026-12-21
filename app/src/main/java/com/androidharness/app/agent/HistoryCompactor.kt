@@ -419,7 +419,7 @@ internal object HistoryCompactor {
                     warm = true,
                 )
                 try {
-                    return request(warmRequest, merging = false)
+                    return@withContext request(warmRequest, merging = false)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (recoverable: Exception) {
