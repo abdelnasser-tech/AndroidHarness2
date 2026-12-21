@@ -102,4 +102,32 @@ class FrozenSystemCacheTest {
         val appendedSnap = CachePrefixLogger.snapshot("# Rules\nstable", listOf(tool), appended)
         assertTrue(CachePrefixLogger.firstDiff(prev, appendedSnap, appended).startsWith("msg["))
     }
+
+    @Test
+    fun `first request label distinguishes new chat restart switch and prefix change`() {
+        val history = listOf(ChatMessage(Role.USER, "hi"), ChatMessage(Role.ASSISTANT, "hello"),
+            ChatMessage(Role.USER, "again"))
+        val identity = "OPENAI_RESPONSES|https://api.meta.ai/v1|muse-ember-1.1"
+        val current = CachePrefixLogger.snapshot("# Rules\nstable", emptyList(), history, identity)
+        // No persisted snapshot and no prior history: genuinely new chat.
+        assertEquals("firstRequestNewChat",
+            CachePrefixLogger.firstRequestLabel(null, current, listOf(ChatMessage(Role.USER, "hi"))))
+        // Existing chat, snapshot lost: restart or reset, never "new session".
+        assertEquals("firstRequestNoSnapshot",
+            CachePrefixLogger.firstRequestLabel(null, current, history))
+        // Persisted hash-only snapshot, same identity and prefix: restart.
+        val persisted = current.copy(sections = current.sections.map { "" to it.second })
+        assertEquals("firstRequestRestart",
+            CachePrefixLogger.firstRequestLabel(persisted, current, history))
+        // Chat to Responses switch: provider switch even with same prefix.
+        val chatIdentity = CachePrefixLogger.snapshot("# Rules\nstable", emptyList(), history,
+            "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1")
+            .copy(sections = current.sections.map { "" to it.second })
+        assertEquals("firstRequestProviderSwitch",
+            CachePrefixLogger.firstRequestLabel(chatIdentity, current, history))
+        // Prefix changed while app was gone.
+        val changed = CachePrefixLogger.snapshot("# Rules\nchanged", emptyList(), history, identity)
+        assertEquals("firstRequestPrefixChanged",
+            CachePrefixLogger.firstRequestLabel(persisted, changed, history))
+    }
 }

@@ -116,7 +116,12 @@ class CacheUsageTest {
         assertTrue(cacheMissReason(low("tools"))!!.contains("Tool set changed"))
         assertTrue(cacheMissReason(low("none"))!!.contains("idle eviction"))
         assertTrue(cacheMissReason(low("msg[42](USER(tail))"))!!.contains("idle eviction"))
-        assertTrue(cacheMissReason(low("firstRequest"))!!.contains("cold cache expected"))
+        assertTrue(cacheMissReason(low("firstRequestNewChat"))!!.contains("new chat"))
+        assertTrue(cacheMissReason(low("firstRequestRestart"))!!.contains("since app restart"))
+        assertTrue(cacheMissReason(low("firstRequestProviderSwitch"))!!.contains("protocol or model changed"))
+        assertTrue(cacheMissReason(low("firstRequestPrefixChanged"))!!.contains("prefix changed while away"))
+        assertTrue(cacheMissReason(low("firstRequest"))!!.contains("since app restart or snapshot reset"))
+        assertFalse(cacheMissReason(low("firstRequest"))!!.contains("in this session"))
         assertTrue(cacheMissReason(low("none", "keepalive"))!!.startsWith("Keepalive ping:"))
         // High hits and missing diagnostics show no reason.
         assertNull(cacheMissReason(row(300000, 290000).copy(firstDiff = "system")))

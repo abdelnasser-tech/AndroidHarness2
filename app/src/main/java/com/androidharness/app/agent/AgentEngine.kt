@@ -758,7 +758,8 @@ class AgentEngine(
                 return messages
             }
             var workingForProvider: List<ChatMessage> = providerMessages()
-            CachePrefixLogger.record(sessionId, requestSystemPrompt, tools, workingForProvider)
+            CachePrefixLogger.record(sessionId, requestSystemPrompt, tools, workingForProvider,
+                identity = config.type.name + "|" + config.baseUrl + "|" + config.model)
             runContext.stopRequested.get()?.let { reason ->
                 emit(AgentEvent.Notice("A plugin hook stopped the run: $reason"))
                 emit(AgentEvent.Finished())
@@ -793,8 +794,11 @@ class AgentEngine(
                     // round rebuilds it once. This round keeps the system
                     // it started with; the tail is rebuilt next round.
                     frozenSystemCache.invalidate(sessionId)
-                    CachePrefixLogger.clearSession(sessionId)
                     workingForProvider = providerMessages()
+                    // Re-record so usage diagnostics diff the compacted
+                    // history actually sent, not the pre-compaction prefix.
+                    CachePrefixLogger.record(sessionId, requestSystemPrompt, tools, workingForProvider,
+                        identity = config.type.name + "|" + config.baseUrl + "|" + config.model)
                     // The window just shrank: refresh the context panel now
                     // instead of waiting for the next request's usage row.
                     emit(AgentEvent.EstimatedContext(estimateContext(workingForProvider, requestSystemPrompt, tools, withBreakdown = true)))

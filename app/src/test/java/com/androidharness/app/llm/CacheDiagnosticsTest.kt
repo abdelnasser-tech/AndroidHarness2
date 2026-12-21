@@ -16,6 +16,9 @@ class CacheDiagnosticsTest {
     @Test
     fun `known labels survive, unknown text becomes null`() {
         assertEquals("firstRequest", CacheDiagnostics.sanitizeFirstDiff("firstRequest"))
+        assertEquals("firstRequestRestart", CacheDiagnostics.sanitizeFirstDiff("firstRequestRestart"))
+        assertEquals("firstRequestProviderSwitch", CacheDiagnostics.sanitizeFirstDiff("firstRequestProviderSwitch"))
+        assertEquals("firstRequestNewChat", CacheDiagnostics.sanitizeFirstDiff("firstRequestNewChat"))
         assertEquals("none", CacheDiagnostics.sanitizeFirstDiff("none"))
         assertEquals("tools", CacheDiagnostics.sanitizeFirstDiff("tools"))
         assertEquals("msg[12](USER(tail))", CacheDiagnostics.sanitizeFirstDiff("msg[12](USER(tail))"))

@@ -73,7 +73,12 @@ internal fun cacheMissReason(row: UsageEventEntity): String? {
     if (row.cachedTokens * 100 >= row.inputTokens * 90) return null
     val diff = row.firstDiff ?: return null
     val base = when {
-        diff == "firstRequest" -> "First request in this session, cold cache expected"
+        diff == "firstRequestNewChat" -> "First request in a new chat, cold cache expected"
+        diff == "firstRequestRestart" -> "First request since app restart, prefix unchanged, likely idle eviction or cold routing"
+        diff == "firstRequestProviderSwitch" -> "Provider, protocol or model changed since the last request, cold cache expected"
+        diff == "firstRequestPrefixChanged" -> "First request since app restart and the prefix changed while away"
+        diff == "firstRequestNoSnapshot" -> "First request since app restart or snapshot reset, cold cache possible"
+        diff == "firstRequest" -> "First request since app restart or snapshot reset, cold cache possible"
         diff == "system" -> "System prefix changed (skills, settings, agent or worldbook)"
         diff == "tools" -> "Tool set changed (plugins, MCP or deferred tools)"
         diff == "msgCount" -> "History length changed (compaction or edit)"

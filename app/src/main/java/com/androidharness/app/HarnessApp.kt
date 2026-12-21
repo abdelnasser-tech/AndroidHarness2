@@ -49,6 +49,7 @@ class HarnessApp : Application() {
         // Before any workspace is resolved, so no tool ever sees a filtered shared-storage tree.
         com.androidharness.app.data.env.StorageGate.install(packageName,
             granted = { com.androidharness.app.data.env.StorageAccess.isGranted(this) })
+        com.androidharness.app.agent.CachePrefixLogger.init(this)
         container = AppContainer(this)
         com.androidharness.app.data.env.StorageGate.installPrivilegedRoute { cwd ->
             container.deviceAccess.liveTier(cwd).let {

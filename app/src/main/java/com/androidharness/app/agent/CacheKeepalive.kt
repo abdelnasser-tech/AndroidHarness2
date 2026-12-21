@@ -285,7 +285,8 @@ class CacheKeepaliveManager(
         val lastActivityAt = maxOf(status.lastPingAt, prefs.getLong("lastMainAt", startedAt))
         val idleGapMinutes = ((System.currentTimeMillis() - lastActivityAt).coerceAtLeast(0L) / 60_000L).toInt()
         save(status.copy(state = "pinging", nextPingAt = 0L, detail = "sending one exact-prefix ping"))
-        CachePrefixLogger.record(sessionId, side.systemPrompt, side.tools, messages)
+        CachePrefixLogger.record(sessionId, side.systemPrompt, side.tools, messages,
+            identity = current.type.name + "|" + current.baseUrl + "|" + current.model)
         val firstDiff = CachePrefixLogger.lastFirstDiff(sessionId)
         var usage: StreamEvent.Usage? = null
         var failure: String? = null

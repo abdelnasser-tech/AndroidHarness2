@@ -41,6 +41,10 @@ data class CacheDiagnostics(
             "execution", "assistant", "vision", "audio", "web_search", "tool_calls", "keepalive",
         )
         val ATTEMPT_KINDS = setOf("first", "retry", "fallback")
+        val FIRST_REQUEST_LABELS = setOf(
+            "firstRequest", "firstRequestNewChat", "firstRequestRestart",
+            "firstRequestProviderSwitch", "firstRequestPrefixChanged", "firstRequestNoSnapshot",
+        )
 
         private val MSG_DIFF = Regex("""msg\[(\d{1,6})]\((USER|ASSISTANT|SYSTEM|TOOL)(\(tail\))?\)""")
         private val MSG_COUNT = Regex("""msgCount\(\d{1,6}->\d{1,6}\)""")
@@ -53,7 +57,7 @@ data class CacheDiagnostics(
          */
         fun sanitizeFirstDiff(raw: String?): String? = when {
             raw == null -> null
-            raw == "firstRequest" || raw == "none" || raw == "tools" -> raw
+            raw in FIRST_REQUEST_LABELS || raw == "none" || raw == "tools" -> raw
             raw.startsWith("system") -> "system"
             MSG_DIFF.matches(raw) -> raw
             MSG_COUNT.matches(raw) -> "msgCount"
