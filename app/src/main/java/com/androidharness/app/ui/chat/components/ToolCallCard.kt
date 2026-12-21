@@ -415,9 +415,9 @@ internal fun TurnActivityCard(
                                 com.androidharness.app.ui.common.CopyOption(R.string.copy_activity) {
                                     com.androidharness.app.core.CopyText.activity(activity, results)
                                 },
-                                com.androidharness.app.ui.common.CopyOption(R.string.copy_share_activity, {
+                                com.androidharness.app.ui.common.CopyOption(R.string.copy_share_activity, share = true, text = {
                                     com.androidharness.app.core.CopyText.activity(activity, results)
-                                }, share = true),
+                                }),
                             ), title = uiContext.getString(R.string.copy_activity), onDone = { copyMenu = false })
                         }
                     }

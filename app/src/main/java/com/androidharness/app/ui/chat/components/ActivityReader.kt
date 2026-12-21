@@ -128,9 +128,9 @@ internal fun ToolActivityReader(call: ToolCallData, result: ChatMessage?, onDism
                     com.androidharness.app.ui.common.CopyOption(R.string.copy_tool_both) {
                         com.androidharness.app.core.CopyText.toolBoth(call.name, input, result?.text, result?.isError == true)
                     },
-                    com.androidharness.app.ui.common.CopyOption(R.string.copy_share_tool, {
+                    com.androidharness.app.ui.common.CopyOption(R.string.copy_share_tool, share = true, text = {
                         com.androidharness.app.core.CopyText.toolBoth(call.name, input, result?.text, result?.isError == true)
-                    }, share = true),
+                    }),
                 ), title = call.name, onDone = { copyMenu = false })
             }
         }

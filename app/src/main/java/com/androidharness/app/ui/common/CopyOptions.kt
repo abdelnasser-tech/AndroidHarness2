@@ -30,7 +30,7 @@ internal fun shareText(context: Context, title: String, text: String) {
     }
 }
 
-internal data class CopyOption(val labelRes: Int, val text: () -> String, val share: Boolean = false)
+internal data class CopyOption(val labelRes: Int, val share: Boolean = false, val text: () -> String)
 
 @Composable
 internal fun CopyOptionsMenuItems(options: List<CopyOption>, title: String, onDone: () -> Unit) {
@@ -49,7 +49,7 @@ internal fun CopyOptionsMenuItems(options: List<CopyOption>, title: String, onDo
 }
 
 internal fun plainMarkdownShareOptions(plain: () -> String, markdown: () -> String): List<CopyOption> = listOf(
-    CopyOption(R.string.copy_plain_text, plain),
-    CopyOption(R.string.copy_markdown, markdown),
-    CopyOption(R.string.copy_share, markdown, share = true),
+    CopyOption(R.string.copy_plain_text, text = plain),
+    CopyOption(R.string.copy_markdown, text = markdown),
+    CopyOption(R.string.copy_share, share = true, text = markdown),
 )

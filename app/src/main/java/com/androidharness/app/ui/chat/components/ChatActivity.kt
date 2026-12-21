@@ -133,12 +133,6 @@ internal fun ChatActivity(
             android.provider.Settings.Global.getFloat(introContext.contentResolver,
                 android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f))
     }
-    Column(Modifier.fillMaxWidth()) {
-    // The intro ends on the same glyph in the same spot, so a short crossfade is all the handoff needs.
-    AnimatedContent(introDone || !live, transitionSpec = {
-        fadeIn(tween(160)) togetherWith fadeOut(tween(120))
-    }, label = "Chat turn intro") { showActivity ->
-    if (!showActivity) ChatTurnIntro(started = modelStarted || !live, onFinished = { introDone = true }) else
     val activityCopy = remember(entries) {
         entries.joinToString("\n\n---\n\n") { entry ->
             when (entry) {
@@ -149,6 +143,12 @@ internal fun ChatActivity(
             }
         }
     }
+    Column(Modifier.fillMaxWidth()) {
+    // The intro ends on the same glyph in the same spot, so a short crossfade is all the handoff needs.
+    AnimatedContent(introDone || !live, transitionSpec = {
+        fadeIn(tween(160)) togetherWith fadeOut(tween(120))
+    }, label = "Chat turn intro") { showActivity ->
+    if (!showActivity) ChatTurnIntro(started = modelStarted || !live, onFinished = { introDone = true }) else
     ChatActivityRow(title, if (live && showToolPhase) (active ?: lastTool?.call?.takeIf { completedPhase })?.name else null, live, entries.isNotEmpty(), followLatest = live, autoExpand = autoExpand, copyText = activityCopy,
         writing = live && writing && active == null,
         progress = research,
@@ -473,7 +473,7 @@ private fun ChatActivityRow(
                     com.androidharness.app.ui.common.ExpressiveDropdownMenu(expanded = copyMenu, onDismissRequest = { copyMenu = false }) {
                         com.androidharness.app.ui.common.CopyOptionsMenuItems(listOf(
                             com.androidharness.app.ui.common.CopyOption(R.string.copy_activity) { copyText },
-                            com.androidharness.app.ui.common.CopyOption(R.string.copy_share_activity, { copyText }, share = true),
+                            com.androidharness.app.ui.common.CopyOption(R.string.copy_share_activity, share = true, text = { copyText }),
                         ), title = title, onDone = { copyMenu = false })
                     }
                 }

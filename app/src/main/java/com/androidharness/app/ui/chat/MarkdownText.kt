@@ -683,7 +683,7 @@ private fun TableBlock(
                         com.androidharness.app.ui.common.CopyOptionsMenuItems(listOf(
                             com.androidharness.app.ui.common.CopyOption(R.string.ui_copy_table) { tableAsTsv(rowsText) },
                             com.androidharness.app.ui.common.CopyOption(R.string.copy_table_markdown) { com.androidharness.app.core.CopyText.tableMarkdown(rowsText) },
-                            com.androidharness.app.ui.common.CopyOption(R.string.copy_share_table, { com.androidharness.app.core.CopyText.tableMarkdown(rowsText) }, share = true),
+                            com.androidharness.app.ui.common.CopyOption(R.string.copy_share_table, share = true, text = { com.androidharness.app.core.CopyText.tableMarkdown(rowsText) }),
                         ), title = uiContext.getString(R.string.ui_copy_table), onDone = { copyMenu = false })
                     }
                 }
@@ -969,7 +969,7 @@ private fun CodeBlock(code: String, language: String, copySource: (() -> String)
                             com.androidharness.app.ui.common.CopyOption(R.string.copy_code_markdown) {
                                 com.androidharness.app.core.CopyText.codeMarkdown(copySource?.invoke() ?: code, language)
                             },
-                            com.androidharness.app.ui.common.CopyOption(R.string.copy_share_code, { copySource?.invoke() ?: code }, share = true),
+                            com.androidharness.app.ui.common.CopyOption(R.string.copy_share_code, share = true, text = { copySource?.invoke() ?: code }),
                         ), title = uiContext.getString(R.string.copy_code), onDone = { copyMenu = false })
                     }
                 }
