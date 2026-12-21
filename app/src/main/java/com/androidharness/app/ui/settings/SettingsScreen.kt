@@ -1274,7 +1274,7 @@ private fun McpSection(container: AppContainer, onOpenPlugins: () -> Unit, onOpe
                             status.state == "connected" -> uiContext.getString(R.string.ui_connected_tools, (status.toolCount).toString())
                             status.state == "auth" -> uiContext.getString(R.string.ui_sign_in_to_use_this_server)
                             status.state == "connecting" -> uiContext.getString(R.string.ui_connecting)
-                            else -> uiContext.getString(R.string.ui_failed, (status.error?.take(110) ?: "unknown error").toString())
+                            else -> uiContext.getString(R.string.ui_failed, (status.error ?: "unknown error").toString())
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

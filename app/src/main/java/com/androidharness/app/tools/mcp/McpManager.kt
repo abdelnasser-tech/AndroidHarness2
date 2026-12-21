@@ -561,41 +561,32 @@ class McpManager(
             }
         }
         if (lazyServers.isNotEmpty()) {
-            val batchStart = System.currentTimeMillis()
-            val outcomes = McpReconnectPolicy.connectWithBudgets(
-                lazyServers.map { target ->
-                    suspend {
-                        val start = System.currentTimeMillis()
-                        val conn = connectionFor(target.config, target.dir, target.remote)
-                        android.util.Log.i(
-                            "HarnessDispatch",
-                            "mcp connect serverHash=${target.original.name.hashCode().toString(16)} ms=${System.currentTimeMillis() - start} ok=${conn != null}",
-                        )
-                        conn
+            // Detached connects: a message waits only the dispatch budget,
+            // but the connect itself is never cancelled by that budget.
+            // First run package downloads finish in the background and the
+            // connection serves the next message instead of dying at 10s
+            // mid download on every attempt.
+            val jobs = lazyServers.map { target ->
+                target to startDetachedConnect(target.config, target.dir, target.remote)
+            }
+            kotlinx.coroutines.withTimeoutOrNull(McpReconnectPolicy.TOTAL_CONNECT_BUDGET_MS) {
+                jobs.forEach { it.second.join() }
+            }
+            for ((target, job) in jobs) {
+                val conn = liveConnection(target.config.name)
+                if (conn != null) {
+                    tools += conn.tools.map { info ->
+                        McpToolAdapter(target.original.name, info, conn) { disconnect(target.config.name) }
                     }
-                },
-            )
-            android.util.Log.i(
-                "HarnessDispatch",
-                "mcp lazy batch servers=${lazyServers.size} ms=${System.currentTimeMillis() - batchStart}",
-            )
-            for ((target, outcome) in lazyServers.zip(outcomes)) {
-                val conn = outcome.value
-                if (conn == null) {
-                    if (outcome.timedOut) {
-                        lastFailedAt[target.config.name] = System.currentTimeMillis()
-                        _statuses.update {
-                            it + (target.config.name to McpServerStatus(
-                                "failed",
-                                error = "Connect timed out after ${McpReconnectPolicy.PER_SERVER_CONNECT_BUDGET_MS}ms; skipped for this message.",
-                            ))
-                        }
-                        android.util.Log.w("HarnessDispatch", "mcp connect timeout serverHash=${target.original.name.hashCode().toString(16)}")
+                } else if (!job.isCompleted) {
+                    _statuses.update {
+                        it + (target.config.name to McpServerStatus(
+                            "connecting",
+                            error = if (McpReconnectPolicy.isPackageRunner(McpLaunchRepair.repair(target.config).config))
+                                "First run may download the package. Tools appear on the next message."
+                            else "Still connecting. Tools appear on the next message.",
+                        ))
                     }
-                    continue
-                }
-                tools += conn.tools.map { info ->
-                    McpToolAdapter(target.original.name, info, conn) { disconnect(target.config.name) }
                 }
             }
         }
@@ -630,6 +621,40 @@ class McpManager(
             }
             null
         }
+
+    /** Starts a connect in the manager scope, tracked so callers never spawn duplicates. */
+    private fun startDetachedConnect(
+        config: McpServerConfig,
+        cwd: File,
+        remote: com.androidharness.app.workspace.SshFs? = null,
+    ): Job {
+        connectingInFlight[config.name]?.takeIf { it.isActive }?.let { return it }
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                connectionFor(config, cwd, remote)
+            } finally {
+                connectingInFlight.remove(config.name, coroutineContext.job)
+                graceSpent.remove(coroutineContext.job)
+            }
+        }
+        val existing = connectingInFlight.putIfAbsent(config.name, job)
+        if (existing != null) {
+            job.cancel()
+            return existing
+        }
+        job.start()
+        return job
+    }
+
+    /** Manual retry for a workspace or plugin server, bypassing the negative cache. */
+    fun retryWorkspaceServer(workspace: WorkspaceFs, config: McpServerConfig) {
+        val identity = workspaceConnectionName(workspace, config)
+        lastFailedAt.remove(identity)
+        disconnect(identity)
+        _statuses.update { it + (identity to McpServerStatus("connecting")) }
+        val cwd = if (config.deviceLocal) context.filesDir else workspace.shellRoot ?: context.filesDir
+        startDetachedConnect(config.copy(name = identity), cwd)
+    }
 
     /**
      * Non-blocking background reconnect pass for enabled global servers. Safe to
@@ -698,8 +723,10 @@ class McpManager(
         candidates.forEach { config -> connectInBackground(config, force = true) }
     }
 
-    private suspend fun tryConnect(config: McpServerConfig, cwd: File, remote: com.androidharness.app.workspace.SshFs? = null): McpConnection? {
-        _statuses.update { it + (config.name to McpServerStatus("connecting")) }
+    private suspend fun tryConnect(rawConfig: McpServerConfig, cwd: File, remote: com.androidharness.app.workspace.SshFs? = null): McpConnection? {
+        val repaired = if (remote == null) McpLaunchRepair.repair(rawConfig) else McpLaunchRepair.Result(rawConfig)
+        val config = repaired.config
+        _statuses.update { it + (config.name to McpServerStatus("connecting", error = repaired.note)) }
         val conn = McpConnection(
             serverName = config.name,
             config = config,
@@ -714,7 +741,7 @@ class McpManager(
                 }
             },
             authHeader = { authHeaderFor(config.name) },
-            handshakeTimeoutMs = McpReconnectPolicy.PER_SERVER_CONNECT_BUDGET_MS,
+            handshakeTimeoutMs = McpReconnectPolicy.handshakeTimeoutMs(config),
             httpClient = httpClient,
         )
         try {
@@ -737,7 +764,7 @@ class McpManager(
             conn.close()
             lastFailedAt[config.name] = System.currentTimeMillis()
             _statuses.update {
-                it + (config.name to McpServerStatus("failed", error = e.message ?: "unknown error"))
+                it + (config.name to McpServerStatus("failed", error = redactError(config, e.message ?: "unknown error")))
             }
             return null
         }
@@ -762,8 +789,9 @@ class McpManager(
     /**
      * Spawns a stdio server as an app-tier child via the same builder the
      * shell tool uses (linker-launched bash + Termux-prefix env), so plain
-     * command names like `npx` or `python3` resolve. Stderr goes to a cache
-     * log. Remote servers never touch this.
+     * command names like `npx` or `python3` resolve. Stderr is captured by
+     * the transport and surfaced in the failure status. Remote servers
+     * never touch this.
      */
     private fun spawnStdio(config: McpServerConfig, cwd: File): Process {
         if (linuxEnv.bashExecutable() == null) {
@@ -779,7 +807,6 @@ class McpManager(
         val pb = linuxEnv.shellProcessBuilder(commandLine)
         config.env.forEach { (k, v) -> pb.environment()[k] = v }
         pb.directory(cwd)
-        pb.redirectError(ProcessBuilder.Redirect.appendTo(logFile(config.name)))
         return pb.start()
     }
 
@@ -788,7 +815,8 @@ class McpManager(
      * an enabled global server, the live connection is retained so chat can use it
      * immediately; otherwise it is closed when the test finishes.
      */
-    suspend fun testConnection(config: McpServerConfig): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun testConnection(rawConfig: McpServerConfig): Result<Int> = withContext(Dispatchers.IO) {
+        val config = McpLaunchRepair.repair(rawConfig).config
         lastFailedAt.remove(config.name)
         _statuses.update { it + (config.name to McpServerStatus("connecting")) }
         val conn = McpConnection(
@@ -796,16 +824,16 @@ class McpManager(
             config = config,
             processFactory = { cwd -> spawnStdio(config, cwd) },
             authHeader = { authHeaderFor(config.name) },
-            handshakeTimeoutMs = McpReconnectPolicy.PER_SERVER_CONNECT_BUDGET_MS,
+            handshakeTimeoutMs = McpReconnectPolicy.handshakeTimeoutMs(config),
             httpClient = httpClient,
         )
         var retained = false
         try {
             conn.connect(context.filesDir)
             val toolCount = conn.tools.size
-            if (_servers.value.any { it == config && it.enabled }) {
+            if (_servers.value.any { it == rawConfig && it.enabled }) {
                 lockFor(config.name).withLock {
-                    if (_servers.value.any { it == config && it.enabled }) {
+                    if (_servers.value.any { it == rawConfig && it.enabled }) {
                         val previous = synchronized(connections) { connections.put(config.name, conn) }
                         previous?.close()
                         retained = true
@@ -825,7 +853,7 @@ class McpManager(
         } catch (e: Exception) {
             lastFailedAt[config.name] = System.currentTimeMillis()
             _statuses.update {
-                it + (config.name to McpServerStatus("failed", error = e.message ?: "unknown error"))
+                it + (config.name to McpServerStatus("failed", error = redactError(config, e.message ?: "unknown error")))
             }
             Result.failure(e)
         } finally {
@@ -935,9 +963,14 @@ class McpManager(
         runCatching { keys.putMcpOAuthState(name, json.encodeToString(McpOAuthState.serializer(), state)) }
     }
 
-    private fun logFile(name: String): File =
-        File(context.cacheDir, "mcp/${McpNames.sanitizeComponent(name)}.log")
-            .apply { parentFile?.mkdirs() }
+    /** Stderr can echo env secrets back; never surface them in Settings. */
+    private fun redactError(config: McpServerConfig, message: String): String {
+        var out = com.androidharness.app.tools.SecretRedactor.redact(message)
+        config.env.values.filter { it.length >= 4 }.forEach { out = out.replace(it, "[redacted]") }
+        config.headers.values.filter { it.length >= 4 }.forEach { out = out.replace(it, "[redacted]") }
+        return out.take(800)
+    }
+
 
     private fun String.shellQuoted(): String = "'" + replace("'", "'\\''") + "'"
 }

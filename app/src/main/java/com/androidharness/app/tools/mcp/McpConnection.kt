@@ -101,7 +101,13 @@ class McpConnection(
                 if (_state.value != ConnectionState.DEAD) {
                     _state.value = ConnectionState.DEAD
                 }
-                failAllPending(ToolFailure("MCP server '$serverName' disconnected"))
+                // Give the stderr reader a moment to drain so the failure
+                // carries the server's own reason, not just disconnected.
+                kotlinx.coroutines.delay(200)
+                val detail = stdio?.failureDetail()
+                failAllPending(ToolFailure(
+                    "MCP server '$serverName' disconnected" + (detail?.let { ": $it" } ?: ""),
+                ))
             }
         }
         try {
@@ -133,11 +139,11 @@ class McpConnection(
             close()
             throw e
         } catch (e: TimeoutCancellationException) {
+            val detail = stdio?.failureDetail()
             close()
             throw ToolFailure(
                 "MCP server '$serverName' did not finish the initialize handshake within " +
-                    "${handshakeTimeoutMs}ms. Check its stderr log and that the command is a " +
-                    "working MCP server.",
+                    "${handshakeTimeoutMs}ms." + (detail?.let { " Last stderr: $it" } ?: " Check that the command is a working MCP server."),
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             close()

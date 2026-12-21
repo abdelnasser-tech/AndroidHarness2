@@ -155,7 +155,7 @@ class McpConnectionTest {
             serverName = "dead",
             config = McpServerConfig("dead", "sh"),
             processFactory = { _ ->
-                ProcessBuilder("/bin/sh", "-c", "exit 0").start()
+                ProcessBuilder("/bin/sh", "-c", "echo cannot find module dist >&2; exit 3").start()
             },
             handshakeTimeoutMs = 5_000,
         )
@@ -163,7 +163,10 @@ class McpConnectionTest {
             conn.connect(tmp.root)
             error("expected connect to fail")
         } catch (expected: ToolFailure) {
-            assertTrue(expected.message.orEmpty().contains("dead"))
+            val message = expected.message.orEmpty()
+            assertTrue(message, message.contains("dead"))
+            assertTrue(message, message.contains("exit code 3"))
+            assertTrue(message, message.contains("cannot find module dist"))
         } finally {
             conn.close()
         }

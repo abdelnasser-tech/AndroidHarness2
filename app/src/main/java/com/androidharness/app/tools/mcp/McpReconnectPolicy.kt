@@ -54,6 +54,25 @@ object McpReconnectPolicy {
     fun negativeCached(lastFailedAtMs: Long?, nowMs: Long): Boolean =
         lastFailedAtMs != null && nowMs - lastFailedAtMs < NEGATIVE_CACHE_MS
 
+    /**
+     * How long one connect attempt may take, separate from how long a
+     * message waits for it. Package runners download and install on first
+     * run, which routinely exceeds the dispatch budget on device. Killing
+     * them at 10s mid download leaves the npm cache incomplete, so every
+     * retry restarts the download and dies again.
+     */
+    fun handshakeTimeoutMs(config: McpServerConfig): Long {
+        if (config.isRemote) return 10_000L
+        val command = config.command.substringAfterLast('/').lowercase()
+        val runner = command in setOf("npx", "uvx", "bunx") ||
+            (command in setOf("pnpm", "yarn") && config.args.firstOrNull() == "dlx") ||
+            (command == "npm" && config.args.firstOrNull() in setOf("exec", "x"))
+        return if (runner) 180_000L else 30_000L
+    }
+
+    fun isPackageRunner(config: McpServerConfig): Boolean =
+        !config.isRemote && handshakeTimeoutMs(config) == 180_000L
+
     data class BudgetOutcome<T>(val value: T?, val timedOut: Boolean)
 
     /**

@@ -70,6 +70,17 @@ internal class StdioTransport(
     private var process: Process? = null
     private var writer: BufferedWriter? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val stderrTail = ArrayDeque<String>()
+
+    /** Last stderr lines plus exit code, so a dead server reports why instead of just disconnected. */
+    fun failureDetail(): String? {
+        val lines = synchronized(stderrTail) { stderrTail.toList() }
+        val exit = process?.takeIf { !it.isAlive }?.let { runCatching { it.exitValue() }.getOrNull() }
+        val parts = mutableListOf<String>()
+        if (exit != null) parts += "exit code $exit"
+        if (lines.isNotEmpty()) parts += lines.joinToString(" | ")
+        return parts.joinToString(": ").takeIf { it.isNotBlank() }?.take(600)
+    }
 
     override suspend fun start(cwd: File, timeoutMs: Long) {
         val proc = try {
@@ -82,6 +93,22 @@ internal class StdioTransport(
         }
         process = proc
         writer = proc.outputStream.bufferedWriter()
+        scope.launch {
+            try {
+                proc.errorStream.bufferedReader().use { reader ->
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        val clean = line.trim()
+                        if (clean.isNotEmpty()) synchronized(stderrTail) {
+                            stderrTail.addLast(clean.take(300))
+                            while (stderrTail.size > 6) stderrTail.removeFirst()
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Destroyed or redirected, failureDetail just has less to say.
+            }
+        }
         scope.launch {
             try {
                 proc.inputStream.bufferedReader().use { reader ->
