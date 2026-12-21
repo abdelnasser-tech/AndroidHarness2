@@ -73,6 +73,31 @@ class PluginFormatsTest {
         assertTrue(manifest.contains("{env:DOCS_TOKEN}"))
     }
 
+    @Test fun `source plugin missing built dist runs published npm package`() {
+        val root = tmp.newFolder()
+        file(root, ".claude-plugin/plugin.json", """{"name":"rea","version":"7.1.0","skills":"./skills","mcpServers":{"rea":{"command":"node","args":["${'$'}{CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs","7.1.0"]}}}""")
+        file(root, "package.json", """{"name":"rea-agents","version":"7.1.0","bin":{"rea":"scripts/rea.mjs"},"files":["dist","skills","scripts/rea.mjs"]}""")
+        file(root, "mcp.json", """{"mcpServers":{"rea":{"command":"npx","args":["-y","rea-agents@7.1.0","mcp"]}}}""")
+        file(root, "scripts/plugin-mcp-launcher.mjs", "// requires dist")
+        adapt(root)
+        val manifest = root.resolve("plugin.json").readText()
+        assertTrue(manifest, manifest.contains("\"command\":\"npx\""))
+        assertTrue(manifest, manifest.contains("rea-agents@7.1.0"))
+        assertTrue(manifest, manifest.contains("no built dist runtime"))
+        assertFalse(manifest, manifest.contains("plugin-mcp-launcher"))
+    }
+
+    @Test fun `source plugin with built dist keeps local launcher`() {
+        val root = tmp.newFolder()
+        file(root, ".claude-plugin/plugin.json", """{"name":"rea","version":"7.1.0","mcpServers":{"rea":{"command":"node","args":["${'$'}{CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs","7.1.0"]}}}""")
+        file(root, "package.json", """{"name":"rea-agents","version":"7.1.0","bin":{"rea":"scripts/rea.mjs"},"files":["dist"]}""")
+        file(root, "dist/mcp/main.js", "// built")
+        adapt(root)
+        val manifest = root.resolve("plugin.json").readText()
+        assertTrue(manifest, manifest.contains("plugin-mcp-launcher"))
+        assertFalse(manifest, manifest.contains("rea-agents@7.1.0"))
+    }
+
     @Test fun `loose skill folders and rules files become a bundle`() {
         val skills = tmp.newFolder()
         file(skills, "deep/nested/frontend-design/SKILL.md", skill("frontend-design"))

@@ -95,6 +95,7 @@ object PluginAdapter {
                 "$name does not ship skills or plugin files directly. It installs them by running its own command.")
             error("No skills, commands, agents, rules, hooks or MCP servers were found in this bundle.")
         }
+        plan.repairSourceMcp()
         plan.write(fallbackName)
         return Result(root)
     }
@@ -402,6 +403,37 @@ object PluginAdapter {
             }
         }
 
+        /** Source checkouts of npm-published plugins often omit the built dist runtime their launcher requires. */
+        fun repairSourceMcp() {
+            if (mcp.isEmpty() || root.resolve("dist").isDirectory) return
+            val pkg = read(root.resolve("package.json")) ?: return
+            val packageName = pkg["name"].str()?.takeIf { Regex("(@[a-z0-9._-]+/)?[a-z0-9._-]+").matches(it) } ?: return
+            val packageVersion = pkg["version"].str()?.takeIf { Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?").matches(it) } ?: return
+            val publishedFiles = pkg["files"].paths()
+            if ("dist" !in publishedFiles && pkg["bin"] == null) return
+            val fallbackArgs = read(root.resolve("mcp.json"))?.let { doc ->
+                ((doc["mcpServers"] as? JsonObject)?.values?.firstOrNull() as? JsonObject)?.let { server ->
+                    if (server["command"].str() == "npx") (server["args"] as? JsonArray)?.mapNotNull { it.str() } else null
+                }
+            }?.takeIf { args -> args.any { it == packageName || it.startsWith("$packageName@") } }
+                ?: listOf("-y", "$packageName@$packageVersion", "mcp")
+            mcp.keys.toList().forEach { key ->
+                val server = mcp[key] ?: return@forEach
+                val command = server["command"].str() ?: return@forEach
+                val args = (server["args"] as? JsonArray)?.mapNotNull { it.str() }.orEmpty()
+                val localLauncher = command in setOf("node", "nodejs") && args.any {
+                    it.startsWith("{plugin:root}/") && (it.contains("launcher") || it.endsWith(".mjs") || it.endsWith(".js"))
+                }
+                if (!localLauncher) return@forEach
+                mcp[key] = buildJsonObject {
+                    put("command", "npx")
+                    put("args", JsonArray(fallbackArgs.map { JsonPrimitive(it) }))
+                    server["env"]?.let { put("env", it) }
+                    server["enabled"]?.let { put("enabled", it) }
+                }
+                notes += "$key: source bundle has no built dist runtime, so the published $packageName@$packageVersion npm package will run instead."
+            }
+        }
         fun write(fallback: String) {
             val pluginName = sanitizeName(name.ifBlank { fallback }, sanitizeName(fallback))
             val manifest = buildJsonObject {
