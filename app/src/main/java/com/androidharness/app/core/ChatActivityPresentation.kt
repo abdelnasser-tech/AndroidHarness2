@@ -56,6 +56,9 @@ internal object ChatActivityPresentation {
         return running.lastOrNull { it.id !in finished } ?: calls(messages).lastOrNull { it.id !in finished }
     }
 
+    /** Below this, a no-summary segment is activity only, never a Thoughts card. */
+    const val TINY_OPAQUE_TOKEN_LIMIT = 50
+
     sealed interface Entry {
         val key: String
         data class Thought(
@@ -65,16 +68,19 @@ internal object ChatActivityPresentation {
             val reasoningTokens: Int? = null,
             /** Provider wire format ("responses", "chat_completions", ...), for opaque wording. */
             val format: String? = null,
+            /** Local labels derived from this segment's real tool calls. Never provider thoughts. */
+            val activityLabels: List<String> = emptyList(),
         ) : Entry {
             /** Reasoning happened but no readable text came back (opaque/private CoT). */
             val opaque: Boolean get() = text.isBlank()
+            val tinyOpaque: Boolean get() = opaque && (reasoningTokens ?: 0) < TINY_OPAQUE_TOKEN_LIMIT
         }
         data class Commentary(override val key: String, val text: String) : Entry
         data class Tool(override val key: String, val call: ToolCallData, val result: ChatMessage?) : Entry
     }
 
     /** Preserve model request boundaries: thought, commentary, calls, then the next request. */
-    fun timeline(messages: List<ChatMessage>, running: List<ToolCallData> = emptyList(), streamingThinking: String = "", streamId: String = "live", streamingCommentary: String = ""): List<Entry> {
+    fun timeline(messages: List<ChatMessage>, running: List<ToolCallData> = emptyList(), streamingThinking: String = "", streamId: String = "live", streamingCommentary: String = "", includeTools: Boolean = true): List<Entry> {
         val results = messages.filter { it.role == Role.TOOL }.associateBy { it.toolCallId }
         val parents = messages.withIndex().filter { it.value.role == Role.ASSISTANT && it.value.toolCallId == null }
         val answerIndex = parents.lastOrNull()?.takeIf { it.value.toolCalls.isEmpty() }?.index
@@ -82,19 +88,70 @@ internal object ChatActivityPresentation {
         return buildList {
             for ((index, message) in parents) {
                 val key = message.id ?: "message-$index"
-                if (message.thinking.isNotBlank() || message.thinkingMs > 0 || (message.generation.reasoningTokens ?: 0) > 0)
-                    add(Entry.Thought("$key-thinking", ReasoningTextChunks.normalizeSummary(message.thinking), message.thinkingMs, message.generation.reasoningTokens, message.generation.state?.format))
-                if (message.text.isNotBlank() && index != answerIndex) add(Entry.Commentary("$key-commentary", message.text))
-                message.toolCalls.filter { it.name != "offer_code_handoff" }.forEach { call ->
-                    if (seenCalls.add(call.id)) add(Entry.Tool("tool-${call.id}", call, results[call.id]))
+                val thoughtText = ReasoningTextChunks.normalizeSummary(message.thinking)
+                val tokens = message.generation.reasoningTokens
+                val segmentCalls = message.toolCalls.filter { it.name != "offer_code_handoff" }
+                if (thoughtText.isNotBlank() || message.thinkingMs > 0 || (tokens ?: 0) > 0) {
+                    val labels = if (thoughtText.isBlank()) activityLabels(segmentCalls, results) else emptyList()
+                    val tinyOpaque = thoughtText.isBlank() && (tokens ?: 0) < TINY_OPAQUE_TOKEN_LIMIT
+                    // Tiny no-summary reasoning with no following activity is
+                    // suppressed entirely. Its tokens still count in work
+                    // summary metrics. With activity, it renders as Activity.
+                    if (!tinyOpaque || labels.isNotEmpty())
+                        add(Entry.Thought("$key-thinking", thoughtText, message.thinkingMs, tokens, message.generation.state?.format, labels))
                 }
+                if (message.text.isNotBlank() && index != answerIndex) add(Entry.Commentary("$key-commentary", message.text))
+                if (includeTools) segmentCalls.forEach { call ->
+                    if (seenCalls.add(call.id)) add(Entry.Tool("tool-${call.id}", call, results[call.id]))
+                } else segmentCalls.forEach { seenCalls.add(it.id) }
             }
             if (streamingThinking.isNotBlank()) add(Entry.Thought("$streamId-thinking", ReasoningTextChunks.normalizeSummary(streamingThinking), 0))
             if (streamingCommentary.isNotBlank()) add(Entry.Commentary("$streamId-commentary", streamingCommentary))
-            running.filter { it.name != "offer_code_handoff" && seenCalls.add(it.id) }.forEach {
+            if (includeTools) running.filter { it.name != "offer_code_handoff" && seenCalls.add(it.id) }.forEach {
                 add(Entry.Tool("tool-${it.id}", it, results[it.id]))
             }
         }
+    }
+
+    /**
+     * Honest local activity labels for a segment whose provider returned no
+     * reasoning summary. Derived only from the segment's actual tool calls
+     * and matching results. This is activity, never fabricated thoughts.
+     */
+    fun activityLabels(calls: List<ToolCallData>, results: Map<String, ChatMessage?> = emptyMap()): List<String> {
+        fun arg(call: ToolCallData, vararg names: String): String? {
+            val obj = runCatching { Json.parseToJsonElement(call.argumentsJson).jsonObject }.getOrNull() ?: return null
+            return names.firstNotNullOfOrNull { name ->
+                (obj[name] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim()?.takeIf { it.isNotBlank() }
+            }
+        }
+        fun leaf(value: String): String = value.trimEnd('/').substringAfterLast('/').ifBlank { value }
+        fun short(value: String, max: Int = 72): String =
+            value.replace(Regex("\\s+"), " ").trim().let { if (it.length > max) it.take(max - 1) + "…" else it }
+        return calls.filter { it.name != "offer_code_handoff" }.distinctBy { it.id }.take(8).map { call ->
+            val failed = results[call.id]?.isError == true
+            val label = when (call.name) {
+                "read_file" -> "Read " + leaf(arg(call, "path") ?: "file")
+                "write_file" -> "Created " + leaf(arg(call, "path") ?: "file")
+                "edit_file", "multi_edit" -> "Edited " + leaf(arg(call, "path") ?: "file")
+                "apply_patch" -> "Applied patch"
+                "list_dir" -> "Listed " + short(arg(call, "path") ?: ".")
+                "grep", "search_files" -> "Searched for " + short(arg(call, "pattern", "query") ?: "pattern")
+                "shell", "device_owner_shell" -> "Ran " + short(arg(call, "command")?.lineSequence()?.firstOrNull() ?: "command")
+                "shell_background" -> "Started " + short(arg(call, "command")?.lineSequence()?.firstOrNull() ?: "background task")
+                "web_search" -> "Searched web for " + short(arg(call, "query") ?: "")
+                "web_fetch", "browser_read" -> "Read " + short(arg(call, "url") ?: "page")
+                "skill_view" -> "Loaded skill " + short(arg(call, "name") ?: "")
+                "skills_list" -> "Listed skills"
+                "memory_search", "recall" -> "Searched memory"
+                "remember", "memory_write" -> "Saved memory"
+                "git_status" -> "Checked git status"
+                "git_diff" -> "Read git diff"
+                "git_log", "git_show" -> "Read git history"
+                else -> call.name.replace('_', ' ').replaceFirstChar { it.uppercase() }
+            }.trim()
+            if (failed) "$label (failed)" else label
+        }.filter { it.isNotBlank() }
     }
 
     fun sources(messages: List<ChatMessage>, limit: Int = 100): List<Source> {

@@ -344,6 +344,14 @@ class OpenAiResponsesProvider(
                     ?.takeIf { it.isNotEmpty() }
                     ?.let { events += StreamEvent.ThinkingDelta(it) }
 
+            // Part-done events carry the finished summary part in part.text
+            // with no separate text.done on some servers.
+            type == "response.reasoning_summary_part.done" || type == "response.reasoning_text_part.done" ->
+                event["part"]?.jsonObjectOrAbsent()?.get("text")?.jsonPrimitive?.contentOrNull
+                    ?.let { full -> reasoningRemainder(reasoningStreamed, reasoningPartKey(event, type), full, dedupeAcrossKeys = true) }
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.let { events += StreamEvent.ThinkingDelta(it) }
+
             type == "response.output_item.added" -> {
                 val item = event["item"]?.jsonObjectOrAbsent()
                 if (item?.get("type")?.jsonPrimitive?.contentOrNull == "function_call") {

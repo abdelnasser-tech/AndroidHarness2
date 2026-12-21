@@ -29,6 +29,62 @@ class ChatActivityPresentationTest {
         assertTrue(entries.filterIsInstance<ChatActivityPresentation.Entry.Tool>().all { it.result != null })
     }
 
+    @Test fun tinyOpaqueThoughtWithoutActivityIsSuppressed() {
+        val messages = listOf(ChatMessage(Role.ASSISTANT, "Answer", thinking = "",
+            generation = GenerationMetadata(reasoningTokens = 9), id = "a"))
+        val entries = ChatActivityPresentation.timeline(messages)
+        assertTrue(entries.filterIsInstance<ChatActivityPresentation.Entry.Thought>().isEmpty())
+    }
+
+    @Test fun tinyOpaqueThoughtWithToolsBecomesActivityLabels() {
+        val read = call("r", "read_file", "{\"path\":\".harness/skills/study-guard/app-state.sh\"}")
+        val run = call("s", "shell", "{\"command\":\"sh .harness/skills/study-guard/app-state.sh\"}")
+        val messages = listOf(
+            ChatMessage(Role.ASSISTANT, thinking = "", toolCalls = listOf(read, run),
+                generation = GenerationMetadata(reasoningTokens = 9), id = "a"),
+            result("r", "ok"), result("s", "boom", true))
+        val thought = ChatActivityPresentation.timeline(messages)
+            .filterIsInstance<ChatActivityPresentation.Entry.Thought>().single()
+        assertTrue(thought.opaque)
+        assertTrue(thought.tinyOpaque)
+        assertEquals(listOf("Read app-state.sh", "Ran sh .harness/skills/study-guard/app-state.sh (failed)"), thought.activityLabels)
+    }
+
+    @Test fun largeOpaqueThoughtIsCompactActivityNotTiny() {
+        val read = call("r", "read_file", "{\"path\":\"src/Main.kt\"}")
+        val messages = listOf(
+            ChatMessage(Role.ASSISTANT, thinking = "", toolCalls = listOf(read),
+                generation = GenerationMetadata(reasoningTokens = 1_100), id = "a"),
+            result("r", "ok"))
+        val thought = ChatActivityPresentation.timeline(messages)
+            .filterIsInstance<ChatActivityPresentation.Entry.Thought>().single()
+        assertTrue(thought.opaque)
+        assertFalse(thought.tinyOpaque)
+        assertEquals(listOf("Read Main.kt"), thought.activityLabels)
+    }
+
+    @Test fun summaryPresentIsUnchangedAndHasNoActivityLabels() {
+        val read = call("r", "read_file", "{\"path\":\"src/Main.kt\"}")
+        val messages = listOf(
+            ChatMessage(Role.ASSISTANT, thinking = "Verifying block state.", toolCalls = listOf(read),
+                generation = GenerationMetadata(reasoningTokens = 1_100), id = "a"),
+            result("r", "ok"))
+        val thought = ChatActivityPresentation.timeline(messages)
+            .filterIsInstance<ChatActivityPresentation.Entry.Thought>().single()
+        assertEquals("Verifying block state.", thought.text)
+        assertFalse(thought.opaque)
+        assertTrue(thought.activityLabels.isEmpty())
+    }
+
+    @Test fun activityDerivationUsesFilesCommandsAndSearches() {
+        val labels = ChatActivityPresentation.activityLabels(listOf(
+            call("a", "grep", "{\"pattern\":\"reasoning summary\"}"),
+            call("b", "web_search", "{\"query\":\"Meta reasoning summary empty\"}"),
+            call("c", "edit_file", "{\"path\":\"app/src/Main.kt\"}"),
+        ))
+        assertEquals(listOf("Searched for reasoning summary", "Searched web for Meta reasoning summary empty", "Edited Main.kt"), labels)
+    }
+
     @Test fun inFlightThoughtAndCommentaryPrecedeTheToolWhileItsDatabaseRowIsPending() {
         val pending = call("pending", "web_search")
         val entries = ChatActivityPresentation.timeline(emptyList(), listOf(pending), "Think before searching", "stream", "Let me search")

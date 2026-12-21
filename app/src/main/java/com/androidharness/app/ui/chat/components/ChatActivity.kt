@@ -73,9 +73,10 @@ internal fun ChatActivity(
     turnStartedAt: Long? = null,
     onOpenUrl: (String) -> Unit = {},
     onStep: (RumbleCue) -> Unit = {},
+    suppressToolEntries: Boolean = false,
 ) {
-    val entries = remember(messages, runningCalls, streamingThinking, streamId, streamingCommentary) {
-        ChatActivityPresentation.timeline(messages, runningCalls, streamingThinking, streamId, streamingCommentary)
+    val entries = remember(messages, runningCalls, streamingThinking, streamId, streamingCommentary, suppressToolEntries) {
+        ChatActivityPresentation.timeline(messages, runningCalls, streamingThinking, streamId, streamingCommentary, includeTools = !suppressToolEntries)
     }
     if (!live && entries.isEmpty()) return
     val thoughtChunks = remember { mutableMapOf<String, com.androidharness.app.core.ReasoningTextChunks.Stream>() }
@@ -147,30 +148,35 @@ internal fun ChatActivity(
                     item(key = entry.key + "-heading") {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Icon(painterResource(R.drawable.ic_brain), null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(if (entry.milliseconds >= 1000) stringResource(R.string.chat_thought_duration, com.androidharness.app.ui.common.formatDuration(entry.milliseconds))
-                            else stringResource(R.string.chat_thought), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(when {
+                            entry.opaque -> stringResource(R.string.chat_activity_label)
+                            entry.milliseconds >= 1000 -> stringResource(R.string.chat_thought_duration, com.androidharness.app.ui.common.formatDuration(entry.milliseconds))
+                            else -> stringResource(R.string.chat_thought)
+                        }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     }
                     if (entry.opaque) {
-                        // The provider billed reasoning tokens but returned no
-                        // readable text (Meta Chat Completions redacts
-                        // reasoning_content for external callers). Say so
-                        // instead of expanding to a blank page; never invent
-                        // a summary the provider did not send.
-                        item(key = entry.key + "-opaque") {
+                        // No summary came back. Never invent thoughts and
+                        // never retry for one. Tiny segments show only the
+                        // local activity derived from real tool calls.
+                        // Larger segments get one compact line plus activity.
+                        if (!entry.tinyOpaque) item(key = entry.key + "-opaque") {
                             val tokens = entry.reasoningTokens?.takeIf { it > 0 }
                             Text(
-                                when {
-                                    entry.format == "responses" && tokens != null ->
-                                        stringResource(R.string.chat_thoughts_not_returned_responses_tokens, tokens)
-                                    entry.format == "responses" ->
-                                        stringResource(R.string.chat_thoughts_not_returned_responses)
-                                    tokens != null -> stringResource(R.string.chat_thoughts_not_returned_tokens, tokens)
-                                    else -> stringResource(R.string.chat_thoughts_not_returned)
-                                },
+                                if (tokens != null) stringResource(R.string.chat_no_summary_tokens, tokens)
+                                else stringResource(R.string.chat_no_summary),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        entry.activityLabels.forEachIndexed { index, label ->
+                            item(key = entry.key + "-activity-" + index) {
+                                Text("• " + label, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     } else {
                         thoughtChunks.getOrPut(entry.key) { com.androidharness.app.core.ReasoningTextChunks.Stream() }.update(entry.text).forEachIndexed { index, chunk ->

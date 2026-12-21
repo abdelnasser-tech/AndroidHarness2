@@ -721,6 +721,9 @@
     <string name="chat_file_requires_code">"இந்தக் கோப்பிற்கு Code ஐப் பயன்படுத்தவும். Chat பிரித்தெடுக்கக்கூடிய உரையுடன் படங்கள், உரை கோப்புகள் மற்றும் PDFகளைப் படிக்க முடியும்."</string>
     <string name="chat_thinking">"யோசிக்கிறேன்"</string>
     <string name="chat_thought">"எண்ணங்கள்"</string>
+    <string name="chat_activity_label">Activity</string>
+    <string name="chat_no_summary">No summary returned</string>
+    <string name="chat_no_summary_tokens">No summary returned · %1$d reasoning tokens</string>
     <string name="chat_thoughts_not_returned">The provider did not return readable thoughts for this reply. The reasoning text is private on this endpoint, so there is nothing to show here.</string>
     <string name="chat_thoughts_not_returned_tokens">The provider did not return readable thoughts for this reply. It used %1$d reasoning tokens, but the reasoning text is private on this endpoint, so there is nothing to show here.</string>
     <string name="chat_thoughts_not_returned_responses">The provider did not return a reasoning summary for this reply, so there is nothing to show here.</string>

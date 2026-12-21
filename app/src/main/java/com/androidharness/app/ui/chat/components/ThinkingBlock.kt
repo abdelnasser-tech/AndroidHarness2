@@ -73,22 +73,31 @@ internal fun ThinkingBlock(
     timing: ThinkingTiming? = null,
     autoExpand: Boolean = true,
     format: String? = null,
+    activityCalls: List<com.androidharness.app.core.ToolCallData> = emptyList(),
+    activityResults: Map<String, com.androidharness.app.core.ChatMessage?> = emptyMap(),
 ) {
     if (thinking.isBlank() && !live && (reasoningTokens ?: 0) <= 0) return
+    // Tiny no-summary reasoning with no segment activity is suppressed.
+    // Its tokens still count in the work summary metrics.
+    if (thinking.isBlank() && !live &&
+        (reasoningTokens ?: 0) < com.androidharness.app.core.ChatActivityPresentation.TINY_OPAQUE_TOKEN_LIMIT &&
+        activityCalls.isEmpty()) return
     ChatActivity(
         messages = if (live) emptyList() else listOf(com.androidharness.app.core.ChatMessage(
             role = com.androidharness.app.core.Role.ASSISTANT,
             thinking = thinking,
             thinkingMs = timing?.durationMs(ThinkingTiming.now()) ?: thinkingMs,
+            toolCalls = activityCalls,
             generation = com.androidharness.app.core.GenerationMetadata(reasoningTokens = reasoningTokens,
                 state = format?.let { com.androidharness.app.core.ProviderMessageState("", "", "", it) }),
-        )),
+        )) + activityResults.values.filterNotNull(),
         live = live,
         streamingThinking = if (live) thinking else "",
         showThinkingMetrics = true,
         thinkingTiming = timing.takeIf { live },
         reasoningTokens = reasoningTokens.takeIf { live },
         autoExpand = autoExpand,
+        suppressToolEntries = true,
     )
 }
 

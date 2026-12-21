@@ -721,6 +721,9 @@
     <string name="chat_file_requires_code">"इस फ़ाइल के लिए Code का उपयोग करें। Chat निकाले जाने योग्य टेक्स्ट के साथ छवियों, टेक्स्ट फ़ाइलों और पीडीएफ़ को पढ़ सकता है।"</string>
     <string name="chat_thinking">"सोच रहा हूँ"</string>
     <string name="chat_thought">"विचार"</string>
+    <string name="chat_activity_label">Activity</string>
+    <string name="chat_no_summary">No summary returned</string>
+    <string name="chat_no_summary_tokens">No summary returned · %1$d reasoning tokens</string>
     <string name="chat_thoughts_not_returned">The provider did not return readable thoughts for this reply. The reasoning text is private on this endpoint, so there is nothing to show here.</string>
     <string name="chat_thoughts_not_returned_tokens">The provider did not return readable thoughts for this reply. It used %1$d reasoning tokens, but the reasoning text is private on this endpoint, so there is nothing to show here.</string>
     <string name="chat_thoughts_not_returned_responses">The provider did not return a reasoning summary for this reply, so there is nothing to show here.</string>

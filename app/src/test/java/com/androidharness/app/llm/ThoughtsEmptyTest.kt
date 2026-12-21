@@ -124,6 +124,18 @@ class ThoughtsEmptyTest {
     }
 
     @Test
+    fun `responses summary part done surfaces summary text`() {
+        val acc = LinkedHashMap<String, Triple<String, String, StringBuilder>>()
+        val out = responses.parseEvent(
+            ProviderFactory.json.parseToJsonElement(
+                "{\"type\":\"response.reasoning_summary_part.done\",\"item_id\":\"rs_3\",\"summary_index\":0," +
+                    "\"part\":{\"type\":\"summary_text\",\"text\":\"Checked the block state.\"}}"),
+            acc,
+        )
+        assertEquals(listOf("Checked the block state."), thinking(out))
+    }
+
+    @Test
     fun `meta responses request asks for a readable summary at default effort`() {
         val config = ProviderConfig(
             "meta", "Meta", ProviderType.OPENAI_RESPONSES,
