@@ -18,6 +18,10 @@ import java.util.concurrent.TimeUnit
 data class PluginAutoUpdateResult(
     val updated: List<String> = emptyList(),
     val failures: List<Pair<String, String>> = emptyList(),
+    /** True when another pass held the lock and this pass checked nothing. */
+    val skippedBusy: Boolean = false,
+    /** Plugins whose source was actually resolved in this pass. */
+    val checkedIds: Set<String> = emptySet(),
 )
 
 /**
@@ -89,15 +93,18 @@ object PluginAutoUpdatePolicy {
 
 /** Periodic background checks so updates land even when the app is rarely opened. */
 object PluginAutoUpdateScheduler {
-    const val WORK_NAME = "plugin-auto-update"
-    const val INTERVAL_HOURS = 6L
+    const val WORK_NAME = "plugin-auto-update-v2"
+    const val INTERVAL_HOURS = 1L
 
     fun schedule(context: Context) {
         runCatching {
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            val manager = WorkManager.getInstance(context)
+            manager.cancelUniqueWork("plugin-auto-update")
+            manager.enqueueUniquePeriodicWork(
                 WORK_NAME,
                 ExistingPeriodicWorkPolicy.KEEP,
                 PeriodicWorkRequestBuilder<PluginAutoUpdateWorker>(INTERVAL_HOURS, TimeUnit.HOURS)
+                    .setInitialDelay(15, TimeUnit.MINUTES)
                     .setConstraints(
                         Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
                     )

@@ -20,6 +20,15 @@ class ModelVisibilityStateTest {
         assertEquals(saved, reloaded)
     }
 
+    @Test fun savingAllSelectedStaysUncustomizedSoNewModelsAppear() {
+        val frozen = ModelVisibilityState().save("provider", setOf("a", "b"))
+        val saved = frozen.saveSelection("provider", setOf("a", "b"), listOf("a", "b"))
+        assertTrue(saved.includes("provider", "newly-discovered"))
+        val partial = frozen.saveSelection("provider", setOf("a"), listOf("a", "b"))
+        assertFalse(partial.includes("provider", "b"))
+        assertFalse(partial.includes("provider", "newly-discovered"))
+    }
+
     @Test fun identicalModelIdsAreScopedToTheirProviderAndEmptySelectionStaysEmpty() {
         val saved = ModelVisibilityState().save("one", emptySet()).save("two", setOf("shared"))
         val reloaded = ModelVisibilityState.decode(ModelVisibilityState.encode(saved))

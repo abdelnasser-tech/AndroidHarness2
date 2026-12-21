@@ -18,21 +18,25 @@ import java.util.concurrent.TimeUnit
  * endpoint is not hammered.
  */
 object ModelAutoRefreshScheduler {
-    const val WORK_NAME = "model-auto-refresh"
+    const val WORK_NAME = "model-auto-refresh-v2"
 
-    fun schedule(context: Context, enabled: Boolean, intervalHours: Int) {
+    fun schedule(context: Context, enabled: Boolean, intervalHours: Int, replace: Boolean = false) {
         runCatching {
             val manager = WorkManager.getInstance(context)
+            manager.cancelUniqueWork("model-auto-refresh")
             if (!enabled) {
                 manager.cancelUniqueWork(WORK_NAME)
                 return
             }
+            // KEEP on app start: UPDATE on every launch kept pushing the
+            // first periodic run out, so the worker could never fire.
+            // Settings changes pass replace=true to apply a new interval.
             manager.enqueueUniquePeriodicWork(
                 WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
+                if (replace) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP,
                 PeriodicWorkRequestBuilder<ModelAutoRefreshWorker>(
                     intervalHours.coerceIn(1, 24).toLong(), TimeUnit.HOURS,
-                ).setConstraints(
+                ).setInitialDelay(15, TimeUnit.MINUTES).setConstraints(
                     Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
                 ).build(),
             )

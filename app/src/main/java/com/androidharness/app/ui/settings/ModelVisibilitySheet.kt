@@ -41,6 +41,7 @@ fun ModelVisibilitySheet(
     providers: List<ProviderConfig>, catalogs: Map<String, List<ModelEntry>>, initialProviderId: String?,
     onDismiss: () -> Unit, visibility: ModelVisibility = ModelVisibility.get(LocalContext.current),
     onRefreshCatalog: suspend (String) -> String? = { null },
+    onAutoRefreshCatalog: suspend (String) -> String? = { null },
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val saved by visibility.state.collectAsStateWithLifecycle()
@@ -59,6 +60,22 @@ fun ModelVisibilitySheet(
             ?: saved.selection(p.id, available.map { it.id })
     }.orEmpty()
     val results = available.filter { provider != null && ProviderModelSearch.matches(provider, it, query) }
+    // Opening Manage models auto-refreshes a stale catalog in the
+    // background; the manual button still forces a refresh.
+    LaunchedEffect(provider?.id) {
+        val id = provider?.id ?: return@LaunchedEffect
+        // Heal a frozen all-selected snapshot from older builds so new
+        // auto-refreshed models are not hidden behind it.
+        val frozen = saved.selected[id]
+        if (frozen != null && available.isNotEmpty() && frozen == available.map { it.id }.toSet()) {
+            visibility.remove(id)
+        }
+        refreshing = true
+        try { onAutoRefreshCatalog(id) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { }
+        finally { refreshing = false }
+    }
     fun update(ids: Set<String>) {
         val id = provider?.id ?: return
         val index = draftIds.indexOf(id)
@@ -127,9 +144,14 @@ fun ModelVisibilitySheet(
                 Text(stringResource(R.string.settings_models_visibility_note),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Button(onClick = {
-                    provider?.takeIf { it.id !in draftIds }?.let { visibility.save(it.id, selected) }
+                    provider?.takeIf { it.id !in draftIds }?.let {
+                        visibility.saveSelection(it.id, selected, available.map { entry -> entry.id })
+                    }
                     draftIds.forEachIndexed { i, id ->
-                        if (providers.any { it.id == id }) visibility.save(id, draftValues[i].toSet())
+                        if (providers.any { it.id == id }) visibility.saveSelection(
+                            id, draftValues[i].toSet(),
+                            catalogs[id].orEmpty().map { entry -> entry.id },
+                        )
                     }
                     onDismiss()
                 }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.settings_models_visibility_save)) }

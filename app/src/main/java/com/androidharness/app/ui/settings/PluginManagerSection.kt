@@ -155,19 +155,21 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
     // Update available plus the toggle on updates promptly on manager open,
     // instead of waiting out the 6h interval gate. Once per update set.
     var promptAttempted by remember { mutableStateOf<Set<String>>(emptySet()) }
-    LaunchedEffect(updates.keys, installed) {
+    LaunchedEffect(updates.keys, installed, busy) {
         val promptIds = PluginAutoUpdatePolicy.promptUpdateIds(installed, updates.keys)
         val fresh = promptIds - promptAttempted
         if (fresh.isNotEmpty() && !busy) {
             promptAttempted = promptAttempted + fresh
             busy = true; error = null
             try {
-                val result = manager.autoUpdate(force = true)
+                val result = manager.autoUpdate(force = true, onlyIds = fresh, waitForLock = true)
+                if (result.skippedBusy) promptAttempted = promptAttempted - fresh
                 if (result.updated.isNotEmpty())
                     notice = container.appContext.getString(R.string.pm_auto_updated, result.updated.joinToString(", "))
                 if (result.failures.isNotEmpty())
                     error = result.failures.joinToString("\n") { "${it.first}: ${it.second}" }
-                if (result.updated.isNotEmpty() || result.failures.isEmpty()) sections = null
+                installed = withContext(Dispatchers.IO) { runCatching { manager.store.list() }.getOrDefault(installed) }
+                sections = null
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = e.message ?: failed }
             finally { busy = false }
@@ -288,7 +290,7 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                     scope.launch {
                                         busy = true; error = null; notice = null
                                         try {
-                                            val result = manager.autoUpdate(force = true)
+                                            val result = manager.autoUpdate(force = true, waitForLock = true)
                                             if (result.updated.isNotEmpty())
                                                 notice = container.appContext.getString(R.string.pm_auto_updated, result.updated.joinToString(", "))
                                             if (result.failures.isNotEmpty())
@@ -381,7 +383,7 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                             }
                             if (record.lastUpdateError.isNotBlank()) {
                                 val nextAt = PluginAutoUpdatePolicy.nextAttemptAt(
-                                    record, System.currentTimeMillis(), 6 * 60 * 60 * 1000L)
+                                    record, System.currentTimeMillis(), 60 * 60 * 1000L)
                                 Text(stringResource(R.string.pm_update_failed_next, record.lastUpdateError,
                                     if (nextAt > 0) java.text.DateFormat.getDateTimeInstance(
                                         java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)

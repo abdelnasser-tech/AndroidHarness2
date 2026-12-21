@@ -344,6 +344,9 @@ fun ProvidersScreen(
                 if (providers.none { it.id == providerId }) uiContext.getString(R.string.ui_unknown_provider)
                 else container.providers.refreshCatalog(providerId)
             },
+            onAutoRefreshCatalog = { providerId ->
+                container.providers.refreshCatalog(providerId, automatic = true)
+            },
             onAddCustomModel = { providerId, model, reasoning ->
                 scope.launch { container.providers.addCustomModel(providerId, model, reasoning) }
             },

@@ -91,14 +91,20 @@ class PluginManager(
      * on the next interval, not on every app start. Overlapping passes (app
      * start plus the periodic worker) collapse into one.
      */
-    suspend fun autoUpdate(every: Long = 6 * 60 * 60 * 1000L, force: Boolean = false): PluginAutoUpdateResult {
-        if (!autoUpdateMutex.tryLock()) return PluginAutoUpdateResult()
+    suspend fun autoUpdate(
+        every: Long = 60 * 60 * 1000L,
+        force: Boolean = false,
+        onlyIds: Set<String>? = null,
+        waitForLock: Boolean = false,
+    ): PluginAutoUpdateResult {
+        if (waitForLock) autoUpdateMutex.lock()
+        else if (!autoUpdateMutex.tryLock()) return PluginAutoUpdateResult(skippedBusy = true)
         try {
             val now = System.currentTimeMillis()
             val due = PluginAutoUpdatePolicy.due(
                 withContext(Dispatchers.IO) { runCatching { store.list() }.getOrDefault(emptyList()) },
                 now, every, force,
-            )
+            ).filter { onlyIds == null || it.id in onlyIds }
             val updated = mutableListOf<String>()
             val failures = mutableListOf<Pair<String, String>>()
             for (record in due) {
@@ -123,7 +129,10 @@ class PluginManager(
                             } else updated += record.name
                         }
                     } else {
-                        withContext(Dispatchers.IO) { runCatching { store.clearUpdateFailure(record.id) } }
+                        // Resolve is authoritative: same revision means the
+                        // catalog push was outside this plugin. Mark current
+                        // so the pushed-after-install badge clears.
+                        withContext(Dispatchers.IO) { runCatching { store.markCurrent(record.id, latest.revision) } }
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
@@ -136,7 +145,7 @@ class PluginManager(
                     withContext(NonCancellable + Dispatchers.IO) { runCatching { store.touchChecked(record.id) } }
                 }
             }
-            return PluginAutoUpdateResult(updated, failures)
+            return PluginAutoUpdateResult(updated, failures, checkedIds = due.map { it.id }.toSet())
         } finally {
             autoUpdateMutex.unlock()
         }

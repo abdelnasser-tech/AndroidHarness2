@@ -1208,14 +1208,14 @@ class SettingsRepository(private val context: Context) {
     suspend fun setModelAutoRefreshEnabled(enabled: Boolean) {
         context.settingsStore.edit { it[Keys.MODEL_AUTO_REFRESH_ENABLED] = enabled }
         val hours = settings.first().modelAutoRefreshIntervalHours
-        ModelAutoRefreshScheduler.schedule(context, enabled, hours)
+        ModelAutoRefreshScheduler.schedule(context, enabled, hours, replace = true)
     }
 
     suspend fun setModelAutoRefreshIntervalHours(hours: Int) {
         val value = hours.takeIf { it in setOf(1, 6, 12, 24) } ?: 6
         context.settingsStore.edit { it[Keys.MODEL_AUTO_REFRESH_INTERVAL] = value }
         val enabled = settings.first().modelAutoRefreshEnabled
-        ModelAutoRefreshScheduler.schedule(context, enabled, value)
+        ModelAutoRefreshScheduler.schedule(context, enabled, value, replace = true)
     }
 
     /** Only 0 (full scaled budget) and the compact cap are valid choices. */

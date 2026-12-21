@@ -66,6 +66,7 @@ fun ProviderManagerSheet(
     ) -> Unit,
     catalogs: Map<String, List<ModelEntry>> = emptyMap(),
     onRefreshCatalog: suspend (String) -> String? = { "Open model selection to refresh this provider." },
+    onAutoRefreshCatalog: suspend (String) -> String? = { null },
     addProviderInitially: Boolean = false,
     onControls: ((ProviderConfig) -> Unit)? = null,
     onGlobalProxy: (() -> Unit)? = null,
@@ -85,7 +86,7 @@ fun ProviderManagerSheet(
     val visibleIds = visible.map { it.id }
 
     if (manageModelsFor != null) {
-        ModelVisibilitySheet(providers, catalogs, manageModelsFor, onDismiss = { manageModelsFor = null }, onRefreshCatalog = onRefreshCatalog)
+        ModelVisibilitySheet(providers, catalogs, manageModelsFor, onDismiss = { manageModelsFor = null }, onRefreshCatalog = onRefreshCatalog, onAutoRefreshCatalog = onAutoRefreshCatalog)
         return
     }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState,

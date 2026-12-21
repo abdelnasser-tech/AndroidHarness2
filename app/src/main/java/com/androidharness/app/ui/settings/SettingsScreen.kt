@@ -2577,6 +2577,7 @@ private fun PlanningModelSection(
                 managingRoleProvider = null
             },
             catalogs = catalogs, onRefreshCatalog = container.providers::refreshCatalog,
+            onAutoRefreshCatalog = { id -> container.providers.refreshCatalog(id, automatic = true) },
             onDelete = { providerId ->
                 container.providers.delete(providerId)
             },

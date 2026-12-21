@@ -83,6 +83,7 @@ fun ModelPickerSheet(
     onSelect: (providerId: String, model: String?) -> Unit,
     onRefreshCatalog: suspend (providerId: String) -> String?,
     onManageProviders: () -> Unit,
+    onAutoRefreshCatalog: suspend (providerId: String) -> String? = { null },
     browseProviderId: String? = null,
     onAddCustomModel: (providerId: String, model: String, reasoning: Boolean?) -> Unit = { _, _, _ -> },
     onDeleteCustomModel: (providerId: String, model: String) -> Unit = { _, _ -> },
@@ -191,7 +192,7 @@ fun ModelPickerSheet(
     if (managing) {
         ModelVisibilitySheet(providers, catalogs, listedId,
             onDismiss = { if (manageModelsInitially) onDismiss() else managing = false },
-            visibility = visibility, onRefreshCatalog = onRefreshCatalog)
+            visibility = visibility, onRefreshCatalog = onRefreshCatalog, onAutoRefreshCatalog = onAutoRefreshCatalog)
         return
     }
     @Composable fun SearchField() {

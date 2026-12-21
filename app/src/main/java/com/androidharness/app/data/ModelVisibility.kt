@@ -17,6 +17,15 @@ data class ModelVisibilityState(val selected: Map<String, Set<String>> = emptyMa
 
     fun save(providerId: String, models: Set<String>) = copy(selected = selected + (providerId to models))
 
+    /**
+     * Saving with every available model selected is not a customization:
+     * drop the fixed set so models added by auto-refresh appear instead
+     * of staying hidden behind a frozen all-selected snapshot.
+     */
+    fun saveSelection(providerId: String, models: Set<String>, available: Collection<String>) =
+        if (available.isNotEmpty() && models.containsAll(available)) without(providerId)
+        else save(providerId, models)
+
     fun without(providerId: String) = copy(selected = selected - providerId)
 
     companion object {
@@ -35,6 +44,8 @@ class ModelVisibility(context: Context, name: String = "model-visibility") {
     val state: StateFlow<ModelVisibilityState> = mutable
 
     @Synchronized fun save(providerId: String, selected: Set<String>) = update(mutable.value.save(providerId, selected))
+    @Synchronized fun saveSelection(providerId: String, selected: Set<String>, available: Collection<String>) =
+        update(mutable.value.saveSelection(providerId, selected, available))
     @Synchronized fun remove(providerId: String) = update(mutable.value.without(providerId))
 
     private fun update(value: ModelVisibilityState) {
