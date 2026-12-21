@@ -17,4 +17,16 @@
     <string name="copy_share_tool">Share tool input and output</string>
     <string name="copy_options">Copy options</string>
     <string name="copy_xml_source">Copy XML source</string>
+    <string name="copy_message">Copy Message</string>
+    <string name="copy_whole_turn">Whole turn</string>
+    <string name="copy_all_assistant">All assistant text</string>
+    <string name="copy_thoughts_activity_tools">Thoughts + activity + tools</string>
+    <string name="copy_user_assistant">User + assistant</string>
+    <string name="copy_this_message">This message</string>
+    <string name="copy_format_plain">Plain Text</string>
+    <string name="copy_format_markdown">Markdown</string>
+    <string name="copy_format_xml">XML</string>
+    <string name="copy_nothing">Nothing to copy</string>
+    <string name="copy_truncated_note">Preview is exact: first %1$s of %2$s characters fit the clipboard.</string>
+    <string name="copy_share_whole_turn">Share whole turn</string>
 </resources>

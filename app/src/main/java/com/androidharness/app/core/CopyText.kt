@@ -85,4 +85,95 @@ object CopyText {
                 }
             }
         }.joinToString("\n\n---\n\n")
+
+    enum class Scope { WHOLE_TURN, ALL_ASSISTANT, THOUGHTS_ACTIVITY_TOOLS, USER_ASSISTANT, MESSAGE }
+    enum class Format { PLAIN, MARKDOWN, XML }
+
+    private fun esc(value: String) = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace("\"", "&quot;")
+
+    /**
+     * Full turn payload. [messages] is every message sharing the turn id in
+     * chronological order, [results] maps tool call ids to full TOOL messages.
+     * Nothing is truncated here, the clipboard helper applies its binder cap
+     * and the preview shows that exact capped text.
+     */
+    fun turn(
+        messages: List<ChatMessage>,
+        results: Map<String, ChatMessage?> = emptyMap(),
+        scope: Scope = Scope.WHOLE_TURN,
+        format: Format = Format.MARKDOWN,
+        message: ChatMessage? = null,
+        userText: (ChatMessage) -> String = { it.text },
+    ): String {
+        val selected = when (scope) {
+            Scope.MESSAGE -> listOfNotNull(message ?: messages.lastOrNull { it.role == Role.ASSISTANT })
+            else -> messages
+        }
+        val blocks = mutableListOf<Pair<String, String>>()
+        fun add(kind: String, text: String) { if (text.isNotBlank()) blocks += kind to text.trim() }
+        selected.forEach { msg ->
+            when (msg.role) {
+                Role.USER -> if (scope == Scope.WHOLE_TURN || scope == Scope.USER_ASSISTANT || scope == Scope.MESSAGE) {
+                    add("user", userText(msg))
+                }
+                Role.ASSISTANT -> {
+                    if (scope == Scope.WHOLE_TURN || scope == Scope.THOUGHTS_ACTIVITY_TOOLS || scope == Scope.MESSAGE) {
+                        add("think", msg.thinking)
+                    }
+                    if (scope != Scope.THOUGHTS_ACTIVITY_TOOLS) add("assistant", msg.text)
+                    else if (msg.toolCalls.isNotEmpty()) add("activity", msg.text)
+                    if (scope == Scope.WHOLE_TURN || scope == Scope.THOUGHTS_ACTIVITY_TOOLS || scope == Scope.MESSAGE) {
+                        msg.toolCalls.forEach { call ->
+                            add("tool_call:${call.name}", call.argumentsJson.ifBlank { "{}" })
+                            val result = results[call.id]
+                            if (result != null) add("tool_result:${call.name}", result.text.ifBlank { "(empty)" })
+                        }
+                    }
+                }
+                Role.TOOL -> Unit // emitted beside its call, full text, never duplicated
+                Role.SYSTEM -> Unit
+            }
+        }
+        if (blocks.isEmpty()) return ""
+        return when (format) {
+            Format.PLAIN -> blocks.joinToString("\n\n") { (kind, text) ->
+                val label = when {
+                    kind == "user" -> "User"
+                    kind == "assistant" -> "Assistant"
+                    kind == "think" -> "Thoughts"
+                    kind == "activity" -> "Activity"
+                    kind.startsWith("tool_call:") -> "Tool call: ${kind.substringAfter(':')}"
+                    kind.startsWith("tool_result:") -> "Tool result: ${kind.substringAfter(':')}"
+                    else -> kind
+                }
+                "$label\n${if (kind == "assistant" || kind == "user" || kind == "activity") plainMarkdown(text) else text}"
+            }
+            Format.MARKDOWN -> blocks.joinToString("\n\n") { (kind, text) ->
+                when {
+                    kind == "user" -> "## User\n\n$text"
+                    kind == "assistant" -> "## Assistant\n\n$text"
+                    kind == "think" -> "## Thoughts\n\n$text"
+                    kind == "activity" -> "## Activity\n\n$text"
+                    kind.startsWith("tool_call:") -> "### Tool call: ${kind.substringAfter(':')}\n\n${codeMarkdown(text, "json")}"
+                    kind.startsWith("tool_result:") -> "### Tool result: ${kind.substringAfter(':')}\n\n$text"
+                    else -> text
+                }
+            }
+            Format.XML -> buildString {
+                append("<turn>\n")
+                blocks.forEach { (kind, text) ->
+                    when {
+                        kind == "user" -> append("<message role=\"user\">\n${esc(text)}\n</message>\n")
+                        kind == "assistant" -> append("<message role=\"assistant\">\n${esc(text)}\n</message>\n")
+                        kind == "think" -> append("<think>\n${esc(text)}\n</think>\n")
+                        kind == "activity" -> append("<activity>\n${esc(text)}\n</activity>\n")
+                        kind.startsWith("tool_call:") -> append("<tool_call name=\"${esc(kind.substringAfter(':'))}\">\n${esc(text)}\n</tool_call>\n")
+                        kind.startsWith("tool_result:") -> append("<tool_result name=\"${esc(kind.substringAfter(':'))}\">\n${esc(text)}\n</tool_result>\n")
+                    }
+                }
+                append("</turn>")
+            }
+        }
+    }
 }

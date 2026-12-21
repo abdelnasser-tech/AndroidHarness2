@@ -561,6 +561,7 @@ private fun ChatScreenContent(
     val quoteComposerFocus = com.androidharness.app.ui.LocalComposerFocus.current
     val clipboard = LocalClipboardManager.current
     var actionsMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var copySheetMessage by remember { mutableStateOf<ChatMessage?>(null) }
     // True when the pending confirm resends the editor sheet's draft rather than a plain retry.
     var confirmFromDraft by remember { mutableStateOf(false) }
     // Set while the retry choice (same model or another) is open; runs the chosen retry.
@@ -1031,22 +1032,19 @@ private fun ChatScreenContent(
             confirmButton = {
                 Column(horizontalAlignment = Alignment.End) {
                     TextButton(onClick = {
-                        clipboard.setText(AnnotatedString(UserMessageContent.visibleText(msg.text)))
+                        copySheetMessage = msg
                         actionsMessage = null
-                    }) { Text(uiContext.getString(R.string.copy_plain_text)) }
+                    }) { Text(uiContext.getString(R.string.copy_message)) }
                     TextButton(onClick = {
-                        com.androidharness.app.ui.common.copyToClipboard(uiContext, uiContext.getString(R.string.ui_copy), UserMessageContent.visibleText(msg.text))
+                        val turnMessages = state.messages.filter { it.turnId != null && it.turnId == msg.turnId }.ifEmpty { listOf(msg) }
+                        val results = state.messages.filter { it.role == Role.TOOL && !it.toolCallId.isNullOrEmpty() }
+                            .associateBy { it.toolCallId!! }
+                        com.androidharness.app.ui.common.shareText(uiContext, uiContext.getString(R.string.copy_whole_turn),
+                            com.androidharness.app.core.CopyText.turn(turnMessages, results,
+                                com.androidharness.app.core.CopyText.Scope.WHOLE_TURN,
+                                com.androidharness.app.core.CopyText.Format.MARKDOWN, msg) { UserMessageContent.visibleText(it.text) })
                         actionsMessage = null
-                    }) { Text(uiContext.getString(R.string.copy_markdown)) }
-                    TextButton(onClick = {
-                        com.androidharness.app.ui.common.copyToClipboard(uiContext, uiContext.getString(R.string.ui_copy),
-                            com.androidharness.app.core.CopyText.xmlSource("user", UserMessageContent.visibleText(msg.text)))
-                        actionsMessage = null
-                    }) { Text(uiContext.getString(R.string.copy_xml_source)) }
-                    TextButton(onClick = {
-                        com.androidharness.app.ui.common.shareText(uiContext, uiContext.getString(R.string.ui_your_message), UserMessageContent.visibleText(msg.text))
-                        actionsMessage = null
-                    }) { Text(uiContext.getString(R.string.copy_share)) }
+                    }) { Text(uiContext.getString(R.string.copy_share_whole_turn)) }
                     TextButton(onClick = {
                         viewModel.beginEdit(msg)
                         actionsMessage = null
@@ -1070,6 +1068,20 @@ private fun ChatScreenContent(
                     TextButton(onClick = { actionsMessage = null }) { Text(uiContext.getString(R.string.settings_action_close)) }
                 }
             },
+        )
+    }
+
+    copySheetMessage?.let { msg ->
+        val turnMessages = state.messages.filter { it.turnId != null && it.turnId == msg.turnId }.ifEmpty { listOf(msg) }
+        val results = state.messages.filter { it.role == Role.TOOL && !it.toolCallId.isNullOrEmpty() }
+            .associateBy { it.toolCallId!! }
+        com.androidharness.app.ui.common.CopyMessageSheet(
+            payload = { scope, format ->
+                com.androidharness.app.core.CopyText.turn(turnMessages, results, scope, format, msg) {
+                    UserMessageContent.visibleText(it.text)
+                }
+            },
+            onDismiss = { copySheetMessage = null },
         )
     }
 
@@ -2264,6 +2276,9 @@ private fun ChatScreenContent(
                                                         onFork = { viewModel.requestFork(message) { onNavigateToSession(it) } },
                                                         onUndo = null,
                                                         copyText = replyText,
+                                                        turnMessages = conversationTurn,
+                                                        toolResults = toolResults,
+                                                        message = message,
                                                         details = {
                                                             message.generation.model?.let { model ->
                                                                 Text(
@@ -2391,6 +2406,9 @@ private fun ChatScreenContent(
                                                         onFork = { viewModel.requestFork(message) { onNavigateToSession(it) } },
                                                         onUndo = if (canRewind) ({ message.turnId?.let { confirmRewindTurn = it } }) else null,
                                                         copyText = message.text,
+                                                        turnMessages = state.messages.filter { it.turnId != null && it.turnId == message.turnId }.ifEmpty { listOf(message) },
+                                                        toolResults = toolResults,
+                                                        message = message,
                                                         details = {
                                                             Column {
                                                                 message.generation.model?.let { model ->
@@ -3249,7 +3267,16 @@ internal fun SpeakIconButton(active: Boolean, preparing: Boolean, onClick: () ->
 }
 
 @Composable
-internal fun ResponseActions(onFork: () -> Unit, onUndo: (() -> Unit)?, copyText: String? = null, details: @Composable () -> Unit = {}) {
+internal fun ResponseActions(
+    onFork: () -> Unit,
+    onUndo: (() -> Unit)?,
+    copyText: String? = null,
+    turnMessages: List<ChatMessage> = emptyList(),
+    toolResults: Map<String, ChatMessage?> = emptyMap(),
+    message: ChatMessage? = null,
+    details: @Composable () -> Unit = {},
+) {
+    var showCopySheet by remember { mutableStateOf(false) }
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -3262,9 +3289,21 @@ internal fun ResponseActions(onFork: () -> Unit, onUndo: (() -> Unit)?, copyText
                 onClick = { expanded = false; onFork() })
             if (onUndo != null) com.androidharness.app.ui.common.ExpressiveDropdownMenuItem(text = { Text(uiContext.getString(R.string.ui_undo_file_changes_from_this_turn)) },
                 onClick = { expanded = false; onUndo() })
-            if (!copyText.isNullOrBlank()) {
+            if (!copyText.isNullOrBlank() || turnMessages.isNotEmpty()) {
                 HorizontalDivider()
-                com.androidharness.app.ui.common.CopyOptionsMenuItems(
+                com.androidharness.app.ui.common.ExpressiveDropdownMenuItem(
+                    text = { Text(uiContext.getString(R.string.copy_message)) },
+                    onClick = { expanded = false; showCopySheet = true })
+                com.androidharness.app.ui.common.ExpressiveDropdownMenuItem(
+                    text = { Text(uiContext.getString(R.string.copy_share_whole_turn)) },
+                    onClick = {
+                        expanded = false
+                        com.androidharness.app.ui.common.shareText(uiContext, uiContext.getString(R.string.copy_whole_turn),
+                            com.androidharness.app.core.CopyText.turn(turnMessages.ifEmpty { listOfNotNull(message) }, toolResults,
+                                com.androidharness.app.core.CopyText.Scope.WHOLE_TURN,
+                                com.androidharness.app.core.CopyText.Format.MARKDOWN, message) { UserMessageContent.visibleText(it.text) })
+                    })
+                if (!copyText.isNullOrBlank()) com.androidharness.app.ui.common.CopyOptionsMenuItems(
                     com.androidharness.app.ui.common.plainMarkdownShareOptions(
                         plain = { com.androidharness.app.core.CopyText.plainMarkdown(com.androidharness.app.core.response.RichResponse.plainText(copyText)) },
                         markdown = { copyText },
@@ -3275,6 +3314,16 @@ internal fun ResponseActions(onFork: () -> Unit, onUndo: (() -> Unit)?, copyText
             }
             HorizontalDivider()
             details()
+        }
+        if (showCopySheet) {
+            com.androidharness.app.ui.common.CopyMessageSheet(
+                payload = { scope, format ->
+                com.androidharness.app.core.CopyText.turn(
+                    turnMessages.ifEmpty { listOfNotNull(message) }, toolResults, scope, format, message,
+                ) { UserMessageContent.visibleText(it.text) }
+                },
+                onDismiss = { showCopySheet = false },
+            )
         }
     }
 }

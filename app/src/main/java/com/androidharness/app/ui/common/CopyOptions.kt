@@ -4,9 +4,33 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.androidharness.app.R
 import com.androidharness.app.core.CopyText
 
@@ -54,3 +78,103 @@ internal fun plainMarkdownShareOptions(plain: () -> String, markdown: () -> Stri
     CopyOption(R.string.copy_xml_source, text = { CopyText.xmlSource(role, markdown()) }),
     CopyOption(R.string.copy_share, share = true, text = markdown),
 )
+
+/**
+ * Operit-style Copy Message sheet, clean-room behavior: scope chips, format
+ * chips, scrollable selectable preview of the exact clipboard text, Copy at
+ * bottom right. [payload] builds the full untruncated text for a scope and
+ * format, preview and copy both use the same capped string.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CopyMessageSheet(
+    payload: (CopyText.Scope, CopyText.Format) -> String,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var scope by remember { mutableStateOf(CopyText.Scope.WHOLE_TURN) }
+    var format by remember { mutableStateOf(CopyText.Format.MARKDOWN) }
+    val full = remember(scope, format) { payload(scope, format) }
+    val exact = remember(full) { CopyText.clipboard(full) }
+    com.androidharness.app.ui.theme.HarnessGlassModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                context.getString(R.string.copy_message),
+                style = MaterialTheme.typography.titleLarge,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    CopyText.Scope.WHOLE_TURN to R.string.copy_whole_turn,
+                    CopyText.Scope.ALL_ASSISTANT to R.string.copy_all_assistant,
+                    CopyText.Scope.THOUGHTS_ACTIVITY_TOOLS to R.string.copy_thoughts_activity_tools,
+                    CopyText.Scope.USER_ASSISTANT to R.string.copy_user_assistant,
+                    CopyText.Scope.MESSAGE to R.string.copy_this_message,
+                ).forEach { (value, label) ->
+                    FilterChip(
+                        selected = scope == value,
+                        onClick = { scope = value },
+                        label = { Text(context.getString(label)) },
+                    )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf(
+                    CopyText.Format.PLAIN to R.string.copy_format_plain,
+                    CopyText.Format.MARKDOWN to R.string.copy_format_markdown,
+                    CopyText.Format.XML to R.string.copy_format_xml,
+                ).forEach { (value, label) ->
+                    FilterChip(
+                        selected = format == value,
+                        onClick = { format = value },
+                        label = { Text(context.getString(label)) },
+                    )
+                }
+            }
+            SelectionContainer {
+                Text(
+                    exact.ifBlank { context.getString(R.string.copy_nothing) },
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp),
+                )
+            }
+            if (full.length > exact.length) {
+                Text(
+                    context.getString(R.string.copy_truncated_note, exact.length.toString(), full.length.toString()),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = {
+                    shareText(context, context.getString(R.string.copy_whole_turn), exact)
+                    onDismiss()
+                }) { Text(context.getString(R.string.copy_share)) }
+                Button(onClick = {
+                    copyToClipboard(context, context.getString(R.string.copy_message), exact)
+                    onDismiss()
+                }) { Text(context.getString(R.string.ui_copy)) }
+            }
+        }
+    }
+}
