@@ -199,7 +199,7 @@ internal val settingsControlEntries: List<SettingsSearchEntry> = listOfNotNull(
     control(SettingsPage.AGENT, R.string.summary_settings_enable, R.string.summary_settings_enable_desc,
         "summary summarize conversation context compact compaction enable automatic operit"),
     control(SettingsPage.AGENT, R.string.summary_settings_token_threshold, R.string.summary_settings_token_threshold_desc,
-        "summary token threshold fraction percent context trigger summarize compact operit"),
+        "summary token threshold percent context trigger summarize compact operit"),
     control(SettingsPage.AGENT, R.string.summary_settings_by_message_count, R.string.summary_settings_by_message_count_desc,
         "summary message count trigger messages summarize compact operit"),
     control(SettingsPage.AGENT, R.string.summary_settings_message_count_threshold, R.string.summary_settings_message_count_threshold_desc,
