@@ -163,7 +163,7 @@ class AppSettingsToolsTest {
     @Test fun theUserOnlyRuleIsVisibleToTheModelAndDoesNotTouchOtherSettings() {
         val line = AgentSettingsCatalog["subagents_enabled"]!!.describe(defaults)
         assertTrue(line, line.contains("only the user can set it to true"))
-        val userOnly = setOf("subagents_enabled", "permission_mode", "local_model_experimental")
+        val userOnly = setOf("subagents_enabled", "permission_mode", "local_model_experimental", "jadx_mcp")
         assertTrue(AgentSettingsCatalog.all.filter { it.key !in userOnly }.all { it.userOnlyValues.isEmpty() })
         val mixed = tool(defaults.copy(subagentsEnabled = false)).plan(
             args("""{"changes":[{"key":"subagents_enabled","value":"true"},{"key":"show_todo_list","value":"false"}]}"""),

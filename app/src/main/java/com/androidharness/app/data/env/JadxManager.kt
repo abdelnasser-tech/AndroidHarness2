@@ -80,7 +80,7 @@ internal object JadxProvision {
             workspaceRoot,
             File("/storage/emulated/0/Download"),
             File("/storage/emulated/0/Downloads"),
-            prefix.parentFile ?: prefix,
+            if (prefix.name == "linux") prefix.parentFile ?: prefix else prefix,
         ).mapNotNull { runCatching { it.canonicalFile }.getOrNull() }
         return roots.any { file.path == it.path || file.path.startsWith(it.path + File.separator) }
     }
