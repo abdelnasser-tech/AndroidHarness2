@@ -70,6 +70,8 @@ internal object ChatActivityPresentation {
             val format: String? = null,
             /** Local labels derived from this segment's real tool calls. Never provider thoughts. */
             val activityLabels: List<String> = emptyList(),
+            /** Local fallback from visible text or tool intent when no summary returned. Activity, not thoughts. */
+            val fallbackText: String = "",
         ) : Entry {
             /** Reasoning happened but no readable text came back (opaque/private CoT). */
             val opaque: Boolean get() = text.isBlank()
@@ -98,7 +100,9 @@ internal object ChatActivityPresentation {
                     // suppressed entirely. Its tokens still count in work
                     // summary metrics. With activity, it renders as Activity.
                     if (!tinyOpaque || labels.isNotEmpty())
-                        add(Entry.Thought("$key-thinking", thoughtText, message.thinkingMs, tokens, message.generation.state?.format, labels))
+                        add(Entry.Thought("$key-thinking", thoughtText, message.thinkingMs, tokens, message.generation.state?.format, labels,
+                            fallbackText = if (thoughtText.isBlank()) activityFallback(
+                                if (index == answerIndex) "" else message.text, labels) else ""))
                 }
                 if (message.text.isNotBlank() && index != answerIndex) add(Entry.Commentary("$key-commentary", message.text))
                 if (includeTools) segmentCalls.forEach { call ->
@@ -148,10 +152,47 @@ internal object ChatActivityPresentation {
                 "git_status" -> "Checked git status"
                 "git_diff" -> "Read git diff"
                 "git_log", "git_show" -> "Read git history"
+                "todo_write" -> todoLabel(call)
                 else -> call.name.replace('_', ' ').replaceFirstChar { it.uppercase() }
             }.trim()
             if (failed) "$label (failed)" else label
         }.filter { it.isNotBlank() }
+    }
+
+    private fun todoLabel(call: ToolCallData): String {
+        val todos = runCatching {
+            Json.parseToJsonElement(call.argumentsJson).jsonObject["todos"]
+                as? kotlinx.serialization.json.JsonArray
+        }.getOrNull() ?: return "Updated task list"
+        val items = todos.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+        fun field(item: kotlinx.serialization.json.JsonObject, name: String) =
+            (item[name] as? kotlinx.serialization.json.JsonPrimitive)?.content?.trim().orEmpty()
+        val active = items.firstOrNull { field(it, "status") == "in_progress" }
+            ?: items.firstOrNull { field(it, "status") == "pending" }
+        val text = active?.let { field(it, "text") }?.takeIf { it.isNotBlank() }
+        return if (text == null) "Updated task list"
+        else "Updating task list: " + text.replace(Regex("\\s+"), " ").let {
+            if (it.length > 72) it.take(71) + "…" else it }
+    }
+
+    /**
+     * Useful local Activity line when the provider returned reasoning
+     * tokens but no summary text for this segment. Derived only from the
+     * segment's visible assistant text, else its real tool intent.
+     * Never presented as provider thoughts.
+     */
+    fun activityFallback(visibleText: String, labels: List<String>): String {
+        val visible = visibleText.replace(Regex("(?m)^#{1,6}\\s+"), "")
+            .replace("**", "").replace("`", "")
+            .replace(Regex("\\s+"), " ").trim()
+        if (visible.isNotBlank()) {
+            val sentence = Regex("^.*?[.!?](?=\\s|$)").find(visible)?.value ?: visible
+            return if (sentence.length > 180) sentence.take(179).trimEnd() + "…" else sentence
+        }
+        if (labels.isEmpty()) return ""
+        val joined = labels.take(3).joinToString(", ") { it.replaceFirstChar { c -> c.lowercase() } }
+        val line = joined.replaceFirstChar { it.uppercase() }
+        return if (line.endsWith(".")) line else "$line."
     }
 
     fun sources(messages: List<ChatMessage>, limit: Int = 100): List<Source> {

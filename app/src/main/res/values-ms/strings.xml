@@ -723,6 +723,7 @@
     <string name="chat_activity_label">Activity</string>
     <string name="chat_no_summary">No summary returned</string>
     <string name="chat_no_summary_tokens">No summary returned · %1$d reasoning tokens</string>
+    <string name="chat_reasoning_tokens">%1$d token penaakulan</string>
     <string name="chat_thoughts_not_returned">The provider did not return readable thoughts for this reply. The reasoning text is private on this endpoint, so there is nothing to show here.</string>
     <string name="chat_thoughts_not_returned_tokens">The provider did not return readable thoughts for this reply. It used %1$d reasoning tokens, but the reasoning text is private on this endpoint, so there is nothing to show here.</string>
     <string name="chat_thoughts_not_returned_responses">The provider did not return a reasoning summary for this reply, so there is nothing to show here.</string>

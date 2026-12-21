@@ -232,4 +232,39 @@ class ChatActivityPresentationTest {
             ChatActivityPresentation.imageSources(messages),
         )
     }
+
+    @Test fun opaqueSegmentFallbackUsesVisibleTextNotNoSummary() {
+        val todo = call("t", "todo_write", "{\"todos\":[{\"text\":\"Verify mode toggling\",\"status\":\"in_progress\"}]}")
+        val messages = listOf(
+            ChatMessage(Role.ASSISTANT, "Verifying the inline-title fix now: comparing deltas. Extra detail here.",
+                thinking = "", toolCalls = listOf(todo),
+                generation = GenerationMetadata(reasoningTokens = 303), id = "a"),
+            result("t", "ok"))
+        val thought = ChatActivityPresentation.timeline(messages)
+            .filterIsInstance<ChatActivityPresentation.Entry.Thought>().single()
+        assertTrue(thought.opaque)
+        assertEquals("Verifying the inline-title fix now: comparing deltas.", thought.fallbackText)
+        assertEquals(listOf("Updating task list: Verify mode toggling"), thought.activityLabels)
+    }
+
+    @Test fun opaqueSegmentFallbackUsesToolIntentWhenNoVisibleText() {
+        val todo = call("t", "todo_write", "{\"todos\":[{\"text\":\"Verify mode toggling\",\"status\":\"in_progress\"}]}")
+        val messages = listOf(
+            ChatMessage(Role.ASSISTANT, thinking = "", toolCalls = listOf(todo),
+                generation = GenerationMetadata(reasoningTokens = 303), id = "a"),
+            result("t", "ok"))
+        val thought = ChatActivityPresentation.timeline(messages)
+            .filterIsInstance<ChatActivityPresentation.Entry.Thought>().single()
+        assertEquals("Updating task list: Verify mode toggling.", thought.fallbackText)
+        assertFalse(thought.fallbackText.contains("No summary"))
+    }
+
+    @Test fun summaryPresentHasNoFallback() {
+        val messages = listOf(ChatMessage(Role.ASSISTANT, "Visible.", thinking = "Real summary.",
+            generation = GenerationMetadata(reasoningTokens = 303), id = "a"))
+        val thought = ChatActivityPresentation.timeline(messages)
+            .filterIsInstance<ChatActivityPresentation.Entry.Thought>().single()
+        assertEquals("Real summary.", thought.text)
+        assertEquals("", thought.fallbackText)
+    }
 }

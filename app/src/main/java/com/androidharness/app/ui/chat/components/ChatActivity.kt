@@ -136,7 +136,7 @@ internal fun ChatActivity(
     val activityCopy = remember(entries) {
         entries.joinToString("\n\n---\n\n") { entry ->
             when (entry) {
-                is ChatActivityPresentation.Entry.Thought -> com.androidharness.app.core.CopyText.thoughts(entry.text, entry.activityLabels)
+                is ChatActivityPresentation.Entry.Thought -> com.androidharness.app.core.CopyText.thoughts(entry.text.ifBlank { entry.fallbackText }, entry.activityLabels)
                 is ChatActivityPresentation.Entry.Commentary -> entry.text
                 is ChatActivityPresentation.Entry.Tool -> com.androidharness.app.core.CopyText.toolBoth(
                     entry.call.name, entry.call.argumentsJson, entry.result?.text, entry.result?.isError == true)
@@ -170,7 +170,7 @@ internal fun ChatActivity(
                             IconButton(onClick = {
                                 com.androidharness.app.ui.common.copyToClipboard(thoughtContext,
                                     thoughtContext.getString(R.string.copy_thoughts),
-                                    com.androidharness.app.core.CopyText.thoughts(entry.text, entry.activityLabels))
+                                    com.androidharness.app.core.CopyText.thoughts(entry.text.ifBlank { entry.fallbackText }, entry.activityLabels))
                             }, modifier = Modifier.size(32.dp)) {
                                 Icon(Icons.Outlined.ContentCopy, stringResource(R.string.copy_thoughts), Modifier.size(15.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -183,16 +183,20 @@ internal fun ChatActivity(
                         // never retry for one. Tiny segments show only the
                         // local activity derived from real tool calls.
                         // Larger segments get one compact line plus activity.
-                        if (!entry.tinyOpaque) item(key = entry.key + "-opaque") {
-                            val tokens = entry.reasoningTokens?.takeIf { it > 0 }
-                            Text(
-                                if (tokens != null) stringResource(R.string.chat_no_summary_tokens, tokens)
-                                else stringResource(R.string.chat_no_summary),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        // Main content is the local Activity fallback from
+                        // visible text or tool intent, never a bare
+                        // no-summary line. Token count is secondary.
+                        if (entry.fallbackText.isNotBlank()) item(key = entry.key + "-opaque") {
+                            Text(entry.fallbackText, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (!entry.tinyOpaque) entry.reasoningTokens?.takeIf { it > 0 }?.let { tokens ->
+                            item(key = entry.key + "-tokens") {
+                                Text(stringResource(R.string.chat_reasoning_tokens, tokens),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .7f),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                         entry.activityLabels.forEachIndexed { index, label ->
                             item(key = entry.key + "-activity-" + index) {
