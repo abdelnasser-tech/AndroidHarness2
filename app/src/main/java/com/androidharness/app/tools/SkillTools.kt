@@ -23,6 +23,13 @@ class SkillViewTool(
     )
     override val isReadOnly = true
 
+    /** Identity of the skill file view would load, for session dedupe. */
+    fun fingerprint(args: JsonObject, ctx: ToolContext): String? {
+        val name = args["name"]?.jsonPrimitive?.content?.trim() ?: return null
+        val filePath = args["file_path"]?.jsonPrimitive?.content
+        return (ctx.skills ?: store.forWorkspace(ctx.workspace)).viewFingerprint(name, filePath)
+    }
+
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
         val name = args["name"]?.jsonPrimitive?.content?.trim()
             ?: throw ToolFailure("Missing required argument: name")

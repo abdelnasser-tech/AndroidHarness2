@@ -338,10 +338,14 @@ class AgentEngine(
     /** Frozen stable system prompt per session; see [FrozenSystemCache]. */
     private val frozenSystemCache = FrozenSystemCache()
 
+    /** Skill fingerprint last loaded per session scope; unchanged skills load once. */
+    private val sessionSkillLoads = java.util.concurrent.ConcurrentHashMap<String, String>()
+
     /** Drop the frozen system snapshot, e.g. on session deletion. */
     fun invalidateFrozenSystem(sessionId: String) {
         frozenSystemCache.invalidate(sessionId)
         CachePrefixLogger.clearSession(sessionId)
+        sessionSkillLoads.keys.removeIf { it.startsWith("$sessionId|") }
     }
     private val memoryToolNames = com.androidharness.app.data.MemoryRepository.toolNames +
         setOf("memory_write", "memory_read", "memory_search")
@@ -618,6 +622,7 @@ class AgentEngine(
         val requestOptions = options.copy(cacheKey = sessionId)
         var iterations = 0
         val deterministicFailures = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val toolCallCache = TurnToolCallCache()
         // Termination code of the most recent streamed request, and how many
         // times a silent (reasoning-only, no answer) model has been asked to
         // actually produce its answer.
@@ -1104,7 +1109,7 @@ class AgentEngine(
             }
 
             val results = LinkedHashMap<String, ToolResult>()
-            executeCalls(calls, results, deterministicFailures, effectiveMode, sessionAllowedTools, execWorkspace,
+            executeCalls(calls, results, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
                 sessionId, turnId, mode, requestOptions, config, apiKey, roundRegistry, resolveSubagentModel, subagentRuns,
                 emit = { emit(it) },
                 // Side questions see each finished result while the rest still run.
@@ -1419,6 +1424,7 @@ class AgentEngine(
         calls: List<ToolCallData>,
         results: MutableMap<String, ToolResult>,
         deterministicFailures: MutableMap<String, String>,
+        toolCallCache: TurnToolCallCache,
         effectiveMode: PermissionMode,
         sessionAllowedTools: MutableSet<String>,
         execWorkspace: WorkspaceFs,
@@ -1481,7 +1487,7 @@ class AgentEngine(
                     group.map { call ->
                         async {
                             call.id to executeWithFailureGuard(
-                                call, deterministicFailures, effectiveMode, sessionAllowedTools, execWorkspace,
+                                call, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
                                 sessionId, turnId, mode, requestOptions, config, apiKey,
                                 roundRegistry, resolveSubagentModel, serialEmit,
                             )
@@ -1493,7 +1499,7 @@ class AgentEngine(
                 ordinaryIndex++
                 emit(AgentEvent.ToolStarted(first))
                 results[first.id] = executeWithFailureGuard(
-                    first, deterministicFailures, effectiveMode, sessionAllowedTools, execWorkspace,
+                    first, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
                     sessionId, turnId, mode, requestOptions, config, apiKey,
                     roundRegistry, resolveSubagentModel, emit,
                 )
@@ -1690,6 +1696,7 @@ class AgentEngine(
     private suspend fun executeWithFailureGuard(
         call: ToolCallData,
         deterministicFailures: MutableMap<String, String>,
+        toolCallCache: TurnToolCallCache,
         mode: PermissionMode,
         sessionAllowedTools: MutableSet<String>,
         workspace: WorkspaceFs,
@@ -1702,31 +1709,106 @@ class AgentEngine(
         registry: com.androidharness.app.tools.ToolRegistry,
         resolveSubagentModel: (suspend (String) -> SubagentModelResolution)?,
         emitEvent: suspend (AgentEvent) -> Unit,
+        skillScope: String = sessionId,
     ): ToolResult {
-        val signature = toolCallSignature(call)
+        val signature = ReadOnlyToolCallPolicy.signature(call)
+        suspend fun emitResult(result: ToolResult) {
+            emitEvent(AgentEvent.ToolMessageCommitted(ChatMessage(role = Role.TOOL, text = result.output,
+                toolCallId = call.id, toolName = call.name, isError = !result.ok)))
+        }
         deterministicFailures[signature]?.let { previous ->
             val blocked = ToolResult(
                 false,
                 "Blocked unchanged retry: this exact ${call.name} call already failed deterministically. " +
                     "$previous Change the inputs or inspect current state before retrying.",
             )
-            emitEvent(AgentEvent.ToolMessageCommitted(ChatMessage(role = Role.TOOL, text = blocked.output,
-                toolCallId = call.id, toolName = call.name, isError = true)))
+            emitResult(blocked)
             return blocked
         }
-        val result = executeWithPermission(
-            call, mode, sessionAllowedTools, workspace, sessionId, turnId, agentMode,
-            requestOptions, config, apiKey, registry, resolveSubagentModel, emitEvent,
-        )
-        immutableToolFailureHint(result)?.let { deterministicFailures[signature] = it }
-        return result
-    }
+        val tool = registry.get(call.name)
+        val eligible = ReadOnlyToolCallPolicy.eligible(call, tool?.isReadOnly)
 
-    private fun toolCallSignature(call: ToolCallData): String {
-        val normalized = runCatching {
-            Json.parseToJsonElement(call.argumentsJson).toString()
-        }.getOrDefault(call.argumentsJson.trim())
-        return "${call.name}:$normalized"
+        // A skill loads once per session scope. The fingerprint covers the
+        // winning file stamp and content, so an edited skill reloads.
+        var skillKey: String? = null
+        var skillFingerprint: String? = null
+        if (call.name == "skill_view" && tool != null) {
+            val args = runCatching { json.parseToJsonElement(call.argumentsJson).jsonObject }.getOrNull()
+            if (args != null) {
+                val runConfig = kotlin.coroutines.coroutineContext[com.androidharness.app.config.ConfigRunContext]
+                val ctx = ToolContext(workspace, mode == PermissionMode.FULL_ACCESS, sessionId,
+                    configuration = runConfig?.config, skills = runConfig?.skills)
+                skillFingerprint = runCatching {
+                    when (tool) {
+                        is com.androidharness.app.tools.SkillViewTool -> tool.fingerprint(args, ctx)
+                        is com.androidharness.app.tools.ChatAgentSkillTool -> tool.fingerprint(args)
+                        else -> null
+                    }
+                }.getOrNull()
+                if (skillFingerprint != null) {
+                    skillKey = "$skillScope|${workspace.displayPath}|$signature"
+                    if (sessionSkillLoads[skillKey] == skillFingerprint) {
+                        val note = ToolResult(true,
+                            "Deduped: this skill was already loaded in this session and its file is unchanged, " +
+                                "so it was not loaded again. Use the earlier skill instructions in context. " +
+                                "Load a different file_path if you need a supporting file.")
+                        emitResult(note)
+                        return note
+                    }
+                }
+            }
+        }
+
+        suspend fun executeOnce(): ToolResult {
+            val result = executeWithPermission(
+                call, mode, sessionAllowedTools, workspace, sessionId, turnId, agentMode,
+                requestOptions, config, apiKey, registry, resolveSubagentModel, emitEvent,
+            )
+            immutableToolFailureHint(result)?.let { deterministicFailures[signature] = it }
+            if (result.ok && skillKey != null && skillFingerprint != null) {
+                sessionSkillLoads[skillKey] = skillFingerprint
+            }
+            if (!eligible && tool?.isReadOnly == false) {
+                // State may have changed; earlier reads are stale.
+                toolCallCache.invalidate()
+                if (call.name == "skill_manage") {
+                    sessionSkillLoads.keys.removeIf { it.startsWith("$skillScope|") }
+                }
+            }
+            return result
+        }
+
+        if (!eligible) return executeOnce()
+
+        while (true) {
+            when (val decision = toolCallCache.begin(signature)) {
+                is TurnToolCallCache.Decision.Cached -> {
+                    val note = ToolResult(true, TurnToolCallCache.repeatNote(call.name, decision.count))
+                    emitResult(note)
+                    return note
+                }
+                is TurnToolCallCache.Decision.Wait -> {
+                    val first = try { decision.claim.await() } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { null }
+                    if (first?.ok == true) {
+                        val note = ToolResult(true, TurnToolCallCache.repeatNote(call.name, decision.count))
+                        emitResult(note)
+                        return note
+                    }
+                    // First attempt failed; loop to claim or join the next one.
+                }
+                is TurnToolCallCache.Decision.Execute -> {
+                    return try {
+                        val result = executeOnce()
+                        toolCallCache.finish(signature, decision.claim, result)
+                        result
+                    } catch (e: Throwable) {
+                        toolCallCache.abandon(signature, decision.claim, e)
+                        throw e
+                    }
+                }
+            }
+        }
     }
 
     private fun workspaceCall(call: ToolCallData, workspace: WorkspaceFs): ToolCallData {
@@ -2647,6 +2729,8 @@ class AgentEngine(
         )
         var iteration = 0
         var nudged = false
+        val subDeterministicFailures = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val subToolCallCache = TurnToolCallCache()
         // No step cap (user decision): a subagent runs until it answers, fails
         // structurally, or its provider stops responding. long research
         // passes are legitimate, and the parent sees real failures only.
@@ -2791,9 +2875,11 @@ class AgentEngine(
                 ) {
                     ToolResult(false, "${call.name} is not available to subagents.")
                 } else {
-                    val executed = executeWithPermission(
-                        call, permissionMode, sessionAllowedTools, workspace, sessionId, turnId,
-                        if (actionTools) AgentMode.ACT else AgentMode.PLAN, requestOptions, config, apiKey, registry, null, { event -> if (event !is AgentEvent.ToolMessageCommitted) emitEvent(event) },
+                    val executed = executeWithFailureGuard(
+                        call, subDeterministicFailures, subToolCallCache, permissionMode, sessionAllowedTools, workspace, sessionId, turnId,
+                        if (actionTools) AgentMode.ACT else AgentMode.PLAN, requestOptions, config, apiKey, registry, null,
+                        { event -> if (event !is AgentEvent.ToolMessageCommitted) emitEvent(event) },
+                        skillScope = "$sessionId:sub:$parentCallId",
                     )
                     val elapsedMs = System.currentTimeMillis() - subStartedAt
                     if (executed.output.length < 100_000) {

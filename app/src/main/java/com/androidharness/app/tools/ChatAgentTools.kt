@@ -38,6 +38,13 @@ class ChatAgentSkillTool(private val profile: ChatAgentProfile) : Tool {
     override val description = "Read one of this agent's selected instruction-only skills. Scripts, supporting files and unselected skills are unavailable."
     override val parametersSchema = Schema.obj(mapOf("name" to Schema.string("Exact selected skill name.")), required = listOf("name"))
     override val isReadOnly = true
+    fun fingerprint(args: JsonObject): String? {
+        val skill = profile.skills.firstOrNull { it.name == args["name"]?.jsonPrimitive?.contentOrNull } ?: return null
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        digest.update(skill.name.toByteArray(Charsets.UTF_8)); digest.update(0)
+        digest.update(skill.content.toByteArray(Charsets.UTF_8))
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
         val skill = profile.skills.firstOrNull { it.name == args["name"]?.jsonPrimitive?.contentOrNull }
             ?: throw ToolFailure("Choose one of this agent's selected skills: ${profile.skills.joinToString { it.name }}")

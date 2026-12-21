@@ -225,6 +225,41 @@ class SkillStore(
         )
     }
 
+    /**
+     * Cheap identity of what view(name, filePath) would return: winning
+     * layer, folder, file stamp when file-backed, and a content hash.
+     * Lets the engine skip reloading an unchanged skill in one session.
+     */
+    fun viewFingerprint(name: String, filePath: String? = null): String? {
+        val key = resolve(name)
+        if (key.isEmpty() || ".." in key) return null
+        if (key in disabled() || configuration?.skillEnabled(key) == false) return null
+        val winner = pickWinner(findAll(key)) ?: return null
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        fun feed(text: String) { digest.update(text.toByteArray(Charsets.UTF_8)); digest.update(0) }
+        feed(winner.meta.source.name); feed(winner.meta.relativeDir)
+        if (!filePath.isNullOrBlank()) {
+            val cleaned = filePath.trim().replace('\\', '/').trimStart('/')
+            if (".." in cleaned) return null
+            val file = winner.directory?.resolve(cleaned)
+            if (file != null && file.isFile) {
+                feed(file.canonicalPath); feed(file.length().toString()); feed(file.lastModified().toString())
+            } else {
+                val extra = readSupportFile(winner, filePath) ?: return null
+                feed(cleaned); feed(extra)
+            }
+        } else {
+            winner.directory?.let { folder ->
+                val main = folder.resolve("SKILL.md")
+                feed(folder.canonicalPath)
+                if (main.isFile) { feed(main.length().toString()); feed(main.lastModified().toString()) }
+                feed(winner.linkedFiles.joinToString(","))
+            }
+            feed(winner.content)
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     /** When the model loads a command itself, nobody filled in its placeholders, so it is told what they mean. */
     private fun commandNote(content: String): String {
         val parsed = runCatching { SkillParser.parse(content) }.getOrNull() ?: return ""
