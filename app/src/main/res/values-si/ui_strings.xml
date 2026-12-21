@@ -75,6 +75,7 @@
     <string name="ui_completed">"සම්පූර්ණ"</string>
     <string name="ui_pending">"පිරිනැමීම"</string>
     <string name="ui_deferred">"කල් දැමූ"</string>
+    <string name="ui_todo_completed_count">%1$d සම්පූර්ණයි</string>
     <string name="ui_todo_blocked_count">%1$d අවහිරයි</string>
     <string name="ui_todo_deferred_count">%1$d කල් දැමූ</string>
     <string name="ui_sends_after_this_turn">"මෙම පසුපස යැවීම"</string>

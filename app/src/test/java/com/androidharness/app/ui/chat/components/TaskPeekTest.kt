@@ -39,3 +39,18 @@ class TaskPeekTest {
         assertEquals(emptySet<Int>(), TaskPeek.changed(emptyList(), plan))
     }
 }
+
+class TodoPanelTest {
+    @Test fun completedCollapseToCountRow() {
+        val items = (1..25).map { TodoItem("Completed $it", Status.COMPLETED) } + listOf(
+            TodoItem("Verify mode toggling", Status.IN_PROGRESS), TodoItem("Build"), TodoItem("Verify"))
+        val capped = com.androidharness.app.agent.TodoStore.capActive(items)
+        val collapsed = TodoPanel.presentation(capped, showCompleted = false)
+        assertEquals(3, collapsed.activeRows.size)
+        assertEquals(9, collapsed.completedCount)
+        assertTrue(collapsed.completedRows.isEmpty())
+        val expanded = TodoPanel.presentation(capped, showCompleted = true)
+        assertEquals(9, expanded.completedRows.size)
+        assertEquals(25, expanded.completedRows.last().index)
+    }
+}

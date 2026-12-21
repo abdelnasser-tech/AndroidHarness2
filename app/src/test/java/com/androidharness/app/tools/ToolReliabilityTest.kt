@@ -181,6 +181,20 @@ class ToolReliabilityTest {
         assertTrue(summary.output, summary.output.contains("1/2 completed, 1 blocked"))
     }
 
+    @Test fun `todo cap archives oldest completed and rejects stacked active history`() = runBlocking {
+        val store = TodoStore()
+        val completed = (1..25).joinToString(",") { "{\"content\":\"Done $it\",\"status\":\"completed\"}" }
+        val result = TodoWriteTool(store).execute(args("todos" to
+            "[$completed,{\"content\":\"Verify mode toggling\",\"status\":\"in_progress\"},{\"content\":\"Build\"},{\"content\":\"Verify\"}]"), ctx())
+        assertEquals(12, store.todos.value.size)
+        assertTrue(result.output, result.output.contains("9/12 completed, 3 open"))
+        assertTrue(result.output, result.output.contains("Archived 16 oldest completed"))
+        val stacked = (1..13).joinToString(",") { "{\"content\":\"Open $it\"}" }
+        val message = failure(TodoWriteTool(store), args("todos" to "[$stacked]"))
+        assertTrue(message, message.contains("cap is 12"))
+        assertEquals(12, store.todos.value.size)
+    }
+
     @Test fun `empty file paths are rejected and special files are not ordinary files`() = runBlocking {
         for (tool in listOf(FileInfoTool(), WriteFileTool())) {
             val message = failure(tool, args("path" to "", "content" to "oops"))

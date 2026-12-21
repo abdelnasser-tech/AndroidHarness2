@@ -47,7 +47,11 @@ class TodoPromptTest {
 
     @Test fun `carried over list says so`() {
         val items = listOf(TodoItem("Parked", TodoItem.Status.BLOCKED))
-        assertTrue(TodoPrompt.format(items, carriedOver = true).contains("carried over from the previous run"))
+        val carried = TodoPrompt.format(items, carriedOver = true)
+        assertTrue(carried.contains("Only these blocked or deferred items carried over"))
+        assertTrue(carried.contains("Start a fresh list for the new request"))
+        assertTrue(carried.contains("Do not re-add completed history"))
+        assertTrue(carried.contains("at most 12 items"))
         assertFalse(TodoPrompt.format(items).contains("carried over"))
     }
 

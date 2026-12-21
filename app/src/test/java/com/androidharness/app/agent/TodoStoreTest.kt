@@ -18,7 +18,7 @@ class TodoStoreTest {
         assertFalse(store.carriedOver.value)
     }
 
-    @Test fun `open blocked and deferred items carry into the next run`() {
+    @Test fun `only blocked and deferred items carry into the next run`() {
         val store = TodoStore()
         store.beginRun("chat-a")
         val items = listOf(
@@ -30,9 +30,9 @@ class TodoStoreTest {
         store.setAll(items)
         assertFalse(store.carriedOver.value)
         store.beginRun("chat-a")
-        assertEquals(items, store.todos.value)
+        assertEquals(items.drop(2), store.todos.value)
         assertTrue(store.carriedOver.value)
-        store.setAll(items.drop(1))
+        store.setAll(items.drop(2))
         assertFalse(store.carriedOver.value)
     }
 
@@ -66,7 +66,7 @@ class TodoStoreTest {
         val reopened = TodoStore(dir)
         reopened.beginRun("chat-a")
         assertEquals(
-            listOf(TodoItem.Status.COMPLETED, TodoItem.Status.BLOCKED),
+            listOf(TodoItem.Status.BLOCKED),
             reopened.todos.value.map { it.status },
         )
         assertTrue(reopened.carriedOver.value)
@@ -85,6 +85,41 @@ class TodoStoreTest {
         val fresh = TodoStore()
         fresh.restore("chat-a")
         assertEquals("chat-a", fresh.owner.value)
+    }
+
+    @Test fun `28 item device list archives at new request and caps within a turn`() {
+        val items = (1..25).map { TodoItem("Completed $it", TodoItem.Status.COMPLETED) } + listOf(
+            TodoItem("Verify mode toggling and note rendering after the fix", TodoItem.Status.IN_PROGRESS),
+            TodoItem("Build guard v4"),
+            TodoItem("Verify v4"),
+        )
+        assertEquals(28, items.size)
+        val store = TodoStore()
+        store.beginRun("chat-a")
+        val stored = store.setAll(items)
+        assertEquals(TodoStore.MAX_ACTIVE_ITEMS, stored.size)
+        assertEquals(9, stored.count { it.status == TodoItem.Status.COMPLETED })
+        assertEquals("Completed 17", stored.first().content)
+        assertEquals("Completed 25", stored[8].content)
+        assertEquals(items.drop(25), stored.drop(9))
+        store.beginRun("chat-a")
+        assertTrue(store.todos.value.isEmpty())
+        assertFalse(store.carriedOver.value)
+    }
+
+    @Test fun `restore archives prior completed and open items keeping parked`() {
+        val store = TodoStore()
+        store.beginRun("chat-a")
+        store.setAll(listOf(
+            TodoItem("Done", TodoItem.Status.COMPLETED),
+            TodoItem("Open", TodoItem.Status.IN_PROGRESS),
+            TodoItem("Parked", TodoItem.Status.DEFERRED),
+        ))
+        val fresh = TodoStore()
+        fresh.restore("chat-a")
+        assertTrue(fresh.todos.value.isEmpty())
+        store.restore("chat-a")
+        assertEquals(listOf(TodoItem("Parked", TodoItem.Status.DEFERRED)), store.todos.value)
     }
 
     @Test fun `open and parked classification`() {

@@ -75,6 +75,7 @@
     <string name="ui_completed">"Concluído"</string>
     <string name="ui_pending">"Pendente"</string>
     <string name="ui_deferred">"Adiado"</string>
+    <string name="ui_todo_completed_count">%1$d concluídos</string>
     <string name="ui_todo_blocked_count">%1$d bloqueados</string>
     <string name="ui_todo_deferred_count">%1$d adiados</string>
     <string name="ui_sends_after_this_turn">"Envia após este turno"</string>

@@ -75,6 +75,7 @@
     <string name="ui_completed">"已完成"</string>
     <string name="ui_pending">"待處理"</string>
     <string name="ui_deferred">"已延後"</string>
+    <string name="ui_todo_completed_count">已完成 %1$d 項</string>
     <string name="ui_todo_blocked_count">%1$d 項受阻</string>
     <string name="ui_todo_deferred_count">%1$d 項已延後</string>
     <string name="ui_sends_after_this_turn">"本輪結束後傳送"</string>

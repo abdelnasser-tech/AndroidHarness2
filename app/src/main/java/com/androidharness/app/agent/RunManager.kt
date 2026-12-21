@@ -669,10 +669,11 @@ class RunManager(
         }
 
         val live = stateOf(sid)
-        // A fresh user prompt re-injects this session's unfinished task
-        // list (open, blocked, deferred) instead of clearing it; the
-        // store is session-owned so nothing leaks across chats. Resume
-        // and continuation runs keep the live list untouched.
+        // A fresh user prompt archives the prior request's completed and
+        // open items; only blocked or deferred items carry over, for the
+        // agent to restate or drop. The store is session-owned so nothing
+        // leaks across chats. Resume and continuation runs keep the live
+        // list untouched, so archival never happens mid-turn.
         if (!resume && !subagentContinuation && !goalContinuation && !conversation.isChat) todoStore.beginRun(sid)
         val recoveryMessages = if (resume) sessions.messages(sid).filter { it.turnId == turnId } else emptyList()
         RunRecovery.missingResults(sessions.messages(sid)).forEach { sessions.addMessage(sid, it, turnId) }

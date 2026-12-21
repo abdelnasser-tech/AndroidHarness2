@@ -75,6 +75,7 @@
     <string name="ui_completed">"Завершено"</string>
     <string name="ui_pending">"Ожидает"</string>
     <string name="ui_deferred">"Отложено"</string>
+    <string name="ui_todo_completed_count">Выполнено: %1$d</string>
     <string name="ui_todo_blocked_count">%1$d заблокировано</string>
     <string name="ui_todo_deferred_count">%1$d отложено</string>
     <string name="ui_sends_after_this_turn">"Будет отправлено после текущего ответа"</string>

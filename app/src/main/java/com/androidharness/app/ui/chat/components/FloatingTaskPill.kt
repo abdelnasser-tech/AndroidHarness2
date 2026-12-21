@@ -110,6 +110,22 @@ internal object TaskPeek {
         if (before.isEmpty()) emptySet() else after.indices.filter { before.getOrNull(it) != after[it] }.toSet()
 }
 
+/** Panel rows: open and parked work always shows; completed work collapses to one count row. */
+internal object TodoPanel {
+    data class Row(val index: Int, val todo: TodoItem)
+    data class Presentation(val activeRows: List<Row>, val completedRows: List<Row>, val completedCount: Int)
+
+    fun presentation(todos: List<TodoItem>, showCompleted: Boolean): Presentation {
+        val completed = todos.withIndex().filter { it.value.status == TodoItem.Status.COMPLETED }
+        val active = todos.withIndex().filter { it.value.status != TodoItem.Status.COMPLETED }
+        return Presentation(
+            activeRows = active.map { Row(it.index, it.value) },
+            completedRows = if (showCompleted) completed.map { Row(it.index, it.value) } else emptyList(),
+            completedCount = completed.size,
+        )
+    }
+}
+
 /**
  * The agent's task list as a draggable floating pill above the composer. It
  * opens by itself for 5s when the agent writes a new list, then folds back
@@ -328,6 +344,7 @@ internal fun FloatingTaskPill(
     val dragMove by rememberUpdatedState(onDrag)
     val dragEnd by rememberUpdatedState(onDragEnd)
     val touchList by rememberUpdatedState(onTouchList)
+    var showCompleted by remember { mutableStateOf(false) }
     val width = taskPanelWidth()
     val sizeSpec = spring<IntSize>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
 
@@ -357,11 +374,38 @@ internal fun FloatingTaskPill(
                                 Icon(Icons.Default.Remove, stringResource(R.string.ui_collapse_task_list), Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
                             }
                         }
+                        val presentation = TodoPanel.presentation(todos, showCompleted)
                         Column(Modifier.padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            todos.forEachIndexed { index, todo ->
-                                key(index, todo.content) {
-                                    TaskRow(todo, index, first = index == 0, last = index == todos.lastIndex,
-                                        changed = index in changed, changeId = changeId)
+                            presentation.activeRows.forEachIndexed { position, row ->
+                                key(row.index, row.todo.content) {
+                                    TaskRow(row.todo, row.index, first = position == 0,
+                                        last = position == presentation.activeRows.lastIndex && presentation.completedCount == 0,
+                                        changed = row.index in changed, changeId = changeId)
+                                }
+                            }
+                            if (presentation.completedCount > 0) {
+                                Row(Modifier.fillMaxWidth()
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(scheme.surfaceContainerLowest)
+                                    .clickable { showCompleted = !showCompleted }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Box(Modifier.size(18.dp).background(success, CircleShape), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Filled.Check, null, Modifier.size(12.dp), tint = scheme.surface)
+                                    }
+                                    Text(stringResource(R.string.ui_todo_completed_count, presentation.completedCount),
+                                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f))
+                                    Text(if (showCompleted) "-" else "+", style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant)
+                                }
+                            }
+                            presentation.completedRows.forEachIndexed { position, row ->
+                                key(row.index, row.todo.content) {
+                                    TaskRow(row.todo, row.index, first = false,
+                                        last = position == presentation.completedRows.lastIndex,
+                                        changed = row.index in changed, changeId = changeId)
                                 }
                             }
                         }

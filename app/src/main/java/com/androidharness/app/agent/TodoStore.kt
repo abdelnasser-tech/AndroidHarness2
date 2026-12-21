@@ -34,8 +34,12 @@ data class TodoItem(
  * shows todos whose owner is the open session). Lists persist per session
  * (in memory, and on disk when [directory] is given), so open or blocked
  * work survives into the next run and the next process instead of being
- * cleared at run start. A list that is fully completed is dropped at the
- * next run start: a finished list never bleeds into a new prompt.
+ * cleared at run start. At a new user request, completed and open items
+ * from the prior request are archived out of the active list and counts;
+ * only blocked and deferred items carry over, and the agent keeps one
+ * only by restating it in the fresh list for the new request. Archival
+ * happens only at that turn boundary, never mid-turn, so the todo state
+ * in the prompt tail stays stable while a turn runs.
  */
 class TodoStore(private val directory: File? = null) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -60,10 +64,8 @@ class TodoStore(private val directory: File? = null) {
     fun beginRun(sessionId: String) {
         synchronized(lock) {
             val saved = loadLocked(sessionId)
-            val kept = if (saved.isNotEmpty() && saved.all { it.status == TodoItem.Status.COMPLETED }) {
-                saveLocked(sessionId, emptyList())
-                emptyList()
-            } else saved
+            val kept = archiveForNewRequest(saved)
+            if (kept != saved) saveLocked(sessionId, kept)
             _todos.value = kept
             _carriedOver.value = kept.isNotEmpty()
             _owner.value = sessionId
@@ -79,7 +81,10 @@ class TodoStore(private val directory: File? = null) {
         synchronized(lock) {
             val current = _owner.value
             if (current != null && current != sessionId) return
-            _todos.value = loadLocked(sessionId)
+            val saved = loadLocked(sessionId)
+            val kept = archiveForNewRequest(saved)
+            if (kept != saved) saveLocked(sessionId, kept)
+            _todos.value = kept
             _carriedOver.value = false
             _owner.value = sessionId
         }
@@ -90,11 +95,44 @@ class TodoStore(private val directory: File? = null) {
         if (_owner.value == sessionId) _todos.value else loadLocked(sessionId)
     }
 
-    fun setAll(items: List<TodoItem>) {
+    /**
+     * Replaces the whole active list (never merges or appends) and
+     * returns what was stored. Overflow past [MAX_ACTIVE_ITEMS] archives
+     * the oldest completed items first, keeping the most recent ones.
+     */
+    fun setAll(items: List<TodoItem>): List<TodoItem> {
+        val capped = capActive(items)
         synchronized(lock) {
-            _todos.value = items
+            _todos.value = capped
             _carriedOver.value = false
-            _owner.value?.let { saveLocked(it, items) }
+            _owner.value?.let { saveLocked(it, capped) }
+        }
+        return capped
+    }
+
+    companion object {
+        /** Active list cap: enough for one request, never a history scroll. */
+        const val MAX_ACTIVE_ITEMS = 12
+
+        /** Prior-request archival: only parked items carry into a new request. */
+        fun archiveForNewRequest(items: List<TodoItem>): List<TodoItem> =
+            capActive(items.filter { it.status.parked })
+
+        /**
+         * Caps [items] at [MAX_ACTIVE_ITEMS], archiving oldest completed
+         * items first. Callers that must not lose open work reject a list
+         * whose non-completed items alone exceed the cap before storing.
+         */
+        fun capActive(items: List<TodoItem>): List<TodoItem> {
+            if (items.size <= MAX_ACTIVE_ITEMS) return items
+            var excess = items.size - MAX_ACTIVE_ITEMS
+            val kept = items.filter { item ->
+                if (excess > 0 && item.status == TodoItem.Status.COMPLETED) {
+                    excess--
+                    false
+                } else true
+            }
+            return if (kept.size <= MAX_ACTIVE_ITEMS) kept else kept.take(MAX_ACTIVE_ITEMS)
         }
     }
 

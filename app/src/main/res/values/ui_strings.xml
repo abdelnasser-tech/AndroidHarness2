@@ -75,6 +75,7 @@
     <string name="ui_completed">"Completed"</string>
     <string name="ui_pending">"Pending"</string>
     <string name="ui_deferred">"Deferred"</string>
+    <string name="ui_todo_completed_count">%1$d completed</string>
     <string name="ui_todo_blocked_count">%1$d blocked</string>
     <string name="ui_todo_deferred_count">%1$d deferred</string>
     <string name="ui_sends_after_this_turn">"Sends after this turn"</string>

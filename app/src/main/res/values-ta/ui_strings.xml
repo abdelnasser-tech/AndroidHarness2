@@ -75,6 +75,7 @@
     <string name="ui_completed">"முடிக்கப்பட்டது"</string>
     <string name="ui_pending">"நிலுவையில் உள்ளது"</string>
     <string name="ui_deferred">"ஒத்திவைக்கப்பட்டது"</string>
+    <string name="ui_todo_completed_count">%1$d முடிந்தது</string>
     <string name="ui_todo_blocked_count">%1$d தடுக்கப்பட்டது</string>
     <string name="ui_todo_deferred_count">%1$d ஒத்திவைக்கப்பட்டது</string>
     <string name="ui_sends_after_this_turn">"இந்த திருப்பத்திற்குப் பிறகு அனுப்புகிறது"</string>

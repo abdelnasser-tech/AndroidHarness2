@@ -75,6 +75,7 @@
     <string name="ui_completed">"সম্পন্ন"</string>
     <string name="ui_pending">"মুলতুবি"</string>
     <string name="ui_deferred">"স্থগিত"</string>
+    <string name="ui_todo_completed_count">%1$dটি সম্পূর্ণ</string>
     <string name="ui_todo_blocked_count">%1$dটি অবরুদ্ধ</string>
     <string name="ui_todo_deferred_count">%1$dটি স্থগিত</string>
     <string name="ui_sends_after_this_turn">"এই পালা পরে পাঠায়"</string>

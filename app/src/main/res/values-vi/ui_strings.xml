@@ -75,6 +75,7 @@
     <string name="ui_completed">"Đã hoàn thành"</string>
     <string name="ui_pending">"Đang chờ xử lý"</string>
     <string name="ui_deferred">"Đã hoãn"</string>
+    <string name="ui_todo_completed_count">%1$d đã hoàn thành</string>
     <string name="ui_todo_blocked_count">%1$d bị chặn</string>
     <string name="ui_todo_deferred_count">%1$d đã hoãn</string>
     <string name="ui_sends_after_this_turn">"Gửi sau lượt này"</string>

@@ -75,6 +75,7 @@
     <string name="ui_completed">"완료됨"</string>
     <string name="ui_pending">"보류 중"</string>
     <string name="ui_deferred">"연기됨"</string>
+    <string name="ui_todo_completed_count">%1$d개 완료</string>
     <string name="ui_todo_blocked_count">%1$d개 차단됨</string>
     <string name="ui_todo_deferred_count">%1$d개 연기됨</string>
     <string name="ui_sends_after_this_turn">"이번 턴 이후에 보냅니다"</string>

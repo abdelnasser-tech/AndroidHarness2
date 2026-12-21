@@ -21,15 +21,18 @@ object TodoPrompt {
         if (items.isEmpty()) return ""
         return buildString {
             append("Current task list (").append(summary(items))
-            append("; update via todo_write only when a status actually changes; never repeat an unchanged list):\n")
+            append("; update via todo_write only when a status actually changes; never repeat an unchanged list. ")
+            append("This list covers the current request only, at most ")
+            append(TodoStore.MAX_ACTIVE_ITEMS).append(" items; completed history is archived at the next request, do not re-add it):\n")
             for (item in items) {
                 append("- [").append(item.status.name.lowercase()).append("] ")
                     .append(item.content).append('\n')
             }
             if (carriedOver) {
-                append("This list was carried over from the previous run in this session. ")
-                append("Continue it, or replace it with todo_write if the new request is unrelated. ")
-                append("Blocked and deferred items stay parked until their blocker clears or the user revives them.\n")
+                append("Only these blocked or deferred items carried over from the previous request; ")
+                append("completed and open history was archived. Start a fresh list for the new request ")
+                append("with todo_write, restating a carried item only if it is still relevant; ")
+                append("a carried item you omit is dropped. Do not re-add completed history.\n")
             }
             if (roundsWithoutUpdate >= 3 && items.any { it.status.open }) {
                 // No round count in the text: a number that increments every

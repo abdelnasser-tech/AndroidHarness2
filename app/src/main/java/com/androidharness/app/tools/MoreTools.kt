@@ -643,7 +643,10 @@ class TodoWriteTool(
         "in_progress before starting work or delegating it, then completed as each milestone is verified. " +
         "Mark work blocked when it waits on the user or an external blocker, and deferred when it is " +
         "postponed on purpose; blocked and deferred items persist into later runs without holding the " +
-        "turn open. Update before moving to the next task; do not wait until the final answer. " +
+        "turn open. Each new user request starts a fresh list: completed and open history is archived " +
+        "at the turn boundary, only blocked or deferred items carry over, and you keep one only by " +
+        "restating it. Never re-add completed history. At most 12 active items; overflow archives the " +
+        "oldest completed items first. Update before moving to the next task; do not wait until the final answer. " +
         "Reconcile silently: the final answer leads with the task outcome, and task list status is " +
         "at most one short trailing line, never the answer itself unless the user asked for status. " +
         "Replaces the whole list. The todos parameter must be a JSON array like " +
@@ -668,8 +671,14 @@ class TodoWriteTool(
         }
         val items = parseTodos(raw)
             ?: throw ToolFailure("Invalid todos JSON: expected an array of {content, status} objects.")
-        store.setAll(items)
-        return ToolResult(true, "Task list updated (${TodoPrompt.summary(items)}).")
+        val nonCompleted = items.count { it.status != TodoItem.Status.COMPLETED }
+        if (nonCompleted > TodoStore.MAX_ACTIVE_ITEMS) throw ToolFailure(
+            "Task list has $nonCompleted active items; the cap is ${TodoStore.MAX_ACTIVE_ITEMS}. " +
+                "Consolidate milestones for the current request instead of stacking history.")
+        val stored = store.setAll(items)
+        val archived = items.size - stored.size
+        return ToolResult(true, "Task list updated (${TodoPrompt.summary(stored)})." +
+            if (archived > 0) " Archived $archived oldest completed item(s) past the ${TodoStore.MAX_ACTIVE_ITEMS} item cap." else "")
     }
 
     /**

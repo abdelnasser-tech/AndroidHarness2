@@ -75,6 +75,7 @@
     <string name="ui_completed">"เสร็จสิ้น"</string>
     <string name="ui_pending">"รอดำเนินการ"</string>
     <string name="ui_deferred">"เลื่อนแล้ว"</string>
+    <string name="ui_todo_completed_count">เสร็จสมบูรณ์ %1$d รายการ</string>
     <string name="ui_todo_blocked_count">%1$d รายการถูกบล็อก</string>
     <string name="ui_todo_deferred_count">%1$d รายการถูกเลื่อน</string>
     <string name="ui_sends_after_this_turn">"ส่งหลังจากเทิร์นนี้"</string>

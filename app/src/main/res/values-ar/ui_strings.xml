@@ -75,6 +75,7 @@
     <string name="ui_completed">"مكتمل"</string>
     <string name="ui_pending">"معلّق"</string>
     <string name="ui_deferred">"مؤجل"</string>
+    <string name="ui_todo_completed_count">اكتمل %1$d</string>
     <string name="ui_todo_blocked_count">%1$d محظور</string>
     <string name="ui_todo_deferred_count">%1$d مؤجل</string>
     <string name="ui_sends_after_this_turn">"ستُرسل بعد هذه الجولة"</string>
