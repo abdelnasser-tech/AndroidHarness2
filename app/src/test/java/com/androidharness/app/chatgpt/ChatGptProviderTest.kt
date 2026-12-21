@@ -83,9 +83,10 @@ class ChatGptProviderTest {
         val assistant = ChatMessage(Role.ASSISTANT, toolCalls = listOf(ToolCallData("call1", "read_file", "{}",
             responseReasoning = listOf(item), responseProviderId = c.id)))
         val saved = assistant.copy(generation = GenerationMetadata(ProviderMessageState.of(c, "responses", listOf(item)).boundTo(assistant)))
-        val same = provider("").body(c, "sys", listOf(saved), tools, RequestOptions())
+        val history = listOf(saved, ChatMessage(Role.TOOL, "file content", toolCallId = "call1"))
+        val same = provider("").body(c, "sys", history, tools, RequestOptions())
         assertEquals(1, same["input"]!!.jsonArray.count { it.jsonObject["type"]?.jsonPrimitive?.content == "reasoning" })
-        val changed = provider("").body(c.copy(model = "gpt-6-sol"), "sys", listOf(saved), tools, RequestOptions())
+        val changed = provider("").body(c.copy(model = "gpt-6-sol"), "sys", history, tools, RequestOptions())
         assertFalse(changed["input"]!!.jsonArray.any { it.jsonObject["type"]?.jsonPrimitive?.content == "reasoning" })
     }
 

@@ -325,7 +325,7 @@ internal object AgentSettingsCatalog {
             SettingKind.Range(0.1, 0.95, RangeUnit.COUNT),
             "Fraction of available context that triggers a conversation summary, 0.1 to 0.95, default 0.75. " +
                 "The trigger is capped so reply headroom remains. Messages since the last compaction summary can trigger sooner when that trigger is on.",
-            R.string.summary_settings_token_threshold, "summary compact compaction summarize context threshold ratio percent fraction autocompact",
+            R.string.summary_settings_token_threshold, "summary compact compaction summarize context threshold ratio percent autocompact",
             read = { it.summaryTokenThreshold.toString() }, write = { r, v -> r.setSummaryTokenThreshold(v.toFloat()) }),
         AgentSetting("summary_by_message_count", R.string.summary_settings_by_message_count, SettingsPage.AGENT, SettingKind.Toggle,
             "Also trigger a conversation summary by message count, counting messages since the last compaction summary. " +
