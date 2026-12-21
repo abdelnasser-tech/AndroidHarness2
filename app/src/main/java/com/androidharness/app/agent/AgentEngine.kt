@@ -1127,9 +1127,7 @@ class AgentEngine(
             }
 
             if (loopStage == LoopGuardStage.ANSWER_ONLY && calls.isNotEmpty()) {
-                val verdict = loopGuard.observeRound(text.toString(), thinking.toString(), calls, emptyMap())
-                emit(AgentEvent.Notice("Loop guard stopped this turn: " + verdict.note))
-                emit(AgentEvent.Finished("Loop guard: model kept calling tools after answer-only escalation. Summarize from evidence above or retry with a changed strategy."))
+                stopAnswerOnlyIgnored(loopGuard, text.toString(), thinking.toString(), calls) { emit(it) }
                 break
             }
             val results = LinkedHashMap<String, ToolResult>()
@@ -1149,26 +1147,9 @@ class AgentEngine(
                 working += toolMessage(call, result).withImagesResolved().let { if (visionAvailable) it else it.withImageText() }
                 emit(AgentEvent.ToolFinished(call.id, result))
             }
-            run {
-                val readOnlyNames = calls.mapNotNull { call ->
-                    roundRegistry.get(call.name)?.takeIf { it.isReadOnly }?.name
-                }.toSet()
-                val verdict = loopGuard.observeRound(text.toString(), thinking.toString(), calls, results, readOnlyNames)
-                if (verdict.stage != LoopGuardStage.NONE) {
-                    loopStage = verdict.stage
-                    loopNote = verdict.note
-                    emit(AgentEvent.Notice("Loop guard " + verdict.stage.name.lowercase().replace('_', ' ') + ": " + verdict.note))
-                } else if (loopStage == LoopGuardStage.STEER) {
-                    // Progress or a clean round clears steering, answer-only persists until answered.
-                    loopStage = LoopGuardStage.NONE
-                    loopNote = ""
-                }
-            }
-            if (loopStage == LoopGuardStage.STOP) {
-                emit(AgentEvent.Finished("Loop guard stopped this turn after repeated no-progress rounds. " + loopNote +
-                    " Summarize from evidence above or retry with a changed strategy."))
-                break
-            }
+            val loopOutcome = observeLoopRound(loopGuard, loopStage, loopNote, text.toString(), thinking.toString(), calls, results, roundRegistry) { emit(it) }
+            loopStage = loopOutcome.first; loopNote = loopOutcome.second
+            if (loopStage == LoopGuardStage.STOP) break
             // Tell the model what the answer still needs before it writes one.
             // These checks used to run only after a finished answer, so a whole
             // reply streamed in and was then pulled back for more research,
@@ -1447,6 +1428,30 @@ class AgentEngine(
                 followUps = followUps.items,
             ),
         ).let { it.copy(generation = it.generation.copy(state = responseState?.boundTo(it))) }
+    }
+
+
+    private suspend fun stopAnswerOnlyIgnored(guard: LoopGuard, text: String, thinking: String,
+        calls: List<ToolCallData>, emit: suspend (AgentEvent) -> Unit) {
+        val verdict = guard.observeRound(text, thinking, calls, emptyMap())
+        emit(AgentEvent.Notice("Loop guard stopped this turn: " + verdict.note))
+        emit(AgentEvent.Finished("Loop guard: model kept calling tools after answer-only escalation. Summarize from evidence above or retry with a changed strategy."))
+    }
+
+    private suspend fun observeLoopRound(guard: LoopGuard, stage: LoopGuardStage, note: String,
+        text: String, thinking: String, calls: List<ToolCallData>, results: Map<String, ToolResult>,
+        registry: ToolRegistry, emit: suspend (AgentEvent) -> Unit): Pair<LoopGuardStage, String> {
+        val readOnlyNames = calls.mapNotNull { call -> registry.get(call.name)?.takeIf { it.isReadOnly }?.name }.toSet()
+        val verdict = guard.observeRound(text, thinking, calls, results, readOnlyNames)
+        var nextStage = stage; var nextNote = note
+        if (verdict.stage != LoopGuardStage.NONE) {
+            nextStage = verdict.stage; nextNote = verdict.note
+            emit(AgentEvent.Notice("Loop guard " + verdict.stage.name.lowercase().replace('_', ' ') + ": " + verdict.note))
+        } else if (stage == LoopGuardStage.STEER) { nextStage = LoopGuardStage.NONE; nextNote = "" }
+        if (nextStage == LoopGuardStage.STOP) emit(AgentEvent.Finished(
+            "Loop guard stopped this turn after repeated no-progress rounds. " + nextNote +
+                " Summarize from evidence above or retry with a changed strategy."))
+        return nextStage to nextNote
     }
 
     private fun toolMessage(call: ToolCallData, result: ToolResult) = ChatMessage(
