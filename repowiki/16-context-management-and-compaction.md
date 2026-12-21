@@ -175,3 +175,8 @@ Sources: [app/src/main/java/com/androidharness/app/agent/ContextHygiene.kt](../a
 - `app/src/main/java/com/androidharness/app/ui/chat/components/ChatThinkingMetrics.kt`
 - `app/src/main/java/com/androidharness/app/core/ChatThinkingMetrics.kt`
 - `app/src/main/java/com/androidharness/app/data/SessionRepository.kt`
+
+
+## Cache-first compaction rules
+
+The message-count trigger never fires below half the summary ratio threshold: compacting a mostly empty window pays a cold summary plus a prefix reset and saves nothing. Same-model compaction replays the exact main request prefix (frozen system, tools, history as sent) with one trailing summarize instruction, routing pinned to the main class and retention preserved, so the summary request is mostly cache hits; tool calls in the reply are rejected and a transcript fallback runs once for failures a transcript can fix. A different summary model keeps the transcript path with chunks and summary target scaled to its window. Estimates anchor to the last provider-counted input tokens plus the serialized delta, with a learned chars-per-token ratio per provider and model persisted in settings. Hysteresis blocks a second auto-compaction within four rounds unless the provider overflows or the hard ceiling is reached, and repeat cuts retain half as much. Stable context sections (environment, deferred tool index, identity, memory) are committed into history once per byte version; only true per-round deltas ride the ephemeral tail.

@@ -32,6 +32,8 @@ data class McpServerConfig(
     /** Static request headers for http/sse (e.g. manually supplied API keys). */
     val headers: Map<String, String> = emptyMap(),
     @kotlinx.serialization.Transient val deviceLocal: Boolean = false,
+    /** Installed plugin folder for plugin servers; launch cwd and root env derive from it. */
+    @kotlinx.serialization.Transient val pluginRoot: String = "",
 ) {
     val isRemote: Boolean get() = type == "http" || type == "sse"
 }

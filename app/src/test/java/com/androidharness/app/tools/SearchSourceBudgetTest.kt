@@ -1,6 +1,7 @@
 package com.androidharness.app.tools
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -108,14 +109,16 @@ class SearchSourceBudgetTest {
         assertTrue(budget.claim(listOf(hit("https://a.test/y#bottom"))).isEmpty())
     }
 
-    @Test fun depthCopiesExposeTheirLimitAndAutoHasNone() {
+    @Test fun depthCopiesExposeTheirLimitAndAutoHasNone() = kotlinx.coroutines.runBlocking {
         val client = okhttp3.OkHttpClient()
         val base = WebSearchTool(client)
         assertTrue(base.forDepth(com.androidharness.app.data.SearchDepth.AUTO).budget() == null)
+        // The limit rides the configuration note, not the frozen schema.
         val instant = base.forDepth(com.androidharness.app.data.SearchDepth.INSTANT)
-        assertTrue(instant.description.contains("at most 5 distinct sources"))
+        assertFalse(instant.description.contains("distinct sources"))
+        assertTrue(instant.configurationNote().contains("at most 5 distinct sources"))
         val max = base.forDepth(com.androidharness.app.data.SearchDepth.MAX_RESEARCH)
-        assertTrue(max.description.contains("at most 100 distinct sources"))
+        assertTrue(max.configurationNote().contains("at most 100 distinct sources"))
     }
 
     @Test fun autoReportsRepeatedResultsWithoutLimitingTheSearch() {

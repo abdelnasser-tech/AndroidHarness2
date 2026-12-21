@@ -29,9 +29,10 @@ class HistoryCompactorTest {
             val text = messages.single().text; inputs += text
             flowOf(StreamEvent.TextDelta(if (text.contains("keep-me")) "Keep /workspace/keep-me" else "Keep goal"), StreamEvent.Done("stop"))
         })
-        assertTrue(inputs.size >= 4)
-        // 32k context: output budget 4000, chunk limit (32000 - 4000 - 1024) / 3.
-        assertTrue(inputs.all { it.length <= 8_992 })
+        assertTrue(inputs.size >= 3)
+        // Chunk size scales with the summary window: at 32k context with a
+        // 4000 token reply budget it is far larger than the old fixed cap.
+        assertTrue(inputs.all { it.length <= HistoryCompactor.chunkChars(32_000, 4_000, 3.0) })
         assertTrue(inputs.any { it.contains("Tool call shell") && it.contains("/workspace/keep-me") })
         assertTrue(result.contains("/workspace/keep-me"))
     }
@@ -254,8 +255,10 @@ class HistoryCompactorTest {
         }, config, "key",
             listOf(ChatMessage(role = Role.USER, text = "x".repeat(300_000))),
             1_000_000, "sid")
-        assertTrue(inputs.all { it.length <= HistoryCompactor.MAX_LARGE_INPUT_CHARS })
-        assertTrue(inputs.size <= 4)
+        // A 1M window takes the whole transcript in one request instead of
+        // fixed 160k chunks plus merge rounds.
+        assertEquals(1, inputs.size)
+        assertTrue(inputs.single().length > HistoryCompactor.MAX_LARGE_INPUT_CHARS)
     }
 
     @Test fun `oversized summary gets one compression pass over the summary only`() = runBlocking {
@@ -276,22 +279,23 @@ class HistoryCompactorTest {
             calls++
             flowOf(StreamEvent.TextDelta("s".repeat(60_000)), StreamEvent.Done("stop"))
         }, history = listOf(ChatMessage(role = Role.USER, text = "small history")))
-        assertEquals(HistoryCompactor.MAX_ACCEPTED_SUMMARY_CHARS, result.length)
+        assertEquals(HistoryCompactor.acceptedSummaryChars(32_000), result.length)
         assertEquals(2, calls)
     }
 
     @Test fun `request cap counts compression requests`() = runBlocking {
         var calls = 0
-        // 12 chunks at the 32k-context limit, each summary oversized, so each
-        // chunk also spends a compression request: 24 attempts in all, and
-        // the merge request that would be the 25th is never sent.
+        // Many chunks at an 8k-context limit, each summary oversized, so
+        // each chunk also spends a compression request and the cap stops
+        // the run at 24 sends in total.
         val e = runCatching {
-            compact(provider { messages ->
+            HistoryCompactor.summarize(provider { messages ->
                 calls++
                 if (messages.single().text.contains("Compress this summary"))
                     flowOf(StreamEvent.TextDelta("short"), StreamEvent.Done("stop"))
                 else flowOf(StreamEvent.TextDelta("s".repeat(25_000)), StreamEvent.Done("stop"))
-            }, history = listOf(ChatMessage(role = Role.USER, text = "x".repeat(100_000))))
+            }, config, "key",
+                listOf(ChatMessage(role = Role.USER, text = "x".repeat(400_000))), 8_192, "sid")
         }.exceptionOrNull()
         assertTrue(e?.message.orEmpty().contains("${HistoryCompactor.MAX_REQUESTS} summary requests"))
         assertEquals(HistoryCompactor.MAX_REQUESTS, calls)
@@ -307,11 +311,12 @@ class HistoryCompactorTest {
                 return flowOf(StreamEvent.TextDelta("summary"), StreamEvent.Done("stop"))
             }
         }
-        // Many chunks; the first chunk spends two attempts (dial rejected,
-        // plain retry), so the cap stops the run at 24 sends in total.
+        // Many chunks at an 8k-context limit; the first chunk spends two
+        // attempts (dial rejected, plain retry), so the cap stops the run
+        // at 24 sends in total.
         val e = runCatching {
             HistoryCompactor.summarize(p, config, "key",
-                listOf(ChatMessage(role = Role.USER, text = "x".repeat(250_000))), 32_000, "sid")
+                listOf(ChatMessage(role = Role.USER, text = "x".repeat(500_000))), 8_192, "sid")
         }.exceptionOrNull()
         assertTrue(e?.message.orEmpty().contains("${HistoryCompactor.MAX_REQUESTS} summary requests"))
         assertEquals(HistoryCompactor.MAX_REQUESTS, calls)
@@ -354,8 +359,9 @@ class HistoryCompactorTest {
         }, history = listOf(ChatMessage(role = Role.USER, text = "small history")))
         assertEquals("short summary", result)
         assertEquals(2, calls)
-        // Collection stopped at the 96,000 char guard (plus the short prompt).
-        assertTrue(compressionInput.length <= 96_000 + 300)
+        // Collection stopped at the stream guard (plus the short prompt).
+        assertTrue(compressionInput.length <=
+            HistoryCompactor.acceptedSummaryChars(32_000) * 3 + 300)
     }
 
     @Test fun `oversized compression stream is accepted capped, never failed for size`() = runBlocking {
@@ -364,7 +370,7 @@ class HistoryCompactorTest {
             calls++
             flowOf(StreamEvent.TextDelta("s".repeat(200_000)), StreamEvent.Done("stop"))
         }, history = listOf(ChatMessage(role = Role.USER, text = "small history")))
-        assertEquals(HistoryCompactor.MAX_ACCEPTED_SUMMARY_CHARS, result.length)
+        assertEquals(HistoryCompactor.acceptedSummaryChars(32_000), result.length)
         assertEquals(2, calls)
     }
 
@@ -384,5 +390,114 @@ class HistoryCompactorTest {
         assertEquals(listOf(
             com.androidharness.app.data.MetaReasoningSummary.CONCISE,
             com.androidharness.app.data.MetaReasoningSummary.DETAILED), seen)
+    }
+
+    @Test fun `warm summary replays the exact main prefix with pinned routing`() = runBlocking {
+        val tools = listOf(ToolSchema("shell", "Run a command",
+            kotlinx.serialization.json.buildJsonObject { }))
+        val mainMessages = listOf(
+            ChatMessage(role = Role.USER, text = "goal"),
+            ChatMessage(role = Role.ASSISTANT, text = "working"),
+            ChatMessage(role = Role.USER, text = "latest retained question"),
+        )
+        val mainOptions = RequestOptions(maxOutputTokens = 32_768, thinking = ThinkingLevel.HIGH,
+            cacheKey = "sid", cacheClass = "code", metaCacheRetention24h = true, temperature = 0.7)
+        var seenSystem: String? = null
+        var seenMessages: List<ChatMessage> = emptyList()
+        var seenTools: List<ToolSchema> = emptyList()
+        var seenOptions: RequestOptions? = null
+        val p = object : LlmProvider {
+            override fun streamChat(config: ProviderConfig, apiKey: String, systemPrompt: String,
+                messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions): Flow<StreamEvent> {
+                seenSystem = systemPrompt; seenMessages = messages
+                seenTools = tools; seenOptions = options
+                return flowOf(StreamEvent.TextDelta("warm summary"), StreamEvent.Done("stop"))
+            }
+        }
+        val result = HistoryCompactor.summarize(p, config, "key", mainMessages.dropLast(1),
+            262_144, "sid",
+            warm = HistoryCompactor.WarmPrefix("frozen system", tools, mainMessages, mainOptions,
+                retainedAnchor = HistoryCompactor.retainedAnchor(mainMessages.last())))
+        assertEquals("warm summary", result)
+        assertEquals("frozen system", seenSystem)
+        assertEquals(tools, seenTools)
+        // Exact main prefix, then one trailing summarize instruction.
+        assertEquals(mainMessages, seenMessages.dropLast(1))
+        val instruction = seenMessages.last().text
+        assertTrue(instruction.contains("Do not call any tools"))
+        assertTrue(instruction.contains("latest retained question"))
+        // Routing pinned to the main class, diagnostics class compaction,
+        // retention and generation parameters faithful to the main turn.
+        assertEquals("compaction", seenOptions?.cacheClass)
+        assertEquals("code", seenOptions?.cacheRoutingClass)
+        assertEquals(true, seenOptions?.metaCacheRetention24h)
+        assertEquals(ThinkingLevel.HIGH, seenOptions?.thinking)
+        assertEquals(32_768, seenOptions?.maxOutputTokens)
+        assertEquals(0.7, seenOptions?.temperature)
+        assertEquals("sid", seenOptions?.cacheKey)
+        assertEquals(false, seenOptions?.forceThinkingOff)
+    }
+
+    @Test fun `warm tool calls are rejected and fall back to the transcript`() = runBlocking {
+        var calls = 0
+        val p = object : LlmProvider {
+            override fun streamChat(config: ProviderConfig, apiKey: String, systemPrompt: String,
+                messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions): Flow<StreamEvent> {
+                calls++
+                return if (tools.isNotEmpty())
+                    flowOf(StreamEvent.ToolCallReady(ToolCallData("x", "shell", "{}")), StreamEvent.Done("tool_calls"))
+                else flowOf(StreamEvent.TextDelta("transcript summary"), StreamEvent.Done("stop"))
+            }
+        }
+        val messages = listOf(ChatMessage(role = Role.USER, text = "goal"))
+        val result = HistoryCompactor.summarize(p, config, "key", messages, 262_144, "sid",
+            warm = HistoryCompactor.WarmPrefix("system",
+                listOf(ToolSchema("shell", "Run", kotlinx.serialization.json.buildJsonObject { })),
+                messages, RequestOptions(cacheClass = "main")))
+        assertEquals("transcript summary", result)
+        assertEquals(2, calls)
+    }
+
+    @Test fun `warm overflow falls back to chunked transcript`() = runBlocking {
+        var calls = 0
+        val p = object : LlmProvider {
+            override fun streamChat(config: ProviderConfig, apiKey: String, systemPrompt: String,
+                messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions): Flow<StreamEvent> {
+                calls++
+                return if (tools.isNotEmpty())
+                    flowOf(StreamEvent.Failure("prompt is too long: 300000 tokens > 262144 maximum", code = 400))
+                else flowOf(StreamEvent.TextDelta("transcript summary"), StreamEvent.Done("stop"))
+            }
+        }
+        val messages = listOf(ChatMessage(role = Role.USER, text = "goal"))
+        val result = HistoryCompactor.summarize(p, config, "key", messages, 262_144, "sid",
+            warm = HistoryCompactor.WarmPrefix("system",
+                listOf(ToolSchema("shell", "Run", kotlinx.serialization.json.buildJsonObject { })),
+                messages, RequestOptions(cacheClass = "main")))
+        assertEquals("transcript summary", result)
+        assertEquals(2, calls)
+    }
+
+    @Test fun `summary sizing scales with the summary model window`() {
+        assertEquals(4_000, HistoryCompactor.summaryTargetChars(32_000))
+        assertEquals(12_000, HistoryCompactor.summaryTargetChars(192_000))
+        assertEquals(16_000, HistoryCompactor.summaryTargetChars(1_000_000))
+        // Accepted cap stays close to the target.
+        assertEquals(18_000, HistoryCompactor.acceptedSummaryChars(192_000))
+        // Chunk chars grow with the window instead of stopping at 160k.
+        assertTrue(HistoryCompactor.chunkChars(1_000_000, 16_384, 3.0) > 1_000_000)
+        assertTrue(HistoryCompactor.chunkChars(32_000, 4_000, 3.0) in 60_000..80_000)
+        assertTrue(HistoryCompactor.sameWire(config, config.copy()))
+        assertFalse(HistoryCompactor.sameWire(config, config.copy(model = "other")))
+        assertFalse(HistoryCompactor.sameWire(config, config.copy(type = ProviderType.ANTHROPIC)))
+        assertFalse(HistoryCompactor.sameWire(config, config.copy(baseUrl = "https://api.example.com/v1")))
+    }
+
+    @Test fun `capped summary keeps head and tail`() {
+        val text = "HEAD" + "x".repeat(10_000) + "NEXT STEPS"
+        val capped = HistoryCompactor.capSummary(text, 1_000)
+        assertEquals(1_000, capped.length)
+        assertTrue(capped.startsWith("HEAD"))
+        assertTrue(capped.endsWith("NEXT STEPS"))
     }
 }

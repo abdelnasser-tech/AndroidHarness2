@@ -34,7 +34,7 @@ object ContextHygiene {
      * hard caps below so context cannot grow without limit.
      */
     const val TRUNCATION_STEP = 10
-    const val IMAGE_STEP = 2
+    const val IMAGE_STEP = 4
 
     /** Hard cap on chars of stale-but-not-yet-truncated tool output kept full. */
     const val MAX_STALE_FULL_CHARS = 400_000

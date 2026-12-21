@@ -38,6 +38,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.outlined.Block
+import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -131,6 +133,8 @@ internal fun FloatingTaskDock(sessionKey: String?, todos: List<TodoItem>) {
     var peeking by remember(sessionKey) { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     val allDone = todos.isNotEmpty() && todos.all { it.status == TodoItem.Status.COMPLETED }
+    // Completed plus blocked/deferred is settled: nothing is left to do now.
+    val settled = todos.isNotEmpty() && todos.none { it.status.open }
     var lingering by remember(sessionKey) { mutableStateOf(false) }
     val now = { android.os.SystemClock.uptimeMillis() }
 
@@ -157,8 +161,8 @@ internal fun FloatingTaskDock(sessionKey: String?, todos: List<TodoItem>) {
         peeking = false
     }
     // A finished list says so for a moment, then the pill leaves.
-    LaunchedEffect(allDone, peekUntil) {
-        if (!allDone) { lingering = false; return@LaunchedEffect }
+    LaunchedEffect(settled, peekUntil) {
+        if (!settled) { lingering = false; return@LaunchedEffect }
         lingering = true
         delay(maxOf(peekUntil - now(), 0L) + (if (announce != null) TaskPeek.ANNOUNCE_MS else 0L) + TaskPeek.DONE_MS)
         lingering = false
@@ -172,7 +176,7 @@ internal fun FloatingTaskDock(sessionKey: String?, todos: List<TodoItem>) {
         if (expanded) { pinned = false; peeking = false }
         else if (now() - dismissedAt > 400) pinned = true
     }
-    val visible = todos.isNotEmpty() && (!allDone || lingering || pinned)
+    val visible = todos.isNotEmpty() && (!settled || lingering || pinned)
 
     val density = LocalDensity.current
     val keyboardOpen = WindowInsets.ime.getBottom(density) > 0
@@ -193,10 +197,18 @@ internal fun FloatingTaskDock(sessionKey: String?, todos: List<TodoItem>) {
         ?: shownTodos.firstOrNull { it.status == TodoItem.Status.PENDING }
     val finishedTask = announce?.text
     val allCompleted = stringResource(R.string.ui_all_tasks_completed)
-    val label = finishedTask ?: if (allDone || active == null) allCompleted else active.content
+    val blockedCount = shownTodos.count { it.status == TodoItem.Status.BLOCKED }
+    val deferredCount = shownTodos.count { it.status == TodoItem.Status.DEFERRED }
+    val settledLabel = when {
+        allDone -> allCompleted
+        blockedCount > 0 -> stringResource(R.string.ui_todo_blocked_count, blockedCount)
+        deferredCount > 0 -> stringResource(R.string.ui_todo_deferred_count, deferredCount)
+        else -> allCompleted
+    }
+    val label = finishedTask ?: if (settled || active == null) settledLabel else active.content
     // One width for the whole list, fitting its longest name: a pill window that changes size
     // has to move to stay in place, and that move shows as a shake.
-    val pillSize = taskPillSize(shownTodos.map { it.content } + allCompleted)
+    val pillSize = taskPillSize(shownTodos.map { it.content } + allCompleted + settledLabel)
     val gap = with(density) { 16.dp.roundToPx() }
     val edge = with(density) { 16.dp.roundToPx() }
     val topInset = maxOf(WindowInsets.safeDrawing.getTop(density), ViewCompat.getRootWindowInsets(LocalView.current)
@@ -303,8 +315,14 @@ internal fun FloatingTaskPill(
     val density = LocalDensity.current
     val done = todos.count { it.status == TodoItem.Status.COMPLETED }
     val allDone = done == todos.size
-    val summary = stringResource(R.string.ui_of_completed, done.toString(), todos.size.toString())
-    val headerSummary = stringResource(R.string.task_list_header_count, done, todos.size)
+    val blocked = todos.count { it.status == TodoItem.Status.BLOCKED }
+    val deferred = todos.count { it.status == TodoItem.Status.DEFERRED }
+    val parkedSuffix = buildString {
+        if (blocked > 0) append(", ").append(stringResource(R.string.ui_todo_blocked_count, blocked))
+        if (deferred > 0) append(", ").append(stringResource(R.string.ui_todo_deferred_count, deferred))
+    }
+    val summary = stringResource(R.string.ui_of_completed, done.toString(), todos.size.toString()) + parkedSuffix
+    val headerSummary = stringResource(R.string.task_list_header_count, done, todos.size) + parkedSuffix
     val progress by animateFloatAsState(done.toFloat() / todos.size, expressiveSpatialSpec(), label = "Task ring progress")
     val dragStart by rememberUpdatedState(onDragStart)
     val dragMove by rememberUpdatedState(onDrag)
@@ -498,8 +516,14 @@ private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, c
         TodoItem.Status.COMPLETED -> R.string.ui_completed
         TodoItem.Status.IN_PROGRESS -> R.string.ui_in_progress
         TodoItem.Status.PENDING -> R.string.ui_pending
+        TodoItem.Status.BLOCKED -> R.string.ui_blocked
+        TodoItem.Status.DEFERRED -> R.string.ui_deferred
     })
-    val base = if (todo.status == TodoItem.Status.IN_PROGRESS) scheme.secondaryContainer else scheme.surfaceContainerLowest
+    val base = when (todo.status) {
+        TodoItem.Status.IN_PROGRESS -> scheme.secondaryContainer
+        TodoItem.Status.BLOCKED -> scheme.tertiaryContainer
+        else -> scheme.surfaceContainerLowest
+    }
     // A changed row glows and pops, then settles into its normal color.
     val glow = remember { androidx.compose.animation.Animatable(base) }
     val pop = remember { Animatable(1f) }
@@ -546,6 +570,8 @@ private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, c
                     }
                     TodoItem.Status.IN_PROGRESS -> MorphingStatusBadge(WorkState.Running, Icons.Outlined.PlayArrow, size = 18.dp, showOutcome = false)
                     TodoItem.Status.PENDING -> Box(Modifier.size(18.dp).border(1.5.dp, scheme.outlineVariant, CircleShape))
+                    TodoItem.Status.BLOCKED -> Icon(Icons.Outlined.Block, null, Modifier.size(16.dp), tint = scheme.tertiary)
+                    TodoItem.Status.DEFERRED -> Icon(Icons.Outlined.Pause, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
                 }
             }
         }
@@ -556,6 +582,8 @@ private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, c
                 TodoItem.Status.COMPLETED -> scheme.onSurfaceVariant
                 TodoItem.Status.IN_PROGRESS -> scheme.onSecondaryContainer
                 TodoItem.Status.PENDING -> scheme.onSurface
+                TodoItem.Status.BLOCKED -> scheme.onTertiaryContainer
+                TodoItem.Status.DEFERRED -> scheme.onSurfaceVariant
             },
             modifier = Modifier.weight(1f))
     }

@@ -30,7 +30,7 @@ object WorkspaceToolRouting {
             (tool.parametersSchema["properties"] as? JsonObject).orEmpty() + ("workspace_id" to buildJsonObject {
                 put("type", "string")
                 put("description", "Selected workspace id. Omit for the primary workspace. Paths are relative to this workspace.")
-                putJsonArray("enum") { selected.bindings.forEach { add(it.id) } }
+                putJsonArray("enum") { selected.bindings.map { it.id }.sorted().forEach { add(it) } }
             }),
         )))
     }

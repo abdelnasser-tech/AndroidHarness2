@@ -59,6 +59,8 @@ object ReasoningMapping {
      */
     val PROTECTED_META_KEYS = setOf(
         "prompt_cache_key", "prompt_cache_retention", "safety_identifier", "user", "metadata",
+        "session_id", "model", "system", "instructions", "systemInstruction",
+        "tools", "messages", "input", "contents",
     )
 
     /**
@@ -69,10 +71,18 @@ object ReasoningMapping {
      * resurrect it at strip level 3. An emptied reasoning object is dropped.
      */
     fun mergeProtected(body: JsonObject, patch: JsonObject, stripReasoningSummary: Boolean = false): JsonObject {
-        val result = merge(body, patch).toMutableMap()
-        PROTECTED_META_KEYS.forEach { key ->
-            val original = body[key]
-            if (original == null) result.remove(key) else result[key] = original
+        val merged = merge(body, patch)
+        // Rebuild in the original body order so a protected key the patch
+        // removed or rewrote returns at its original index, not appended
+        // at the end where it would shift the serialized bytes. New
+        // non-protected keys follow in sorted patch order (see merge).
+        val result = LinkedHashMap<String, JsonElement>()
+        body.forEach { (key, value) ->
+            if (key in PROTECTED_META_KEYS) result[key] = value
+            else merged[key]?.let { result[key] = it }
+        }
+        merged.forEach { (key, value) ->
+            if (key !in result && key !in PROTECTED_META_KEYS) result[key] = value
         }
         if (stripReasoningSummary) {
             val reasoning = result["reasoning"] as? JsonObject
@@ -84,10 +94,15 @@ object ReasoningMapping {
         return JsonObject(result)
     }
 
-    /** Recursive JSON merge; explicit null removes a field. */
+    /**
+     * Recursive JSON merge; explicit null removes a field. Patch keys are
+     * applied in sorted order at every level: CEL map iteration order is
+     * not a contract, and nondeterministic key order in the request body
+     * defeats raw-body prefix matching at gateways.
+     */
     fun merge(body: JsonObject, patch: JsonObject): JsonObject {
         val result = body.toMutableMap()
-        patch.forEach { (key, value) ->
+        patch.entries.sortedBy { it.key }.forEach { (key, value) ->
             when {
                 value == JsonNull -> result.remove(key)
                 value is JsonObject -> result[key] = merge(result[key] as? JsonObject ?: JsonObject(emptyMap()), value)

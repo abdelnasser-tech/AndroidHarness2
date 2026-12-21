@@ -42,13 +42,13 @@ class GoalJudgeTest {
         assertEquals(GoalJudge.MAX_GOAL_CHARS, (GoalJudge.command("y".repeat(9_000)) as GoalJudge.Command.Set).text.length)
     }
 
-    @Test fun `warm check options record aside, pin main routing, and skip 24h retention`() {
+    @Test fun `warm check options record aside, pin main routing, and preserve 24h retention`() {
         val captured = RequestOptions(cacheClass = "code", metaCacheRetention24h = true)
         val warm = GoalJudge.warmOptions(captured)
         assertEquals("aside", warm.cacheClass)
         assertEquals("code", warm.cacheRoutingClass)
-        assertFalse(warm.metaCacheRetention24h)
-        assertFalse(PromptCachePolicy.wantsRetention(warm.cacheClass, enabled = true))
+        assertTrue(warm.metaCacheRetention24h)
+        assertTrue(PromptCachePolicy.wantsRetention(warm))
         assertEquals("aside", CacheDiagnostics(cacheClass = warm.cacheClass).sanitized().cacheClass)
         assertEquals(warm, GoalJudge.warmOptions(warm))
     }
@@ -222,5 +222,41 @@ class GoalJudgeTest {
         assertTrue(text.contains("Next: Add dark mode"))
         assertTrue(GoalJudge.isResume(GoalJudge.resume("Build the site")))
         assertFalse(GoalJudge.isResume("Goal resumed.\nI did a thing\nand more\n\nKeep working toward the goal: x"))
+    }
+
+    @Test fun `judge prompt carries open and parked todos`() {
+        val todos = listOf(
+            TodoItem("Write the parser", TodoItem.Status.COMPLETED),
+            TodoItem("Wire the UI", TodoItem.Status.IN_PROGRESS),
+            TodoItem("Needs an API key", TodoItem.Status.BLOCKED),
+            TodoItem("Polish later", TodoItem.Status.DEFERRED),
+        )
+        val prompt = GoalJudge.prompt("ship it", emptyList(), todos = todos)
+        assertTrue(prompt.contains("Task list for this chat (1/4 completed, 1 blocked, 1 deferred, 1 open)"))
+        assertTrue(prompt.contains("[in_progress] Wire the UI"))
+        assertTrue(prompt.contains("[blocked] Needs an API key"))
+        assertTrue(prompt.contains("[deferred] Polish later"))
+        assertTrue(prompt.contains("never \"met\""))
+        assertFalse(GoalJudge.prompt("ship it", emptyList()).contains("Task list for this chat"))
+    }
+
+    @Test fun `open todos block met but blocked and deferred do not`() {
+        val met = GoalVerdict(GoalVerdict.Outcome.MET, "Evidence shows it works.")
+        val open = listOf(TodoItem("Wire the UI", TodoItem.Status.PENDING))
+        val gated = GoalJudge.applyTodoGate(met, open)
+        assertEquals(GoalVerdict.Outcome.CONTINUE, gated.outcome)
+        assertTrue(gated.reason.contains("Wire the UI"))
+        assertTrue(gated.next.contains("blocked, deferred, or completed"))
+        val improve = GoalVerdict(GoalVerdict.Outcome.IMPROVE, "Reached.", "Polish")
+        assertEquals(GoalVerdict.Outcome.CONTINUE, GoalJudge.applyTodoGate(improve, open).outcome)
+        val parked = listOf(
+            TodoItem("Needs an API key", TodoItem.Status.BLOCKED),
+            TodoItem("Polish later", TodoItem.Status.DEFERRED),
+            TodoItem("Done", TodoItem.Status.COMPLETED),
+        )
+        assertEquals(met, GoalJudge.applyTodoGate(met, parked))
+        assertEquals(met, GoalJudge.applyTodoGate(met, emptyList()))
+        val blocked = GoalVerdict(GoalVerdict.Outcome.BLOCKED, "Needs the user.")
+        assertEquals(blocked, GoalJudge.applyTodoGate(blocked, open))
     }
 }

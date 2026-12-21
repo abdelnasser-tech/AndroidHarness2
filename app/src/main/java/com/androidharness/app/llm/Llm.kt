@@ -18,6 +18,7 @@ import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -69,6 +70,88 @@ data class ProviderConfig(
  * or doubling a slash. Origin checks trim the same way.
  */
 internal fun canonicalBaseUrl(baseUrl: String): String = baseUrl.trim().trimEnd('/')
+
+/**
+ * Endpoint spelling for identity hashes and routing registries: scheme
+ * and host lowercased, default port removed, trailing slashes removed,
+ * path case preserved. Equivalent spellings of one endpoint
+ * ("HTTPS://API.Example.com:443/v1/" vs "https://api.example.com/v1")
+ * must hash identically, or reasoning-state replay, downgrade records,
+ * and cache identity all treat one warm endpoint as two cold ones.
+ * Unparseable values fall back to the trimmed, slash-stripped form.
+ */
+internal fun canonicalEndpoint(baseUrl: String): String {
+    val trimmed = baseUrl.trim()
+    val url = trimmed.toHttpUrlOrNull() ?: return trimmed.trimEnd('/')
+    val defaultPort = if (url.scheme == "https") 443 else 80
+    val port = if (url.port == defaultPort) "" else ":${url.port}"
+    val path = url.encodedPath.trimEnd('/')
+    return "${url.scheme}://${url.host}$port$path"
+}
+
+/**
+ * Canonical top-level JSON field order for every provider wire:
+ * model, cache key, system or instructions, tools, messages, then
+ * generation and cache scalars last in alphabetical order. Some
+ * gateways hash or prefix-match the raw request body, and field order
+ * that drifts with option combinations (a scalar present one turn,
+ * absent the next) shifts every byte after it. One fixed order makes
+ * the serialized prefix a function of the prefix content only.
+ * Tool parameter schemas are deep-sorted by key for the same reason:
+ * schema construction order must not change the wire bytes.
+ */
+internal object CanonicalRequestOrder {
+    private val HEAD = listOf(
+        "model", "prompt_cache_key", "session_id",
+        "system", "instructions", "systemInstruction",
+        "tools", "messages", "input", "contents",
+    )
+
+    fun apply(body: JsonObject): JsonObject {
+        val sortedTools = (body["tools"] as? JsonArray)?.let { tools ->
+            JsonArray(tools.map { tool ->
+                val obj = tool as? JsonObject ?: return@map tool
+                JsonObject(obj.mapValues { (key, value) ->
+                    when {
+                        key == "parameters" || key == "input_schema" || key == "parametersJsonSchema" ->
+                            deepSort(value)
+                        key == "function" && value is JsonObject -> JsonObject(
+                            value.mapValues { (fnKey, fnValue) ->
+                                if (fnKey == "parameters") deepSort(fnValue) else fnValue
+                            },
+                        )
+                        key == "functionDeclarations" && value is JsonArray -> JsonArray(
+                            value.map { decl ->
+                                val declObj = decl as? JsonObject ?: return@map decl
+                                JsonObject(declObj.mapValues { (declKey, declValue) ->
+                                    if (declKey == "parametersJsonSchema" || declKey == "parameters") {
+                                        deepSort(declValue)
+                                    } else declValue
+                                })
+                            },
+                        )
+                        else -> value
+                    }
+                })
+            })
+        }
+        val entries = body.entries.map { (key, value) ->
+            key to if (key == "tools" && sortedTools != null) sortedTools else value
+        }
+        val head = HEAD.mapNotNull { key -> entries.firstOrNull { it.first == key } }
+        val tail = entries.filter { it.first !in HEAD }.sortedBy { it.first }
+        return JsonObject((head + tail).toMap())
+    }
+
+    /** Recursive key sort for schema objects; array order is preserved. */
+    fun deepSort(element: JsonElement): JsonElement = when (element) {
+        is JsonObject -> JsonObject(
+            element.entries.sortedBy { it.key }.associate { it.key to deepSort(it.value) },
+        )
+        is JsonArray -> JsonArray(element.map(::deepSort))
+        else -> element
+    }
+}
 
 data class ToolSchema(
     val name: String,
@@ -161,22 +244,33 @@ data class RequestOptions(
 
     fun applyReasoningMapping(config: ProviderConfig, body: JsonObject): JsonObject {
         val resolved = resolveThinking(config)
-        val custom = resolved.customConfig ?: return body
+        val custom = resolved.customConfig
+            ?: return CanonicalRequestOrder.apply(withoutProviderOrder(config, body))
         ReasoningMapping.validate(custom, config, com.androidharness.app.agent.ThinkingSpecs.forProvider(config,
             modelCatalogs[config.id]?.firstOrNull { it.id == config.model }))
         val expression = requireNotNull(resolved.requestMapping) { "No inherited reasoning mapping is available. Add a CEL mapping." }
         val patch = ReasoningMapping.evaluate(expression, requireNotNull(resolved.customLevel))
-        // On the exact Meta origin (either wire) a CEL mapping must not
-        // rewrite cache routing or the safety identity, and must not
-        // resurrect fields a 400 strip removed. Elsewhere the mapping
-        // keeps full control, as before.
-        val exactMeta = PromptCachePolicy.supportsMetaCacheFields(config.type, config.baseUrl) ||
-            (config.type == ProviderType.ANTHROPIC && PromptCachePolicy.isMetaMessages(config.baseUrl))
-        return if (exactMeta) {
-            ReasoningMapping.mergeProtected(body, patch, stripReasoningSummary = cacheStrip >= 3)
-        } else {
-            ReasoningMapping.merge(body, patch)
-        }
+        // A CEL mapping must never rewrite cache routing, the safety
+        // identity, the model, or the cached prefix itself (system,
+        // tools, messages), and must not resurrect fields a 400 strip
+        // removed. Reasoning and generation fields stay fully mappable.
+        val merged = ReasoningMapping.mergeProtected(body, patch, stripReasoningSummary = cacheStrip >= 3)
+        return CanonicalRequestOrder.apply(withoutProviderOrder(config, merged))
+    }
+
+    /**
+     * OpenRouter provider.order pins an upstream order and disables the
+     * sticky routing session_id provides, splitting the prompt cache
+     * across upstreams. It is never sent, even if a CEL mapping adds it.
+     */
+    private fun withoutProviderOrder(config: ProviderConfig, body: JsonObject): JsonObject {
+        if (!PromptCachePolicy.isOpenRouter(config.baseUrl)) return body
+        val provider = body["provider"] as? JsonObject ?: return body
+        if (!provider.containsKey("order")) return body
+        val trimmed = provider - "order"
+        return JsonObject(body.toMutableMap().apply {
+            if (trimmed.isEmpty()) remove("provider") else put("provider", JsonObject(trimmed))
+        })
     }
 }
 

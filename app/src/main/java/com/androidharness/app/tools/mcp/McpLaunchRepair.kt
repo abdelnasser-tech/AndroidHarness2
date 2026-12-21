@@ -12,77 +12,186 @@ import java.io.File
  * Runtime self-heal for already-installed source plugins.
  *
  * Install-time adaptation rewrites a source checkout whose MCP launcher needs
- * a built dist runtime to the published npm package. Plugins installed before
- * that repair existed still carry the local launcher in their manifest, and
- * the manifest cannot be mutated without breaking the plugin digest check.
- * So the same repair runs again at launch time, in memory only: when a node
- * launcher inside a plugin folder cannot run because the script, the built
- * dist, or node_modules dependencies are missing, and the folder's
- * package.json names a published package, run that package through npx.
+ * a built dist runtime to the published npm package, but only when the bundle
+ * declares that form or the origin is npm. Plugins installed before that rule
+ * may still carry a guessed registry spec (private-journal-mcp@2.0.2, which
+ * 404s) or a local launcher in their manifest, and the manifest cannot be
+ * mutated without breaking the plugin digest check. So the same repair runs
+ * again at load time, in memory only, before trust hashing: a guessed spec
+ * from a GitHub origin becomes the github: form, and a local launcher with a
+ * declared published form runs that package through npx.
  */
 object McpLaunchRepair {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val packageName = Regex("(@[a-z0-9._-]+/)?[a-z0-9._-]+")
     private val packageVersion = Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?")
+    private val githubRepo = Regex("[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+")
 
     data class Result(val config: McpServerConfig, val note: String? = null)
 
-    fun repair(config: McpServerConfig): Result {
+    fun repair(
+        config: McpServerConfig,
+        pluginRoot: File? = null,
+        originKind: String = "",
+        originTarget: String = "",
+    ): Result {
         if (config.isRemote) return Result(config)
-        val command = config.command.substringAfterLast('/')
-        // npx github:... without -y can hang on an install prompt with no TTY.
-        if (command == "npx" && config.args.any { it.startsWith("github:") } && "-y" !in config.args) {
-            return Result(config.copy(args = listOf("-y") + config.args),
-                "Added -y so npx does not wait on an install prompt.")
+        val root = pluginRoot?.takeIf { it.isDirectory }
+            ?: config.pluginRoot.takeIf(String::isNotBlank)?.let(::File)?.takeIf { it.isDirectory }
+            ?: listOf("CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT")
+                .firstNotNullOfOrNull { config.env[it] }?.let(::File)?.takeIf { it.isDirectory }
+            ?: scriptFile(config)?.let(::pluginRoot)
+        var current = if (root == null) config else withRoot(config, root)
+        val notes = mutableListOf<String>()
+
+        repairGuessedSpec(current, root, originKind, originTarget)?.let { (repaired, note) ->
+            current = repaired
+            notes += note
         }
-        if (command !in setOf("node", "nodejs")) return Result(config)
-        val scriptArg = config.args.firstOrNull { it.endsWith(".mjs") || it.endsWith(".js") || it.endsWith(".cjs") }
-            ?: return Result(config)
-        val script = File(scriptArg)
-        if (!script.isAbsolute) return Result(config)
-        val root = pluginRoot(script) ?: return Result(config)
-        val pkg = readJson(root.resolve("package.json")) ?: return Result(config)
-        if (pkg["private"]?.jsonPrimitive?.contentOrNull == "true") return Result(config)
+
+        val command = current.command.substringAfterLast('/')
+        // npx github:... without -y can hang on an install prompt with no TTY.
+        if (command == "npx" && current.args.any { it.startsWith("github:") } && "-y" !in current.args) {
+            current = current.copy(args = listOf("-y") + current.args)
+            notes += "Added -y so npx does not wait on an install prompt."
+        }
+        if (command !in setOf("node", "nodejs")) {
+            return Result(current, notes.joinToString(" ").takeIf(String::isNotBlank))
+        }
+        val script = scriptFile(current) ?: return Result(current, notes.joinToString(" ").takeIf(String::isNotBlank))
+        val bundle = root ?: pluginRoot(script)
+            ?: return Result(current, notes.joinToString(" ").takeIf(String::isNotBlank))
+        val pkg = readJson(bundle.resolve("package.json"))
+            ?: return Result(current, notes.joinToString(" ").takeIf(String::isNotBlank))
+        if (pkg["private"]?.jsonPrimitive?.contentOrNull == "true") {
+            return Result(current, notes.joinToString(" ").takeIf(String::isNotBlank))
+        }
         val name = pkg["name"]?.jsonPrimitive?.contentOrNull?.takeIf { packageName.matches(it) }
-            ?: return Result(config)
+            ?: return Result(current, notes.joinToString(" ").takeIf(String::isNotBlank))
         val version = pkg["version"]?.jsonPrimitive?.contentOrNull?.takeIf { packageVersion.matches(it) }
-            ?: return Result(config)
+            ?: return Result(current, notes.joinToString(" ").takeIf(String::isNotBlank))
         val publishedFiles = (pkg["files"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
         val hasBin = pkg["bin"] != null
-        if ("dist" !in publishedFiles && !hasBin) return Result(config)
-
-        val scriptMissing = !script.isFile
-        val distMissing = "dist" in publishedFiles && !root.resolve("dist").isDirectory
-        val deps = (pkg["dependencies"] as? JsonObject)?.keys.orEmpty()
-        val depsMissing = deps.isNotEmpty() && !root.resolve("node_modules").isDirectory
-        if (!scriptMissing && !distMissing) return Result(config)
-
-        // Only rewrite when the bundle itself declares the published npx
-        // form in mcp.json. Guessing a registry package breaks plugins
-        // that are GitHub-only, such as episodic-memory and
-        // private-journal-mcp, which have no published npm package.
-        val fallbackArgs = fallbackArgs(root, name) ?: return Result(config)
-        val reason = when {
-            scriptMissing -> "launcher script is missing"
-            distMissing -> "source bundle has no built dist runtime"
-            else -> "source bundle has no built dist runtime"
+        if ("dist" !in publishedFiles && !hasBin) {
+            return Result(current, notes.joinToString(" ").takeIf(String::isNotBlank))
         }
-        return Result(
-            config.copy(command = "npx", args = fallbackArgs),
-            "Plugin MCP $reason, so the published $name@$version npm package will run instead.",
-        )
+        val scriptMissing = !script.isFile
+        val distMissing = "dist" in publishedFiles && !bundle.resolve("dist").isDirectory
+        if (!scriptMissing && !distMissing) {
+            return Result(current, notes.joinToString(" ").takeIf(String::isNotBlank))
+        }
+        // Only rewrite when the bundle itself declares the published npx
+        // form, or the plugin came from npm. Guessing a registry package
+        // breaks plugins that are GitHub-only, such as episodic-memory and
+        // private-journal-mcp, which have no published npm package.
+        val fallbackArgs = declaredNpxArgs(bundle, name)
+            ?: if (originKind == "npm") listOf("-y", "$name@$version") else null
+            ?: return Result(current, notes.joinToString(" ").takeIf(String::isNotBlank))
+        val reason = if (scriptMissing) "launcher script is missing" else "source bundle has no built dist runtime"
+        notes += "Plugin MCP $reason, so the published $name@$version npm package will run instead."
+        return Result(current.copy(command = "npx", args = fallbackArgs), notes.joinToString(" "))
+    }
+
+    /**
+     * A stored npx name@version spec that install-time adaptation guessed
+     * for a GitHub-origin plugin becomes npx github:owner/repo, unless the
+     * bundle itself declares the registry form.
+     */
+    private fun repairGuessedSpec(
+        config: McpServerConfig,
+        root: File?,
+        originKind: String,
+        originTarget: String,
+    ): Pair<McpServerConfig, String>? {
+        if (root == null || originKind != "github") return null
+        val repo = originTarget.removeSuffix(".git").takeIf { githubRepo.matches(it) } ?: return null
+        val command = config.command.substringAfterLast('/')
+        if (command != "npx") return null
+        val pkg = readJson(root.resolve("package.json")) ?: return null
+        val name = pkg["name"]?.jsonPrimitive?.contentOrNull?.takeIf { packageName.matches(it) } ?: return null
+        val version = pkg["version"]?.jsonPrimitive?.contentOrNull?.takeIf { packageVersion.matches(it) }
+        val guessed = config.args.firstOrNull { it == name || (version != null && it == "$name@$version") }
+            ?: return null
+        if (declaredNpxArgs(root, name) != null) return null
+        val args = config.args.map { if (it == guessed) "github:$repo" else it }
+        val withYes = if ("-y" in args || "--yes" in args) args else listOf("-y") + args
+        return config.copy(args = withYes) to
+            "Replaced the guessed npm package $guessed with github:$repo, where this plugin actually lives."
+    }
+
+    /** The npx form the bundle itself declares for [name], if any. */
+    private fun declaredNpxArgs(root: File, name: String): List<String>? {
+        val documents = listOf("mcp.json", ".mcp.json", ".claude-plugin/plugin.json",
+            ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "plugin.json")
+        for (path in documents) {
+            val doc = readJson(root.resolve(path)) ?: continue
+            val servers = (doc["mcpServers"] as? JsonObject) ?: (doc["servers"] as? JsonObject)
+                ?: (doc["mcp"] as? JsonObject) ?: continue
+            for (value in servers.values) {
+                val server = value as? JsonObject ?: continue
+                if (server["command"]?.jsonPrimitive?.contentOrNull != "npx") continue
+                val args = (server["args"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                    ?: continue
+                if (args.any { it == name || it.startsWith("$name@") }) {
+                    return if ("-y" in args || "--yes" in args) args else listOf("-y") + args
+                }
+            }
+        }
+        return null
+    }
+
+    /** Plugin root env, the way hooks already receive it. */
+    private fun withRoot(config: McpServerConfig, root: File): McpServerConfig {
+        val env = config.env.toMutableMap()
+        env.putIfAbsent("CLAUDE_PLUGIN_ROOT", root.absolutePath)
+        env.putIfAbsent("PLUGIN_ROOT", root.absolutePath)
+        return config.copy(env = env, pluginRoot = root.absolutePath)
+    }
+
+    /** The plugin folder a config belongs to, when it can be derived. */
+    fun rootOf(config: McpServerConfig): File? =
+        config.pluginRoot.takeIf(String::isNotBlank)?.let(::File)?.takeIf { it.isDirectory }
+            ?: listOf("CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT")
+                .firstNotNullOfOrNull { config.env[it] }?.let(::File)?.takeIf { it.isDirectory }
+            ?: scriptFile(config)?.let(::pluginRoot)
+
+    /**
+     * A plain unsupported reason when the plugin bundle's own dependencies
+     * include a native package with no Android build and it is not already
+     * installed, so the server is never spawned into a doomed install.
+     */
+    fun unsupportedReason(config: McpServerConfig): String? {
+        if (config.isRemote) return null
+        val root = rootOf(config) ?: return null
+        val pkg = readJson(root.resolve("package.json")) ?: return null
+        val deps = (pkg["dependencies"] as? JsonObject)?.keys.orEmpty()
+        val native = McpFailurePolicy.nativeDependencies(deps)
+        if (native.isEmpty()) return null
+        // Only judge servers that run this bundle's own code or package.
+        val name = pkg["name"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val ownServer = scriptFile(config)?.let { pluginRoot(it) == root } == true ||
+            config.args.any { it == name || it.startsWith("$name@") || it.startsWith("github:") }
+        if (!ownServer) return null
+        val installed = native.all { root.resolve("node_modules/$it").isDirectory }
+        return if (installed) null else McpFailurePolicy.nativeReason(native)
     }
 
     /** True when a node launcher will install dependencies on first launch. */
     fun needsInstall(config: McpServerConfig): Boolean {
         if (config.isRemote || config.command.substringAfterLast('/') !in setOf("node", "nodejs")) return false
-        val scriptArg = config.args.firstOrNull { it.endsWith(".mjs") || it.endsWith(".js") || it.endsWith(".cjs") } ?: return false
-        val script = File(scriptArg)
-        if (!script.isAbsolute) return false
-        val root = pluginRoot(script) ?: return false
+        val script = scriptFile(config) ?: return false
+        val root = pluginRoot(script) ?: rootOf(config) ?: return false
         val pkg = readJson(root.resolve("package.json")) ?: return false
         val deps = (pkg["dependencies"] as? JsonObject)?.keys.orEmpty()
         return deps.isNotEmpty() && !root.resolve("node_modules").isDirectory
+    }
+
+    private fun scriptFile(config: McpServerConfig): File? {
+        if (config.command.substringAfterLast('/') !in setOf("node", "nodejs")) return null
+        val scriptArg = config.args.firstOrNull {
+            it.endsWith(".mjs") || it.endsWith(".js") || it.endsWith(".cjs")
+        } ?: return null
+        return File(scriptArg).takeIf { it.isAbsolute }
     }
 
     /** Walks up from the launcher script to the folder holding package.json and plugin.json. */
@@ -94,18 +203,6 @@ object McpLaunchRepair {
                 (current.resolve("plugin.json").isFile || current.resolve(".claude-plugin/plugin.json").isFile)
             ) return current
             dir = current.parentFile
-        }
-        return null
-    }
-
-    private fun fallbackArgs(root: File, packageName: String): List<String>? {
-        val doc = readJson(root.resolve("mcp.json")) ?: readJson(root.resolve(".mcp.json")) ?: return null
-        val servers = (doc["mcpServers"] as? JsonObject) ?: return null
-        for (value in servers.values) {
-            val server = value as? JsonObject ?: continue
-            if (server["command"]?.jsonPrimitive?.contentOrNull != "npx") continue
-            val args = (server["args"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: continue
-            if (args.any { it == packageName || it.startsWith("$packageName@") }) return args
         }
         return null
     }

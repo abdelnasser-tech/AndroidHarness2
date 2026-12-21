@@ -189,6 +189,10 @@ object PluginManifest {
             val pkg = Json.parseToJsonElement(text(root.resolve("package.json"), 16 * 1024 * 1024)).jsonObject
             if (pkg["scripts"]?.jsonObject?.keys?.any { it in setOf("install", "postinstall", "preinstall", "prepare") } == true)
                 warnings += "This package declares npm installation scripts. They are not run when the plugin installs."
+            val native = com.androidharness.app.tools.mcp.McpFailurePolicy.nativeDependencies(
+                (pkg["dependencies"] as? JsonObject)?.keys.orEmpty())
+            if (native.isNotEmpty() && mcp?.fields?.isNotEmpty() == true)
+                warnings += com.androidharness.app.tools.mcp.McpFailurePolicy.nativeReason(native)
         }
         return PluginContents(name, version, description, instructions, skillNames.sorted(), mcp?.fields?.keys.orEmpty().toList(),
             hooks, needsRuntime, warnings.distinct(), agents.sorted(), commandHooks, value["format"]?.string() ?: "AndroidHarness", runtimes,
@@ -197,7 +201,13 @@ object PluginManifest {
 
     fun digest(root: File): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
-        root.walkTopDown().filter { it.isFile }.sortedBy { it.relativeTo(root).invariantSeparatorsPath }.forEach { file ->
+        // Runtime-generated folders (node_modules from a first-launch
+        // dependency install, caches) never carry bundle content and are
+        // skipped at extraction, so they stay out of the digest: otherwise
+        // a server installing its own dependencies would poison its plugin.
+        root.walkTopDown()
+            .onEnter { it == root || it.name !in PluginArchives.SKIPPED }
+            .filter { it.isFile }.sortedBy { it.relativeTo(root).invariantSeparatorsPath }.forEach { file ->
             val relative = file.relativeTo(root).invariantSeparatorsPath
             path(root, relative)
             digest.update(relative.toByteArray()); digest.update(0.toByte())

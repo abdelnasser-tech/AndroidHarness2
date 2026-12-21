@@ -105,6 +105,8 @@ object GoalJudge {
     private const val MAX_FIELD_CHARS = 600
     private const val MAX_PARTS = 8
     private const val MAX_PART_CHARS = 80
+    private const val MAX_TODOS = 30
+    private const val MAX_TODO_CHARS = 200
 
     private const val KICKOFF_NOTE =
         "This is a goal. Keep working until it is fully done, across as many turns as it takes. After each of " +
@@ -205,6 +207,7 @@ object GoalJudge {
         parts: List<GoalPart> = emptyList(),
         keepImproving: Boolean = false,
         focus: List<String> = emptyList(),
+        todos: List<TodoItem> = emptyList(),
     ): String = buildString {
         append("<goal_check>\n")
         append("You are checking whether the goal below has been reached. You are not the agent doing the work: do ")
@@ -225,6 +228,17 @@ object GoalJudge {
         if (parts.isNotEmpty()) {
             append("\nParts named by the previous check. Keep these names and order, and add a part only when the goal needs it:\n")
             parts.forEach { append("- ").append(it.name).append('\n') }
+        }
+        if (todos.isNotEmpty()) {
+            append("\nTask list for this chat (").append(TodoPrompt.summary(todos)).append("):\n")
+            todos.take(MAX_TODOS).forEach {
+                append("- [").append(it.status.name.lowercase()).append("] ")
+                    .append(it.content.take(MAX_TODO_CHARS)).append('\n')
+            }
+            append("Open pending or in_progress items mean the goal is not met yet: answer \"continue\" ")
+            append("(or \"blocked\" when the agent needs the user), never \"met\". Blocked or deferred items ")
+            append("do not by themselves prevent \"met\"; judge whether the goal is reached without them, ")
+            append("and name them in \"reason\" when they matter.\n")
         }
         append("\nReply with one JSON object and nothing else:\n")
         append("{\"verdict\": \"met\" | \"continue\" | \"blocked\"")
@@ -322,6 +336,24 @@ object GoalJudge {
             else name to (runCatching { part["done"]?.jsonPrimitive?.booleanOrNull }.getOrNull() ?: false)
         }.distinctBy { it.first.lowercase() }.take(MAX_PARTS)
         return GoalVerdict(outcome, reason, field("next").take(MAX_FIELD_CHARS), parts, field("changed").take(MAX_FIELD_CHARS))
+    }
+
+    /**
+     * Deterministic backstop behind the prompt rule: a met or improve
+     * verdict cannot stand while pending or in_progress items remain.
+     * Blocked and deferred items never downgrade a verdict.
+     */
+    fun applyTodoGate(verdict: GoalVerdict, todos: List<TodoItem>): GoalVerdict {
+        val open = TodoClosure.openItems(todos)
+        if (open.isEmpty()) return verdict
+        if (verdict.outcome != GoalVerdict.Outcome.MET && verdict.outcome != GoalVerdict.Outcome.IMPROVE) return verdict
+        val names = open.joinToString("; ") { it.content.take(MAX_TODO_CHARS) }
+        return verdict.copy(
+            outcome = GoalVerdict.Outcome.CONTINUE,
+            reason = "Open task list items remain: $names. ${verdict.reason}".take(MAX_FIELD_CHARS),
+            next = "Finish the open items, or mark each one blocked, deferred, or completed with evidence: $names"
+                .take(MAX_FIELD_CHARS),
+        )
     }
 
     /** What /goal and its toggles accept after the command. */

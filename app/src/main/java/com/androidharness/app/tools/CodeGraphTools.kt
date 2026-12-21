@@ -9,8 +9,12 @@ import kotlinx.serialization.json.jsonPrimitive
 
 private fun CodeGraphCommandResult.asToolResult(): ToolResult = ToolResult(ok, output)
 
+// No isAvailable override: availability flips (indexing finishing, Linux
+// environment installing) used to insert or remove these schemas and
+// break the cached prefix. The schemas stay stable, deferred until
+// loaded, and a call while unavailable fails gracefully in the manager.
+
 class CodeGraphExploreTool(private val codeGraph: CodeGraphManager) : Tool {
-    override fun isAvailable(ctx: ToolContext): Boolean = codeGraph.isAvailable(ctx.workspace)
     override val name = "codegraph_explore"
     override val description =
         "Explore an indexed codebase with CodeGraph. Returns relevant symbols' current source plus caller/callee paths. " +
@@ -29,7 +33,6 @@ class CodeGraphExploreTool(private val codeGraph: CodeGraphManager) : Tool {
 }
 
 class CodeGraphNodeTool(private val codeGraph: CodeGraphManager) : Tool {
-    override fun isAvailable(ctx: ToolContext): Boolean = codeGraph.isAvailable(ctx.workspace)
     override val name = "codegraph_node"
     override val description =
         "Read one indexed symbol with its callers/callees, or read an indexed file with line numbers and dependents."
@@ -58,7 +61,6 @@ class CodeGraphNodeTool(private val codeGraph: CodeGraphManager) : Tool {
 }
 
 class CodeGraphImpactTool(private val codeGraph: CodeGraphManager) : Tool {
-    override fun isAvailable(ctx: ToolContext): Boolean = codeGraph.isAvailable(ctx.workspace)
     override val name = "codegraph_impact"
     override val description = "Analyze what indexed code is affected by changing a symbol."
     override val parametersSchema = Schema.obj(
@@ -79,7 +81,6 @@ class CodeGraphImpactTool(private val codeGraph: CodeGraphManager) : Tool {
 }
 
 class CodeGraphAffectedTool(private val codeGraph: CodeGraphManager) : Tool {
-    override fun isAvailable(ctx: ToolContext): Boolean = codeGraph.isAvailable(ctx.workspace)
     override val name = "codegraph_affected"
     override val description = "Find tests affected by one or more changed source files using the CodeGraph dependency graph."
     override val parametersSchema = Schema.obj(
@@ -102,7 +103,6 @@ class CodeGraphAffectedTool(private val codeGraph: CodeGraphManager) : Tool {
 }
 
 class CodeGraphSyncTool(private val codeGraph: CodeGraphManager) : Tool {
-    override fun isAvailable(ctx: ToolContext): Boolean = codeGraph.isAvailable(ctx.workspace)
     override val name = "codegraph_sync"
     override val description = "Sync the workspace's existing CodeGraph index with files changed since the last index."
     override val parametersSchema = Schema.obj(emptyMap())

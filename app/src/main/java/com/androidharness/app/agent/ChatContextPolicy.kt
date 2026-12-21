@@ -58,3 +58,94 @@ internal object ChatContextPolicy {
         return limit - reserve
     }
 }
+
+/**
+ * Token estimation anchored to the provider's own last count. A chars/4
+ * guess drifts badly on code, JSON tool arguments, CJK text and replayed
+ * reasoning state, and a drifted estimate either compacts far too early
+ * (paying a summary plus a cold prefix for nothing) or far too late.
+ * Instead the last actual input_tokens anchors the estimate and only the
+ * change in serialized size since that request is estimated, at a
+ * chars-per-token ratio learned per provider and model from real usage.
+ */
+internal object ContextEstimator {
+    const val DEFAULT_CHARS_PER_TOKEN = 4.0
+    const val MIN_CHARS_PER_TOKEN = 0.8
+    const val MAX_CHARS_PER_TOKEN = 10.0
+
+    /** The last request the provider counted: its input tokens and the
+     * serialized chars that produced them, for one provider and model. */
+    data class Anchor(val key: String, val inputTokens: Int, val chars: Long, val imageTokens: Int = 0)
+
+    fun sanitized(charsPerToken: Double?): Double =
+        charsPerToken?.takeIf { it.isFinite() }?.coerceIn(MIN_CHARS_PER_TOKEN, MAX_CHARS_PER_TOKEN)
+            ?: DEFAULT_CHARS_PER_TOKEN
+
+    /**
+     * Estimated input tokens for [chars] serialized chars plus a bounded
+     * per-image allowance. With a matching [anchor], the provider's count
+     * is the base and only the size delta since that request is estimated.
+     * The result never drops below half the plain ratio estimate, so a
+     * stale anchor from a since-shrunk history cannot hide a large prompt.
+     */
+    fun estimate(chars: Long, imageTokens: Int, charsPerToken: Double?, anchor: Anchor?, key: String): Int {
+        val ratio = sanitized(charsPerToken)
+        val plain = (chars.coerceAtLeast(0) / ratio).toLong() + imageTokens.coerceAtLeast(0)
+        val anchored = anchor?.takeIf { it.key == key && it.inputTokens > 0 }?.let {
+            it.inputTokens + ((chars - it.chars) / ratio).toLong() +
+                (imageTokens - it.imageTokens).coerceAtLeast(-it.imageTokens)
+        }
+        val total = if (anchored == null) plain else maxOf(anchored, plain / 2)
+        return total.coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    /**
+     * One learning step from a counted request. The observed ratio blends
+     * into the prior so one unusual prompt (a base64 dump, a table of
+     * numbers) cannot swing the estimate; image allowance tokens are not
+     * chars and come out of the denominator first.
+     */
+    fun learn(prior: Double?, chars: Long, inputTokens: Int, imageTokens: Int = 0): Double {
+        val counted = inputTokens - imageTokens.coerceAtLeast(0)
+        if (chars < 4_000 || counted < 1_000) return sanitized(prior)
+        val observed = (chars.toDouble() / counted).coerceIn(MIN_CHARS_PER_TOKEN, MAX_CHARS_PER_TOKEN)
+        val base = sanitized(prior)
+        // A first observation counts for more than later ones.
+        val weight = if (prior == null) 0.6 else 0.25
+        return (base * (1 - weight) + observed * weight)
+            .coerceIn(MIN_CHARS_PER_TOKEN, MAX_CHARS_PER_TOKEN)
+    }
+
+    /** Storage form for learned ratios, mirroring learned context limits:
+     * one "providerId|model=ratio" entry per model. */
+    fun encode(ratios: Map<String, Double>): Set<String> =
+        ratios.entries.filter { it.key.isNotBlank() && it.value.isFinite() }
+            .map { "${it.key}=${sanitized(it.value)}" }.toSet()
+
+    fun decode(entries: Set<String>?): Map<String, Double> =
+        entries.orEmpty().mapNotNull { entry ->
+            val at = entry.lastIndexOf('=')
+            if (at <= 0) null else entry.substring(at + 1).toDoubleOrNull()
+                ?.takeIf { it.isFinite() && it > 0 }
+                ?.let { entry.substring(0, at) to sanitized(it) }
+        }.toMap()
+
+    /**
+     * Serialized size of one message as the provider sees it: visible text,
+     * tool arguments, and the opaque reasoning state replayed with it
+     * (Responses reasoning items on tool calls, provider-native state
+     * items). Reasoning state can be the largest part of an assistant
+     * message and was previously invisible to the estimate, so chats
+     * compacted late and overflowed. Image bytes are not counted here;
+     * they carry a bounded token allowance instead.
+     */
+    fun messageChars(message: com.androidharness.app.core.ChatMessage): Long {
+        var chars = message.text.length.toLong()
+        for (call in message.toolCalls) {
+            chars += call.name.length + call.argumentsJson.length
+            for (item in call.responseReasoning) chars += item.toString().length
+        }
+        message.generation.state?.items?.forEach { chars += it.toString().length }
+        return chars
+    }
+}

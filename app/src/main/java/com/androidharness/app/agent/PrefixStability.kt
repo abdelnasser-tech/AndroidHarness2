@@ -44,10 +44,15 @@ data class PrefixSettings(
         cavemanWenyan = cavemanWenyan,
     )
 
-    /** Stable identity for the frozen-system key; includes storage cards. */
+    /**
+     * Stable identity for the frozen-system key: only fields that change
+     * frozen system bytes or the attached tool split. Subagent, storage
+     * card and auto-continue switches gate execution and ride the
+     * committed harness context, so they are excluded.
+     */
     fun hashInput(): String =
-        "$subagentsEnabled|$storageAccessCards|$deferTools|$componentsOnDemand|" +
-            "$autoContinueQuestions|$cavemanInstalled|${cavemanIntensity.name}|$cavemanWenyan"
+        "$deferTools|$componentsOnDemand|" +
+            "$cavemanInstalled|${cavemanIntensity.name}|$cavemanWenyan"
 
     companion object {
         fun from(settings: AppSettings): PrefixSettings = PrefixSettings(
@@ -75,9 +80,8 @@ data class PrefixSettings(
  * disappears keeps its schema for prefix stability; calling it fails
  * gracefully through the normal unavailable-tool path.
  *
- * [key] separates legitimate schema-set changes the user drives, such
- * as Plan versus Act read-only filtering or vision availability, so a
- * deliberate mode switch still takes effect immediately.
+ * Mode, permission and vision no longer filter schemas (execution is
+ * gated instead), so one key covers the whole run.
  */
 class ToolPresenceSnapshot {
     private val byKey = HashMap<String, List<ToolSchema>>()

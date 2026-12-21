@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.androidharness.app.AppContainer
+import com.androidharness.app.data.AppSettings
 import com.androidharness.app.core.Role
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.agent.SubagentStatus
@@ -78,6 +79,8 @@ fun SubagentScreen(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val live by container.runManager.live(sessionId)
         .collectAsStateWithLifecycle()
+    val appSettings by container.settings.settings
+        .collectAsStateWithLifecycle(initialValue = AppSettings())
     val run by remember(sessionId, toolCallId) {
         container.runManager.subagents.forSession(sessionId).map { list -> list.firstOrNull { it.id == toolCallId } }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = null)
@@ -205,7 +208,7 @@ fun SubagentScreen(
             innerTurns.forEach { turn ->
                 if (turn.thinking.isNotBlank() || (turn.generation.reasoningTokens ?: 0) > 0) {
                     item(key = "${turn.id}-thinking") {
-                        ThinkingBlock(turn.thinking, thinkingMs = turn.thinkingMs, reasoningTokens = turn.generation.reasoningTokens, format = turn.generation.state?.format, activityCalls = turn.toolCalls, activityResults = innerResults)
+                        ThinkingBlock(turn.thinking, thinkingMs = turn.thinkingMs, reasoningTokens = turn.generation.reasoningTokens, format = turn.generation.state?.format, activityCalls = turn.toolCalls, activityResults = innerResults, autoExpand = !appSettings.chatKeepThinkingCollapsed)
                     }
                 }
                 if (turn.text.isNotBlank()) {

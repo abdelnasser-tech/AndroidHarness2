@@ -14,14 +14,12 @@ import org.junit.Test
 class FrozenSystemCacheTest {
 
     private fun inputs(
-        model: String = "muse-ember-1.1",
         pinned: String = "",
         settingsHash: String = "a",
         conversationHash: String = "b",
     ) = SystemKeyInputs(
-        isChat = false, mode = "ACT", fullAccess = false,
+        isChat = false,
         cavemanInstalled = false, cavemanIntensity = "OFF", cavemanWenyan = false,
-        providerId = "meta", modelId = model, baseUrl = "https://api.meta.ai/v1",
         pinnedInstructions = pinned, enabledSkillNames = listOf("b", "a"),
         skillCatalogHash = "c", projectConfigHash = "d", repoMapEnabled = true,
         memoryAllowed = true, workspaceDisplayPath = "/ws", searchDepth = "AUTO",
@@ -44,10 +42,12 @@ class FrozenSystemCacheTest {
         val cache = FrozenSystemCache()
         var builds = 0
         cache.getOrBuild("s1", inputs()) { builds++; "v$builds" }
-        assertEquals("v2", cache.getOrBuild("s1", inputs(model = "muse-spark-1.3")) { builds++; "v$builds" })
-        assertEquals("v3", cache.getOrBuild("s1", inputs(pinned = "be terse")) { builds++; "v$builds" })
-        assertEquals("v4", cache.getOrBuild("s1", inputs(settingsHash = "z")) { builds++; "v$builds" })
-        assertEquals("v5", cache.getOrBuild("s1", inputs(conversationHash = "z")) { builds++; "v$builds" })
+        assertEquals("v2", cache.getOrBuild("s1", inputs(pinned = "be terse")) { builds++; "v$builds" })
+        assertEquals("v3", cache.getOrBuild("s1", inputs(settingsHash = "z")) { builds++; "v$builds" })
+        assertEquals("v4", cache.getOrBuild("s1", inputs(conversationHash = "z")) { builds++; "v$builds" })
+        // Multi-entry: toggling back reuses the first snapshot, no rebuild.
+        assertEquals("v1", cache.getOrBuild("s1", inputs()) { builds++; "v$builds" })
+        assertEquals(4, builds)
     }
 
     @Test

@@ -60,9 +60,10 @@ import kotlinx.coroutines.delay
  * a hairline rail next to the body text. No brain icons, no purple, reasoning
  * is supporting evidence, not the main character.
  *
- * While live the block stays collapsed with compact metrics (fast streams would
- * otherwise fight the layout); expanding mid-stream shows a height-capped,
- * auto-following view that stops following if the user scrolls up.
+ * Collapsed by default with compact metrics; callers pass autoExpand from the
+ * keep-thinking-collapsed setting to open it by itself, live or committed.
+ * Expanding mid-stream shows a height-capped, auto-following view that stops
+ * following if the user scrolls up.
  */
 @Composable
 internal fun ThinkingBlock(
@@ -71,7 +72,7 @@ internal fun ThinkingBlock(
     thinkingMs: Long = 0,
     reasoningTokens: Int? = null,
     timing: ThinkingTiming? = null,
-    autoExpand: Boolean = true,
+    autoExpand: Boolean = false,
     format: String? = null,
     activityCalls: List<com.androidharness.app.core.ToolCallData> = emptyList(),
     activityResults: Map<*, com.androidharness.app.core.ChatMessage?> = emptyMap<String, com.androidharness.app.core.ChatMessage?>(),

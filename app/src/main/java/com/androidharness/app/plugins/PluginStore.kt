@@ -63,7 +63,10 @@ class PluginStore(private val root: File, private val onChanged: () -> Unit = {}
     private fun checkedDirectory(record: InstalledPlugin): File {
         val folder = directory(record)
         require(folder.isDirectory) { "Plugin '${record.name}' is missing. Reinstall it in Plugins." }
-        val files = folder.walkTopDown().onEnter { require(!Files.isSymbolicLink(it.toPath())) { "Plugin contains a symbolic link." }; true }.take(PluginArchives.MAX_FILES + 2).toList()
+        val files = folder.walkTopDown().onEnter {
+            require(!Files.isSymbolicLink(it.toPath())) { "Plugin contains a symbolic link." }
+            it == folder || it.name !in PluginArchives.SKIPPED
+        }.take(PluginArchives.MAX_FILES + 2).toList()
         require(files.size <= PluginArchives.MAX_FILES + 1) { "Plugin contains too many files." }
         val signature = HarnessConfig.digest(files.sortedBy { it.path }.joinToString("\n") { "${it.relativeTo(folder).invariantSeparatorsPath}:${it.length()}:${it.lastModified()}" })
         if (verified[record.directory] != signature) {
@@ -202,7 +205,8 @@ class PluginStore(private val root: File, private val onChanged: () -> Unit = {}
         val sources = winners.sortedWith(compareBy({ if (it.scope == "global") 0 else 1 }, { it.name })).mapNotNull { record ->
             val folder = runCatching { checkedDirectory(record) }.getOrElse { problems[record.name] = it.message ?: "The plugin could not be read."; return@mapNotNull null }
             val config = buildJsonObject { put("plugins", buildJsonObject { put("paths", buildJsonArray { add(".") }) }) }
-            ConfigSource("Managed/${if (record.scope == "global") "Global" else "Project"}/${record.name}/${record.digest}", config.toString(), FileFs(folder))
+            ConfigSource("Managed/${if (record.scope == "global") "Global" else "Project"}/${record.name}/${record.digest}", config.toString(), FileFs(folder),
+                pluginOriginKind = record.origin.kind, pluginOriginTarget = record.origin.target)
         }
         ManagedPlugins(sources, problems)
     }

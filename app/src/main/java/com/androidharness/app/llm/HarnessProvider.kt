@@ -125,7 +125,9 @@ object HarnessProvider {
      * on every wire, which used to pin the wrong protocol and produce 500s.
      */
     suspend fun probeWire(model: String, apiKey: String? = null): ProviderType? = withContext(Dispatchers.IO) {
-        val sessionId = UUID.randomUUID().toString()
+        // Stable probe identity: a fresh UUID per probe guaranteed a cold
+        // route and told the relay every probe was a new session.
+        val sessionId = PromptCachePolicy.derivedSessionIdentity("harness-wire-probe", model, "probe")
         val key = realKey(apiKey)
         val chat = post("$BASE_URL/chat/completions", jsonBody(model), sessionId, key)
         if (chat) return@withContext ProviderType.OPENAI_COMPAT
@@ -178,7 +180,14 @@ object HarnessProvider {
      */
     fun withSession(builder: Request.Builder, sessionId: String?): Request.Builder =
         builder
-            .header(SESSION_HEADER, sessionId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString())
+            // No fresh UUID fallback: a blank session id gets the stable
+            // per-install derived identity, so catalog, key-check, and
+            // header-only call sites route consistently instead of
+            // presenting a brand-new session on every request. Callers
+            // with a system prompt pass the prefix-derived identity via
+            // PromptCachePolicy.effectiveSessionKey.
+            .header(SESSION_HEADER, sessionId?.takeIf { it.isNotBlank() }
+                ?: PromptCachePolicy.derivedSessionIdentity("opencode-session", "", "main"))
             .header("x-opencode-request", UUID.randomUUID().toString())
             .header("x-opencode-client", "harness")
             .header("x-opencode-project", "default")
@@ -253,7 +262,7 @@ object HarnessProvider {
             val baseUrl = if (wire == ProviderType.ANTHROPIC) BASE_URL.removeSuffix("/v1") else BASE_URL
             val routed = config.copy(type = wire, baseUrl = baseUrl)
             val routedOptions = if (options.cacheKey.isNullOrBlank()) {
-                options.copy(cacheKey = UUID.randomUUID().toString())
+                options.copy(cacheKey = PromptCachePolicy.effectiveSessionKey(options, systemPrompt, config.model))
             } else options
             val http = if (key != null) keyedClient else client
             val provider = when (wire) {

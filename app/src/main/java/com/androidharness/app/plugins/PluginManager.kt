@@ -114,6 +114,7 @@ class PluginManager(
             val updated = mutableListOf<String>()
             val failures = mutableListOf<Pair<String, String>>()
             for (record in due) {
+                var completed = false
                 try {
                     val latest = downloads.resolve(record.origin)
                     if (latest.revision != record.revision) {
@@ -141,15 +142,22 @@ class PluginManager(
                         // so the pushed-after-install badge clears.
                         withContext(Dispatchers.IO) { runCatching { store.markCurrent(record.id, latest.revision) } }
                     }
+                    completed = true
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
                     val message = e.message ?: "Update failed."
                     failures += record.name to message
+                    completed = true
                     withContext(NonCancellable + Dispatchers.IO) {
                         runCatching { store.setUpdateFailure(record.id, message) }
                     }
                 } finally {
-                    withContext(NonCancellable + Dispatchers.IO) { runCatching { store.touchChecked(record.id) } }
+                    // A cancelled pass checked nothing, so it must not stamp
+                    // checkedAt and push the next background retry out by
+                    // the whole interval.
+                    if (completed) withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { store.touchChecked(record.id) }
+                    }
                 }
             }
             return PluginAutoUpdateResult(updated, failures, checkedIds = due.map { it.id }.toSet())

@@ -59,7 +59,11 @@ class AutoCompactionTest {
         val threshold = AutoCompaction.threshold(0.75f, 1_000_000, 32_768)
         assertTrue(AutoCompaction.shouldCompact(base, 750_000, threshold, 3))
         assertTrue(!AutoCompaction.shouldCompact(base, 100_000, threshold, 24))
-        assertTrue(AutoCompaction.shouldCompact(base, 100_000, threshold, 25))
+        // Message count alone never triggers below half the ratio
+        // threshold: 25 messages at low token use would fold the chat
+        // repeatedly and destroy the prompt cache for almost no saving.
+        assertTrue(!AutoCompaction.shouldCompact(base, 100_000, threshold, 25))
+        assertTrue(AutoCompaction.shouldCompact(base, 375_000, threshold, 25))
         assertTrue(!AutoCompaction.shouldCompact(base.copy(byMessageCount = false), 100_000, threshold, 100))
         assertTrue(!AutoCompaction.shouldCompact(base.copy(enabled = false), 900_000, threshold, 100))
         // Disabled wins even over overflow force-compaction.
@@ -75,5 +79,70 @@ class AutoCompactionTest {
         assertTrue(!d.needsCompaction)
         val d2 = AutoCompaction.decide(SummarySettings(tokenThreshold = 0.5f), 500_000, 1_000_000, 32_768, 0, false) { it }
         assertTrue(d2.needsCompaction)
+    }
+
+    @Test fun `message count at six percent of a large window does not compact`() {
+        // The reported failure: 56.7K of 1M tokens, ratio 0.75, message
+        // count trigger on at 25, compacting three times in one turn.
+        val settings = SummarySettings(enabled = true, tokenThreshold = 0.75f,
+            byMessageCount = true, messageCountThreshold = 25)
+        val threshold = AutoCompaction.threshold(0.75f, 1_000_000, 32_768)
+        assertEquals(750_000, threshold)
+        assertFalse(AutoCompaction.shouldCompact(settings, 56_700, threshold, 25))
+        assertFalse(AutoCompaction.shouldCompact(settings, 56_700, threshold, 100))
+        // At or above half the ratio threshold the count trigger applies.
+        assertTrue(AutoCompaction.shouldCompact(settings, 375_000, threshold, 25))
+        assertFalse(AutoCompaction.shouldCompact(settings, 374_999, threshold, 25))
+    }
+
+    @Test fun `retained budget accounts for fixed overhead and summary`() {
+        // Post target is half the 750k trigger; system, tools and the
+        // summary allowance come out before the retained tail.
+        assertEquals(375_000 - 20_000 - 4_500,
+            AutoCompaction.retainedBudgetTokens(750_000, 20_000, 4_500))
+        // A repeat or overflow cut retains half as much again.
+        assertEquals((375_000 - 20_000 - 4_500) / 2,
+            AutoCompaction.retainedBudgetTokens(750_000, 20_000, 4_500, deepen = true))
+        // Overhead larger than the target leaves no tail budget.
+        assertEquals(0, AutoCompaction.retainedBudgetTokens(100_000, 60_000, 4_500))
+    }
+
+    @Test fun `retained tail fills by tokens and never starts with a tool result`() {
+        val roles = listOf(
+            com.androidharness.app.core.Role.USER,
+            com.androidharness.app.core.Role.ASSISTANT,
+            com.androidharness.app.core.Role.TOOL,
+            com.androidharness.app.core.Role.USER,
+            com.androidharness.app.core.Role.ASSISTANT,
+        )
+        // Budget fits the last two short messages plus the tool result,
+        // but the boundary then moves back to include its call.
+        assertEquals(4, AutoCompaction.retainedCount(
+            listOf(50_000, 100, 100, 100, 100), roles, 300))
+        // Many short messages are kept when the budget allows, not capped
+        // at a fixed count.
+        assertEquals(19, AutoCompaction.retainedCount(
+            List(20) { 100 }, List(20) { com.androidharness.app.core.Role.USER }, 10_000))
+        // One huge last message is always kept.
+        assertEquals(1, AutoCompaction.retainedCount(
+            listOf(100, 500_000), roles.take(2), 1_000))
+    }
+
+    @Test fun `hysteresis holds off a second compaction unless overflow or ceiling`() {
+        assertTrue(AutoCompaction.suppressedByHysteresis(1, false, 800_000, 950_000))
+        assertTrue(AutoCompaction.suppressedByHysteresis(3, false, 800_000, 950_000))
+        assertFalse(AutoCompaction.suppressedByHysteresis(4, false, 800_000, 950_000))
+        // Provider overflow always compacts, and so does reaching the
+        // hard ceiling; both then take the deeper cut.
+        assertFalse(AutoCompaction.suppressedByHysteresis(1, true, 800_000, 950_000))
+        assertFalse(AutoCompaction.suppressedByHysteresis(1, false, 950_000, 950_000))
+        assertFalse(AutoCompaction.suppressedByHysteresis(Int.MAX_VALUE / 2, false, 800_000, 950_000))
+    }
+
+    @Test fun `truncate at or after the boundary keeps the summary`() {
+        assertTrue(AutoCompaction.keepSummaryOnTruncate(1_000, 1_000))
+        assertTrue(AutoCompaction.keepSummaryOnTruncate(1_000, 2_000))
+        assertFalse(AutoCompaction.keepSummaryOnTruncate(1_000, 999))
+        assertFalse(AutoCompaction.keepSummaryOnTruncate(0, 2_000))
     }
 }

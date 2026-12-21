@@ -71,11 +71,12 @@ internal fun PluginMcpServersSection(container: AppContainer, onOpenPlugins: () 
                             status?.state == "connected" -> stringResource(R.string.ui_connected_tools, status.toolCount.toString())
                             status?.state == "connecting" -> status.error?.let { resolved?.redact(it) } ?: stringResource(R.string.ui_connecting)
                             status?.state == "auth" -> stringResource(R.string.ui_sign_in_to_use_this_server)
+                            status?.state == "unsupported" -> resolved?.redact(status.error.orEmpty()).orEmpty()
                             status?.state == "failed" || status?.state == "blocked" -> stringResource(R.string.ui_failed, resolved?.redact(status.error.orEmpty()).orEmpty())
                             else -> stringResource(R.string.pm_mcp_ready)
                         }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
                     }
-                    if (approved && server.enabled && status?.state in setOf("failed", "blocked")) {
+                    if (approved && server.enabled && status?.state in setOf("failed", "blocked", "unsupported")) {
                         TextButton(onClick = { workspace?.let { container.mcp.retryWorkspaceServer(it, server) } }) {
                             Text(stringResource(R.string.ui_retry))
                         }

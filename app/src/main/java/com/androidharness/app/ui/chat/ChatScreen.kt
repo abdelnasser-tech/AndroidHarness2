@@ -2322,7 +2322,7 @@ private fun ChatScreenContent(
                                 if (!hasFinishedActivity && message.id !in codePlan.foldedThinking && (message.thinking.isNotBlank() || (message.generation.reasoningTokens ?: 0) > 0)) {
                                     indexedItem(key = "message-$messageKey-thinking", contentType = ChatListContentType.Thinking) {
                                         Box(Modifier.animateItem(fadeInSpec = fastEffectsSpec(), placementSpec = null, fadeOutSpec = null)) {
-                                            ThinkingBlock(message.thinking, thinkingMs = message.thinkingMs, reasoningTokens = message.generation.reasoningTokens, format = message.generation.state?.format, activityCalls = message.toolCalls)
+                                            ThinkingBlock(message.thinking, thinkingMs = message.thinkingMs, reasoningTokens = message.generation.reasoningTokens, format = message.generation.state?.format, activityCalls = message.toolCalls, autoExpand = !appSettings.chatKeepThinkingCollapsed)
                                         }
                                     }
                                 }
@@ -2382,6 +2382,7 @@ private fun ChatScreenContent(
                                                             workedLabel = userAt?.let { formatDuration((message.createdAt - it).coerceAtLeast(0)) }.orEmpty(),
                                                             activity = activity, onOpenFile = onOpenFile, showLiveCode = state.showLiveCode,
                                                             onWatchBrowser = ::watchBrowser, browserTargets = browserTargets,
+                                                            autoExpand = !appSettings.chatKeepThinkingCollapsed,
                                                         )
                                                     }
                                                 }
@@ -2532,6 +2533,7 @@ private fun ChatScreenContent(
                                                             awaitingApprovalId = state.pendingApproval?.call?.id.takeIf { isTurnRunning },
                                                             onWatchBrowser = ::watchBrowser,
                                                             browserTargets = browserTargets,
+                                                            autoExpand = !appSettings.chatKeepThinkingCollapsed,
                                                         )
                                                     }
                                                 }
@@ -2675,7 +2677,7 @@ private fun ChatScreenContent(
                                         ThinkingBlock(thinking,
                                             live = !state.streamingCommitted && state.thinkingTiming.startedAt != null,
                                             timing = state.thinkingTiming, reasoningTokens = state.reasoningTokens,
-                                            autoExpand = false)
+                                            autoExpand = !appSettings.chatKeepThinkingCollapsed)
                                     }
                                 }
                             }

@@ -669,8 +669,10 @@ class RunManager(
         }
 
         val live = stateOf(sid)
-        // A fresh user prompt starts a fresh task list; the store is
-        // session-owned so nothing leaks across chats.
+        // A fresh user prompt re-injects this session's unfinished task
+        // list (open, blocked, deferred) instead of clearing it; the
+        // store is session-owned so nothing leaks across chats. Resume
+        // and continuation runs keep the live list untouched.
         if (!resume && !subagentContinuation && !goalContinuation && !conversation.isChat) todoStore.beginRun(sid)
         val recoveryMessages = if (resume) sessions.messages(sid).filter { it.turnId == turnId } else emptyList()
         RunRecovery.missingResults(sessions.messages(sid)).forEach { sessions.addMessage(sid, it, turnId) }
@@ -1213,7 +1215,7 @@ class RunManager(
                     catch (_: Exception) { /* The running task still records the actual account below. */ }
                 }
                 controls.update(sessionId) { it.copy(provider = event.config, usedProviderIds = it.usedProviderIds + event.config.id) }
-                val noticeId = sessions.addMessage(sessionId, ChatMessage(role = Role.SYSTEM, text = event.reason, turnId = turnId))
+                val noticeId = sessions.addMessage(sessionId, ChatMessage(role = Role.SYSTEM, text = HarnessContext.NOTICE_PREFIX + event.reason, turnId = turnId))
                 compactionSnapshots[sessionId]?.let { snapshot ->
                     // This known notification is not a conversation edit. Keep the original retention boundary.
                     compactionSnapshots[sessionId] = snapshot.copy(messageIds = snapshot.messageIds + noticeId)
@@ -1224,7 +1226,7 @@ class RunManager(
             is AgentEvent.ProviderUsed -> controls.update(sessionId) { it.copy(usedProviderIds = it.usedProviderIds + event.providerId) }
 
             is AgentEvent.Notice -> {
-                val noticeId = sessions.addMessage(sessionId, ChatMessage(role = Role.SYSTEM, text = event.text, turnId = turnId))
+                val noticeId = sessions.addMessage(sessionId, ChatMessage(role = Role.SYSTEM, text = HarnessContext.NOTICE_PREFIX + event.text, turnId = turnId))
                 compactionSnapshots[sessionId]?.let { snapshot -> compactionSnapshots[sessionId] = snapshot.copy(messageIds = snapshot.messageIds + noticeId) }
             }
 
@@ -2070,8 +2072,10 @@ class RunManager(
         maxContextTokens: Int,
     ): GoalVerdict = kotlinx.coroutines.withContext(Dispatchers.IO) {
         val history = sessions.messages(sid)
+        val todos = todoStore.todosFor(sid)
         val prompt = GoalJudge.prompt(goal.text, VerificationEvidence.collect(history), goal.checkCommand, goal.parts,
-            keepImproving = goal.keepImproving && goal.turnsUsed < goal.turnLimit, focus = goal.improveFocus)
+            keepImproving = goal.keepImproving && goal.turnsUsed < goal.turnLimit, focus = goal.improveFocus,
+            todos = todos)
         val warm = engine.sideContexts[sid]?.takeIf { it.warm && it.turnId == turnId }
         val (side, request) = if (warm != null) {
             warm to (GoalJudge.warmMessages(warm.messages, history.filter { it.turnId == turnId }) +
@@ -2106,7 +2110,8 @@ class RunManager(
                 }
             }
         }
-        GoalJudge.parse(reply) ?: error(failure ?: "the check gave no verdict")
+        val verdict = GoalJudge.parse(reply) ?: error(failure ?: "the check gave no verdict")
+        GoalJudge.applyTodoGate(verdict, todos)
     }
 
     private suspend fun notifyGoal(sessionId: String, ok: Boolean, summary: String) {

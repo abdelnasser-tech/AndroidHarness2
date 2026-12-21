@@ -164,10 +164,16 @@ internal fun cacheKeepaliveMessages(
 internal fun cacheKeepaliveOptions(
     captured: RequestOptions,
     keySlot: Int = captured.debugKeySlot,
+    registryStrip: Int = 0,
 ): RequestOptions = captured.copy(
     cacheClass = "keepalive",
     cacheRoutingClass = captured.cacheRoutingClass ?: captured.cacheClass,
-    cacheStrip = 0,
+    // Never reset the strip level: if the main turn only succeeded after
+    // stripping cache fields, or the downgrade registry has since
+    // recorded a strip, the ping must send the same stripped field set.
+    // Resending the rejected fields would 400 the ping, and this path
+    // deliberately has no strip-retry that could bill a second call.
+    cacheStrip = maxOf(captured.cacheStrip, registryStrip).coerceIn(0, 3),
     metaCacheRetention24h = true,
     debugGroup = null,
     debugAttempt = 1,
@@ -210,13 +216,33 @@ internal fun keepaliveKeyForReuse(
     pool: ProviderKeyPool,
     recordedKeyId: String?,
     capturedApiKey: String,
+    recordedKeyHash: String? = null,
 ): Pair<String, Int>? {
-    if (recordedKeyId.isNullOrBlank() || capturedApiKey.isBlank()) return null
+    if (recordedKeyId.isNullOrBlank()) return null
     val enabled = pool.keys.filter { it.enabled }
     val slot = enabled.indexOfFirst { it.id == recordedKeyId }
-    if (slot < 0 || enabled[slot].value != capturedApiKey) return null
+    if (slot < 0) return null
+    // The recorded identity is the key that actually served the main
+    // request, which after failover is not the captured starting key in
+    // side.apiKey. Comparing the pool value against that starter made
+    // every failover keepalive stop as "key changed". Verify against
+    // the hash of the successful key recorded at schedule time instead;
+    // a replaced value under the same id still stops the ping. Records
+    // from older builds carry no hash and keep the starter comparison.
+    val matches = if (!recordedKeyHash.isNullOrBlank()) {
+        keepaliveKeyHash(enabled[slot].value) == recordedKeyHash
+    } else {
+        capturedApiKey.isNotBlank() && enabled[slot].value == capturedApiKey
+    }
+    if (!matches) return null
     return enabled[slot].value to slot
 }
+
+/** Hash of a key value for schedule-time identity records. Never the value. */
+internal fun keepaliveKeyHash(apiKey: String): String =
+    java.security.MessageDigest.getInstance("SHA-256")
+        .digest("ah2-keepalive-key-v1\u0000$apiKey".toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
 
 data class CacheKeepaliveStatus(
     val state: String = "idle",
@@ -310,8 +336,7 @@ class CacheKeepaliveManager(
         }
         if (!settings.cacheKeepaliveEnabled || !settings.metaCacheRetention24h ||
             side == null || keyIdentity == null ||
-            !CacheKeepalivePolicy.eligible(config, inputTokens, side.options.maxOutputTokens) ||
-            PromptCachePolicy.downgradeLevel(config.model, if (config.type == ProviderType.OPENAI_RESPONSES) "responses" else "chat") != 0
+            !CacheKeepalivePolicy.eligible(config, inputTokens, side.options.maxOutputTokens)
         ) {
             cancel("not eligible")
             return
@@ -325,6 +350,8 @@ class CacheKeepaliveManager(
             .putString("protocol", config.type.name)
             .putString("keyId", keyIdentity.keyId)
             .putInt("keySlot", keyIdentity.slot)
+            .putString("keyHash", container.providers.apiKeys(config.id).keys
+                .firstOrNull { it.id == keyIdentity.keyId }?.value?.let(::keepaliveKeyHash))
             .putInt("maxOutputTokens", side.options.maxOutputTokens)
             .putString("thinking", side.options.thinking.name)
             .putString("metaReasoningSummary", side.options.metaReasoningSummary.name)
@@ -394,7 +421,6 @@ class CacheKeepaliveManager(
         if (!CacheKeepalivePolicy.eligible(current, prefs.getInt("contextTokens", 0), side.options.maxOutputTokens)) {
             return stop("model or context no longer eligible")
         }
-        if (PromptCachePolicy.downgradeLevel(current.model, if (current.type == ProviderType.OPENAI_RESPONSES) "responses" else "chat") != 0) return stop("cache fields were downgraded")
 
         val economics = CacheKeepalivePolicy.economics(
             current.model,
@@ -430,8 +456,13 @@ class CacheKeepaliveManager(
             container.providers.apiKeys(current.id),
             prefs.getString("keyId", null),
             side.apiKey,
+            prefs.getString("keyHash", null),
         ) ?: return stop("recorded provider key unavailable or changed")
-        val options = cacheKeepaliveOptions(side.options, keySlot)
+        val registryStrip = PromptCachePolicy.downgradeLevel(
+            current.model,
+            if (current.type == ProviderType.OPENAI_RESPONSES) "responses" else "chat",
+        )
+        val options = cacheKeepaliveOptions(side.options, keySlot, registryStrip)
 
         val lastActivityAt = maxOf(status.lastPingAt, prefs.getLong("lastMainAt", startedAt))
         val idleGapMinutes = ((System.currentTimeMillis() - lastActivityAt).coerceAtLeast(0L) / 60_000L).toInt()

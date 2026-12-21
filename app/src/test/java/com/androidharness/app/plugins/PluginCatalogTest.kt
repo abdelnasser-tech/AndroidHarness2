@@ -62,6 +62,13 @@ class PluginCatalogTest {
         assertFalse(PluginCatalog.hasUpdate(PluginListing("pkg", "", "1.0.0", npm), record(npm, "2.0.0")))
         val repo = PluginOrigin("github", "o/r")
         assertTrue(PluginCatalog.hasUpdate(PluginListing("r", "", "", repo, updatedAt = 5_000_000L), record(repo, "", installedAt = 1_000_000L)))
+        // Branch push with an unchanged listed version still badges.
+        assertTrue(PluginCatalog.hasUpdate(
+            PluginListing("rea", "", "7.1.0", PluginOrigin("github", "o/rea", "main"), updatedAt = 5_000_000L),
+            record(PluginOrigin("github", "o/rea", "main"), "7.1.0", installedAt = 1_000_000L)))
+        assertFalse(PluginCatalog.hasUpdate(
+            PluginListing("rea", "", "7.1.0", PluginOrigin("github", "o/rea", "main"), updatedAt = 1_010_000L),
+            record(PluginOrigin("github", "o/rea", "main"), "7.1.0", installedAt = 1_000_000L)))
         assertFalse(PluginCatalog.hasUpdate(PluginListing("r", "", "", repo, updatedAt = 1_010_000L), record(repo, "", installedAt = 1_000_000L)))
         val pinned = { sha: String -> PluginOrigin("github", "o/r", sha) }
         assertTrue(PluginCatalog.hasUpdate(PluginListing("r", "", "", pinned("a".repeat(40))), record(pinned("b".repeat(40)), "")))

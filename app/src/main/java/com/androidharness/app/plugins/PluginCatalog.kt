@@ -96,7 +96,11 @@ object PluginCatalog {
         val listed = listing.version.ifBlank { if (listing.origin.kind == "mcp") listing.origin.ref else "" }
         if (listed.isNotBlank() && record.version.isNotBlank()) {
             val newer = compareVersions(listed, record.version)
-            if (newer != null) return newer > 0
+            if (newer != null && newer != 0) return newer > 0
+            // Equal listed version: a branch push that did not bump the
+            // version is still an update, so fall through to the GitHub
+            // push check below instead of reporting no update.
+            if (newer == 0 && listing.origin.kind != "github") return false
         }
         if (listing.origin.kind == "github") {
             val want = listing.origin.ref.lowercase()

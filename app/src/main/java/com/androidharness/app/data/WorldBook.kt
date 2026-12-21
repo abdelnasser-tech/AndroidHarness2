@@ -619,14 +619,35 @@ object WorldBook {
         append(entry.content.trim()).append('\n')
     }
 
+    // Separate caps per bucket: dynamic tail and at-depth entries churn
+    // every round, so they get a smaller budget than the frozen
+    // always-active system text, and a flood of keyword matches can no
+    // longer starve the frozen bucket (or the reverse).
+    private const val FROZEN_CAP_CHARS = 4_000
+    private const val TAIL_CAP_CHARS = 3_000
+    private const val EPHEMERAL_CAP_CHARS = 2_000
+
+    private enum class Bucket { FROZEN, TAIL, EPHEMERAL }
+
+    private fun bucketOf(entry: Entry): Bucket = when {
+        entry.injectionTarget == InjectionTarget.SYSTEM && entry.always -> Bucket.FROZEN
+        entry.injectionTarget == InjectionTarget.ASSISTANT ||
+            entry.injectionPosition == InjectionPosition.AT_DEPTH -> Bucket.EPHEMERAL
+        else -> Bucket.TAIL
+    }
+
     /**
-     * Allocate the shared cap in priority order across every bucket, so a
+     * Allocate each bucket cap in priority order within the bucket, so a
      * low-priority entry is dropped or truncated before a high-priority
-     * one regardless of its injection target.
+     * one. [maxChars] remains an overall ceiling across buckets.
      */
     private fun renderPlan(entries: List<Entry>, reasons: Map<String, String>, maxChars: Int): Match {
         if (entries.isEmpty() || maxChars <= 0) return Match()
-        var remaining = (maxChars - 512).coerceAtLeast(0)
+        val bucketRemaining = mutableMapOf(
+            Bucket.FROZEN to minOf(FROZEN_CAP_CHARS, maxChars),
+            Bucket.TAIL to minOf(TAIL_CAP_CHARS, maxChars),
+            Bucket.EPHEMERAL to minOf(EPHEMERAL_CAP_CHARS, maxChars),
+        )
         var truncated = false
         val frozenPrepend = mutableListOf<String>()
         val frozenAppend = mutableListOf<String>()
@@ -637,12 +658,14 @@ object WorldBook {
         val kept = mutableListOf<Entry>()
         for (entry in entries) {
             var block = entryBlock(entry)
+            val bucket = bucketOf(entry)
+            val remaining = bucketRemaining.getValue(bucket)
             if (block.length > remaining) {
                 truncated = true
                 if (remaining < 200) continue
                 block = block.take(remaining)
             }
-            remaining -= block.length
+            bucketRemaining[bucket] = remaining - block.length
             kept += entry
             when {
                 entry.injectionTarget == InjectionTarget.SYSTEM && entry.always &&

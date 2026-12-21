@@ -1,6 +1,7 @@
 package com.androidharness.app.agent
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatContextPolicyTest {
@@ -52,5 +53,51 @@ class ChatContextPolicyTest {
         assertEquals(197_488L, ChatContextPolicy.modelLimit(1_048_576, 197_488))
         assertEquals(128_000L, ChatContextPolicy.modelLimit(128_000, null))
         assertEquals(null, ChatContextPolicy.modelLimit(null, null))
+    }
+
+    @Test fun `estimate anchors to the last counted input`() {
+        val anchor = ContextEstimator.Anchor("p|m", inputTokens = 50_000, chars = 150_000)
+        // Same size as the counted request: the provider count wins over
+        // the chars/4 guess of 37,500.
+        assertEquals(50_000, ContextEstimator.estimate(150_000, 0, 4.0, anchor, "p|m"))
+        // Growth since the anchor is estimated at the learned ratio.
+        assertEquals(60_000, ContextEstimator.estimate(190_000, 0, 4.0, anchor, "p|m"))
+        // A different model does not inherit the anchor.
+        assertEquals(37_500, ContextEstimator.estimate(150_000, 0, 4.0, anchor, "p|other"))
+        // A stale anchor cannot hide a much larger prompt.
+        assertTrue(ContextEstimator.estimate(1_500_000, 0, 4.0, anchor, "p|m") >= 187_500)
+    }
+
+    @Test fun `chars per token is learned and persisted in storage form`() {
+        // 300k chars counted as 100k tokens observes 3.0 chars per token.
+        val learned = ContextEstimator.learn(null, 300_000, 100_000)
+        assertTrue(learned in 3.3..3.5)
+        val again = ContextEstimator.learn(learned, 300_000, 100_000)
+        assertTrue(again < learned && again > 3.0)
+        // Tiny samples do not move the ratio.
+        assertEquals(4.0, ContextEstimator.learn(null, 100, 10), 0.001)
+        val ratios = mapOf("openrouter|google/gemini=x" to 3.25, "p|m" to 4.5)
+        assertEquals(ratios, ContextEstimator.decode(ContextEstimator.encode(ratios)))
+        assertEquals(emptyMap<String, Double>(),
+            ContextEstimator.decode(setOf("broken", "=5", "k=abc")))
+    }
+
+    @Test fun `reasoning state bytes count toward the estimate`() {
+        val plain = com.androidharness.app.core.ChatMessage(
+            role = com.androidharness.app.core.Role.ASSISTANT, text = "answer")
+        val withState = plain.copy(
+            toolCalls = listOf(com.androidharness.app.core.ToolCallData(
+                "a", "shell", "{}", responseReasoning = listOf(
+                    kotlinx.serialization.json.buildJsonObject {
+                        put("blob", kotlinx.serialization.json.JsonPrimitive("x".repeat(4_000)))
+                    }))),
+            generation = com.androidharness.app.core.GenerationMetadata(
+                state = com.androidharness.app.core.ProviderMessageState(
+                    "p", "hash", "m", "responses",
+                    listOf(kotlinx.serialization.json.buildJsonObject {
+                        put("blob", kotlinx.serialization.json.JsonPrimitive("y".repeat(8_000)))
+                    }))))
+        assertTrue(ContextEstimator.messageChars(withState) >
+            ContextEstimator.messageChars(plain) + 12_000)
     }
 }

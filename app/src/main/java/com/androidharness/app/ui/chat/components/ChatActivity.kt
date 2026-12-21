@@ -68,7 +68,7 @@ internal fun ChatActivity(
     runningCalls: List<ToolCallData> = emptyList(),
     streamId: String = "live",
     streamingCommentary: String = "",
-    autoExpand: Boolean = true,
+    autoExpand: Boolean = false,
     showThinkingMetrics: Boolean = false,
     thinkingTiming: com.androidharness.app.agent.ThinkingTiming? = null,
     reasoningTokens: Int? = null,
@@ -307,12 +307,37 @@ internal fun ChatToolActivity(call: ToolCallData, result: ChatMessage?, running:
         }
     }
     ChatActivityRow(title, call.name, running, result != null || sources.isNotEmpty() || call.argumentsJson.isNotBlank(),
-        compactPreview = imagePreview, inlineDetails = body,
+        autoExpand = false, compactPreview = imagePreview, inlineDetails = body,
         copyText = com.androidharness.app.core.CopyText.toolBoth(call.name, call.argumentsJson, result?.text, result?.isError == true)) { item { body() } }
     if (readerOpen) ToolActivityReader(call, result) { readerOpen = false }
 }
 
 private val LocalActivityInteraction = staticCompositionLocalOf<() -> Unit> { {} }
+
+/**
+ * Pure expansion decisions for a thinking/activity row, split out so the
+ * keep-thinking-collapsed behavior is unit testable without composition.
+ * autoExpand is the negation of that setting: true means thinking opens
+ * by itself and stays open.
+ */
+internal object ThinkingExpansion {
+    /** Opens live or committed rows alike, at most once per row. */
+    fun shouldAutoOpen(autoExpand: Boolean, expandable: Boolean, autoOpened: Boolean): Boolean =
+        autoExpand && expandable && !autoOpened
+
+    /** Folds an auto-opened row on finish only once autoExpand is off. */
+    fun shouldFoldOnFinish(live: Boolean, autoExpand: Boolean, autoOpened: Boolean): Boolean =
+        !live && !autoExpand && autoOpened
+
+    /** Folds an auto-opened row for the streaming answer only once autoExpand is off, and only once. */
+    fun shouldFoldForAnswer(
+        writing: Boolean,
+        live: Boolean,
+        autoExpand: Boolean,
+        autoOpened: Boolean,
+        foldedForAnswer: Boolean,
+    ): Boolean = writing && live && !autoExpand && autoOpened && !foldedForAnswer
+}
 
 @Composable
 private fun ChatActivityRow(
@@ -321,8 +346,8 @@ private fun ChatActivityRow(
     live: Boolean,
     expandable: Boolean,
     followLatest: Boolean = false,
-    autoExpand: Boolean = true,
-    /** The answer is streaming: the working log steps aside so the reply has the focus. */
+    autoExpand: Boolean = false,
+    /** The answer is streaming: the working log steps aside unless autoExpand keeps it open. */
     writing: Boolean = false,
     progress: ChatActivityPresentation.ResearchProgress? = null,
     trailing: (@Composable () -> Unit)? = null,
@@ -338,25 +363,35 @@ private fun ChatActivityRow(
     var readerOpen by rememberSaveable { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var autoOpened by remember { mutableStateOf(false) }
-    // A live turn opens its working log so streamed commentary never disappears
-    // into a collapsed row, then folds away when the turn finishes.
-    LaunchedEffect(live, expandable, autoExpand) {
-        if (autoExpand && live && expandable && !autoOpened) {
+    // With keep-thinking-collapsed off (autoExpand), the working log opens
+    // whether the turn is live or already committed, and stays open through
+    // the answer and past the finish. Keying on autoExpand lets the row open
+    // when the setting arrives or flips after first composition. The
+    // autoOpened once guard means a manual collapse after that wins: no
+    // later effect reopens the row.
+    LaunchedEffect(expandable, autoExpand) {
+        if (ThinkingExpansion.shouldAutoOpen(autoExpand, expandable, autoOpened)) {
             expanded = true
             autoOpened = true
         }
-        if (!live && autoOpened) {
+    }
+    // Only a row auto-opened under the old setting folds when the turn
+    // finishes after keep-thinking-collapsed is turned back on. A row the
+    // reader opened by hand (autoOpened false) never folds on its own.
+    LaunchedEffect(live, autoExpand) {
+        if (ThinkingExpansion.shouldFoldOnFinish(live, autoExpand, autoOpened)) {
             expanded = false
             autoOpened = false
         }
     }
-    // Fold the log once, as the first words of the answer land, and leave it
-    // folded for the rest of the turn. Reopening it whenever the model went back
-    // to a tool made the reply below jump up and down; the row title still
-    // names the live step.
+    // Likewise, fold the log once as the first words of the answer land only
+    // when autoExpand is off. With it on, the log the reader asked to see
+    // stays open while the reply streams below it.
     var foldedForAnswer by remember { mutableStateOf(false) }
-    LaunchedEffect(writing) {
-        if (writing && live && autoOpened && !foldedForAnswer) { foldedForAnswer = true; expanded = false }
+    LaunchedEffect(writing, autoExpand) {
+        if (ThinkingExpansion.shouldFoldForAnswer(writing, live, autoExpand, autoOpened, foldedForAnswer)) {
+            foldedForAnswer = true; expanded = false
+        }
     }
     val scroll = rememberChatListState()
     // Retain the reader's follow preference when this disclosure survives a stream commit.

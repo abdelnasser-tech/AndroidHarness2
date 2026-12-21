@@ -8,7 +8,9 @@ import kotlinx.serialization.json.*
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 
-data class ConfigSource(val id: String, val text: String, val fs: WorkspaceFs, val directory: String = "")
+data class ConfigSource(val id: String, val text: String, val fs: WorkspaceFs, val directory: String = "",
+    /** For managed plugins, where the plugin came from, so launch repair can tell a guessed spec from a declared one. */
+    val pluginOriginKind: String = "", val pluginOriginTarget: String = "")
 /** [fs] is where the file lives, so a file that does not fit the prompt can still be read as a reference. */
 data class ConfigFile(val source: String, val path: String, val text: String, val fs: WorkspaceFs? = null)
 data class ConfigReference(val title: String, val path: String, val source: String, val fs: WorkspaceFs)
@@ -36,7 +38,8 @@ data class ConfigLanguageServer(val name: String, val plugin: String, val comman
     val env: Map<String, String>, val root: String, val initializationOptions: JsonObject? = null)
 data class ConfigMemory(val file: String = ".harness/memory.md", val topics: String = ".harness/memory",
     val autoRecall: Boolean = true, val maxLines: Int = 120)
-data class ConfigServerSource(val name: String, val plugin: String? = null, val source: String)
+data class ConfigServerSource(val name: String, val plugin: String? = null, val source: String,
+    val root: String = "", val originKind: String = "", val originTarget: String = "")
 
 data class HarnessConfig(
     val root: ConfigValue? = null,
@@ -388,7 +391,10 @@ class HarnessConfigLoader(
                             return v.copy(json = when (v.json) { is JsonObject -> JsonObject(fields.mapValues { it.value.json }); is JsonArray -> JsonArray(items.map { it.json }); else -> v.json }, fields = fields, items = items)
                         }
                         stagedServers[qualified] = bundleVariables(value)
-                        stagedServerSources[qualified] = ConfigServerSource(key, name, configurationSource)
+                        val managedSource = managedPlugins.firstOrNull { it.id == configurationSource }
+                        stagedServerSources[qualified] = ConfigServerSource(key, name, configurationSource,
+                            folder.orEmpty(), managedSource?.pluginOriginKind.orEmpty(),
+                            managedSource?.pluginOriginTarget.orEmpty())
                     }
                 }
                 manifest["lsp"]?.fields.orEmpty().forEach { (key, server) ->
@@ -495,13 +501,17 @@ class HarnessConfigLoader(
                 }
             }
             val type = if (remote) (v["type"]?.string()?.takeIf { it in setOf("http", "sse") } ?: "http") else "stdio"
+            val origin = pluginServerSources[name]?.takeIf { fromPlugin }
             val built = McpServerConfig(name, words.firstOrNull().orEmpty(), words.drop(1) + v["args"]?.items.orEmpty().map(::resolved),
                 v["env"]?.fields.orEmpty().mapValues { resolved(it.value) }, enabled,
-                type, url, v["headers"]?.fields.orEmpty().mapValues { resolved(it.value) }, deviceLocal = fromPlugin)
+                type, url, v["headers"]?.fields.orEmpty().mapValues { resolved(it.value) }, deviceLocal = fromPlugin,
+                pluginRoot = origin?.root.orEmpty())
             // Self-heal already-installed source plugins at load, before
             // trust hashing, without mutating the digest-checked bundle.
             if (fromPlugin && enabled) {
-                val repaired = McpLaunchRepair.repair(built)
+                val repaired = McpLaunchRepair.repair(built,
+                    origin?.root?.takeIf(String::isNotBlank)?.let { java.io.File(it) },
+                    origin?.originKind.orEmpty(), origin?.originTarget.orEmpty())
                 repaired.note?.let { note ->
                     warnings += "Plugin ${pluginServerSources[name]?.plugin}: MCP server ${pluginServerSources[name]?.name ?: name}: $note"
                 }

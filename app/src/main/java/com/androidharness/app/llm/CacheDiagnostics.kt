@@ -29,7 +29,7 @@ data class CacheDiagnostics(
         cacheClass = cacheClass?.lowercase()?.takeIf { it in CACHE_CLASSES },
         firstDiff = sanitizeFirstDiff(firstDiff),
         outputPrice = outputPrice?.takeIf { it.isFinite() && it >= 0 },
-        downgradeLevel = downgradeLevel.coerceIn(0, 2),
+        downgradeLevel = downgradeLevel.coerceIn(0, 3),
         attemptKind = attemptKind?.takeIf { it in ATTEMPT_KINDS },
     )
 

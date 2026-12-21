@@ -14,25 +14,51 @@ object RepoMapGenerator {
      * - Tier 2: Major types / classes / top-level functions only.
      * - Tier 3: Directory and file paths only.
      */
-    fun generate(entries: List<FileEntry>, maxChars: Int = 10_000): String {
-        if (entries.isEmpty()) return ""
+    fun generate(entries: List<FileEntry>, maxChars: Int = 10_000): String =
+        generateTiered(entries, maxChars, previousTier = null).first
 
+    /**
+     * Tier selection with hysteresis: a repo hovering at a tier boundary
+     * used to flip the whole outline format between snapshots when one
+     * file changed, rewriting the frozen system prompt. The previous
+     * tier is kept while it fits within a 10 percent overflow margin,
+     * and a richer tier is only re-entered with 10 percent headroom.
+     * Returns the outline and the tier used (1, 2 or 3).
+     */
+    fun generateTiered(
+        entries: List<FileEntry>,
+        maxChars: Int = 10_000,
+        previousTier: Int? = null,
+    ): Pair<String, Int> {
+        if (entries.isEmpty()) return "" to 3
         val sorted = entries.sortedBy { it.relPath }
-
-        // Try Tier 1: Full signatures
-        val tier1 = buildOutline(sorted, includeAllSymbols = true)
-        if (tier1.length <= maxChars) return tier1
-
-        // Try Tier 2: Classes + top-level items only
-        val tier2 = buildOutline(sorted, includeAllSymbols = false)
-        if (tier2.length <= maxChars) return tier2
-
-        // Try Tier 3: Compact path listing
-        val tier3 = buildPathListing(sorted)
-        if (tier3.length <= maxChars) return tier3
-
-        // Hard truncation if extreme number of files
-        return tier3.take(maxChars - 20) + "\n... (more files)"
+        val tiers = listOf(
+            1 to buildOutline(sorted, includeAllSymbols = true),
+            2 to buildOutline(sorted, includeAllSymbols = false),
+            3 to buildPathListing(sorted),
+        )
+        val fits = tiers.firstOrNull { it.second.length <= maxChars } ?: tiers.last()
+        val chosen = when {
+            previousTier == null || previousTier == fits.first -> fits
+            previousTier < fits.first -> {
+                // Richer previous tier: keep it through a small overflow.
+                val previous = tiers.first { it.first == previousTier }
+                if (previous.second.length <= maxChars + maxChars / 10) previous else fits
+            }
+            else -> {
+                // Poorer previous tier: only upgrade with real headroom.
+                if (fits.second.length <= maxChars - maxChars / 10) fits
+                else tiers.first { it.first == previousTier }
+            }
+        }
+        // Within the hysteresis margin the full previous tier is kept;
+        // beyond it, hard truncation as before.
+        val text = if (chosen.second.length <= maxChars + maxChars / 10) {
+            chosen.second
+        } else {
+            chosen.second.take((maxChars - 20).coerceAtLeast(0)) + "\n... (more files)"
+        }
+        return text to chosen.first
     }
 
     private fun buildOutline(entries: List<FileEntry>, includeAllSymbols: Boolean): String {

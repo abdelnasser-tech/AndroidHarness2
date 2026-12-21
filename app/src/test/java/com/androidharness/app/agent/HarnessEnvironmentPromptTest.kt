@@ -6,13 +6,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HarnessEnvironmentPromptTest {
-    @Test fun indexDescribesExactlyTheAttachedSchemasIncludingExtensions() {
+    @Test fun indexDoesNotDuplicateAttachedSchemaNames() {
         val names = listOf("read_file", "shell", "skill_view", "github_api", "mcp__server__lookup", "codegraph_explore", "web_fetch", "remember", "task", "read_chat_text")
         val text = HarnessEnvironmentPrompt.toolIndex(names.map { ToolSchema(it, "fixture", JsonObject(emptyMap())) })
-        val indexed = Regex("\"([^\"]+)\"").findAll(text).map { it.groupValues[1] }.toSet()
-        assertEquals(names.toSet(), indexed)
-        assertFalse(text.contains("web_search"))
-        assertFalse(text.contains("pkg_install"))
+        // The schemas themselves name the tools; repeating the catalog
+        // here re-billed it every round.
+        names.forEach { assertFalse(text.contains(it)) }
         assertTrue(text.contains("schemas attached to this request are authoritative"))
     }
     @Test fun emptyListDoesNotInventCapabilities() {

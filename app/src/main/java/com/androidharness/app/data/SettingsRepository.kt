@@ -314,6 +314,8 @@ data class AppSettings(
     val fileBlockDeclinedModels: Set<String> = emptySet(),
     /** "providerId|model" to the input window its server named when it rejected a request as too long. */
     val learnedContextLimits: Map<String, Int> = emptyMap(),
+    /** "providerId|model" to learned serialized chars per input token, for compaction estimates. */
+    val learnedCharsPerToken: Map<String, Double> = emptyMap(),
     /** ID of the last active chat session. */
     val lastActiveSessionId: String? = null,
     /** Generate and inject compact codebase symbol index (Repo map) into agent context. */
@@ -594,6 +596,7 @@ class SettingsRepository(private val context: Context) {
         val BUFFERED_TOOL_CALL_MODELS = stringSetPreferencesKey("buffered_tool_call_models")
         val FILE_BLOCK_DECLINED_MODELS = stringSetPreferencesKey("file_block_declined_models")
         val LEARNED_CONTEXT_LIMITS = stringSetPreferencesKey("learned_context_limits")
+        val LEARNED_CHARS_PER_TOKEN = stringSetPreferencesKey("learned_chars_per_token")
         val LAST_ACTIVE_SESSION = stringPreferencesKey("last_active_session_id")
         val REPO_MAP_ENABLED = booleanPreferencesKey("repo_map_enabled")
         val LOCAL_MODEL_AGENT_CONTEXT = booleanPreferencesKey("local_model_agent_context")
@@ -794,6 +797,7 @@ class SettingsRepository(private val context: Context) {
             bufferedToolCallModels = prefs[Keys.BUFFERED_TOOL_CALL_MODELS] ?: emptySet(),
             fileBlockDeclinedModels = prefs[Keys.FILE_BLOCK_DECLINED_MODELS] ?: emptySet(),
             learnedContextLimits = decodeContextLimits(prefs[Keys.LEARNED_CONTEXT_LIMITS]),
+            learnedCharsPerToken = com.androidharness.app.agent.ContextEstimator.decode(prefs[Keys.LEARNED_CHARS_PER_TOKEN]),
             lastActiveSessionId = prefs[Keys.LAST_ACTIVE_SESSION],
             repoMapEnabled = prefs[Keys.REPO_MAP_ENABLED] ?: true,
             localModelAgentContext = prefs[Keys.LOCAL_MODEL_AGENT_CONTEXT] ?: false,
@@ -947,6 +951,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.BUFFERED_TOOL_CALL_MODELS] = s.bufferedToolCallModels
             p[Keys.FILE_BLOCK_DECLINED_MODELS] = s.fileBlockDeclinedModels
             p[Keys.LEARNED_CONTEXT_LIMITS] = encodeContextLimits(s.learnedContextLimits)
+            p[Keys.LEARNED_CHARS_PER_TOKEN] = com.androidharness.app.agent.ContextEstimator.encode(s.learnedCharsPerToken)
             p[Keys.REPO_MAP_ENABLED] = s.repoMapEnabled
             p[Keys.LOCAL_MODEL_AGENT_CONTEXT] = s.localModelAgentContext
             p[Keys.LOCAL_MODEL_EXPERIMENTAL] = s.localModelExperimental
@@ -1070,6 +1075,14 @@ class SettingsRepository(private val context: Context) {
         context.settingsStore.edit {
             it[Keys.LEARNED_CONTEXT_LIMITS] = encodeContextLimits(
                 decodeContextLimits(it[Keys.LEARNED_CONTEXT_LIMITS]) + (key to tokens))
+        }
+    }
+
+    /** Remembers the learned chars-per-token ratio for one provider and model. */
+    suspend fun learnCharsPerToken(key: String, ratio: Double) {
+        context.settingsStore.edit {
+            it[Keys.LEARNED_CHARS_PER_TOKEN] = com.androidharness.app.agent.ContextEstimator.encode(
+                com.androidharness.app.agent.ContextEstimator.decode(it[Keys.LEARNED_CHARS_PER_TOKEN]) + (key to ratio))
         }
     }
 

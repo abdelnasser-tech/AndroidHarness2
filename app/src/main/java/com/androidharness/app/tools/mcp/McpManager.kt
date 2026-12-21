@@ -143,7 +143,37 @@ class McpManager(
         runCatching { McpReconnectPolicy.parseStored(statusFile.readText()) }.getOrDefault(emptyMap())
 
     init {
+        // Unsupported servers keep their plain reason across restarts and
+        // are never auto-retried; a manual retry or config change clears it.
+        _statuses.value = storedStatuses
+            .filterValues { it.unsupportedReason.isNotBlank() }
+            .mapValues { (_, status) -> McpServerStatus("unsupported", error = status.unsupportedReason) }
         autoReconnect()
+    }
+
+    private fun persistStored() {
+        runCatching { statusFile.writeText(McpReconnectPolicy.serializeStored(storedStatuses)) }
+    }
+
+    private fun unsupportedReason(name: String): String? =
+        storedStatuses[name]?.unsupportedReason?.takeIf(String::isNotBlank)
+
+    private fun recordUnsupported(name: String, reason: String) {
+        val previous = storedStatuses[name] ?: McpStoredStatus()
+        storedStatuses = storedStatuses + (name to previous.copy(
+            unsupportedReason = reason, unsupportedAtMs = System.currentTimeMillis()))
+        persistStored()
+        lastFailedAt.remove(name)
+        _statuses.update { it + (name to McpServerStatus("unsupported", error = reason)) }
+    }
+
+    private fun clearUnsupported(name: String) {
+        val previous = storedStatuses[name] ?: return
+        if (previous.unsupportedReason.isBlank()) return
+        storedStatuses = if (previous.connectedAtMs > 0) {
+            storedStatuses + (name to previous.copy(unsupportedReason = "", unsupportedAtMs = 0))
+        } else storedStatuses - name
+        persistStored()
     }
 
     /** resource_metadata URLs from each server's last 401 challenge. */
@@ -259,6 +289,7 @@ class McpManager(
     suspend fun addServer(config: McpServerConfig) {
         persist(_servers.value.filterNot { it.name == config.name } + config)
         lastFailedAt.remove(config.name)
+        clearUnsupported(config.name)
         if (config.enabled) connectInBackground(config, force = true)
     }
 
@@ -275,6 +306,7 @@ class McpManager(
         persist(_servers.value.map { if (it.name == name) it.copy(enabled = enabled) else it })
         if (enabled) {
             lastFailedAt.remove(name)
+            clearUnsupported(name)
             _servers.value.firstOrNull { it.name == name }?.let { connectInBackground(it, force = true) }
         }
     }
@@ -542,12 +574,20 @@ class McpManager(
                     tools += existing.tools.map { info ->
                         McpToolAdapter(original.name, info, existing) { disconnect(config.name) }
                     }
+                } else if (unsupportedReason(config.name) != null) {
+                    // Terminal failure: never retried automatically, however
+                    // many messages arrive. The status carries the reason.
+                    _statuses.update {
+                        it + (config.name to McpServerStatus("unsupported", error = unsupportedReason(config.name)))
+                    }
                 } else if (McpReconnectPolicy.negativeCached(lastFailedAt[config.name], System.currentTimeMillis())) {
                     // Dead a moment ago: do not pay the full connect cost again
                     // on this message. The status already records the failure.
                     android.util.Log.i("HarnessDispatch", "mcp negative-cache skip serverHash=${original.name.hashCode().toString(16)}")
                 } else {
-                    lazyServers += LazyServer(original, config, if (original.deviceLocal) context.filesDir else cwd, remote)
+                    val dir = McpLaunchRepair.rootOf(original)
+                        ?: if (original.deviceLocal) context.filesDir else cwd
+                    lazyServers += LazyServer(original, config, dir, remote)
                 }
             }
         }
@@ -650,9 +690,11 @@ class McpManager(
     fun retryWorkspaceServer(workspace: WorkspaceFs, config: McpServerConfig) {
         val identity = workspaceConnectionName(workspace, config)
         lastFailedAt.remove(identity)
+        clearUnsupported(identity)
         disconnect(identity)
         _statuses.update { it + (identity to McpServerStatus("connecting")) }
-        val cwd = if (config.deviceLocal) context.filesDir else workspace.shellRoot ?: context.filesDir
+        val cwd = McpLaunchRepair.rootOf(config)
+            ?: if (config.deviceLocal) context.filesDir else workspace.shellRoot ?: context.filesDir
         startDetachedConnect(config.copy(name = identity), cwd)
     }
 
@@ -668,6 +710,7 @@ class McpManager(
     }
 
     private fun connectInBackground(config: McpServerConfig, force: Boolean) {
+        if (unsupportedReason(config.name) != null) return
         val alive = synchronized(connections) { connections[config.name]?.isAlive == true }
         val statusState = _statuses.value[config.name]?.state
         if (!McpReconnectPolicy.shouldAttemptBackgroundConnect(
@@ -705,9 +748,10 @@ class McpManager(
      * auto-reconnect (they would spawn commands at startup, the D1 vector).
      */
     private fun recordConnected(name: String, toolCount: Int) {
+        clearUnsupported(name)
         if (_servers.value.none { it.name == name }) return
         storedStatuses = storedStatuses + (name to McpStoredStatus(toolCount, System.currentTimeMillis()))
-        runCatching { statusFile.writeText(McpReconnectPolicy.serializeStored(storedStatuses)) }
+        persistStored()
     }
 
     /**
@@ -727,6 +771,14 @@ class McpManager(
         // Launch repair already ran in the config loader, before trust
         // hashing, so the approved command is the command that runs.
         val config = rawConfig
+        unsupportedReason(config.name)?.let { reason ->
+            _statuses.update { it + (config.name to McpServerStatus("unsupported", error = reason)) }
+            return null
+        }
+        if (remote == null) McpLaunchRepair.unsupportedReason(config)?.let { reason ->
+            recordUnsupported(config.name, reason)
+            return null
+        }
         _statuses.update { it + (config.name to McpServerStatus("connecting")) }
         val conn = McpConnection(
             serverName = config.name,
@@ -763,9 +815,13 @@ class McpManager(
             throw e
         } catch (e: Exception) {
             conn.close()
-            lastFailedAt[config.name] = System.currentTimeMillis()
-            _statuses.update {
-                it + (config.name to McpServerStatus("failed", error = redactError(config, e.message ?: "unknown error")))
+            val terminal = McpFailurePolicy.terminalReason(e.message)
+            if (terminal != null) recordUnsupported(config.name, terminal)
+            else {
+                lastFailedAt[config.name] = System.currentTimeMillis()
+                _statuses.update {
+                    it + (config.name to McpServerStatus("failed", error = redactError(config, e.message ?: "unknown error")))
+                }
             }
             return null
         }
@@ -807,9 +863,43 @@ class McpManager(
         }
         val pb = linuxEnv.shellProcessBuilder(commandLine)
         config.env.forEach { (k, v) -> pb.environment()[k] = v }
-        pb.directory(cwd)
+        val root = McpLaunchRepair.rootOf(config)
+        if (root != null) {
+            pb.environment().putIfAbsent("CLAUDE_PLUGIN_ROOT", root.absolutePath)
+            pb.environment().putIfAbsent("PLUGIN_ROOT", root.absolutePath)
+        }
+        // Node children cannot exec app-private Termux binaries (W^X) and
+        // do not inherit the bash shim functions, so spawn('npm') inside a
+        // server died with EACCES. The preload routes npm/npx/node/sh and
+        // other prefix binaries through linker64 for every Node MCP server.
+        val commandName = config.command.substringAfterLast('/').lowercase()
+        if (commandName in setOf("node", "nodejs", "npx", "npm", "sh", "bash") ||
+            config.args.any { it.endsWith(".js") || it.endsWith(".mjs") || it.endsWith(".cjs") }
+        ) {
+            ensureNodePreload()?.let { preload ->
+                val existing = pb.environment()["NODE_OPTIONS"].orEmpty()
+                if (preload.absolutePath !in existing) {
+                    val quoted = "\"" + preload.absolutePath.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+                    pb.environment()["NODE_OPTIONS"] =
+                        (existing + " --require " + quoted).trim()
+                }
+            }
+        }
+        pb.directory(root?.takeIf { it.isDirectory } ?: cwd)
         return pb.start()
     }
+
+    /** The generalized Node child-process preload, written once per content change. */
+    private fun ensureNodePreload(): File? = runCatching {
+        val file = File(context.filesDir, "node-child-preload.cjs")
+        val content = com.androidharness.app.router.NineRouterNodeRuntime.preload(
+            useLinker = android.os.Build.VERSION.SDK_INT >= 29,
+        )
+        synchronized(this) {
+            if (!file.isFile || file.readText() != content) file.writeText(content)
+        }
+        file
+    }.getOrNull()
 
     /**
      * Fresh connection for the Test-connection button. If the tested config matches
@@ -819,6 +909,11 @@ class McpManager(
     suspend fun testConnection(rawConfig: McpServerConfig): Result<Int> = withContext(Dispatchers.IO) {
         val config = McpLaunchRepair.repair(rawConfig).config
         lastFailedAt.remove(config.name)
+        clearUnsupported(config.name)
+        McpLaunchRepair.unsupportedReason(config)?.let { reason ->
+            recordUnsupported(config.name, reason)
+            return@withContext Result.failure(IllegalStateException(reason))
+        }
         _statuses.update { it + (config.name to McpServerStatus("connecting")) }
         val conn = McpConnection(
             serverName = config.name,
@@ -830,7 +925,7 @@ class McpManager(
         )
         var retained = false
         try {
-            conn.connect(context.filesDir)
+            conn.connect(McpLaunchRepair.rootOf(config) ?: context.filesDir)
             val toolCount = conn.tools.size
             if (_servers.value.any { it == rawConfig && it.enabled }) {
                 lockFor(config.name).withLock {
@@ -852,9 +947,13 @@ class McpManager(
             recordAuth(config.name, e)
             Result.failure(e)
         } catch (e: Exception) {
-            lastFailedAt[config.name] = System.currentTimeMillis()
-            _statuses.update {
-                it + (config.name to McpServerStatus("failed", error = redactError(config, e.message ?: "unknown error")))
+            val terminal = McpFailurePolicy.terminalReason(e.message)
+            if (terminal != null) recordUnsupported(config.name, terminal)
+            else {
+                lastFailedAt[config.name] = System.currentTimeMillis()
+                _statuses.update {
+                    it + (config.name to McpServerStatus("failed", error = redactError(config, e.message ?: "unknown error")))
+                }
             }
             Result.failure(e)
         } finally {

@@ -48,7 +48,7 @@ class CacheDiagnosticsTest {
         assertNull(diag.cacheClass)
         assertEquals("system", diag.firstDiff)
         assertNull(diag.outputPrice)
-        assertEquals(2, diag.downgradeLevel)
+        assertEquals(3, diag.downgradeLevel)
         assertNull(diag.attemptKind)
     }
 

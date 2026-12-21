@@ -171,7 +171,14 @@ class SessionRepository(
         val since = session?.compactionBefore ?: 0
         val rows = if (since > 0) db.dao().messagesSince(sessionId, since) else db.dao().messages(sessionId)
         val summary = session?.compactionSummary.orEmpty()
-        val messages = rows.map { it.toChatMessageCached() }
+        // Persisted notices were shown to the user but never sent to the
+        // model in-run; letting them into the next turn's history inserts
+        // rows the cached prefix never contained. They stay in the DB
+        // for the transcript and search, out of model history.
+        val messages = rows.map { it.toChatMessageCached() }.filterNot {
+            it.role == Role.SYSTEM &&
+                it.text.startsWith(com.androidharness.app.agent.HarnessContext.NOTICE_PREFIX)
+        }
         if (summary.isBlank()) return summary to messages
         return summary to (listOf(com.androidharness.app.agent.ContextHygiene.summaryMessage(summary)) + messages.filterNot {
             it.role == Role.SYSTEM && (it.text.startsWith(com.androidharness.app.agent.AgentEngine.COMPACTION_PREFIX) ||
@@ -195,7 +202,8 @@ class SessionRepository(
         val current = requireNotNull(db.dao().session(sessionId)) { "This chat is no longer available." }
         check(current.compactionSummary == snapshot.summary && current.compactionBefore == snapshot.before &&
             db.dao().messageIds(sessionId) == snapshot.messageIds) { "The chat changed while summarizing. History was kept. Retry /compact." }
-        val recent = snapshot.history.filter { it.id != null }.takeLast(retainedMessageCount)
+        val recent = snapshot.history.filter { it.id != null }
+            .takeLast(retainedMessageCount.coerceAtLeast(0))
         // Equal timestamps conservatively retain extra rows, including whole tool exchanges.
         val before = recent.firstOrNull()?.createdAt ?: minOf(snapshot.lastMessageAt + 1, System.currentTimeMillis())
         db.dao().setCompaction(sessionId, summary, before)
@@ -340,13 +348,15 @@ class SessionRepository(
      * Forks a chat from an assistant message into a fresh session.
      * The new session title is "Fork of <parent.title>".
      *
-     * In the new session transcript:
-     * - The prior history (before this fork turn) is stored as compaction context
-     *   (with a hidden compaction summary system message) so the agent retains full context.
-     * - Only the prompt that triggered this turn and the forked assistant message are
-     *   inserted as visible messages.
-     * - Cumulative token counts and usage_events up to this turn are copied so context
-     *   window usage, hit ratio, and model stats in ContextDialog remain accurate.
+     * Rows up to and including the target are copied verbatim (new row
+     * ids only; text, tool calls, timestamps and turn ids unchanged),
+     * together with the parent compaction state when the target is at
+     * or after the compaction point. The old fork re-summarized earlier
+     * history into a synthetic compaction summary, which rewrote every
+     * prefix byte and lost tool exchanges; a verbatim copy keeps the
+     * fork on the parent cached prefix. Cumulative token counts and
+     * usage_events up to this turn are copied so context window usage,
+     * hit ratio, and model stats in ContextDialog remain accurate.
      */
     suspend fun forkSession(parentSessionId: String, targetAssistantMessageId: String): String =
         db.withTransaction {
@@ -355,173 +365,51 @@ class SessionRepository(
             val allMessages = db.dao().messages(parentSessionId)
             val targetIdx = allMessages.indexOfFirst { it.id == targetAssistantMessageId }
             if (targetIdx < 0) error("Target message not found in session: $targetAssistantMessageId")
-
             val targetAssistant = allMessages[targetIdx]
-            val priorMessages = allMessages.subList(0, targetIdx + 1)
-
-            // Find the user prompt corresponding to this turn:
-            // either matching turnId, or the nearest preceding user message.
-            val turnId = targetAssistant.turnId
-            val userMsg = (if (turnId != null) {
-                priorMessages.lastOrNull { it.role == Role.USER.name && it.turnId == turnId }
-            } else null) ?: priorMessages.lastOrNull { it.role == Role.USER.name }
-
-            val earlierMessages = if (userMsg != null) {
-                val userIdx = priorMessages.indexOfFirst { it.id == userMsg.id }
-                if (userIdx > 0) priorMessages.subList(0, userIdx) else emptyList()
-            } else {
-                if (targetIdx > 0) priorMessages.subList(0, targetIdx) else emptyList()
-            }
-
-            // Build a structured context summary of the earlier conversation if any exists,
-            // preserving parent's existing compaction summary.
-            val summaryBuilder = StringBuilder()
-            if (parent.compactionSummary.isNotBlank()) {
-                summaryBuilder.append(parent.compactionSummary.trim()).append("\n\n")
-            }
-            val earlierChatMessages = earlierMessages.map { it.toChatMessageCached() }
-                .filterNot { it.role == Role.SYSTEM && it.text.startsWith(com.androidharness.app.agent.ContextHygiene.COMPACTION_NOTICE_PREFIX) }
-            for (m in earlierChatMessages) {
-                if (m.role == Role.SYSTEM && m.text.startsWith(com.androidharness.app.agent.AgentEngine.COMPACTION_PREFIX)) {
-                    val stripped = m.text.removePrefix(com.androidharness.app.agent.AgentEngine.COMPACTION_PREFIX).trim()
-                    if (stripped.isNotBlank()) summaryBuilder.append(stripped).append("\n\n")
-                    continue
-                }
-                when (m.role) {
-                    Role.USER -> summaryBuilder.append("User: ").append(m.text).append("\n\n")
-                    Role.ASSISTANT -> if (m.text.isNotBlank()) summaryBuilder.append("Assistant: ").append(m.text).append("\n\n")
-                    Role.TOOL -> if (m.text.isNotBlank()) {
-                        val preview = if (m.text.length > 500) m.text.take(500) + "…" else m.text
-                        summaryBuilder.append("Tool (${m.toolName ?: "tool"}): ").append(preview).append("\n\n")
-                    }
-                    Role.SYSTEM -> {}
-                }
-            }
+            val copied = allMessages.subList(0, targetIdx + 1)
 
             val forkTitle = if (parent.title.startsWith("Fork of ")) {
                 parent.title
             } else {
                 "Fork of ${parent.title}"
             }
-
             val newSessionId = UUID.randomUUID().toString()
             val now = System.currentTimeMillis()
-            val finalSummary = summaryBuilder.toString().trim()
-
-            val newSession = SessionEntity(
-                id = newSessionId,
-                title = forkTitle,
-                createdAt = now,
-                updatedAt = now,
-                totalInputTokens = parent.totalInputTokens,
-                totalOutputTokens = parent.totalOutputTokens,
-                totalCachedTokens = parent.totalCachedTokens,
-                totalCacheWriteTokens = parent.totalCacheWriteTokens,
-                requestCount = parent.requestCount,
-                lastInputTokens = parent.lastInputTokens,
-                projectId = parent.projectId,
-                modelSelectionJson = parent.modelSelectionJson,
-                workspaceSelectionJson = parent.workspaceSelectionJson,
-                conversationJson = parent.conversationJson,
-                compactionSummary = finalSummary,
-                compactionBefore = if (finalSummary.isNotBlank()) now else 0L,
-            )
-            db.dao().insertSession(newSession)
-
-            val newMessages = mutableListOf<MessageEntity>()
-            val savedConcepts = priorMessages.filter { it.artifactJson != null && it.id != targetAssistant.id }
-            val latestConceptRows = savedConcepts.groupBy {
-                com.androidharness.app.artifacts.ChatArtifact.decode(it.artifactJson)?.id ?: it.id
-            }.values.map { it.last().id }.toSet()
-            savedConcepts.forEach { saved ->
-                newMessages.add(saved.copy(id = UUID.randomUUID().toString(), sessionId = newSessionId,
-                    role = if (saved.id in latestConceptRows) Role.ASSISTANT.name else Role.SYSTEM.name,
-                    text = "Saved concept", toolCallsJson = "[]", toolCallId = null,
-                    toolName = null, turnId = null, createdAt = now - 3))
-            }
-            if (finalSummary.isNotBlank()) {
-                val summaryEntity = MessageEntity(
-                    id = UUID.randomUUID().toString(),
-                    sessionId = newSessionId,
-                    role = Role.SYSTEM.name,
-                    text = "${com.androidharness.app.agent.AgentEngine.COMPACTION_PREFIX}\n\n$finalSummary",
-                    toolCallsJson = "[]",
-                    toolCallId = null,
-                    toolName = null,
-                    isError = false,
-                    thinking = "",
-                    thinkingMs = 0,
-                    imagesJson = "[]",
-                    turnId = null,
-                    createdAt = now - 2,
-                )
-                newMessages.add(summaryEntity)
-            }
-
-            val newTurnId = UUID.randomUUID().toString()
-            if (userMsg != null) {
-                newMessages.add(
-                    MessageEntity(
-                        id = UUID.randomUUID().toString(),
-                        sessionId = newSessionId,
-                        role = userMsg.role,
-                        text = userMsg.text,
-                        toolCallsJson = userMsg.toolCallsJson,
-                        toolCallId = userMsg.toolCallId,
-                        toolName = userMsg.toolName,
-                        isError = userMsg.isError,
-                        thinking = userMsg.thinking,
-                        thinkingMs = userMsg.thinkingMs,
-                        outputTokens = userMsg.outputTokens,
-                        generationMs = userMsg.generationMs,
-                        firstTokenMs = userMsg.firstTokenMs,
-                        streamMs = userMsg.streamMs,
-                        generationJson = userMsg.generationJson,
-                        imagesJson = userMsg.imagesJson,
-                        artifactJson = userMsg.artifactJson,
-                        turnId = newTurnId,
-                        createdAt = now - 1,
-                    )
-                )
-            }
-
-            newMessages.add(
-                MessageEntity(
-                    id = UUID.randomUUID().toString(),
-                    sessionId = newSessionId,
-                    role = targetAssistant.role,
-                    text = targetAssistant.text,
-                    toolCallsJson = targetAssistant.toolCallsJson,
-                    toolCallId = targetAssistant.toolCallId,
-                    toolName = targetAssistant.toolName,
-                    isError = targetAssistant.isError,
-                    thinking = targetAssistant.thinking,
-                    thinkingMs = targetAssistant.thinkingMs,
-                    outputTokens = targetAssistant.outputTokens,
-                    generationMs = targetAssistant.generationMs,
-                    firstTokenMs = targetAssistant.firstTokenMs,
-                    streamMs = targetAssistant.streamMs,
-                    generationJson = targetAssistant.generationJson,
-                    imagesJson = targetAssistant.imagesJson,
-                    artifactJson = targetAssistant.artifactJson,
-                    turnId = newTurnId,
+            // Compaction state only carries when it still describes the
+            // copied rows: forking from before the compaction point must
+            // not hide the copied history behind the summary.
+            val keepCompaction = parent.compactionSummary.isNotBlank() &&
+                targetAssistant.createdAt >= parent.compactionBefore
+            db.dao().insertSession(
+                SessionEntity(
+                    id = newSessionId,
+                    title = forkTitle,
                     createdAt = now,
-                )
+                    updatedAt = now,
+                    totalInputTokens = parent.totalInputTokens,
+                    totalOutputTokens = parent.totalOutputTokens,
+                    totalCachedTokens = parent.totalCachedTokens,
+                    totalCacheWriteTokens = parent.totalCacheWriteTokens,
+                    requestCount = parent.requestCount,
+                    lastInputTokens = parent.lastInputTokens,
+                    projectId = parent.projectId,
+                    modelSelectionJson = parent.modelSelectionJson,
+                    workspaceSelectionJson = parent.workspaceSelectionJson,
+                    conversationJson = parent.conversationJson,
+                    workProjectId = parent.workProjectId,
+                    compactionSummary = if (keepCompaction) parent.compactionSummary else "",
+                    compactionBefore = if (keepCompaction) parent.compactionBefore else 0L,
+                ),
             )
-
-            for (m in newMessages) {
-                db.dao().insertMessage(m)
+            for (row in copied) {
+                db.dao().insertMessage(
+                    row.copy(id = UUID.randomUUID().toString(), sessionId = newSessionId),
+                )
             }
-
-            // Copy usage events so cost and model breakdown charts in ContextDialog show up
             val usageEvents = db.dao().usageEventsForSessionUpTo(parentSessionId, targetAssistant.createdAt)
             if (usageEvents.isNotEmpty()) {
-                val clonedEvents = usageEvents.map { ev ->
-                    ev.copy(rowId = 0, sessionId = newSessionId)
-                }
-                db.dao().insertUsageEvents(clonedEvents)
+                db.dao().insertUsageEvents(usageEvents.map { it.copy(rowId = 0, sessionId = newSessionId) })
             }
-
             newSessionId
         }
 
@@ -894,13 +782,23 @@ class SessionRepository(
     }
 
     /**
-     * Deletes [messageId] and everything after it, and clears any compaction
-     * summary (it may reference deleted history). Used when editing a past
-     * message: the conversation is truncated there and resent.
+     * Deletes [messageId] and everything after it. The compaction summary
+     * is kept when the truncation point is at or after the compaction
+     * boundary, because the summary only covers earlier messages and none
+     * of them are being removed; clearing it forced a fresh cold summary
+     * of the same history on the next send. A truncation before the
+     * boundary deletes summarized history, so the summary is cleared.
+     * Used when editing a past message: the conversation is truncated
+     * there and resent.
      */
     suspend fun truncateFrom(sessionId: String, messageId: String) = db.withTransaction {
+        val session = db.dao().session(sessionId)
+        val truncationAt = db.dao().messagePosition(sessionId, messageId)?.createdAt
         check(db.dao().deleteMessagesFrom(sessionId, messageId) > 0) { "Message no longer exists in this chat" }
-        db.dao().setCompaction(sessionId, "", 0)
+        val keepSummary = session != null && truncationAt != null &&
+            com.androidharness.app.agent.AutoCompaction.keepSummaryOnTruncate(
+                session.compactionBefore, truncationAt)
+        if (!keepSummary) db.dao().setCompaction(sessionId, "", 0)
     }
 
     /**

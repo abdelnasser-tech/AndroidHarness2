@@ -45,7 +45,11 @@ internal object CompatHistory {
                 val valid = ids.all { it.isNotBlank() && it !in seen } && ids.distinct().size == ids.size &&
                     m.toolCalls.all { it.name.isNotBlank() && runCatching { Json.parseToJsonElement(it.argumentsJson) is JsonObject }.getOrDefault(false) } &&
                     results.size == ids.size && results.map { it.toolCallId }.toSet() == ids.toSet()
-                seen += ids
+                // Only a structured exchange consumes its ids. A downgraded
+                // exchange sends no tool_use blocks, so a later valid
+                // exchange reusing an id from it must stay structured
+                // instead of flipping to recorded text as a "duplicate".
+                if (valid) seen += ids
                 if (valid) {
                     out += m
                     // Results in call order, whatever order they finished in:

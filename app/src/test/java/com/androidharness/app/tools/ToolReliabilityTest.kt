@@ -157,6 +157,30 @@ class ToolReliabilityTest {
         assertEquals(TodoItem.Status.COMPLETED, store.todos.value.single().status)
     }
 
+    @Test fun `todo status aliases cover blocked and deferred`() = runBlocking {
+        val store = TodoStore()
+        val cases = mapOf(
+            "blocked" to TodoItem.Status.BLOCKED,
+            "waiting" to TodoItem.Status.BLOCKED,
+            "needs_input" to TodoItem.Status.BLOCKED,
+            "deferred" to TodoItem.Status.DEFERRED,
+            "paused" to TodoItem.Status.DEFERRED,
+            "on hold" to TodoItem.Status.DEFERRED,
+            "postponed" to TodoItem.Status.DEFERRED,
+            "In Progress" to TodoItem.Status.IN_PROGRESS,
+            "not-started" to TodoItem.Status.PENDING,
+        )
+        for ((raw, expected) in cases) {
+            val result = TodoWriteTool(store).execute(
+                args("todos" to """[{"content":"Task","status":"$raw"}]"""), ctx())
+            assertTrue(result.output, result.ok)
+            assertEquals(raw, expected, store.todos.value.single().status)
+        }
+        val summary = TodoWriteTool(store).execute(args("todos" to
+            """[{"content":"A","status":"completed"},{"content":"B","status":"blocked"}]"""), ctx())
+        assertTrue(summary.output, summary.output.contains("1/2 completed, 1 blocked"))
+    }
+
     @Test fun `empty file paths are rejected and special files are not ordinary files`() = runBlocking {
         for (tool in listOf(FileInfoTool(), WriteFileTool())) {
             val message = failure(tool, args("path" to "", "content" to "oops"))

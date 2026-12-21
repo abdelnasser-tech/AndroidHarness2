@@ -44,20 +44,25 @@ class WebSearchTool(
     private val seenThisTurn: MutableSet<String>? = null,
 ) : Tool {
     override val name = "web_search"
-    override val description: String get() = buildString {
+    /**
+     * Frozen text: provider setup and the turn budget used to be baked in
+     * here, so toggling a search provider or changing research depth
+     * rewrote this schema and broke the cached prefix from the tool list
+     * onward. That live guidance now rides the committed harness context
+     * via [configurationNote]; only the page-reader sentence varies, and
+     * that is fixed when the registry is built.
+     */
+    override val description: String = buildString {
         append(
             "Search the web and return top results (title, url, date when reported, snippet). " +
                 "Set freshness to day, week, month, or year for news and latest-state questions; " +
-                "check the reported date before treating a result as current.",
+                "check the reported date before treating a result as current. " +
+                "The current provider setup is stated in the harness context; leave provider on auto unless it names a better fit.",
         )
-        append(providerGuide(setup()))
         if (pageReader != null) {
             append(" It also reads the top result pages at the same time and returns their passages that best match the query " +
                 "(set read to choose how many pages, 0 for snippets only). Those pages count as read; answer from the passages " +
                 "when they cover the question, and use web_fetch only for a page that was not read or when you need more of one.")
-        }
-        sourceBudget?.let {
-            append(" This turn allows at most ${it.maxSources} distinct sources; the tool stops returning new sources when the budget is used.")
         }
     }
     override val parametersSchema = Schema.obj(
@@ -81,9 +86,13 @@ class WebSearchTool(
 
     internal suspend fun configurationNote(): String {
         val current = refreshSetup()
+        val guide = providerGuide(current).trim()
+        val budgetNote = sourceBudget?.let {
+            " This turn allows at most ${it.maxSources} distinct sources; the tool stops returning new sources when the budget is used."
+        }.orEmpty()
         val ready = current.apis.filter { usable(it) }.mapNotNull { searchBackendFor(it)?.label }
         val missing = current.apis.filterNot { usable(it) }.map { SearchProviders.name(it.provider) ?: it.provider }
-        return when {
+        val base = when {
             ready.isNotEmpty() -> "Search providers ready to use (a saved API key is available for each): ${ready.joinToString(", ")}" +
                 (if (current.keyless) ", plus the keyless public engines" else "") + ". " +
                 "Use web_search normally: the harness supplies the keys automatically. Pick a provider when one fits the query better, " +
@@ -94,6 +103,7 @@ class WebSearchTool(
             current.keyless -> "No search API key is saved. web_search uses public keyless engines. Use web_fetch for pages and browser_read for JavaScript pages."
             else -> "Every search provider is turned off in Web search settings, so web_search cannot run. Use web_fetch with known URLs."
         }
+        return base + (if (guide.isBlank()) "" else " $guide") + budgetNote
     }
 
     private fun usable(config: SearchApiConfig): Boolean =

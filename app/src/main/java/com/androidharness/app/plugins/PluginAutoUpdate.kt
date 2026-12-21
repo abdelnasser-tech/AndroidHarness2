@@ -32,6 +32,12 @@ object PluginAutoUpdatePolicy {
     /** Sources whose latest revision can be resolved without running anything. */
     val updatableKinds = setOf("npm", "github", "git")
 
+    /** Foreground resumes check at most this often, with this shorter gate. */
+    const val FOREGROUND_INTERVAL_MS = 15 * 60 * 1000L
+
+    fun foregroundDue(lastForegroundCheckAt: Long, now: Long): Boolean =
+        lastForegroundCheckAt <= 0 || now - lastForegroundCheckAt >= FOREGROUND_INTERVAL_MS
+
     /**
      * A plugin updates by itself when its own toggle is on, whatever its scope
      * (global or project) and whether it is currently enabled: the toggle is the

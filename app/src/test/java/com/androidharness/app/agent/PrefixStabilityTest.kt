@@ -34,10 +34,15 @@ class PrefixStabilityTest {
     }
 
     @Test
-    fun `settings hash covers storage cards and ignores unrelated fields`() {
+    fun `settings hash covers byte determining fields only`() {
         val base = PrefixSettings.from(AppSettings())
+        // Execution-gated switches ride committed context, not the key.
         val storageOff = PrefixSettings.from(AppSettings().copy(storageAccessCards = false))
-        assertFalse(base.hashInput() == storageOff.hashInput())
+        assertEquals(base.hashInput(), storageOff.hashInput())
+        val subagentsOff = PrefixSettings.from(AppSettings().copy(subagentsEnabled = false))
+        assertEquals(base.hashInput(), subagentsOff.hashInput())
+        val deferOff = PrefixSettings.from(AppSettings().copy(deferTools = false))
+        assertFalse(base.hashInput() == deferOff.hashInput())
         val unrelated = PrefixSettings.from(AppSettings().copy(streamStallTimeoutSeconds = 7))
         assertEquals(base.hashInput(), unrelated.hashInput())
     }

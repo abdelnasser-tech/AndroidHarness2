@@ -14,6 +14,7 @@ class RepoMapCache {
 
     private data class FileKey(val workspace: String, val relPath: String)
     private val fileCache = ConcurrentHashMap<FileKey, CachedFile>()
+    private val lastTier = ConcurrentHashMap<String, Int>()
 
     fun invalidate(relPath: String) {
         fileCache.keys.filter { it.relPath == relPath }.forEach { fileCache.remove(it) }
@@ -26,8 +27,12 @@ class RepoMapCache {
     suspend fun getMap(workspace: WorkspaceFs, maxChars: Int = 10_000): String =
         withContext(Dispatchers.IO) {
             try {
+                // Sort before the cap: walk order is filesystem order, so
+                // taking the first 200 unsorted picked a different file
+                // set (and different frozen system bytes) between runs.
                 val nodes = workspace.walk(".")
                     .filter { it.isFile && isIndexable(it.name) }
+                    .sortedBy { it.relPath }
                     .take(200)
                     .toList()
 
@@ -49,7 +54,11 @@ class RepoMapCache {
                     entries += FileEntry(path, symbols)
                 }
 
-                RepoMapGenerator.generate(entries, maxChars)
+                val (map, tier) = RepoMapGenerator.generateTiered(
+                    entries, maxChars, lastTier[workspace.displayPath],
+                )
+                lastTier[workspace.displayPath] = tier
+                map
             } catch (_: Exception) {
                 ""
             }

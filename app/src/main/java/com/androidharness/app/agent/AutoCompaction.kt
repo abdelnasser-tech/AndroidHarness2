@@ -106,6 +106,106 @@ internal object AutoCompaction {
         if (!settings.enabled) return false
         if (force) return true
         if (estimateTokens >= tokenThreshold.coerceAtLeast(1)) return true
-        return settings.byMessageCount && messageCount >= settings.messageCountThreshold
+        // The message-count trigger needs a substantial token floor.
+        // Without one, 25 short messages at a few percent of a large
+        // window fold the chat again and again in one turn, each time
+        // paying a summary and resetting the cached prefix to save
+        // almost nothing. The floor is half the ratio threshold, which
+        // is also the post-compaction size target: compacting below it
+        // cannot shrink the request at all, so it is pure cost. The
+        // saved toggle is left as the user set it; the floor makes it
+        // safe. Manual /compact is explicit and does not come through
+        // here, so it stays exempt.
+        return settings.byMessageCount && messageCount >= settings.messageCountThreshold &&
+            estimateTokens >= tokenThreshold.coerceAtLeast(1) / MESSAGE_COUNT_TOKEN_FLOOR_DIVISOR
     }
+
+    /** Message-count compaction only fires at or above this share of the token threshold. */
+    const val MESSAGE_COUNT_TOKEN_FLOOR_DIVISOR = 2
+
+    /**
+     * Token budget for the verbatim tail kept after a summary. The post
+     * compaction request should land near half the trigger, so the chat
+     * has real growth room before the next compaction instead of folding
+     * again a few rounds later. Fixed overhead (system prompt and tool
+     * schemas, resent every round) and the summary allowance come out of
+     * that target first; what is left is the tail. [deepen] halves the
+     * tail for a repeat or overflow compaction, where the first cut
+     * plainly did not leave enough room.
+     */
+    fun retainedBudgetTokens(
+        threshold: Int,
+        fixedOverheadTokens: Int,
+        summaryAllowanceTokens: Int,
+        deepen: Boolean = false,
+    ): Int {
+        val postTarget = threshold.coerceAtLeast(1) / 2
+        val budget = postTarget - fixedOverheadTokens.coerceAtLeast(0) -
+            summaryAllowanceTokens.coerceAtLeast(0)
+        val capped = budget.coerceIn(0, threshold.coerceAtLeast(1) / 2)
+        return if (deepen) capped / 2 else capped
+    }
+
+    /**
+     * How many trailing messages to keep verbatim: fill [budgetTokens]
+     * from the end by estimated size, not by a fixed message count, so a
+     * tail of short turns keeps more context and a tail with one huge
+     * tool result keeps less. At least the last message always stays,
+     * something must remain to summarize, and the tail never starts with
+     * a tool result whose call was folded into the summary: the boundary
+     * moves back to include that call instead.
+     */
+    fun retainedCount(
+        messageTokens: List<Int>,
+        roles: List<com.androidharness.app.core.Role>,
+        budgetTokens: Int,
+    ): Int {
+        if (messageTokens.isEmpty()) return 0
+        var count = 0
+        var used = 0L
+        for (index in messageTokens.indices.reversed()) {
+            val size = messageTokens[index].coerceAtLeast(0).toLong()
+            if (count > 0 && used + size > budgetTokens.coerceAtLeast(0)) break
+            used += size
+            count++
+            if (count >= messageTokens.size - 1) break
+        }
+        count = count.coerceIn(1, messageTokens.size)
+        while (count < messageTokens.size &&
+            roles.getOrNull(messageTokens.size - count) == com.androidharness.app.core.Role.TOOL) {
+            count++
+        }
+        return count
+    }
+
+    /** Rounds after a compaction during which another automatic one is held off. */
+    const val HYSTERESIS_ROUNDS = 4
+
+    /**
+     * True when a fresh automatic compaction should be held off: one just
+     * ran within [HYSTERESIS_ROUNDS] rounds, the provider has not rejected
+     * the request as too long, and the estimate is still below the hard
+     * ceiling where the next request would likely overflow. Folding again
+     * that soon pays a second summary and a second cold prefix in the
+     * same turn, which is the failure this guards. When the ceiling is
+     * reached anyway the caller compacts with a deeper cut.
+     */
+    fun suppressedByHysteresis(
+        roundsSinceCompaction: Int,
+        overflowForced: Boolean,
+        estimateTokens: Int,
+        hardCeilingTokens: Int,
+    ): Boolean = !overflowForced &&
+        roundsSinceCompaction in 0 until HYSTERESIS_ROUNDS &&
+        estimateTokens < hardCeilingTokens.coerceAtLeast(1)
+
+    /**
+     * Whether an edit or regenerate truncation keeps the compaction
+     * summary: it does when the truncation point is at or after the
+     * compaction boundary, because the summary only covers messages
+     * before that boundary and none of them are being removed. Clearing
+     * it anyway forced a fresh cold summary of the same history.
+     */
+    fun keepSummaryOnTruncate(compactionBefore: Long, truncationCreatedAt: Long): Boolean =
+        compactionBefore > 0 && truncationCreatedAt >= compactionBefore
 }

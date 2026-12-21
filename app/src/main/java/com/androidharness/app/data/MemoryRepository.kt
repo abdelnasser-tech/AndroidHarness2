@@ -147,9 +147,13 @@ internal object MemoryText {
 internal object MemoryPrompt {
     const val MAX_CHARS = 5_000
     const val MIN_CHARS = 1_500
-    const val LARGE_MAX_CHARS = 24_000
-    /** Opt-in compact cap (Settings > Memory): halves the large-window tail. */
-    const val COMPACT_MAX_CHARS = 12_000
+    // Lowered from 24,000: the block is committed once per version now,
+    // but every version stays in history, so a giant block still costs
+    // context on every later request and hastens compaction. Omitted
+    // entries stay searchable via recall.
+    const val LARGE_MAX_CHARS = 8_000
+    /** Opt-in compact cap (Settings > Memory): halves the large-window block. */
+    const val COMPACT_MAX_CHARS = 4_000
 
     /**
      * [matchedIds] are the supplied entries that matched the recent messages by
@@ -159,7 +163,7 @@ internal object MemoryPrompt {
 
     /**
      * Characters of memory per request for a model with [contextTokens] of
-     * context: about 1.5% of a large window, never more than 24,000
+     * context: scaled with the window, never more than [LARGE_MAX_CHARS]
      * characters. Windows under 32K tokens get a smaller share so memory
      * cannot crowd out the conversation on small local models.
      */
@@ -168,11 +172,9 @@ internal object MemoryPrompt {
         val scaled = if (tokens < 32_000) (tokens * 0.15).toInt().coerceIn(MIN_CHARS, MAX_CHARS)
             else (tokens * 0.06).toInt().coerceIn(MAX_CHARS, LARGE_MAX_CHARS)
         // Opt-in cap only ever lowers the scaled budget; it never raises a
-        // small window's share. The memory block rides the volatile tail and
-        // re-bills uncached every round, so capping 24,000 to 12,000 chars
-        // saves up to about 3,000 uncached tokens per round on large
-        // windows. Quality tradeoff: fewer lower-ranked memories are
-        // supplied up front; omitted ones stay searchable via recall.
+        // small window's share. Quality tradeoff: fewer lower-ranked
+        // memories are supplied up front; omitted ones stay searchable
+        // via recall.
         return if (capChars > 0) minOf(scaled, capChars) else scaled
     }
 
@@ -190,12 +192,21 @@ internal object MemoryPrompt {
     fun build(memories: List<MemoryEntity>, maxChars: Int = MAX_CHARS, query: String = "", now: Long = System.currentTimeMillis()): Block {
         val sorted = memories.filter { it.enabled && it.consolidatedInto == null && (!it.triggerOnly || MemoryKeywords.hit(it.keywords, query)) }
             .sortedWith(ranking(query, now))
+        // Relevance floor: with a real query, entries that share no word
+        // with it and are not pinned or profile/preference facts stay out
+        // of the prompt. They only churned the committed memory version
+        // and crowded context; recall still finds them on demand.
+        val floored = if (MemoryMatch.tokens(query).isEmpty()) sorted else sorted.filter { memory ->
+            memory.pinned || memory.category in setOf("PROFILE", "PREFERENCE") ||
+                MemoryKeywords.hit(memory.keywords, query) ||
+                MemoryMatch.relevance(memory.text, query) > 0
+        }
         val text = StringBuilder()
         val used = mutableListOf<String>()
         val supplied = mutableListOf<MemoryEntity>()
         val matched = mutableListOf<String>()
-        var omitted = 0
-        for (memory in sorted) {
+        var omitted = sorted.size - floored.size
+        for (memory in floored) {
             val label = "- [id:${memory.id} ${MemoryFolders.label(memory)}"
             val longEntry = !memory.isSummary && memory.text.length > maxChars - label.length - 3
             val prefix = "$label${if (memory.isSummary) "; digest, recall(memory_id) for full text" else if (longEntry) "; excerpt, recall(memory_id) for full text" else ""}] "

@@ -21,6 +21,9 @@ import kotlinx.serialization.json.Json
 data class McpStoredStatus(
     val toolCount: Int = 0,
     val connectedAtMs: Long = 0,
+    /** Terminal failure reason; the server is not retried until manually retried or its config changes. */
+    val unsupportedReason: String = "",
+    val unsupportedAtMs: Long = 0,
 )
 
 /**
@@ -116,11 +119,15 @@ object McpReconnectPolicy {
     suspend fun awaitInFlight(jobs: Collection<kotlinx.coroutines.Job>, graceMs: Long = CONNECT_GRACE_MS): Boolean =
         jobs.isEmpty() || kotlinx.coroutines.withTimeoutOrNull(graceMs) { jobs.joinAll(); true } == true
 
-    /** Enabled, previously-connected servers to reconnect at startup. */
+    /** Enabled, previously-connected servers to reconnect at startup. Unsupported servers stay down. */
     fun candidates(
         servers: List<McpServerConfig>,
         stored: Map<String, McpStoredStatus>,
-    ): List<McpServerConfig> = servers.filter { it.enabled && stored.containsKey(it.name) }
+    ): List<McpServerConfig> = servers.filter {
+        it.enabled && stored[it.name]?.let { status ->
+            status.connectedAtMs > 0 && status.unsupportedReason.isBlank()
+        } == true
+    }
 
     /**
      * Whether a disconnected global server should be reconnected in the background.

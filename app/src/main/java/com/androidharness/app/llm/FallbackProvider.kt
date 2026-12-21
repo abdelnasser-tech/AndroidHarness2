@@ -37,7 +37,7 @@ class FallbackProvider(
     private val factory: (ProviderConfig) -> LlmProvider,
     private val resolve: suspend (FallbackTarget) -> ProviderConfig?,
     private val keyFor: suspend (ProviderConfig) -> String,
-    private val destination: (ProviderConfig) -> String = { canonicalBaseUrl(it.baseUrl).lowercase() },
+    private val destination: (ProviderConfig) -> String = { canonicalEndpoint(it.baseUrl) },
     private val sleep: suspend (Long) -> Unit = { delay(it) },
     private val stallTimeoutMs: Long = com.androidharness.app.agent.StreamRetrier.DEFAULT_STALL_TIMEOUT_MS,
     /** The live Settings value; read per attempt so a change applies on the next request. */

@@ -159,7 +159,21 @@ internal fun ConfigurationSection(container: AppContainer, workspaceOverride: Wo
                         ConfigCount(R.string.config_plugins, config.plugins.size)
                     }
                 }
-                if (config.sources.isNotEmpty()) item { ConfigDetails(stringResource(R.string.config_sources), config.sources.map { it.id }) }
+                if (config.sources.isNotEmpty()) item { ConfigDetails(stringResource(R.string.config_sources), config.sources.map { humanSourceName(it.id) }) }
+                if (config.servers.isNotEmpty()) item {
+                    ConfigDetails(stringResource(R.string.config_servers), config.servers.map { server ->
+                        val source = config.serverSources[server.name]
+                        val plugin = source?.plugin
+                        when {
+                            plugin != null && source.name != plugin -> "${source.name} ($plugin)"
+                            plugin != null -> plugin
+                            else -> source?.name ?: server.name
+                        } + if (server.enabled) "" else " (off)"
+                    })
+                }
+                if (config.plugins.isNotEmpty()) item {
+                    ConfigDetails(stringResource(R.string.config_plugins), config.plugins.map { it.name })
+                }
                 if (config.instructions.isNotEmpty()) item { ConfigDetails(stringResource(R.string.config_instructions), config.instructions.map { "${it.path}\n${it.source}" }) }
                 if (config.references.isNotEmpty()) item { ConfigDetails(stringResource(R.string.config_references), config.references.map { "${it.title}\n${it.path}" }) }
                 if (config.skills.isNotEmpty()) item { ConfigDetails(stringResource(R.string.config_skills), config.skills.keys.sorted()) }
@@ -380,6 +394,19 @@ private fun ConfigValueDialog(onDismiss: () -> Unit, onSave: suspend (String, St
         finally { busy = false }
     } }, enabled = !busy && value.isNotBlank() && Regex("[A-Za-z_][A-Za-z0-9_]{0,63}").matches(name)) { Text(stringResource(R.string.config_save)) } },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(android.R.string.cancel)) } })
+}
+
+/** Source ids carry digests for identity; the screen shows the human part. */
+internal fun humanSourceName(id: String): String {
+    val parts = id.split('/')
+    return when {
+        parts.size >= 4 && parts[0] == "Managed" -> "${parts[2]} (${parts[1].lowercase()} plugin)"
+        parts.size >= 3 && parts[0] == "Plugin" ->
+            parts.drop(2).joinToString("/").substringAfterLast('/')
+                .takeIf { it.isNotBlank() && it != "." }?.let { "$it (plugin)" } ?: "Plugin"
+        id == "HARNESS_CONFIG_CONTENT" -> "Inline configuration"
+        else -> id
+    }
 }
 
 private fun validateAutoSkills(container: AppContainer, fs: WorkspaceFs, config: HarnessConfig) {

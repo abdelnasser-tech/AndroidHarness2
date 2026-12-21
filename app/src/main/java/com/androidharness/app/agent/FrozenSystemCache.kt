@@ -21,14 +21,14 @@ import java.util.Collections
  */
 data class SystemKeyInputs(
     val isChat: Boolean,
-    val mode: String,
-    val fullAccess: Boolean,
+    // Mode, permission, provider, model and base URL are deliberately
+    // absent: none of them change the frozen system bytes any more.
+    // Mode and model identity ride the committed harness context, so
+    // switching plan/act, full access, provider or model appends one
+    // small context version instead of rebuilding the prefix head.
     val cavemanInstalled: Boolean,
     val cavemanIntensity: String,
     val cavemanWenyan: Boolean,
-    val providerId: String,
-    val modelId: String,
-    val baseUrl: String,
     val pinnedInstructions: String,
     val enabledSkillNames: List<String>,
     val skillCatalogHash: String,
@@ -53,8 +53,8 @@ data class SystemKeyInputs(
  * behind it at uncached rates (measured 2.52% hit on request 1 of a turn
  * before this, 9,844 of 390,684 tokens).
  *
- * In-memory only, LRU-bounded. Process death rebuilds once, which is
- * acceptable because provider-side cache is likely cold by then too.
+ * In-memory only, LRU-bounded, multi-entry per session. Process death
+ * rebuilds once; persisting snapshots on disk is deferred.
  * Call [invalidate] on session deletion only. Compaction must NOT
  * invalidate: it rewrites history, not system inputs, and rebuilding
  * would re-snapshot AGENTS.md, memory, and the repo map into different
@@ -65,13 +65,17 @@ data class SystemKeyInputs(
  */
 class FrozenSystemCache {
 
-    private data class Entry(val key: String, val text: String)
-
-    private val entries: MutableMap<String, Entry> = Collections.synchronizedMap(
-        object : LinkedHashMap<String, Entry>(16, 0.75f, true) {
-            override fun removeEldestEntry(eldest: Map.Entry<String, Entry>) = size > MAX_SESSIONS
-        },
-    )
+    // Multi-entry per session keyed by input hash: toggling a setting
+    // back and forth reuses the earlier snapshot instead of rebuilding
+    // (and re-snapshotting AGENTS.md, memory and the repo map) each time.
+    private val entries: MutableMap<String, LinkedHashMap<String, String>> =
+        Collections.synchronizedMap(
+            object : LinkedHashMap<String, LinkedHashMap<String, String>>(16, 0.75f, true) {
+                override fun removeEldestEntry(
+                    eldest: Map.Entry<String, LinkedHashMap<String, String>>,
+                ) = size > MAX_SESSIONS
+            },
+        )
 
     suspend fun getOrBuild(
         sessionId: String,
@@ -79,15 +83,19 @@ class FrozenSystemCache {
         build: suspend () -> String,
     ): String {
         val key = buildKey(inputs)
-        entries[sessionId]?.let { if (it.key == key) return it.text }
+        synchronized(entries) { entries[sessionId]?.get(key)?.let { return it } }
         val text = build()
         // A concurrent build for the same inputs may have landed while
         // this one ran. First text wins, so every caller in the session
         // sends byte-identical system bytes instead of flip-flopping
         // between two snapshots of the same inputs.
         synchronized(entries) {
-            entries[sessionId]?.let { if (it.key == key) return it.text }
-            entries[sessionId] = Entry(key, text)
+            val byKey = entries.getOrPut(sessionId) { LinkedHashMap() }
+            byKey[key]?.let { return it }
+            byKey[key] = text
+            while (byKey.size > MAX_ENTRIES_PER_SESSION) {
+                byKey.remove(byKey.keys.first())
+            }
         }
         return text
     }
@@ -102,14 +110,14 @@ class FrozenSystemCache {
 
     companion object {
         const val MAX_SESSIONS = 32
+        const val MAX_ENTRIES_PER_SESSION = 8
 
         /** Length-prefixed fields, SHA-256: no delimiter collisions. */
         fun buildKey(inputs: SystemKeyInputs): String {
             val fields = listOf(
-                inputs.isChat.toString(), inputs.mode, inputs.fullAccess.toString(),
+                inputs.isChat.toString(),
                 inputs.cavemanInstalled.toString(), inputs.cavemanIntensity,
-                inputs.cavemanWenyan.toString(), inputs.providerId, inputs.modelId,
-                inputs.baseUrl, inputs.pinnedInstructions,
+                inputs.cavemanWenyan.toString(), inputs.pinnedInstructions,
                 // Count plus one length-prefixed field per name, sorted:
                 // a comma join would alias ["a,b"] with ["a", "b"].
                 inputs.enabledSkillNames.size.toString(),

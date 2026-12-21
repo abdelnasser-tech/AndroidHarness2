@@ -467,6 +467,11 @@ class ChatViewModel(
                 _state.update { it.copy(todos = todos) }
             }
         }
+        viewModelScope.launch {
+            // Reopening a chat shows its persisted list (open, blocked,
+            // deferred) even before a new run claims the store.
+            sessionIdFlow.collect { sid -> if (sid != null) c.todoStore.restore(sid) }
+        }
 
         viewModelScope.launch {
             // "+N −M" chips: per-file edit stats for the bound session.
@@ -2744,17 +2749,73 @@ class ChatViewModel(
                     com.androidharness.app.llm.ServerContext.tokens(memoryProvider, key),
                     functionalSettings.learnedContextLimits[
                         com.androidharness.app.agent.TextFileWrites.modelKey(memoryProvider.id, memoryProvider.model)])
+                // Manual compaction retains a verbatim tail like the
+                // automatic path, filled by tokens against half the
+                // trigger after fixed overhead and the summary allowance,
+                // instead of folding the whole chat including the latest
+                // exchange. Manual /compact is explicit, so the automatic
+                // message-count token floor does not apply to it.
+                val controls = c.runManager.controls.flow(sid).value
+                val ratio = controls.autoCompactRatio ?: current.summaryTokenThreshold
+                val thresholdBase = if (com.androidharness.app.agent.HistoryCompactor.sameWire(provider, memoryProvider))
+                    summaryContextTokens else current.maxContextTokens
+                val threshold = com.androidharness.app.agent.AutoCompaction.threshold(
+                    ratio, thresholdBase, current.maxOutputTokens)
+                val fixedOverhead = current.estimate?.let { it.systemTokens + it.toolsTokens } ?: 0
+                val summaryAllowance = com.androidharness.app.agent.HistoryCompactor
+                    .acceptedSummaryChars(summaryContextTokens) / 4
+                val retainedBudget = com.androidharness.app.agent.AutoCompaction.retainedBudgetTokens(
+                    threshold, fixedOverhead, summaryAllowance)
+                val messageTokens = snapshot.history.map { message ->
+                    com.androidharness.app.agent.ContextEstimator.estimate(
+                        com.androidharness.app.agent.ContextEstimator.messageChars(message),
+                        maxOf(message.images.size, message.imageData.size) * 1_024, 4.0, null, "")
+                }
+                var retained = com.androidharness.app.agent.AutoCompaction.retainedCount(
+                    messageTokens, snapshot.history.map { it.role }, retainedBudget)
+                if (retained >= snapshot.history.size && snapshot.history.size > 1)
+                    retained = snapshot.history.size - 1
+                val older = com.androidharness.app.agent.RunRecovery.context(
+                    snapshot.history.dropLast(retained), controls)
+                check(older.isNotEmpty()) { "There are too few messages to compact yet." }
+                // Warm replay from the captured main request when it is
+                // this chat, this exact model and wire, and no MEMORY
+                // generation override applies. Messages committed after
+                // that request (usually the final answer) ride after the
+                // captured prefix; a captured id no longer in the chat
+                // means the history was edited since, so it is stale.
+                val thinkingOverride = resolvedMemory?.takeIf {
+                    it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.thinking
+                val maxSummaryTokens = resolvedMemory?.takeIf {
+                    it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.maxTokens
+                val warm = c.runManager.sideContext(sid)?.takeIf { side ->
+                    side.warm &&
+                        com.androidharness.app.agent.HistoryCompactor.sameWire(provider, memoryProvider) &&
+                        com.androidharness.app.agent.HistoryCompactor.sameWire(side.config, provider) &&
+                        thinkingOverride == null && resolvedMemory?.temperature == null &&
+                        maxSummaryTokens == null &&
+                        side.messages.mapNotNull { it.id }.all { it in snapshot.messageIds }
+                }?.let { side ->
+                    val capturedIds = side.messages.mapNotNull { it.id }.toSet()
+                    val modelHistory = com.androidharness.app.agent.RunRecovery.context(snapshot.history, controls)
+                    val lastCaptured = modelHistory.indexOfLast { it.id != null && it.id in capturedIds }
+                    val delta = if (lastCaptured < 0) emptyList() else modelHistory.drop(lastCaptured + 1)
+                        .filterNot { it.role == Role.SYSTEM }
+                    com.androidharness.app.agent.HistoryCompactor.WarmPrefix(
+                        side.systemPrompt, side.tools, side.messages + delta, side.options,
+                        retainedAnchor = snapshot.history.getOrNull(snapshot.history.size - retained)
+                            ?.let { com.androidharness.app.agent.HistoryCompactor.retainedAnchor(it) })
+                }
                 val summary = kotlinx.coroutines.withContext(routing) { com.androidharness.app.agent.HistoryCompactor.summarize(
                     c.routedProvider(), memoryProvider, key,
-                    com.androidharness.app.agent.RunRecovery.context(snapshot.history, c.runManager.controls.flow(sid).value),
+                    older,
                     summaryContextTokens, sid,
                     metaReasoningSummary = functionalSettings.metaReasoningSummary,
-                    thinkingOverride = resolvedMemory?.takeIf {
-                        it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.thinking,
+                    thinkingOverride = thinkingOverride,
                     temperature = resolvedMemory?.temperature,
                     metaCacheRetention24h = functionalSettings.metaCacheRetention24h,
-                    maxSummaryTokens = resolvedMemory?.takeIf {
-                        it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.maxTokens,
+                    maxSummaryTokens = maxSummaryTokens,
+                    warm = warm,
                     progress = { note -> if (sessionId == sid) _state.update { it.copy(compactionNote = note) } },
                     event = { event, cfg -> when (event) {
                         is com.androidharness.app.llm.StreamEvent.Usage -> {
@@ -2777,7 +2838,7 @@ class ChatViewModel(
                             _state.update { it.copy(compactionNote = "Retrying summary · attempt ${event.attempt} · ${event.reason}") }
                         else -> Unit
                     } }) }
-                val before = c.sessions.commitCompaction(sid, summary, snapshot)
+                val before = c.sessions.commitCompaction(sid, summary, snapshot, retained)
                 committed = true
                 c.runManager.controls.update(sid) { it.copy(summaryOverride = summary, contextAfter = before) }
                 val fresh = c.engine.estimateFor(com.androidharness.app.agent.ContextHygiene.forModel(

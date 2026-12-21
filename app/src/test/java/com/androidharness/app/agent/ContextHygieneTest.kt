@@ -178,18 +178,19 @@ class ContextHygieneTest {
             toolName = "read_image",
             imageData = listOf(com.androidharness.app.core.ImageData("image/png", "b64-$i")),
         )
-        // 4 older images, quota 2: one full IMAGE_STEP batch evicted.
-        var history = (1..4).map(::imgTool)
+        // Quota plus one full IMAGE_STEP batch: the batch is evicted.
+        val step = ContextHygiene.IMAGE_STEP
+        var history = (1..(2 + step)).map(::imgTool)
         var previous = ContextHygiene.shrinkToolResults(history, maxImages = 2)
         assertEquals(2, previous.sumOf { it.imageData.size })
         // One more image: excess is not a full step, nothing newly evicted,
         // earlier bytes identical (append-only).
-        history = history + imgTool(5)
+        history = history + imgTool(3 + step)
         val out = ContextHygiene.shrinkToolResults(history, maxImages = 2)
         assertEquals(previous.map { it.text to it.imageData }, out.dropLast(1).map { it.text to it.imageData })
         assertEquals(3, out.sumOf { it.imageData.size })
-        // Next image crosses the step: batch eviction back to quota.
-        history = history + imgTool(6)
+        // Filling the step crosses the boundary: batch eviction to quota.
+        for (i in 4 + step..2 + 2 * step) history = history + imgTool(i)
         val crossed = ContextHygiene.shrinkToolResults(history, maxImages = 2)
         assertEquals(2, crossed.sumOf { it.imageData.size })
     }

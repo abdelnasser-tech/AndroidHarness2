@@ -103,18 +103,18 @@ object SideQuestion {
      * the wire routing class stays pinned to the captured main class and the
      * Meta prompt_cache_key matches the main turn exactly, the keepalive
      * pattern. Diagnostics and usage record cacheClass "aside" instead of
-     * the main class. "aside" is a 24h-retention-excluded class, and
-     * retention is also forced off here, so a warm aside never requests 24h
-     * retention for the shared prefix even when the main turn did. Every
-     * other captured generation option (thinking, reasoning summary, max
-     * output, temperature, custom reasoning) is replayed unchanged.
-     * Idempotent: applying it to already-warm options keeps the pinned
-     * routing class.
+     * the main class. Retention is preserved from the captured request:
+     * PromptCachePolicy keys retention on the routing class, so a warm
+     * aside or goal check keeps requesting the 24h retention the main
+     * turn asked for on the shared prefix instead of silently dropping
+     * it. Every other captured generation option (thinking, reasoning
+     * summary, max output, temperature, custom reasoning) is replayed
+     * unchanged. Idempotent: applying it to already-warm options keeps
+     * the pinned routing class.
      */
     fun warmOptions(captured: RequestOptions): RequestOptions = captured.copy(
         cacheClass = "aside",
         cacheRoutingClass = captured.cacheRoutingClass ?: captured.cacheClass,
-        metaCacheRetention24h = false,
         // Own debug-console request, not a retry of the main turn.
         debugGroup = null,
         debugAttempt = 1,
@@ -146,14 +146,19 @@ object SideQuestion {
     fun closePendingCalls(messages: List<ChatMessage>): List<ChatMessage> {
         val index = messages.indexOfLast { it.role == Role.ASSISTANT && it.toolCalls.isNotEmpty() }
         if (index < 0) return messages
-        val tail = messages.subList(index + 1, messages.size)
-        if (tail.any { it.role != Role.TOOL }) return messages
+        // Only the contiguous tool results directly after the assistant
+        // message pair with its calls. Missing placeholders are inserted
+        // in call order inside that segment, before whatever follows
+        // (an ephemeral tail or a later turn), never appended at the end
+        // where strict endpoints reject them as orphan results.
+        var end = index + 1
+        while (end < messages.size && messages[end].role == Role.TOOL) end++
         val calls = messages[index].toolCalls
-        val results = tail.associateBy { it.toolCallId }
+        val results = messages.subList(index + 1, end).associateBy { it.toolCallId }
         if (calls.all { it.id in results }) return messages
         return messages.subList(0, index + 1) + calls.map { call ->
             results[call.id] ?: ChatMessage(role = Role.TOOL, text = PENDING_RESULT, toolCallId = call.id, toolName = call.name)
-        }
+        } + messages.subList(end, messages.size)
     }
 
     /**

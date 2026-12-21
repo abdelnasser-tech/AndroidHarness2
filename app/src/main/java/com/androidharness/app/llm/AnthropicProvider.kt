@@ -47,7 +47,7 @@ class AnthropicProvider(
             config,
             apiKey,
             body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()),
-            options,
+            options.copy(cacheKey = PromptCachePolicy.effectiveSessionKey(options, systemPrompt, config.model)),
         )
 
         return flow {
@@ -93,6 +93,11 @@ class AnthropicProvider(
             // are unknown top-level fields there. Pin ttl="5m" explicitly
             // instead of relying on an adapter default, never send 1h,
             // and do not apply Claude minimums to Muse models.
+            // Cold one-off classes (title, improve, cold aside, automation,
+            // vision) write no cache breakpoints: the write premium buys a
+            // prefix nothing will read back. A warm aside routes as main
+            // and keeps its breakpoints, which are how it reads the prefix.
+            val writeBreakpoints = !PromptCachePolicy.isColdOneOff(options)
             val metaMessages = MetaCacheOrigin.isMetaMessages(config.baseUrl)
             val minCacheTokens = if (metaMessages) 0 else minCacheableTokens(config.model)
             val stableTtl1h = !metaMessages && supportsOneHourTtl(config)
@@ -104,7 +109,7 @@ class AnthropicProvider(
                 add(buildJsonObject {
                     put("type", "text")
                     put("text", systemPrompt)
-                    if (systemPrompt.isNotBlank() && toolsTokens + systemTokens >= minCacheTokens) {
+                    if (writeBreakpoints && systemPrompt.isNotBlank() && toolsTokens + systemTokens >= minCacheTokens) {
                         put("cache_control", cacheControl(stableTtl1h, explicitTtl5m = metaMessages))
                     }
                 })
@@ -121,13 +126,13 @@ class AnthropicProvider(
                 val tailMerged = hasTail && prevRole != null &&
                     prevRole != com.androidharness.app.core.Role.ASSISTANT
                 val tailStandalone = hasTail && !tailMerged
-                applyCacheBreakpoints(serialized,
+                (if (writeBreakpoints) applyCacheBreakpoints(serialized,
                     ephemeralTailCount = if (tailStandalone) 1 else 0,
                     tailMergedLastBlocks = if (tailMerged) 1 else 0,
                     anchorTtl1h = stableTtl1h,
                     explicitTtl5m = metaMessages,
                     minPrefixTokens = minCacheTokens,
-                    prefixTokensBeforeMessages = toolsTokens + systemTokens).forEach { add(it) }
+                    prefixTokensBeforeMessages = toolsTokens + systemTokens) else serialized).forEach { add(it) }
             }
             if (tools.isNotEmpty()) {
                 // Preserve caller order: DeferredTools appends loaded schemas; re-sorting inserts mid-list and breaks prompt cache prefix.
@@ -141,7 +146,7 @@ class AnthropicProvider(
                             put("name", schema.name)
                             put("description", schema.description)
                             put("input_schema", schema.parametersJson)
-                            if (index == breakpointIndex && toolsTokens >= minCacheTokens) {
+                            if (writeBreakpoints && index == breakpointIndex && toolsTokens >= minCacheTokens) {
                                 put("cache_control", cacheControl(stableTtl1h, explicitTtl5m = metaMessages))
                             }
                         })
@@ -496,9 +501,20 @@ class AnthropicProvider(
                     }
                     if (m.imageData.isEmpty() && m.text.isBlank()) { i++; continue }
                     out += if (m.imageData.isEmpty()) {
+                        // Always a content array, never a bare string: the
+                        // ephemeral tail merges by appending a block, and
+                        // the cache breakpoint marks a block. If a plain
+                        // turn were a string, both would flip its shape
+                        // for one request and flip it back the next,
+                        // rewriting its bytes in the cached prefix.
                         buildJsonObject {
                             put("role", "user")
-                            put("content", m.text)
+                            putJsonArray("content") {
+                                add(buildJsonObject {
+                                    put("type", "text")
+                                    put("text", m.text)
+                                })
+                            }
                         }
                     } else {
                         buildJsonObject {
@@ -615,7 +631,12 @@ class AnthropicProvider(
                     val m = messages[i]
                     if (m.text.isNotBlank()) out += buildJsonObject {
                         put("role", "user")
-                        put("content", "[Note recorded by the app earlier in this conversation]\n" + m.text)
+                        putJsonArray("content") {
+                            add(buildJsonObject {
+                                put("type", "text")
+                                put("text", "[Note recorded by the app earlier in this conversation]\n" + m.text)
+                            })
+                        }
                     }
                     i++
                 }

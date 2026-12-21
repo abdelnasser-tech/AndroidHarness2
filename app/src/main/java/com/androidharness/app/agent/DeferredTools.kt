@@ -28,7 +28,7 @@ internal object DeferredTools {
     private const val MIN_DEFERRED = 3
     /** Two huge MCP schemas can outweigh three small ones; defer by bytes too, about 1,500 tokens. */
     private const val MIN_DEFERRED_CHARS = 6_000
-    private const val SUMMARY_CHARS = 110
+    private const val SUMMARY_CHARS = 72
 
     /** [index] is byte-stable across loads: it lists every deferrable tool, loaded or not. */
     class Split(val attached: List<ToolSchema>, val deferred: List<ToolSchema>, val index: String = "")

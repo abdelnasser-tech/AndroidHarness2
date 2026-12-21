@@ -68,6 +68,52 @@ class NineRouterNodeRuntimeTest {
         for (command in listOf("d8", "r8", "minify")) assertTrue(output, output.contains("$command:<argument with spaces>"))
     }
 
+    @Test fun `execFile fork and sh children get the same prefix treatment`() = fixture { root, node ->
+        val bash = listOf("/bin/bash", "/usr/bin/bash").map(::File).firstOrNull { it.exists() }
+        org.junit.Assume.assumeNotNull(bash)
+        val prefix = File(root, "prefix").apply { File(this, "bin").mkdirs() }
+        Files.createSymbolicLink(File(prefix, "bin/node").toPath(), File(node).toPath())
+        Files.createSymbolicLink(File(prefix, "bin/bash").toPath(), requireNotNull(bash).toPath())
+        File(prefix, "lib/node_modules/npm/bin").mkdirs()
+        File(prefix, "lib/node_modules/npm/bin/npx-cli.js").writeText(
+            "console.log('npx-cli:' + process.argv.slice(2).join(','));")
+        File(prefix, "etc").mkdirs()
+        File(prefix, "etc/harness-shims.sh").writeText("shimfn() { printf 'shimmed:%s\\n' \"\$1\"; }\n")
+        File(root, "child.cjs").writeText(
+            "console.log('fork-child:' + process.argv.slice(2).join(',')); if (process.send) process.send('hi');")
+        val preload = File(root, "runtime.cjs").apply { writeText(NineRouterNodeRuntime.preload(false)) }
+        val script = File(root, "probe.cjs").apply { writeText("""
+            const cp = require('node:child_process');
+            (async () => {
+              const npx = await new Promise((resolve, reject) =>
+                cp.execFile('npx', ['-y', 'github:obra/private-journal-mcp'],
+                  (error, stdout) => error ? reject(error) : resolve(stdout.trim())));
+              console.log(npx);
+              const sh = cp.spawnSync('/system/bin/sh', ['-c', 'shimfn world'], { encoding: 'utf8' });
+              console.log('sh:' + sh.stdout.trim() + ':' + sh.status);
+              const forked = cp.fork(process.env.CHILD, ['a', 'b'], { silent: true });
+              let out = '';
+              forked.stdout.on('data', d => out += d);
+              forked.on('message', m => console.log('fork-msg:' + m));
+              await new Promise(resolve => forked.on('close', resolve));
+              console.log(out.trim());
+            })().catch(e => { console.error(e); process.exit(99); });
+        """.trimIndent()) }
+        val process = ProcessBuilder(node, "--require", preload.absolutePath, script.absolutePath)
+            .apply {
+                environment()["PREFIX"] = prefix.absolutePath
+                environment()["PATH"] = File(prefix, "bin").absolutePath
+                environment()["CHILD"] = File(root, "child.cjs").absolutePath
+            }.redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        assertTrue(process.waitFor(20, TimeUnit.SECONDS))
+        assertEquals(output, 0, process.exitValue())
+        assertTrue(output, output.contains("npx-cli:-y,github:obra/private-journal-mcp"))
+        assertTrue(output, output.contains("sh:shimmed:world:0"))
+        assertTrue(output, output.contains("fork-msg:hi"))
+        assertTrue(output, output.contains("fork-child:a,b"))
+    }
+
     private fun fixture(block: (File, String) -> Unit) {
         val probe = runCatching { ProcessBuilder("node", "-p", "process.execPath").start() }.getOrNull()
         org.junit.Assume.assumeNotNull(probe)

@@ -89,6 +89,13 @@ class PluginAutoUpdatePolicyTest {
         )
     }
 
+    @Test fun foregroundTriggerIsThrottled() {
+        val interval = PluginAutoUpdatePolicy.FOREGROUND_INTERVAL_MS
+        assertTrue(PluginAutoUpdatePolicy.foregroundDue(0, 1_000_000L))
+        assertFalse(PluginAutoUpdatePolicy.foregroundDue(1_000_000L, 1_000_000L + interval - 1))
+        assertTrue(PluginAutoUpdatePolicy.foregroundDue(1_000_000L, 1_000_000L + interval))
+    }
+
     @Test fun branchTrackedPromptUpdateAndNextAttempt() {
         val every = 6 * 60 * 60 * 1000L
         val rea = record("rea", checkedAt = 1_000_000L).copy(

@@ -98,6 +98,48 @@ class PluginFormatsTest {
         assertFalse(manifest, manifest.contains("rea-agents@7.1.0"))
     }
 
+    @Test fun `github only mcp package uses github spec not a guessed registry package`() {
+        val root = tmp.newFolder()
+        file(root, "package.json", """{"name":"private-journal-mcp","version":"2.0.2","bin":{"private-journal-mcp":"dist/index.js"},"keywords":["mcp"],"dependencies":{"@modelcontextprotocol/sdk":"1.0.0"},"repository":{"type":"git","url":"git+https://github.com/obra/private-journal-mcp.git"}}""")
+        adapt(root, PluginOrigin("github", "obra/private-journal-mcp"))
+        val manifest = root.resolve("plugin.json").readText()
+        assertTrue(manifest, manifest.contains("github:obra/private-journal-mcp"))
+        assertFalse(manifest, manifest.contains("private-journal-mcp@2.0.2"))
+        assertTrue(manifest, manifest.contains("CLAUDE_PLUGIN_ROOT"))
+        assertTrue(manifest, manifest.contains("{plugin:root}"))
+    }
+
+    @Test fun `npm origin mcp package keeps the registry spec`() {
+        val root = tmp.newFolder()
+        file(root, "package.json", """{"name":"docs-mcp","version":"1.2.3","bin":{"docs-mcp":"index.js"},"keywords":["mcp"]}""")
+        adapt(root, PluginOrigin("npm", "docs-mcp", "1.2.3"))
+        val manifest = root.resolve("plugin.json").readText()
+        assertTrue(manifest, manifest.contains("docs-mcp@1.2.3"))
+    }
+
+    @Test fun `source plugin without declared fallback keeps local launcher`() {
+        val root = tmp.newFolder()
+        file(root, ".claude-plugin/plugin.json", """{"name":"episodic-memory","version":"1.0.0","mcpServers":{"episodic-memory":{"command":"node","args":["${'$'}{CLAUDE_PLUGIN_ROOT}/scripts/launcher.mjs"]}}}""")
+        file(root, "package.json", """{"name":"episodic-memory","version":"1.0.0","bin":{"episodic-memory":"scripts/launcher.mjs"},"files":["dist"],"dependencies":{"onnxruntime-node":"1.0.0","sqlite-vec":"0.1.0"}}""")
+        file(root, "scripts/launcher.mjs", "// installs deps")
+        adapt(root, PluginOrigin("github", "obra/episodic-memory"))
+        val manifest = root.resolve("plugin.json").readText()
+        assertTrue(manifest, manifest.contains("launcher.mjs"))
+        assertFalse(manifest, manifest.contains("episodic-memory@1.0.0"))
+        assertTrue(manifest, manifest.contains("onnxruntime-node"))
+        assertTrue(manifest, manifest.contains("no Android build"))
+    }
+
+    @Test fun `runtime node modules do not change the plugin digest`() {
+        val root = tmp.newFolder()
+        file(root, "plugin.json", """{"name":"x"}""")
+        val before = PluginManifest.digest(root)
+        file(root, "node_modules/left-pad/index.js", "module.exports = 1")
+        assertEquals(before, PluginManifest.digest(root))
+        file(root, "server.js", "console.log(1)")
+        assertFalse(before == PluginManifest.digest(root))
+    }
+
     @Test fun `loose skill folders and rules files become a bundle`() {
         val skills = tmp.newFolder()
         file(skills, "deep/nested/frontend-design/SKILL.md", skill("frontend-design"))

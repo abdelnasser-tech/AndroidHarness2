@@ -154,7 +154,7 @@ class SideQuestionTest {
     }
 
     @Test
-    fun `warm options record aside, pin main routing, and skip 24h retention`() {
+    fun `warm options record aside, pin main routing, and preserve 24h retention`() {
         val captured = RequestOptions(
             cacheClass = "main", maxOutputTokens = 32_768, thinking = ThinkingLevel.HIGH,
             metaCacheRetention24h = true,
@@ -162,10 +162,10 @@ class SideQuestionTest {
         val warm = SideQuestion.warmOptions(captured)
         assertEquals("aside", warm.cacheClass)
         assertEquals("main", warm.cacheRoutingClass)
-        assertFalse(warm.metaCacheRetention24h)
-        assertFalse(PromptCachePolicy.wantsRetention(warm.cacheClass, warm.metaCacheRetention24h))
-        // Excluded even if a caller re-enabled the toggle on the copy.
-        assertFalse(PromptCachePolicy.wantsRetention(warm.cacheClass, enabled = true))
+        assertTrue(warm.metaCacheRetention24h)
+        // Retention keys on the routing class (main), not the aside label.
+        assertTrue(PromptCachePolicy.wantsRetention(warm))
+        assertFalse(PromptCachePolicy.wantsRetention(warm.copy(cacheRoutingClass = "aside")))
         assertEquals("aside", CacheDiagnostics(cacheClass = warm.cacheClass).sanitized().cacheClass)
         // Captured generation params replay unchanged.
         assertEquals(32_768, warm.maxOutputTokens)

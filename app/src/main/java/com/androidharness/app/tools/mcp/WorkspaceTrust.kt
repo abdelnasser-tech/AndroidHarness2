@@ -57,9 +57,18 @@ object WorkspaceTrust {
     fun items(servers: List<McpServerConfig>, config: HarnessConfig): List<TrustItem> {
         val out = mutableListOf<TrustItem>()
         servers.filter { it.enabled }.distinctBy { it.name.lowercase() }.forEach { server ->
-            val plugin = config.serverSources[server.name]?.plugin
-            out += TrustItem("server:${server.name}", TrustItemKind.SERVER, server.name,
-                sha256(json.encodeToString(McpServerConfig.serializer(), server)),
+            val source = config.serverSources[server.name]
+            val plugin = source?.plugin
+            // Human name for the Configuration screen; the qualified
+            // internal name (episodic_m_ac61_episodic_ac619e) stays the key.
+            val displayName = when {
+                plugin != null && source.name != plugin -> "${source.name} ($plugin)"
+                plugin != null -> plugin
+                else -> source?.name ?: server.name
+            }
+            out += TrustItem("server:${server.name}", TrustItemKind.SERVER, displayName,
+                sha256(json.encodeToString(McpServerConfig.serializer(), server) +
+                    if (server.pluginRoot.isBlank()) "" else "\n" + server.pluginRoot),
                 listOfNotNull(plugin?.let { "Plugin $it" },
                     if (server.isRemote) config.redact(server.url.orEmpty()) else config.redact((listOf(server.command) + server.args).joinToString(" ")),
                 ).joinToString(" · "))

@@ -156,6 +156,75 @@ internal object PromptCachePolicy {
     fun wantsRetention(cacheClass: String, enabled: Boolean = true): Boolean =
         enabled && cacheClass.trim().lowercase() !in setOf("title", "improve", "aside", "automation") // subagent keeps 24h: parallel bursts reuse the shared head
 
+    /** Classes that are normally one-off calls with no warm prefix to preserve. */
+    val ONE_OFF_CLASSES = setOf("title", "improve", "aside", "automation", "vision")
+
+    /** Wire routing class: warm aside/goal-judge pin this to the captured main class. */
+    fun routingClass(options: RequestOptions): String =
+        (options.cacheRoutingClass ?: options.cacheClass).trim().lowercase().ifBlank { "main" }
+
+    /**
+     * Retention keys on the routing class, not the request class. A warm
+     * aside or goal check records cacheClass "aside" for diagnostics but
+     * replays the main prefix under routing class "main"; keying on
+     * "aside" dropped the 24h retention the main turn requested for the
+     * exact prefix being read. A cold aside routes as "aside" and still
+     * gets no retention.
+     */
+    fun wantsRetention(options: RequestOptions): Boolean =
+        wantsRetention(routingClass(options), options.metaCacheRetention24h)
+
+    /**
+     * True only for a cold one-off call. A warm aside (cacheClass aside,
+     * routing main) is not one-off: its breakpoints and retention are
+     * what read the prefix the main turn warmed.
+     */
+    fun isColdOneOff(options: RequestOptions): Boolean =
+        routingClass(options) in ONE_OFF_CLASSES &&
+            options.cacheClass.trim().lowercase() == routingClass(options)
+
+    /**
+     * Stable session identity for sticky routing when the caller supplied
+     * no session id. Derived from the frozen system hash, model, and
+     * routing class, so repeated calls with the same prefix land on the
+     * same backend instead of minting a fresh UUID per request, which
+     * guaranteed a cold route every time. No session, user, or message
+     * text enters the value; the per-install safety hash scopes it to
+     * this install so unrelated installs do not share one sticky slot.
+     */
+    fun derivedSessionIdentity(systemPrompt: String, model: String, routingClass: String): String {
+        val cls = routingClass.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "-").take(16).ifBlank { "main" }
+        val digest = sha256Hex(
+            "ah2-session-v1\u0000$safetyIdentifier\u0000$model\u0000$cls\u0000${prefixHash(systemPrompt)}",
+        ).take(32)
+        return "ah2:$cls:$digest"
+    }
+
+    /**
+     * The session identity actually sent for sticky routing
+     * (prompt_cache_key, OpenRouter session_id, OpenCode session header).
+     *
+     * A supplied session id is used as-is for main-class traffic, and a
+     * warm aside or goal check (routing pinned to main) keeps it exactly,
+     * so it routes to the backend holding the main prefix. A cold
+     * one-off that borrowed the chat session id (cold aside, cold goal
+     * check) gets a distinct routing-class suffix instead of colliding
+     * with the main routing slot while sending a different prefix. With
+     * no session id, the stable derived identity above is used. The
+     * result is bounded to 64 chars, the tightest documented limit.
+     */
+    fun effectiveSessionKey(options: RequestOptions, systemPrompt: String, model: String): String {
+        val routing = routingClass(options)
+        val supplied = options.cacheKey?.takeIf { it.isNotBlank() }
+            ?: return derivedSessionIdentity(systemPrompt, model, routing)
+        return if (isColdOneOff(options)) {
+            val suffix = ":$routing"
+            supplied.take(64 - suffix.length) + suffix
+        } else {
+            supplied.take(64)
+        }
+    }
+
 
     /**
      * Burst correlation for hot-key evidence. Counts requests per Meta

@@ -1,6 +1,7 @@
 package com.androidharness.app.tools
 
 import com.androidharness.app.agent.TodoItem
+import com.androidharness.app.agent.TodoPrompt
 import com.androidharness.app.agent.TodoStore
 import com.androidharness.app.workspace.FileFs
 import kotlinx.coroutines.Dispatchers
@@ -640,13 +641,15 @@ class TodoWriteTool(
     override val description =
         "Maintain a task list for this session. Use it to plan multi-step work: mark tasks " +
         "in_progress before starting work or delegating it, then completed as each milestone is verified. " +
-        "Update before moving to the next task; do not wait until the final answer. Replaces the whole list. " +
-        "The todos parameter must be a JSON array like " +
-        "[{\"content\": \"Do X\", \"status\": \"pending\"}], with statuses: pending, in_progress, completed."
+        "Mark work blocked when it waits on the user or an external blocker, and deferred when it is " +
+        "postponed on purpose; blocked and deferred items persist into later runs without holding the " +
+        "turn open. Update before moving to the next task; do not wait until the final answer. " +
+        "Replaces the whole list. The todos parameter must be a JSON array like " +
+        "[{\"content\": \"Do X\", \"status\": \"pending\"}], with statuses: pending, in_progress, completed, blocked, deferred."
     override val parametersSchema = Schema.obj(
         mapOf(
             "todos" to Schema.string(
-                "JSON array of {\"content\": string, \"status\": \"pending\"|\"in_progress\"|\"completed\"}.",
+                "JSON array of {\"content\": string, \"status\": \"pending\"|\"in_progress\"|\"completed\"|\"blocked\"|\"deferred\"}.",
             ),
         ),
         required = listOf("todos"),
@@ -664,8 +667,7 @@ class TodoWriteTool(
         val items = parseTodos(raw)
             ?: throw ToolFailure("Invalid todos JSON: expected an array of {content, status} objects.")
         store.setAll(items)
-        val done = items.count { it.status == TodoItem.Status.COMPLETED }
-        return ToolResult(true, "Task list updated (${done}/${items.size} completed).")
+        return ToolResult(true, "Task list updated (${TodoPrompt.summary(items)}).")
     }
 
     /**
@@ -684,7 +686,7 @@ class TodoWriteTool(
                         ?: throw ToolFailure("Each todo must include content.")
                     val status = obj["status"]
                     if (status != null && (status !is JsonPrimitive || !status.isString)) {
-                        throw ToolFailure("Invalid todo status. Use pending, in_progress, or completed.")
+                        throw ToolFailure("Invalid todo status. Use pending, in_progress, completed, blocked, or deferred.")
                     }
                     TodoItem(content, parseStatus(status?.jsonPrimitive?.content))
                 }
@@ -701,19 +703,32 @@ class TodoWriteTool(
         if (contents.isEmpty()) return null
         val statuses = statusRegex.findAll(raw).map { parseStatus(it.groupValues[1]) }.toList()
         if (statuses.size != Regex("\"status\"\\s*:").findAll(raw).count()) {
-            throw ToolFailure("Invalid todo status. Use pending, in_progress, or completed.")
+            throw ToolFailure("Invalid todo status. Use pending, in_progress, completed, blocked, or deferred.")
         }
         return contents.mapIndexed { idx, content ->
             TodoItem(content, statuses.getOrElse(idx) { TodoItem.Status.PENDING })
         }
     }
 
-    private fun parseStatus(raw: String?): TodoItem.Status =
-        when (raw?.trim()?.lowercase()) {
-            "completed", "complete", "done", "finished" -> TodoItem.Status.COMPLETED
-            "in_progress", "inprogress", "in-progress", "active", "started", "working", "doing" ->
+    private fun parseStatus(raw: String?): TodoItem.Status {
+        // Models write "in-progress", "In Progress", "on hold" and the
+        // like; fold separators before matching so aliases stay one word.
+        val normalized = raw?.trim()?.lowercase()
+            ?.replace(Regex("[\\s-]+"), "_")?.trim('_')
+        return when (normalized) {
+            "completed", "complete", "done", "finished", "finish", "closed", "resolved" ->
+                TodoItem.Status.COMPLETED
+            "in_progress", "inprogress", "active", "started", "working", "doing", "ongoing", "current" ->
                 TodoItem.Status.IN_PROGRESS
-            null, "pending", "waiting", "todo" -> TodoItem.Status.PENDING
-            else -> throw ToolFailure("Invalid todo status '$raw'. Use pending, in_progress, or completed.")
+            "blocked", "waiting", "waiting_on_user", "needs_input", "stuck", "impeded" ->
+                TodoItem.Status.BLOCKED
+            "deferred", "paused", "pause", "on_hold", "hold", "postponed", "later", "skipped",
+            "cancelled", "canceled", "dropped", "wont_do" ->
+                TodoItem.Status.DEFERRED
+            null, "", "pending", "todo", "not_started", "queued", "open", "upcoming" ->
+                TodoItem.Status.PENDING
+            else -> throw ToolFailure(
+                "Invalid todo status '$raw'. Use pending, in_progress, completed, blocked, or deferred.")
         }
+    }
 }

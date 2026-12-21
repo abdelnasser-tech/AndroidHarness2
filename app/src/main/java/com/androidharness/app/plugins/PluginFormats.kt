@@ -73,7 +73,7 @@ object PluginAdapter {
                 }
             }
         }
-        val plan = Plan(root)
+        val plan = Plan(root, origin)
         plan.name = origin.name
         val nativeManifest = read(root.resolve("plugin.json"))?.takeIf(::isNative)
         if (nativeManifest != null) plan.native(nativeManifest)
@@ -109,7 +109,7 @@ object PluginAdapter {
             manifest["hooks"].let { it == null || it is JsonArray } &&
             listOf("skills", "instructions", "mcp", "hooks", "agents", "commandHooks").any { it in manifest }
 
-    private class Plan(val root: File) {
+    private class Plan(val root: File, val origin: PluginOrigin) {
         var name = ""; var version = ""; var description = ""; var author = ""; var homepage = ""; var format = ""
         val skills = linkedSetOf<String>()
         val instructions = mutableListOf<String>()
@@ -230,7 +230,55 @@ object PluginAdapter {
             read(root.resolve(".mcp.json"))?.let(::addServers)
             read(root.resolve(".claude/settings.json"))?.let { (it["hooks"] as? JsonObject)?.let { hooks -> addHooks(buildJsonObject { put("hooks", hooks) }) } }
         }
-        /** A package whose only job is to be an MCP server becomes one npx-launched server. */
+        /**
+         * The npx form the bundle itself declares for [packageName], in its
+         * own mcp.json, .mcp.json or plugin manifest. Only a declared form,
+         * an npm origin, or a registry check may name a registry package:
+         * guessing name@version breaks GitHub-only packages such as
+         * private-journal-mcp, which 404s in the registry.
+         */
+        fun declaredNpxArgs(packageName: String): List<String>? {
+            val documents = listOf("mcp.json", ".mcp.json") +
+                manifestDirs.map { "$it/plugin.json" } + listOf("plugin.json")
+            for (path in documents) {
+                val doc = read(root.resolve(path)) ?: continue
+                val servers = (doc["mcpServers"] as? JsonObject) ?: (doc["servers"] as? JsonObject)
+                    ?: (doc["mcp"] as? JsonObject) ?: doc
+                for (value in servers.values) {
+                    val server = value as? JsonObject ?: continue
+                    if (server["command"].str() != "npx") continue
+                    val args = (server["args"] as? JsonArray)?.mapNotNull { it.str() } ?: continue
+                    if (args.any { it == packageName || it.startsWith("$packageName@") }) {
+                        return if ("-y" in args || "--yes" in args) args else listOf("-y") + args
+                    }
+                }
+            }
+            return null
+        }
+
+        /** owner/repo when the origin or the package metadata names a GitHub repository. */
+        fun githubRepo(pkg: JsonObject?): String? {
+            if (origin.kind == "github" && origin.subdirectory.isBlank()) {
+                val target = origin.target.removeSuffix(".git")
+                if (Regex("[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+").matches(target)) return target
+            }
+            val links = listOfNotNull(
+                origin.target.takeIf { origin.kind in setOf("git", "url") },
+                pkg?.get("repository").let { it.str() ?: (it as? JsonObject)?.get("url").str() },
+                pkg?.get("homepage").str(),
+            )
+            val pattern = Regex("github\\.com[/:]([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+?)(?:\\.git)?(?:[/#?].*)?$")
+            return links.firstNotNullOfOrNull { pattern.find(it.trim())?.groupValues?.get(1) }
+        }
+
+        /** Native dependencies with no Android build, named at install time. */
+        fun nativeNote(pkg: JsonObject?) {
+            val deps = (pkg?.get("dependencies") as? JsonObject)?.keys.orEmpty()
+            val native = com.androidharness.app.tools.mcp.McpFailurePolicy.nativeDependencies(deps)
+            if (native.isNotEmpty()) notes += com.androidharness.app.tools.mcp.McpFailurePolicy.nativeReason(native)
+        }
+
+        /** A package whose only job is to be an MCP server becomes one launched server. */
         fun mcpPackage() {
             val pkg = read(root.resolve("package.json")) ?: return
             val packageName = pkg["name"].str() ?: return
@@ -240,11 +288,36 @@ object PluginAdapter {
                 Regex("(^|[-/@])mcp([-/]|$)").containsMatchIn(packageName))
             if (!isServer) return
             meta(pkg)
-            format = "npm MCP server"
-            val version = pkg["version"].str()?.let { "@$it" }.orEmpty()
-            addServers(buildJsonObject { put(sanitizeName(packageName, "server"), buildJsonObject {
-                put("command", "npx"); put("args", buildJsonArray { add("-y"); add(packageName + version) })
-            }) })
+            nativeNote(pkg)
+            val declared = declaredNpxArgs(packageName)
+            val repo = githubRepo(pkg)
+            val server = when {
+                declared != null -> buildJsonObject {
+                    put("command", "npx"); put("args", JsonArray(declared.map { JsonPrimitive(it) }))
+                }
+                origin.kind == "npm" -> buildJsonObject {
+                    val version = pkg["version"].str()?.let { "@$it" }.orEmpty()
+                    put("command", "npx"); put("args", buildJsonArray { add("-y"); add(packageName + version) })
+                }
+                repo != null && origin.subdirectory.isBlank() -> buildJsonObject {
+                    put("command", "npx"); put("args", buildJsonArray { add("-y"); add("github:$repo") })
+                }
+                else -> {
+                    // No declared, npm or GitHub form: run the bundle's own
+                    // bin entry instead of inventing a registry package.
+                    val bin = when (val value = pkg["bin"]) {
+                        is JsonPrimitive -> value.str()
+                        is JsonObject -> value.values.firstNotNullOfOrNull { it.str() }
+                        else -> null
+                    }?.let(::clean)?.takeIf { it != "." && !it.startsWith("../") }
+                    if (bin == null) return
+                    buildJsonObject {
+                        put("command", "node"); put("args", buildJsonArray { add("{plugin:root}/$bin") })
+                    }
+                }
+            }
+            format = if (origin.kind == "npm") "npm MCP server" else "MCP server"
+            addServers(buildJsonObject { put(sanitizeName(packageName, "server"), server) })
             notes += "The server's own dependencies download the first time it starts."
         }
         fun rules() {
@@ -425,12 +498,13 @@ object PluginAdapter {
             val packageVersion = pkg["version"].str()?.takeIf { Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?").matches(it) } ?: return
             val publishedFiles = pkg["files"].paths()
             if ("dist" !in publishedFiles && pkg["bin"] == null) return
-            val fallbackArgs = read(root.resolve("mcp.json"))?.let { doc ->
-                ((doc["mcpServers"] as? JsonObject)?.values?.firstOrNull() as? JsonObject)?.let { server ->
-                    if (server["command"].str() == "npx") (server["args"] as? JsonArray)?.mapNotNull { it.str() } else null
-                }
-            }?.takeIf { args -> args.any { it == packageName || it.startsWith("$packageName@") } }
-                ?: listOf("-y", "$packageName@$packageVersion", "mcp")
+            nativeNote(pkg)
+            // Only a declared fallback or an npm origin may name a registry
+            // package. Guessing name@version (and a "mcp" subcommand) broke
+            // GitHub-only plugins with a registry 404; their local launcher
+            // stays, and installs its own dependencies on first start.
+            val fallbackArgs = declaredNpxArgs(packageName)
+                ?: if (origin.kind == "npm") listOf("-y", "$packageName@$packageVersion") else null
             mcp.keys.toList().forEach { key ->
                 val server = mcp[key] ?: return@forEach
                 val command = server["command"].str() ?: return@forEach
@@ -439,6 +513,11 @@ object PluginAdapter {
                     it.startsWith("{plugin:root}/") && (it.contains("launcher") || it.endsWith(".mjs") || it.endsWith(".js"))
                 }
                 if (!localLauncher) return@forEach
+                if (fallbackArgs == null) {
+                    notes += "$key: source bundle has no built dist runtime and declares no published package, " +
+                        "so the local launcher will run and install its dependencies on first start."
+                    return@forEach
+                }
                 mcp[key] = buildJsonObject {
                     put("command", "npx")
                     put("args", JsonArray(fallbackArgs.map { JsonPrimitive(it) }))
@@ -458,7 +537,16 @@ object PluginAdapter {
                 if (skills.isNotEmpty()) put("skills", buildJsonArray { skills.forEach { add(it) } })
                 val ownInstructions = instructions.distinct().filter { inside(root, it)?.isFile == true }
                 if (ownInstructions.isNotEmpty()) put("instructions", buildJsonArray { ownInstructions.forEach { add(it) } })
-                if (mcp.isNotEmpty()) put("mcp", JsonObject(mcp))
+                if (mcp.isNotEmpty()) put("mcp", JsonObject(mcp.mapValues { (_, server) ->
+                    // Plugin MCP servers get their root the way hooks do, so
+                    // launchers can find bundled files and data folders.
+                    if (server["command"] == null) server else {
+                        val env = (server["env"] as? JsonObject).orEmpty()
+                        val merged = env + listOf("CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT")
+                            .filter { it !in env }.associateWith { JsonPrimitive("{plugin:root}") }
+                        JsonObject(server + ("env" to JsonObject(merged)))
+                    }
+                }))
                 if (agents.isNotEmpty()) put("agents", JsonObject(agents))
                 if (commandHooks.isNotEmpty()) put("commandHooks", JsonArray(commandHooks))
                 hooks?.let { put("hooks", it); entry?.let { e -> put("entry", e) } }

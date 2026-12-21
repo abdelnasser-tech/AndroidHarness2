@@ -62,7 +62,7 @@ class OpenAiCompatProvider(
             config,
             apiKey,
             body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()),
-            options,
+            options.copy(cacheKey = PromptCachePolicy.effectiveSessionKey(options, systemPrompt, config.model)),
         )
 
         // Accumulates streamed tool-call fragments, keyed by CALL ID (with the
@@ -191,16 +191,24 @@ class OpenAiCompatProvider(
                         PromptCachePolicy.prefixHash(systemPrompt),
                     ))
                 }
-                if (options.cacheStrip < 1 && PromptCachePolicy.wantsRetention(options.cacheClass, options.metaCacheRetention24h)) {
+                if (options.cacheStrip < 1 && PromptCachePolicy.wantsRetention(options)) {
                     put("prompt_cache_retention", "24h")
                 }
                 // Strip level 2 removes the key and the safety identifier.
                 if (options.cacheStrip < 2) {
                     put("safety_identifier", PromptCachePolicy.safetyIdentifier)
                 }
-            } else if (options.cacheKey != null && PromptCachePolicy.supportsKey(config.baseUrl)) {
-                val cleanKey = options.cacheKey.take(64)
+            } else if (options.cacheStrip < 2 && PromptCachePolicy.supportsKey(config.baseUrl)) {
+                // Stable identity even without a caller session id: derived
+                // from the system hash, never a fresh UUID, and a cold
+                // one-off gets a distinct suffix from the main slot.
+                val cleanKey = PromptCachePolicy.effectiveSessionKey(options, systemPrompt, config.model)
                 put("prompt_cache_key", cleanKey)
+                if (PromptCachePolicy.isOpenRouter(config.baseUrl)) {
+                    // OpenRouter sticky routing. provider.order is never
+                    // sent: it pins upstreams and disables this stickiness.
+                    put("session_id", cleanKey)
+                }
                 if (PromptCachePolicy.supportsLegacyUserField(config.baseUrl)) {
                     put("user", "pc_$cleanKey")
                 }
@@ -223,24 +231,38 @@ class OpenAiCompatProvider(
                 com.androidharness.app.tools.ImageInspectionDelivery.update(it, it.imageData)
             }
             val fullSystemPrompt = systemPrompt
-            putJsonArray("messages") {
+            val serializedMessages = mutableListOf<JsonObject>()
+            // Local collect() so the block below gathers instead of emitting,
+            // letting the rolling breakpoint mark the final message.
+            fun collect(message: JsonObject) { serializedMessages += message }
+            run {
                 // No empty system message: strict templates reject blank
                 // content, and a blank prompt carries no instruction.
                 if (fullSystemPrompt.isBlank()) {
                     // omitted
-                } else if (PromptCachePolicy.isOpenRouter(config.baseUrl) && (config.model.contains("claude", true) || config.model.contains("anthropic", true))) {
-                    add(buildJsonObject {
+                } else if (isOpenRouterClaude(config)) {
+                    collect(buildJsonObject {
                         put("role", "system")
                         putJsonArray("content") {
                             add(buildJsonObject {
                                 put("type", "text")
                                 put("text", fullSystemPrompt)
-                                putJsonObject("cache_control") { put("type", "ephemeral") }
+                                // Stable head at 1h TTL; the rolling
+                                // breakpoint stays at the 5m default.
+                                // Longer TTL precedes shorter in prefix
+                                // order (tools, system, messages). Cold
+                                // one-off classes write no cache at all.
+                                if (!PromptCachePolicy.isColdOneOff(options)) {
+                                    putJsonObject("cache_control") {
+                                        put("type", "ephemeral")
+                                        put("ttl", "1h")
+                                    }
+                                }
                             })
                         }
                     })
                 } else {
-                    add(buildJsonObject {
+                    collect(buildJsonObject {
                         put("role", "system")
                         put("content", fullSystemPrompt)
                     })
@@ -260,10 +282,10 @@ class OpenAiCompatProvider(
                         }
                     }
                     if (message.role != Role.SYSTEM || message.text.isNotBlank()) {
-                        add(serializeMessage(if (toolImage) message.copy(imageData = emptyList()) else message, config))
+                        collect(serializeMessage(if (toolImage) message.copy(imageData = emptyList()) else message, config))
                     }
                     if (closeUps.isNotEmpty() && history.getOrNull(index + 1)?.role != Role.TOOL) {
-                        add(serializeMessage(ChatMessage(role = Role.USER,
+                        collect(serializeMessage(ChatMessage(role = Role.USER,
                             text = "Images actually attached by the preceding tools, in this exact attachment order. Match attachment_id and tool_call_id; omitted results have no image here.\n" + imageLabels.joinToString("\n"),
                             imageData = closeUps.toList()), config))
                         closeUps.clear()
@@ -271,15 +293,31 @@ class OpenAiCompatProvider(
                     }
                 }
             }
+            val wireMessages = if (isOpenRouterClaude(config) && !PromptCachePolicy.isColdOneOff(options)) {
+                applyRollingBreakpoint(serializedMessages, excludeLast = history.lastOrNull()?.ephemeral == true)
+            } else serializedMessages
+            put("messages", JsonArray(wireMessages))
             if (tools.isNotEmpty()) {
+                // Anchor on tool_search (stable head end) so appending a
+                // deferred schema does not move the marker, mirroring the
+                // Anthropic wire.
+                val breakpointIndex = tools.indexOfFirst { it.name == "tool_search" }
+                    .takeIf { it >= 0 } ?: tools.lastIndex
                 putJsonArray("tools") {
-                    tools.forEach { schema ->
+                    tools.forEachIndexed { index, schema ->
                         add(buildJsonObject {
                             put("type", "function")
                             putJsonObject("function") {
                                 put("name", schema.name)
                                 put("description", schema.description)
                                 put("parameters", schema.parametersJson)
+                            }
+                            if (index == breakpointIndex && isOpenRouterClaude(config) &&
+                                !PromptCachePolicy.isColdOneOff(options)) {
+                                putJsonObject("cache_control") {
+                                    put("type", "ephemeral")
+                                    put("ttl", "1h")
+                                }
                             }
                         })
                     }
@@ -288,6 +326,66 @@ class OpenAiCompatProvider(
         }
 
         return options.applyReasoningMapping(config, body)
+    }
+
+    internal fun isOpenRouterClaude(config: ProviderConfig): Boolean =
+        PromptCachePolicy.isOpenRouter(config.baseUrl) &&
+            (config.model.contains("claude", true) || config.model.contains("anthropic", true))
+
+    /**
+     * Rolling cache breakpoint for Claude via OpenRouter: marks the last
+     * cacheable message (never the ephemeral volatile tail) so the next
+     * request reads the whole conversation prefix back. String content
+     * is promoted to a text part only on the marked message; the marker
+     * itself is not part of the cached prefix, so the message reverts
+     * to its exact prior bytes when the breakpoint rolls past it.
+     */
+    internal fun applyRollingBreakpoint(messages: List<JsonObject>, excludeLast: Boolean = false): List<JsonObject> {
+        val last = if (excludeLast) messages.lastIndex - 1 else messages.lastIndex
+        val rolling = (last downTo 0).firstOrNull { index ->
+            val role = (messages[index]["role"] as? JsonPrimitive)?.contentOrNull
+            role != "system" && hasCacheableChatContent(messages[index])
+        } ?: return messages
+        return messages.mapIndexed { index, message ->
+            if (index != rolling) message else withChatCacheBreakpoint(message)
+        }
+    }
+
+    private fun hasCacheableChatContent(message: JsonObject): Boolean =
+        when (val content = message["content"]) {
+            is JsonPrimitive -> content.content.isNotBlank()
+            is JsonArray -> content.any { part ->
+                part is JsonObject &&
+                    (part["type"] as? JsonPrimitive)?.contentOrNull == "text" &&
+                    !(part["text"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()
+            }
+            else -> false
+        }
+
+    private fun withChatCacheBreakpoint(message: JsonObject): JsonObject {
+        val marker = buildJsonObject { put("type", "ephemeral") }
+        val marked: JsonElement = when (val content = message["content"]) {
+            is JsonPrimitive -> JsonArray(listOf(buildJsonObject {
+                put("type", "text")
+                put("text", content.content)
+                put("cache_control", marker)
+            }))
+            is JsonArray -> {
+                val anchor = (content.lastIndex downTo 0).firstOrNull { i ->
+                    val part = content[i] as? JsonObject
+                    part != null &&
+                        (part["type"] as? JsonPrimitive)?.contentOrNull == "text" &&
+                        !(part["text"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()
+                } ?: return message
+                JsonArray(content.mapIndexed { i, part ->
+                    if (i == anchor && part is JsonObject && !part.containsKey("cache_control")) {
+                        JsonObject(part.toMutableMap() + ("cache_control" to marker))
+                    } else part
+                })
+            }
+            else -> return message
+        }
+        return JsonObject(message.toMutableMap() + ("content" to marked))
     }
 
     /**

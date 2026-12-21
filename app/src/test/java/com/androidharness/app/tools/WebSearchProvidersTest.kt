@@ -93,11 +93,14 @@ class WebSearchProvidersTest {
         assertTrue(result.output, result.output.contains("Every web search provider is turned off"))
     }
 
-    @Test fun `the description lists what each enabled provider is good for`() {
-        val description = tool(client { 200 to serperOk }, SearchSetup(listOf(SearchApiConfig("serper", "k")), keyless = true)).description
-        assertTrue(description, description.contains("serper: ${SearchProviders.info("serper")!!.strength}"))
-        assertTrue(description, description.contains("keyless: "))
-        assertFalse(description, description.contains("linkup:"))
+    @Test fun `the description is frozen and the note lists provider strengths`() = runBlocking {
+        val search = tool(client { 200 to serperOk }, SearchSetup(listOf(SearchApiConfig("serper", "k")), keyless = true))
+        // Provider setup in the schema would rewrite it on every toggle.
+        assertFalse(search.description.contains("serper:"))
+        val note = search.configurationNote()
+        assertTrue(note, note.contains("serper: ${SearchProviders.info("serper")!!.strength}"))
+        assertTrue(note, note.contains("keyless: "))
+        assertFalse(note, note.contains("linkup:"))
     }
 
     @Test fun `the configuration note names every ready provider`() = runBlocking {

@@ -3,6 +3,7 @@ package com.androidharness.app.tools.mcp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -37,18 +38,59 @@ class McpLaunchRepairTest {
         assertNotNull(result.note)
     }
 
-    @Test fun `built plugin keeps local launcher`() {
-        val cfg = config(plugin(dist = true))
+    @Test fun `built plugin keeps local launcher and gains plugin root env`() {
+        val root = plugin(dist = true)
+        val cfg = config(root)
         val result = McpLaunchRepair.repair(cfg)
-        assertEquals(cfg, result.config)
+        assertEquals(cfg.command, result.config.command)
+        assertEquals(cfg.args, result.config.args)
+        assertEquals(root.absolutePath, result.config.env["CLAUDE_PLUGIN_ROOT"])
+        assertEquals(root.absolutePath, result.config.env["PLUGIN_ROOT"])
+        assertEquals(root.absolutePath, result.config.pluginRoot)
         assertNull(result.note)
+    }
+
+    @Test fun `stored guessed registry spec from github origin becomes github form`() {
+        val root = tmp.newFolder()
+        File(root, "plugin.json").writeText("""{"name":"private-journal-mcp","mcp":{"journal":{"command":"npx","args":["-y","private-journal-mcp@2.0.2"]}}}""")
+        File(root, "package.json").writeText(
+            """{"name":"private-journal-mcp","version":"2.0.2","bin":{"private-journal-mcp":"dist/index.js"}}""")
+        val cfg = McpServerConfig("journal", "npx", listOf("-y", "private-journal-mcp@2.0.2"), deviceLocal = true)
+        val result = McpLaunchRepair.repair(cfg, root, "github", "obra/private-journal-mcp")
+        assertEquals(listOf("-y", "github:obra/private-journal-mcp"), result.config.args)
+        assertNotNull(result.note)
+        // An npm origin keeps the registry spec.
+        val npm = McpLaunchRepair.repair(cfg, root, "npm", "private-journal-mcp")
+        assertEquals(cfg.args, npm.config.args)
+    }
+
+    @Test fun `declared registry form is not rewritten`() {
+        val root = plugin(dist = false)
+        val cfg = McpServerConfig("rea", "npx", listOf("-y", "rea-agents@7.1.0", "mcp"), deviceLocal = true)
+        val result = McpLaunchRepair.repair(cfg, root, "github", "owner/rea")
+        assertEquals(cfg.args, result.config.args)
+    }
+
+    @Test fun `native dependencies are unsupported before spawning`() {
+        val root = tmp.newFolder()
+        File(root, "plugin.json").writeText("""{"name":"episodic-memory","mcp":{}}""")
+        File(root, "package.json").writeText(
+            """{"name":"episodic-memory","version":"1.0.0","dependencies":{"onnxruntime-node":"1.0.0","sqlite-vec":"0.1.0"}}""")
+        File(root, "scripts").mkdirs()
+        File(root, "scripts/launcher.mjs").writeText("// launcher")
+        val cfg = McpServerConfig("episodic", "node",
+            listOf(File(root, "scripts/launcher.mjs").absolutePath), deviceLocal = true)
+        val reason = McpLaunchRepair.unsupportedReason(cfg)
+        assertNotNull(reason)
+        assertTrue(reason!!.contains("onnxruntime-node"))
+        assertTrue(reason.contains("no Android build"))
     }
 
     @Test fun `missing dependencies alone keep local wrapper and get install timeout`() {
         // GitHub-only plugins such as episodic-memory have no published
         // package to rewrite to. Their wrapper installs on first launch.
         val cfg = config(plugin(dist = true, deps = true))
-        assertEquals(cfg, McpLaunchRepair.repair(cfg).config)
+        assertEquals(cfg.args, McpLaunchRepair.repair(cfg).config.args)
         assertEquals(180_000L, McpReconnectPolicy.handshakeTimeoutMs(cfg))
     }
 

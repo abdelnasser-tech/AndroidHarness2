@@ -253,8 +253,27 @@ object CachePrefixLogger {
         lastDiffs[key] = sanitized
         if (enabled()) {
             val stable = messages.count { !it.ephemeral }
+            // Ephemeral tail and reasoning-state diagnostics: sizes and
+            // hashes only. The tail is excluded from the snapshot, so
+            // without this a growing volatile tail is invisible when a
+            // hit rate drops; reasoning presence/digest shows whether
+            // replayed thinking state changed between requests.
+            val tail = messages.filter { it.ephemeral }
+            val tailChars = tail.sumOf { it.text.length }
+            val tailHash = if (tail.isEmpty()) "-" else hash(tail.joinToString("\u0000") { it.text })
+            val reasoning = messages.filter {
+                it.thinking.isNotEmpty() || it.generation.state?.items?.isNotEmpty() == true
+            }
+            val reasoningHash = if (reasoning.isEmpty()) "-" else hash(
+                reasoning.joinToString("\u0000") { message ->
+                    message.thinking.length.toString() + ":" +
+                        (message.generation.state?.items?.joinToString(",") { it.toString() } ?: "")
+                },
+            )
             Log.d(TAG, "session=${sessionId.take(8)} kind=${key.substringAfter('\u0000')} req=$req " +
-                "sections=${current.sections.size} tools=${tools.size} msgs=$stable firstDiff=$diff")
+                "sections=${current.sections.size} tools=${tools.size} msgs=$stable firstDiff=$diff " +
+                "tailMsgs=${tail.size} tailChars=$tailChars tailHash=$tailHash " +
+                "reasoningMsgs=${reasoning.size} reasoningHash=$reasoningHash")
         }
         return sanitized
     }
@@ -311,7 +330,7 @@ object CachePrefixLogger {
             sections = splitSections(systemPrompt).map { (h, body) -> h to hash(body) },
             toolsHash = hash(toolHashes.joinToString(",")),
             messageHashes = messages.filterNot { it.ephemeral }.map { messageHash(it) },
-            identityHash = if (identity.isBlank()) "" else hash(identity),
+            identityHash = if (identity.isBlank()) "" else hash(canonicalIdentity(identity)),
             systemHash = hash(systemPrompt),
             toolHashes = toolHashes,
         )
@@ -418,6 +437,18 @@ object CachePrefixLogger {
         // Sections agree but the raw hash does not (or is missing on a
         // legacy snapshot): trust the raw hash when both sides have one.
         return if (prev.systemHash.isNotBlank() && current.systemHash.isNotBlank()) "system" else null
+    }
+
+    /**
+     * Identity is "type|baseUrl|model" from callers. Canonicalize the
+     * endpoint segment so equivalent spellings (case, default port,
+     * trailing slash) do not read as a provider switch.
+     */
+    internal fun canonicalIdentity(identity: String): String {
+        val parts = identity.split("|", limit = 3)
+        if (parts.size != 3) return identity
+        return parts[0] + "|" +
+            com.androidharness.app.llm.canonicalEndpoint(parts[1]) + "|" + parts[2]
     }
 
     private fun hash(text: String): String = FrozenSystemCache.sha256(text).take(16)

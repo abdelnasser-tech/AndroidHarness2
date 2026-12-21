@@ -90,11 +90,10 @@ class MemoryOrganizationTest {
 
     @Test fun compactCapHalvesLargeWindowBudgetOnly() {
         val cap = MemoryPrompt.COMPACT_MAX_CHARS
-        // Large window: 24,000 scaled budget capped to 12,000.
+        // Large window: 8,000 scaled budget capped to the compact cap.
         assertEquals(cap, MemoryPrompt.budgetFor(1_000_000, cap))
         assertEquals(cap, MemoryPrompt.budgetFor(400_000, cap))
-        // Scaled budget already under the cap: unchanged, never raised.
-        assertEquals(7_680, MemoryPrompt.budgetFor(128_000, cap))
+        assertEquals(cap, MemoryPrompt.budgetFor(128_000, cap))
         assertEquals(MemoryPrompt.MAX_CHARS, MemoryPrompt.budgetFor(32_000, cap))
         assertEquals(MemoryPrompt.MIN_CHARS, MemoryPrompt.budgetFor(4_096, cap))
         assertEquals(MemoryPrompt.MAX_CHARS, MemoryPrompt.budgetFor(null, cap))
@@ -109,6 +108,27 @@ class MemoryOrganizationTest {
         val large = MemoryPrompt.build(many, maxChars = MemoryPrompt.budgetFor(400_000), now = now)
         assertTrue(large.usedIds.size > small.usedIds.size)
         assertTrue(large.text.length <= MemoryPrompt.budgetFor(400_000))
+    }
+
+    @Test fun relevanceFloorDropsUnrelatedFactsButKeepsPinnedAndProfile() {
+        val block = MemoryPrompt.build(
+            listOf(
+                memory("related", "Garden irrigation runs on Tuesdays"),
+                memory("unrelated", "The dentist office is on Elm Street"),
+                memory("pinned", "Answer briefly", pinned = true),
+                memory("profile", "Lives in Chicago", category = "PROFILE"),
+            ),
+            query = "garden irrigation schedule", now = now,
+        )
+        assertTrue(block.usedIds.containsAll(listOf("related", "pinned", "profile")))
+        assertFalse(block.usedIds.contains("unrelated"))
+        assertTrue(block.omitted >= 1)
+        // No query: no floor, everything can supply.
+        val all = MemoryPrompt.build(
+            listOf(memory("a", "One fact"), memory("b", "Another fact")),
+            query = "", now = now,
+        )
+        assertEquals(2, all.usedIds.size)
     }
 
     @Test fun promptLabelsShowTheFolder() {

@@ -162,6 +162,16 @@ class CacheKeepaliveTest {
         assertNull(keepaliveKeyForReuse(pool, "gone", "sk-second"))
         assertNull(keepaliveKeyForReuse(pool, null, "sk-second"))
         assertNull(keepaliveKeyForReuse(pool, "second", ""))
+        // Failover: the starter key in side.apiKey is "sk-first" but the
+        // successful key was "second". The recorded hash verifies reuse;
+        // comparing against the starter stopped every such keepalive.
+        val hash = keepaliveKeyHash("sk-second")
+        assertEquals("sk-second" to 1, keepaliveKeyForReuse(pool, "second", "sk-first", hash))
+        assertNull(keepaliveKeyForReuse(replaced, "second", "sk-first", hash))
+        // Strip level is max(captured, registry), never reset to zero.
+        assertEquals(2, cacheKeepaliveOptions(RequestOptions(cacheStrip = 2)).cacheStrip)
+        assertEquals(3, cacheKeepaliveOptions(RequestOptions(cacheStrip = 1), registryStrip = 3).cacheStrip)
+        assertEquals(1, cacheKeepaliveOptions(RequestOptions(cacheStrip = 1), registryStrip = 0).cacheStrip)
     }
 
     @Test

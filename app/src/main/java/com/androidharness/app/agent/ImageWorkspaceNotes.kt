@@ -11,11 +11,15 @@ import com.androidharness.app.core.Role
  */
 object ImageWorkspaceNotes {
 
+    /**
+     * One wording for every model: the note is re-derived from the DB row
+     * each turn, so a vision-capable and a text-only model must produce
+     * identical history bytes or switching models rewrites deep history.
+     * [modelSeesImages] is kept for call-site compatibility and ignored.
+     */
     fun note(name: String, path: String, modelSeesImages: Boolean): String =
-        if (modelSeesImages) "[Attached image $name is also saved in the workspace at $path. You can see this image, so read it directly; " +
-            "if it is not actually visible to you, call view_image_ocr with this path to read its text. Use the file itself only to edit, convert or pass it to another tool.]"
-        else "[Attached image $name saved into the workspace at $path. This model cannot view images, " +
-            "so call view_image_ocr with this path to read its text. Use shell tools on the file only to process it further.]"
+        "[Attached image $name is also saved in the workspace at $path. If the image itself is visible to you, read it directly; " +
+            "if it is not, call view_image_ocr with this path to read its text. Use the file itself only to edit, convert or pass it to another tool.]"
 
     fun annotate(messages: List<ChatMessage>, modelSeesImages: Boolean): List<ChatMessage> = messages.map { m ->
         if (m.role != Role.USER) return@map m

@@ -8,14 +8,16 @@ internal object HarnessEnvironmentPrompt {
     const val SKILL = "androidharness-environment"
     fun value(value: String): String = JsonPrimitive(com.androidharness.app.tools.SecretRedactor.redact(value)).toString()
 
-    fun toolIndex(tools: List<ToolSchema>): String = buildString {
-        append("\n## Tools available for this request\n")
-        append("The tool schemas attached to this request are authoritative. Use their exact names and parameters; a tool described in a guide may be absent here. Availability is not approval to mutate files, install packages, publish, or access another workspace.\n")
-        if (tools.isEmpty()) { append("No tools are available for this request.\n"); return@buildString }
-        tools.map { it.name }.distinct().sorted().groupBy(::family).forEach { (family, names) ->
-            append("- $family: ").append(names.joinToString(", ") { value(it) }).append('\n')
-        }
-    }
+    /**
+     * One line, no name list: the attached schemas already name every
+     * attached tool, and repeating them here re-billed the whole tool
+     * catalog in the tail every round. Deferred tools are named by the
+     * deferred index, which is the only list the model cannot see in
+     * the schemas.
+     */
+    fun toolIndex(tools: List<ToolSchema>): String =
+        if (tools.isEmpty()) "\nNo tools are available for this request.\n"
+        else "\nThe tool schemas attached to this request are authoritative. Use their exact names and parameters; a tool described in a guide may be absent here. Availability is not approval to mutate files, install packages, publish, or access another workspace.\n"
 
     fun family(name: String): String = when {
         name.startsWith("mcp__") -> "Connected MCP extensions"

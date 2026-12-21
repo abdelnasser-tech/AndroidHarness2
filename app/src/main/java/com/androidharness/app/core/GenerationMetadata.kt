@@ -16,7 +16,13 @@ data class ProviderMessageState(
     val contentDigest: String? = null,
 ) {
     fun matches(config: ProviderConfig, expectedFormat: String, message: ChatMessage? = null): Boolean =
-        providerId == config.id && endpointHash == sha256(config.baseUrl.trimEnd('/')) && model == config.model && format == expectedFormat &&
+        providerId == config.id &&
+            // Canonical endpoint hash, with the legacy raw-spelling hash
+            // still accepted so state saved before canonicalization
+            // keeps replaying on the same endpoint.
+            (endpointHash == sha256(com.androidharness.app.llm.canonicalEndpoint(config.baseUrl)) ||
+                endpointHash == sha256(config.baseUrl.trim().trimEnd('/'))) &&
+            model == config.model && format == expectedFormat &&
             // Legacy state without a digest cannot prove it still belongs to
             // this message after compaction or hygiene edits, so it is not
             // replayed; the recorded text and tool calls still go out.
@@ -26,7 +32,7 @@ data class ProviderMessageState(
 
     companion object {
         fun of(config: ProviderConfig, format: String, items: List<JsonObject>) = ProviderMessageState(
-            config.id, sha256(config.baseUrl.trimEnd('/')), config.model, format, items)
+            config.id, sha256(com.androidharness.app.llm.canonicalEndpoint(config.baseUrl)), config.model, format, items)
         private fun digest(message: ChatMessage): String {
             val content = kotlinx.serialization.json.buildJsonArray {
                 add(kotlinx.serialization.json.JsonPrimitive(message.text))

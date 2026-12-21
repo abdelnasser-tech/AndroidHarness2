@@ -62,6 +62,18 @@ class HarnessApp : Application() {
         // WorkManager survives reboot; re-anchor after force-stop or time changes.
         memoryScope.launch { runCatching { container.dailyBackup.reschedule() } }
         com.androidharness.app.plugins.PluginAutoUpdateScheduler.schedule(this)
+        // Foreground/resume trigger, in addition to the app-start pass and
+        // the hourly worker: a long-lived process that is only resumed
+        // would otherwise wait for the worker. Throttled in the container.
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: android.app.Activity) { container.onForeground() }
+            override fun onActivityCreated(activity: android.app.Activity, state: android.os.Bundle?) = Unit
+            override fun onActivityStarted(activity: android.app.Activity) = Unit
+            override fun onActivityPaused(activity: android.app.Activity) = Unit
+            override fun onActivityStopped(activity: android.app.Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: android.app.Activity, state: android.os.Bundle) = Unit
+            override fun onActivityDestroyed(activity: android.app.Activity) = Unit
+        })
         // Provider model auto-refresh: schedule the periodic pass from the
         // saved toggle/interval, and refresh stale catalogs shortly after
         // start, away from the first screen's work. Silent either way.
@@ -177,6 +189,21 @@ class AppContainer(val appContext: Context) {
     }
     val configuration = com.androidharness.app.config.HarnessConfigRepository(appContext, keys, pluginManager, configurationRevision)
     val pluginHooks = com.androidharness.app.config.PluginHooks(appContext) { linuxEnv.shellProcessBuilder(it) }
+    private val lastForegroundPluginCheck = java.util.concurrent.atomic.AtomicLong(0)
+
+    /** Resume trigger for plugin auto-updates, throttled so activity churn cannot hammer sources. */
+    fun onForeground() {
+        val now = System.currentTimeMillis()
+        val policy = com.androidharness.app.plugins.PluginAutoUpdatePolicy
+        if (!policy.foregroundDue(lastForegroundPluginCheck.get(), now)) return
+        if (!lastForegroundPluginCheck.compareAndSet(lastForegroundPluginCheck.get(), now)) return
+        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { pluginManager.autoUpdate(every = policy.FOREGROUND_INTERVAL_MS) }.getOrNull()
+                ?.failures?.takeIf { it.isNotEmpty() }
+                ?.let { com.androidharness.app.plugins.PluginAutoUpdateWorker.notifyFailure(appContext, it) }
+        }
+    }
+
     init {
         // Plugins with automatic updates are checked shortly after start, away from the first screen's work.
         // The periodic worker covers long-running installs; failures notify either way.
@@ -269,7 +296,7 @@ class AppContainer(val appContext: Context) {
     val fileHistory = com.androidharness.app.data.WorkspaceFileHistory(java.io.File(appContext.filesDir, "workspace-file-history"))
     val checkpoints = CheckpointStore(db.dao(), fileHistory)
 
-    val todoStore = TodoStore()
+    val todoStore = TodoStore(java.io.File(appContext.filesDir, "todos"))
     val repoMap = com.androidharness.app.repomap.RepoMapCache()
     private val fetchClient = OkHttpClient()
     val linuxEnv =
@@ -453,6 +480,8 @@ class AppContainer(val appContext: Context) {
         markBufferedToolCalls = { settings.markBufferedToolCalls(it) },
         markFileBlocksDeclined = { settings.markFileBlocksDeclined(it) },
         learnContextLimit = { key, tokens -> settings.learnContextLimit(key, tokens) },
+        learnedCharsPerToken = { settings.settings.first().learnedCharsPerToken },
+        learnCharsPerToken = { key, ratio -> settings.learnCharsPerToken(key, ratio) },
         functionalProviders = { providers.providers.first() },
         functionalApiKey = { providers.apiKey(it) },
         worldBookFallbacks = {

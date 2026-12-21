@@ -53,7 +53,7 @@ class HarnessEnvironmentDeviceTest {
     }) = object : LlmProvider {
         override fun streamChat(config: ProviderConfig, apiKey: String, systemPrompt: String,
             messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions) = flow {
-            requests += Request(systemPrompt, tools.map { it.name }.toSet())
+            requests += Request(systemPrompt + "\n" + messages.joinToString("\n") { it.text }, tools.map { it.name }.toSet())
             reply(requests.size).forEach { emit(it) }
         }
     }
@@ -84,11 +84,12 @@ class HarnessEnvironmentDeviceTest {
                 assertTrue(request.prompt.contains(root.path))
                 assertTrue(request.prompt.contains("app-owned workspace uses the app UID"))
                 assertTrue(request.prompt.contains("snapshot, not an execution receipt"))
-                val toolIndex = request.prompt.substringAfter("## Tools available for this request")
-                assertEquals(request.names, Regex("\"([^\"]+)\"").findAll(toolIndex).map { it.groupValues[1] }.toSet())
+                // Attached schemas name the tools; the prompt must not
+                // duplicate the catalog as a quoted index.
+                assertFalse(request.prompt.contains("## Tools available for this request"))
             }
             assertTrue(requests[0].names.contains("mcp__fixture__old"))
-            assertFalse(requests[0].prompt.substringAfter("## Tools available for this request").contains("mcp__fixture__new"))
+            assertFalse(requests[0].names.contains("mcp__fixture__new"))
             assertFalse(requests[1].names.contains("mcp__fixture__old"))
             assertTrue(requests[1].names.contains("mcp__fixture__new"))
         } finally { c.deviceAccess.store.setMode(savedMode); root.deleteRecursively() }
@@ -160,7 +161,7 @@ class HarnessEnvironmentDeviceTest {
             assertFalse(request.prompt.contains("## AndroidHarness operating guide"))
             assertFalse(request.prompt.contains(root.path))
             assertFalse(request.prompt.contains(c.linuxEnv.prefix.path))
-            assertFalse(request.prompt.substringAfter("## Tools available for this request").contains("web_search"))
+            assertFalse(request.names.contains("web_search"))
         } finally { root.deleteRecursively() }
     }
 
@@ -173,10 +174,12 @@ class HarnessEnvironmentDeviceTest {
         try {
             run(engine(provider(requests), ToolRegistry(listOf(tool("read_file"), tool("write_file", false))), disabled), FileFs(root), mode = AgentMode.PLAN)
             val request = requests.single()
-            assertEquals(setOf("read_file"), request.names)
+            // Schemas stay attached in plan mode; mutating calls are
+            // rejected at execution instead of removed from the list.
+            assertEquals(setOf("read_file", "write_file"), request.names)
             assertTrue(request.prompt.contains("agent mode: PLAN"))
             assertFalse(request.prompt.contains("## AndroidHarness operating guide"))
-            assertTrue(request.prompt.contains("Only read-only tools are exposed"))
+            assertTrue(request.prompt.contains("PLAN MODE IS ACTIVE"))
         } finally { root.deleteRecursively() }
     }
 

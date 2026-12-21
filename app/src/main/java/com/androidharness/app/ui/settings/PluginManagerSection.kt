@@ -157,11 +157,18 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
     // Update available plus the toggle on updates promptly on manager open,
     // instead of waiting out the 6h interval gate. Once per update set.
     var promptAttempted by remember { mutableStateOf<Set<String>>(emptySet()) }
-    LaunchedEffect(updates.keys, installed, busy) {
-        val promptIds = PluginAutoUpdatePolicy.promptUpdateIds(installed, updates.keys)
+    var promptJob by remember { mutableStateOf<Job?>(null) }
+    val promptIds = remember(installed, updates) { PluginAutoUpdatePolicy.promptUpdateIds(installed, updates.keys) }
+    LaunchedEffect(promptIds, busy) {
+        // The pass runs in the composition scope, not in this effect: the
+        // effect is keyed on busy, and setting busy inside the effect used
+        // to cancel the effect (and the update) at its first suspension,
+        // with promptAttempted already holding the ids so it never retried.
+        if (busy || promptJob?.isActive == true) return@LaunchedEffect
         val fresh = promptIds - promptAttempted
-        if (fresh.isNotEmpty() && !busy) {
-            promptAttempted = promptAttempted + fresh
+        if (fresh.isEmpty()) return@LaunchedEffect
+        promptAttempted = promptAttempted + fresh
+        promptJob = scope.launch {
             busy = true; error = null
             try {
                 val result = manager.autoUpdate(force = true, onlyIds = fresh, waitForLock = true)
@@ -171,10 +178,16 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                 if (result.failures.isNotEmpty())
                     error = result.failures.joinToString("\n") { "${it.first}: ${it.second}" }
                 installed = withContext(Dispatchers.IO) { runCatching { manager.store.list() }.getOrDefault(installed) }
+                // Refresh Discover so badges reflect the pass, not the
+                // catalog snapshot that triggered it.
                 sections = null
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.message ?: failed }
-            finally { busy = false }
+                search()
+            } catch (e: CancellationException) {
+                // A cancelled pass attempted nothing; let it retry.
+                promptAttempted = promptAttempted - fresh
+                throw e
+            } catch (e: Exception) { error = e.message ?: failed }
+            finally { busy = false; promptJob = null }
         }
     }
     // Installed plugins from a catalog are checked for updates as soon as the manager opens.
@@ -297,7 +310,9 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                                 notice = container.appContext.getString(R.string.pm_auto_updated, result.updated.joinToString(", "))
                                             if (result.failures.isNotEmpty())
                                                 error = result.failures.joinToString("\n") { "${it.first}: ${it.second}" }
+                                            installed = withContext(Dispatchers.IO) { runCatching { manager.store.list() }.getOrDefault(installed) }
                                             sections = null
+                                            search()
                                         } catch (e: CancellationException) { throw e }
                                         catch (e: Exception) { error = e.message ?: failed }
                                         finally { busy = false }

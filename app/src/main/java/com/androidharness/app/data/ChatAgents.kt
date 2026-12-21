@@ -94,6 +94,18 @@ object ChatAgentPolicy {
             destination?.id == source.id || source.sharedHistory && destination == null
     }
 
+    /**
+     * Only the profile fields that determine system-prompt bytes.
+     * Avatar, updatedAt, model, thinking, capabilities, memory mode and
+     * starters must not rebuild the frozen system prompt.
+     */
+    fun promptHashInput(profile: ChatAgentProfile): String = listOf(
+        profile.name, profile.description, profile.instructions, profile.persona,
+        profile.knowledge.joinToString("\u0000") { it.id + "\u0001" + it.name },
+        profile.skills.joinToString("\u0000") { it.name },
+        profile.sharedHistory.toString(),
+    ).joinToString("\u0002") { "${it.length}:${it};" }
+
     fun prompt(profile: ChatAgentProfile): String = buildString {
         append("\n\n# Selected Chat agent\nName: ").append(profile.name)
         append("\n").append(profile.description)

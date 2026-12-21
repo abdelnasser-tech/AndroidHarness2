@@ -364,6 +364,8 @@ internal fun TurnActivityCard(
     showLiveCode: Boolean = true,
     onWatchBrowser: ((String?) -> Unit)? = null,
     browserTargets: Map<String, String> = emptyMap(),
+    /** Negation of keep-thinking-collapsed, forwarded to reasoning inside the receipt. */
+    autoExpand: Boolean = false,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     if (activity.isEmpty()) return
@@ -437,10 +439,11 @@ internal fun TurnActivityCard(
                 CardHistory(rows, key = { it.key }) { row ->
                     when (row) {
                         is ActivityRow.Thinking -> ThinkingBlock(row.message.thinking,
-                            thinkingMs = row.message.thinkingMs, reasoningTokens = row.message.generation.reasoningTokens, format = row.message.generation.state?.format, activityCalls = row.message.toolCalls, activityResults = results)
+                            thinkingMs = row.message.thinkingMs, reasoningTokens = row.message.generation.reasoningTokens, format = row.message.generation.state?.format, activityCalls = row.message.toolCalls, activityResults = results,
+                            autoExpand = autoExpand)
                         is ActivityRow.Text -> Box(Modifier.padding(horizontal = 8.dp)) { AssistantText(row.text) }
                         is ActivityRow.Explore -> ExploreGroupCard(row.group, results, emptySet(), live = false, onOpenFile = onOpenFile,
-                            onWatchBrowser = onWatchBrowser, browserTargets = browserTargets)
+                            onWatchBrowser = onWatchBrowser, browserTargets = browserTargets, autoExpand = autoExpand)
                         is ActivityRow.Tool -> ToolCallCard(
                             call = row.call,
                             result = results[row.call.id],

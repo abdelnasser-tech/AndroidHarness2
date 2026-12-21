@@ -47,7 +47,7 @@ class OpenAiResponsesProvider(
             config,
             apiKey,
             body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()),
-            options,
+            options.copy(cacheKey = PromptCachePolicy.effectiveSessionKey(options, systemPrompt, config.model)),
         )
 
         // Function-call fragments accumulate by item id: (call id, name, args)
@@ -144,20 +144,20 @@ class OpenAiResponsesProvider(
                     PromptCachePolicy.prefixHash(systemPrompt),
                 ))
             }
-            if (options.cacheStrip < 1 && PromptCachePolicy.wantsRetention(options.cacheClass, options.metaCacheRetention24h)) {
+            if (options.cacheStrip < 1 && PromptCachePolicy.wantsRetention(options)) {
                 put("prompt_cache_retention", "24h")
             }
             // Strip level 2 removes the key and the safety identifier.
             if (options.cacheStrip < 2) {
                 put("safety_identifier", PromptCachePolicy.safetyIdentifier)
             }
-        } else {
-            options.cacheKey?.takeIf { PromptCachePolicy.supportsKey(config.baseUrl) }?.let { key ->
-                val cleanKey = key.take(64)
-                put("prompt_cache_key", cleanKey)
-                if (PromptCachePolicy.supportsLegacyUserField(config.baseUrl)) {
-                    put("user", "pc_$cleanKey")
-                }
+        } else if (options.cacheStrip < 2 && PromptCachePolicy.supportsKey(config.baseUrl)) {
+            // Stable derived identity when no session id was supplied;
+            // cold one-offs get a distinct suffix from the main slot.
+            val cleanKey = PromptCachePolicy.effectiveSessionKey(options, systemPrompt, config.model)
+            put("prompt_cache_key", cleanKey)
+            if (PromptCachePolicy.supportsLegacyUserField(config.baseUrl)) {
+                put("user", "pc_$cleanKey")
             }
         }
         // Meta reasoning is private: raw chain of thought is never returned
