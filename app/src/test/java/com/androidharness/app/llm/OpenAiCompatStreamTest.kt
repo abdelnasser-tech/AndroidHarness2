@@ -155,6 +155,25 @@ class OpenAiCompatStreamTest {
         assertEquals(1, retries)
     }
 
+
+    @Test
+    fun `nested metadata raw Nvidia safety screening 503 retries bounded`() = runBlocking {
+        val raw = "{\"error\":{\"message\":\"Content safety screening is temporarily unavailable\",\"code\":503}}"
+        val escaped = raw.replace("\\", "\\\\").replace("\"", "\\\"")
+        val failure = "{\"error\":{\"message\":\"Provider returned error\",\"code\":503,\"metadata\":{\"raw\":\"$escaped\",\"provider_name\":\"Nvidia\",\"is_byok\":false}}}"
+        val provider = provider(listOf(failure), listOf(failure), listOf(failure),
+            listOf("{\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}"))
+        var retries = 0; val reasons = mutableListOf<String>()
+        val result = StreamRetrier.run(
+            streamFor = { stream(provider) }, onAttemptStart = {}, hasOutput = { false },
+            handleEvent = {}, retryReason = { reasons += it.orEmpty(); it.orEmpty() },
+            emitEvent = { retries++ }, sleep = {},
+        )
+        assertEquals(null, result)
+        assertEquals(3, retries)
+        assertTrue(reasons.all { it.contains("Nvidia") && it.contains("Content safety screening") })
+    }
+
     @Test
     fun `permanent error code overrides transient wording`() = runBlocking {
         val provider = provider(listOf("""{"error":{"code":400,"message":"Invalid request, try again"}}"""))

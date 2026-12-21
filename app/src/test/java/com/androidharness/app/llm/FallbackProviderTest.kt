@@ -253,4 +253,16 @@ class FallbackProviderTest {
         assertEquals(FallbackFailureKind.TRANSIENT, fallbackFailureKind(StreamEvent.Failure(
             "Content safety screening is temporarily unavailable", 503, retryable = false)))
     }
+
+    @Test fun `safety screening 503 retries same model then configured fallback continues`() = runBlocking(FallbackRun { policy }) {
+        val requests = mutableListOf<String>(); val sleeps = mutableListOf<Long>()
+        val safety = StreamEvent.Failure("Content safety screening is temporarily unavailable", 503, retryable = false)
+        val result = events(router({ cfg, _, _ -> requests += cfg.id
+            if (cfg.id == a.id) listOf(safety) else listOf(StreamEvent.TextDelta("continued"), StreamEvent.Done()) },
+            sleep = { sleeps += it }))
+        assertEquals(listOf("a", "a", "a", "b"), requests)
+        assertEquals(listOf(2_000L, 5_000L), sleeps)
+        assertTrue(result.any { it is StreamEvent.ProviderChanged })
+        assertFalse(result.any { it is StreamEvent.Failure })
+    }
 }

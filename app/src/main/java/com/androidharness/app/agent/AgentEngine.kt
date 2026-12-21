@@ -1095,38 +1095,12 @@ class AgentEngine(
             if (calls.any { it.name == "todo_write" && results[it.id]?.ok == true }) roundsWithoutTodoUpdate = 0
             else if (calls.any { it.name != "todo_write" }) roundsWithoutTodoUpdate++
 
-            // Commit tool messages in the model's original call order.
-            for (call in calls) {
-                val result = results.getValue(call.id)
-                working += toolMessage(call, result).withImagesResolved().let { if (visionAvailable) it else it.withImageText() }
-                emit(AgentEvent.ToolFinished(call.id, result))
-            }
+            val committed = commitToolResults(calls, results, working, visionAvailable,
+                conversation.isChat, scopedSearch, alwaysImages, imageReminders, turnFoundImage) { emit(it) }
+            turnFoundImage = committed.first; imageReminders = committed.second
             val loopOutcome = observeLoopRound(loopGuard, loopStage, loopNote, text.toString(), thinking.toString(), calls, results, roundRegistry) { emit(it) }
             loopStage = loopOutcome.first; loopNote = loopOutcome.second; loopBlockTodo = loopOutcome.third
             if (loopStage == LoopGuardStage.STOP) break
-            // Tell the model what the answer still needs before it writes one.
-            // These checks used to run only after a finished answer, so a whole
-            // reply streamed in and was then pulled back for more research,
-            // which read as the answer being cut off. Notes go to the model's
-            // copy of the newest tool result only; the screen never shows them.
-            if (calls.any { results[it.id]?.output?.hasImageCandidate() == true }) turnFoundImage = true
-            if (conversation.isChat && calls.isNotEmpty()) {
-                val notes = mutableListOf<String>()
-                scopedSearch?.budget()?.let { budget ->
-                    if (budget.minReads > 0 && budget.used > 0 && budget.pagesRead < budget.minReads)
-                        notes += "This turn's research level needs at least ${budget.minReads} pages read before the answer; " +
-                            "${budget.pagesRead} so far. Keep reading (passages returned by web_search count) and write the answer only after that."
-                }
-                if (alwaysImages && imageReminders < MAX_IMAGE_REMINDERS && calls.any { it.name in IMAGE_SOURCE_TOOLS } && !turnFoundImage) {
-                    imageReminders++
-                    notes += "This chat shows a picture with every answer and none has been found yet. " +
-                        "Before writing the answer, call web_fetch or browser_read with images=true on a relevant page."
-                }
-                if (notes.isNotEmpty()) {
-                    val last = working.lastIndex
-                    working[last] = working[last].copy(text = working[last].text + "\n\n[Harness note for you, not the user: " + notes.joinToString(" ") + "]")
-                }
-            }
         }
         } finally {
             if (hooksActive) withContext(kotlinx.coroutines.NonCancellable) {
@@ -1385,6 +1359,38 @@ class AgentEngine(
     }
 
 
+
+
+    private suspend fun commitToolResults(calls: List<ToolCallData>, results: Map<String, ToolResult>,
+        working: MutableList<ChatMessage>, visionAvailable: Boolean, isChat: Boolean,
+        scopedSearch: com.androidharness.app.tools.WebSearchTool?, alwaysImages: Boolean, imageRemindersIn: Int,
+        turnFoundImageIn: Boolean, emit: suspend (AgentEvent) -> Unit): Pair<Boolean, Int> {
+        for (call in calls) {
+            val result = results.getValue(call.id)
+            working += toolMessage(call, result).withImagesResolved().let { if (visionAvailable) it else it.withImageText() }
+            emit(AgentEvent.ToolFinished(call.id, result))
+        }
+        var turnFoundImage = turnFoundImageIn; var imageReminders = imageRemindersIn
+        if (calls.any { results[it.id]?.output?.hasImageCandidate() == true }) turnFoundImage = true
+        if (isChat && calls.isNotEmpty()) {
+            val notes = mutableListOf<String>()
+            scopedSearch?.budget()?.let { budget ->
+                if (budget.minReads > 0 && budget.used > 0 && budget.pagesRead < budget.minReads)
+                    notes += "This turn's research level needs at least ${budget.minReads} pages read before the answer; " +
+                        "${budget.pagesRead} so far. Keep reading (passages returned by web_search count) and write the answer only after that."
+            }
+            if (alwaysImages && imageReminders < MAX_IMAGE_REMINDERS && calls.any { it.name in IMAGE_SOURCE_TOOLS } && !turnFoundImage) {
+                imageReminders++
+                notes += "This chat shows a picture with every answer and none has been found yet. " +
+                    "Before writing the answer, call web_fetch or browser_read with images=true on a relevant page."
+            }
+            if (notes.isNotEmpty()) {
+                val last = working.lastIndex
+                working[last] = working[last].copy(text = working[last].text + "\n\n[Harness note for you, not the user: " + notes.joinToString(" ") + "]")
+            }
+        }
+        return turnFoundImage to imageReminders
+    }
 
     private fun tailBlock(isChat: Boolean, memoryBlock: String?, worldBookTail: String, hookText: String): String = buildString {
         if (isChat) {

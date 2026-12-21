@@ -300,7 +300,7 @@ class OpenAiCompatProvider(
         if (err != null || choice?.get("finish_reason")?.primitiveOrAbsent()?.contentOrNull == "error") {
             val message = when (err) {
                 is JsonPrimitive -> err.contentOrNull
-                is JsonObject -> (err["message"] as? JsonPrimitive)?.contentOrNull
+                is JsonObject -> ProviderErrorText.nestedReason(err) ?: (err["message"] as? JsonPrimitive)?.contentOrNull
                 else -> null
             } ?: "Upstream server error"
             val code = ((err as? JsonObject)?.get("code") as? JsonPrimitive)?.intOrNull

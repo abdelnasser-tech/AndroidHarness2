@@ -416,15 +416,17 @@ class AppContainer(val appContext: Context) {
         com.androidharness.app.llm.FallbackProvider(
                 factory = ProviderFactory::create,
                 resolve = { target ->
+                    // A configured fallback target is explicit user consent.
+                    // Do not silently disqualify it when the live catalog is
+                    // stale, unloaded, filtered, or temporarily missing it.
                     providers.providers.first().firstOrNull { it.id == target.providerId && it.enabled }
-                        ?.takeIf { provider -> com.androidharness.app.llm.ProviderModelSearch.models(provider, providers.catalog(target.providerId)).any { it.id == target.model } }
                         ?.copy(model = target.model)
                 },
                 keyFor = { config ->
                     if (config.id == com.androidharness.app.llm.HarnessProvider.ID) providers.harnessApiKey()
                     else {
                         val live = providers.providers.first().firstOrNull { it.id == config.id }
-                        if (live == null || live.baseUrl != config.baseUrl || live.type != config.type) ""
+                        if (live == null || live.baseUrl.trimEnd('/') != config.baseUrl.trimEnd('/') || live.type != config.type) ""
                         else config.effectiveApiKey(providers.apiKey(config.id))
                     }
                 },

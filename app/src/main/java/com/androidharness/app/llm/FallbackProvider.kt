@@ -67,10 +67,10 @@ class FallbackProvider(
         var lastFailure: StreamEvent.Failure? = null
         val initialPolicy = consent.policy()
         val approvedPrimary = consent.primary ?: original
-        val rootDestination = destination(approvedPrimary)
+        val rootDestination = destination(approvedPrimary).trimEnd('/').lowercase()
         fun allowed(candidate: ProviderConfig, policy: FallbackPolicy): Boolean =
-            if (policy.sameProviderOnly) candidate.id == approvedPrimary.id && destination(candidate) == rootDestination
-            else (candidate.id == approvedPrimary.id && destination(candidate) == rootDestination) ||
+            if (policy.sameProviderOnly) candidate.id == approvedPrimary.id && destination(candidate).trimEnd('/').lowercase() == rootDestination
+            else (candidate.id == approvedPrimary.id && destination(candidate).trimEnd('/').lowercase() == rootDestination) ||
                 FallbackTarget(candidate.id, candidate.model) in policy.targets
         if (initialPolicy?.enabled == true && !allowed(current, initialPolicy)) {
             emit(StreamEvent.Failure("${current.name} is outside this chat's allowed fallback routes. Review Fallbacks or the subagent model.", retryable = false))
@@ -177,13 +177,15 @@ class FallbackProvider(
             }
             val currentIndex = if (managedChanged) policy.targets.indexOf(FallbackTarget(current.id, current.model)) else -1
             var next: ProviderConfig? = null
+            val skipped = mutableListOf<String>()
             for (target in policy.targets.drop(currentIndex + 1)) {
-                if (target in tried) continue
+                if (target in tried) { skipped += "${target.model} already tried"; continue }
                 val livePolicy = consent.policy()?.takeIf { it.enabled && it.valid() } ?: break
-                if (target !in livePolicy.targets) continue
-                val candidate = resolve(target) ?: continue
-                if (!allowed(candidate, livePolicy)) continue
-                if (keyFor(candidate).isBlank()) continue
+                if (target !in livePolicy.targets) { skipped += "${target.model} removed from policy"; continue }
+                val candidate = resolve(target)
+                if (candidate == null) { skipped += "${target.model} provider disabled or missing"; continue }
+                if (!allowed(candidate, livePolicy)) { skipped += "${target.model} blocked by same-provider restriction"; continue }
+                if (keyFor(candidate).isBlank()) { skipped += "${target.model} has no usable key"; continue }
                 next = candidate
                 break
             }

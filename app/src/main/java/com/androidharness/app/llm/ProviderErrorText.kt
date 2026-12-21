@@ -21,11 +21,30 @@ object ProviderErrorText {
         val error = root?.get("error")
         fun text(key: String, from: JsonObject?) = (from?.get(key) as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
         return when {
-            error is JsonObject -> text("message", error)
+            error is JsonObject -> nestedReason(error) ?: text("message", error)
             error is JsonPrimitive -> error.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
             root != null -> text("message", root) ?: text("detail", root) ?: text("title", root)
             else -> body.trim().takeIf { it.isNotEmpty() && !it.startsWith("<") }
         }
+    }
+
+    /** Unwrap gateway metadata.raw, for example Harness/OpenRouter wrapping NVIDIA. */
+    fun nestedReason(error: JsonObject?, depth: Int = 0): String? {
+        if (error == null || depth > 3) return null
+        val metadata = error["metadata"] as? JsonObject ?: return null
+        val raw = metadata["raw"]
+        val rawText = (raw as? JsonPrimitive)?.contentOrNull
+        val inner = when {
+            raw is JsonObject -> raw
+            rawText != null -> runCatching { json.parseToJsonElement(rawText) as? JsonObject }.getOrNull()
+            else -> null
+        }
+        val innerError = inner?.get("error") as? JsonObject ?: inner
+        val reason = nestedReason(innerError, depth + 1)
+            ?: (innerError?.get("message") as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            ?: rawText?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("{") }
+        val provider = (metadata["provider_name"] as? JsonPrimitive)?.contentOrNull?.trim()
+        return reason?.let { if (provider.isNullOrEmpty() || it.contains(provider, true)) it else "$provider: $it" }
     }
 
     /**
