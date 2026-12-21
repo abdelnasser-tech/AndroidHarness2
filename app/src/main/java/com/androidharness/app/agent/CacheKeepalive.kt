@@ -458,9 +458,15 @@ class CacheKeepaliveManager(
             side.apiKey,
             prefs.getString("keyHash", null),
         ) ?: return stop("recorded provider key unavailable or changed")
+        // Exact model + api + baseUrl registry entry, maxed with the
+        // captured strip in cacheKeepaliveOptions. An entry past its
+        // TTL reads as 0 here; the ping still sends the captured strip
+        // (no strip retry on this path, it could bill a second call),
+        // and the next main turn re-probes the full field set.
         val registryStrip = PromptCachePolicy.downgradeLevel(
             current.model,
             if (current.type == ProviderType.OPENAI_RESPONSES) "responses" else "chat",
+            current.baseUrl,
         )
         val options = cacheKeepaliveOptions(side.options, keySlot, registryStrip)
 

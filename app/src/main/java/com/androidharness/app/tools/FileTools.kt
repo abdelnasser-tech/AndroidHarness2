@@ -60,7 +60,11 @@ internal fun caseCollisionWarning(workspace: WorkspaceFs, target: FsNode): Strin
 
 private const val MAX_LIST_ENTRIES = 500
 private const val LIST_PAGE = 200
-private const val MAX_READ_CHARS = 100_000
+// Tightened from 100,000: read_file truncation is lossless because the
+// marker names the next offset and the model re-reads from there, so a
+// smaller page costs one extra call only on very large reads and keeps
+// a single tool result from taking a quarter of a typical context.
+internal const val MAX_READ_CHARS = 50_000
 private const val MAX_READ_LINE_CHARS = 10_000
 private const val MAX_SEARCH_RESULTS = 300
 private const val MAX_GREP_MATCHES = 200
@@ -170,11 +174,13 @@ class ReadFileTool : Tool {
                 val slice = all.drop(offset - 1).take(limit)
                 val sb = StringBuilder()
                 var truncated = false
+                var nextOffset = offset
                 for ((idx, line) in slice.withIndex()) {
                     val prefix = "${offset + idx}\t"
                     val remaining = MAX_READ_CHARS - sb.length
                     if (remaining <= prefix.length) {
                         truncated = true
+                        nextOffset = offset + idx
                         break
                     }
                     sb.append(prefix)
@@ -185,12 +191,14 @@ class ReadFileTool : Tool {
                     if (safeLine.length > lineBudget) {
                         sb.append(safeLine, 0, lineBudget)
                         truncated = true
+                        nextOffset = offset + idx
                         break
                     }
                     sb.append(safeLine).append('\n')
                 }
                 if (truncated) {
-                    sb.append("\n[truncated: output exceeded $MAX_READ_CHARS chars]\n")
+                    sb.append("\n[truncated: output exceeded $MAX_READ_CHARS chars; " +
+                        "continue with offset=$nextOffset of ${all.size} lines]\n")
                 } else if (offset + slice.size - 1 < all.size) {
                     sb.append("[showing lines $offset..${offset + slice.size - 1} of ${all.size}]\n")
                 }

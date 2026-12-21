@@ -482,6 +482,7 @@ internal fun BackupSession.asCopy(): BackupSession {
         // Versions embed whole message rows with the original ids, so a copy starts without them.
         answerVersions = emptyList(),
         savedAnswers = savedAnswers.mapNotNull { saved -> ids[saved.messageId]?.let { saved.copy(messageId = it) } },
+        compactionRetainedId = compactionRetainedId?.let { ids[it] },
     )
 }
 
@@ -504,6 +505,7 @@ private fun SessionEntity.toBackup(
     projectId = projectId,
     compactionSummary = compactionSummary,
     compactionBefore = compactionBefore,
+    compactionRetainedId = compactionRetainedId,
     modelSelectionJson = modelSelectionJson,
     workspaceSelectionJson = workspaceSelectionJson,
     conversationJson = conversationJson,
@@ -553,6 +555,7 @@ private fun BackupSession.toEntity() = SessionEntity(
     projectId = projectId,
     compactionSummary = compactionSummary,
     compactionBefore = compactionBefore,
+    compactionRetainedId = compactionRetainedId,
     modelSelectionJson = modelSelectionJson,
     workspaceSelectionJson = workspaceSelectionJson,
     conversationJson = conversationJson,

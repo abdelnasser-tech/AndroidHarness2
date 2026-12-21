@@ -255,7 +255,7 @@ class AppContainer(val appContext: Context) {
 
     private val db = Room.databaseBuilder(appContext, AppDatabase::class.java, "harness.db")
         .addMigrations(
-            AppDatabase.MIGRATION_29_30, AppDatabase.MIGRATION_28_29, AppDatabase.MIGRATION_27_28, AppDatabase.MIGRATION_26_27, AppDatabase.MIGRATION_25_26, AppDatabase.MIGRATION_24_25, AppDatabase.MIGRATION_23_24, AppDatabase.MIGRATION_22_23, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6,
+            AppDatabase.MIGRATION_30_31, AppDatabase.MIGRATION_29_30, AppDatabase.MIGRATION_28_29, AppDatabase.MIGRATION_27_28, AppDatabase.MIGRATION_26_27, AppDatabase.MIGRATION_25_26, AppDatabase.MIGRATION_24_25, AppDatabase.MIGRATION_23_24, AppDatabase.MIGRATION_22_23, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6,
             AppDatabase.MIGRATION_6_7, AppDatabase.MIGRATION_7_8,
             AppDatabase.MIGRATION_8_9, AppDatabase.MIGRATION_9_10, AppDatabase.MIGRATION_10_11, AppDatabase.MIGRATION_11_12, AppDatabase.MIGRATION_12_13, AppDatabase.MIGRATION_13_14, AppDatabase.MIGRATION_14_15, AppDatabase.MIGRATION_15_16, AppDatabase.MIGRATION_16_17, AppDatabase.MIGRATION_17_18,
         )
@@ -371,7 +371,7 @@ class AppContainer(val appContext: Context) {
     }
 
     /**
-     * Enabled keys in this call's order: rotation moves the start key, the rest are
+     * Enabled keys in stable order: last-successful key first, the rest are
      * failover. Tool descriptions read it without [rotate] so they do not skip a turn.
      */
     private fun searchApiConfigFor(provider: String, rotate: Boolean = true): com.androidharness.app.tools.SearchApiConfig {
@@ -523,6 +523,10 @@ class AppContainer(val appContext: Context) {
         remindersEnabled = { settings.settings.first().chatRemindersEnabled },
         imageText = imageText,
         imageTextEnabled = { settings.settings.first().readImageText },
+        // No-backup storage: snapshots hold prompt text, and a restored
+        // chat on a new device rebuilds them once instead of importing
+        // another device's frozen bytes.
+        prefixSnapshotDir = java.io.File(appContext.noBackupFilesDir, "prefix-snapshots"),
     )
     val runManager = com.androidharness.app.agent.RunManager(
         context = appContext,
@@ -541,6 +545,7 @@ class AppContainer(val appContext: Context) {
     )
     val cacheKeepalive = com.androidharness.app.agent.CacheKeepaliveManager(appContext, this)
     init {
+        sessions.onSessionsDeleted = { ids -> ids.forEach { engine.invalidateFrozenSystem(it) } }
         runManager.cacheKeepaliveCancel = { reason -> cacheKeepalive.cancel(reason) }
         runManager.cacheKeepaliveSchedule = { sessionId, config, inputTokens ->
             cacheKeepalive.scheduleAfterMainTurn(sessionId, config, inputTokens)

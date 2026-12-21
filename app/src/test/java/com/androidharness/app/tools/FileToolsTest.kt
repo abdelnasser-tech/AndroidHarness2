@@ -442,6 +442,27 @@ class FileToolsTest {
     }
 
     @Test
+    fun `read_file cap names next offset and re-read continues losslessly`() = runBlocking {
+        val lines = (1..4000).map { "line $it " + "x".repeat(40) }
+        file("big.txt").writeText(lines.joinToString("\n") + "\n")
+        val first = ReadFileTool().execute(
+            buildJsonObject { put("path", JsonPrimitive("big.txt")) }, ctx())
+        assertTrue(first.ok)
+        assertTrue("output bounded near cap, got ${first.output.length}",
+            first.output.length <= MAX_READ_CHARS + 200)
+        val next = Regex("continue with offset=(\\d+)").find(first.output)
+            ?.groupValues?.get(1)?.toInt()
+        assertTrue("truncation marker names next offset: ${first.output.takeLast(200)}", next != null)
+        val second = ReadFileTool().execute(
+            buildJsonObject {
+                put("path", JsonPrimitive("big.txt"))
+                put("offset", JsonPrimitive(next!!))
+            }, ctx())
+        assertTrue(second.ok)
+        assertTrue(second.output.contains("$next\tline $next"))
+    }
+
+    @Test
     fun `clampForStorage bounds oversized text safely below CursorWindow ceiling`() {
         val huge = "x".repeat(500_000)
         val clamped = com.androidharness.app.data.clampForStorage(huge)

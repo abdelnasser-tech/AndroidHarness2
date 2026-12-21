@@ -118,6 +118,7 @@ data class BackupSession(
     val projectId: String? = null,
     val compactionSummary: String = "",
     val compactionBefore: Long = 0,
+    val compactionRetainedId: String? = null,
     val messages: List<BackupMessage> = emptyList(),
     val modelSelectionJson: String? = null,
     val workspaceSelectionJson: String? = null,

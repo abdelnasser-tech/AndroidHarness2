@@ -13,12 +13,117 @@ class RotatingKeyProviderTest {
         override fun streamChat(config: ProviderConfig, apiKey: String, systemPrompt: String, messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions) = flow { block(apiKey) }
     }
 
-    @Test fun requestsUseEnabledKeysInTurnWithoutMutatingTheSavedPool() = runBlocking {
+    @Test fun sameSessionClassAndModelRetryTheSameKeyWithoutMutatingTheSavedPool() = runBlocking {
         val keys = mutableListOf<String>(); val saved = pool()
         val rotating = RotatingKeyProvider(provider { key -> keys += key; emit(StreamEvent.Done()) }, { saved })
-        repeat(3) { rotating.streamChat(config, "stale-caller-key", "", emptyList(), emptyList(), RequestOptions()).toList() }
-        assertEquals(listOf("alpha-key", "beta-key", "alpha-key"), keys)
+        val options = RequestOptions(cacheKey = "sticky-session-1")
+        repeat(3) { rotating.streamChat(config, "stale-caller-key", "sys", emptyList(), emptyList(), options).toList() }
+        // Sticky, not round-robin: one key serves every retry of the scope.
+        assertEquals(3, keys.size)
+        assertEquals(1, keys.toSet().size)
         assertEquals(saved, pool())
+    }
+
+    @Test fun distinctSessionsSpreadAcrossThePoolAndEachStaysSticky() = runBlocking {
+        val cfg = config.copy(id = "pool-spread-${System.nanoTime()}")
+        val bySession = mutableMapOf<String, MutableList<String>>()
+        var current = ""
+        val rotating = RotatingKeyProvider(provider { key ->
+            bySession.getOrPut(current) { mutableListOf() } += key; emit(StreamEvent.Done())
+        }, { pool() })
+        repeat(24) { i ->
+            current = "session-$i"
+            repeat(2) {
+                rotating.streamChat(cfg, "ignored", "sys", emptyList(), emptyList(),
+                    RequestOptions(cacheKey = current)).toList()
+            }
+        }
+        assertTrue(bySession.values.all { it.size == 2 && it.toSet().size == 1 })
+        // Hash assignment spreads scopes over both keys; no cursor needed.
+        assertEquals(setOf("alpha-key", "beta-key"), bySession.values.map { it.first() }.toSet())
+    }
+
+    @Test fun failoverSuccessIsLearnedAndStartsTheNextRequest() = runBlocking {
+        val cfg = config.copy(id = "pool-learn-${System.nanoTime()}")
+        val keys = mutableListOf<String>(); var calls = 0
+        val rotating = RotatingKeyProvider(provider { key ->
+            keys += key; calls++
+            if (calls == 1) emit(StreamEvent.Failure("rejected", 401))
+            else emit(StreamEvent.Done())
+        }, { pool() })
+        val options = RequestOptions(cacheKey = "learn-session")
+        rotating.streamChat(cfg, "ignored", "sys", emptyList(), emptyList(), options).toList()
+        assertEquals(2, keys.size)
+        assertTrue(keys[0] != keys[1])
+        val learned = keys[1]
+        keys.clear()
+        rotating.streamChat(cfg, "ignored", "sys", emptyList(), emptyList(), options).toList()
+        // The learned failover key starts directly; the rejected starter
+        // is not tried first again.
+        assertEquals(listOf(learned), keys)
+    }
+
+    @Test fun learnedKeyPersistsAcrossStoreReloadAndLeadsCatalogOrder() = runBlocking {
+        val cfg = config.copy(id = "pool-persist-${System.nanoTime()}")
+        val file = java.io.File.createTempFile("cache-state", ".tsv")
+        try {
+            CacheStateStore.installFile(file)
+            var calls = 0; val keys = mutableListOf<String>()
+            val rotating = RotatingKeyProvider(provider { key ->
+                keys += key; calls++
+                if (calls == 1) emit(StreamEvent.Failure("limited", 429)) else emit(StreamEvent.Done())
+            }, { pool() })
+            rotating.streamChat(cfg, "ignored", "sys", emptyList(), emptyList(),
+                RequestOptions(cacheKey = "persist-session")).toList()
+            val learnedValue = keys[1]
+            // Simulate process death: drop memory, reload from the file.
+            CacheStateStore.clearForTest()
+            CacheStateStore.installFile(file)
+            val ordered = RotatingKeyProvider.orderedKeys(cfg.id, pool(), cfg.baseUrl)
+            assertEquals(learnedValue, ordered.first().value)
+            // Catalog order is cursor-free: repeated calls agree.
+            assertEquals(ordered, RotatingKeyProvider.orderedKeys(cfg.id, pool(), cfg.baseUrl))
+            keys.clear()
+            rotating.streamChat(cfg, "ignored", "sys", emptyList(), emptyList(),
+                RequestOptions(cacheKey = "persist-session")).toList()
+            assertEquals(listOf(learnedValue), keys)
+        } finally {
+            CacheStateStore.clearForTest()
+            file.delete()
+        }
+    }
+
+    @Test fun metaStartKeyAndFailoverAreUnchangedAndNothingIsLearned() = runBlocking {
+        val cfg = config.copy(
+            id = "pool-meta-${System.nanoTime()}", baseUrl = "https://api.meta.ai/v1")
+        val keys = mutableListOf<String>()
+        val rotating = RotatingKeyProvider(provider { key ->
+            keys += key
+            if (key == "alpha-key") emit(StreamEvent.Failure("rejected", 401))
+            else emit(StreamEvent.Done())
+        }, { pool() })
+        repeat(2) {
+            rotating.streamChat(cfg, "ignored", "sys", emptyList(), emptyList(),
+                RequestOptions(cacheKey = "meta-session")).toList()
+        }
+        // Every request still starts at the first enabled key and fails
+        // over; the failover success is not learned for Meta.
+        assertEquals(listOf("alpha-key", "beta-key", "alpha-key", "beta-key"), keys)
+    }
+
+    @Test fun rotationOffStartsAtFirstKeyAndLearnsNothing() = runBlocking {
+        val cfg = config.copy(id = "pool-off-${System.nanoTime()}")
+        val keys = mutableListOf<String>()
+        val rotating = RotatingKeyProvider(provider { key ->
+            keys += key
+            if (key == "alpha-key") emit(StreamEvent.Failure("rejected", 403))
+            else emit(StreamEvent.Done())
+        }, { pool(false) })
+        repeat(2) {
+            rotating.streamChat(cfg, "ignored", "sys", emptyList(), emptyList(),
+                RequestOptions(cacheKey = "off-session")).toList()
+        }
+        assertEquals(listOf("alpha-key", "beta-key", "alpha-key", "beta-key"), keys)
     }
 
     @Test fun authenticationAndRateLimitsCanRecoverBeforeAnyResponseOutput() = runBlocking {
@@ -110,18 +215,15 @@ class RotatingKeyProviderTest {
         assertTrue(cancelled); assertEquals(1, calls)
     }
 
-    @Test fun orderedKeysWithMetaBaseUrlDoesNotAdvanceRotationCursor() {
-        val providerId = "catalog-meta-${System.nanoTime()}"
-        val meta = "https://api.meta.ai/v1"
+    @Test fun orderedKeysNeverAdvancesAnyCursor() {
+        val providerId = "catalog-${System.nanoTime()}"
+        // Meta keeps saved order; non-Meta catalog order is stable across
+        // calls instead of rotating, so a refresh burns no turn.
         repeat(3) {
             assertEquals(listOf("alpha-key", "beta-key"),
-                RotatingKeyProvider.orderedKeys(providerId, pool(), meta).map { it.value })
+                RotatingKeyProvider.orderedKeys(providerId, pool(), "https://api.meta.ai/v1").map { it.value })
+            assertEquals(listOf("alpha-key", "beta-key"),
+                RotatingKeyProvider.orderedKeys(providerId, pool(), "https://gateway.example.com/v1").map { it.value })
         }
-        // The cursor never moved, so the first non-Meta ordering still
-        // starts at the first key and only then rotates.
-        assertEquals(listOf("alpha-key", "beta-key"),
-            RotatingKeyProvider.orderedKeys(providerId, pool(), "https://gateway.example.com/v1").map { it.value })
-        assertEquals(listOf("beta-key", "alpha-key"),
-            RotatingKeyProvider.orderedKeys(providerId, pool(), "https://gateway.example.com/v1").map { it.value })
     }
 }

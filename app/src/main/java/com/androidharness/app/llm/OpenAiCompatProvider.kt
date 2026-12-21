@@ -198,19 +198,36 @@ class OpenAiCompatProvider(
                 if (options.cacheStrip < 2) {
                     put("safety_identifier", PromptCachePolicy.safetyIdentifier)
                 }
-            } else if (options.cacheStrip < 2 && PromptCachePolicy.supportsKey(config.baseUrl)) {
-                // Stable identity even without a caller session id: derived
-                // from the system hash, never a fresh UUID, and a cold
-                // one-off gets a distinct suffix from the main slot.
-                val cleanKey = PromptCachePolicy.effectiveSessionKey(options, systemPrompt, config.model)
-                put("prompt_cache_key", cleanKey)
-                if (PromptCachePolicy.isOpenRouter(config.baseUrl)) {
-                    // OpenRouter sticky routing. provider.order is never
-                    // sent: it pins upstreams and disables this stickiness.
-                    put("session_id", cleanKey)
+            } else if (PromptCachePolicy.supportsKey(config.baseUrl)) {
+                if (options.cacheStrip < 2) {
+                    // Stable identity even without a caller session id: derived
+                    // from the system hash, never a fresh UUID, and a cold
+                    // one-off gets a distinct suffix from the main slot.
+                    val cleanKey = PromptCachePolicy.effectiveSessionKey(options, systemPrompt, config.model)
+                    put("prompt_cache_key", cleanKey)
+                    if (PromptCachePolicy.isOpenRouter(config.baseUrl)) {
+                        // OpenRouter sticky routing. provider.order is never
+                        // sent: it pins upstreams and disables this stickiness.
+                        put("session_id", cleanKey)
+                    }
+                    if (PromptCachePolicy.supportsLegacyUserField(config.baseUrl)) {
+                        put("user", "pc_$cleanKey")
+                    }
                 }
-                if (PromptCachePolicy.supportsLegacyUserField(config.baseUrl)) {
-                    put("user", "pc_$cleanKey")
+                // Cache lifetime, exact OpenAI host only: documented
+                // pre-5.6 models get prompt_cache_retention 24h, GPT-5.6
+                // and later get prompt_cache_options ttl instead and
+                // never the legacy field. OpenRouter and every other
+                // gateway get neither. Strip level 1 removes it.
+                if (options.cacheStrip < 1 && PromptCachePolicy.wantsRetention(options)) {
+                    if (PromptCachePolicy.supportsOpenAiRetention(
+                            ProviderType.OPENAI_COMPAT, config.baseUrl, config.model)) {
+                        put("prompt_cache_retention", "24h")
+                    } else {
+                        PromptCachePolicy.openAiCacheOptionsTtl(
+                            ProviderType.OPENAI_COMPAT, config.baseUrl, config.model,
+                        )?.let { ttl -> putJsonObject("prompt_cache_options") { put("ttl", ttl) } }
+                    }
                 }
             }
             // Older llama.cpp/Ollama builds answer 400 to unknown fields; only
@@ -346,8 +363,33 @@ class OpenAiCompatProvider(
             val role = (messages[index]["role"] as? JsonPrimitive)?.contentOrNull
             role != "system" && hasCacheableChatContent(messages[index])
         } ?: return messages
+        // Anthropic cache reads look back at most 20 block positions
+        // from a breakpoint. System and tools markers plus this rolling
+        // marker spend at most 3 of the 4-breakpoint budget, so one
+        // intermediate marker 19 positions behind the rolling one keeps
+        // a 20+ block tool loop inside a lookback window. Positions are
+        // content parts, at least one per message; the system message
+        // is position zero and already carries its own marker.
+        fun positions(message: JsonObject): Int = when (val content = message["content"]) {
+            is JsonArray -> maxOf(1, content.size)
+            else -> 1
+        }
+        val cumulative = IntArray(messages.size)
+        var running = -1
+        messages.forEachIndexed { index, message ->
+            running += positions(message)
+            cumulative[index] = running
+        }
+        val intermediate = if (cumulative[rolling] >= 20) {
+            val target = cumulative[rolling] - 19
+            (rolling - 1 downTo 0).firstOrNull { index ->
+                cumulative[index] <= target &&
+                    (messages[index]["role"] as? JsonPrimitive)?.contentOrNull != "system" &&
+                    hasCacheableChatContent(messages[index])
+            } ?: -1
+        } else -1
         return messages.mapIndexed { index, message ->
-            if (index != rolling) message else withChatCacheBreakpoint(message)
+            if (index == rolling || index == intermediate) withChatCacheBreakpoint(message) else message
         }
     }
 

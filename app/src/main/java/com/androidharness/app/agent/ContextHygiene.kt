@@ -17,120 +17,251 @@ object ContextHygiene {
 
     /**
      * Maximum number of recent images to keep in model context across the
-     * older conversation. Every image in the newest tool batch is additionally
-     * retained for the next request so a fresh inspection is never silently dropped.
+     * older conversation. The newest user photo message and the newest
+     * tool batch are additionally retained in full, see the frozen
+     * exemption note in [shrinkToolResults].
      */
     const val MAX_CONTEXT_IMAGES = 2
 
     /**
-     * Cache-prefix stability: truncation and image eviction rewrite deep
-     * history, and every byte after the rewrite misses the provider prompt
-     * cache. A sliding boundary rewrites one more old message every round,
-     * so the whole tail re-bills uncached every round. Instead the boundary
-     * only moves in batches: between step boundaries the model-facing
-     * history is append-only and byte-identical, so the cached prefix hits.
-     * Tradeoff: up to [TRUNCATION_STEP]-1 extra stale tool dumps and
-     * [IMAGE_STEP]-1 extra older images stay in context, bounded by the
-     * hard caps below so context cannot grow without limit.
+     * Cache-prefix stability, high/low water. Truncation and image
+     * eviction rewrite deep history, and every byte after the rewrite
+     * misses the provider prompt cache, so neither may slide one message
+     * at a time. Stale tool output is only shrunk once its excess chars
+     * (chars beyond [STALE_TOOL_CHARS] per result) pass the high water
+     * mark, and one batch then shrinks the oldest results until the
+     * remaining excess is back near the low water mark. The batch
+     * boundary is quantized to whole high-minus-low spans of cumulative
+     * excess, so between crossings the model-facing history is
+     * append-only and byte-identical, and the same boundary is derived
+     * from a DB reload as from the already-shrunk working copy: a
+     * truncated result carries its original length in its marker, and an
+     * evicted image carries its base64 length on its ref stamp.
+     * Tradeoff: up to the high water mark of stale excess stays in
+     * context, bounded so context cannot grow without limit, and
+     * compaction still bounds the total.
      */
-    const val TRUNCATION_STEP = 10
-    const val IMAGE_STEP = 4
+    const val STALE_HIGH_WATER_CHARS = 120_000L
+    const val STALE_LOW_WATER_CHARS = 40_000L
 
-    /** Hard cap on chars of stale-but-not-yet-truncated tool output kept full. */
-    const val MAX_STALE_FULL_CHARS = 400_000
+    /**
+     * Older images evict in whole batches of this many beyond the quota.
+     * Raised from 4: eviction rewrites the prefix from the evicted image
+     * on, while a kept image mostly re-bills at the cached rate, and the
+     * byte high water mark below bounds the total either way.
+     */
+    const val IMAGE_STEP = 8
 
-    /** Hard cap on base64 chars of older images kept beyond [MAX_CONTEXT_IMAGES]. */
-    const val MAX_OLDER_IMAGE_CHARS = 2_000_000
+    /** Older-image base64 chars: evict in one batch past this, down toward the low mark. */
+    const val IMAGE_HIGH_WATER_CHARS = 2_000_000L
+    const val IMAGE_LOW_WATER_CHARS = 1_000_000L
+
+    /** Legacy name for the older-image byte cap, now the high water mark. */
+    const val MAX_OLDER_IMAGE_CHARS = IMAGE_HIGH_WATER_CHARS
+
+    private val TRUNCATED_MARKER = Regex("""\[truncated (\d+) chars of tool output\.""")
+
+    /**
+     * Excess chars a stale tool result contributes, recovered from the
+     * truncation marker when the working copy was already shrunk, so the
+     * boundary math sees the same total as a DB reload of the full text.
+     */
+    internal fun staleExcessChars(message: ChatMessage, maxChars: Int = STALE_TOOL_CHARS): Long {
+        if (message.text.length > maxChars) return (message.text.length - maxChars).toLong()
+        val marker = TRUNCATED_MARKER.find(message.text) ?: return 0L
+        // Only our own marker counts: it sits in a result already shrunk
+        // to about maxChars and names this message's tool call.
+        val callId = message.toolCallId
+        if (callId != null &&
+            !message.text.contains("tool_call_id=${kotlinx.serialization.json.JsonPrimitive(callId)}")) return 0L
+        return marker.groupValues[1].toLongOrNull()?.coerceAtLeast(0) ?: 0L
+    }
+
+    /**
+     * Cumulative amount one batch must remove, quantized so the boundary
+     * only moves when [total] crosses high + k * (high - low). Removing
+     * this much leaves the remainder in (low, high]. Zero at or below
+     * the high water mark: no shrink, no rewrite.
+     */
+    internal fun batchRemoval(total: Long, high: Long, low: Long): Long {
+        if (total <= high) return 0L
+        val span = (high - low).coerceAtLeast(1)
+        return span * ((total - high) / span + 1)
+    }
 
     fun shrinkToolResults(
-        history: List<ChatMessage>,
+        rawHistory: List<ChatMessage>,
         recentFull: Int = RECENT_FULL_TOOLS,
         maxChars: Int = STALE_TOOL_CHARS,
         maxImages: Int = MAX_CONTEXT_IMAGES,
     ): List<ChatMessage> {
-        val toolIndices = history.indices.filter { history[it].role == Role.TOOL }
-        // Stepped boundary: only truncate the oldest stale results in whole
-        // batches of TRUNCATION_STEP. The remainder (0..STEP-1) stay full
-        // until the next boundary, keeping earlier bytes stable.
-        val staleCount = (toolIndices.size - recentFull).coerceAtLeast(0)
-        var truncateCount = (staleCount / TRUNCATION_STEP) * TRUNCATION_STEP
-        // Hard cap: huge dumps cannot accumulate just to preserve the prefix.
-        // Still batch-wise, so a cap crossing rewrites once, not every round.
-        fun staleFullChars(from: Int): Long =
-            toolIndices.drop(from).take(staleCount - from)
-                .sumOf { history[it].text.length.toLong() }
-        while (truncateCount < staleCount && staleFullChars(truncateCount) > MAX_STALE_FULL_CHARS) {
-            truncateCount = minOf(staleCount, truncateCount + TRUNCATION_STEP)
+        // Working bytes must equal DB bytes: a tool result longer than
+        // the storage cap is clamped in the DB, so clamp it here too,
+        // before its first send, instead of letting the reload differ
+        // from what the model already saw. Idempotent on DB text.
+        val history = rawHistory.map { message ->
+            if (message.role != Role.TOOL) message
+            else message.copy(text = com.androidharness.app.data.clampForStorage(message.text))
         }
-        val truncatedIndices = toolIndices.take(truncateCount).toSet()
-        val keepFull = toolIndices.filter { it !in truncatedIndices }.toSet()
-        // Every image in the latest tool batch must reach the very next model
-        // request. The normal image budget applies to older context only.
-        val latestAssistant = history.indexOfLast { it.role == Role.ASSISTANT && it.toolCallId == null }
-        val freshToolIds = history.getOrNull(latestAssistant)
+        // Frozen exemption, fixed by identity at write time rather than
+        // by position: the newest user message that carries photos and
+        // the newest tool batch keep every image until a newer photo
+        // message or tool batch replaces them. A later text-only user
+        // message or final assistant answer does not end the exemption,
+        // so nothing already sent flips out of the prefix between turns.
+        // Exempt images also do not consume the older-image quota.
+        val exemptUser = history.indexOfLast {
+            it.role == Role.USER && (it.imageData.isNotEmpty() || it.images.isNotEmpty())
+        }
+        val latestBatch = history.indexOfLast { it.role == Role.ASSISTANT && it.toolCalls.isNotEmpty() }
+        val freshToolIds = history.getOrNull(latestBatch)
             ?.toolCalls.orEmpty().mapTo(hashSetOf()) { it.id }
-
-        // The photos the user just sent are the point of this request: all of
-        // them go out, however many there are. The budget covers older turns only.
-        val latestUser = history.indexOfLast { it.role == Role.USER }
-
-        // Stepped image eviction: count older (non-exempt) images, evict
-        // only whole batches of IMAGE_STEP beyond the quota, bounded by a
-        // byte cap. Between boundaries no older image is newly evicted, so
-        // deep history bytes stay identical across rounds.
-        val olderImageCount = history.indices.sumOf { index ->
+        fun isExempt(index: Int): Boolean {
             val m = history[index]
-            val exempt = index == latestUser ||
-                (m.role == Role.TOOL && m.toolCallId in freshToolIds)
-            if (exempt) 0 else m.imageData.size
+            return index == exemptUser || (m.role == Role.TOOL && m.toolCallId in freshToolIds)
         }
-        val imageExcess = (olderImageCount - maxImages).coerceAtLeast(0)
-        // An explicit zero budget (images off) evicts immediately, no stepping.
-        var evictImages = if (maxImages == 0) imageExcess else (imageExcess / IMAGE_STEP) * IMAGE_STEP
-        val olderImageChars = history.indices.sumOf { index ->
-            val m = history[index]
-            val exempt = index == latestUser ||
-                (m.role == Role.TOOL && m.toolCallId in freshToolIds)
-            if (exempt) 0L else m.imageData.sumOf { it.base64.length.toLong() }
-        }
-        if (olderImageChars > MAX_OLDER_IMAGE_CHARS && imageExcess > evictImages) {
-            // Byte cap crossed: evict down to quota in one batch rewrite.
-            evictImages = imageExcess
-        }
-        val effectiveMaxImages = maxImages + (imageExcess - evictImages)
 
-        // Count all images across the conversation from newest to oldest
-        var keptImages = 0
-        val withEvictedImages = history.indices.reversed().map { index ->
+        // Tool truncation, high/low water over stale excess chars. The
+        // newest batch and the most recent results are never stale.
+        val toolIndices = history.indices.filter { history[it].role == Role.TOOL }
+        val recentIndices = toolIndices.takeLast(recentFull.coerceAtLeast(0)).toSet()
+        val staleIndices = toolIndices.filter { it !in recentIndices && !isExempt(it) }
+        val staleExcess = staleIndices.sumOf { staleExcessChars(history[it], maxChars) }
+        val removal = batchRemoval(staleExcess, STALE_HIGH_WATER_CHARS, STALE_LOW_WATER_CHARS)
+        val truncatedIndices = HashSet<Int>()
+        if (removal > 0) {
+            var removed = 0L
+            for (index in staleIndices) {
+                if (removed >= removal) break
+                truncatedIndices += index
+                removed += staleExcessChars(history[index], maxChars)
+            }
+        }
+
+        // Older-image pool: every non-exempt image, including ones an
+        // earlier batch already evicted from the working copy. Their
+        // ref stamps carry the evicted base64 lengths, so pool count
+        // and chars match a DB reload where the bytes resolve again.
+        data class Pool(val index: Int, val count: Int, val chars: Long, val stamped: Int)
+        val pool = history.indices.mapNotNull { index ->
+            if (isExempt(index)) return@mapNotNull null
             val m = history[index]
-            if (m.imageData.isEmpty()) {
-                imageContextState(m, emptyList(), "attachment_unavailable", "No image bytes are included in this request. Saved metadata is listed separately and is not visual evidence.")
-            } else if (index == latestUser) {
-                keptImages += m.imageData.size
-                imageContextState(m, m.imageData, "not_in_current_context", "")
-            } else if (m.role == Role.TOOL && m.toolCallId in freshToolIds) {
-                keptImages += m.imageData.size
-                imageContextState(m, m.imageData, "not_in_current_context", "")
-            } else {
-                val availableQuota = (effectiveMaxImages - keptImages).coerceAtLeast(0)
-                if (availableQuota >= m.imageData.size) {
-                    keptImages += m.imageData.size
-                    imageContextState(m, m.imageData, "not_in_current_context", "")
-                } else if (availableQuota > 0) {
-                    val keptSlice = m.imageData.takeLast(availableQuota)
-                    keptImages += availableQuota
-                    imageContextState(m, keptSlice, "not_in_current_context", "Some attachments are omitted from this request's older-image budget. Saved image files were not deleted; request the image_id again if needed.")
-                } else {
-                    // All image quota exhausted: strip base64 payloads for older turns
-                    imageContextState(m, emptyList(), "not_in_current_context", "This older attachment is omitted from the current request only. Its saved image file was not deleted; request image_id again before making visual claims.")
+            // Stamps are only believable while the stamped bytes are
+            // actually missing; a rehydrated copy carries full data and
+            // its stamps are stale.
+            val missing = (m.images.size - m.imageData.size).coerceAtLeast(0)
+            val stampedRefs = m.images.take(missing).filter { it.evictedBase64Chars != null }
+            val count = m.imageData.size + stampedRefs.size
+            if (count == 0) null else Pool(
+                index = index,
+                count = count,
+                chars = m.imageData.sumOf { it.base64.length.toLong() } +
+                    stampedRefs.sumOf { (it.evictedBase64Chars ?: 0).toLong() },
+                stamped = stampedRefs.size,
+            )
+        }
+        val olderCount = pool.sumOf { it.count }
+        val olderChars = pool.sumOf { it.chars }
+        val countExcess = (olderCount - maxImages).coerceAtLeast(0)
+        // An explicit zero budget (images off) evicts the older pool
+        // immediately, no stepping. The frozen exemption still holds:
+        // the newest batch and photo message are never shrunk here.
+        var evictImages = if (maxImages == 0) countExcess
+            else (countExcess / IMAGE_STEP) * IMAGE_STEP
+        val byteRemoval = batchRemoval(olderChars, IMAGE_HIGH_WATER_CHARS, IMAGE_LOW_WATER_CHARS)
+        if (byteRemoval > 0 && maxImages > 0) {
+            // One batch down toward the low water mark, oldest first,
+            // but never below the quota: bytes alone do not evict the
+            // images the quota promises to keep.
+            var removedChars = 0L
+            var byteEvict = 0
+            outer@ for (entry in pool) {
+                val m = history[entry.index]
+                val lengths = m.images.take(entry.stamped).map { (it.evictedBase64Chars ?: 0).toLong() } +
+                    m.imageData.map { it.base64.length.toLong() }
+                for (length in lengths) {
+                    if (removedChars >= byteRemoval) break@outer
+                    removedChars += length
+                    byteEvict++
                 }
             }
-        }.asReversed()
+            evictImages = maxOf(evictImages, minOf(byteEvict, countExcess))
+        }
+
+        // Distribute the eviction oldest first, stamping each evicted
+        // ref with its base64 length for the next working-copy pass.
+        val evictByIndex = HashMap<Int, Int>()
+        var toEvict = evictImages
+        for (entry in pool) {
+            if (toEvict <= 0) break
+            val here = minOf(entry.count, toEvict)
+            evictByIndex[entry.index] = here
+            toEvict -= here
+        }
+        val poolByIndex = pool.associateBy { it.index }
+
+        val withEvictedImages = history.indices.map { index ->
+            val m = history[index]
+            if (isExempt(index)) {
+                if (m.imageData.isEmpty() && m.images.isEmpty()) m
+                else imageContextState(clearStamps(m), m.imageData, "not_in_current_context", "")
+            } else {
+                val entry = poolByIndex[index]
+                if (entry == null) {
+                    // No image bytes in this request. Saved metadata is
+                    // listed separately and is not visual evidence.
+                    imageContextState(m, emptyList(), "attachment_unavailable", "No image bytes are included in this request. Saved metadata is listed separately and is not visual evidence.")
+                } else {
+                    val evictHere = evictByIndex[index] ?: 0
+                    val keepTotal = entry.count - evictHere
+                    val keepData = minOf(m.imageData.size, keepTotal)
+                    val keptSlice = m.imageData.takeLast(keepData)
+                    val stamped = stampEvicted(m, entry.stamped, evictHere)
+                    val note = when {
+                        evictHere == 0 -> ""
+                        keepTotal > 0 -> "Some attachments are omitted from this request's older-image budget. Saved image files were not deleted; request the image_id again if needed."
+                        else -> "This older attachment is omitted from the current request only. Its saved image file was not deleted; request image_id again before making visual claims."
+                    }
+                    imageContextState(stamped, keptSlice, "not_in_current_context", note)
+                }
+            }
+        }
 
         return withEvictedImages.mapIndexed { i, m ->
-            if (m.role != Role.TOOL || i in keepFull || m.text.length <= maxChars) m
+            if (i !in truncatedIndices || m.text.length <= maxChars) m
             else m.copy(text = truncate(m.text, maxChars, m.toolCallId))
         }
+    }
+
+    /** Drop eviction stamps once the bytes are present again. */
+    private fun clearStamps(message: ChatMessage): ChatMessage =
+        if (message.images.none { it.evictedBase64Chars != null }) message
+        else message.copy(images = message.images.map {
+            if (it.evictedBase64Chars == null) it else it.copy(evictedBase64Chars = null)
+        })
+
+    /**
+     * Stamp the first [evictHere] refs of [message] with the base64
+     * length each eviction removed. Refs before [alreadyStamped] keep
+     * their stamp; the rest map onto the still-present image data in
+     * order. Refs beyond the eviction are cleared, since their bytes
+     * are being kept.
+     */
+    private fun stampEvicted(message: ChatMessage, alreadyStamped: Int, evictHere: Int): ChatMessage {
+        if (message.images.isEmpty()) return message
+        val images = message.images.mapIndexed { refIndex, ref ->
+            when {
+                refIndex < alreadyStamped && refIndex < evictHere -> ref
+                refIndex < evictHere -> {
+                    val dataIndex = refIndex - alreadyStamped
+                    val length = message.imageData.getOrNull(dataIndex)?.base64?.length
+                    if (length == null) ref.copy(evictedBase64Chars = null)
+                    else ref.copy(evictedBase64Chars = length)
+                }
+                else -> if (ref.evictedBase64Chars == null) ref else ref.copy(evictedBase64Chars = null)
+            }
+        }
+        return if (images == message.images) message else message.copy(images = images)
     }
 
     /**

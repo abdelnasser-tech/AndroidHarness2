@@ -62,6 +62,66 @@ internal object PromptCachePolicy {
     // server-side retention hint, not a guarantee.
     fun supportsRetention(baseUrl: String): Boolean = isMeta(baseUrl)
 
+    /**
+     * OpenAI extended retention, exact api.openai.com HTTPS host only,
+     * Chat Completions and Responses wires only, and only for the models
+     * the OpenAI prompt-caching guide lists for extended retention
+     * (checked 2026-12-21, developers.openai.com/api/docs/guides/prompt-caching):
+     * gpt-5.5, gpt-5.5-pro, gpt-5.4, gpt-5.2, gpt-5.1-codex-max, gpt-5.1,
+     * gpt-5.1-codex, gpt-5.1-codex-mini, gpt-5.1-chat-latest, gpt-5,
+     * gpt-5-codex, gpt-4.1. A dated snapshot of a listed model counts as
+     * that model; unlisted variants (gpt-5-mini, gpt-4.1-mini, gpt-4o)
+     * and every other gateway, OpenRouter included, get no field, so a
+     * strict gateway never sees an undocumented parameter.
+     *
+     * GPT-5.6 and later families deprecate prompt_cache_retention in
+     * favor of prompt_cache_options.ttl, a minimum lifetime whose only
+     * supported value is the 30m default. They never receive the legacy
+     * field; see [openAiCacheOptionsTtl].
+     */
+    private val OPENAI_EXTENDED_RETENTION_MODELS = setOf(
+        "gpt-5.5", "gpt-5.5-pro", "gpt-5.4", "gpt-5.2", "gpt-5.1-codex-max",
+        "gpt-5.1", "gpt-5.1-codex", "gpt-5.1-codex-mini", "gpt-5.1-chat-latest",
+        "gpt-5", "gpt-5-codex", "gpt-4.1",
+    )
+
+    private fun bareModel(model: String): String =
+        model.trim().lowercase().substringAfterLast('/')
+
+    /** GPT-5.6 family or any later GPT major/minor, by parsed version, never by prefix guess. */
+    fun isGpt56OrLater(model: String): Boolean {
+        val match = Regex("""^gpt-(\d+)(?:\.(\d+))?(?:-|$)""").find(bareModel(model)) ?: return false
+        val major = match.groupValues[1].toInt()
+        val minor = match.groupValues[2].toIntOrNull() ?: 0
+        return major > 5 || (major == 5 && minor >= 6)
+    }
+
+    fun supportsOpenAiRetention(type: ProviderType, baseUrl: String, model: String): Boolean {
+        if (type != ProviderType.OPENAI_COMPAT && type != ProviderType.OPENAI_RESPONSES) return false
+        if (!isOpenAi(baseUrl) || isGpt56OrLater(model)) return false
+        val bare = bareModel(model)
+        if (bare in OPENAI_EXTENDED_RETENTION_MODELS) return true
+        // Dated snapshot of a listed model, e.g. gpt-5.4-2026-03-05.
+        val snapshot = Regex("""^(.+)-(\d{4}-\d{2}-\d{2})$""").find(bare) ?: return false
+        return snapshot.groupValues[1] in OPENAI_EXTENDED_RETENTION_MODELS
+    }
+
+    /**
+     * prompt_cache_options.ttl for GPT-5.6 and later on the exact OpenAI
+     * host: "30m", the only supported value and also the default, sent
+     * explicitly so the minimum lifetime is pinned rather than inherited.
+     * Null for every earlier model and every other endpoint.
+     */
+    fun openAiCacheOptionsTtl(type: ProviderType, baseUrl: String, model: String): String? =
+        if ((type == ProviderType.OPENAI_COMPAT || type == ProviderType.OPENAI_RESPONSES) &&
+            isOpenAi(baseUrl) && isGpt56OrLater(model)) "30m" else null
+
+    /** True when this request would carry a strippable OpenAI cache-lifetime field. */
+    fun sendsOpenAiCacheLifetime(type: ProviderType, baseUrl: String, model: String, options: RequestOptions): Boolean =
+        options.cacheStrip < 1 && wantsRetention(options) &&
+            (supportsOpenAiRetention(type, baseUrl, model) ||
+                openAiCacheOptionsTtl(type, baseUrl, model) != null)
+
     // Meta asks for a key identifying the shared prefix/app/use case, not a
     // per-user or per-request value. One constant key for all traffic would
     // also mix unlike prefixes (main chat, compaction, live, title) onto one
@@ -245,37 +305,124 @@ internal object PromptCachePolicy {
         }
     }
 
-    // In-memory downgrade registry: if Meta ever 400s on a request carrying
-    // cache fields, strip them progressively instead of failing every turn.
-    // Level 1 drops retention, level 2 also drops the key and the safety
-    // identifier, level 3 also drops the reasoning summary. Entries expire after
+    // Persisted downgrade registry, keyed per model + api + baseUrl: if an
+    // endpoint 400s on a request carrying cache fields, strip them
+    // progressively instead of failing every turn. Level 1 drops the
+    // cache-lifetime field (prompt_cache_retention, or
+    // prompt_cache_options on GPT-5.6 and later), level 2 also drops the
+    // key and the safety identifier or legacy user field, level 3 also
+    // drops the reasoning summary (Meta only). Entries persist in
+    // [CacheStateStore] across process death and expire after
     // [DOWNGRADE_TTL_MS] so one transient or misattributed 400 cannot
-    // strip sticky routing for the whole process lifetime; expiry
-    // re-probes once and re-records if the field is still rejected.
-    // Not persisted across process death; providers have no storage here.
+    // strip sticky routing forever; expiry deletes the entry, so the
+    // next request re-probes the full field set once and re-records
+    // only if the field is still rejected. A strip inherited from the
+    // registry is never refreshed by a successful stripped request, so
+    // the TTL always runs from the rejection evidence.
     const val DOWNGRADE_TTL_MS: Long = 6 * 60 * 60 * 1000L
-    private val downgrades = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, Long>>()
-    fun downgradeLevel(model: String, api: String): Int =
-        downgradeLevel(model, api, System.currentTimeMillis())
-    internal fun downgradeLevel(model: String, api: String, nowMs: Long): Int {
-        val (level, atMs) = downgrades["$api:$model"] ?: return 0
-        if (nowMs - atMs >= DOWNGRADE_TTL_MS) {
-            downgrades.remove("$api:$model")
+
+    private fun downgradeKey(model: String, api: String, baseUrl: String): String =
+        "downgrade|" + sha256Hex(
+            canonicalEndpoint(baseUrl) + "\u0000" + api + "\u0000" + model,
+        )
+
+    // Value: level|atMs|api|base64(baseUrl)|base64(model). The metadata
+    // lets the legacy two-argument lookup find an entry recorded under
+    // an exact baseUrl; the store key itself is a hash.
+    private fun encodeDowngrade(model: String, api: String, baseUrl: String, level: Int, atMs: Long): String {
+        fun b64(value: String) = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(value.toByteArray(Charsets.UTF_8))
+        return "$level|$atMs|$api|${b64(canonicalEndpoint(baseUrl))}|${b64(model)}"
+    }
+
+    private data class DowngradeEntry(
+        val storeKey: String, val model: String, val api: String,
+        val baseUrl: String, val level: Int, val atMs: Long,
+    )
+
+    private fun decodeDowngrade(storeKey: String, value: String): DowngradeEntry? {
+        val parts = value.split('|')
+        if (parts.size != 5) return null
+        fun unb64(text: String) = runCatching {
+            String(java.util.Base64.getUrlDecoder().decode(text), Charsets.UTF_8)
+        }.getOrNull()
+        val level = parts[0].toIntOrNull() ?: return null
+        val atMs = parts[1].toLongOrNull() ?: return null
+        val baseUrl = unb64(parts[3]) ?: return null
+        val model = unb64(parts[4]) ?: return null
+        return DowngradeEntry(storeKey, model, parts[2], baseUrl, level.coerceIn(0, 3), atMs)
+    }
+
+    private fun downgradeEntries(): List<DowngradeEntry> =
+        CacheStateStore.snapshot().entries
+            .filter { it.key.startsWith("downgrade|") }
+            .mapNotNull { decodeDowngrade(it.key, it.value) }
+
+    /** Exact model + api + baseUrl lookup; an expired entry is deleted and reads as 0 (re-probe). */
+    fun downgradeLevel(model: String, api: String, baseUrl: String): Int =
+        downgradeLevel(model, api, baseUrl, System.currentTimeMillis())
+
+    internal fun downgradeLevel(model: String, api: String, baseUrl: String, nowMs: Long): Int {
+        val key = downgradeKey(model, api, baseUrl)
+        val entry = CacheStateStore.get(key)?.let { decodeDowngrade(key, it) } ?: return 0
+        if (nowMs - entry.atMs >= DOWNGRADE_TTL_MS) {
+            CacheStateStore.remove(key)
             return 0
         }
-        return level
+        return entry.level
     }
-    fun recordDowngrade(model: String, api: String, level: Int) {
-        recordDowngrade(model, api, level, System.currentTimeMillis())
-    }
-    internal fun recordDowngrade(model: String, api: String, level: Int, nowMs: Long) {
-        downgrades.merge("$api:$model", level to nowMs) { a, b ->
-            maxOf(a.first, b.first) to maxOf(a.second, b.second)
+
+    /**
+     * Legacy lookup without a baseUrl (diagnostics): the highest live
+     * level recorded for this model + api on any endpoint. Expired
+     * entries are deleted, never reported.
+     */
+    fun downgradeLevel(model: String, api: String): Int =
+        downgradeLevel(model, api, System.currentTimeMillis())
+
+    internal fun downgradeLevel(model: String, api: String, nowMs: Long): Int {
+        var best = 0
+        downgradeEntries().filter { it.model == model && it.api == api }.forEach { entry ->
+            if (nowMs - entry.atMs >= DOWNGRADE_TTL_MS) CacheStateStore.remove(entry.storeKey)
+            else best = maxOf(best, entry.level)
         }
+        return best
+    }
+
+    fun recordDowngrade(model: String, api: String, baseUrl: String, level: Int) {
+        recordDowngrade(model, api, baseUrl, level, System.currentTimeMillis())
+    }
+
+    internal fun recordDowngrade(model: String, api: String, baseUrl: String, level: Int, nowMs: Long) {
+        if (level <= 0) return
+        val key = downgradeKey(model, api, baseUrl)
+        val existing = CacheStateStore.get(key)?.let { decodeDowngrade(key, it) }
+            ?.takeIf { nowMs - it.atMs < DOWNGRADE_TTL_MS }
+        // Keep the deeper strip; its timestamp only moves when the new
+        // evidence is at least as deep, so a shallower later record
+        // cannot extend a deeper strip past its own TTL.
+        val mergedLevel = maxOf(existing?.level ?: 0, level.coerceIn(0, 3))
+        val mergedAt = if (level >= (existing?.level ?: 0)) maxOf(existing?.atMs ?: nowMs, nowMs)
+            else existing!!.atMs
+        CacheStateStore.put(
+            key, encodeDowngrade(model, api, baseUrl, mergedLevel, mergedAt), nowMs,
+        )
         runCatching {
-            android.util.Log.w("HarnessCache", "meta cache downgrade model=$model api=$api level=$level")
+            android.util.Log.w("HarnessCache", "cache downgrade model=$model api=$api level=$mergedLevel")
         }
     }
+
+    /** Legacy record without a baseUrl; stored under the empty endpoint. */
+    fun recordDowngrade(model: String, api: String, level: Int) {
+        recordDowngrade(model, api, "", level, System.currentTimeMillis())
+    }
+
+    internal fun recordDowngrade(model: String, api: String, level: Int, nowMs: Long) {
+        recordDowngrade(model, api, "", level, nowMs)
+    }
+
+    /** Test-only: clear every downgrade entry. */
+    internal fun clearDowngradesForTest() = CacheStateStore.removePrefix("downgrade|")
 
     // Meta deprecates the legacy "user" routing field in favor of
     // prompt_cache_key, so it is only sent to OpenAI/OpenRouter.
@@ -283,54 +430,88 @@ internal object PromptCachePolicy {
         isOpenAi(baseUrl) || isOpenRouter(baseUrl)
 
     /** Field names absent at each strip level, for diagnostics and errors. */
-    fun strippedFields(level: Int): List<String> = when {
-        level >= 3 -> listOf("prompt_cache_retention", "prompt_cache_key",
-            "safety_identifier", "reasoning summary")
-        level == 2 -> listOf("prompt_cache_retention", "prompt_cache_key", "safety_identifier")
-        level == 1 -> listOf("prompt_cache_retention")
-        else -> emptyList()
+    fun strippedFields(level: Int): List<String> = strippedFields(level, meta = true, gpt56OrLater = false)
+
+    fun strippedFields(level: Int, meta: Boolean, gpt56OrLater: Boolean): List<String> {
+        if (level <= 0) return emptyList()
+        val lifetime = if (gpt56OrLater) "prompt_cache_options" else "prompt_cache_retention"
+        val fields = mutableListOf(lifetime)
+        if (level >= 2) {
+            fields += "prompt_cache_key"
+            fields += if (meta) "safety_identifier" else "user"
+        }
+        if (level >= 3 && meta) fields += "reasoning summary"
+        return fields
     }
 }
 
 /**
- * Progressive pre-output 400 fallback for Meta cache fields, exact Meta
- * origin only (Chat Completions and Responses; never the Messages wire).
+ * Progressive pre-output 400 fallback for cache fields, on the two
+ * endpoint families that document them: exact Meta origin (Chat
+ * Completions and Responses; never the Messages wire) and the exact
+ * OpenAI host (same wires). Strict gateways never enter this wrapper,
+ * so they never receive the fields and never see a strip retry.
  *
  * Meta also returns a generic HTTP 400 invalid_request_error that names no
  * field ("The request contains invalid parameters"), so a named-field check
- * alone leaves the turn paused. On any pre-output 400 the optional fields
- * are stripped one level at a time, each level tried once: level 1 drops
- * prompt_cache_retention, level 2 also drops prompt_cache_key and
- * safety_identifier, level 3 also drops the reasoning summary. A 400 that
- * names a field jumps straight to the level that removes it. The loop is
- * bounded by the three levels and never retries after any response output
- * (text, thinking, tool calls, usage, or done), so a retry cannot duplicate
- * visible output or tool execution.
+ * alone leaves the turn paused. On Meta, any pre-output 400 strips the
+ * optional fields one level at a time, each level tried once: level 1
+ * drops prompt_cache_retention, level 2 also drops prompt_cache_key and
+ * safety_identifier, level 3 also drops the reasoning summary.
  *
- * A downgrade is remembered in [PromptCachePolicy] with its TTL when the
- * error named the field, or when a stripped retry then succeeds, which is
- * the evidence the field caused the rejection. A generic 400 that survives
- * every strip is not remembered: its cause is elsewhere (history, images,
- * limits) and stripping cache routing for hours would not fix it. The
- * surfaced error names the fields that were stripped and tried.
+ * OpenAI is narrower: a generic 400 there is far more likely to be
+ * history or limits than a documented cache field, so the only generic
+ * step is level 1, and only when the failed attempt actually carried a
+ * cache-lifetime field (prompt_cache_retention pre-5.6,
+ * prompt_cache_options on 5.6 and later). Level 2 (prompt_cache_key and
+ * the legacy user field) is reached only when the error names one of
+ * them. There is no level 3 on OpenAI: the reasoning summary is a
+ * standard field there, not a cache hint.
+ *
+ * A 400 that names a field jumps straight to the level that removes it.
+ * The loop is bounded by the strip levels and never retries after any
+ * response output (text, thinking, tool calls, usage, or done), so a
+ * retry cannot duplicate visible output or tool execution.
+ *
+ * A downgrade is remembered per model + api + baseUrl in
+ * [PromptCachePolicy] with its TTL when the error named the field, or
+ * when a stripped retry then succeeds, which is the evidence the field
+ * caused the rejection. A generic 400 that survives every strip is not
+ * remembered: its cause is elsewhere and stripping cache routing for
+ * hours would not fix it. After the TTL the entry is gone and the next
+ * request re-probes the full field set. The surfaced error names the
+ * fields that were stripped and tried.
  */
-internal class MetaCacheFallbackProvider(private val delegate: LlmProvider) : LlmProvider {
+internal class CacheFieldFallbackProvider(private val delegate: LlmProvider) : LlmProvider {
     override fun streamChat(
-        config: com.androidharness.app.llm.ProviderConfig,
+        config: ProviderConfig,
         apiKey: String,
         systemPrompt: String,
         messages: List<com.androidharness.app.core.ChatMessage>,
         tools: List<ToolSchema>,
         options: RequestOptions,
     ): kotlinx.coroutines.flow.Flow<StreamEvent> = kotlinx.coroutines.flow.flow {
-        if (!PromptCachePolicy.supportsMetaCacheFields(config.type, config.baseUrl)) {
+        val meta = PromptCachePolicy.supportsMetaCacheFields(config.type, config.baseUrl)
+        val openAi = (config.type == ProviderType.OPENAI_COMPAT ||
+            config.type == ProviderType.OPENAI_RESPONSES) &&
+            PromptCachePolicy.isOpenAi(config.baseUrl)
+        if (!meta && !openAi) {
             delegate.streamChat(config, apiKey, systemPrompt, messages, tools, options)
                 .collect { emit(it) }
             return@flow
         }
         val api = if (config.type == ProviderType.OPENAI_RESPONSES) "responses" else "chat"
-        val initialStrip = maxOf(options.cacheStrip, PromptCachePolicy.downgradeLevel(config.model, api))
-            .coerceIn(0, 3)
+        val maxStrip = if (meta) 3 else 2
+        val initialStrip = maxOf(
+            options.cacheStrip,
+            PromptCachePolicy.downgradeLevel(config.model, api, config.baseUrl),
+        ).coerceIn(0, maxStrip)
+        // Whether the first attempt carries a strippable lifetime field;
+        // the OpenAI generic-400 step exists only in that case.
+        val sentLifetime = openAi && PromptCachePolicy.sendsOpenAiCacheLifetime(
+            config.type, config.baseUrl, config.model,
+            options.copy(cacheStrip = initialStrip),
+        )
         var strip = initialStrip
         var namedFieldEvidence = false
         while (true) {
@@ -367,28 +548,34 @@ internal class MetaCacheFallbackProvider(private val delegate: LlmProvider) : Ll
                 // remember it so later turns skip the failing level. A strip
                 // inherited from the registry is not refreshed here, so its
                 // TTL still expires and re-probes the full field set.
-                if (strip > initialStrip) PromptCachePolicy.recordDowngrade(config.model, api, strip)
+                if (strip > initialStrip) {
+                    PromptCachePolicy.recordDowngrade(config.model, api, config.baseUrl, strip)
+                }
                 return@flow
             }
             val message = rejected.message.lowercase()
             val namedLevel = when {
                 "prompt_cache_key" in message || "safety_identifier" in message -> 2
-                "reasoning" in message && "summary" in message -> 3
-                "prompt_cache_retention" in message -> 1
+                meta && "reasoning" in message && "summary" in message -> 3
+                "prompt_cache_retention" in message || "prompt_cache_options" in message -> 1
                 else -> 0
             }
             if (namedLevel > 0) namedFieldEvidence = true
             val nextStrip = when {
                 output || rejected.code != 400 -> null
-                namedLevel > strip -> namedLevel
-                strip < 3 -> strip + 1
+                namedLevel > strip -> namedLevel.coerceAtMost(maxStrip)
+                meta && strip < maxStrip -> strip + 1
+                openAi && sentLifetime && strip < 1 -> 1
                 else -> null
             }
             if (nextStrip == null) {
                 if (namedFieldEvidence && strip > initialStrip) {
-                    PromptCachePolicy.recordDowngrade(config.model, api, strip)
+                    PromptCachePolicy.recordDowngrade(config.model, api, config.baseUrl, strip)
                 }
-                val stripped = PromptCachePolicy.strippedFields(strip)
+                val stripped = PromptCachePolicy.strippedFields(
+                    strip, meta = meta,
+                    gpt56OrLater = PromptCachePolicy.isGpt56OrLater(config.model),
+                )
                 emit(if (rejected.code == 400 && stripped.isNotEmpty()) rejected.copy(
                     message = rejected.message.trimEnd() +
                         (if (strip > initialStrip) " Retried without " else " Tried without ") +
@@ -398,7 +585,12 @@ internal class MetaCacheFallbackProvider(private val delegate: LlmProvider) : Ll
                 return@flow
             }
             strip = nextStrip
-            if (namedFieldEvidence) PromptCachePolicy.recordDowngrade(config.model, api, strip)
+            if (namedFieldEvidence) {
+                PromptCachePolicy.recordDowngrade(config.model, api, config.baseUrl, strip)
+            }
         }
     }
 }
+
+/** Historical name; the wrapper now also covers the exact OpenAI host. */
+internal typealias MetaCacheFallbackProvider = CacheFieldFallbackProvider

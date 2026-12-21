@@ -1,6 +1,8 @@
 package com.androidharness.app.automation
 
+import com.androidharness.app.core.Role
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneId
@@ -39,6 +41,38 @@ class AutomationAiPlannerTest {
             now,
         ) as AutomationAiReply.Draft
         assertEquals(AutomationSchedule.HOURLY, reply.automation.schedule)
+    }
+
+    @Test fun timestampRidesLastUserMessageNotSystemHead() {
+        val system = AutomationAiPlanner.systemPrompt("Demo")
+        assertFalse(system.contains(now.toString()))
+        assertFalse(system.contains("Asia/Kolkata"))
+        val turns = listOf(
+            AutomationAiTurn(Role.USER, "Build every morning"),
+            AutomationAiTurn(Role.ASSISTANT, "What time?"),
+            AutomationAiTurn(Role.USER, "At 8"),
+        )
+        val messages = AutomationAiPlanner.messages(turns, now)
+        assertEquals(3, messages.size)
+        assertEquals("Build every morning", messages[0].text)
+        assertEquals("What time?", messages[1].text)
+        assertTrue(messages[2].text.startsWith("At 8"))
+        assertTrue(messages[2].text.contains(now.toString()))
+        assertTrue(messages[2].text.contains("Asia/Kolkata"))
+        // Stored turns are not mutated.
+        assertEquals("At 8", turns[2].text)
+    }
+
+    @Test fun timestampTailWhenLastTurnIsAssistant() {
+        val turns = listOf(
+            AutomationAiTurn(Role.USER, "Build every morning"),
+            AutomationAiTurn(Role.ASSISTANT, "What time?"),
+        )
+        val messages = AutomationAiPlanner.messages(turns, now)
+        assertEquals(3, messages.size)
+        assertEquals("Build every morning", messages[0].text)
+        assertTrue(messages[2].ephemeral)
+        assertTrue(messages[2].text.contains(now.toString()))
     }
 
     @Test fun rejectsPastOneTimeDraft() {

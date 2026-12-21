@@ -194,16 +194,21 @@ data class RequestOptions(
     val metaReasoningSummary: com.androidharness.app.data.MetaReasoningSummary =
         com.androidharness.app.data.MetaReasoningSummary.DETAILED,
     /**
-     * Meta cache-field strip level after a 400 fallback: 1 no
-     * prompt_cache_retention, 2 also no prompt_cache_key or
-     * safety_identifier, 3 also no reasoning summary.
+     * Cache-field strip level after a 400 fallback: 1 no cache-lifetime
+     * field (prompt_cache_retention, or prompt_cache_options on
+     * GPT-5.6 and later), 2 also no prompt_cache_key or
+     * safety_identifier / legacy user field, 3 also no reasoning
+     * summary (Meta only).
      */
     val cacheStrip: Int = 0,
     /**
-     * Meta only: request prompt_cache_retention 24h. False omits the field
-     * for sensitive or incognito-style chats while keeping the cache key
-     * and default in-memory caching. Driven by the user setting for main
-     * runs; any caller handling sensitive content can force false.
+     * Request extended cache retention where documented: Meta
+     * prompt_cache_retention 24h, OpenAI prompt_cache_retention 24h on
+     * listed pre-5.6 models, prompt_cache_options ttl on 5.6 and later.
+     * False omits the field for sensitive or incognito-style chats while
+     * keeping the cache key and default in-memory caching. Driven by
+     * the user setting for main runs; any caller handling sensitive
+     * content can force false.
      */
     val metaCacheRetention24h: Boolean = true,
     /** Debug console only: links every retry and failover attempt of one turn. Never sent to a provider. */
@@ -389,7 +394,12 @@ object ProviderFactory {
         config.id == HarnessProvider.ID -> HarnessProvider.create()
         else -> {
             val base = create(config.type)
-            val guarded = if (PromptCachePolicy.supportsMetaCacheFields(config.type, config.baseUrl)) MetaCacheFallbackProvider(base) else base
+            // Cache-field strip retry only where the fields are documented:
+            // exact Meta origin and exact OpenAI host, Chat/Responses wires.
+            // Strict gateways get neither the fields nor a retry.
+            val guarded = if (PromptCachePolicy.supportsMetaCacheFields(config.type, config.baseUrl) ||
+                ((config.type == ProviderType.OPENAI_COMPAT || config.type == ProviderType.OPENAI_RESPONSES) &&
+                    PromptCachePolicy.isOpenAi(config.baseUrl))) CacheFieldFallbackProvider(base) else base
             RotatingKeyProvider.wrap(config, guarded)
         }
     }

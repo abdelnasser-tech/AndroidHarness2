@@ -779,6 +779,11 @@ class McpManager(
             recordUnsupported(config.name, reason)
             return null
         }
+        // Definitive registry 404 only; any other lookup outcome proceeds.
+        if (remote == null) McpRegistryVerification.unsupportedReason(config)?.let { reason ->
+            recordUnsupported(config.name, reason)
+            return null
+        }
         _statuses.update { it + (config.name to McpServerStatus("connecting")) }
         val conn = McpConnection(
             serverName = config.name,
@@ -911,6 +916,10 @@ class McpManager(
         lastFailedAt.remove(config.name)
         clearUnsupported(config.name)
         McpLaunchRepair.unsupportedReason(config)?.let { reason ->
+            recordUnsupported(config.name, reason)
+            return@withContext Result.failure(IllegalStateException(reason))
+        }
+        McpRegistryVerification.unsupportedReason(config)?.let { reason ->
             recordUnsupported(config.name, reason)
             return@withContext Result.failure(IllegalStateException(reason))
         }

@@ -58,7 +58,8 @@ object ReasoningMapping {
      * a stripped field, or send unknown fields on the Messages wire.
      */
     val PROTECTED_META_KEYS = setOf(
-        "prompt_cache_key", "prompt_cache_retention", "safety_identifier", "user", "metadata",
+        "prompt_cache_key", "prompt_cache_retention", "prompt_cache_options",
+        "safety_identifier", "user", "metadata",
         "session_id", "model", "system", "instructions", "systemInstruction",
         "tools", "messages", "input", "contents",
     )

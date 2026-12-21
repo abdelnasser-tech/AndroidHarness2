@@ -40,6 +40,13 @@ data class ImageRef(
     val originalBytes: Long? = null,
     /** Workspace-relative path of the full-size copy made for Code mode, so shell tools can open it. */
     val workspacePath: String? = null,
+    /**
+     * Base64 length ContextHygiene evicted from the working copy, stamped
+     * on the ref so the next shrink pass derives the same eviction
+     * boundary as a DB reload where the bytes resolve again. Working
+     * copy only: SessionRepository strips it before persisting.
+     */
+    val evictedBase64Chars: Int? = null,
 )
 
 /** Resolved image bytes for provider requests (transient, never persisted). */

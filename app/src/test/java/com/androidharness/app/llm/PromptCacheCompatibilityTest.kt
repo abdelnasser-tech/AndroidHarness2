@@ -477,6 +477,179 @@ class PromptCacheCompatibilityTest {
         assertFalse(gemini.containsKey("systemInstruction"))
     }
 
+    @Test fun `openai retention only on exact host documented pre-5-6 models both wires`() {
+        val chat = OpenAiCompatProvider(OkHttpClient(), ProviderFactory.json)
+        val responses = OpenAiResponsesProvider(OkHttpClient(), ProviderFactory.json)
+        val messages = listOf(ChatMessage(Role.USER, "hi"))
+        fun bodies(baseUrl: String, model: String, options: RequestOptions = RequestOptions()): List<JsonObject> = listOf(
+            chat.buildRequestBody(
+                ProviderConfig("t", "T", ProviderType.OPENAI_COMPAT, baseUrl, model),
+                "sys", messages, emptyList(), options),
+            responses.buildRequestBody(
+                ProviderConfig("t", "T", ProviderType.OPENAI_RESPONSES, baseUrl, model),
+                "sys", messages, emptyList(), options),
+        )
+        for (model in listOf("gpt-5.5", "gpt-5.5-pro", "gpt-5.4", "gpt-5.2", "gpt-5.1-codex-max",
+            "gpt-5.1", "gpt-5.1-codex", "gpt-5.1-codex-mini", "gpt-5.1-chat-latest",
+            "gpt-5", "gpt-5-codex", "gpt-4.1", "gpt-5.4-2026-03-05")) {
+            bodies("https://api.openai.com/v1", model).forEach { body ->
+                assertEquals(model, "24h", body["prompt_cache_retention"]?.jsonPrimitive?.content)
+                assertFalse(model, body.containsKey("prompt_cache_options"))
+            }
+        }
+        // Undocumented models and variants get no lifetime field at all.
+        for (model in listOf("gpt-4o", "gpt-5-mini", "gpt-4.1-mini", "gpt-5.3-codex", "test-model")) {
+            bodies("https://api.openai.com/v1", model).forEach { body ->
+                assertFalse(model, body.containsKey("prompt_cache_retention"))
+                assertFalse(model, body.containsKey("prompt_cache_options"))
+            }
+        }
+        // GPT-5.6 and later: prompt_cache_options ttl, never the legacy field.
+        for (model in listOf("gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-6-sol", "gpt-6.1-sol")) {
+            bodies("https://api.openai.com/v1", model).forEach { body ->
+                assertFalse(model, body.containsKey("prompt_cache_retention"))
+                assertEquals(model, "30m",
+                    body["prompt_cache_options"]?.jsonObject?.get("ttl")?.jsonPrimitive?.content)
+            }
+        }
+        // Strict gateways and OpenRouter never receive either field,
+        // even for a documented model id.
+        for (baseUrl in listOf("https://openrouter.ai/api/v1", "https://gateway.example.com/v1",
+            "http://api.openai.com/v1", "https://api.openai.com.example.com/v1")) {
+            for (model in listOf("gpt-5.4", "gpt-5.6-sol")) {
+                bodies(baseUrl, model).forEach { body ->
+                    assertFalse(baseUrl, body.containsKey("prompt_cache_retention"))
+                    assertFalse(baseUrl, body.containsKey("prompt_cache_options"))
+                }
+            }
+        }
+        // Strip level 1 and retention-off / one-off classes omit it;
+        // the cache key survives strip level 1.
+        bodies("https://api.openai.com/v1", "gpt-5.4", RequestOptions(cacheStrip = 1)).forEach { body ->
+            assertFalse(body.containsKey("prompt_cache_retention"))
+            assertTrue(body.containsKey("prompt_cache_key"))
+        }
+        bodies("https://api.openai.com/v1", "gpt-5.6-sol", RequestOptions(cacheStrip = 1)).forEach { body ->
+            assertFalse(body.containsKey("prompt_cache_options"))
+            assertTrue(body.containsKey("prompt_cache_key"))
+        }
+        bodies("https://api.openai.com/v1", "gpt-5.4",
+            RequestOptions(metaCacheRetention24h = false)).forEach { body ->
+            assertFalse(body.containsKey("prompt_cache_retention"))
+        }
+        bodies("https://api.openai.com/v1", "gpt-5.4",
+            RequestOptions(cacheClass = "title")).forEach { body ->
+            assertFalse(body.containsKey("prompt_cache_retention"))
+        }
+    }
+
+    @Test fun `openai 400 naming retention strips once remembers per baseUrl and re-probes after ttl`() = runBlocking {
+        val model = "gpt-5.4"
+        val config = ProviderConfig("t-${System.nanoTime()}", "T", ProviderType.OPENAI_COMPAT,
+            "https://api.openai.com/v1", model)
+        PromptCachePolicy.clearDowngradesForTest()
+        assertEquals(0, PromptCachePolicy.downgradeLevel(model, "chat", config.baseUrl))
+        val strips = mutableListOf<Int>()
+        val delegate = object : LlmProvider {
+            override fun streamChat(
+                config: ProviderConfig, apiKey: String, systemPrompt: String,
+                messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions,
+            ) = kotlinx.coroutines.flow.flow<StreamEvent> {
+                strips += options.cacheStrip
+                if (options.cacheStrip < 1) {
+                    emit(StreamEvent.Failure("Unsupported parameter: prompt_cache_retention", 400))
+                } else {
+                    emit(StreamEvent.TextDelta("ok"))
+                    emit(StreamEvent.Done())
+                }
+            }
+        }
+        val events = CacheFieldFallbackProvider(delegate).streamChat(
+            config, "k", "sys", listOf(ChatMessage(Role.USER, "hi")), emptyList(), RequestOptions(),
+        ).toList()
+        assertEquals(listOf(0, 1), strips)
+        assertTrue(events.any { it is StreamEvent.TextDelta })
+        assertEquals(1, PromptCachePolicy.downgradeLevel(model, "chat", config.baseUrl))
+        // Per baseUrl: another endpoint for the same model is untouched.
+        assertEquals(0, PromptCachePolicy.downgradeLevel(model, "chat", "https://gateway.example.com/v1"))
+        assertEquals(0, PromptCachePolicy.downgradeLevel(model, "responses", config.baseUrl))
+        // Next request starts stripped from the registry, one attempt.
+        strips.clear()
+        CacheFieldFallbackProvider(delegate).streamChat(
+            config, "k", "sys", listOf(ChatMessage(Role.USER, "hi")), emptyList(), RequestOptions(),
+        ).toList()
+        assertEquals(listOf(1), strips)
+    }
+
+    @Test fun `openai generic 400 strips lifetime only when sent and never on strict gateways`() = runBlocking {
+        fun delegate(strips: MutableList<Int>) = object : LlmProvider {
+            override fun streamChat(
+                config: ProviderConfig, apiKey: String, systemPrompt: String,
+                messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions,
+            ) = kotlinx.coroutines.flow.flow<StreamEvent> {
+                strips += options.cacheStrip
+                if (options.cacheStrip < 1) {
+                    emit(StreamEvent.Failure("The request contains invalid parameters.", 400))
+                } else {
+                    emit(StreamEvent.TextDelta("ok"))
+                    emit(StreamEvent.Done())
+                }
+            }
+        }
+        val messages = listOf(ChatMessage(Role.USER, "hi"))
+        // Documented model: lifetime field was sent, generic 400 strips it once.
+        val documentedStrips = mutableListOf<Int>()
+        CacheFieldFallbackProvider(delegate(documentedStrips)).streamChat(
+            ProviderConfig("t", "T", ProviderType.OPENAI_RESPONSES,
+                "https://api.openai.com/v1", "gpt-5.2"),
+            "k", "sys", messages, emptyList(), RequestOptions(),
+        ).toList()
+        assertEquals(listOf(0, 1), documentedStrips)
+        // Undocumented model: no lifetime field was sent, no blind retry.
+        val undocumentedStrips = mutableListOf<Int>()
+        val undocumented = CacheFieldFallbackProvider(delegate(undocumentedStrips)).streamChat(
+            ProviderConfig("t", "T", ProviderType.OPENAI_RESPONSES,
+                "https://api.openai.com/v1", "gpt-4o"),
+            "k", "sys", messages, emptyList(), RequestOptions(),
+        ).toList()
+        assertEquals(listOf(0), undocumentedStrips)
+        assertEquals(1, undocumented.filterIsInstance<StreamEvent.Failure>().size)
+        // Strict gateway: wrapper is inert even if the error names the field.
+        val gatewayStrips = mutableListOf<Int>()
+        CacheFieldFallbackProvider(delegate(gatewayStrips)).streamChat(
+            ProviderConfig("t", "T", ProviderType.OPENAI_COMPAT,
+                "https://gateway.example.com/v1", "gpt-5.4"),
+            "k", "sys", messages, emptyList(), RequestOptions(),
+        ).toList()
+        assertEquals(listOf(0), gatewayStrips)
+    }
+
+    @Test fun `downgrade registry persists per model api baseUrl and expires for re-probe`() {
+        val file = java.io.File.createTempFile("cache-state", ".tsv")
+        val model = "persist-downgrade-model-${System.nanoTime()}"
+        try {
+            CacheStateStore.installFile(file)
+            val now = System.currentTimeMillis()
+            PromptCachePolicy.recordDowngrade(model, "chat", "https://api.meta.ai/v1", 2, nowMs = now)
+            PromptCachePolicy.recordDowngrade(model, "chat", "https://api.openai.com/v1", 1, nowMs = now)
+            // Simulate process death and reload from disk.
+            CacheStateStore.clearForTest()
+            CacheStateStore.installFile(file)
+            assertEquals(2, PromptCachePolicy.downgradeLevel(model, "chat", "https://api.meta.ai/v1", nowMs = now + 1))
+            assertEquals(1, PromptCachePolicy.downgradeLevel(model, "chat", "https://api.openai.com/v1", nowMs = now + 1))
+            assertEquals(0, PromptCachePolicy.downgradeLevel(model, "responses", "https://api.meta.ai/v1", nowMs = now + 1))
+            // Equivalent endpoint spelling hits the same entry.
+            assertEquals(2, PromptCachePolicy.downgradeLevel(model, "chat", "HTTPS://API.META.AI:443/v1/", nowMs = now + 1))
+            // After the TTL the entry is gone, so the next request re-probes.
+            val afterTtl = now + PromptCachePolicy.DOWNGRADE_TTL_MS
+            assertEquals(0, PromptCachePolicy.downgradeLevel(model, "chat", "https://api.meta.ai/v1", nowMs = afterTtl))
+            assertEquals(0, PromptCachePolicy.downgradeLevel(model, "chat", "https://api.meta.ai/v1", nowMs = afterTtl + 1))
+        } finally {
+            CacheStateStore.clearForTest()
+            file.delete()
+        }
+    }
+
     @Test fun `burst tracker counts rolling sixty second window per key`() {
         val key = "burst-test-model-${System.nanoTime()}:subagent"
         assertEquals(1, PromptCachePolicy.recordBurst(key, 1_000))

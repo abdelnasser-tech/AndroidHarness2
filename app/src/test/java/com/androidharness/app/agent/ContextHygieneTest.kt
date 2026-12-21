@@ -1,6 +1,8 @@
 package com.androidharness.app.agent
 
 import com.androidharness.app.core.ChatMessage
+import com.androidharness.app.core.ImageData
+import com.androidharness.app.core.ImageRef
 import com.androidharness.app.core.Role
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,45 +12,62 @@ import org.junit.Test
 class ContextHygieneTest {
     @Test fun evictedAndUnsupportedToolImagesNeverRetainATrueAttachmentClaim() {
         val tool = ChatMessage(Role.TOOL, "{\"ok\":true,\"image_attached\":true,\"image_id\":\"img_one\"}",
-            toolName = "view_chat_image", imageData = listOf(com.androidharness.app.core.ImageData("image/png", "first")))
+            toolName = "view_chat_image", imageData = listOf(ImageData("image/png", "first")),
+            images = listOf(ImageRef("one.png", "image/png")))
         val evicted = ContextHygiene.shrinkToolResults(listOf(tool), maxImages = 0).single()
         assertTrue(evicted.isError); assertTrue(evicted.text.contains("\"image_attached\":false"))
         assertTrue(evicted.text.contains("not_in_current_context")); assertTrue(evicted.imageData.isEmpty())
+        // Idempotent on the already-shrunk working copy, stamp included.
+        assertEquals(evicted, ContextHygiene.shrinkToolResults(listOf(evicted), maxImages = 0).single())
         val unsupported = ContextHygiene.stripImages(listOf(tool)).single()
         assertTrue(unsupported.isError); assertTrue(unsupported.text.contains("images_disabled"))
         assertTrue(unsupported.text.contains("\"image_attached\":false"))
         assertTrue(tool.text.contains("\"image_attached\":true"))
     }
 
-    @Test fun newestToolBatchImagesAllReachTheNextRequest() {
+    @Test fun newestToolBatchImagesAllReachTheNextRequestAndStayFrozen() {
         val calls = (1..4).map { com.androidharness.app.core.ToolCallData("image-$it", "view_chat_image", "{}") }
         val history = listOf(ChatMessage(Role.ASSISTANT, toolCalls = calls)) + calls.map {
             ChatMessage(Role.TOOL, "{\"ok\":true,\"image_attached\":true}", toolCallId = it.id,
-                toolName = it.name, imageData = listOf(com.androidharness.app.core.ImageData("image/png", it.id)))
+                toolName = it.name, imageData = listOf(ImageData("image/png", it.id)),
+                images = listOf(ImageRef("${it.id}.png", "image/png")))
         }
         val current = ContextHygiene.shrinkToolResults(history)
         assertEquals(4, current.sumOf { it.imageData.size })
         assertTrue(current.drop(1).all { !it.isError && it.text.contains("\"image_attached\":true") })
-        val later = ContextHygiene.shrinkToolResults(history + ChatMessage(Role.ASSISTANT, "Finished inspecting"))
-        // Stepped eviction (IMAGE_STEP 4): excess 2 over the quota of 2 is
-        // below one whole step, so nothing is evicted yet and the prefix
-        // bytes stay identical instead of rewriting deep history.
+        // Frozen exemption: the final answer and a later text-only user
+        // message do not end the batch exemption, so bytes already sent
+        // do not flip out of the prefix between turns.
+        val later = ContextHygiene.shrinkToolResults(history +
+            ChatMessage(Role.ASSISTANT, "Finished inspecting") +
+            ChatMessage(Role.USER, "thanks"))
         assertEquals(4, later.sumOf { it.imageData.size })
+        assertEquals(current.map { it.text }, later.dropLast(2).map { it.text })
     }
 
-    @Test fun everyPhotoInTheNewestUserMessageIsSentWhileOlderPhotosKeepTheBudget() {
-        fun photos(n: Int, tag: String) = (1..n).map { com.androidharness.app.core.ImageData("image/png", "$tag-$it") }
-        val older = ChatMessage(Role.USER, "earlier", imageData = photos(3, "old"))
+    @Test fun everyPhotoInTheNewestPhotoMessageIsSentAndExemptionIsFrozen() {
+        fun photos(n: Int, tag: String) = (1..n).map { ImageData("image/png", "$tag-$it") }
+        fun refs(n: Int, tag: String) = (1..n).map { ImageRef("$tag-$it.png", "image/png") }
+        val older = ChatMessage(Role.USER, "earlier", imageData = photos(3, "old"), images = refs(3, "old"))
         val reply = ChatMessage(Role.ASSISTANT, "seen")
-        val newest = ChatMessage(Role.USER, "describe these", imageData = photos(5, "new"))
+        val newest = ChatMessage(Role.USER, "describe these", imageData = photos(5, "new"), images = refs(5, "new"))
         val prepared = ContextHygiene.shrinkToolResults(listOf(older, reply, newest))
         assertEquals(5, prepared.last().imageData.size)
-        assertEquals(0, prepared.first().imageData.size)
-        // Tool steps inside the same turn still carry every photo the user sent.
+        // Exempt photos do not consume the older quota, and the older
+        // pool is below one eviction step, so nothing already sent is
+        // rewritten to make room.
+        assertEquals(3, prepared.first().imageData.size)
+        // Tool steps inside the same turn still carry every photo.
         val call = com.androidharness.app.core.ToolCallData("t1", "shell", "{}")
         val midTurn = ContextHygiene.shrinkToolResults(listOf(newest, ChatMessage(Role.ASSISTANT, toolCalls = listOf(call)),
             ChatMessage(Role.TOOL, "ok", toolCallId = "t1", toolName = "shell")))
         assertEquals(5, midTurn.first().imageData.size)
+        // A later text-only user message does not end the exemption.
+        val nextTurn = ContextHygiene.shrinkToolResults(listOf(older, reply, newest,
+            ChatMessage(Role.ASSISTANT, "done"), ChatMessage(Role.USER, "and now this")))
+        assertEquals(5, nextTurn[2].imageData.size)
+        assertEquals(prepared.map { it.text to it.imageData.size },
+            nextTurn.dropLast(2).map { it.text to it.imageData.size })
     }
 
     @Test
@@ -61,31 +80,54 @@ class ContextHygieneTest {
         assertEquals(history[0].text, out[0].text)
     }
 
+    private fun dump(i: Int, chars: Int = 20_000) = ChatMessage(
+        role = Role.TOOL, text = "dump-$i-" + "x".repeat(chars),
+        toolCallId = "c$i", toolName = "shell",
+    )
+
     @Test
-    fun `stale tool dumps are truncated`() {
-        val stale = ChatMessage(
-            role = Role.TOOL,
-            text = "START-" + "y".repeat(20_000) + "-END",
-            toolCallId = "old",
-            toolName = "shell",
-        )
+    fun `no shrink below the high water mark, one batch down toward low water above it`() {
         val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
             ChatMessage(role = Role.TOOL, text = "keep-$i", toolCallId = "n$i", toolName = "grep")
         }
-        val user = ChatMessage(role = Role.USER, text = "go")
-        // Stepped truncation: one stale dump alone stays full for prefix
-        // stability; a full batch of stale dumps truncates together.
-        val filler = (1 until ContextHygiene.TRUNCATION_STEP).map { i ->
-            ChatMessage(role = Role.TOOL, text = "filler-$i-" + "z".repeat(20_000), toolCallId = "f$i", toolName = "shell")
+        // Seven stale dumps of about 16k excess each stay under the
+        // 120k high water mark: nothing is rewritten at all.
+        val below = ContextHygiene.shrinkToolResults((1..7).map { dump(it) } + recent)
+        assertEquals(0, below.count { it.text.contains("truncated") })
+        // The eighth crosses it: one batch truncates the oldest five,
+        // leaving about 48k stale excess, near the 40k low water mark,
+        // instead of truncating one result per round from here on.
+        val above = ContextHygiene.shrinkToolResults((1..8).map { dump(it) } + recent)
+        assertEquals(5, above.count { it.text.contains("truncated") })
+        assertTrue(above[0].text.contains("read_tool_output"))
+        assertTrue(above[0].text.contains("tool_call_id=\"c1\""))
+        assertTrue(above[0].text.startsWith("dump-1-"))
+        assertEquals("keep-1", above[8].text)
+    }
+
+    @Test
+    fun `batch removal is quantized to high low spans`() {
+        val high = ContextHygiene.STALE_HIGH_WATER_CHARS
+        val low = ContextHygiene.STALE_LOW_WATER_CHARS
+        assertEquals(0L, ContextHygiene.batchRemoval(high, high, low))
+        assertEquals(high - low, ContextHygiene.batchRemoval(high + 1, high, low))
+        assertEquals(high - low, ContextHygiene.batchRemoval(high + (high - low), high, low))
+        assertEquals(2 * (high - low), ContextHygiene.batchRemoval(high + (high - low) + 1, high, low))
+    }
+
+    @Test
+    fun `newest tool batch is never shrunk however large`() {
+        val calls = (1..10).map { com.androidharness.app.core.ToolCallData("b$it", "shell", "{}") }
+        val batch = calls.map {
+            ChatMessage(role = Role.TOOL, text = "batch-" + "y".repeat(200_000),
+                toolCallId = it.id, toolName = "shell")
         }
-        val out = ContextHygiene.shrinkToolResults(listOf(user, stale) + filler + recent)
-        assertTrue(out[1].text.contains("truncated"))
-        assertTrue(out[1].text.contains("read_tool_output"))
-        assertTrue(out[1].text.contains("tool_call_id=\"old\""))
-        assertTrue(out[1].text.startsWith("START-"))
-        assertTrue(out[1].text.endsWith("-END"))
-        assertTrue(out[1].text.length < stale.text.length)
-        assertEquals("keep-1", out[1 + ContextHygiene.TRUNCATION_STEP].text)
+        val history = (1..8).map { dump(it) } +
+            ChatMessage(role = Role.ASSISTANT, toolCalls = calls) + batch
+        val out = ContextHygiene.shrinkToolResults(history)
+        // Older stale dumps batch-truncate; every batch result is verbatim.
+        assertTrue(out.take(8).any { it.text.contains("truncated") })
+        assertEquals(batch.map { it.text }, out.takeLast(10).map { it.text })
     }
 
     @Test
@@ -121,44 +163,37 @@ class ContextHygieneTest {
         assertEquals("fresh", out[2].text)
     }
 
+    private fun imgTool(i: Int, base64Chars: Int = 8) = ChatMessage(
+        role = Role.TOOL, text = "result $i", toolCallId = "c$i",
+        toolName = "read_image",
+        imageData = listOf(ImageData("image/png", "b".repeat(base64Chars))),
+        images = listOf(ImageRef("img-$i.png", "image/png")),
+    )
+
     @Test
-    fun `evicts older images when exceeding maxImages cap`() {
-        val img = com.androidharness.app.core.ImageData("image/png", "b64")
-        val history = (1..6).map { i ->
-            ChatMessage(
-                role = Role.TOOL,
-                text = "result $i",
-                toolCallId = "c$i",
-                toolName = "read_image",
-                imageData = listOf(img),
-            )
-        }
-        val out = ContextHygiene.shrinkToolResults(history, maxImages = 2)
-        // Only the last 2 messages retain imageData; older 4 are evicted
-        assertEquals(0, out[0].imageData.size)
-        assertEquals(0, out[1].imageData.size)
-        assertEquals(0, out[2].imageData.size)
-        assertEquals(0, out[3].imageData.size)
-        assertEquals(1, out[4].imageData.size)
-        assertEquals(1, out[5].imageData.size)
-        // Text is preserved
+    fun `evicts older images in one stepped batch beyond the quota`() {
+        // Quota 2 plus one full IMAGE_STEP batch: the batch is evicted.
+        val count = 2 + ContextHygiene.IMAGE_STEP
+        val out = ContextHygiene.shrinkToolResults((1..count).map { imgTool(it) }, maxImages = 2)
+        assertEquals(2, out.sumOf { it.imageData.size })
+        assertEquals(1, out[count - 2].imageData.size)
+        assertEquals(1, out[count - 1].imageData.size)
         assertEquals("result 1", out[0].text)
+        // Below one full step beyond quota, nothing is evicted yet.
+        val below = ContextHygiene.shrinkToolResults((1..6).map { imgTool(it) }, maxImages = 2)
+        assertEquals(6, below.sumOf { it.imageData.size })
     }
 
     @Test
-    fun `prefix bytes stable across rounds until truncation step boundary`() {
-        fun tool(i: Int) = ChatMessage(
-            role = Role.TOOL, text = "dump-$i-" + "x".repeat(20_000),
-            toolCallId = "c$i", toolName = "shell",
-        )
-        // Start just after a step boundary: stale count is a multiple of step.
-        val baseCount = ContextHygiene.RECENT_FULL_TOOLS + ContextHygiene.TRUNCATION_STEP
-        var history = (1..baseCount).map(::tool)
+    fun `prefix bytes stable across rounds until the next high water crossing`() {
+        // Eight stale dumps cross the high water mark and batch-truncate
+        // five. Appending one result per round must not rewrite earlier
+        // bytes until stale excess crosses the next span boundary.
+        var history = (1..(ContextHygiene.RECENT_FULL_TOOLS + 8)).map { dump(it) }
         var previous = ContextHygiene.shrinkToolResults(history)
-        // Append one tool result per round; earlier model-facing bytes must
-        // not change until the next step boundary.
-        for (round in 1 until ContextHygiene.TRUNCATION_STEP) {
-            history = history + tool(baseCount + round)
+        assertEquals(5, previous.count { it.text.contains("truncated") })
+        for (round in 1..4) {
+            history = history + dump(history.size + 1)
             val out = ContextHygiene.shrinkToolResults(history)
             assertEquals(
                 "round $round rewrote deep history",
@@ -167,51 +202,92 @@ class ContextHygieneTest {
             )
             previous = out
         }
-        // Crossing the boundary truncates the next batch in one rewrite.
-        history = history + tool(baseCount + ContextHygiene.TRUNCATION_STEP)
+        // Crossing the next boundary truncates the next batch at once.
+        history = history + dump(history.size + 1)
         val crossed = ContextHygiene.shrinkToolResults(history)
-        val truncated = crossed.count { it.text.contains("truncated") }
-        assertEquals(2 * ContextHygiene.TRUNCATION_STEP, truncated)
+        assertEquals(10, crossed.count { it.text.contains("truncated") })
+    }
+
+    @Test
+    fun `shrunk working copy and DB reload derive the same boundary`() {
+        val full = (1..(ContextHygiene.RECENT_FULL_TOOLS + 8)).map { dump(it) }
+        val working = ContextHygiene.shrinkToolResults(full)
+        // Two more rounds append to both copies; the working copy holds
+        // truncated text, the reload holds full text, and the marker
+        // lengths must make the boundaries agree byte for byte.
+        val appended = listOf(dump(100), dump(101))
+        val fromWorking = ContextHygiene.shrinkToolResults(working + appended)
+        val fromReload = ContextHygiene.shrinkToolResults(full + appended)
+        assertEquals(fromReload.map { it.text }, fromWorking.map { it.text })
     }
 
     @Test
     fun `image eviction is stepped and prefix stable between boundaries`() {
-        fun imgTool(i: Int) = ChatMessage(
-            role = Role.TOOL, text = "result $i", toolCallId = "c$i",
-            toolName = "read_image",
-            imageData = listOf(com.androidharness.app.core.ImageData("image/png", "b64-$i")),
-        )
-        // Quota plus one full IMAGE_STEP batch: the batch is evicted.
         val step = ContextHygiene.IMAGE_STEP
-        var history = (1..(2 + step)).map(::imgTool)
+        var history = (1..(2 + step)).map { imgTool(it) }
         var previous = ContextHygiene.shrinkToolResults(history, maxImages = 2)
         assertEquals(2, previous.sumOf { it.imageData.size })
-        // One more image: excess is not a full step, nothing newly evicted,
-        // earlier bytes identical (append-only).
         history = history + imgTool(3 + step)
         val out = ContextHygiene.shrinkToolResults(history, maxImages = 2)
         assertEquals(previous.map { it.text to it.imageData }, out.dropLast(1).map { it.text to it.imageData })
         assertEquals(3, out.sumOf { it.imageData.size })
-        // Filling the step crosses the boundary: batch eviction to quota.
         for (i in 4 + step..2 + 2 * step) history = history + imgTool(i)
         val crossed = ContextHygiene.shrinkToolResults(history, maxImages = 2)
         assertEquals(2, crossed.sumOf { it.imageData.size })
     }
 
     @Test
-    fun `hard cap truncates huge stale dumps before step boundary`() {
-        val huge = (1..3).map { i ->
-            ChatMessage(
-                role = Role.TOOL, text = "huge-$i-" + "x".repeat(200_000),
-                toolCallId = "h$i", toolName = "shell",
-            )
-        }
-        val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
-            ChatMessage(role = Role.TOOL, text = "keep-$i", toolCallId = "n$i", toolName = "grep")
-        }
-        val out = ContextHygiene.shrinkToolResults(huge + recent)
-        // 600k stale chars exceeds the cap, so the batch truncates now
-        // instead of waiting for 10 stale dumps.
-        assertTrue(out.take(3).all { it.text.contains("truncated") })
+    fun `evicted working copy and DB reload derive the same image boundary`() {
+        val full = (1..(2 + ContextHygiene.IMAGE_STEP)).map { imgTool(it) }
+        val working = ContextHygiene.shrinkToolResults(full, maxImages = 2)
+        assertEquals(2, working.sumOf { it.imageData.size })
+        val appended = listOf(imgTool(100), imgTool(101))
+        val fromWorking = ContextHygiene.shrinkToolResults(working + appended, maxImages = 2)
+        val fromReload = ContextHygiene.shrinkToolResults(full + appended, maxImages = 2)
+        assertEquals(
+            fromReload.map { it.text to it.imageData.size },
+            fromWorking.map { it.text to it.imageData.size },
+        )
+    }
+
+    @Test
+    fun `older image bytes evict in one high low batch`() {
+        // Eight older images of 300k base64 chars: 2.4M total passes
+        // the 2M high water mark, so one batch evicts the oldest four
+        // (1.2M removed, remainder near the 1M low mark), even though
+        // the count step alone would evict nothing yet.
+        val history = (1..8).map { imgTool(it, base64Chars = 300_000) }
+        val out = ContextHygiene.shrinkToolResults(history, maxImages = 2)
+        assertEquals(4, out.sumOf { it.imageData.size })
+        assertEquals(listOf(0, 0, 0, 0, 1, 1, 1, 1), out.map { it.imageData.size })
+        // A small append below the next crossing rewrites nothing.
+        val appended = ContextHygiene.shrinkToolResults(history + imgTool(9, base64Chars = 1_000), maxImages = 2)
+        assertEquals(out.map { it.imageData.size }, appended.dropLast(1).map { it.imageData.size })
+        // The already-evicted working copy derives the same boundary.
+        val fromWorking = ContextHygiene.shrinkToolResults(out + imgTool(9, base64Chars = 1_000), maxImages = 2)
+        assertEquals(appended.map { it.imageData.size }, fromWorking.map { it.imageData.size })
+    }
+
+    @Test
+    fun `tool text beyond the storage cap is clamped to the DB form`() {
+        val huge = ChatMessage(role = Role.TOOL, text = "z".repeat(300_000),
+            toolCallId = "big", toolName = "shell")
+        val out = ContextHygiene.shrinkToolResults(listOf(huge)).single()
+        assertEquals(com.androidharness.app.data.clampForStorage(huge.text), out.text)
+        // Reloading the DB form and shrinking again changes nothing.
+        assertEquals(out.text, ContextHygiene.shrinkToolResults(listOf(out)).single().text)
+    }
+
+    @Test
+    fun `diagnostics labels are unchanged`() {
+        val history = (1..(ContextHygiene.RECENT_FULL_TOOLS + 8)).map { dump(it) }
+        assertEquals("shrink",
+            CachePrefixLogger.hygieneChangeLabel(history, ContextHygiene.shrinkToolResults(history)))
+        val images = (1..(2 + ContextHygiene.IMAGE_STEP)).map { imgTool(it) }
+        assertEquals("imageEvicted",
+            CachePrefixLogger.hygieneChangeLabel(images, ContextHygiene.shrinkToolResults(images, maxImages = 2)))
+        val calm = (1..3).map { dump(it, chars = 100) }
+        assertEquals(null,
+            CachePrefixLogger.hygieneChangeLabel(calm, ContextHygiene.shrinkToolResults(calm)))
     }
 }

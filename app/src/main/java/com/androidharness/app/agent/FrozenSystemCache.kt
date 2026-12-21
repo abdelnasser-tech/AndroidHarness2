@@ -1,7 +1,10 @@
 package com.androidharness.app.agent
 
+import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
-import java.util.Collections
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Every input that determines the STABLE system prompt bytes.
@@ -53,8 +56,16 @@ data class SystemKeyInputs(
  * behind it at uncached rates (measured 2.52% hit on request 1 of a turn
  * before this, 9,844 of 390,684 tokens).
  *
- * In-memory only, LRU-bounded, multi-entry per session. Process death
- * rebuilds once; persisting snapshots on disk is deferred.
+ * Multi-entry per session keyed by input hash: toggling a setting back and
+ * forth reuses the earlier snapshot instead of rebuilding (and
+ * re-snapshotting AGENTS.md, memory and the repo map) each time. When [dir]
+ * is set, entries also persist on disk under a hash of the session id, so
+ * the exact bytes survive process death and are reused whenever the key
+ * inputs are unchanged. A real input change builds a new entry and keeps
+ * the old one for a toggle back. Disk use is bounded by session count,
+ * entries per session, entry size, and total bytes, evicting least
+ * recently used entries first and never the entry just written.
+ *
  * Call [invalidate] on session deletion only. Compaction must NOT
  * invalidate: it rewrites history, not system inputs, and rebuilding
  * would re-snapshot AGENTS.md, memory, and the repo map into different
@@ -63,19 +74,39 @@ data class SystemKeyInputs(
  * [SystemKeyInputs] field actually changes, which is the only rebuild
  * trigger compaction-era code needs.
  */
-class FrozenSystemCache {
+class FrozenSystemCache(
+    private val dir: File? = null,
+    private val maxSessions: Int = MAX_SESSIONS,
+    private val maxEntriesPerSession: Int = MAX_ENTRIES_PER_SESSION,
+    private val maxEntryBytes: Long = MAX_ENTRY_BYTES,
+    private val maxTotalBytes: Long = MAX_TOTAL_BYTES,
+) {
+    init {
+        require(maxSessions > 0 && maxEntriesPerSession > 0)
+        require(maxEntryBytes > 0 && maxTotalBytes > 0)
+    }
 
-    // Multi-entry per session keyed by input hash: toggling a setting
-    // back and forth reuses the earlier snapshot instead of rebuilding
-    // (and re-snapshotting AGENTS.md, memory and the repo map) each time.
-    private val entries: MutableMap<String, LinkedHashMap<String, String>> =
-        Collections.synchronizedMap(
-            object : LinkedHashMap<String, LinkedHashMap<String, String>>(16, 0.75f, true) {
-                override fun removeEldestEntry(
-                    eldest: Map.Entry<String, LinkedHashMap<String, String>>,
-                ) = size > MAX_SESSIONS
-            },
-        )
+    private val lock = Any()
+
+    // Access-ordered so the eldest session is the least recently used.
+    private val entries = object : LinkedHashMap<String, LinkedHashMap<String, String>>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, LinkedHashMap<String, String>>,
+        ) = size > maxSessions
+    }
+
+    // Bumped on invalidate so a build that was in flight across a session
+    // deletion cannot resurrect the deleted snapshot in memory or on disk.
+    private var globalGeneration = 0L
+    private val generations = object : LinkedHashMap<String, Long>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>) = size > 256
+    }
+
+    private fun generation(sessionId: String): Pair<Long, Long> =
+        synchronized(lock) { globalGeneration to (generations[sessionId] ?: 0L) }
+
+    private fun generationCurrent(sessionId: String, expected: Pair<Long, Long>): Boolean =
+        generation(sessionId) == expected
 
     suspend fun getOrBuild(
         sessionId: String,
@@ -83,34 +114,210 @@ class FrozenSystemCache {
         build: suspend () -> String,
     ): String {
         val key = buildKey(inputs)
-        synchronized(entries) { entries[sessionId]?.get(key)?.let { return it } }
+        val expectedGeneration = generation(sessionId)
+        synchronized(lock) { entries[sessionId]?.get(key)?.let { return it } }
+
+        if (dir != null) {
+            val fromDisk = withContext(Dispatchers.IO) { readDisk(sessionId, key) }
+            if (fromDisk != null && generationCurrent(sessionId, expectedGeneration)) {
+                synchronized(lock) {
+                    val byKey = entries.getOrPut(sessionId) { LinkedHashMap() }
+                    byKey[key]?.let { return it }
+                    byKey[key] = fromDisk
+                    trimMemory(byKey)
+                }
+                return fromDisk
+            }
+        }
+
         val text = build()
         // A concurrent build for the same inputs may have landed while
         // this one ran. First text wins, so every caller in the session
         // sends byte-identical system bytes instead of flip-flopping
         // between two snapshots of the same inputs.
-        synchronized(entries) {
+        val winner = synchronized(lock) {
+            if (!generationCurrentLocked(sessionId, expectedGeneration)) return@synchronized null
             val byKey = entries.getOrPut(sessionId) { LinkedHashMap() }
-            byKey[key]?.let { return it }
+            byKey[key]?.let { return@synchronized it }
             byKey[key] = text
-            while (byKey.size > MAX_ENTRIES_PER_SESSION) {
-                byKey.remove(byKey.keys.first())
+            trimMemory(byKey)
+            text
+        } ?: return text
+        if (winner === text && dir != null) {
+            withContext(Dispatchers.IO) { writeDisk(sessionId, key, text, expectedGeneration) }
+        }
+        return winner
+    }
+
+    private fun generationCurrentLocked(sessionId: String, expected: Pair<Long, Long>): Boolean =
+        globalGeneration == expected.first && (generations[sessionId] ?: 0L) == expected.second
+
+    private fun trimMemory(byKey: LinkedHashMap<String, String>) {
+        while (byKey.size > maxEntriesPerSession) {
+            byKey.remove(byKey.keys.first())
+        }
+    }
+
+    /** Session deletion only. Drops memory and disk entries for [sessionId]. */
+    fun invalidate(sessionId: String) {
+        synchronized(lock) {
+            entries.remove(sessionId)
+            generations[sessionId] = (generations[sessionId] ?: 0L) + 1
+        }
+        dir?.let { runCatching { sessionDir(it, sessionId).deleteRecursively() } }
+    }
+
+    fun invalidateAll() {
+        synchronized(lock) {
+            entries.clear()
+            generations.clear()
+            globalGeneration++
+        }
+        dir?.let { root -> runCatching { root.listFiles()?.forEach { it.deleteRecursively() } } }
+    }
+
+    internal fun size(): Int = synchronized(lock) { entries.size }
+
+    internal fun diskEntryCount(): Int {
+        val root = dir ?: return 0
+        return sessionDirs(root).sumOf { session ->
+            session.listFiles()?.count { ENTRY_NAME.matches(it.name) } ?: 0
+        }
+    }
+
+    private fun sessionDir(root: File, sessionId: String): File = File(root, sha256(sessionId))
+
+    private fun entryFile(root: File, sessionId: String, key: String): File =
+        File(sessionDir(root, sessionId), "$key.frozen")
+
+    /**
+     * File format version 1: one header line, then the exact UTF-8 payload.
+     * The header carries payload length and SHA-256 so a torn or corrupt
+     * entry is detected and rebuilt instead of being reused as wrong bytes.
+     */
+    private fun readDisk(sessionId: String, key: String): String? {
+        val root = dir ?: return null
+        val file = entryFile(root, sessionId, key)
+        return runCatching {
+            if (!file.isFile) return null
+            if (file.length() > maxEntryBytes + HEADER_SLACK_BYTES) {
+                file.delete()
+                return null
+            }
+            val bytes = file.readBytes()
+            val newline = bytes.indexOf('\n'.code.toByte())
+            if (newline < 0 || newline > HEADER_SLACK_BYTES) {
+                file.delete()
+                return null
+            }
+            val header = String(bytes, 0, newline, Charsets.US_ASCII).split(' ')
+            val payload = bytes.copyOfRange(newline + 1, bytes.size)
+            val valid = header.size == 3 && header[0] == FORMAT &&
+                header[1].toLongOrNull() == payload.size.toLong() &&
+                header[2] == sha256(payload)
+            if (!valid) {
+                file.delete()
+                return null
+            }
+            file.setLastModified(System.currentTimeMillis())
+            String(payload, Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    private fun writeDisk(
+        sessionId: String,
+        key: String,
+        text: String,
+        expectedGeneration: Pair<Long, Long>,
+    ) {
+        val root = dir ?: return
+        val payload = text.toByteArray(Charsets.UTF_8)
+        // Oversized snapshots stay memory-only rather than breaking the
+        // disk bound; they rebuild once after process death.
+        if (payload.size.toLong() > maxEntryBytes) return
+        runCatching {
+            val session = sessionDir(root, sessionId)
+            session.mkdirs()
+            val target = entryFile(root, sessionId, key)
+            val tmp = File(session, "$key.tmp-${System.nanoTime()}")
+            try {
+                FileOutputStream(tmp).use { out ->
+                    out.write("$FORMAT ${payload.size} ${sha256(payload)}\n".toByteArray(Charsets.US_ASCII))
+                    out.write(payload)
+                    out.flush()
+                    out.fd.sync()
+                }
+                synchronized(lock) {
+                    if (!generationCurrentLocked(sessionId, expectedGeneration)) {
+                        tmp.delete()
+                        return@runCatching
+                    }
+                    if (!tmp.renameTo(target)) {
+                        target.delete()
+                        check(tmp.renameTo(target)) { "frozen system rename failed" }
+                    }
+                    target.setLastModified(System.currentTimeMillis())
+                    pruneDisk(root, keep = target)
+                }
+            } finally {
+                tmp.delete()
             }
         }
-        return text
     }
 
-    fun invalidate(sessionId: String) {
-        entries.remove(sessionId)
+    private fun sessionDirs(root: File): List<File> =
+        root.listFiles()?.filter { it.isDirectory && SESSION_DIR_NAME.matches(it.name) }.orEmpty()
+
+    private fun entryFiles(session: File): List<File> =
+        session.listFiles()?.filter { it.isFile && ENTRY_NAME.matches(it.name) }.orEmpty()
+
+    /** Bounded eviction. Caller holds [lock]. [keep] is never evicted. */
+    private fun pruneDisk(root: File, keep: File) {
+        // Stale temp files from a process death mid-write.
+        sessionDirs(root).forEach { session ->
+            session.listFiles()?.filter { it.name.contains(".tmp-") }?.forEach { it.delete() }
+        }
+        // Entries per session, least recently used first.
+        sessionDirs(root).forEach { session ->
+            val files = entryFiles(session).sortedBy { it.lastModified() }.toMutableList()
+            while (files.size > maxEntriesPerSession) {
+                val victim = files.firstOrNull { it != keep } ?: break
+                victim.delete()
+                files.remove(victim)
+            }
+        }
+        // Sessions, by most recent entry in each.
+        var sessions = sessionDirs(root)
+        while (sessions.size > maxSessions) {
+            val victim = sessions
+                .filter { keep.parentFile != it }
+                .minByOrNull { session -> entryFiles(session).maxOfOrNull { it.lastModified() } ?: session.lastModified() }
+                ?: break
+            victim.deleteRecursively()
+            sessions = sessionDirs(root)
+        }
+        // Total bytes across all sessions.
+        while (true) {
+            val files = sessionDirs(root).flatMap { entryFiles(it) }
+            if (files.sumOf { it.length() } <= maxTotalBytes) break
+            val victim = files.filter { it != keep }.minByOrNull { it.lastModified() } ?: break
+            victim.delete()
+        }
+        sessionDirs(root).forEach { session ->
+            if (entryFiles(session).isEmpty() && session != keep.parentFile) session.delete()
+        }
     }
-
-    fun invalidateAll() = entries.clear()
-
-    internal fun size(): Int = entries.size
 
     companion object {
         const val MAX_SESSIONS = 32
         const val MAX_ENTRIES_PER_SESSION = 8
+        const val MAX_ENTRY_BYTES = 2L * 1024 * 1024
+        const val MAX_TOTAL_BYTES = 32L * 1024 * 1024
+
+        private const val FORMAT = "AH2F1"
+        private const val HEADER_SLACK_BYTES = 128
+        private val SESSION_DIR_NAME = Regex("[0-9a-f]{64}")
+        private val ENTRY_NAME = Regex("[0-9a-f]{64}\\.frozen")
 
         /** Length-prefixed fields, SHA-256: no delimiter collisions. */
         fun buildKey(inputs: SystemKeyInputs): String {
@@ -131,8 +338,10 @@ class FrozenSystemCache {
             return sha256(fields.joinToString("") { "${it.length}:${it};" })
         }
 
-        fun sha256(text: String): String =
-            MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+        fun sha256(text: String): String = sha256(text.toByteArray(Charsets.UTF_8))
+
+        internal fun sha256(bytes: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(bytes)
                 .joinToString("") { "%02x".format(it) }
     }
 }

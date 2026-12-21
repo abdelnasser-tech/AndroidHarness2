@@ -30,6 +30,8 @@ data class SessionEntity(
     val projectId: String? = null,
     val compactionSummary: String = "",
     val compactionBefore: Long = 0,
+    /** First retained message id frozen at compaction commit; null on legacy records. */
+    val compactionRetainedId: String? = null,
     /** Plan awaiting user approval; survives process death so the card reappears. */
     val pendingPlan: String? = null,
     val modelSelectionJson: String? = null,
@@ -459,8 +461,8 @@ interface HarnessDao {
     )
     suspend fun addUsage(id: String, input: Long, output: Long, cached: Long, cacheWrite: Long)
 
-    @Query("UPDATE sessions SET compactionSummary = :summary, compactionBefore = :before WHERE id = :id")
-    suspend fun setCompaction(id: String, summary: String, before: Long)
+    @Query("UPDATE sessions SET compactionSummary = :summary, compactionBefore = :before, compactionRetainedId = :retainedId WHERE id = :id")
+    suspend fun setCompaction(id: String, summary: String, before: Long, retainedId: String?)
 
     @Query("UPDATE sessions SET pendingPlan = :plan WHERE id = :id")
     suspend fun setPendingPlan(id: String, plan: String?)
@@ -510,6 +512,12 @@ interface HarnessDao {
 
     @Query("SELECT * FROM messages WHERE sessionId = :sessionId AND createdAt >= :since ORDER BY createdAt ASC, rowid ASC")
     suspend fun messagesSince(sessionId: String, since: Long): List<MessageEntity>
+
+    /** Retained tail from the frozen boundary message id onward, in conversation order. */
+    @Query("SELECT * FROM messages WHERE sessionId = :sessionId AND rowid >= " +
+        "(SELECT rowid FROM messages WHERE sessionId = :sessionId AND id = :messageId) " +
+        "ORDER BY createdAt ASC, rowid ASC")
+    suspend fun messagesFromId(sessionId: String, messageId: String): List<MessageEntity>
 
     @Query("SELECT MIN(createdAt) FROM messages WHERE sessionId = :sessionId AND createdAt >= :since")
     suspend fun firstMessageSince(sessionId: String, since: Long): Long?
@@ -919,13 +927,23 @@ interface HarnessDao {
         ChatAnswerVersionEntity::class,
         SavedAnswerEntity::class,
     ],
-    version = 30,
+    version = 31,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): HarnessDao
 
     companion object {
+        /**
+         * Additive only: one nullable column freezing the retained
+         * tail boundary message id at compaction commit. Legacy rows
+         * keep NULL and fall back to the timestamp boundary.
+         */
+        val MIGRATION_30_31 = object : androidx.room.migration.Migration(30, 31) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sessions ADD COLUMN compactionRetainedId TEXT")
+            }
+        }
         /**
          * Additive only: six nullable/defaulted columns plus one index on
          * usage_events. No table rebuild, no data rewrite, old rows keep

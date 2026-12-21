@@ -151,8 +151,15 @@ class ImageStore(private val context: Context) {
     /** Removes an imported image (e.g. an attachment the user un-picked before sending). */
     fun delete(name: String) {
         if (name != File(name).name) return
-        runCatching { File(dir, name).delete(); originalFile(name).delete(); File(File(dir, "text"), "$name.txt").delete() }
+        runCatching {
+            File(dir, name).delete(); originalFile(name).delete()
+            File(File(dir, "text"), "$name.txt").delete()
+            VisionDescriptions(dir).deleteFor(name)
+        }
     }
+
+    /** Drops cached Vision descriptions mentioning a now-unreferenced image. */
+    internal fun deleteVisionDescriptions(name: String) = VisionDescriptions(dir).deleteFor(name)
 
     /** Resolves a persisted image reference to bytes for provider requests. */
     fun resolve(ref: com.androidharness.app.core.ImageRef): com.androidharness.app.core.ImageData? {

@@ -65,6 +65,13 @@ class AnthropicProvider(
             put("stream", true)
             // Anthropic caps temperature at 1.0.
             options.temperature?.let { put("temperature", it.coerceIn(0.0, 1.0)) }
+            // Thinking configuration and resolved effort are rendered
+            // into the prompt by Anthropic: changing either can
+            // invalidate message cache breakpoints (tools and system
+            // too on some models). The resolved values are sent exactly
+            // as resolved, never normalized, so an unchanged setting
+            // keeps byte-identical requests and a changed one writes a
+            // fresh cache under the new configuration.
             when (thinking.spec.style) {
                 com.androidharness.app.agent.ThinkingSpecs.Style.ADAPTIVE -> {
                     putJsonObject("thinking") {
@@ -105,6 +112,13 @@ class AnthropicProvider(
                 it.name + it.description + it.parametersJson.toString()
             })
             val systemTokens = estimateTokens(systemPrompt)
+            // Breakpoints already spent on tools and system, so the
+            // message markers (rolling, intermediates, anchor) stay
+            // inside the 4-breakpoint request budget.
+            val reservedBreakpoints =
+                (if (writeBreakpoints && tools.isNotEmpty() && toolsTokens >= minCacheTokens) 1 else 0) +
+                (if (writeBreakpoints && systemPrompt.isNotBlank() &&
+                    toolsTokens + systemTokens >= minCacheTokens) 1 else 0)
             if (systemPrompt.isNotBlank()) putJsonArray("system") {
                 add(buildJsonObject {
                     put("type", "text")
@@ -132,7 +146,8 @@ class AnthropicProvider(
                     anchorTtl1h = stableTtl1h,
                     explicitTtl5m = metaMessages,
                     minPrefixTokens = minCacheTokens,
-                    prefixTokensBeforeMessages = toolsTokens + systemTokens) else serialized).forEach { add(it) }
+                    prefixTokensBeforeMessages = toolsTokens + systemTokens,
+                    reservedBreakpoints = reservedBreakpoints) else serialized).forEach { add(it) }
             }
             if (tools.isNotEmpty()) {
                 // Preserve caller order: DeferredTools appends loaded schemas; re-sorting inserts mid-list and breaks prompt cache prefix.
@@ -318,17 +333,48 @@ class AnthropicProvider(
     // ------------------------------------------------------------------
 
     /**
-     * Places the conversation cache breakpoints (Anthropic allows 4 in total;
-     * system prompt and tool schemas already carry two).
+     * Places the conversation cache breakpoints within the 4-breakpoint
+     * request budget; [reservedBreakpoints] is how many the caller
+     * already placed on tools and system.
      *
-     * 1. A ROLLING breakpoint on the final message. Every request writes the
-     *    whole conversation-so-far into the cache; the next request appends
-     *    new messages and reads that entry back for the entire prefix. This is
-     *    what keeps hit rates in the high 90s on long sessions.
-     * 2. A STABLE breakpoint on the first user message. If the rolling entry
-     *    expires (~5 min idle), the prefix up to the first user message stays
-     *    cached, so a stale session degrades to a partial hit instead of a
-     *    full miss.
+     * 1. A ROLLING breakpoint on the final message. Every request writes
+     *    the whole conversation-so-far into the cache; the next request
+     *    appends new messages and reads that entry back for the entire
+     *    prefix. This is what keeps hit rates in the high 90s on long
+     *    sessions.
+     * 2. INTERMEDIATE breakpoints when the rolling breakpoint sits 20 or
+     *    more blocks past the previous breakpoint. Anthropic cache reads
+     *    look back at most 20 block positions from a breakpoint (the
+     *    breakpoint itself counts as the first; a run of consecutive
+     *    tool_use or tool_result blocks counts as one position), and
+     *    writes happen only at breakpoints, so a turn that appends 20+
+     *    blocks (a long tool loop) pushes the prior write outside the
+     *    rolling window and the whole prefix misses. Intermediates step
+     *    back 19 positions at a time from the rolling breakpoint, so
+     *    each lookback window touches the next and the chain reaches
+     *    the prior write. They are placed from the start, before they
+     *    are needed, because a breakpoint added only after the gap
+     *    exists has no earlier write to find.
+     * 3. A STABLE anchor on the first user message, when the budget
+     *    allows it after rolling and any intermediates. If the rolling
+     *    entry expires (~5 min idle), the prefix up to the first user
+     *    message stays cached, so a stale session degrades to a partial
+     *    hit instead of a full miss. On a long history with tools and
+     *    system markers placed (budget 2 for messages), the anchor is
+     *    the one dropped: an intermediate near the rolling breakpoint
+     *    protects the far larger prefix.
+     *
+     * Thinking and effort awareness: Anthropic renders the thinking
+     * configuration and resolved effort into the prompt, so changing
+     * either between requests can invalidate message breakpoints (and
+     * on some models tools and system too); sending the model default
+     * effort explicitly equals omitting it. Nothing here can preserve a
+     * cache across such a change, so breakpoints are simply written
+     * again under the new configuration, and callers that replay a
+     * captured request (keepalive, warm aside) must replay its exact
+     * thinking and effort, which they do from captured options.
+     * (platform.claude.com/docs/en/build-with-claude/prompt-caching and
+     * /thinking, checked 2026-12-21.)
      */
     internal fun applyCacheBreakpoints(
         messages: List<JsonObject>,
@@ -338,6 +384,7 @@ class AnthropicProvider(
         explicitTtl5m: Boolean = false,
         minPrefixTokens: Int = 0,
         prefixTokensBeforeMessages: Int = 0,
+        reservedBreakpoints: Int = 2,
     ): List<JsonObject> {
         if (messages.isEmpty()) return messages
         val last = (messages.lastIndex - ephemeralTailCount).coerceAtLeast(0)
@@ -350,17 +397,100 @@ class AnthropicProvider(
                 messages[i]["role"]?.jsonPrimitive?.contentOrNull == "user" &&
                 !isCompactionNote(messages[i]) && hasCacheableBlock(messages[i])
         } ?: -1
-        fun prefixTokensThrough(index: Int): Int =
-            prefixTokensBeforeMessages + messages.take(index + 1).sumOf { estimateTokens(it.toString()) }
-        return messages.mapIndexed { index, msg ->
-            when {
-                index == rolling && prefixTokensThrough(index) >= minPrefixTokens ->
-                    withCacheBreakpoint(msg, skipLastBlocks = if (index == last) tailMergedLastBlocks else 0,
-                        explicitTtl5m = explicitTtl5m)
-                index == firstUser && prefixTokensThrough(index) >= minPrefixTokens ->
-                    withCacheBreakpoint(msg, ttl1h = anchorTtl1h, explicitTtl5m = explicitTtl5m)
-                else -> msg
+
+        // Flatten blocks up to the rolling message into lookback
+        // positions. Thinking and blank blocks occupy positions but
+        // cannot carry a marker; consecutive tool_use / tool_result
+        // blocks collapse into one position, per Anthropic docs.
+        data class BlockRef(val message: Int, val block: Int, val position: Int, val eligible: Boolean)
+        val blocks = mutableListOf<BlockRef>()
+        var position = -1
+        var previousRunType: String? = null
+        for (index in 0..rolling) {
+            val skipLast = if (index == last) tailMergedLastBlocks else 0
+            when (val content = messages[index]["content"]) {
+                is JsonPrimitive -> {
+                    position++
+                    previousRunType = null
+                    blocks += BlockRef(index, -1, position,
+                        eligible = content.content.isNotBlank() && skipLast == 0)
+                }
+                is JsonArray -> {
+                    content.forEachIndexed { blockIndex, el ->
+                        val type = (el as? JsonObject)?.get("type")?.jsonPrimitive?.contentOrNull
+                        // Run collapsing is documented for the Claude API
+                        // only; Meta Messages (explicit 5m TTL) counts raw
+                        // blocks, the conservative reading.
+                        val runType = if (explicitTtl5m) null
+                            else type?.takeIf { it == "tool_use" || it == "tool_result" }
+                        if (runType == null || runType != previousRunType) position++
+                        previousRunType = runType
+                        val eligible = el is JsonObject &&
+                            type !in setOf("thinking", "redacted_thinking") &&
+                            !(type == "text" &&
+                                el["text"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()) &&
+                            blockIndex < content.size - skipLast
+                        blocks += BlockRef(index, blockIndex, position, eligible)
+                    }
+                }
+                else -> Unit
             }
+        }
+        fun lastEligible(message: Int): BlockRef? =
+            blocks.lastOrNull { it.message == message && it.eligible }
+        val rollingBlock = lastEligible(rolling) ?: return messages
+        val anchorBlock = if (firstUser >= 0) lastEligible(firstUser) else null
+
+        val cumulativeTokens = IntArray(messages.size)
+        var running = prefixTokensBeforeMessages
+        messages.forEachIndexed { index, msg ->
+            running += estimateTokens(msg.toString())
+            cumulativeTokens[index] = running
+        }
+        fun longEnough(block: BlockRef): Boolean =
+            cumulativeTokens[block.message] >= minPrefixTokens
+
+        val budget = (4 - reservedBreakpoints).coerceIn(1, 4)
+        // message index -> (block index, ttl1h) marks, in placement order.
+        val marks = mutableMapOf<Int, MutableList<Pair<Int, Boolean>>>()
+        fun mark(block: BlockRef, ttl1h: Boolean) {
+            val list = marks.getOrPut(block.message) { mutableListOf() }
+            if (list.none { it.first == block.block }) list += block.block to ttl1h
+        }
+        fun markCount(): Int = marks.values.sumOf { it.size }
+
+        if (longEnough(rollingBlock)) mark(rollingBlock, ttl1h = false)
+        val gapPastAnchor = rollingBlock.position - (anchorBlock?.position ?: -1)
+        // A prior write 20 positions back is already outside the
+        // 20-position lookback (breakpoint plus 19 behind it).
+        val needsIntermediate = gapPastAnchor >= 20
+        // The anchor survives only when no intermediate is needed, or
+        // the budget still has a slot after rolling plus intermediates.
+        val keepAnchor = anchorBlock != null && (!needsIntermediate || budget >= 3)
+        if (needsIntermediate) {
+            val floor = if (keepAnchor) anchorBlock!!.position else -1
+            var target = rollingBlock.position - 19
+            while (target > floor && markCount() < budget - if (keepAnchor) 1 else 0) {
+                val candidate = blocks.lastOrNull {
+                    it.eligible && it.position <= target && it.position > floor &&
+                        it.position < rollingBlock.position
+                } ?: break
+                if (!longEnough(candidate)) break
+                mark(candidate, ttl1h = false)
+                target = candidate.position - 19
+            }
+        }
+        if (keepAnchor && anchorBlock != null && markCount() < budget && longEnough(anchorBlock)) {
+            mark(anchorBlock, ttl1h = anchorTtl1h)
+        }
+        if (marks.isEmpty()) return messages
+        return messages.mapIndexed { index, msg ->
+            var marked = msg
+            marks[index]?.forEach { (block, ttl1h) ->
+                marked = withCacheBreakpoint(marked, blockIndex = block,
+                    ttl1h = ttl1h, explicitTtl5m = explicitTtl5m)
+            }
+            marked
         }
     }
 
@@ -423,9 +553,13 @@ class AnthropicProvider(
         if (ttl1h) put("ttl", "1h") else if (explicitTtl5m) put("ttl", "5m")
     }
 
-    /** Returns [msg] with `cache_control: ephemeral` on its last cacheable block. */
+    /**
+     * Returns [msg] with `cache_control: ephemeral` on its last cacheable
+     * block, or on [blockIndex] when a specific intermediate block was
+     * chosen. A block that already carries a marker keeps it.
+     */
     internal fun withCacheBreakpoint(msg: JsonObject, skipLastBlocks: Int = 0, ttl1h: Boolean = false,
-        explicitTtl5m: Boolean = false): JsonObject {
+        explicitTtl5m: Boolean = false, blockIndex: Int? = null): JsonObject {
         val content = msg["content"] ?: return msg
         val marked: JsonElement = when (content) {
             is JsonPrimitive -> if (skipLastBlocks > 0 || content.content.isBlank()) return msg else buildJsonArray {
@@ -438,15 +572,17 @@ class AnthropicProvider(
 
             is JsonArray -> {
                 // Anthropic rejects cache_control on thinking blocks; anchor on
-                // the last ordinary block (text / tool_use / tool_result / image).
+                // the last ordinary block (text / tool_use / tool_result / image),
+                // or on the exact intermediate block chosen by the caller.
                 val eligibleUntil = content.size - skipLastBlocks
-                val anchor = (eligibleUntil - 1 downTo 0).firstOrNull { i ->
-                    val el = content[i]
-                    el is JsonObject &&
-                        el["type"]?.jsonPrimitive?.contentOrNull !in setOf("thinking", "redacted_thinking") &&
-                        !(el["type"]?.jsonPrimitive?.contentOrNull == "text" &&
-                            el["text"]?.jsonPrimitive?.contentOrNull.isNullOrBlank())
-                } ?: -1
+                val anchor = blockIndex?.takeIf { it in 0 until eligibleUntil }
+                    ?: (eligibleUntil - 1 downTo 0).firstOrNull { i ->
+                        val el = content[i]
+                        el is JsonObject &&
+                            el["type"]?.jsonPrimitive?.contentOrNull !in setOf("thinking", "redacted_thinking") &&
+                            !(el["type"]?.jsonPrimitive?.contentOrNull == "text" &&
+                                el["text"]?.jsonPrimitive?.contentOrNull.isNullOrBlank())
+                    } ?: -1
                 if (anchor < 0) return msg
                 JsonArray(content.mapIndexed { i, el ->
                     if (i == anchor && el is JsonObject && !el.containsKey("cache_control")) {

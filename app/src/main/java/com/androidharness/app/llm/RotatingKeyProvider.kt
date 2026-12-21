@@ -5,14 +5,34 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.takeWhile
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
 
-/** Rotation is per request. Recovery is bounded and stops as soon as any answer/tool output exists. */
+/**
+ * Saved-key selection with cache-locality stickiness.
+ *
+ * Non-Meta rotating pools: a sticky scope of provider + endpoint + wire
+ * + model + routing class + session identity always starts on the same
+ * key, so retries and later turns of one session keep whatever
+ * key-scoped prompt cache the first turn warmed instead of round-robining
+ * onto a cold key every request. A new scope is assigned by a stable
+ * hash of the scope, which spreads distinct sessions/classes/models
+ * across the pool without any cursor state. When an attempt succeeds,
+ * including after failover to another key, that key id is learned as
+ * the scope's last-successful key and persisted in [CacheStateStore],
+ * so the next request, and the next process, start there directly.
+ * Only the key id is persisted; the scope is hashed before storage, so
+ * no session id or key value is ever written.
+ *
+ * Rotation off keeps the old contract: start at the first enabled key,
+ * fail over on rejection, learn nothing. Meta is unchanged: rotation
+ * is suppressed above one enabled key to protect prompt-cache locality
+ * (start at the first key, failover still tries the rest) and nothing
+ * is learned or persisted for Meta scopes.
+ *
+ * Recovery is bounded and stops as soon as any answer/tool output exists.
+ */
 class RotatingKeyProvider(
     private val delegate: LlmProvider,
     private val poolFor: suspend (ProviderConfig) -> ProviderKeyPool?,
-    private val cursor: AtomicLong = AtomicLong(),
 ) : LlmProvider {
     override fun streamChat(config: ProviderConfig, apiKey: String, systemPrompt: String, messages: List<ChatMessage>,
         tools: List<ToolSchema>, options: RequestOptions): Flow<StreamEvent> = flow {
@@ -38,24 +58,30 @@ class RotatingKeyProvider(
                 )
             }
         }
-        // Meta: round-robin key rotation defeats prompt-cache locality, so
-        // with >1 enabled key rotation is off by default (start at the first
-        // key every request); rejection failover below still tries the rest.
-        val rotate = pool.rotate && !MetaCacheOrigin.rotationSuppressed(config.baseUrl, enabled.size)
-        val start = if (rotate) Math.floorMod(cursor.getAndIncrement(), enabled.size.toLong()).toInt() else 0
+        // Learn even with a single enabled key, so adding a second key
+        // later does not move existing sessions off the key that warmed
+        // their cache. Meta never learns: its start key stays the first
+        // enabled key exactly as before.
+        val sticky = pool.rotate && !PromptCachePolicy.isMeta(config.baseUrl) &&
+            !PromptCachePolicy.isMetaMessages(config.baseUrl)
+        val scope = if (sticky) stickyScope(config, systemPrompt, options) else null
+        val start = when {
+            scope != null -> stickyStart(scope, enabled)
+            else -> 0
+        }
         // One group per turn keeps every rotated attempt together in the debug console.
         val debugGroup = options.debugGroup ?: java.util.UUID.randomUUID().toString()
         for (attempt in enabled.indices) {
-            val key = enabled[(start + attempt) % enabled.size]
+            val slot = (start + attempt) % enabled.size
+            val key = enabled[slot]
             val attemptOptions = options.copy(debugGroup = debugGroup, debugAttempt = attempt + 1,
-                debugKeySlot = (start + attempt) % enabled.size)
+                debugKeySlot = slot)
             var output = false
             var failure: StreamEvent.Failure? = null
             // Stamp usage with the key that actually served it, so keepalive
             // reuses the successful failover key, not the rejected starter.
             fun annotate(event: StreamEvent): StreamEvent = when (event) {
-                is StreamEvent.Usage -> event.copy(keyId = key.id,
-                    keySlot = (start + attempt) % enabled.size)
+                is StreamEvent.Usage -> event.copy(keyId = key.id, keySlot = slot)
                 is StreamEvent.Batch -> StreamEvent.Batch(event.events.map(::annotate))
                 else -> event
             }
@@ -81,7 +107,15 @@ class RotatingKeyProvider(
                     }
             } catch (e: CancellationException) { throw e }
             catch (e: ApiException) { failure = StreamEvent.Failure(e.message.orEmpty(), e.code, e.errorCode) }
-            val rejected = failure ?: return@flow
+            val rejected = failure
+            if (rejected == null) {
+                // Clean completion: learn this key for the sticky scope
+                // and as the provider's last-successful key, persisted.
+                // Failover success is learned exactly the same way, so a
+                // rejected starter is not retried first next turn.
+                if (scope != null) learnSticky(scope, config, key.id)
+                return@flow
+            }
             val canRotate = rejected.code in setOf(401, 402, 403, 429) ||
                 rejected.errorCode?.lowercase() in setOf("rate_limit_exceeded", "rate_limit_error", "insufficient_quota", "quota_exceeded", "resource_exhausted", "credit_balance_too_low")
             if (output || !canRotate || attempt == enabled.lastIndex) {
@@ -96,16 +130,77 @@ class RotatingKeyProvider(
 
     companion object {
         @Volatile var pools: suspend (ProviderConfig) -> ProviderKeyPool? = { null }
-        private val cursors = ConcurrentHashMap<String, AtomicLong>()
+
+        /**
+         * Sticky scope identity, hashed before it touches storage:
+         * provider, canonical endpoint, wire, model, routing class, and
+         * the effective session identity (the caller's session id, or
+         * the stable derived identity when none was supplied). A warm
+         * aside pins routing class to main, so it shares the main
+         * scope and key; a cold one-off class gets its own scope.
+         */
+        internal fun stickyScope(config: ProviderConfig, systemPrompt: String, options: RequestOptions): String {
+            val session = PromptCachePolicy.effectiveSessionKey(options, systemPrompt, config.model)
+            val raw = listOf(
+                config.id, canonicalEndpoint(config.baseUrl), config.type.name,
+                config.model, PromptCachePolicy.routingClass(options), session,
+            ).joinToString("\u0000")
+            return "sticky|" + sha256Hex(raw)
+        }
+
+        private fun providerScope(providerId: String, baseUrl: String?): String =
+            "lastkey|" + sha256Hex(providerId + "\u0000" + canonicalEndpoint(baseUrl.orEmpty()))
+
+        private fun sha256Hex(value: String): String =
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest(value.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+
+        /**
+         * Start slot for a sticky scope: the persisted last-successful
+         * key id when it is still enabled, otherwise a stable hash
+         * assignment of the scope across the enabled keys. No cursor is
+         * read or advanced, so retries of one scope always agree.
+         */
+        internal fun stickyStart(scope: String, enabled: List<ProviderApiKey>): Int {
+            val learnedId = CacheStateStore.get(scope)
+            val learnedSlot = enabled.indexOfFirst { it.id == learnedId }
+            if (learnedSlot >= 0) return learnedSlot
+            val hash = scope.substringAfter('|').take(8).toLongOrNull(16) ?: 0L
+            return Math.floorMod(hash, enabled.size.toLong()).toInt()
+        }
+
+        internal fun learnSticky(scope: String, config: ProviderConfig, keyId: String) {
+            CacheStateStore.put(scope, keyId)
+            CacheStateStore.put(providerScope(config.id, config.baseUrl), keyId)
+        }
+
+        /** Test-only: forget every sticky assignment and last-successful key. */
+        internal fun clearStickyForTest() {
+            CacheStateStore.removePrefix("sticky|")
+            CacheStateStore.removePrefix("lastkey|")
+        }
+
+        /**
+         * Candidate order for catalog refresh and other one-off key
+         * probes. No cursor exists any more: repeated calls return the
+         * same order, so a refresh can never burn a rotation turn or
+         * move a session's sticky key. The provider's persisted
+         * last-successful key leads when still enabled, the rest follow
+         * in saved order as auth failover. Meta and rotation-off pools
+         * keep saved order exactly.
+         */
         fun orderedKeys(providerId: String, pool: ProviderKeyPool, baseUrl: String? = null): List<ProviderApiKey> {
             val enabled = pool.keys.filter { it.enabled }
-            if (enabled.isEmpty() || !pool.rotate) return enabled
+            if (enabled.size <= 1 || !pool.rotate) return enabled
             if (baseUrl != null && MetaCacheOrigin.rotationSuppressed(baseUrl, enabled.size)) return enabled
-            val start = Math.floorMod(cursors.getOrPut(providerId) { AtomicLong() }.getAndIncrement(), enabled.size.toLong()).toInt()
-            return enabled.drop(start) + enabled.take(start)
+            val learnedId = CacheStateStore.get(providerScope(providerId, baseUrl))
+            val learned = enabled.firstOrNull { it.id == learnedId } ?: return enabled
+            return listOf(learned) + enabled.filter { it.id != learned.id }
         }
+
         fun wrap(config: ProviderConfig, provider: LlmProvider): LlmProvider =
             if (!ProviderHeaders.editable(config)) provider
-            else RotatingKeyProvider(provider, { pools(it) }, cursors.getOrPut(config.id) { AtomicLong() })
+            else RotatingKeyProvider(provider, { pools(it) })
     }
 }

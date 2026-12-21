@@ -2,7 +2,6 @@ package com.androidharness.app.agent
 
 import com.androidharness.app.caveman.CavemanIntensity
 import com.androidharness.app.data.AppSettings
-import com.androidharness.app.llm.ToolSchema
 
 /**
  * The slice of [AppSettings] that can change the cached prompt prefix:
@@ -66,28 +65,6 @@ data class PrefixSettings(
             cavemanWenyan = settings.cavemanWenyan,
         )
     }
-}
-
-/**
- * Tool presence and schema snapshot for one run.
- *
- * Availability is re-evaluated every round upstream: global MCP servers
- * that finish connecting after round 1, CodeGraph indexing completing,
- * a shared screen appearing, or a live tool description changing all
- * insert or rewrite a schema mid-run and invalidate the cached prefix
- * from the tool list onward. First sighting per [key] wins for the rest
- * of the run; newly appearing tools join next turn. A tool that
- * disappears keeps its schema for prefix stability; calling it fails
- * gracefully through the normal unavailable-tool path.
- *
- * Mode, permission and vision no longer filter schemas (execution is
- * gated instead), so one key covers the whole run.
- */
-class ToolPresenceSnapshot {
-    private val byKey = HashMap<String, List<ToolSchema>>()
-
-    fun stabilize(key: String, schemas: List<ToolSchema>): List<ToolSchema> =
-        byKey.getOrPut(key) { schemas.sortedBy { it.name } }
 }
 
 /**

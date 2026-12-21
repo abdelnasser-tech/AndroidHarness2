@@ -3,6 +3,8 @@ package com.androidharness.app.agent
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
 import com.androidharness.app.llm.ToolSchema
+import java.io.File
+import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -267,5 +269,100 @@ class FrozenSystemCacheTest {
         val changed = CachePrefixLogger.snapshot("# Rules\nchanged", emptyList(), history, identity)
         assertEquals("firstRequestPrefixChanged",
             CachePrefixLogger.firstRequestLabel(persisted, changed, history))
+    }
+
+    @Test
+    fun `disk snapshot survives process death with exact bytes and multi entry`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-system-test").toFile()
+        val exact = "stable\r\nline with trailing spaces   \ncaf\u00e9 \u2603\n"
+        var builds = 0
+        val first = FrozenSystemCache(dir)
+        assertEquals(exact, first.getOrBuild("s1", inputs()) { builds++; exact })
+        assertEquals("other", first.getOrBuild("s1", inputs(pinned = "be terse")) { builds++; "other" })
+        assertEquals(2, builds)
+        assertEquals(2, first.diskEntryCount())
+
+        // New instance, same dir: process death. Exact bytes, no rebuild,
+        // for both entries, and toggling back still hits the first entry.
+        val restarted = FrozenSystemCache(dir)
+        assertEquals(exact, restarted.getOrBuild("s1", inputs()) { builds++; "rebuilt" })
+        assertEquals("other", restarted.getOrBuild("s1", inputs(pinned = "be terse")) { builds++; "rebuilt" })
+        assertEquals(2, builds)
+        // A real input change builds a third entry and keeps the old ones.
+        assertEquals("third", restarted.getOrBuild("s1", inputs(settingsHash = "z")) { builds++; "third" })
+        assertEquals(exact, restarted.getOrBuild("s1", inputs()) { builds++; "rebuilt" })
+        assertEquals(3, builds)
+        assertEquals(3, restarted.diskEntryCount())
+    }
+
+    @Test
+    fun `invalidate deletes disk entries for that session only`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-system-test").toFile()
+        val cache = FrozenSystemCache(dir)
+        cache.getOrBuild("s1", inputs()) { "one" }
+        cache.getOrBuild("s2", inputs()) { "two" }
+        assertEquals(2, cache.diskEntryCount())
+        cache.invalidate("s1")
+        assertEquals(1, cache.diskEntryCount())
+        var builds = 0
+        val restarted = FrozenSystemCache(dir)
+        assertEquals("rebuilt", restarted.getOrBuild("s1", inputs()) { builds++; "rebuilt" })
+        assertEquals("two", restarted.getOrBuild("s2", inputs()) { builds++; "rebuilt" })
+        assertEquals(1, builds)
+    }
+
+    @Test
+    fun `disk eviction bounds sessions entries and total bytes`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-system-test").toFile()
+        val cache = FrozenSystemCache(dir, maxSessions = 2, maxEntriesPerSession = 2)
+        cache.getOrBuild("s1", inputs()) { "one" }
+        cache.getOrBuild("s2", inputs()) { "two" }
+        dir.walkTopDown().filter { it.isFile && it.parentFile.name == FrozenSystemCache.sha256("s1") }
+            .forEach { it.setLastModified(1_000L) }
+        cache.getOrBuild("s3", inputs()) { "three" }
+        assertEquals(2, cache.diskEntryCount())
+        var builds = 0
+        val restarted = FrozenSystemCache(dir, maxSessions = 2, maxEntriesPerSession = 2)
+        assertEquals("three", restarted.getOrBuild("s3", inputs()) { builds++; "rebuilt" })
+        assertEquals("rebuilt", restarted.getOrBuild("s1", inputs()) { builds++; "rebuilt" })
+        assertEquals(1, builds)
+
+        // Entries per session: the third distinct input evicts the oldest.
+        val entryDir = Files.createTempDirectory("frozen-system-test").toFile()
+        val entryCache = FrozenSystemCache(entryDir, maxEntriesPerSession = 2)
+        entryCache.getOrBuild("s1", inputs()) { "v1" }
+        entryCache.getOrBuild("s1", inputs(pinned = "a")) { "v2" }
+        entryDir.walkTopDown().filter { it.isFile }
+            .forEach { it.setLastModified(1_000L) }
+        entryCache.getOrBuild("s1", inputs(pinned = "b")) { "v3" }
+        assertEquals(2, entryCache.diskEntryCount())
+
+        // Total bytes: a tiny cap keeps only the newest entry on disk.
+        val byteDir = Files.createTempDirectory("frozen-system-test").toFile()
+        val byteCache = FrozenSystemCache(byteDir, maxTotalBytes = 200)
+        byteCache.getOrBuild("s1", inputs()) { "x".repeat(100) }
+        byteCache.getOrBuild("s2", inputs()) { "y".repeat(100) }
+        assertEquals(1, byteCache.diskEntryCount())
+    }
+
+    @Test
+    fun `oversized entry stays memory only and corrupt entry rebuilds`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-system-test").toFile()
+        val cache = FrozenSystemCache(dir, maxEntryBytes = 16)
+        var builds = 0
+        assertEquals("x".repeat(100), cache.getOrBuild("s1", inputs()) { builds++; "x".repeat(100) })
+        assertEquals(0, cache.diskEntryCount())
+        assertEquals("x".repeat(100), cache.getOrBuild("s1", inputs()) { builds++; "rebuilt" })
+        assertEquals(1, builds)
+
+        val corruptDir = Files.createTempDirectory("frozen-system-test").toFile()
+        val writer = FrozenSystemCache(corruptDir)
+        writer.getOrBuild("s1", inputs()) { "good bytes" }
+        val file = corruptDir.walkTopDown().first { it.isFile }
+        file.writeText("AH2F1 999 deadbeef\ntampered")
+        val restarted = FrozenSystemCache(corruptDir)
+        assertEquals("rebuilt", restarted.getOrBuild("s1", inputs()) { "rebuilt" })
+        // The rebuilt entry is persisted cleanly for the next restart.
+        assertEquals("rebuilt", FrozenSystemCache(corruptDir).getOrBuild("s1", inputs()) { "again" })
     }
 }

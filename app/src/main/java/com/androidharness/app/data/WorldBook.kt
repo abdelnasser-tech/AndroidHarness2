@@ -1,5 +1,7 @@
 package com.androidharness.app.data
 
+import com.androidharness.app.core.ChatMessage
+import com.androidharness.app.core.Role
 import com.androidharness.app.workspace.WorkspaceFs
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -92,6 +94,54 @@ object WorldBook {
         val tail: String = "",
         val ephemeral: List<EphemeralInjection> = emptyList(),
     )
+
+    /**
+     * Deepest effective at-depth placement. A deeper ephemeral insertion
+     * rewrites the cached prefix from that point, which costs far more
+     * than the placement is worth, so authored depths clamp to this.
+     */
+    const val MAX_EFFECTIVE_DEPTH = 2
+
+    /**
+     * Insert [ephemeral] entries into [messages] at a fixed anchor:
+     * [anchorSize] is the history size when the match was made, and an
+     * entry at depth N sits before the last N messages of that history.
+     * The index never moves as the run appends assistant and tool
+     * messages, so the provider prefix up to and including the insertion
+     * stays byte-identical between rounds. Computing the index from the
+     * current size instead moved the insertion forward every round and
+     * re-billed everything after the old position uncached. After a
+     * compaction shrinks history below the anchor, the insertion clamps
+     * to the end, before [tail]. Entries are never persisted.
+     */
+    fun insertEphemeral(
+        messages: List<ChatMessage>,
+        ephemeral: List<EphemeralInjection>,
+        tail: ChatMessage?,
+        anchorSize: Int,
+    ): List<ChatMessage> {
+        if (ephemeral.isEmpty()) return if (tail == null) messages else messages + tail
+        val out = messages.toMutableList()
+        // Largest index first (shallowest depth) so insertions do not
+        // shift the anchor-relative index of entries still to place;
+        // same-index entries insert in reverse so their authored order
+        // survives in the result.
+        ephemeral.withIndex()
+            .sortedWith(compareBy<IndexedValue<EphemeralInjection>> {
+                it.value.depth.coerceAtMost(MAX_EFFECTIVE_DEPTH)
+            }.thenByDescending { it.index })
+            .forEach { (_, injection) ->
+                val index = (anchorSize - injection.depth.coerceAtMost(MAX_EFFECTIVE_DEPTH))
+                    .coerceIn(0, out.size)
+                out.add(index, ChatMessage(
+                    role = if (injection.target == InjectionTarget.ASSISTANT) Role.ASSISTANT else Role.USER,
+                    text = "<harness-context>\n" + injection.text + "\n</harness-context>",
+                    ephemeral = true,
+                ))
+            }
+        tail?.let { out += it }
+        return out
+    }
 
     data class Template(val id: String, val label: String, val content: String)
 

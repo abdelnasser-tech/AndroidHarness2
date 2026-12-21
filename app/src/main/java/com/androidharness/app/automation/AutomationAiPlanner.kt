@@ -79,8 +79,8 @@ class AutomationAiPlanner(private val c: AppContainer) {
         ProviderFactory.create(provider).streamChat(
             provider.copy(model = model),
             apiKey,
-            systemPrompt(projectName, now),
-            turns.map { ChatMessage(role = it.role, text = it.text) },
+            systemPrompt(projectName),
+            messages(turns, now),
             emptyList(),
             RequestOptions(maxOutputTokens = 2_048, thinking = ThinkingLevel.OFF, cacheClass = "automation"),
         ).collect { event ->
@@ -98,9 +98,18 @@ class AutomationAiPlanner(private val c: AppContainer) {
         return parse(output.toString(), zone, now)
     }
 
-    private fun systemPrompt(projectName: String, now: ZonedDateTime): String = """
+    companion object {
+        private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+        /**
+         * Stable system head. The current time is deliberately absent: a
+         * timestamp here changed the first bytes of every request, so no
+         * planner call could ever read a cached prefix. It rides the last
+         * user message instead, see [messages].
+         */
+        internal fun systemPrompt(projectName: String): String = """
         You configure AndroidHarness automations. The active workspace is "$projectName".
-        Current local date/time is $now. Time zone is ${now.zone.id}.
+        The current local date, time and time zone are stated at the end of the last user message.
 
         Decide whether the user has supplied enough information to create a useful automation.
         If an important detail is missing or ambiguous, ask ONE short, natural follow-up question.
@@ -115,7 +124,8 @@ class AutomationAiPlanner(private val c: AppContainer) {
         - DAILY: every day at a local time.
 
         Understand natural time phrases such as "tomorrow at 8", "tonight at 11", and
-        "every hour" or "every day at 9 AM" using the current local date/time above. If the user asks for a repeat
+        "every hour" or "every day at 9 AM" using the current local date/time stated at the end of the
+        last user message. If the user asks for a repeat
         pattern outside the supported schedules, ask them to choose a supported schedule.
 
         Return ONLY one JSON object. No markdown and no text outside JSON.
@@ -139,10 +149,27 @@ class AutomationAiPlanner(private val c: AppContainer) {
         For ONCE, date/hour/minute must resolve to a future instant. For DAILY, hour/minute are the
         recurring local time. For HOURLY, hour/minute are ignored. For MANUAL use hour 8 and minute 0. Never invent project requirements
         the user did not ask for.
-    """.trimIndent()
+        """.trimIndent()
 
-    companion object {
-        private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+        /**
+         * Request messages with the current time appended to the last
+         * user turn, so earlier turns and the system head stay identical
+         * between calls. The stored turns are not mutated. When the last
+         * turn is not the user's, the time rides a separate ephemeral
+         * tail message instead of rewriting an earlier user turn, which
+         * would move the divergence point into cached history.
+         */
+        internal fun messages(turns: List<AutomationAiTurn>, now: ZonedDateTime): List<ChatMessage> {
+            val stamp = "[Current local date/time: $now. Time zone: ${now.zone.id}.]"
+            val out = turns.map { ChatMessage(role = it.role, text = it.text) }.toMutableList()
+            val last = out.lastOrNull()
+            if (last != null && last.role == Role.USER) {
+                out[out.lastIndex] = last.copy(text = last.text + "\n\n" + stamp)
+            } else {
+                out += ChatMessage(role = Role.USER, text = stamp, ephemeral = true)
+            }
+            return out
+        }
 
         fun parse(
             raw: String,

@@ -204,6 +204,10 @@ object ModelsDev {
     /** Idempotent load of the cached catalog into memory (safe on any thread). */
     @Synchronized
     fun load(context: Context) {
+        // App startup hands this package a Context here before provider
+        // traffic runs; install the persisted cache-routing state store
+        // (downgrade registry, sticky key learning) on the same path.
+        CacheStateStore.install(context)
         if (loaded) return
         loaded = true
         val file = File(context.filesDir, CACHE_FILE)
@@ -220,6 +224,7 @@ object ModelsDev {
      */
     suspend fun refresh(context: Context, force: Boolean = false): String? =
         withContext(Dispatchers.IO) {
+            CacheStateStore.install(context)
             val file = File(context.filesDir, CACHE_FILE)
             if (!force && file.exists() &&
                 System.currentTimeMillis() - file.lastModified() < STALE_MS

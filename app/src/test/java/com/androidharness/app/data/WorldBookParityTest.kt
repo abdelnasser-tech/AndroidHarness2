@@ -148,6 +148,36 @@ class WorldBookParityTest {
         assertTrue(match.rendered.contains("[Ephemeral assistant at depth 2]"))
     }
 
+    @Test fun atDepthInsertionAnchoredToFixedMessage() {
+        fun msg(text: String) = com.androidharness.app.core.ChatMessage(
+            role = com.androidharness.app.core.Role.USER, text = text)
+        val history = listOf(msg("m1"), msg("m2"), msg("m3"), msg("m4"))
+        val ephemeral = listOf(
+            WorldBook.EphemeralInjection(WorldBook.InjectionTarget.USER, 2, "deep"),
+            WorldBook.EphemeralInjection(WorldBook.InjectionTarget.ASSISTANT, 0, "tailish"),
+        )
+        val first = WorldBook.insertEphemeral(history, ephemeral, msg("tail"), anchorSize = history.size)
+        assertEquals(listOf("m1", "m2", "<harness-context>\ndeep\n</harness-context>", "m3", "m4",
+            "<harness-context>\ntailish\n</harness-context>", "tail"), first.map { it.text })
+        assertTrue(first[2].ephemeral)
+        assertEquals(com.androidharness.app.core.Role.ASSISTANT, first[5].role)
+        // Appending rounds never moves the insertion point, so the prefix
+        // through the insertion stays byte-identical between rounds.
+        val grown = history + msg("assistant") + msg("tool") + msg("assistant2")
+        val second = WorldBook.insertEphemeral(grown, ephemeral, msg("tail"), anchorSize = history.size)
+        assertEquals(first.map { it.text }.dropLast(1), second.map { it.text }.take(first.size - 1))
+        // Authored depth beyond the cache guard clamps to the guard.
+        val clamped = WorldBook.insertEphemeral(history, listOf(
+            WorldBook.EphemeralInjection(WorldBook.InjectionTarget.USER, 50, "deep")),
+            null, anchorSize = history.size)
+        assertEquals(2, clamped.indexOfFirst { it.text.contains("deep") })
+        // Compaction shrinking below the anchor clamps to the end.
+        val shrunk = WorldBook.insertEphemeral(listOf(msg("summary")), ephemeral, null,
+            anchorSize = history.size)
+        assertEquals("summary", shrunk.first().text)
+        assertEquals(3, shrunk.size)
+    }
+
     @Test fun legacyDefaultsUnchanged() {
         val parsed = WorldBook.parse(
             """{"entries":[{"id":"x","title":"X","keywords":["x"],"content":"C"}]}""")

@@ -1,8 +1,6 @@
 package com.androidharness.app.agent
 
 import com.androidharness.app.data.AppSettings
-import com.androidharness.app.llm.ToolSchema
-import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -45,28 +43,6 @@ class PrefixStabilityTest {
         assertFalse(base.hashInput() == deferOff.hashInput())
         val unrelated = PrefixSettings.from(AppSettings().copy(streamStallTimeoutSeconds = 7))
         assertEquals(base.hashInput(), unrelated.hashInput())
-    }
-
-    private fun schema(name: String, description: String = name) =
-        ToolSchema(name, description, buildJsonObject { })
-
-    @Test
-    fun `tool presence first sighting wins for the run`() {
-        val snapshot = ToolPresenceSnapshot()
-        val first = snapshot.stabilize("ACT|true", listOf(schema("b"), schema("a")))
-        assertEquals(listOf("a", "b"), first.map { it.name })
-        // Late-appearing tool, disappearing tool, and description change
-        // all leave the run's schema list byte-identical.
-        val later = snapshot.stabilize("ACT|true", listOf(schema("a", "changed"), schema("c")))
-        assertEquals(first, later)
-    }
-
-    @Test
-    fun `tool presence keys separate deliberate mode switches`() {
-        val snapshot = ToolPresenceSnapshot()
-        snapshot.stabilize("ACT|true", listOf(schema("a"), schema("write")))
-        val plan = snapshot.stabilize("PLAN|true", listOf(schema("a")))
-        assertEquals(listOf("a"), plan.map { it.name })
     }
 
     @Test

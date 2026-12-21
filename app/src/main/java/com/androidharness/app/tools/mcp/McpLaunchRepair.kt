@@ -180,8 +180,27 @@ object McpLaunchRepair {
         val ownServer = scriptFile(config)?.let { pluginRoot(it) == root } == true ||
             config.args.any { it == name || it.startsWith("$name@") || it.startsWith("github:") }
         if (!ownServer) return null
-        val installed = native.all { root.resolve("node_modules/$it").isDirectory }
+        val installed = native.all { nativeInstalled(root, it) }
         return if (installed) null else McpFailurePolicy.nativeReason(native)
+    }
+
+    /**
+     * True only when a loadable native binary is actually present. A
+     * failed install still leaves node_modules/sharp behind (the JS half
+     * extracted, the platform binary missing), and treating that folder
+     * as installed spawned private-journal-mcp into the same sharp
+     * failure on every message instead of classifying it unsupported.
+     */
+    internal fun nativeInstalled(root: File, dependency: String): Boolean {
+        val candidates = if (dependency == "sharp") {
+            listOf(root.resolve("node_modules/sharp")) +
+                root.resolve("node_modules/@img").listFiles()
+                    .orEmpty().filter { it.name.startsWith("sharp-") }
+        } else listOf(root.resolve("node_modules/$dependency"))
+        return candidates.any { dir ->
+            dir.isDirectory && dir.walkTopDown().maxDepth(4)
+                .any { it.isFile && it.name.endsWith(".node") }
+        }
     }
 
     /** True when a node launcher will install dependencies on first launch. */

@@ -327,6 +327,8 @@ class AgentEngine(
     private val functionalApiKey: (String) -> String? = { null },
     /** App-workspace and global-skills worldbook stores, used when the chat workspace has none. */
     private val worldBookFallbacks: () -> List<com.androidharness.app.data.WorldBook.Candidate> = { emptyList() },
+    /** Disk root for per-session frozen system and tool-schema snapshots; null keeps them memory-only. */
+    private val prefixSnapshotDir: java.io.File? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -343,14 +345,22 @@ class AgentEngine(
     private val memoryBudgets = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     /** Frozen stable system prompt per session; see [FrozenSystemCache]. */
-    private val frozenSystemCache = FrozenSystemCache()
+    private val frozenSystemCache = FrozenSystemCache(
+        prefixSnapshotDir?.let { java.io.File(it, "frozen-system") },
+    )
+
+    /** Append-only tool-schema snapshot per session; see [ToolSchemaSnapshotStore]. */
+    private val toolSchemaSnapshots = ToolSchemaSnapshotStore(
+        prefixSnapshotDir?.let { java.io.File(it, "tool-schemas") },
+    )
 
     /** Skill fingerprint last loaded per session scope; unchanged skills load once. */
     private val sessionSkillLoads = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-    /** Drop the frozen system snapshot, e.g. on session deletion. */
+    /** Drop the per-session prefix snapshots. Session deletion only. */
     fun invalidateFrozenSystem(sessionId: String) {
         frozenSystemCache.invalidate(sessionId)
+        toolSchemaSnapshots.invalidate(sessionId)
         CachePrefixLogger.clearSession(sessionId)
         sessionSkillLoads.keys.removeIf { it.startsWith("$sessionId|") }
     }
@@ -586,9 +596,6 @@ class AgentEngine(
         var visionAvailable = imageCapable
         val runRegistry = runRegistry(conversation, searchDepth, projectConfig, extraTools, subagentRuns, sessionId,
             imageCapable, memoryOn, turnImages, listOfNotNull(scopedSearch, scopedFetch, scopedBrowser?.forImageInput { visionAvailable })) { working.toList() }
-        // Tool presence/schemas snapshot for this run; late-connecting MCP
-        // servers or availability flips join next turn, not mid-prefix.
-        val toolPresence = ToolPresenceSnapshot()
         val provider = providerFactory(config)
         // Stable per-session cache routing for providers that support it.
         val requestOptions = options.copy(cacheKey = sessionId)
@@ -677,7 +684,7 @@ class AgentEngine(
             // replySettings equals nextReplySettings here: the check above copied it over when they differed.
             val round = roundRequest(runRegistry, conversation, visionAvailable, runContext, projectConfig, effectiveMode,
                 replySettings, agentContextEnabled, mode, execWorkspace, sandboxOff, sessionId, workspace, config, options,
-                turnImages, working, systemPrompt, roundsWithoutTodoUpdate, fileBlocksDeclined, toolPresence)
+                turnImages, working, systemPrompt, roundsWithoutTodoUpdate, fileBlocksDeclined)
             var roundRegistry = round.registry
             // Tools stay attached across loop-guard stages, vision loss
             // and mode switches; forbidden calls are gated at execution
@@ -709,11 +716,11 @@ class AgentEngine(
             var volatileTailText = harnessTail.text
             suppliedMemories = harnessTail.suppliedMemories
             var volatileTailMessage: ChatMessage? = harnessTail.message
-            // Assistant and at-depth worldbook entries insert ephemerally:
-            // depth 0 sits after the stable history (cache-safe), larger
-            // depths move up into history and break the prefix from there.
+            // Assistant and at-depth worldbook entries insert ephemerally,
+            // anchored to a fixed message in the history this run started
+            // with, so appends never move the insertion point.
             fun providerMessages(): List<ChatMessage> =
-                providerMessages(working, worldBookPlan.ephemeral, volatileTailMessage)
+                providerMessages(working, worldBookPlan.ephemeral, volatileTailMessage, history.size)
             var workingForProvider: List<ChatMessage> = providerMessages()
             CachePrefixLogger.record(sessionId, requestSystemPrompt, tools, workingForProvider,
                 identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
@@ -1101,13 +1108,22 @@ class AgentEngine(
                 break
             }
             val results = LinkedHashMap<String, ToolResult>()
-            executeCalls(calls, results, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
-                sessionId, turnId, mode, requestOptions, config, apiKey, roundRegistry, resolveSubagentModel, subagentRuns,
-                blockedTools = blockedTools,
-                emit = { emit(it) },
-                // Side questions see each finished result while the rest still run.
-                publishResults = { publishSide(working + calls.mapNotNull { call -> results[call.id]?.let { toolMessage(call, it) } }) },
-            )
+            // Capture this round's frozen prefix for subagent reuse. The
+            // context element keeps run() small and rides the background
+            // handoff; eligibility rules live in SubagentPrefixContext.
+            withContext(SubagentPrefixContext(
+                requestSystemPrompt, tools, config.id, config.type.name, config.baseUrl, config.model,
+                eligible = agentContextEnabled && !conversation.isChat &&
+                    round.stableSections.firstOrNull { it.first == "deferred-tools" }?.second.isNullOrBlank(),
+            )) {
+                executeCalls(calls, results, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
+                    sessionId, turnId, mode, requestOptions, config, apiKey, roundRegistry, resolveSubagentModel, subagentRuns,
+                    blockedTools = blockedTools,
+                    emit = { emit(it) },
+                    // Side questions see each finished result while the rest still run.
+                    publishResults = { publishSide(working + calls.mapNotNull { call -> results[call.id]?.let { toolMessage(call, it) } }) },
+                )
+            }
 
             if (calls.any { it.name == "todo_write" && results[it.id]?.ok == true }) roundsWithoutTodoUpdate = 0
             else if (calls.any { it.name != "todo_write" }) roundsWithoutTodoUpdate++
@@ -1474,7 +1490,6 @@ class AgentEngine(
         systemPrompt: String,
         roundsWithoutTodoUpdate: Int,
         fileBlocksDeclined: Boolean,
-        toolPresence: ToolPresenceSnapshot,
     ): RoundRequest {
         // Mode, permission and vision do not filter schemas: plan mode
         // and disabled switches gate at execution, so the attached tool
@@ -1482,24 +1497,30 @@ class AgentEngine(
         val roundRegistry = runRegistry
             .filter { !runContext.denies(it) && com.androidharness.app.config.ConfigToolPolicy.permission(projectConfig, it, effectiveMode) != "deny" }
         val searchConfiguration = (roundRegistry.get("web_search") as? com.androidharness.app.tools.WebSearchTool)?.configurationNote()
-        val allTools = if (!agentContextEnabled) emptyList() else toolPresence.stabilize(
-            "all",
-            roundRegistry.schemas(
+        // The persisted snapshot merges this round's available tools
+        // append-only: exact attached schemas and order survive turns and
+        // restarts, unavailable tools stay as execution-gated stubs, and
+        // new tools (late MCP servers included) only append. The full
+        // registry still runs a deferred tool the model calls directly.
+        val snapshot = if (!agentContextEnabled) null else toolSchemaSnapshots.resolve(
+            sessionId = sessionId,
+            chat = conversation.isChat,
+            candidates = roundRegistry.schemas(
                 readOnlyOnly = false,
                 context = ToolContext(execWorkspace, sandboxOff, sessionId, configuration = projectConfig, skills = runContext.skills),
             ),
+            loaded = DeferredTools.loaded(working),
+            searchLoaded = DeferredTools.loadedFromSearch(working),
+            deferEnabled = settings.deferTools,
         )
-        // Rare tools wait behind tool_search; the full registry still runs a deferred tool the model calls directly.
-        val split = if (settings.deferTools) DeferredTools.split(allTools, working, conversation.isChat) else null
-        val deferred = split?.deferred.orEmpty()
-        val tools = split?.attached ?: allTools
+        val tools = snapshot?.attached.orEmpty()
         // tool_search stays registered while deferral is active, even once every tool is loaded,
         // matching its schema staying attached for prompt-cache prefix stability.
-        val requestRegistry = if (split == null || split.index.isEmpty()) roundRegistry
-            else roundRegistry.withExtra(listOf(com.androidharness.app.tools.ToolSearchTool(deferred)))
+        val requestRegistry = if (snapshot == null || !settings.deferTools || !snapshot.deferralActive) roundRegistry
+            else roundRegistry.withExtra(listOf(com.androidharness.app.tools.ToolSearchTool(snapshot.deferred)))
         val stableSections = if (!agentContextEnabled) emptyList() else listOf(
             "environment" to runtimeEnvironment(workspace, sessionId, mode, effectiveMode, tools, conversation.isChat),
-            "deferred-tools" to (split?.index ?: ""),
+            "deferred-tools" to (snapshot?.index ?: ""),
             "identity" to (modelIdentity(config, options.modelCatalogs) +
                 (if (!settings.subagentsEnabled) "\nSubagents are turned off by the user: task and subagent tools cannot run. Explore and do the work yourself, and do not offer to delegate.\n" else "") +
                 (if (settings.autoContinueQuestions) "\nQuestions auto-continue: if nobody answers ask_user within 5 minutes the app continues with the recommended option.\n" else "") +
@@ -1534,8 +1555,21 @@ class AgentEngine(
             // write_file tool description in the stable tool schemas.
             if (textWrites) append("\n\n").append(TextFileWrites.prompt())
         }
+        // Stub gating from the snapshot, with explicit settings and policy
+        // refusals winning over the generic unavailable text.
+        val blockedTools = buildMap {
+            putAll(snapshot?.blockedTools.orEmpty())
+            putAll(settingsBlockedTools(settings))
+            snapshot?.blockedTools?.keys?.forEach { name ->
+                val tool = runRegistry.get(name)
+                if (tool != null && (runContext.denies(tool) ||
+                        com.androidharness.app.config.ConfigToolPolicy.permission(projectConfig, tool, effectiveMode) == "deny")) {
+                    put(name, "$name is disabled by this conversation's tool rules, so it cannot run.")
+                }
+            }
+        }
         return RoundRequest(requestRegistry, tools, requestSystemPrompt, stableSections, tailText,
-            settingsBlockedTools(settings), bufferKey, textWrites)
+            blockedTools, bufferKey, textWrites)
     }
 
     /** Where a research turn spends its time: one line per model round. */
@@ -1738,21 +1772,10 @@ class AgentEngine(
 
     private fun providerMessages(working: List<ChatMessage>,
         ephemeral: List<com.androidharness.app.data.WorldBook.EphemeralInjection>,
-        tail: ChatMessage?): List<ChatMessage> {
-        val messages = working.toMutableList()
-        // At-depth insertions are clamped near the tail: a deep ephemeral
-        // insertion rewrites the cached prefix from that point on every
-        // round, which costs far more than the placement is worth.
-        ephemeral.sortedByDescending { it.depth }.forEach { injection ->
-            val index = (messages.size - injection.depth.coerceAtMost(2)).coerceIn(0, messages.size)
-            messages.add(index, ChatMessage(
-                role = if (injection.target == com.androidharness.app.data.WorldBook.InjectionTarget.ASSISTANT)
-                    Role.ASSISTANT else Role.USER,
-                text = "<harness-context>\n" + injection.text + "\n</harness-context>", ephemeral = true))
-        }
-        tail?.let { messages += it }
-        return messages
-    }
+        tail: ChatMessage?,
+        anchorSize: Int,
+    ): List<ChatMessage> =
+        com.androidharness.app.data.WorldBook.insertEphemeral(working, ephemeral, tail, anchorSize)
 
     private fun loopTail(stage: LoopGuardStage, note: String): String =
         if (note.isBlank()) "" else "\n\n# Loop guard\n" + note +
@@ -2231,14 +2254,16 @@ class AgentEngine(
 
 
     /**
-     * Strip image data for a main model that cannot see it. When a
-     * functional Vision override is configured (issue #157) and resolves
-     * to a different model than the main one, that model describes the
-     * most recent image-bearing messages and the description replaces
-     * the pixels as text; older images keep the OCR/omission strip.
-     * Unset, same-model, or any failure returns the previous strip
-     * unchanged, so this can never block or alter a turn the user did
-     * not opt into. Second value: a description was injected.
+     * Strip image data for a main model that cannot see it. Cached
+     * Vision descriptions are reused for every image message, so the
+     * text already sent stays byte-identical across turns. When a
+     * functional Vision override is configured (issue #157) and
+     * resolves to a different model than the main one, that model
+     * describes the most recent uncached image messages, one call
+     * each, and each description is stored beside its images for
+     * reuse. Unset, same-model, or a failed call keeps the OCR or
+     * omission strip for that message, so this can never block a turn.
+     * Second value: a description was injected.
      */
     private suspend fun stripImagesWithVisionFallback(
         messages: List<ChatMessage>,
@@ -2247,76 +2272,73 @@ class AgentEngine(
         harnessFunctional: com.androidharness.app.data.FunctionalModelsConfig,
         emit: suspend (AgentEvent) -> Unit,
     ): Pair<List<ChatMessage>, Boolean> {
-        val fallback = ContextHygiene.stripImages(messages, textFor = imageTextFor(messages))
-        val selected = FunctionalVision.select(messages)
-        if (selected.isEmpty()) return fallback to false
-        val functional = cavemanSettings().functionalModels.mergedWith(harnessFunctional)
-        if (functional.forFunction(com.androidharness.app.data.FunctionalFunction.VISION) == null &&
-            functional.fallbacksFor(com.androidharness.app.data.FunctionalFunction.VISION).isEmpty()) {
-            return fallback to false
+        val store = com.androidharness.app.data.VisionDescriptions(imageStore.imagesDir)
+        val ocrText = imageTextFor(messages)
+        if (FunctionalVision.select(messages).isEmpty()) {
+            val result = store.strip(messages, ocrText, null)
+            return result.messages to result.described
         }
-        val resolved = com.androidharness.app.data.FunctionalModelResolver.resolve(
+        val functional = cavemanSettings().functionalModels.mergedWith(harnessFunctional)
+        val resolved = if (functional.forFunction(com.androidharness.app.data.FunctionalFunction.VISION) == null &&
+            functional.fallbacksFor(com.androidharness.app.data.FunctionalFunction.VISION).isEmpty()) null
+        else com.androidharness.app.data.FunctionalModelResolver.resolve(
             com.androidharness.app.data.FunctionalFunction.VISION, functional,
             functionalProviders(), config, ThinkingLevel.OFF, FunctionalVision.MAX_OUTPUT_TOKENS)
-        if (resolved.source == com.androidharness.app.data.FunctionalSource.INHERITED) {
-            return fallback to false
-        }
-        val visionConfig = resolved.config
         // Describing with the same text-only model that just failed, or
         // was catalogued text-only, only pays for the same rejection.
-        if (visionConfig.id == config.id && visionConfig.model == config.model) {
-            return fallback to false
-        }
-        return try {
-            val visionProvider = providerFactory(visionConfig)
-            val visionKey = if (visionConfig.id == config.id) apiKey
-                else visionConfig.effectiveApiKey(functionalApiKey(visionConfig.id))
-            val description = FunctionalVision.describe(
-                visionProvider, visionConfig, visionKey, selected,
-                thinking = resolved.thinking,
-                temperature = resolved.temperature,
-                maxOutputTokens = resolved.maxTokens,
-                stallTimeoutMs = stallSettingMs(),
-                metaCacheRetention24h = cavemanSettings().metaCacheRetention24h,
-                onEvent = { event, cfg -> when (event) {
-                    is StreamEvent.ProviderChanged -> emit(AgentEvent.ProviderChanged(event.config, event.reason, event.persistSelection))
-                    is StreamEvent.Retrying -> emit(AgentEvent.Retrying(event.attempt, event.delayMs, event.reason))
-                    is StreamEvent.Usage -> emit(AgentEvent.Usage(event.inputTokens, event.outputTokens, event.cachedInputTokens,
-                        event.cacheWriteTokens, cfg.model, cfg.name, event.cacheReported,
-                        com.androidharness.app.llm.ModelsDev.exactCachePrices(cfg.baseUrl, cfg.model),
-                        providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(cfg.baseUrl),
-                        diagnostics = cacheDiagnosticsFor(cfg,
-                            RequestOptions(cacheClass = "vision"), event.inputTokens)))
-                    else -> Unit
-                } })
-            val note = "[Attached image(s) described by the configured Vision model " +
-                "(${visionConfig.model}), because the main model cannot see images:\n" +
-                description + "]"
-            // One description covers the selected set; attach it to the
-            // last selected message, strip the rest as before.
-            val lastSelected = selected.last()
-            val ocrText = imageTextFor(messages)
-            messages.map { message ->
-                when {
-                    message === lastSelected ->
-                        ContextHygiene.stripImages(listOf(message), note = note).single()
-                    message.imageData.isNotEmpty() ->
-                        ContextHygiene.stripImages(listOf(message), textFor = ocrText).single()
-                    else -> message
-                }
-            } to true
-        } catch (e: CancellationException) { throw e }
-        catch (e: Exception) {
+        val visionConfig = resolved?.takeIf {
+            it.source != com.androidharness.app.data.FunctionalSource.INHERITED &&
+                !(it.config.id == config.id && it.config.model == config.model)
+        }?.config
+        val describe: (suspend (ChatMessage) -> com.androidharness.app.data.VisionDescriptions.Cached?)? =
+            if (resolved == null || visionConfig == null) null else { message ->
+                val resolvedVision = requireNotNull(resolved)
+                val configVision = requireNotNull(visionConfig)
+                val visionProvider = providerFactory(configVision)
+                val visionKey = if (configVision.id == config.id) apiKey
+                    else configVision.effectiveApiKey(functionalApiKey(configVision.id))
+                val description = FunctionalVision.describe(
+                    visionProvider, configVision, visionKey, listOf(message),
+                    thinking = resolvedVision.thinking,
+                    temperature = resolvedVision.temperature,
+                    maxOutputTokens = resolvedVision.maxTokens,
+                    stallTimeoutMs = stallSettingMs(),
+                    metaCacheRetention24h = cavemanSettings().metaCacheRetention24h,
+                    onEvent = { event, cfg -> when (event) {
+                        is StreamEvent.ProviderChanged -> emit(AgentEvent.ProviderChanged(event.config, event.reason, event.persistSelection))
+                        is StreamEvent.Retrying -> emit(AgentEvent.Retrying(event.attempt, event.delayMs, event.reason))
+                        is StreamEvent.Usage -> emit(AgentEvent.Usage(event.inputTokens, event.outputTokens, event.cachedInputTokens,
+                            event.cacheWriteTokens, cfg.model, cfg.name, event.cacheReported,
+                            com.androidharness.app.llm.ModelsDev.exactCachePrices(cfg.baseUrl, cfg.model),
+                            providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(cfg.baseUrl),
+                            diagnostics = cacheDiagnosticsFor(cfg,
+                                RequestOptions(cacheClass = "vision"), event.inputTokens)))
+                        else -> Unit
+                    } })
+                com.androidharness.app.data.VisionDescriptions.Cached(configVision.model, description)
+            }
+        val result = store.strip(messages, ocrText, describe)
+        result.failures.firstOrNull()?.let { failure ->
             emit(AgentEvent.Notice(
-                "Vision model description failed (${e.message?.take(160)}); " +
+                "Vision model description failed ($failure); " +
                     "images were replaced with on-device text instead."))
-            fallback to false
         }
+        return result.messages to result.described
     }
 
-    /** For a model that cannot see: the image's text in place of the image, when the setting is on. */
+    /**
+     * For a model that cannot see: a cached Vision description when one
+     * exists, so this round matches what later turns will send, else
+     * the image's on-device text when the setting is on.
+     */
     private suspend fun ChatMessage.withImageText(): ChatMessage {
-        if (imageData.isEmpty() || images.isEmpty() || imageText == null || !imageTextEnabled()) return this
+        if (imageData.isEmpty() || images.isEmpty()) return this
+        val store = com.androidharness.app.data.VisionDescriptions(imageStore.imagesDir)
+        store.cached(this)?.let { cached ->
+            return ContextHygiene.stripImages(listOf(this),
+                note = com.androidharness.app.data.VisionDescriptions.note(cached)).single()
+        }
+        if (imageText == null || !imageTextEnabled()) return this
         return ContextHygiene.stripImages(listOf(this), textFor = imageTextFor(listOf(this))).single()
     }
 
@@ -3039,7 +3061,7 @@ class AgentEngine(
         actionTools: Boolean,
     ): List<com.androidharness.app.llm.ToolSchema> =
         registry.schemas(readOnlyOnly = !actionTools, context = ctx).filter {
-            it.name != "ask_user" && it.name != "task" && it.name != "remember" && !it.name.startsWith("subagent_")
+            !SubagentPrefix.isForbidden(it.name)
         }
 
     /**
@@ -3100,7 +3122,6 @@ class AgentEngine(
             intensity = caveman.cavemanIntensity,
             wenyan = caveman.cavemanWenyan,
         )
-        val history = mutableListOf(ChatMessage(role = Role.USER, text = prompt))
         val runConfig = kotlin.coroutines.coroutineContext[com.androidharness.app.config.ConfigRunContext]
         val ctx = ToolContext(workspace, permissionMode == PermissionMode.FULL_ACCESS, sessionId,
             configuration = runConfig?.config, skills = runConfig?.skills)
@@ -3108,24 +3129,49 @@ class AgentEngine(
         // burn the cap on thinking before ever answering (reasoning streamed,
         // no answer). Subagents get the main loop's full output budget.
 
+        // Prefix reuse: when this spawn runs on the parent's provider and
+        // model and the round was eligible, the subagent sends the main
+        // system prompt and tool list verbatim, so its first request reads
+        // the prefix the parent already warmed. Role, forbidden tools and
+        // the live environment ride the first user message instead of the
+        // system head, and forbidden calls are gated at execution below.
+        // A different subagent model, a Chat run, deferred tools, or no
+        // captured prefix keep the legacy short prompt: the main prefix
+        // would be cold bytes there, larger than the short prompt.
+        val mainPrefix = kotlin.coroutines.coroutineContext[SubagentPrefixContext]
+            ?.takeIf { it.reusableFor(config) }
         // Cache: freeze the subagent system prompt and tool snapshot for the
         // whole run. Rebuilding runtimeEnvironment every iteration mutated
         // the prefix head each round, and re-deriving tools let presence
         // flips insert schemas mid-list. Parallel subagents share this
         // stable head (system + tools) and diverge only at their task
         // prompt, so the shared part is exactly what prefix cache can hit.
-        val frozenSubTools = subagentTools(registry.filter { runConfig?.denies(it) != true && (runConfig == null || com.androidharness.app.config.ConfigToolPolicy.permission(runConfig.config, it, permissionMode) != "deny") }, ctx, actionTools)
-        val frozenSubSystem = system + (runConfig?.config?.prompt(runConfig.agent) ?: "") + runtimeEnvironment(workspace, sessionId,
+        val frozenSubTools = mainPrefix?.tools ?: subagentTools(registry.filter { runConfig?.denies(it) != true && (runConfig == null || com.androidharness.app.config.ConfigToolPolicy.permission(runConfig.config, it, permissionMode) != "deny") }, ctx, actionTools)
+        val environment = runtimeEnvironment(workspace, sessionId,
             if (actionTools) AgentMode.ACT else AgentMode.PLAN, permissionMode, frozenSubTools) +
             modelIdentity(config, requestOptions.modelCatalogs)
-        // Prefix-class separation: subagents are not "main". Their system
-        // and tool set differ from the parent, so sharing the parent's
-        // routing class only mixes unlike prefixes on one backend and
-        // pollutes main-class cache logs. Same class for every subagent
-        // keeps their shared head together; no per-subagent shard, Meta
-        // publishes no per-key overflow limit and sharding without
-        // evidence would split the shared head.
-        val subOptions = requestOptions.copy(
+        val frozenSubSystem = if (mainPrefix != null) mainPrefix.systemPrompt
+            else system + (runConfig?.config?.prompt(runConfig.agent) ?: "") + environment
+        val history = mutableListOf(ChatMessage(role = Role.USER, text = if (mainPrefix == null) prompt
+            else SubagentPrefix.firstUserMessage(
+                actionTools = actionTools,
+                prompt = prompt,
+                environment = environment,
+                // The main system already carries the default agent's
+                // project prompt; a named plugin agent's profile is the
+                // only part that must be added here.
+                agentPrompt = if (runConfig == null || runConfig.agent == runConfig.config.defaultAgent) ""
+                    else runConfig.config.prompt(runConfig.agent),
+            )))
+        // Routing follows the prefix actually sent. A reused main prefix
+        // pins the routing class and session key to the parent's, like a
+        // warm aside, so it lands on the backend holding that prefix;
+        // diagnostics still record the subagent class. The legacy prompt
+        // is a different prefix, so it keeps its own routing class.
+        val subOptions = if (mainPrefix != null) requestOptions.copy(
+            cacheClass = "subagent",
+            cacheRoutingClass = requestOptions.cacheRoutingClass ?: requestOptions.cacheClass,
+        ) else requestOptions.copy(
             cacheKey = requestOptions.cacheKey?.let { "$it:subagent" },
             cacheClass = "subagent",
             cacheRoutingClass = null,
@@ -3269,14 +3315,23 @@ class AgentEngine(
             }
 
             // Verify the allowed tool set even when a provider invents a call.
+            // On the reused main prefix every schema is attached, so this
+            // gate is the only thing between a read-only subagent and a
+            // mutating tool, and between any subagent and task, ask_user,
+            // remember, todo_write and the subagent control tools.
             for (call in calls) {
                 step(describeToolCall(call))
                 val tool = registry.get(call.name)
                 val subStartedAt = System.currentTimeMillis()
-                val result = if (tool == null || (!actionTools && !tool.isReadOnly) ||
-                    call.name == "ask_user" || call.name == "task" || call.name.startsWith("subagent_") || !WorkspaceToolRouting.available(tool, ctx)
-                ) {
-                    ToolResult(false, "${call.name} is not available to subagents.")
+                val refusal = when {
+                    tool == null -> "${call.name} is not available to subagents."
+                    !WorkspaceToolRouting.available(tool, ctx) ->
+                        "${call.name} is not available to subagents."
+                    else -> SubagentPrefix.refusal(
+                        call.name, tool.isReadOnly, actionTools, caveman.storageAccessCards)
+                }
+                val result = if (refusal != null) {
+                    ToolResult(false, refusal)
                 } else {
                     val executed = executeWithFailureGuard(
                         call, subDeterministicFailures, subToolCallCache, permissionMode, sessionAllowedTools, workspace, sessionId, turnId,

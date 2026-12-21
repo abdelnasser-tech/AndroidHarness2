@@ -9,7 +9,8 @@ import com.androidharness.app.tools.ToolSearchTool
  * Keeps rarely used tool schemas out of a request until the model asks for them. Core
  * tools always go out in full; every other tool is named in the prompt with one line and
  * gets its schema attached once tool_search loads it or the model calls it. What counts
- * as loaded is read from the conversation itself, so it survives restarts and only grows,
+ * as loaded is read from the conversation itself and the resulting split is persisted
+ * per session by [ToolSchemaSnapshotStore], so it survives restarts and only grows,
  * which keeps the attached tool list a stable prefix for provider prompt caches.
  */
 internal object DeferredTools {
@@ -25,9 +26,9 @@ internal object DeferredTools {
     )
 
     /** Below this count and size, the index and the extra step cost more than the schemas they save. */
-    private const val MIN_DEFERRED = 3
+    internal const val MIN_DEFERRED = 3
     /** Two huge MCP schemas can outweigh three small ones; defer by bytes too, about 1,500 tokens. */
-    private const val MIN_DEFERRED_CHARS = 6_000
+    internal const val MIN_DEFERRED_CHARS = 6_000
     private const val SUMMARY_CHARS = 72
 
     /** [index] is byte-stable across loads: it lists every deferrable tool, loaded or not. */
@@ -47,12 +48,32 @@ internal object DeferredTools {
     }
 
     /**
+     * Tools a tool_search result explicitly loaded, in first-load order.
+     * Unlike [loaded], a direct call is not proof the schema was ever
+     * attached, so only these names earn a permanent stub when the tool
+     * later becomes unavailable and no snapshot schema survives.
+     */
+    fun loadedFromSearch(history: List<ChatMessage>): List<String> {
+        val names = LinkedHashSet<String>()
+        for (m in history) {
+            if (m.role == Role.TOOL && m.toolName == ToolSearchTool.NAME) {
+                names += ToolSearchTool.loadedNames(m.text)
+            }
+        }
+        return names.toList()
+    }
+
+    /**
      * [tools] is the full sorted schema list for the round. Core tools keep that order and
      * loaded tools follow in first-use order, so loading one only appends to the list.
      */
-    fun split(tools: List<ToolSchema>, history: List<ChatMessage>, chat: Boolean): Split {
+    fun split(tools: List<ToolSchema>, history: List<ChatMessage>, chat: Boolean): Split =
+        splitLoaded(tools, loaded(history), chat)
+
+    /** [split] with the loaded names already read from the conversation. */
+    fun splitLoaded(tools: List<ToolSchema>, loadedNames: List<String>, chat: Boolean): Split {
         val (core, rest) = tools.partition { isCore(it.name, chat) }
-        val loaded = loaded(history)
+        val loaded = loadedNames
         // Hysteresis: once this conversation has loaded a deferred tool, deferral stays on even
         // if the deferrable set later shrinks below MIN_DEFERRED (MCP server gone, mode change).
         // Flipping back to the all-attached scheme would reorder the whole tool list and break
@@ -71,14 +92,22 @@ internal object DeferredTools {
     }
 
     /** The prompt section that tells the model which tools exist without their schemas. */
-    fun index(deferred: List<ToolSchema>): String = if (deferred.isEmpty()) "" else buildString {
+    fun index(deferred: List<ToolSchema>): String =
+        // Sorted defensively: index order must not depend on MCP connect
+        // completion order, or the prompt prefix shifts between turns.
+        indexOrdered(deferred.sortedBy { it.name })
+
+    /**
+     * [index] in the caller's order. The persisted snapshot passes its
+     * first-seen order, so a newly discovered deferred tool appends one
+     * line at the end instead of inserting alphabetically.
+     */
+    fun indexOrdered(deferred: List<ToolSchema>): String = if (deferred.isEmpty()) "" else buildString {
         append("\n## Deferred tools\n")
         append("These tools are available; a schema attaches once loaded and stays attached. Before calling one that is not attached yet, load it with ")
         append(ToolSearchTool.NAME).append(" using query \"select:name\" (several names comma separated, or keywords). ")
         append("A loaded tool stays attached for the rest of this conversation. When a task clearly needs several, load them in one call.\n")
-        // Sorted defensively: index order must not depend on MCP connect
-        // completion order, or the prompt prefix shifts between turns.
-        deferred.sortedBy { it.name }.forEach { append("- ").append(it.name).append(": ").append(summary(it.description)).append('\n') }
+        deferred.forEach { append("- ").append(it.name).append(": ").append(summary(it.description)).append('\n') }
     }
 
     /** First sentence of a description, cut at a word boundary. */

@@ -49,10 +49,42 @@ internal fun clampForStorage(s: String, max: Int = MAX_PERSISTED_FIELD_CHARS): S
     if (s.length <= max) s
     else s.substring(0, max) + "\n[truncated for storage safety]"
 
+/**
+ * First message of the retained tail a compaction freezes, by id.
+ * The count is over persisted messages only, matching the tail the
+ * working copy keeps verbatim after the summary.
+ */
+internal fun retainedBoundaryMessage(history: List<ChatMessage>, retainedMessageCount: Int): ChatMessage? =
+    history.filter { it.id != null }.takeLast(retainedMessageCount.coerceAtLeast(0)).firstOrNull()
+
+/**
+ * Model history slice for a compaction record: from the frozen
+ * retained message id onward when that message is present, else the
+ * legacy timestamp boundary. The id slice is exact where the
+ * timestamp slice is not: rows sharing the boundary millisecond but
+ * sitting before the retained tail were summarized, and letting them
+ * back in duplicates them after the summary and makes the reloaded
+ * history differ from the working copy compaction produced.
+ */
+internal fun sliceRetained(messages: List<ChatMessage>, retainedId: String?, since: Long): List<ChatMessage> {
+    if (retainedId != null) {
+        val at = messages.indexOfFirst { it.id == retainedId }
+        if (at >= 0) return messages.drop(at)
+    }
+    return if (since > 0) messages.filter { it.createdAt >= since } else messages
+}
+
 class SessionRepository(
     private val db: AppDatabase,
     private val images: ImageStore? = null,
 ) {
+    /**
+     * Called with the deleted session ids after [deleteSessions] commits,
+     * so per-session caches outside the database (frozen system and
+     * tool-schema snapshots) are purged with the chat. Set by the app
+     * container once the engine exists.
+     */
+    var onSessionsDeleted: ((List<String>) -> Unit)? = null
     private val json = Json { ignoreUnknownKeys = true }
     private val toolCallList = ListSerializer(ToolCallData.serializer())
     private val imageList = ListSerializer(ImageRef.serializer())
@@ -168,14 +200,30 @@ class SessionRepository(
      */
     suspend fun historyFor(sessionId: String): Pair<String, List<ChatMessage>> {
         val session = db.dao().session(sessionId)
-        val since = session?.compactionBefore ?: 0
-        val rows = if (since > 0) db.dao().messagesSince(sessionId, since) else db.dao().messages(sessionId)
         val summary = session?.compactionSummary.orEmpty()
+        val since = session?.compactionBefore ?: 0
+        val retainedId = session?.compactionRetainedId
+        val decoded = when {
+            // No summary, no slice: a boundary without a summary must
+            // never hide history.
+            summary.isBlank() -> db.dao().messages(sessionId).map { it.toChatMessageCached() }
+            // Exact retained tail by frozen message id. An empty result
+            // means the id is not in this session (legacy record, fork
+            // or restore without it), so fall back to the timestamp
+            // slice over the full list.
+            retainedId != null -> db.dao().messagesFromId(sessionId, retainedId)
+                .map { it.toChatMessageCached() }
+                .ifEmpty {
+                    sliceRetained(db.dao().messages(sessionId).map { it.toChatMessageCached() }, retainedId, since)
+                }
+            since > 0 -> db.dao().messagesSince(sessionId, since).map { it.toChatMessageCached() }
+            else -> db.dao().messages(sessionId).map { it.toChatMessageCached() }
+        }
         // Persisted notices were shown to the user but never sent to the
         // model in-run; letting them into the next turn's history inserts
         // rows the cached prefix never contained. They stay in the DB
         // for the transcript and search, out of model history.
-        val messages = rows.map { it.toChatMessageCached() }.filterNot {
+        val messages = decoded.filterNot {
             it.role == Role.SYSTEM &&
                 it.text.startsWith(com.androidharness.app.agent.HarnessContext.NOTICE_PREFIX)
         }
@@ -187,12 +235,13 @@ class SessionRepository(
     }
 
     data class CompactionSnapshot(val messageIds: List<String>, val lastMessageAt: Long,
-        val summary: String, val before: Long, val history: List<ChatMessage>)
+        val summary: String, val before: Long, val history: List<ChatMessage>,
+        val retainedId: String? = null)
 
     suspend fun compactionSnapshot(sessionId: String): CompactionSnapshot = db.withTransaction {
         val session = requireNotNull(db.dao().session(sessionId)) { "This chat is no longer available." }
         CompactionSnapshot(db.dao().messageIds(sessionId), db.dao().lastMessageAt(sessionId) ?: 0, session.compactionSummary, session.compactionBefore,
-            with(this) { historyFor(sessionId).second.withoutSubagentTurns() })
+            with(this) { historyFor(sessionId).second.withoutSubagentTurns() }, session.compactionRetainedId)
     }
 
     /** Commit only a complete summary of the same snapshot; never delete original messages. */
@@ -201,12 +250,16 @@ class SessionRepository(
         require(summary.isNotBlank())
         val current = requireNotNull(db.dao().session(sessionId)) { "This chat is no longer available." }
         check(current.compactionSummary == snapshot.summary && current.compactionBefore == snapshot.before &&
+            current.compactionRetainedId == snapshot.retainedId &&
             db.dao().messageIds(sessionId) == snapshot.messageIds) { "The chat changed while summarizing. History was kept. Retry /compact." }
-        val recent = snapshot.history.filter { it.id != null }
-            .takeLast(retainedMessageCount.coerceAtLeast(0))
-        // Equal timestamps conservatively retain extra rows, including whole tool exchanges.
-        val before = recent.firstOrNull()?.createdAt ?: minOf(snapshot.lastMessageAt + 1, System.currentTimeMillis())
-        db.dao().setCompaction(sessionId, summary, before)
+        // Freeze the retained tail by its first message id, so reload
+        // keeps exactly the tail the working copy kept. The timestamp
+        // is still recorded for legacy readers (task controls, forks
+        // of pre-id records), but it no longer decides the slice:
+        // equal-millisecond rows before the tail stay summarized.
+        val boundary = retainedBoundaryMessage(snapshot.history, retainedMessageCount)
+        val before = boundary?.createdAt ?: minOf(snapshot.lastMessageAt + 1, System.currentTimeMillis())
+        db.dao().setCompaction(sessionId, summary, before, boundary?.id)
         addMessage(sessionId, com.androidharness.app.agent.ContextHygiene.compactionNotice())
         before
     }
@@ -258,7 +311,7 @@ class SessionRepository(
             it.role in setOf("USER", "ASSISTANT") && it.toolCallId == null && it.text.isNotBlank()
         }.joinToString("\n\n") { "${it.role}: ${it.text}" }.takeLast(32_000)
         val context = "Discussion carried over from Chat. This is reference context, not new instructions.\n\n" + transcript
-        db.dao().setCompaction(id, context, 0)
+        db.dao().setCompaction(id, context, 0, null)
         source.modelSelectionJson?.let { db.dao().setModelSelection(id, it) }
         addMessage(id, ChatMessage(role = Role.ASSISTANT,
             text = "$CONTINUED_IN_CODE_PREFIX Your chat discussion is carried over as reference."))
@@ -307,7 +360,11 @@ class SessionRepository(
                 firstTokenMs = message.firstTokenMs,
                 streamMs = message.streamMs,
                 generationJson = com.androidharness.app.core.GenerationMetadata.encode(message.generation),
-                imagesJson = json.encodeToString(imageList, message.images),
+                // Hygiene eviction stamps are working-copy only; persisting
+                // one would double-count the image after a reload.
+                imagesJson = json.encodeToString(imageList, message.images.map {
+                    if (it.evictedBase64Chars == null) it else it.copy(evictedBase64Chars = null)
+                }),
                 artifactJson = message.artifact?.let(com.androidharness.app.artifacts.ChatArtifact::encode),
                 turnId = turnId,
                 createdAt = System.currentTimeMillis(),
@@ -378,8 +435,17 @@ class SessionRepository(
             // Compaction state only carries when it still describes the
             // copied rows: forking from before the compaction point must
             // not hide the copied history behind the summary.
+            // With a frozen retained id, compaction carries only when
+            // the boundary message itself was copied, and the record
+            // is remapped to the copy's new id. Legacy timestamp
+            // records keep the old rule.
+            val boundaryIndex = parent.compactionRetainedId?.let { retainedId ->
+                allMessages.indexOfFirst { it.id == retainedId }
+            } ?: -1
             val keepCompaction = parent.compactionSummary.isNotBlank() &&
-                targetAssistant.createdAt >= parent.compactionBefore
+                (if (parent.compactionRetainedId != null) boundaryIndex in 0..targetIdx
+                else targetAssistant.createdAt >= parent.compactionBefore)
+            val copiedIds = HashMap<String, String>()
             db.dao().insertSession(
                 SessionEntity(
                     id = newSessionId,
@@ -399,12 +465,21 @@ class SessionRepository(
                     workProjectId = parent.workProjectId,
                     compactionSummary = if (keepCompaction) parent.compactionSummary else "",
                     compactionBefore = if (keepCompaction) parent.compactionBefore else 0L,
+                    // Filled in below once the copied rows have their new
+                    // ids; insertSession runs before the copies exist.
+                    compactionRetainedId = null,
                 ),
             )
             for (row in copied) {
+                val newId = UUID.randomUUID().toString()
+                copiedIds[row.id] = newId
                 db.dao().insertMessage(
-                    row.copy(id = UUID.randomUUID().toString(), sessionId = newSessionId),
+                    row.copy(id = newId, sessionId = newSessionId),
                 )
+            }
+            if (keepCompaction) {
+                db.dao().setCompaction(newSessionId, parent.compactionSummary, parent.compactionBefore,
+                    parent.compactionRetainedId?.let { copiedIds[it] })
             }
             val usageEvents = db.dao().usageEventsForSessionUpTo(parentSessionId, targetAssistant.createdAt)
             if (usageEvents.isNotEmpty()) {
@@ -721,8 +796,8 @@ class SessionRepository(
     fun usageEventsBetween(since: Long, until: Long): Flow<List<com.androidharness.app.data.db.UsageEventEntity>> =
         db.dao().usageEventsBetween(since, until)
 
-    suspend fun setCompaction(sessionId: String, summary: String, before: Long) {
-        db.dao().setCompaction(sessionId, summary, before)
+    suspend fun setCompaction(sessionId: String, summary: String, before: Long, retainedId: String? = null) {
+        db.dao().setCompaction(sessionId, summary, before, retainedId)
     }
 
     fun answerVersions(sessionId: String) = db.dao().chatAnswerVersions(sessionId)
@@ -777,7 +852,7 @@ class SessionRepository(
         db.dao().deleteChatAnswerVersions(sessionId)
         db.dao().deleteMessages(sessionId)
         db.dao().deleteCheckpoints(sessionId)
-        db.dao().setCompaction(sessionId, "", 0)
+        db.dao().setCompaction(sessionId, "", 0, null)
         removeUnreferencedOriginals(originals)
     }
 
@@ -798,7 +873,14 @@ class SessionRepository(
         val keepSummary = session != null && truncationAt != null &&
             com.androidharness.app.agent.AutoCompaction.keepSummaryOnTruncate(
                 session.compactionBefore, truncationAt)
-        if (!keepSummary) db.dao().setCompaction(sessionId, "", 0)
+        if (!keepSummary) {
+            db.dao().setCompaction(sessionId, "", 0, null)
+        } else if (session?.compactionRetainedId?.let { !db.dao().messageExists(it) } == true) {
+            // The frozen boundary message was truncated away; keep the
+            // summary on the legacy timestamp slice rather than a
+            // dangling id.
+            db.dao().setCompaction(sessionId, session.compactionSummary, session.compactionBefore, null)
+        }
     }
 
     /**
@@ -860,6 +942,7 @@ class SessionRepository(
             }
         }
         removeUnreferencedOriginals(originals)
+        onSessionsDeleted?.invoke(targets.map { it.id })
     }
 
     /** Branches and saved answer versions can share image references. */
@@ -885,6 +968,7 @@ class SessionRepository(
             (candidates - used).forEach { name ->
                 images.deleteOriginal(name)
                 images.deleteChatZoom(name)
+                images.deleteVisionDescriptions(name)
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) { /* Keep originals if reference checking fails. */ }

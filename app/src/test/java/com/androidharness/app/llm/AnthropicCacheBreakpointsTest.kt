@@ -231,6 +231,102 @@ class AnthropicCacheBreakpointsTest {
         assertEquals(4096, provider.minCacheableTokens("unknown-model"))
     }
 
+    private fun longHistory(blocks: Int): List<JsonObject> =
+        (0 until blocks).map { i ->
+            if (i % 2 == 0) userMessage("turn $i with some text")
+            else parse("""{"role":"assistant","content":[{"type":"text","text":"reply $i"}]}""")
+        }
+
+    @Test
+    fun `intermediate breakpoint bridges a 20 plus block gap within budget`() {
+        val messages = longHistory(30)
+        // Tools + system already spent 2 of 4: messages get rolling +
+        // intermediate, and the first-user anchor is dropped.
+        val marked = provider.applyCacheBreakpoints(messages, reservedBreakpoints = 2)
+        val markedIndices = marked.indices.filter { hasBreakpoint(marked[it]) }
+        assertEquals(2, markedIndices.size)
+        assertEquals(messages.lastIndex, markedIndices.last())
+        assertFalse(hasBreakpoint(marked[0]))
+        // Intermediate sits 19 positions behind the rolling breakpoint,
+        // so its 20-position lookback window touches the rolling one.
+        assertEquals(messages.lastIndex - 19, markedIndices.first())
+        assertTrue(marked.all { countBreakpoints(it) <= 1 })
+    }
+
+    @Test
+    fun `anchor survives when budget allows rolling intermediate and anchor`() {
+        val messages = longHistory(30)
+        val marked = provider.applyCacheBreakpoints(messages, reservedBreakpoints = 1)
+        val markedIndices = marked.indices.filter { hasBreakpoint(marked[it]) }
+        assertEquals(listOf(0, messages.lastIndex - 19, messages.lastIndex), markedIndices)
+        // No reserved markers: two intermediates chain back, total 4.
+        val long = longHistory(57)
+        val markedLong = provider.applyCacheBreakpoints(long, reservedBreakpoints = 0)
+        val longIndices = markedLong.indices.filter { hasBreakpoint(markedLong[it]) }
+        assertEquals(4, longIndices.size)
+        assertEquals(0, longIndices.first())
+        assertEquals(long.lastIndex, longIndices.last())
+        // Consecutive marks are at most 19 positions apart: each
+        // lookback window reaches the previous breakpoint.
+        longIndices.zipWithNext().forEach { (a, b) -> assertTrue(b - a <= 19) }
+    }
+
+    @Test
+    fun `no intermediate when gap is under twenty blocks`() {
+        val messages = longHistory(19)
+        val marked = provider.applyCacheBreakpoints(messages, reservedBreakpoints = 2)
+        assertEquals(listOf(0, messages.lastIndex),
+            marked.indices.filter { hasBreakpoint(marked[it]) })
+        // Exactly 20 positions from anchor to rolling is already outside
+        // the lookback, so the intermediate appears.
+        val twenty = longHistory(21)
+        val markedTwenty = provider.applyCacheBreakpoints(twenty, reservedBreakpoints = 2)
+        assertEquals(2, markedTwenty.count(::hasBreakpoint))
+        assertFalse(hasBreakpoint(markedTwenty[0]))
+    }
+
+    @Test
+    fun `parallel tool runs count as one lookback position`() {
+        val toolUses = (0 until 25).joinToString(",") { i ->
+            """{"type":"tool_use","id":"t$i","name":"read_file","input":{}}"""
+        }
+        val toolResults = (0 until 25).joinToString(",") { i ->
+            """{"type":"tool_result","tool_use_id":"t$i","content":"ok"}"""
+        }
+        val messages = listOf(
+            userMessage("first"),
+            parse("""{"role":"assistant","content":[$toolUses]}"""),
+            parse("""{"role":"user","content":[$toolResults]}"""),
+            userMessage("next"),
+        )
+        val marked = provider.applyCacheBreakpoints(messages, reservedBreakpoints = 2)
+        // 52 raw blocks but 4 lookback positions: anchor + rolling only.
+        assertEquals(listOf(0, 3), marked.indices.filter { hasBreakpoint(marked[it]) })
+    }
+
+    @Test
+    fun `thinking and effort change rewrites config while same setting is byte stable`() {
+        val config = ProviderConfig(
+            "a", "A", ProviderType.ANTHROPIC, "https://api.anthropic.com", "claude-opus-4-8")
+        val history = listOf(com.androidharness.app.core.ChatMessage(
+            role = com.androidharness.app.core.Role.USER, text = "hi"))
+        val system = "system ".repeat(600)
+        fun body(level: com.androidharness.app.agent.ThinkingLevel) = provider.buildRequestBody(
+            config, system, history, emptyList(),
+            RequestOptions(thinking = level))
+        val high = body(com.androidharness.app.agent.ThinkingLevel.HIGH)
+        val highAgain = body(com.androidharness.app.agent.ThinkingLevel.HIGH)
+        val low = body(com.androidharness.app.agent.ThinkingLevel.LOW)
+        // Unchanged thinking/effort: identical bytes, cache preserved.
+        assertEquals(high.toString(), highAgain.toString())
+        // Changed effort is rendered into the request, which Anthropic
+        // documents as cache-invalidating; breakpoints are still placed
+        // so the new configuration writes its own cache entries.
+        assertTrue(high["output_config"]!!.jsonObject["effort"]!!.jsonPrimitive.content !=
+            low["output_config"]!!.jsonObject["effort"]!!.jsonPrimitive.content)
+        assertTrue(low.toString().contains("cache_control"))
+    }
+
     @Test
     fun `blank system prompt gets no cache marker and short prompt none either`() {
         val config = ProviderConfig(
