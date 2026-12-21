@@ -261,20 +261,59 @@ class ContextHygieneTest {
 
     @Test
     fun `older image bytes evict in one high low batch`() {
-        // Eight older images of 300k base64 chars: 2.4M total passes
-        // the 2M high water mark, so one batch evicts the oldest four
-        // (1.2M removed, remainder near the 1M low mark), even though
-        // the count step alone would evict nothing yet.
-        val history = (1..8).map { imgTool(it, base64Chars = 300_000) }
+        // Sixteen older images of 300k base64 chars: 4.8M total passes
+        // the 4M high water mark, so one batch evicts the oldest seven
+        // (2.1M removed, remainder in the low-to-high span), even
+        // though the count step alone would evict nothing yet.
+        val history = (1..16).map { imgTool(it, base64Chars = 300_000) }
         val out = ContextHygiene.shrinkToolResults(history, maxImages = 2)
-        assertEquals(4, out.sumOf { it.imageData.size })
-        assertEquals(listOf(0, 0, 0, 0, 1, 1, 1, 1), out.map { it.imageData.size })
+        assertEquals(9, out.sumOf { it.imageData.size })
+        assertEquals(List(7) { 0 } + List(9) { 1 }, out.map { it.imageData.size })
         // A small append below the next crossing rewrites nothing.
-        val appended = ContextHygiene.shrinkToolResults(history + imgTool(9, base64Chars = 1_000), maxImages = 2)
+        val appended = ContextHygiene.shrinkToolResults(history + imgTool(17, base64Chars = 1_000), maxImages = 2)
         assertEquals(out.map { it.imageData.size }, appended.dropLast(1).map { it.imageData.size })
         // The already-evicted working copy derives the same boundary.
-        val fromWorking = ContextHygiene.shrinkToolResults(out + imgTool(9, base64Chars = 1_000), maxImages = 2)
+        val fromWorking = ContextHygiene.shrinkToolResults(out + imgTool(17, base64Chars = 1_000), maxImages = 2)
         assertEquals(appended.map { it.imageData.size }, fromWorking.map { it.imageData.size })
+    }
+
+    @Test
+    fun `mid-turn deferral keeps images until the turn boundary`() {
+        // A full count batch is due, but a deferred mid-turn pass must
+        // not rewrite early history; the boundary pass evicts it.
+        val count = 2 + ContextHygiene.IMAGE_STEP
+        val history = (1..count).map { imgTool(it) }
+        val deferred = ContextHygiene.shrinkToolResults(history, maxImages = 2,
+            deferImageEviction = true)
+        assertEquals(count, deferred.sumOf { it.imageData.size })
+        val boundary = ContextHygiene.shrinkToolResults(deferred, maxImages = 2)
+        assertEquals(2, boundary.sumOf { it.imageData.size })
+        // Byte batches defer the same way.
+        val big = (1..16).map { imgTool(it, base64Chars = 300_000) }
+        assertEquals(16, ContextHygiene.shrinkToolResults(big, maxImages = 2,
+            deferImageEviction = true).sumOf { it.imageData.size })
+        // An explicit zero budget still evicts immediately, deferred or not.
+        assertEquals(0, ContextHygiene.shrinkToolResults(history, maxImages = 0,
+            deferImageEviction = true).sumOf { it.imageData.size })
+    }
+
+    @Test
+    fun `mid-turn deferral still evicts past the hard ceiling`() {
+        // Two full count steps beyond quota: the deferred pass evicts
+        // the quantized batch so a long turn stays bounded.
+        val count = 2 + 2 * ContextHygiene.IMAGE_STEP
+        val history = (1..count).map { imgTool(it) }
+        val out = ContextHygiene.shrinkToolResults(history, maxImages = 2,
+            deferImageEviction = true)
+        assertEquals(2, out.sumOf { it.imageData.size })
+        // Past the byte hard ceiling the batch also runs mid-turn.
+        val big = (1..30).map { imgTool(it, base64Chars = 300_000) }
+        val bigOut = ContextHygiene.shrinkToolResults(big, maxImages = 2,
+            deferImageEviction = true)
+        assertTrue(bigOut.sumOf { it.imageData.size } < 30)
+        // Newest images are never the ones evicted.
+        assertEquals(1, bigOut.last().imageData.size)
+        assertEquals(1, bigOut[bigOut.size - 2].imageData.size)
     }
 
     @Test

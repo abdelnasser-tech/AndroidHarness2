@@ -46,15 +46,26 @@ object ContextHygiene {
 
     /**
      * Older images evict in whole batches of this many beyond the quota.
-     * Raised from 4: eviction rewrites the prefix from the evicted image
-     * on, while a kept image mostly re-bills at the cached rate, and the
-     * byte high water mark below bounds the total either way.
+     * Raised from 4, then 8: eviction rewrites the prefix from the
+     * evicted image on (device evidence: one mid-turn batch dropped
+     * cached tokens from 233,716 to 116,980), while a kept image mostly
+     * re-bills at the cached rate, and the byte high water mark below
+     * bounds the total either way.
      */
-    const val IMAGE_STEP = 8
+    const val IMAGE_STEP = 16
 
     /** Older-image base64 chars: evict in one batch past this, down toward the low mark. */
-    const val IMAGE_HIGH_WATER_CHARS = 2_000_000L
-    const val IMAGE_LOW_WATER_CHARS = 1_000_000L
+    const val IMAGE_HIGH_WATER_CHARS = 4_000_000L
+    const val IMAGE_LOW_WATER_CHARS = 2_000_000L
+
+    /**
+     * Mid-turn deferral ceiling. Eviction inside a turn rewrites early
+     * history and busts the warm prefix the turn is actively reusing,
+     * so a deferred pass only evicts past this hard ceiling (or two
+     * full count steps beyond quota); the normal batch then runs at
+     * the next turn boundary, where the prefix changes anyway.
+     */
+    const val IMAGE_HARD_WATER_CHARS = 8_000_000L
 
     /** Legacy name for the older-image byte cap, now the high water mark. */
     const val MAX_OLDER_IMAGE_CHARS = IMAGE_HIGH_WATER_CHARS
@@ -94,6 +105,13 @@ object ContextHygiene {
         recentFull: Int = RECENT_FULL_TOOLS,
         maxChars: Int = STALE_TOOL_CHARS,
         maxImages: Int = MAX_CONTEXT_IMAGES,
+        /**
+         * True for rounds after the first in a turn: image eviction is
+         * deferred to the turn boundary unless the hard ceiling is
+         * passed, so a batch never rewrites early history mid-turn.
+         * An explicit zero budget still evicts immediately.
+         */
+        deferImageEviction: Boolean = false,
     ): List<ChatMessage> {
         // Working bytes must equal DB bytes: a tool result longer than
         // the storage cap is clamped in the DB, so clamp it here too,
@@ -186,6 +204,15 @@ object ContextHygiene {
                 }
             }
             evictImages = maxOf(evictImages, minOf(byteEvict, countExcess))
+        }
+        if (deferImageEviction && maxImages > 0 &&
+            olderChars <= IMAGE_HARD_WATER_CHARS && countExcess < 2 * IMAGE_STEP) {
+            // Mid-turn: keep every older image this round. The batch
+            // runs at the next turn boundary instead of rewriting the
+            // prefix the current turn is reusing. Past the hard
+            // ceiling the quantized batch above still runs, so context
+            // stays bounded even in a very long turn.
+            evictImages = 0
         }
 
         // Distribute the eviction oldest first, stamping each evicted
