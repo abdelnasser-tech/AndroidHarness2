@@ -1363,7 +1363,7 @@ class AgentEngine(
         val hardCeiling = ChatContextPolicy.compactAt(budget.limit, requestOptions.maxOutputTokens)
         if (decision.needsCompaction && AutoCompaction.suppressedByHysteresis(
                 roundsSinceCompaction, budget.recovery.forceCompaction,
-                estimate.total, hardCeiling)) {
+                estimate.total, hardCeiling, compactionsThisRun)) {
             decision = decision.copy(needsCompaction = false)
         }
         val deepenCut = compactionsThisRun > 0 || budget.recovery.forceCompaction
@@ -1691,7 +1691,7 @@ class AgentEngine(
         // Chat, so Code sent the oversized request and compacted again.
         var attempt = 0
         while (true) {
-            val threshold = if (attempt == 0) decision.threshold else decision.threshold / 2
+            val threshold = if (attempt == 0) decision.retainBasisTokens else decision.retainBasisTokens / 2
             val compacted = compactCall(threshold, attempt == 0) { event ->
                 if (event is AgentEvent.ProviderChanged) config = event.config
                 emit(event)
@@ -1705,7 +1705,14 @@ class AgentEngine(
                 changeLabel = "compaction", supersede = true)
             val postEstimate = estimateForMessages(messages)
             emit(AgentEvent.EstimatedContext(postEstimate))
-            if (postEstimate.total < decision.threshold)
+            // Enforce the retained cap, not just under the ratio
+            // threshold: a count-triggered fold landing at 380K against
+            // a 411K firing estimate barely shrank anything. Three
+            // quarters of the basis is the most a first cut may leave;
+            // past that the deeper second cut runs immediately.
+            if (postEstimate.total < decision.threshold &&
+                (attempt > 0 || postEstimate.total.toLong() * 4 <=
+                    decision.retainBasisTokens.toLong() * 3))
                 return CompactOutcome(false, messages, config, compacted = true)
             if (attempt >= 1) {
                 emit(AgentEvent.Error(if (isChat)

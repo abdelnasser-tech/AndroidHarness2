@@ -143,6 +143,31 @@ class AutoCompactionTest {
         assertFalse(AutoCompaction.suppressedByHysteresis(1, true, 800_000, 950_000))
         assertFalse(AutoCompaction.suppressedByHysteresis(1, false, 950_000, 950_000))
         assertFalse(AutoCompaction.suppressedByHysteresis(Int.MAX_VALUE / 2, false, 800_000, 950_000))
+        // One automatic compaction per turn: round five of the same
+        // turn is still suppressed after a fold this run, unless the
+        // provider overflowed or the hard ceiling is reached.
+        assertTrue(AutoCompaction.suppressedByHysteresis(5, false, 380_000, 950_000, compactionsThisRun = 1))
+        assertTrue(AutoCompaction.suppressedByHysteresis(20, false, 380_000, 950_000, compactionsThisRun = 1))
+        assertFalse(AutoCompaction.suppressedByHysteresis(5, true, 380_000, 950_000, compactionsThisRun = 1))
+        assertFalse(AutoCompaction.suppressedByHysteresis(5, false, 950_000, 950_000, compactionsThisRun = 1))
+    }
+
+    @Test fun `count triggered fold retains against the firing estimate not the ratio threshold`() {
+        // Device case: count trigger fired at 411K against a 750K ratio
+        // threshold, retained toward half of 750K, landed near 380K,
+        // and folded again four rounds later. The retain basis must be
+        // the firing estimate so the post target is near 205K.
+        val settings = SummarySettings(enabled = true, tokenThreshold = 0.75f,
+            byMessageCount = true, messageCountThreshold = 25)
+        val d = AutoCompaction.decide(settings, 411_000, 1_000_000, 32_768, 25, false) { it }
+        assertEquals(750_000, d.threshold)
+        assertEquals(411_000, d.retainBasisTokens)
+        assertEquals(411_000 / 2 - 20_000 - 4_500,
+            AutoCompaction.retainedBudgetTokens(d.retainBasisTokens, 20_000, 4_500))
+        // A ratio triggered fold keeps the threshold as its basis.
+        val d2 = AutoCompaction.decide(settings, 800_000, 1_000_000, 32_768, 0, false) { it }
+        assertTrue(d2.needsCompaction)
+        assertEquals(750_000, d2.retainBasisTokens)
     }
 
     @Test fun `truncate at or after the boundary keeps the summary`() {

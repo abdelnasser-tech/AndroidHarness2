@@ -1025,9 +1025,9 @@
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Trigger summary by message count</string>
-    <string name="summary_settings_by_message_count_desc">也可依自上次壓縮摘要以來的訊息數觸發摘要，但僅當上下文使用量達到摘要比例上限的 90% 時才觸發。在 token 使用量低時壓縮會破壞提示快取，且成本高於節省的費用，因此僅憑訊息數永遠不會觸發。</string>
+    <string name="summary_settings_by_message_count_desc" formatted="false">也可依自上次壓縮摘要以來的訊息數觸發摘要，但僅當上下文使用量達到摘要比例上限的 90% 時才觸發。在 token 使用量低時壓縮會破壞提示快取，且成本高於節省的費用，因此僅憑訊息數永遠不會觸發。</string>
     <string name="summary_settings_message_count_threshold">Message Count Threshold</string>
-    <string name="summary_settings_message_count_threshold_desc">自上次壓縮摘要以來，在上下文使用量至少達到摘要比例上限的 90% 時觸發摘要的訊息數（1 到 100）</string>
+    <string name="summary_settings_message_count_threshold_desc" formatted="false">自上次壓縮摘要以來，在上下文使用量至少達到摘要比例上限的 90% 時觸發摘要的訊息數（1 到 100）</string>
     <string name="summary_settings_message_count_invalid">Enter a whole number from 1 to 100.</string>
     <string name="auto_compact_status">"此對話將在約 %1$s 個上下文 Token 時自動壓縮。使用 /autocompact 0.75 修改，或使用 /autocompact default 跟隨設定。"</string>
     <string name="auto_compact_saved">"此對話將在約 %1$s 個上下文 Token 時自動壓縮後繼續。已保留回覆空間。"</string>

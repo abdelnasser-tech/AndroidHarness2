@@ -83,13 +83,24 @@ internal object AutoCompaction {
         return minOf(ratioTokens, ChatContextPolicy.compactAt(contextLimit, outputTokens)).coerceAtLeast(1)
     }
 
-    data class Decision(val threshold: Int, val needsCompaction: Boolean)
+    /**
+     * [retainBasisTokens] sizes the retained tail. It is the smaller of
+     * the ratio threshold and the estimate that actually fired: a count
+     * trigger at 411K against a 750K threshold retained toward half of
+     * 750K, landing near 380K, barely below where it started, so the
+     * retained messages re-armed the count trigger and it folded again
+     * four rounds later. Basing retention on the firing estimate lands
+     * near half of 411K instead.
+     */
+    data class Decision(val threshold: Int, val needsCompaction: Boolean,
+        val retainBasisTokens: Int = threshold)
 
     fun decide(summary: SummarySettings, estimateTokens: Int, contextLimit: Int,
         outputTokens: Int, messageCount: Int, force: Boolean, scale: (Int) -> Int): Decision {
         val settings = summary.validated()
         val threshold = scale(threshold(settings.tokenThreshold, contextLimit, outputTokens))
-        return Decision(threshold, shouldCompact(settings, estimateTokens, threshold, messageCount, force))
+        return Decision(threshold, shouldCompact(settings, estimateTokens, threshold, messageCount, force),
+            retainBasisTokens = minOf(threshold, estimateTokens.coerceAtLeast(1)))
     }
 
     fun shouldCompact(
@@ -196,9 +207,14 @@ internal object AutoCompaction {
         overflowForced: Boolean,
         estimateTokens: Int,
         hardCeilingTokens: Int,
+        compactionsThisRun: Int = 0,
     ): Boolean = !overflowForced &&
-        roundsSinceCompaction in 0 until HYSTERESIS_ROUNDS &&
-        estimateTokens < hardCeilingTokens.coerceAtLeast(1)
+        estimateTokens < hardCeilingTokens.coerceAtLeast(1) &&
+        // One automatic compaction per turn: the round hysteresis alone
+        // let a second fold through on round five of the same turn,
+        // paying a second summary and a second cold prefix. Only a
+        // provider overflow or the hard ceiling overrides this.
+        (compactionsThisRun > 0 || roundsSinceCompaction in 0 until HYSTERESIS_ROUNDS)
 
     /**
      * Whether an edit or regenerate truncation keeps the compaction
