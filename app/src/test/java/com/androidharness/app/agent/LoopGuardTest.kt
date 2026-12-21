@@ -493,4 +493,17 @@ class LoopGuardTest {
         assertStage(LoopGuardStage.ANSWER_ONLY, cycle())
         assertStage(LoopGuardStage.STOP, cycle())
     }
+
+    @Test fun todoOnlyRepeatedBlocksTodoWriteAfterTwoRounds() {
+        val guard = LoopGuard()
+        val updated = ok("Updated task list (4/5 completed).")
+        assertStage(LoopGuardStage.NONE, round(guard, todo("in_progress", "Fix Live Preview"), updated,
+            thinking = "Evaluating tool-call order, todo first."))
+        val blocked = round(guard, todo("in_progress", "Fix Live Preview"), updated,
+            thinking = "Breaking repeated todo_write loop.")
+        assertStage(LoopGuardStage.STEER, blocked)
+        assertEquals(LoopGuardReason.TODO_NO_PROGRESS, blocked.reason)
+        assertTrue(blocked.blockTodoWrite)
+        assertTrue(blocked.note.contains("todo_write is removed next round"))
+    }
 }

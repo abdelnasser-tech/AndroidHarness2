@@ -50,6 +50,7 @@ data class LoopGuardVerdict(
     val epoch: Int,
     /** Signals raised inside the current epoch, including this one. */
     val strikes: Int,
+    val blockTodoWrite: Boolean = false,
 )
 
 data class LoopGuardConfig(
@@ -112,6 +113,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
     private var pollStagnantRounds = 0
     private var lastTodoFp: String? = null
     private var lastPollNumberSig: String? = null
+    private var consecutiveTodoOnlyRounds = 0
 
     private val epochCalls = mutableListOf<CallEntry>()
     private val cycleHistory = mutableListOf<CallEntry>()
@@ -130,10 +132,12 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             pollStagnantRounds = 0
             lastTodoFp = null
             lastPollNumberSig = null
+            consecutiveTodoOnlyRounds = 0
             epochCalls.clear()
             cycleHistory.clear()
             epochTexts.clear()
             epochThinking.clear()
+            consecutiveTodoOnlyRounds = if (infos.isNotEmpty() && infos.all { it.name == "todo_write" }) 1 else 0
             seenResultFps.clear()
             seenMutationSigs.clear()
         }
@@ -207,6 +211,8 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         }
 
         appendRound(infos, text, thinking)
+        consecutiveTodoOnlyRounds = if (infos.isNotEmpty() && infos.all { it.name == "todo_write" })
+            consecutiveTodoOnlyRounds + 1 else 0
         if (infos.any { it.errorFp != null }) errorRoundsInEpoch += 1
         when {
             infos.isNotEmpty() && infos.all { it.polling } && infos.all { it.ok == true } ->
@@ -237,7 +243,8 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             LoopGuardStage.STOP -> "[Loop guard] $detail. Stop this turn instead of " +
                 "looping. Summarize what is done, what is blocked, and the next step."
         }
-        return LoopGuardVerdict(stage, reason, note, epoch, strikes)
+        return LoopGuardVerdict(stage, reason, note, epoch, strikes,
+            blockTodoWrite = stage == LoopGuardStage.STEER && reason == LoopGuardReason.TODO_NO_PROGRESS)
     }
 
     private fun steerAdvice(reason: LoopGuardReason): String = when (reason) {
@@ -283,6 +290,11 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
     // -- Detection ----------------------------------------------------------
 
     private fun detect(infos: List<CallEntry>, text: String, thinking: String): Signal? {
+        if (consecutiveTodoOnlyRounds >= 2 && infos.isNotEmpty() &&
+            infos.all { it.name == "todo_write" } && infos.none { it.todoChanged }) return Signal(
+            LoopGuardReason.TODO_NO_PROGRESS,
+            "todo_write was the only call for $consecutiveTodoOnlyRounds consecutive rounds with no state change; todo_write is removed next round, do substantive work or give the final answer",
+        )
         // Exact screenshot pattern: unchanged todo list plus repeated
         // read-only shell/read target plus repeated assistant text is one
         // composite cycle. Block on the second cycle, not the third.
