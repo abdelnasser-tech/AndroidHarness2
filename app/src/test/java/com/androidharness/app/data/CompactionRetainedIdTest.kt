@@ -29,7 +29,7 @@ class CompactionRetainedIdTest {
         // timestamp slice would resurrect b after the summary; the
         // frozen id slice keeps exactly the retained tail.
         val history = listOf(
-            message("a", 100), message("b", 100), message("c", 100), message("d", 200),
+            message("a", 50), message("b", 100), message("c", 100), message("d", 200),
         )
         assertEquals(listOf("c", "d"), sliceRetained(history, "c", since = 100).map { it.id })
         assertEquals(listOf("b", "c", "d"), sliceRetained(history, null, since = 100).map { it.id })

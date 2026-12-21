@@ -86,7 +86,7 @@ object ContextHygiene {
     internal fun batchRemoval(total: Long, high: Long, low: Long): Long {
         if (total <= high) return 0L
         val span = (high - low).coerceAtLeast(1)
-        return span * ((total - high) / span + 1)
+        return span * ((total - high - 1) / span + 1)
     }
 
     fun shrinkToolResults(
