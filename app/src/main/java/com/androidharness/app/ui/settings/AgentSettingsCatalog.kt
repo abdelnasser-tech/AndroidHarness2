@@ -316,7 +316,7 @@ internal object AgentSettingsCatalog {
         AgentSetting("max_context", R.string.settings_search_max_context_title, SettingsPage.AGENT, SettingKind.Range(8_000.0, 2_000_000.0, RangeUnit.TOKENS),
             "Context cap in tokens before older messages are compacted.", R.string.settings_anchor_max_context, "context window tokens compact",
             read = { it.maxContextTokens.toString() }, write = { r, v -> r.setMaxContextTokens(v.toDouble().toInt()) }),
-        AgentSetting("summary_token_threshold", R.string.summary_settings_token_threshold, SettingsPage.AGENT,
+        AgentSetting("summary_ratio", R.string.summary_settings_token_threshold, SettingsPage.AGENT,
             SettingKind.Range(0.1, 0.95, RangeUnit.COUNT),
             "Fraction of available context that triggers a conversation summary, 0.1 to 0.95. Message count can trigger sooner.",
             R.string.summary_settings_token_threshold, "compact compaction summarize context threshold ratio percent",

@@ -172,7 +172,7 @@ class AppSettingsToolsTest {
     }
 
     @Test fun moreOfTheAppIsReachableAndAnythingThatWidensWhatTheAgentDoesAsks() {
-        val reachable = listOf("summary_token_threshold", "resume_prompt", "chat_recall_code_memory", "code_recall_chat_memory", "canvas_in_chat",
+        val reachable = listOf("summary_ratio", "resume_prompt", "chat_recall_code_memory", "code_recall_chat_memory", "canvas_in_chat",
             "canvas_in_code", "local_model_agent_context", "live_speak_replies", "live_silence", "groq_whisper_model",
             "auto_continue_questions", "show_todo_list", "subagents_enabled")
         reachable.forEach { assertNotNull("$it is in the catalog", AgentSettingsCatalog[it]) }
@@ -182,7 +182,7 @@ class AppSettingsToolsTest {
     }
 
     @Test fun newRangesAndTextRejectValuesTheAppCannotUse() {
-        val compact = AgentSettingsCatalog["summary_token_threshold"]!!
+        val compact = AgentSettingsCatalog["summary_ratio"]!!
         assertEquals("0.75", compact.read(defaults))
         assertEquals("0.5", compact.normalize("0.5", defaults).getOrNull())
         assertTrue(compact.normalize("-1", defaults).isFailure)
