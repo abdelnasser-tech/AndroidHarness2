@@ -118,7 +118,7 @@ internal object ChatActivityPresentation {
      * reasoning summary. Derived only from the segment's actual tool calls
      * and matching results. This is activity, never fabricated thoughts.
      */
-    fun activityLabels(calls: List<ToolCallData>, results: Map<String?, ChatMessage?> = emptyMap()): List<String> {
+    fun activityLabels(calls: List<ToolCallData>, results: Map<*, ChatMessage?> = emptyMap()): List<String> {
         fun arg(call: ToolCallData, vararg names: String): String? {
             val obj = runCatching { Json.parseToJsonElement(call.argumentsJson).jsonObject }.getOrNull() ?: return null
             return names.firstNotNullOfOrNull { name ->
