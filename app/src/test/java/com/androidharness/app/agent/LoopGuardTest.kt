@@ -505,5 +505,24 @@ class LoopGuardTest {
         assertEquals(LoopGuardReason.TODO_NO_PROGRESS, blocked.reason)
         assertTrue(blocked.blockTodoWrite)
         assertTrue(blocked.note.contains("todo_write is removed next round"))
+        // Third unchanged todo-only attempt: tools removed, force final.
+        assertStage(LoopGuardStage.ANSWER_ONLY, round(guard, todo("in_progress", "Fix Live Preview"), updated))
+        // Persisting after answer-only stops the turn, bounded.
+        assertStage(LoopGuardStage.STOP, round(guard, todo("in_progress", "Fix Live Preview"), updated))
+    }
+
+    @Test fun substantiveToolSameRoundResetsTodoOnlyCount() {
+        val guard = LoopGuard()
+        val updated = ok("Updated task list (4/5 completed).")
+        assertStage(LoopGuardStage.NONE, round(guard, todo("in_progress", "Fix Live Preview"), updated))
+        val todoCall = todo("in_progress", "Fix Live Preview")
+        val readCall = read("src/Editor.kt")
+        val verdict = guard.observeRound(
+            calls = listOf(todoCall, readCall),
+            results = mapOf(todoCall.id to updated, readCall.id to ok("new editor contents line 42")),
+            readOnlyNames = setOf("read_file"),
+        )
+        assertStage(LoopGuardStage.NONE, verdict)
+        assertFalse(verdict.blockTodoWrite)
     }
 }
