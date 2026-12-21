@@ -25,6 +25,7 @@ internal fun fallbackFailureKind(failure: StreamEvent.Failure, cause: Throwable?
         "insufficient (?:credits|balance)|credit balance.{0,20}(?:low|exhausted)|usage limit (?:reached|exceeded)", RegexOption.IGNORE_CASE)
     if (failure.errorCode?.lowercase() in quotaCodes || failure.code == 402 ||
         ((failure.code == null || failure.code == 429) && quotaText.containsMatchIn(failure.message))) return FallbackFailureKind.QUOTA
+    if (RetryPolicy.isSafetyScreeningUnavailable(failure.message, failure.code)) return FallbackFailureKind.TRANSIENT
     if (failure.retryable == false) return FallbackFailureKind.TERMINAL
     val transientCode = failure.code == null && failure.errorCode?.lowercase() in setOf(
         "rate_limit_exceeded", "rate_limit_error", "resource_exhausted", "overloaded_error", "unavailable", "deadline_exceeded")
@@ -169,7 +170,7 @@ class FallbackProvider(
             if (kind == FallbackFailureKind.TRANSIENT && attempts < retryLimit &&
                 debugAttempts < RetryPolicy.MAX_TOTAL_SENDS) {
                 attempts++
-                val wait = RetryPolicy.delayMs(attempts)
+                val wait = if (RetryPolicy.isSafetyScreeningUnavailable(failed.message, failed.code)) RetryPolicy.safetyScreeningDelayMs(attempts) else RetryPolicy.delayMs(attempts)
                 emit(StreamEvent.Retrying(attempts, wait, "${current.name}: ${failed.message.take(160)}"))
                 sleep(wait)
                 continue

@@ -32,7 +32,14 @@ internal object RetryPolicy {
 
     enum class BillingRisk { NONE, POSSIBLE_DUPLICATE }
 
+    /** NVIDIA-style pre-inference safety screening outage: transient, not a content verdict. */
+    fun isSafetyScreeningUnavailable(message: String?, code: Int? = null): Boolean =
+        (code == null || code == 503) && message != null &&
+            Regex("content safety screening.*temporarily unavailable|safety screening.*unavailable", RegexOption.IGNORE_CASE)
+                .containsMatchIn(message)
+
     fun billingRisk(cause: Throwable?, message: String?, code: Int? = null): BillingRisk {
+        if (isSafetyScreeningUnavailable(message, code)) return BillingRisk.NONE
         if (code != null) return if (code == 408 || code in 500..599) BillingRisk.POSSIBLE_DUPLICATE else BillingRisk.NONE
         var c = cause
         while (c != null) {
@@ -81,6 +88,7 @@ internal object RetryPolicy {
      * precedence over message-based guesses.
      */
     fun isRetryable(cause: Throwable?, message: String?, code: Int? = null): Boolean {
+        if (isSafetyScreeningUnavailable(message, code)) return true
         if (code != null) return isRetryableCode(code)
         var ioFailure = false
         var c = cause
@@ -113,6 +121,9 @@ internal object RetryPolicy {
         val asked = retryAfterSeconds?.takeIf { it > 0 }?.let { minOf(it, MAX_FREE_RATE_DELAY_MS / 1_000) * 1_000 } ?: 0
         return maxOf(planned, asked)
     }
+
+    fun safetyScreeningDelayMs(attempt: Int): Long =
+        longArrayOf(2_000, 5_000, 10_000)[(attempt - 1).coerceIn(0, 2)]
 
     /** Exponential backoff 1s / 2s / 4s with +/-30% jitter. [attempt] is 1-based. */
     fun delayMs(attempt: Int): Long {

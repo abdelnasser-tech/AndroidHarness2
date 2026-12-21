@@ -127,4 +127,15 @@ class RetryPolicyTest {
         assertTrue(d3 in 2800..5200)
         assertEquals(3, RetryPolicy.MAX_RETRIES)
     }
+
+    @Test fun safetyScreening503RetriesBoundedSameModel() {
+        val msg = "HTTP 503: Content safety screening is temporarily unavailable. Please try again later."
+        assertTrue(RetryPolicy.isSafetyScreeningUnavailable(msg, 503))
+        assertTrue(RetryPolicy.isRetryable(null, msg, 503))
+        assertEquals(RetryPolicy.BillingRisk.NONE, RetryPolicy.billingRisk(null, msg, 503))
+        assertEquals(3, RetryPolicy.maxRetries(null, msg, 503))
+        assertEquals(2_000L, RetryPolicy.safetyScreeningDelayMs(1))
+        assertEquals(10_000L, RetryPolicy.safetyScreeningDelayMs(3))
+        assertFalse(RetryPolicy.isSafetyScreeningUnavailable("Content blocked by safety screening", 400))
+    }
 }

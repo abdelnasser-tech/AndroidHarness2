@@ -137,7 +137,6 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             cycleHistory.clear()
             epochTexts.clear()
             epochThinking.clear()
-            consecutiveTodoOnlyRounds = if (infos.isNotEmpty() && infos.all { it.name == "todo_write" }) 1 else 0
             seenResultFps.clear()
             seenMutationSigs.clear()
         }
@@ -206,6 +205,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             if (hardProgress) cycleHistory.clear()
             errorRoundsInEpoch = if (infos.any { it.errorFp != null }) 1 else 0
             pollStagnantRounds = if (infos.isNotEmpty() && infos.all { it.polling }) 1 else 0
+            consecutiveTodoOnlyRounds = if (infos.isNotEmpty() && infos.all { it.name == "todo_write" }) 1 else 0
             appendRound(infos, text, thinking)
             return LoopGuardVerdict(LoopGuardStage.NONE, LoopGuardReason.NONE, "", epoch, strikes)
         }

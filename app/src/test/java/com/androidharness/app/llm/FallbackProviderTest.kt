@@ -248,4 +248,9 @@ class FallbackProviderTest {
         events(router({ cfg, _, _ -> requested += cfg.id; if (cfg.id == a.id) listOf(quota) else listOf(StreamEvent.Done()) }))
         assertEquals(listOf("a", "b"), requested)
     }
+
+    @Test fun safetyScreening503IsTransientEvenIfMarkedTerminal() {
+        assertEquals(FallbackFailureKind.TRANSIENT, fallbackFailureKind(StreamEvent.Failure(
+            "Content safety screening is temporarily unavailable", 503, retryable = false)))
+    }
 }

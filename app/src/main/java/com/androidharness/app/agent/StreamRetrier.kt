@@ -301,17 +301,17 @@ internal object StreamRetrier {
                         "possible-duplicate-bill attempt=$attempt limit=$retryLimit code=$failureCode failure=${failure.take(120)}")
                 }
             }
-            val retryable = allowRetries && retryAllowed && failure != null &&
+            val retryable = allowRetries && (retryAllowed || RetryPolicy.isSafetyScreeningUnavailable(failure, failureCode)) && failure != null &&
                 attempt < retryLimit &&
                 !hasOutput() &&
                 RetryPolicy.isRetryable(cause, failure, failureCode)
             if (!retryable) {
-                if (failure != null) onTerminalFailure(allowRetries && retryAllowed && RetryPolicy.isRetryable(cause, failure, failureCode))
+                if (failure != null) onTerminalFailure(allowRetries && RetryPolicy.isRetryable(cause, failure, failureCode))
                 return failure
             }
 
             attempt++
-            val delayMs = if (freeRate) RetryPolicy.freeRateDelayMs(attempt, retryAfterSeconds) else RetryPolicy.delayMs(attempt)
+            val delayMs = when { freeRate -> RetryPolicy.freeRateDelayMs(attempt, retryAfterSeconds); RetryPolicy.isSafetyScreeningUnavailable(failure, failureCode) -> RetryPolicy.safetyScreeningDelayMs(attempt); else -> RetryPolicy.delayMs(attempt) }
             // The free-limit notice also says "Try again in N seconds"; the status line already counts down.
             emitEvent(AgentEvent.Retrying(attempt, delayMs, retryReason(if (freeRate) failure.orEmpty().lineSequence().first() else failure)))
             sleep(delayMs)
