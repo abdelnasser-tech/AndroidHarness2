@@ -1026,7 +1026,7 @@
     <string name="auto_compact_slash_hint">"Définissez le seuil de cette discussion, par ex. /autocompact 350K"</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Applies to Chat and Code. Ratio, absolute Auto compact tokens, and message count trigger whichever comes first. A per-chat /autocompact override replaces the absolute value.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Ratio, token cap, or count, whichever comes first. Per-chat /autocompact sets token cap.</string>
     <string name="summary_settings_token_threshold">Summary Token Threshold</string>
     <string name="summary_settings_token_threshold_desc">Threshold for triggering chat summary (0.1-0.95)</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>

@@ -306,7 +306,7 @@ internal object StreamRetrier {
                 !hasOutput() &&
                 RetryPolicy.isRetryable(cause, failure, failureCode)
             if (!retryable) {
-                if (failure != null) onTerminalFailure(allowRetries && RetryPolicy.isRetryable(cause, failure, failureCode))
+                if (failure != null) onTerminalFailure(allowRetries && (retryAllowed || RetryPolicy.isSafetyScreeningUnavailable(failure, failureCode)) && RetryPolicy.isRetryable(cause, failure, failureCode))
                 return failure
             }
 

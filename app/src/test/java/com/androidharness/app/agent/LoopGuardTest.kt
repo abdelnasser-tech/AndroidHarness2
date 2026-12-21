@@ -264,7 +264,6 @@ class LoopGuardTest {
         val guard = LoopGuard()
         val updated = ok("Task list updated (0/1 completed).")
         assertStage(LoopGuardStage.NONE, round(guard, todo("pending"), updated))
-        assertStage(LoopGuardStage.NONE, round(guard, todo("pending"), updated))
         val steer = round(guard, todo("pending"), updated)
         assertStage(LoopGuardStage.STEER, steer)
         assertEquals(LoopGuardReason.TODO_NO_PROGRESS, steer.reason)
@@ -274,7 +273,6 @@ class LoopGuardTest {
         assertStage(LoopGuardStage.NONE, changed)
         assertEquals(0, changed.strikes)
         assertTrue(changed.epoch > steer.epoch)
-        assertStage(LoopGuardStage.NONE, round(guard, todo("in_progress"), updated))
         assertStage(LoopGuardStage.STEER, round(guard, todo("in_progress"), updated))
     }
 

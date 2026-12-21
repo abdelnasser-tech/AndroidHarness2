@@ -28,6 +28,11 @@ object ProviderErrorText {
         }
     }
 
+    fun nestedReasonBody(body: String): String? {
+        val root = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+        return nestedReason(root?.get("error") as? JsonObject)
+    }
+
     /** Unwrap gateway metadata.raw, for example Harness/OpenRouter wrapping NVIDIA. */
     fun nestedReason(error: JsonObject?, depth: Int = 0): String? {
         if (error == null || depth > 3) return null
