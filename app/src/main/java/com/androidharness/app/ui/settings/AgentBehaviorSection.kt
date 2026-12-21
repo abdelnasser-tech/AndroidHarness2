@@ -6,6 +6,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.rememberScrollState
@@ -16,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Replay
@@ -30,6 +33,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -45,6 +51,7 @@ import com.androidharness.app.ui.common.BiometricAuth
 import com.androidharness.app.ui.common.formatTokenCount
 import com.androidharness.app.ui.common.RadioButton
 import com.androidharness.app.ui.common.TextButton
+import kotlin.math.roundToInt
 
 private enum class BehaviorPicker { PERMISSIONS, CONTEXT, ITERATIONS, STEERING, AGENT_SETTINGS }
 
@@ -106,6 +113,12 @@ internal fun AgentBehaviorSection(
     onStreamFileWrites: (Boolean) -> Unit = {},
     onDeferTools: (Boolean) -> Unit = {},
     onComponentsOnDemand: (Boolean) -> Unit = {},
+    onSummaryEnabled: (Boolean) -> Unit = {},
+    /** Fraction of available context, 0.1..0.95. */
+    onSummaryTokenThreshold: (Float) -> Unit = {},
+    onSummaryByMessageCount: (Boolean) -> Unit = {},
+    /** New messages before a summary, 1..100. */
+    onSummaryMessageCountThreshold: (Int) -> Unit = {},
     /**
      * Test/preview override for the device-owner check guarding full access.
      * Production callers leave this null so the real biometric/PIN prompt runs.
@@ -118,6 +131,13 @@ internal fun AgentBehaviorSection(
     var editResumePrompt by rememberSaveable { mutableStateOf(false) }
     var editStallTimeout by rememberSaveable { mutableStateOf(false) }
     var pickerName by rememberSaveable { mutableStateOf<String?>(null) }
+    var summaryTokenDraft by remember(settings.summaryTokenThreshold) {
+        mutableFloatStateOf(AppSettings.sanitizeSummaryTokenThreshold(settings.summaryTokenThreshold))
+    }
+    var summaryCountText by remember(settings.summaryMessageCountThreshold) {
+        mutableStateOf(AppSettings.sanitizeSummaryMessageCountThreshold(settings.summaryMessageCountThreshold).toString())
+    }
+    var summaryCountError by rememberSaveable { mutableStateOf(false) }
     val picker = pickerName?.let(BehaviorPicker::valueOf)
     val context = LocalContext.current
     val fullAccessTitle = stringResource(R.string.settings_full_access_auth_title)
@@ -228,6 +248,106 @@ internal fun AgentBehaviorSection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked = settings.componentsOnDemand, onCheckedChange = null)
+                }
+            }
+        }
+        BehaviorGroup(stringResource(R.string.summary_settings_title), Icons.Rounded.Compress) {
+            SettingsAnchor(R.string.summary_settings_enable) {
+                SummarySwitchRow(
+                    title = stringResource(R.string.summary_settings_enable),
+                    description = stringResource(R.string.summary_settings_enable_desc),
+                    checked = settings.summaryEnabled,
+                    onCheckedChange = onSummaryEnabled,
+                )
+            }
+            BehaviorDivider()
+            SettingsAnchor(R.string.summary_settings_token_threshold) {
+                Column(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(stringResource(R.string.summary_settings_token_threshold),
+                            style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.summary_settings_token_threshold_value, summaryTokenDraft),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.primary)
+                    }
+                    Text(stringResource(R.string.summary_settings_token_threshold_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val sliderLabel = stringResource(R.string.summary_settings_token_threshold)
+                    Slider(
+                        value = summaryTokenDraft,
+                        onValueChange = { summaryTokenDraft = it },
+                        onValueChangeFinished = { onSummaryTokenThreshold((summaryTokenDraft * 100).roundToInt() / 100f) },
+                        valueRange = AppSettings.SUMMARY_TOKEN_THRESHOLD_MIN..AppSettings.SUMMARY_TOKEN_THRESHOLD_MAX,
+                        // 0.01 steps across 0.10..0.95.
+                        steps = 84,
+                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = sliderLabel },
+                    )
+                }
+            }
+            BehaviorDivider()
+            SettingsAnchor(R.string.summary_settings_by_message_count) {
+                SummarySwitchRow(
+                    title = stringResource(R.string.summary_settings_by_message_count),
+                    description = stringResource(R.string.summary_settings_by_message_count_desc),
+                    checked = settings.summaryByMessageCount,
+                    onCheckedChange = onSummaryByMessageCount,
+                )
+            }
+            BehaviorDivider()
+            SettingsAnchor(R.string.summary_settings_message_count_threshold) {
+                Column(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(stringResource(R.string.summary_settings_message_count_threshold),
+                        style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(R.string.summary_settings_message_count_threshold_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val saveCount = {
+                        val count = summaryCountText.trim().toIntOrNull()
+                        if (count == null ||
+                            count !in AppSettings.SUMMARY_MESSAGE_COUNT_THRESHOLD_MIN..AppSettings.SUMMARY_MESSAGE_COUNT_THRESHOLD_MAX
+                        ) {
+                            summaryCountError = true
+                        } else {
+                            summaryCountError = false
+                            onSummaryMessageCountThreshold(count)
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = summaryCountText,
+                            onValueChange = { summaryCountText = it; summaryCountError = false },
+                            singleLine = true,
+                            isError = summaryCountError,
+                            label = { Text(stringResource(R.string.summary_settings_message_count_threshold)) },
+                            supportingText = {
+                                if (summaryCountError) Text(stringResource(R.string.summary_settings_message_count_invalid))
+                            },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done,
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { saveCount() }),
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = saveCount) {
+                            Text(stringResource(R.string.settings_action_save))
+                        }
+                    }
                 }
             }
         }
@@ -467,6 +587,27 @@ internal fun AgentBehaviorSection(
                 TextButton(onClick = { pickerName = null }, modifier = Modifier.align(Alignment.End)) { Text(stringResource(R.string.settings_action_cancel)) }
             }
         }
+    }
+}
+
+@Composable
+private fun SummarySwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Switch) { onCheckedChange(!checked) }.padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(description, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = null)
     }
 }
 

@@ -115,7 +115,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.flow.map
-import androidx.compose.material3.Switch
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Button
 import androidx.compose.material.icons.rounded.Build
@@ -2165,6 +2164,10 @@ private fun AgentSection(
         onStreamFileWrites = { scope.launch { container.settings.setStreamFileWritesAsText(it) } },
         onDeferTools = { scope.launch { container.settings.setDeferTools(it) } },
         onComponentsOnDemand = { scope.launch { container.settings.setComponentsOnDemand(it) } },
+        onSummaryEnabled = { scope.launch { container.settings.setSummaryEnabled(it) } },
+        onSummaryTokenThreshold = { scope.launch { container.settings.setSummaryTokenThreshold(it) } },
+        onSummaryByMessageCount = { scope.launch { container.settings.setSummaryByMessageCount(it) } },
+        onSummaryMessageCountThreshold = { scope.launch { container.settings.setSummaryMessageCountThreshold(it) } },
     )
     if (showAgentsDialog) {
         AgentsInstructionsDialog(container, onDismiss = { showAgentsDialog = false })

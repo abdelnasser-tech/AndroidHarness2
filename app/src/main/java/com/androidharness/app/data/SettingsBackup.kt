@@ -238,6 +238,7 @@ enum class SettingsBackupProblem(val hint: String) {
     CHAT_AGENTS("A saved Chat agent is invalid. Review Chat agents in Settings."),
     MEMORY("A saved memory is invalid or duplicated. Review Memory settings."),
     APPEARANCE("A saved palette or Harness Canvas setting is invalid. Review Appearance settings."),
+    SUMMARY("A saved summary setting is outside its range. Review Summary Settings in Agent settings."),
 }
 
 class SettingsBackupValidationException(val problem: SettingsBackupProblem) : IllegalArgumentException(problem.hint)
@@ -279,6 +280,10 @@ object SettingsBackupValidation {
         check(runCatching { ChatAgentProfile.encodeList(s.chatAgents) }.isSuccess, SettingsBackupProblem.CHAT_AGENTS)
         check((s.autoCompactTokens == 0 || s.autoCompactTokens >= 1_024) && s.maxContextTokens in 8192..2_000_000 && s.maxOutputTokens in 1..1_000_000 && s.maxIterations in 0..10_000, SettingsBackupProblem.MODEL_LIMITS)
         check(s.resumePrompt.length <= com.androidharness.app.agent.RunRecovery.MAX_PROMPT_CHARS, SettingsBackupProblem.MODEL_LIMITS)
+        check(s.summaryTokenThreshold.isFinite() &&
+            s.summaryTokenThreshold in AppSettings.SUMMARY_TOKEN_THRESHOLD_MIN..AppSettings.SUMMARY_TOKEN_THRESHOLD_MAX &&
+            s.summaryMessageCountThreshold in AppSettings.SUMMARY_MESSAGE_COUNT_THRESHOLD_MIN..AppSettings.SUMMARY_MESSAGE_COUNT_THRESHOLD_MAX,
+            SettingsBackupProblem.SUMMARY)
         check(s.webSearchProvider in com.androidharness.app.tools.SearchProviders.ids, SettingsBackupProblem.SEARCH)
         check(s.disabledSearchProviders.all { it in com.androidharness.app.tools.SearchProviders.ids }, SettingsBackupProblem.SEARCH)
         check(s.voiceEngine == "inbuilt" || s.voiceEngine.length in 1..200, SettingsBackupProblem.VOICE)

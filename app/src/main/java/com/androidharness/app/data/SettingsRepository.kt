@@ -332,6 +332,17 @@ data class AppSettings(
     val jadxMcpEnabled: Boolean = false,
     val cavemanIntensity: com.androidharness.app.caveman.CavemanIntensity = com.androidharness.app.caveman.CavemanIntensity.OFF,
     val cavemanWenyan: Boolean = false,
+    /**
+     * Operit-style conversation summary settings. When [summaryEnabled] is on,
+     * a summary is triggered once context use reaches [summaryTokenThreshold]
+     * (a fraction of the available context), or, when
+     * [summaryByMessageCount] is also on, once
+     * [summaryMessageCountThreshold] new messages have arrived.
+     */
+    val summaryEnabled: Boolean = true,
+    val summaryTokenThreshold: Float = DEFAULT_SUMMARY_TOKEN_THRESHOLD,
+    val summaryByMessageCount: Boolean = false,
+    val summaryMessageCountThreshold: Int = DEFAULT_SUMMARY_MESSAGE_COUNT_THRESHOLD,
 ) {
     /** Backwards-compat accessor: timeout in seconds (for old callers / backups). */
     val voiceAutoSendTimeoutSeconds: Int get() = voiceAutoSendTimeoutMs / 1000
@@ -349,6 +360,20 @@ data class AppSettings(
         const val DEFAULT_TTS_GROQ_MODEL = "playai-tts"
         const val DEFAULT_TTS_GROQ_VOICE = "Fritz-PlayAI"
         const val MAX_PROMPT_IMPROVE_INSTRUCTIONS = 2_000
+        const val SUMMARY_TOKEN_THRESHOLD_MIN = 0.1f
+        const val SUMMARY_TOKEN_THRESHOLD_MAX = 0.95f
+        const val DEFAULT_SUMMARY_TOKEN_THRESHOLD = 0.75f
+        const val SUMMARY_MESSAGE_COUNT_THRESHOLD_MIN = 1
+        const val SUMMARY_MESSAGE_COUNT_THRESHOLD_MAX = 100
+        const val DEFAULT_SUMMARY_MESSAGE_COUNT_THRESHOLD = 25
+
+        /** Finite values clamp into range; NaN and infinities fall back to the default. */
+        fun sanitizeSummaryTokenThreshold(value: Float): Float =
+            if (value.isFinite()) value.coerceIn(SUMMARY_TOKEN_THRESHOLD_MIN, SUMMARY_TOKEN_THRESHOLD_MAX)
+            else DEFAULT_SUMMARY_TOKEN_THRESHOLD
+
+        fun sanitizeSummaryMessageCountThreshold(value: Int): Int =
+            value.coerceIn(SUMMARY_MESSAGE_COUNT_THRESHOLD_MIN, SUMMARY_MESSAGE_COUNT_THRESHOLD_MAX)
     }
 }
 
@@ -576,6 +601,10 @@ class SettingsRepository(private val context: Context) {
         val JADX_MCP_ENABLED = booleanPreferencesKey("jadx_mcp_enabled")
         val CAVEMAN_INTENSITY = stringPreferencesKey("caveman_intensity")
         val CAVEMAN_WENYAN = booleanPreferencesKey("caveman_wenyan")
+        val SUMMARY_ENABLED = booleanPreferencesKey("summary_enabled")
+        val SUMMARY_TOKEN_THRESHOLD = floatPreferencesKey("summary_token_threshold")
+        val SUMMARY_BY_MESSAGE_COUNT = booleanPreferencesKey("summary_by_message_count")
+        val SUMMARY_MESSAGE_COUNT_THRESHOLD = intPreferencesKey("summary_message_count_threshold")
     }
 
     /** Device-local dismissal shared by the empty Chat and Code screens. */
@@ -778,6 +807,12 @@ class SettingsRepository(private val context: Context) {
             debugConsoleBodies = prefs[Keys.DEBUG_CONSOLE_BODIES] ?: false,
             debugConsolePersist = prefs[Keys.DEBUG_CONSOLE_PERSIST] ?: false,
             debugConsoleConsent = prefs[Keys.DEBUG_CONSOLE_CONSENT] ?: false,
+            summaryEnabled = prefs[Keys.SUMMARY_ENABLED] ?: true,
+            summaryTokenThreshold = AppSettings.sanitizeSummaryTokenThreshold(
+                prefs[Keys.SUMMARY_TOKEN_THRESHOLD] ?: AppSettings.DEFAULT_SUMMARY_TOKEN_THRESHOLD),
+            summaryByMessageCount = prefs[Keys.SUMMARY_BY_MESSAGE_COUNT] ?: false,
+            summaryMessageCountThreshold = AppSettings.sanitizeSummaryMessageCountThreshold(
+                prefs[Keys.SUMMARY_MESSAGE_COUNT_THRESHOLD] ?: AppSettings.DEFAULT_SUMMARY_MESSAGE_COUNT_THRESHOLD),
         )
     }
 
@@ -908,6 +943,11 @@ class SettingsRepository(private val context: Context) {
             p[Keys.JADX_MCP_ENABLED] = s.jadxMcpEnabled
             p[Keys.CAVEMAN_INTENSITY] = s.cavemanIntensity.name
             p[Keys.CAVEMAN_WENYAN] = s.cavemanWenyan
+            p[Keys.SUMMARY_ENABLED] = s.summaryEnabled
+            p[Keys.SUMMARY_TOKEN_THRESHOLD] = AppSettings.sanitizeSummaryTokenThreshold(s.summaryTokenThreshold)
+            p[Keys.SUMMARY_BY_MESSAGE_COUNT] = s.summaryByMessageCount
+            p[Keys.SUMMARY_MESSAGE_COUNT_THRESHOLD] =
+                AppSettings.sanitizeSummaryMessageCountThreshold(s.summaryMessageCountThreshold)
             p[Keys.PLANNING_MODELS_ENABLED] = s.planningModelsEnabled
             p[Keys.SAME_MODEL_ACROSS_CHATS] = s.sameModelAcrossChats
             p[Keys.PROMPT_IMPROVE_ENABLED] = s.promptImproveEnabled
@@ -1588,6 +1628,30 @@ class SettingsRepository(private val context: Context) {
     suspend fun setAutoCompactTokens(tokens: Int) {
         require(tokens == 0 || tokens >= 1_024)
         context.settingsStore.edit { it[Keys.AUTO_COMPACT] = tokens }
+    }
+
+    suspend fun setSummaryEnabled(enabled: Boolean) {
+        context.settingsStore.edit { it[Keys.SUMMARY_ENABLED] = enabled }
+    }
+
+    /** Finite values clamp to 0.1..0.95; NaN and infinities are rejected, keeping the saved value. */
+    suspend fun setSummaryTokenThreshold(threshold: Float) {
+        if (!threshold.isFinite()) return
+        context.settingsStore.edit {
+            it[Keys.SUMMARY_TOKEN_THRESHOLD] = AppSettings.sanitizeSummaryTokenThreshold(threshold)
+        }
+    }
+
+    suspend fun setSummaryByMessageCount(enabled: Boolean) {
+        context.settingsStore.edit { it[Keys.SUMMARY_BY_MESSAGE_COUNT] = enabled }
+    }
+
+    /** Values clamp to 1..100. */
+    suspend fun setSummaryMessageCountThreshold(threshold: Int) {
+        context.settingsStore.edit {
+            it[Keys.SUMMARY_MESSAGE_COUNT_THRESHOLD] =
+                AppSettings.sanitizeSummaryMessageCountThreshold(threshold)
+        }
     }
 
     suspend fun setResumePrompt(prompt: String) {

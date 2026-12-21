@@ -39,4 +39,16 @@ class AutoCompactionTest {
         assertNull(AutoCompaction.loweredNotice(0, threshold, 131_072))
         assertNull(AutoCompaction.loweredNotice(210_000, 210_000, 262_144))
     }
+
+    @Test fun summaryTriggerTokenMessageDisabled() {
+        val base = SummarySettings(enabled = true, tokenThreshold = 0.75f, byMessageCount = true, messageCountThreshold = 25)
+        assertTrue(AutoCompaction.shouldCompact(base, 750_000, 1_000_000, 800_000, 3))
+        assertTrue(!AutoCompaction.shouldCompact(base, 100_000, 1_000_000, 800_000, 24))
+        assertTrue(AutoCompaction.shouldCompact(base, 100_000, 1_000_000, 800_000, 25))
+        assertTrue(!AutoCompaction.shouldCompact(base.copy(byMessageCount = false), 100_000, 1_000_000, 800_000, 100))
+        assertTrue(!AutoCompaction.shouldCompact(base.copy(enabled = false), 900_000, 1_000_000, 800_000, 100))
+        assertTrue(AutoCompaction.shouldCompact(base.copy(enabled = false), 900_000, 1_000_000, 800_000, 100, force = true))
+        assertEquals(0.95f, SummarySettings(tokenThreshold = 2f).validated().tokenThreshold)
+        assertEquals(100, SummarySettings(messageCountThreshold = 500).validated().messageCountThreshold)
+    }
 }

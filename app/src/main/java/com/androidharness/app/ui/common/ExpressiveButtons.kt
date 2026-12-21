@@ -37,6 +37,10 @@ import androidx.compose.material3.IconToggleButton as M3IconToggleButton
 import androidx.compose.material3.OutlinedButton as M3OutlinedButton
 import androidx.compose.material3.RadioButton as M3RadioButton
 import androidx.compose.material3.Switch as M3Switch
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.TextButton as M3TextButton
 
 /*
@@ -208,7 +212,7 @@ internal fun Switch(
     colors: SwitchColors = SwitchDefaults.colors(),
     interactionSource: MutableInteractionSource? = null,
 ) = ExpressiveMotion {
-    M3Switch(checked, onCheckedChange, modifier, thumbContent, enabled, colors, interactionSource)
+    M3Switch(checked, onCheckedChange, modifier, thumbContent ?: if (checked) ({ Icon(Icons.Rounded.Check, null, Modifier.size(SwitchDefaults.IconSize)) }) else null, enabled, colors, interactionSource)
 }
 
 @Composable

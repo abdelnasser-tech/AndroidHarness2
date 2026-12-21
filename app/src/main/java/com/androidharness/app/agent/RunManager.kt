@@ -823,6 +823,10 @@ class RunManager(
                     maxContextTokens = contextLimit,
                     autoCompactTokens = { controls.flow(sid).value.autoCompactTokens
                         ?: settings.settings.first().autoCompactTokens },
+                    summarySettings = { val s = settings.settings.first(); SummarySettings(
+                        enabled = s.summaryEnabled, tokenThreshold = s.summaryTokenThreshold,
+                        byMessageCount = s.summaryByMessageCount,
+                        messageCountThreshold = s.summaryMessageCountThreshold) },
                     mode = if (conversation.isChat) AgentMode.ACT else mode,
                     conversation = conversation,
                     searchDepth = searchDepthOverride ?: reasoningPrefs.searchDepth,

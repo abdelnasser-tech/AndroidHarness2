@@ -1,0 +1,1154 @@
+package com.androidharness.app.agent
+
+import com.androidharness.app.core.ToolCallData
+import com.androidharness.app.tools.ToolResult
+
+/**
+ * Pure, deterministic loop detection for one agent turn. No Android, no IO,
+ * no engine state: the caller feeds each completed round in and acts on the
+ * verdict. One instance per turn (or call [LoopGuard.reset] between turns).
+ * Not thread safe beyond the synchronized [LoopGuard.observeRound].
+ *
+ * Model: a progress epoch ends whenever the round makes real progress, and
+ * loop counters only accumulate inside an epoch.
+ *  - Hard progress: a distinct mutating or edit call that succeeded, or a
+ *    todo_write whose normalized list actually changed.
+ *  - Soft progress: a successful substantive result whose normalized form
+ *    was never seen this turn, or polling whose percentage or fraction
+ *    moved. This is what exempts legitimate polling and build waits while
+ *    their results keep changing.
+ * Inside an epoch, exact repeats, fuzzy shell/python/read repeats, A-B-A-B
+ * (and A-B-C) cycles, stagnant normalized results, error thrashing,
+ * repeated assistant or thinking text, and unchanged todo_write calls each
+ * raise a signal. Signals escalate in a bounded sequence per epoch:
+ * STEER, then ANSWER_ONLY, then STOP. Progress resets the sequence.
+ * Tool calls after ANSWER_ONLY (other than a final todo_write) go straight
+ * to STOP, so the guard cannot be argued with indefinitely.
+ */
+enum class LoopGuardStage { NONE, STEER, ANSWER_ONLY, STOP }
+
+enum class LoopGuardReason {
+    NONE,
+    EXACT_REPEAT,
+    FUZZY_REPEAT,
+    CYCLE,
+    RESULT_STAGNATION,
+    ERROR_THRASHING,
+    TEXT_REPETITION,
+    THINKING_REPETITION,
+    TODO_NO_PROGRESS,
+    POLLING_STAGNATION,
+    ANSWER_ONLY_IGNORED,
+}
+
+data class LoopGuardVerdict(
+    val stage: LoopGuardStage,
+    val reason: LoopGuardReason,
+    /** Guidance to inject or show. Empty when [stage] is NONE. */
+    val note: String,
+    /** Progress epoch this verdict belongs to; increments on progress. */
+    val epoch: Int,
+    /** Signals raised inside the current epoch, including this one. */
+    val strikes: Int,
+)
+
+data class LoopGuardConfig(
+    val exactRepeatThreshold: Int = 3,
+    val fuzzyRepeatThreshold: Int = 3,
+    val resultStagnationThreshold: Int = 3,
+    val sameErrorThreshold: Int = 3,
+    val errorRoundsThreshold: Int = 4,
+    val textRepeatThreshold: Int = 3,
+    val todoSameThreshold: Int = 3,
+    /** Unchanged polling rounds tolerated before steering. Changing
+     *  polling results are progress and never reach this. */
+    val pollingStagnationThreshold: Int = 8,
+    val fuzzySimilarity: Double = 0.85,
+    val textSimilarity: Double = 0.90,
+) {
+    init {
+        require(exactRepeatThreshold >= 2) { "exactRepeatThreshold must be at least 2" }
+        require(fuzzyRepeatThreshold >= 2) { "fuzzyRepeatThreshold must be at least 2" }
+        require(resultStagnationThreshold >= 2) { "resultStagnationThreshold must be at least 2" }
+        require(sameErrorThreshold >= 2) { "sameErrorThreshold must be at least 2" }
+        require(errorRoundsThreshold >= 2) { "errorRoundsThreshold must be at least 2" }
+        require(textRepeatThreshold >= 2) { "textRepeatThreshold must be at least 2" }
+        require(todoSameThreshold >= 2) { "todoSameThreshold must be at least 2" }
+        require(pollingStagnationThreshold >= 2) { "pollingStagnationThreshold must be at least 2" }
+        require(fuzzySimilarity in 0.0..1.0) { "fuzzySimilarity must be in 0..1" }
+        require(textSimilarity in 0.0..1.0) { "textSimilarity must be in 0..1" }
+    }
+}
+
+class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
+
+    private data class CallEntry(
+        val name: String,
+        val exactSig: String,
+        val cycleSig: String,
+        val fuzzyKey: String?,
+        val fuzzySig: String?,
+        val fuzzyTokens: Set<String>,
+        val ok: Boolean?,
+        val resultFp: String?,
+        val errorFp: String?,
+        val polling: Boolean,
+        val todoFp: String?,
+        val mutationCandidate: Boolean,
+        val distinctMutation: Boolean,
+        val todoChanged: Boolean,
+        val progressResult: Boolean,
+    )
+
+    private data class TextEntry(val fingerprint: String, val tokens: Set<String>)
+
+    private data class Signal(val reason: LoopGuardReason, val detail: String)
+
+    private var epoch = 0
+    private var strikes = 0
+    private var stage = LoopGuardStage.NONE
+    private var lastReason = LoopGuardReason.NONE
+    private var errorRoundsInEpoch = 0
+    private var pollStagnantRounds = 0
+    private var lastTodoFp: String? = null
+    private var lastPollNumberSig: String? = null
+
+    private val epochCalls = mutableListOf<CallEntry>()
+    private val cycleHistory = mutableListOf<CallEntry>()
+    private val epochTexts = mutableListOf<TextEntry>()
+    private val epochThinking = mutableListOf<TextEntry>()
+    private val seenResultFps = LinkedHashSet<String>()
+    private val seenMutationSigs = LinkedHashSet<String>()
+
+    fun reset() {
+        synchronized(this) {
+            epoch = 0
+            strikes = 0
+            stage = LoopGuardStage.NONE
+            lastReason = LoopGuardReason.NONE
+            errorRoundsInEpoch = 0
+            pollStagnantRounds = 0
+            lastTodoFp = null
+            lastPollNumberSig = null
+            epochCalls.clear()
+            cycleHistory.clear()
+            epochTexts.clear()
+            epochThinking.clear()
+            seenResultFps.clear()
+            seenMutationSigs.clear()
+        }
+    }
+
+    /**
+     * Observe one completed model round.
+     *
+     * @param text assistant visible text for the round, may be blank.
+     * @param thinking assistant thinking text for the round, may be blank.
+     * @param calls tool calls the round made, in order.
+     * @param results tool results keyed by [ToolCallData.id]. Calls with
+     *   no result yet are treated as attempted, never as progress.
+     * @param readOnlyNames tool names the caller knows are read-only, for
+     *   example from the registry. Unknown tools not listed here and not
+     *   matching a known read pattern count as mutation candidates, so
+     *   passing this keeps MCP and plugin reads from looking like edits.
+     * @return the action for this round. Stage NONE means continue. A
+     *   non-NONE stage is raised once per signal; strikes persist inside
+     *   the epoch even if an intervening round raises no new signal.
+     */
+    @Synchronized
+    fun observeRound(
+        text: String = "",
+        thinking: String = "",
+        calls: List<ToolCallData> = emptyList(),
+        results: Map<String, ToolResult> = emptyMap(),
+        readOnlyNames: Set<String>? = null,
+    ): LoopGuardVerdict {
+        val infos = calls.map { analyze(it, results[it.id], readOnlyNames) }
+        val hardProgress = infos.any { it.distinctMutation || it.todoChanged }
+        val softProgress = infos.any { it.progressResult }
+        val progress = hardProgress || softProgress
+
+        // Record what this round proved, whatever the verdict, so the next
+        // round is judged against it.
+        infos.forEach { info ->
+            if (info.ok == true && info.resultFp != null) addBounded(seenResultFps, info.resultFp)
+            if (info.ok == true && info.mutationCandidate) addBounded(seenMutationSigs, info.exactSig)
+            if (info.ok == true && info.todoFp != null) lastTodoFp = info.todoFp
+        }
+        pollNumberSig(calls, results)?.let { lastPollNumberSig = it }
+
+        val defiedAnswerOnly = stage == LoopGuardStage.ANSWER_ONLY &&
+            calls.any { it.name != "todo_write" }
+        if (defiedAnswerOnly) {
+            appendRound(infos, text, thinking)
+            strikes += 1
+            stage = LoopGuardStage.STOP
+            lastReason = LoopGuardReason.ANSWER_ONLY_IGNORED
+            return verdict(
+                LoopGuardStage.STOP,
+                LoopGuardReason.ANSWER_ONLY_IGNORED,
+                "Tool calls continued after the answer-only instruction",
+            )
+        }
+
+        if (progress) {
+            epoch += 1
+            strikes = 0
+            stage = LoopGuardStage.NONE
+            lastReason = LoopGuardReason.NONE
+            epochCalls.clear()
+            epochTexts.clear()
+            epochThinking.clear()
+            if (hardProgress) cycleHistory.clear()
+            errorRoundsInEpoch = if (infos.any { it.errorFp != null }) 1 else 0
+            pollStagnantRounds = if (infos.isNotEmpty() && infos.all { it.polling }) 1 else 0
+            appendRound(infos, text, thinking)
+            return LoopGuardVerdict(LoopGuardStage.NONE, LoopGuardReason.NONE, "", epoch, strikes)
+        }
+
+        appendRound(infos, text, thinking)
+        if (infos.any { it.errorFp != null }) errorRoundsInEpoch += 1
+        when {
+            infos.isNotEmpty() && infos.all { it.polling } && infos.all { it.ok == true } ->
+                pollStagnantRounds += 1
+            infos.any { !it.polling } -> pollStagnantRounds = 0
+        }
+
+        val signal = detect(infos, text, thinking)
+            ?: return LoopGuardVerdict(LoopGuardStage.NONE, LoopGuardReason.NONE, "", epoch, strikes)
+        strikes += 1
+        stage = when (strikes) {
+            1 -> LoopGuardStage.STEER
+            2 -> LoopGuardStage.ANSWER_ONLY
+            else -> LoopGuardStage.STOP
+        }
+        lastReason = signal.reason
+        return verdict(stage, signal.reason, signal.detail)
+    }
+
+    private fun verdict(stage: LoopGuardStage, reason: LoopGuardReason, detail: String): LoopGuardVerdict {
+        val note = when (stage) {
+            LoopGuardStage.NONE -> ""
+            LoopGuardStage.STEER -> "[Loop guard] $detail with no progress since the last " +
+                "change or new result. " + steerAdvice(reason)
+            LoopGuardStage.ANSWER_ONLY -> "[Loop guard] $detail again after a steer. " +
+                "No more tool calls this turn. Answer now from evidence already gathered " +
+                "and name any blocker plainly."
+            LoopGuardStage.STOP -> "[Loop guard] $detail. Stop this turn instead of " +
+                "looping. Summarize what is done, what is blocked, and the next step."
+        }
+        return LoopGuardVerdict(stage, reason, note, epoch, strikes)
+    }
+
+    private fun steerAdvice(reason: LoopGuardReason): String = when (reason) {
+        LoopGuardReason.ERROR_THRASHING ->
+            "Do not retry the same failing approach. Read the error, fix its cause, " +
+                "or answer and name the blocker."
+        LoopGuardReason.POLLING_STAGNATION ->
+            "Stop polling at this rate. Use one longer wait, check far less often, " +
+                "or report the current status and what is still running."
+        LoopGuardReason.TODO_NO_PROGRESS ->
+            "Only write the todo list when a status actually changes. Do the next " +
+                "task, or answer and name the blocker."
+        LoopGuardReason.TEXT_REPETITION, LoopGuardReason.THINKING_REPETITION ->
+            "Do not restate the same plan. Take a materially different next step, " +
+                "or answer with what you have."
+        else ->
+            "Do not repeat it. Use the result already in context, try a materially " +
+                "different approach, or answer and name the blocker."
+    }
+
+    private fun appendRound(infos: List<CallEntry>, text: String, thinking: String) {
+        epochCalls += infos
+        trim(epochCalls, MAX_EPOCH_CALLS)
+        cycleHistory += infos
+        trim(cycleHistory, MAX_CYCLE_HISTORY)
+        textEntry(text)?.let { epochTexts += it; trim(epochTexts, MAX_TEXT_ENTRIES) }
+        textEntry(thinking)?.let { epochThinking += it; trim(epochThinking, MAX_TEXT_ENTRIES) }
+    }
+
+    private fun <T> trim(list: MutableList<T>, max: Int) {
+        while (list.size > max) list.removeAt(0)
+    }
+
+    private fun addBounded(set: LinkedHashSet<String>, value: String) {
+        set += value
+        while (set.size > MAX_SEEN) {
+            val it = set.iterator()
+            it.next()
+            it.remove()
+        }
+    }
+
+    // -- Detection ----------------------------------------------------------
+
+    private fun detect(infos: List<CallEntry>, text: String, thinking: String): Signal? {
+        // Error thrashing first: same normalized error, or error round
+        // after error round with no progress in between.
+        val currentErrorFps = infos.mapNotNull { it.errorFp }.toSet()
+        for (fp in currentErrorFps) {
+            val count = epochCalls.count { it.errorFp == fp }
+            if (count >= config.sameErrorThreshold) {
+                val tool = infos.first { it.errorFp == fp }.name
+                return Signal(
+                    LoopGuardReason.ERROR_THRASHING,
+                    "$tool failed with the same normalized error $count times",
+                )
+            }
+        }
+        if (infos.any { it.errorFp != null } && errorRoundsInEpoch >= config.errorRoundsThreshold) {
+            return Signal(
+                LoopGuardReason.ERROR_THRASHING,
+                "Tool rounds kept failing ($errorRoundsInEpoch error rounds)",
+            )
+        }
+
+        val pollingRound = infos.isNotEmpty() && infos.all { it.polling }
+        if (!pollingRound && infos.isNotEmpty()) {
+            detectCycle()?.let { return it }
+
+            for (info in infos) {
+                if (info.name == "todo_write") continue
+                val count = epochCalls.count { it.exactSig == info.exactSig }
+                if (count >= config.exactRepeatThreshold) {
+                    return Signal(
+                        LoopGuardReason.EXACT_REPEAT,
+                        "The same ${info.name} call repeated $count times",
+                    )
+                }
+            }
+            for (info in infos) {
+                if (info.name == "todo_write" || info.fuzzyKey == null) continue
+                val count = epochCalls.count { other ->
+                    other.fuzzyKey == info.fuzzyKey &&
+                        (other.fuzzySig == info.fuzzySig ||
+                            jaccard(other.fuzzyTokens, info.fuzzyTokens) >= config.fuzzySimilarity ||
+                            tokenSubset(other.fuzzyTokens, info.fuzzyTokens))
+                }
+                if (count >= config.fuzzyRepeatThreshold) {
+                    return Signal(
+                        LoopGuardReason.FUZZY_REPEAT,
+                        "Near-identical ${info.name} calls repeated $count times",
+                    )
+                }
+            }
+            for (info in infos) {
+                if (info.name == "todo_write") continue
+                val fp = info.resultFp ?: continue
+                if (info.ok != true) continue
+                val count = epochCalls.count { it.ok == true && it.resultFp == fp }
+                if (count >= config.resultStagnationThreshold) {
+                    return Signal(
+                        LoopGuardReason.RESULT_STAGNATION,
+                        "Results stopped changing (same normalized result $count times)",
+                    )
+                }
+            }
+        }
+
+        for (info in infos) {
+            val fp = info.todoFp ?: continue
+            val count = epochCalls.count { it.todoFp == fp }
+            if (count >= config.todoSameThreshold) {
+                return Signal(
+                    LoopGuardReason.TODO_NO_PROGRESS,
+                    "The same todo list was written $count times",
+                )
+            }
+        }
+
+        if (pollingRound && pollStagnantRounds >= config.pollingStagnationThreshold) {
+            return Signal(
+                LoopGuardReason.POLLING_STAGNATION,
+                "Polling returned the same normalized status $pollStagnantRounds times",
+            )
+        }
+
+        textSignal(text, epochTexts, LoopGuardReason.TEXT_REPETITION, "assistant text")
+            ?.let { return it }
+        textSignal(thinking, epochThinking, LoopGuardReason.THINKING_REPETITION, "thinking")
+            ?.let { return it }
+        return null
+    }
+
+    private fun detectCycle(): Signal? {
+        for (period in intArrayOf(2, 3)) {
+            val window = cycleHistory.takeLast(period * 2)
+            if (window.size < period * 2) continue
+            val first = window.subList(0, period).map { it.cycleSig }
+            val second = window.subList(period, period * 2).map { it.cycleSig }
+            if (first != second) continue
+            if (first.toSet().size != period) continue
+            // A repeat that brought a new result is monitoring, not a loop.
+            if (window.subList(period, period * 2).any { it.progressResult }) continue
+            val names = window.subList(0, period).joinToString(" then ") { it.name }
+            return Signal(
+                LoopGuardReason.CYCLE,
+                "Calls cycled $names then $names with no new result",
+            )
+        }
+        return null
+    }
+
+    private fun textSignal(
+        raw: String,
+        history: List<TextEntry>,
+        reason: LoopGuardReason,
+        label: String,
+    ): Signal? {
+        if (raw.isBlank()) return null
+        // One response repeating the same sentence over and over is a loop
+        // even before it repeats across rounds.
+        val sentences = raw.split(SENTENCE_SPLIT)
+            .map { normalizeLoose(it) }
+            .filter { it.length >= MIN_SENTENCE_CHARS }
+        val worstSentence = sentences.groupingBy { it }.eachCount().values.maxOrNull() ?: 0
+        if (worstSentence >= SENTENCE_REPEAT_THRESHOLD) {
+            return Signal(reason, "The same $label sentence repeated $worstSentence times in one round")
+        }
+        val entry = textEntry(raw) ?: return null
+        val count = history.count { other ->
+            other.fingerprint == entry.fingerprint ||
+                jaccard(other.tokens, entry.tokens) >= config.textSimilarity
+        }
+        if (count >= config.textRepeatThreshold) {
+            return Signal(reason, "The same $label repeated $count times")
+        }
+        return null
+    }
+
+    private fun textEntry(raw: String): TextEntry? {
+        if (raw.isBlank()) return null
+        val normalized = normalizeLoose(raw.take(MAX_TEXT_CHARS))
+        val tokens = normalized.split(' ').filter { it.isNotEmpty() }.toSet()
+        if (normalized.length < MIN_TEXT_CHARS || tokens.size < MIN_TEXT_TOKENS) return null
+        return TextEntry(fingerprint(normalized), tokens)
+    }
+
+    /** Same call plus or minus a trailing argument or flag value. */
+    private fun tokenSubset(a: Set<String>, b: Set<String>): Boolean =
+        minOf(a.size, b.size) >= 2 && (a.containsAll(b) || b.containsAll(a))
+
+    private fun jaccard(a: Set<String>, b: Set<String>): Double {
+        if (a.isEmpty() || b.isEmpty()) return 0.0
+        val intersection = a.count { it in b }
+        val union = a.size + b.size - intersection
+        return if (union == 0) 0.0 else intersection.toDouble() / union.toDouble()
+    }
+
+    // -- Call analysis ------------------------------------------------------
+
+    private fun analyze(
+        call: ToolCallData,
+        result: ToolResult?,
+        readOnlyNames: Set<String>?,
+    ): CallEntry {
+        val args = parseArgs(call.argumentsJson)
+        val exactSig = call.name + ":" + canonicalArgs(call.argumentsJson, args)
+        val command = stringArg(args, "command", "cmd", "script")
+        val polling = isPolling(call.name, command)
+        val todoFp = if (call.name == "todo_write") todoFingerprint(args, call.argumentsJson) else null
+        val mutationCandidate = isMutationCandidate(call.name, command, readOnlyNames)
+        val ok = result?.ok
+
+        val normalizedResult = result?.let { normalizeLoose(it.output.take(MAX_RESULT_CHARS)) }
+        val substantive = normalizedResult != null &&
+            normalizedResult.length >= MIN_RESULT_CHARS &&
+            call.name != "todo_write"
+        val resultFp = if (substantive) fingerprint(normalizedResult!!) else null
+        val errorFp = if (result != null && !result.ok && normalizedResult != null &&
+            normalizedResult.length >= MIN_ERROR_CHARS
+        ) fingerprint(normalizedResult) else null
+
+        val newResult = ok == true && resultFp != null && resultFp !in seenResultFps
+        val pollNumbersMoved = polling && ok == true &&
+            pollNumbers(result.output).let { sig ->
+                sig.isNotEmpty() && lastPollNumberSig != null && sig != lastPollNumberSig
+            }
+        val fuzzy = fuzzyFor(call.name, args, command)
+        // A fuzzy variant of an earlier call that produced the same result
+        // is a repeat wearing a disguise, not a distinct mutation: shell
+        // and python variants must not reset the epoch by rewording.
+        val fuzzyRepeatOfPrevious = fuzzy != null &&
+            (epochCalls + cycleHistory).any { previous ->
+                previous.ok == true && previous.resultFp == resultFp &&
+                    previous.fuzzyKey == fuzzy.key &&
+                    (previous.fuzzySig == fuzzy.sig ||
+                        jaccard(previous.fuzzyTokens, fuzzy.tokens) >= config.fuzzySimilarity ||
+                        tokenSubset(previous.fuzzyTokens, fuzzy.tokens))
+            }
+        val distinctMutation = mutationCandidate && ok == true &&
+            exactSig !in seenMutationSigs && !fuzzyRepeatOfPrevious
+        val todoChanged = todoFp != null && ok == true && todoFp != lastTodoFp
+        return CallEntry(
+            name = call.name,
+            exactSig = exactSig,
+            cycleSig = todoFp?.let { "todo:$it" } ?: fuzzy?.sig ?: exactSig,
+            fuzzyKey = fuzzy?.key,
+            fuzzySig = fuzzy?.sig,
+            fuzzyTokens = fuzzy?.tokens ?: emptySet(),
+            ok = ok,
+            resultFp = resultFp,
+            errorFp = errorFp,
+            polling = polling,
+            todoFp = todoFp,
+            mutationCandidate = mutationCandidate,
+            distinctMutation = distinctMutation,
+            todoChanged = todoChanged,
+            progressResult = newResult || pollNumbersMoved,
+        )
+    }
+
+    private data class Fuzzy(val key: String, val sig: String, val tokens: Set<String>)
+
+    private fun fuzzyFor(name: String, args: Map<String, Any?>, command: String?): Fuzzy? {
+        if (name in SHELL_TOOLS) return command?.let { shellFuzzy(it) }
+        if (name.contains("python") || name == "execute_code" || name == "run_code") {
+            val code = stringArg(args, "code", "script", "command") ?: return null
+            val tokens = codeTokens(code)
+            if (tokens.isEmpty()) return null
+            return Fuzzy("python:code", "python:code:" + tokens.joinToString(" "), tokens.toSet())
+        }
+        if (name in READ_TOOLS || name.startsWith("read_") || name.startsWith("search_")) {
+            val path = stringArg(args, "path", "file", "file_path", "filepath", "filename")
+            val query = stringArg(args, "query", "pattern", "q")
+            val other = stringArg(args, "url", "name", "id", "artifact_id", "ref")
+            return when {
+                name in SEARCH_TOOLS && query != null -> {
+                    val tokens = normalizeLoose(query).split(' ').filter { it.isNotEmpty() }
+                    if (tokens.isEmpty()) null
+                    else Fuzzy("search:$name", "search:$name:" + tokens.joinToString(" "), tokens.toSet())
+                }
+                name == "grep" && query != null -> {
+                    val target = path?.let { normalizePath(it) } ?: ""
+                    Fuzzy(
+                        "grep:" + normalizeLoose(query),
+                        "grep:" + normalizeLoose(query) + ":" + target,
+                        setOf("grep", normalizeLoose(query), target).filter { it.isNotEmpty() }.toSet(),
+                    )
+                }
+                path != null -> {
+                    val target = normalizePath(path)
+                    val kind = if (name == "list_dir") "list" else "read"
+                    Fuzzy("target:$target", "$kind:$target", setOf(kind, target))
+                }
+                other != null -> {
+                    val target = other.trim().lowercase().removeSuffix("/")
+                    Fuzzy("target:$target", "read:$target", setOf("read", target))
+                }
+                query != null -> {
+                    val tokens = normalizeLoose(query).split(' ').filter { it.isNotEmpty() }
+                    if (tokens.isEmpty()) null
+                    else Fuzzy("search:$name", "search:$name:" + tokens.joinToString(" "), tokens.toSet())
+                }
+                else -> null
+            }
+        }
+        return null
+    }
+
+    private fun shellFuzzy(command: String): Fuzzy? {
+        val segments = splitShellSegments(command)
+            .map { tokenizeShell(it) }
+            .filter { it.isNotEmpty() }
+        if (segments.isEmpty()) return null
+        var first = segments.first()
+        // A leading cd changes directory, not intent.
+        if (first.first().substringAfterLast('/') == "cd" && segments.size > 1) {
+            first = segments[1]
+        }
+        val tokens = first.dropWhile { ENV_ASSIGN.matches(it) }
+        if (tokens.isEmpty()) return null
+        val verb = tokens.first().substringAfterLast('/').lowercase()
+        val rest = tokens.drop(1)
+        val plain = rest.filter { !it.startsWith("-") && !PURE_NUMBER.matches(it) }
+            .map { normalizePath(it) }
+
+        return when {
+            verb in READ_VERBS -> {
+                val target = plain.firstOrNull() ?: return null
+                Fuzzy("target:$target", "read:$target", setOf("read", target))
+            }
+            verb == "ls" -> {
+                val target = plain.firstOrNull() ?: "."
+                Fuzzy("target:$target", "list:$target", setOf("list", target))
+            }
+            verb in GREP_VERBS -> {
+                val pattern = plain.firstOrNull() ?: return null
+                val target = plain.getOrNull(1) ?: ""
+                Fuzzy(
+                    "grep:" + normalizeLoose(pattern),
+                    "grep:" + normalizeLoose(pattern) + ":" + target,
+                    setOf("grep", normalizeLoose(pattern), target).filter { it.isNotEmpty() }.toSet(),
+                )
+            }
+            verb == "python" || verb == "python3" -> {
+                val codeIndex = rest.indexOf("-c")
+                when {
+                    codeIndex >= 0 && codeIndex + 1 < rest.size -> {
+                        val code = codeTokens(rest[codeIndex + 1])
+                        if (code.isEmpty()) null
+                        else Fuzzy("python:code", "python:code:" + code.joinToString(" "), code.toSet())
+                    }
+                    rest.contains("-m") -> {
+                        val module = plain.firstOrNull() ?: return null
+                        val tail = plain.drop(1)
+                        Fuzzy(
+                            "python:module:$module",
+                            "python:module:$module:" + tail.joinToString(" "),
+                            (listOf("python", module) + tail).toSet(),
+                        )
+                    }
+                    else -> {
+                        val script = plain.firstOrNull() ?: return null
+                        val tail = plain.drop(1)
+                        Fuzzy(
+                            "python:script:$script",
+                            "python:script:$script:" + tail.joinToString(" "),
+                            (listOf("python", script) + tail).toSet(),
+                        )
+                    }
+                }
+            }
+            verb == "git" -> {
+                val sub = plain.firstOrNull() ?: return null
+                val tail = plain.drop(1)
+                Fuzzy(
+                    "shell:git:$sub",
+                    "shell:git:" + (listOf(sub) + tail).joinToString(" "),
+                    (listOf("git", sub) + tail).toSet(),
+                )
+            }
+            else -> {
+                val all = (listOf(verb) + plain).filter { it.isNotEmpty() }
+                Fuzzy("shell:$verb", "shell:" + all.joinToString(" "), all.toSet())
+            }
+        }
+    }
+
+    private fun isMutationCandidate(
+        name: String,
+        command: String?,
+        readOnlyNames: Set<String>?,
+    ): Boolean {
+        if (name == "todo_write" || name == "ask_user") return false
+        if (readOnlyNames != null && name in readOnlyNames) return false
+        if (name in KNOWN_READ_ONLY) return false
+        if (name.startsWith("read_") || name.startsWith("list_") || name.startsWith("search_") ||
+            name.startsWith("get_") || name.startsWith("view_") ||
+            name.endsWith("_list") || name.endsWith("_status") || name.endsWith("_search")
+        ) return false
+        if (name in SHELL_TOOLS && command != null && shellReadOnly(command)) return false
+        return true
+    }
+
+    /**
+     * Conservative shell read classifier, mirroring the dedupe policy:
+     * plain read verbs, pipelines and && chains of them, and app-state
+     * scripts. Anything with redirection, substitution, backgrounding, a
+     * semicolon, a time-varying verb, or an unknown verb is mutating.
+     */
+    private fun shellReadOnly(command: String): Boolean {
+        val text = command.trim()
+        if (text.isEmpty() || text.any { it == '\n' || it == '>' || it == '<' || it == '`' }) return false
+        if ("\u0024(" in text || "\u0024{" in text || "||" in text || ";" in text) return false
+        if (TIME_VERBS.containsMatchIn(text.lowercase())) return false
+        if (SINGLE_AMP.containsMatchIn(text)) return false
+        val segments = splitShellSegments(text)
+        return segments.isNotEmpty() && segments.all { segmentReadOnly(it) }
+    }
+
+    private fun segmentReadOnly(segment: String): Boolean {
+        val tokens = tokenizeShell(segment)
+        if (tokens.isEmpty()) return false
+        val plain = tokens.dropWhile { ENV_ASSIGN.matches(it) }
+        if (plain.isEmpty()) return false
+        val verb = plain.first().substringAfterLast('/').lowercase()
+        val rest = plain.drop(1)
+        return when (verb) {
+            in READ_VERBS, "wc", "ls", "stat", "file", "pwd", "sha256sum", "md5sum",
+            "readlink", "realpath", "basename", "dirname", "echo", "printf" ->
+                rest.none { it == "-i" || it == "--in-place" }
+            in GREP_VERBS -> rest.none { it.startsWith("--pre") }
+            "sed" -> rest.any { it == "-n" || it.startsWith("-n") } && rest.none { it.startsWith("-i") }
+            "git" -> rest.firstOrNull { !it.startsWith("-") } in GIT_READ_SUBCOMMANDS &&
+                rest.none { it in setOf("-D", "-d", "--delete", "--force") }
+            "sh", "bash", "zsh" -> appStateScript(rest, ".sh")
+            "python", "python3" -> appStateScript(rest, ".py")
+            else -> (verb == "app-state.sh" || verb == "app_state.sh") &&
+                rest.none { mutatingFlag(it) }
+        }
+    }
+
+    private fun appStateScript(rest: List<String>, extension: String): Boolean {
+        if (rest.any { it in setOf("-c", "-m", "-e", "--eval") }) return false
+        val script = rest.firstOrNull { !it.startsWith("-") } ?: return false
+        if (!script.endsWith(extension)) return false
+        val base = script.substringAfterLast('/').lowercase()
+        return base in setOf("app-state$extension", "app_state$extension") &&
+            rest.none { mutatingFlag(it) }
+    }
+
+    private fun mutatingFlag(token: String): Boolean {
+        val lower = token.lowercase()
+        return lower in setOf(
+            "--write", "--apply", "--fix", "--delete", "--remove", "--install",
+            "--update", "--set", "--save", "--force", "-f",
+        ) || lower.startsWith("--output=") || lower.startsWith("--out=")
+    }
+
+    private fun isPolling(name: String, command: String?): Boolean {
+        if (name == "bg_list" || name == "browser_wait_for") return true
+        if (name.contains("poll") || name.contains("wait_for")) return true
+        if (command == null) return false
+        val text = command.lowercase()
+        if (POLL_COMMAND.containsMatchIn(text)) return true
+        val buildWait = BUILD_WORD.containsMatchIn(text) && WAIT_WORD.containsMatchIn(text)
+        return buildWait
+    }
+
+    /** Percentages and done/total fractions: movement here is real build
+     *  progress even though elapsed time in the same output is noise. */
+    private fun pollNumbers(output: String): String {
+        val percents = PERCENT.findAll(output).map { it.groupValues[1] }.toList()
+        val fractions = FRACTION.findAll(output).map { "${it.groupValues[1]}/${it.groupValues[2]}" }.toList()
+        return (percents.map { "$it%" } + fractions).joinToString(",")
+    }
+
+    private fun pollNumberSig(
+        calls: List<ToolCallData>,
+        results: Map<String, ToolResult>,
+    ): String? {
+        var sig: String? = null
+        for (call in calls) {
+            val result = results[call.id] ?: continue
+            if (!result.ok) continue
+            val command = stringArg(parseArgs(call.argumentsJson), "command", "cmd", "script")
+            if (!isPolling(call.name, command)) continue
+            val numbers = pollNumbers(result.output)
+            if (numbers.isNotEmpty()) sig = numbers
+        }
+        return sig
+    }
+
+    // -- Normalization ------------------------------------------------------
+
+    /**
+     * Loose normalization for results and text: case, punctuation, numbers,
+     * times, durations, percentages, sizes, UUIDs and long hex ids are all
+     * noise, so output that only changed in those is stagnant, not new.
+     */
+    private fun normalizeLoose(raw: String): String {
+        var text = raw.lowercase()
+        text = UUID_RE.replace(text, " id ")
+        text = URL_RE.replace(text, " url ")
+        text = ISO_TIME_RE.replace(text, " time ")
+        text = CLOCK_RE.replace(text, " time ")
+        text = DATE_RE.replace(text, " date ")
+        text = DURATION_RE.replace(text, " duration ")
+        text = PERCENT_RE.replace(text, " percent ")
+        text = SIZE_RE.replace(text, " size ")
+        text = HEX_RE.replace(text, " id ")
+        text = NUMBER_RE.replace(text, " # ")
+        text = NON_WORD_RE.replace(text, " ")
+        return text.trim().replace(WHITESPACE_RE, " ")
+    }
+
+    private fun fingerprint(normalized: String): String {
+        var hash = -3750763034362895579L // FNV-1a 64 offset basis
+        for (c in normalized) {
+            hash = hash xor c.code.toLong()
+            hash *= 1099511628211L // FNV prime
+        }
+        return java.lang.Long.toUnsignedString(hash, 16) + ":" + normalized.length
+    }
+
+    private fun normalizePath(path: String): String {
+        var text = path.trim().trim('"', '\'')
+        while (text.startsWith("./")) text = text.removePrefix("./")
+        text = text.replace(Regex("/{2,}"), "/")
+        if (text.length > 1) text = text.removeSuffix("/")
+        return text
+    }
+
+    private fun codeTokens(code: String): List<String> =
+        CODE_TOKEN.findAll(code.substringBefore('#').lowercase()).map { it.value }.toList()
+
+    private fun todoFingerprint(args: Map<String, Any?>, rawArgs: String): String {
+        val todos = args["todos"]
+        val items: List<Pair<String, String>> = when (todos) {
+            is String -> parseTodoItems(parseJson(todos)) ?: regexTodoItems(todos)
+            is List<*> -> parseTodoItems(todos) ?: emptyList()
+            else -> regexTodoItems(rawArgs)
+        }
+        if (items.isEmpty()) return fingerprint(normalizeLoose(rawArgs))
+        val joined = items.joinToString("\n") { (content, status) ->
+            normalizeLoose(content) + "|" + normalizeTodoStatus(status)
+        }
+        return fingerprint(joined)
+    }
+
+    private fun parseTodoItems(value: Any?): List<Pair<String, String>>? {
+        val list = value as? List<*> ?: return null
+        val out = mutableListOf<Pair<String, String>>()
+        for (item in list) {
+            val map = item as? Map<*, *> ?: return null
+            val content = (map["content"] ?: map["title"] ?: map["task"]) as? String ?: return null
+            val status = (map["status"] ?: map["state"]) as? String ?: "pending"
+            out += content to status
+        }
+        return out
+    }
+
+    private fun regexTodoItems(raw: String): List<Pair<String, String>> {
+        val contents = TODO_CONTENT.findAll(raw).map { it.groupValues[1] }.toList()
+        val statuses = TODO_STATUS.findAll(raw).map { it.groupValues[1] }.toList()
+        return contents.mapIndexed { index, content ->
+            content to (statuses.getOrNull(index) ?: "pending")
+        }
+    }
+
+    private fun normalizeTodoStatus(status: String): String =
+        when (status.trim().lowercase().replace('-', '_').replace(' ', '_')) {
+            "done", "complete", "completed", "finished" -> "completed"
+            "doing", "in_progress", "inprogress", "active", "started" -> "in_progress"
+            else -> "pending"
+        }
+
+    // -- Shell tokenizing ---------------------------------------------------
+
+    private fun splitShellSegments(command: String): List<String> {
+        val out = mutableListOf<String>()
+        val current = StringBuilder()
+        var quote: Char? = null
+        var i = 0
+        while (i < command.length) {
+            val c = command[i]
+            when {
+                quote != null -> {
+                    current.append(c)
+                    if (c == quote) quote = null
+                    i++
+                }
+                c == '\'' || c == '"' -> {
+                    quote = c
+                    current.append(c)
+                    i++
+                }
+                c == '|' || c == ';' || c == '\n' -> {
+                    out += current.toString()
+                    current.clear()
+                    i++
+                    if (i < command.length && command[i] == '|') i++
+                }
+                c == '&' && i + 1 < command.length && command[i + 1] == '&' -> {
+                    out += current.toString()
+                    current.clear()
+                    i += 2
+                }
+                else -> {
+                    current.append(c)
+                    i++
+                }
+            }
+        }
+        out += current.toString()
+        return out.map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    private fun tokenizeShell(segment: String): List<String> {
+        val out = mutableListOf<String>()
+        var i = 0
+        while (i < segment.length) {
+            while (i < segment.length && segment[i].isWhitespace()) i++
+            if (i >= segment.length) break
+            val sb = StringBuilder()
+            var quote: Char? = null
+            while (i < segment.length) {
+                val c = segment[i]
+                if (quote != null) {
+                    if (c == quote) quote = null
+                    else if (c == '\\' && quote == '"' && i + 1 < segment.length) {
+                        sb.append(segment[i + 1])
+                        i++
+                    } else sb.append(c)
+                    i++
+                } else if (c == '\'' || c == '"') {
+                    quote = c
+                    i++
+                } else if (c == '\\' && i + 1 < segment.length) {
+                    sb.append(segment[i + 1])
+                    i += 2
+                } else if (c.isWhitespace()) break
+                else {
+                    sb.append(c)
+                    i++
+                }
+            }
+            if (sb.isNotEmpty()) out += sb.toString()
+        }
+        return out
+    }
+
+    // -- Minimal JSON -------------------------------------------------------
+    // Just enough to canonicalize arguments and read string fields, tolerant
+    // of the malformed JSON weak models emit. No serialization dependency.
+
+    private fun parseArgs(argumentsJson: String): Map<String, Any?> {
+        val parsed = parseJson(argumentsJson) as? Map<*, *> ?: return emptyMap()
+        @Suppress("UNCHECKED_CAST")
+        return parsed as Map<String, Any?>
+    }
+
+    private fun canonicalArgs(argumentsJson: String, args: Map<String, Any?>): String {
+        if (args.isEmpty()) {
+            val parsed = parseJson(argumentsJson)
+            if (parsed == null) return argumentsJson.trim().replace(WHITESPACE_RE, " ")
+            return canonicalJson(parsed)
+        }
+        return canonicalJson(args)
+    }
+
+    private fun canonicalJson(value: Any?): String = when (value) {
+        null -> "null"
+        is Map<*, *> -> value.entries
+            .sortedBy { it.key.toString() }
+            .joinToString(",", "{", "}") { "\"${it.key}\":${canonicalJson(it.value)}" }
+        is List<*> -> value.joinToString(",", "[", "]") { canonicalJson(it) }
+        is String -> "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"")
+            .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\""
+        is Double -> if (value == value.toLong().toDouble()) value.toLong().toString()
+            else value.toString()
+        else -> value.toString()
+    }
+
+    private fun stringArg(args: Map<String, Any?>, vararg keys: String): String? {
+        for (key in keys) {
+            when (val value = args[key]) {
+                is String -> if (value.isNotBlank()) return value
+                is Double -> return canonicalJson(value)
+                else -> Unit
+            }
+        }
+        return null
+    }
+
+    private fun parseJson(raw: String): Any? {
+        val parser = JsonParser(raw)
+        val value = parser.parseValue() ?: return null
+        parser.skipWhitespace()
+        return if (parser.atEnd()) value else null
+    }
+
+    private class JsonParser(private val text: String) {
+        private var index = 0
+
+        fun atEnd(): Boolean = index >= text.length
+
+        fun skipWhitespace() {
+            while (index < text.length && text[index].isWhitespace()) index++
+        }
+
+        fun parseValue(): Any? {
+            skipWhitespace()
+            if (index >= text.length) return null
+            return when (text[index]) {
+                '{' -> parseObject()
+                '[' -> parseArray()
+                '"' -> parseString()
+                't' -> literal("true", true)
+                'f' -> literal("false", false)
+                'n' -> literal("null", null)
+                else -> parseNumber()
+            }
+        }
+
+        private fun literal(word: String, value: Any?): Any? {
+            if (!text.startsWith(word, index)) return null
+            index += word.length
+            return value
+        }
+
+        private fun parseObject(): Map<String, Any?>? {
+            index++ // {
+            val out = LinkedHashMap<String, Any?>()
+            skipWhitespace()
+            if (index < text.length && text[index] == '}') {
+                index++
+                return out
+            }
+            while (index < text.length) {
+                skipWhitespace()
+                if (index >= text.length || text[index] != '"') return null
+                val key = parseString() ?: return null
+                skipWhitespace()
+                if (index >= text.length || text[index] != ':') return null
+                index++
+                // A JSON null value and a parse failure both read as null
+                // here; canonical form stays stable either way.
+                out[key] = parseValue()
+                skipWhitespace()
+                if (index < text.length && text[index] == ',') {
+                    index++
+                    continue
+                }
+                if (index < text.length && text[index] == '}') {
+                    index++
+                    return out
+                }
+                return null
+            }
+            return null
+        }
+
+        private fun parseArray(): List<Any?>? {
+            index++ // [
+            val out = mutableListOf<Any?>()
+            skipWhitespace()
+            if (index < text.length && text[index] == ']') {
+                index++
+                return out
+            }
+            while (index < text.length) {
+                out += parseValue()
+                skipWhitespace()
+                if (index < text.length && text[index] == ',') {
+                    index++
+                    continue
+                }
+                if (index < text.length && text[index] == ']') {
+                    index++
+                    return out
+                }
+                return null
+            }
+            return null
+        }
+
+        private fun parseString(): String? {
+            index++ // opening quote
+            val sb = StringBuilder()
+            while (index < text.length) {
+                val c = text[index]
+                when {
+                    c == '"' -> {
+                        index++
+                        return sb.toString()
+                    }
+                    c == '\\' && index + 1 < text.length -> {
+                        val next = text[index + 1]
+                        when (next) {
+                            '"' -> sb.append('"')
+                            '\\' -> sb.append('\\')
+                            '/' -> sb.append('/')
+                            'b' -> sb.append('\b')
+                            'f' -> sb.append('\u000C')
+                            'n' -> sb.append('\n')
+                            'r' -> sb.append('\r')
+                            't' -> sb.append('\t')
+                            'u' -> {
+                                val hex = text.substring(index + 2, minOf(index + 6, text.length))
+                                val code = hex.toIntOrNull(16) ?: return null
+                                sb.append(code.toChar())
+                                index += 4
+                            }
+                            else -> sb.append(next)
+                        }
+                        index += 2
+                    }
+                    else -> {
+                        sb.append(c)
+                        index++
+                    }
+                }
+            }
+            return null
+        }
+
+        private fun parseNumber(): Double? {
+            val start = index
+            while (index < text.length && text[index] in "-+0123456789.eE") index++
+            if (start == index) return null
+            return text.substring(start, index).toDoubleOrNull()
+        }
+    }
+
+    companion object {
+        private const val MAX_EPOCH_CALLS = 256
+        private const val MAX_CYCLE_HISTORY = 64
+        private const val MAX_TEXT_ENTRIES = 64
+        private const val MAX_SEEN = 512
+        private const val MAX_RESULT_CHARS = 12_000
+        private const val MAX_TEXT_CHARS = 8_000
+        private const val MIN_RESULT_CHARS = 24
+        private const val MIN_ERROR_CHARS = 8
+        private const val MIN_TEXT_CHARS = 40
+        private const val MIN_TEXT_TOKENS = 8
+        private const val MIN_SENTENCE_CHARS = 30
+        private const val SENTENCE_REPEAT_THRESHOLD = 4
+
+        private val SHELL_TOOLS = setOf("shell", "shell_background", "device_owner_shell")
+        private val READ_VERBS = setOf("cat", "head", "tail", "less", "more")
+        private val GREP_VERBS = setOf("grep", "rg", "egrep", "fgrep")
+        private val GIT_READ_SUBCOMMANDS = setOf(
+            "status", "diff", "log", "show", "rev-parse", "branch", "ls-files", "describe",
+        )
+        private val SEARCH_TOOLS = setOf(
+            "search_files", "web_search", "memory_search", "search_chats",
+            "search_agent_knowledge", "github_search",
+        )
+        private val READ_TOOLS = setOf(
+            "read_file", "read_artifact", "read_tool_output", "file_info", "list_dir",
+            "grep", "search_files", "memory_read", "skill_view", "reference_read",
+            "github_file", "web_fetch", "browser_read", "read_chat_text", "read_chat_snippet",
+            "search_chats", "memory_search", "web_search", "recall", "search_agent_knowledge",
+            "codegraph_explore", "codegraph_node", "codegraph_impact", "codegraph_affected",
+            "file_history", "git_status", "git_diff", "git_log", "git_show", "git_branch",
+            "skills_list", "visual_guide", "read_image", "recent_chats",
+        )
+        private val KNOWN_READ_ONLY = READ_TOOLS + setOf(
+            "bg_list", "browser_get_dom", "browser_get_logs", "browser_get_url",
+            "browser_screenshot", "browser_wait_for", "env_status", "doctor",
+            "pkg_list", "pkg_search", "automation_list", "github_search",
+            "view_chat_image", "zoom_chat_image", "tool_search",
+            "app_settings_find", "offer_code_handoff",
+        )
+
+        private val ENV_ASSIGN = Regex("^[A-Za-z_][A-Za-z0-9_]*=")
+        private val PURE_NUMBER = Regex("^-?\\d+(\\.\\d+)?$")
+        private val TIME_VERBS = Regex("\\b(date|time|now|today)\\b")
+        private val SINGLE_AMP = Regex("(?<!&)&(?!&)")
+        private val POLL_COMMAND = Regex(
+            "\\bsleep\\b|\\bwatch\\b|tail\\s+-[a-z]*f|gh\\s+run\\s+(watch|view)|" +
+                "gh\\s+pr\\s+checks|\\bpoll\\b|kubectl\\s+(get|describe|logs)|" +
+                "docker\\s+(ps|logs)|systemctl\\s+status|journalctl\\s+-[a-z]*f",
+        )
+        private val BUILD_WORD = Regex("\\b(build|ci|job|run|deploy|pipeline)\\b")
+        private val WAIT_WORD = Regex("\\b(watch|status|view|list|sleep|poll|wait|check|checks)\\b")
+        private val PERCENT = Regex("(\\d+(?:\\.\\d+)?)\\s*%")
+        private val FRACTION = Regex("\\b(\\d+)\\s*/\\s*(\\d+)\\b")
+        private val SENTENCE_SPLIT = Regex("[.!?\\n]+")
+        private val CODE_TOKEN = Regex("[a-z_][a-z0-9_]*|\\d+(?:\\.\\d+)?")
+        private val TODO_CONTENT = Regex("\"content\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+        private val TODO_STATUS = Regex("\"status\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+
+        private val UUID_RE = Regex(
+            "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+        )
+        private val URL_RE = Regex("https?://\\S+")
+        private val ISO_TIME_RE = Regex(
+            "\\d{4}-\\d{2}-\\d{2}[t ]\\d{2}:\\d{2}(:\\d{2}(\\.\\d+)?)?(z|[+-]\\d{2}:?\\d{2})?",
+        )
+        private val CLOCK_RE = Regex("\\b\\d{1,2}:\\d{2}(:\\d{2}(\\.\\d+)?)?\\s*(am|pm)?\\b")
+        private val DATE_RE = Regex("\\b\\d{4}-\\d{2}-\\d{2}\\b|\\b\\d{1,2}/\\d{1,2}/\\d{2,4}\\b")
+        private val DURATION_RE = Regex(
+            "\\b\\d+(\\.\\d+)?\\s*(ms|millis|milliseconds|s|sec|secs|seconds|m|min|mins|minutes|h|hr|hrs|hours)\\b",
+        )
+        private val PERCENT_RE = Regex("\\b\\d+(\\.\\d+)?\\s*%")
+        private val SIZE_RE = Regex("\\b\\d+(\\.\\d+)?\\s*(b|kb|mb|gb|tb|kib|mib|gib|bytes)\\b")
+        private val HEX_RE = Regex("\\b0x[0-9a-f]+\\b|\\b[0-9a-f]{12,}\\b")
+        private val NUMBER_RE = Regex("\\b\\d+(\\.\\d+)?\\b")
+        private val NON_WORD_RE = Regex("[^a-z0-9#]+")
+        private val WHITESPACE_RE = Regex("\\s+")
+    }
+}

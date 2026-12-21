@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import com.androidharness.app.ui.common.Switch
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 
 /** Keep the standard control when glass is off; glass tracks retain switch semantics and dragging. */
 @Composable
@@ -56,7 +58,7 @@ internal fun HarnessGlassSwitch(
             val offset = (position + with(density) { drag.toDp() }).coerceIn(2.dp, 26.dp)
             Box(Modifier.offset(x = offset, y = 4.dp).size(24.dp).harnessGlass(thumb, CircleShape)
                 .background(thumb.copy(alpha = .42f), CircleShape), contentAlignment = Alignment.Center) {
-                thumbContent?.invoke()
+                (thumbContent ?: if (checked) ({ Icon(Icons.Rounded.Check, null, Modifier.size(SwitchDefaults.IconSize)) }) else null)?.invoke()
             }
         }
     }

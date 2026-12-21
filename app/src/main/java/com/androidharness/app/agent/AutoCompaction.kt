@@ -3,6 +3,18 @@ package com.androidharness.app.agent
 import java.math.BigDecimal
 
 /** Zero inherits the original 80% policy; positive values are input-context tokens. */
+data class SummarySettings(
+    val enabled: Boolean = true,
+    val tokenThreshold: Float = 0.75f,
+    val byMessageCount: Boolean = false,
+    val messageCountThreshold: Int = 25,
+) {
+    fun validated() = copy(
+        tokenThreshold = tokenThreshold.takeIf { it.isFinite() }?.coerceIn(0.1f, 0.95f) ?: 0.75f,
+        messageCountThreshold = messageCountThreshold.coerceIn(1, 100),
+    )
+}
+
 internal object AutoCompaction {
     private val amount = Regex("""([0-9]+(?:\.[0-9]+)?)\s*(k|m|thousand|million)?(?:\s*tokens?)?""", RegexOption.IGNORE_CASE)
 
@@ -39,4 +51,22 @@ internal object AutoCompaction {
     fun threshold(configured: Int, contextLimit: Int, outputTokens: Int): Int =
         if (configured <= 0) (contextLimit * 0.8).toInt().coerceAtLeast(1)
         else minOf(configured, ChatContextPolicy.compactAt(contextLimit, outputTokens)).coerceAtLeast(1)
+
+    /** Operit-style summary trigger. Force recovery always compacts, disabled summary never does. */
+    fun shouldCompact(
+        summary: SummarySettings,
+        estimateTokens: Int,
+        contextLimit: Int,
+        existingThreshold: Int,
+        messageCount: Int,
+        force: Boolean = false,
+    ): Boolean {
+        if (force) return true
+        val settings = summary.validated()
+        if (!settings.enabled) return false
+        val ratioThreshold = (contextLimit * settings.tokenThreshold).toInt().coerceAtLeast(1)
+        val tokenThreshold = minOf(existingThreshold.coerceAtLeast(1), ratioThreshold)
+        if (estimateTokens >= tokenThreshold) return true
+        return settings.byMessageCount && messageCount >= settings.messageCountThreshold
+    }
 }

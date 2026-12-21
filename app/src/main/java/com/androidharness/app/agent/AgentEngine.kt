@@ -396,6 +396,7 @@ class AgentEngine(
         pluginsApproved: Boolean = false,
         /** Live per-chat override or app default, re-read between model requests. */
         autoCompactTokens: suspend () -> Int = { 0 },
+        summarySettings: suspend () -> SummarySettings = { SummarySettings() },
     ): Flow<AgentEvent> = channelFlow {
         val loadedConfig = if (conversation.isChat) com.androidharness.app.config.HarnessConfig()
             else projectConfiguration ?: configuration(workspace)
@@ -623,6 +624,9 @@ class AgentEngine(
         var iterations = 0
         val deterministicFailures = java.util.concurrent.ConcurrentHashMap<String, String>()
         val toolCallCache = TurnToolCallCache()
+        val loopGuard = LoopGuard()
+        var loopStage = LoopGuardStage.NONE
+        var loopNote = ""
         // Termination code of the most recent streamed request, and how many
         // times a silent (reasoning-only, no answer) model has been asked to
         // actually produce its answer.
@@ -694,7 +698,7 @@ class AgentEngine(
                 replySettings, agentContextEnabled, mode, execWorkspace, sandboxOff, sessionId, workspace, config, options,
                 turnImages, working, systemPrompt, roundsWithoutTodoUpdate, fileBlocksDeclined, toolPresence)
             var roundRegistry = round.registry
-            var tools = round.tools
+            var tools = if (loopStage == LoopGuardStage.ANSWER_ONLY) emptyList() else round.tools
             val requestSystemPrompt = round.systemPrompt
             val bufferKey = round.bufferKey
             val textWrites = round.textWrites
@@ -707,7 +711,10 @@ class AgentEngine(
             // when the tail is small next to a huge stable history, which
             // is the measured case; a giant memory block would erode it,
             // hence the existing memory budget cap still applies.
-            var volatileTailText = round.tailText
+            var volatileTailText = round.tailText + if (loopNote.isNotBlank())
+                "\n\n# Loop guard\n" + loopNote + if (loopStage == LoopGuardStage.ANSWER_ONLY)
+                    " Tools are removed for this round. Give the final answer now from evidence already gathered, state what remains unverified, and do not call tools." else ""
+            else ""
             if (agentContextEnabled) {
                 val before = if (hooksActive) hook(com.androidharness.app.config.HookEvents.PROMPT, kotlinx.serialization.json.buildJsonObject {
                     put("agent", runContext.agent); put("iteration", iterations)
@@ -773,10 +780,21 @@ class AgentEngine(
             // Auto-compact before the request grows past the context budget.
             val estimate = estimateContext(workingForProvider, requestSystemPrompt, tools, withBreakdown = true)
             emit(AgentEvent.EstimatedContext(estimate))
-            val autoCompactSetting = if (conversation.isChat) 0 else autoCompactTokens()
-            val compactThreshold = budget.recovery.scaled(if (conversation.isChat) ChatContextPolicy.compactAt(budget.limit, requestOptions.maxOutputTokens)
-                else AutoCompaction.threshold(autoCompactSetting, budget.limit, requestOptions.maxOutputTokens))
-            val needsCompaction = budget.recovery.forceCompaction || estimate.total >= compactThreshold
+            // Unified summary triggers, Chat and Code: ratio, absolute tokens
+            // or auto, and message count, whichever comes first. A per-chat
+            // /autocompact override arrives through autoCompactTokens and wins
+            // as the absolute value, ratio and count still apply.
+            val autoCompactSetting = autoCompactTokens()
+            val compactThreshold = budget.recovery.scaled(
+                AutoCompaction.threshold(autoCompactSetting, budget.limit, requestOptions.maxOutputTokens))
+            val needsCompaction = AutoCompaction.shouldCompact(
+                summary = summarySettings(),
+                estimateTokens = estimate.total,
+                contextLimit = budget.limit,
+                existingThreshold = compactThreshold,
+                messageCount = working.count { !it.ephemeral && it.role != Role.SYSTEM },
+                force = budget.recovery.forceCompaction,
+            )
             if ((!localChat || agentContextEnabled) && needsCompaction && (conversation.isChat || working.size > 1)) {
                 // A setting the window cannot honor would otherwise look like compaction firing at random.
                 if (!budget.recovery.forceCompaction) AutoCompaction.loweredNotice(autoCompactSetting, compactThreshold, budget.limit)
@@ -1108,6 +1126,12 @@ class AgentEngine(
                 }
             }
 
+            if (loopStage == LoopGuardStage.ANSWER_ONLY && calls.isNotEmpty()) {
+                val verdict = loopGuard.observeRound(text.toString(), thinking.toString(), calls, emptyMap())
+                emit(AgentEvent.Notice("Loop guard stopped this turn: " + verdict.note))
+                emit(AgentEvent.Finished("Loop guard: model kept calling tools after answer-only escalation. Summarize from evidence above or retry with a changed strategy."))
+                break
+            }
             val results = LinkedHashMap<String, ToolResult>()
             executeCalls(calls, results, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
                 sessionId, turnId, mode, requestOptions, config, apiKey, roundRegistry, resolveSubagentModel, subagentRuns,
@@ -1124,6 +1148,26 @@ class AgentEngine(
                 val result = results.getValue(call.id)
                 working += toolMessage(call, result).withImagesResolved().let { if (visionAvailable) it else it.withImageText() }
                 emit(AgentEvent.ToolFinished(call.id, result))
+            }
+            run {
+                val readOnlyNames = calls.mapNotNull { call ->
+                    roundRegistry.get(call.name)?.takeIf { it.isReadOnly }?.name
+                }.toSet()
+                val verdict = loopGuard.observeRound(text.toString(), thinking.toString(), calls, results, readOnlyNames)
+                if (verdict.stage != LoopGuardStage.NONE) {
+                    loopStage = verdict.stage
+                    loopNote = verdict.note
+                    emit(AgentEvent.Notice("Loop guard " + verdict.stage.name.lowercase().replace('_', ' ') + ": " + verdict.note))
+                } else if (loopStage == LoopGuardStage.STEER) {
+                    // Progress or a clean round clears steering, answer-only persists until answered.
+                    loopStage = LoopGuardStage.NONE
+                    loopNote = ""
+                }
+            }
+            if (loopStage == LoopGuardStage.STOP) {
+                emit(AgentEvent.Finished("Loop guard stopped this turn after repeated no-progress rounds. " + loopNote +
+                    " Summarize from evidence above or retry with a changed strategy."))
+                break
             }
             // Tell the model what the answer still needs before it writes one.
             // These checks used to run only after a finished answer, so a whole
