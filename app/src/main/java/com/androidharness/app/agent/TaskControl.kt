@@ -42,8 +42,10 @@ data class TaskRecord(
     val thinking: String = "OFF",
     val maxOutput: Int = 32768,
     val maxContext: Int = 1000000,
-    /** Null follows app settings; zero explicitly selects automatic (80%) for this chat. */
+    /** Legacy absolute per-chat override, migrated to [autoCompactRatio] on load. */
     val autoCompactTokens: Int? = null,
+    /** Per-chat summary ratio override from /autocompact; null follows Summary Settings. */
+    val autoCompactRatio: Float? = null,
     val maxIterations: Int = 0,
     val turnId: String = "",
     val initialPrompt: String = "",
@@ -77,8 +79,13 @@ class TaskControlStore(private val directory: File) {
     @Synchronized fun flow(id: String): MutableStateFlow<TaskRecord> = flows.getOrPut(id) {
         val file = file(id)
         MutableStateFlow(if (file.exists()) runCatching { json.decodeFromString<TaskRecord>(file.readText()).let { saved ->
+                // Migrate a legacy absolute /autocompact override to a ratio.
+                val migrated = if (saved.autoCompactRatio == null && (saved.autoCompactTokens ?: 0) > 0)
+                    saved.copy(autoCompactRatio = AutoCompaction.ratioFromTokens(
+                        saved.autoCompactTokens!!, saved.maxContext), autoCompactTokens = null)
+                else saved.copy(autoCompactTokens = null)
                 // Only disk restoration means a running task lost its process.
-                if (saved.status == "running") saved.copy(status = "interrupted") else saved
+                if (migrated.status == "running") migrated.copy(status = "interrupted") else migrated
             } }
             .getOrElse { TaskRecord(status = "paused", reason = "Saved task settings could not be read. Chat history is still available.") }
             else TaskRecord())

@@ -2150,7 +2150,6 @@ private fun AgentSection(
         settings = settings,
         onPermissionMode = { scope.launch { container.settings.setPermissionMode(it) } },
         onContextLimit = { scope.launch { container.settings.setMaxContextTokens(it) } },
-        onAutoCompact = { scope.launch { container.settings.setAutoCompactTokens(it) } },
         onResumePrompt = { scope.launch { container.settings.setResumePrompt(it) } },
         onIterationLimit = { scope.launch { container.settings.setMaxIterations(it) } },
         onProjectInstructions = { showAgentsDialog = true },

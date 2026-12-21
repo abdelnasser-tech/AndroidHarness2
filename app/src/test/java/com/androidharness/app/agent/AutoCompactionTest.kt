@@ -4,51 +4,58 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AutoCompactionTest {
-    @Test fun `human context amounts resolve exactly`() {
-        mapOf("250K" to 250_000, "258k" to 258_000, "350K" to 350_000,
-            "1M" to 1_000_000, "1 million" to 1_000_000, "1.5m" to 1_500_000,
-            "258000" to 258_000, " 350 k tokens " to 350_000,
-            "1.024K" to 1_024, "2147483647" to Int.MAX_VALUE, "AUTO" to 0).forEach { (input, expected) ->
+    @Test fun `legacy token amounts still parse for ratio conversion`() {
+        mapOf("250K" to 250_000, "1M" to 1_000_000, "258000" to 258_000).forEach { (input, expected) ->
             assertEquals(input, expected, AutoCompaction.parse(input))
         }
-    }
-
-    @Test fun `invalid and overflowing values never wrap or round`() {
-        listOf("", "0", "-350K", "1K", "NaN", "Infinity", "2147483648", "999999999M",
-            "258K extra", "1.0241K", "default", "350KK").forEach {
+        listOf("", "0", "-350K", "1K", "auto", "350KK").forEach {
             assertNull(it, AutoCompaction.parse(it))
         }
     }
 
-    @Test fun `custom threshold replaces eighty percent and leaves reply headroom`() {
-        assertEquals(800_000, AutoCompaction.threshold(0, 1_000_000, 32_768))
-        assertEquals(350_000, AutoCompaction.threshold(350_000, 1_000_000, 32_768))
-        assertEquals(258_000, AutoCompaction.threshold(258_000, 1_000_000, 32_768))
-        assertEquals(900_000, AutoCompaction.threshold(900_000, 1_000_000, 32_768))
-        assertEquals(1_000_000, AutoCompaction.threshold(1_000_000, 2_000_000, 32_768))
-        assertEquals(950_000, AutoCompaction.threshold(1_000_000, 1_000_000, 32_768))
-        assertEquals(32_000, AutoCompaction.threshold(350_000, 64_000, 32_768))
+    @Test fun `ratio parsing accepts fraction percent and legacy tokens`() {
+        assertEquals(0.75f, AutoCompaction.parseRatio("0.75", 1_000_000))
+        assertEquals(0.75f, AutoCompaction.parseRatio("75%", 1_000_000))
+        assertEquals(0.75f, AutoCompaction.parseRatio("75", 1_000_000))
+        assertEquals(0.35f, AutoCompaction.parseRatio("350K", 1_000_000))
+        assertEquals(0.95f, AutoCompaction.parseRatio("2M", 1_000_000))
+        assertEquals(0.1f, AutoCompaction.parseRatio("10K", 1_000_000))
+        listOf("", "0", "0.05", "96%", "abc", "auto").forEach {
+            assertNull(it, AutoCompaction.parseRatio(it, 1_000_000))
+        }
     }
 
-    @Test fun `a smaller server window explains why compaction starts early`() {
-        // 262K setting, but a server with two parallel slots gives each request 131,072 tokens.
-        val threshold = AutoCompaction.threshold(210_000, 131_072, 32_768)
-        assertEquals(98_304, threshold)
-        val notice = AutoCompaction.loweredNotice(210_000, threshold, 131_072)!!
-        assertTrue(notice.contains("210,000") && notice.contains("131,072") && notice.contains("98,304"))
-        assertNull(AutoCompaction.loweredNotice(0, threshold, 131_072))
-        assertNull(AutoCompaction.loweredNotice(210_000, 210_000, 262_144))
+    @Test fun `legacy absolute migrates to ratio`() {
+        assertEquals(0.35f, AutoCompaction.ratioFromTokens(350_000, 1_000_000))
+        assertNull(AutoCompaction.ratioFromTokens(0, 1_000_000))
+        assertEquals(0.95f, AutoCompaction.ratioFromTokens(1_000_000, 1_000_000))
+    }
+
+    @Test fun `ratio threshold leaves reply headroom`() {
+        assertEquals(750_000, AutoCompaction.threshold(0.75f, 1_000_000, 32_768))
+        assertEquals(950_000, AutoCompaction.threshold(0.95f, 1_000_000, 32_768))
+        assertEquals(32_000, AutoCompaction.threshold(0.95f, 64_000, 32_768))
+        assertEquals(100_000, AutoCompaction.threshold(0.1f, 1_000_000, 32_768))
     }
 
     @Test fun summaryTriggerTokenMessageDisabled() {
         val base = SummarySettings(enabled = true, tokenThreshold = 0.75f, byMessageCount = true, messageCountThreshold = 25)
-        assertTrue(AutoCompaction.shouldCompact(base, 750_000, 1_000_000, 800_000, 3))
-        assertTrue(!AutoCompaction.shouldCompact(base, 100_000, 1_000_000, 800_000, 24))
-        assertTrue(AutoCompaction.shouldCompact(base, 100_000, 1_000_000, 800_000, 25))
-        assertTrue(!AutoCompaction.shouldCompact(base.copy(byMessageCount = false), 100_000, 1_000_000, 800_000, 100))
-        assertTrue(!AutoCompaction.shouldCompact(base.copy(enabled = false), 900_000, 1_000_000, 800_000, 100))
-        assertTrue(AutoCompaction.shouldCompact(base.copy(enabled = false), 900_000, 1_000_000, 800_000, 100, force = true))
+        val threshold = AutoCompaction.threshold(0.75f, 1_000_000, 32_768)
+        assertTrue(AutoCompaction.shouldCompact(base, 750_000, threshold, 3))
+        assertTrue(!AutoCompaction.shouldCompact(base, 100_000, threshold, 24))
+        assertTrue(AutoCompaction.shouldCompact(base, 100_000, threshold, 25))
+        assertTrue(!AutoCompaction.shouldCompact(base.copy(byMessageCount = false), 100_000, threshold, 100))
+        assertTrue(!AutoCompaction.shouldCompact(base.copy(enabled = false), 900_000, threshold, 100))
+        assertTrue(AutoCompaction.shouldCompact(base.copy(enabled = false), 900_000, threshold, 100, force = true))
         assertEquals(0.95f, SummarySettings(tokenThreshold = 2f).validated().tokenThreshold)
         assertEquals(100, SummarySettings(messageCountThreshold = 500).validated().messageCountThreshold)
+    }
+
+    @Test fun decideUsesRatioOnly() {
+        val d = AutoCompaction.decide(SummarySettings(tokenThreshold = 0.5f), 499_999, 1_000_000, 32_768, 0, false) { it }
+        assertEquals(500_000, d.threshold)
+        assertTrue(!d.needsCompaction)
+        val d2 = AutoCompaction.decide(SummarySettings(tokenThreshold = 0.5f), 500_000, 1_000_000, 32_768, 0, false) { it }
+        assertTrue(d2.needsCompaction)
     }
 }

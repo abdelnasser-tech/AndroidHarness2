@@ -394,8 +394,6 @@ class AgentEngine(
         subagentRuns: SubagentRuns? = null,
         projectConfiguration: com.androidharness.app.config.HarnessConfig? = null,
         pluginsApproved: Boolean = false,
-        /** Live per-chat override or app default, re-read between model requests. */
-        autoCompactTokens: suspend () -> Int = { 0 },
         summarySettings: suspend () -> SummarySettings = { SummarySettings() },
     ): Flow<AgentEvent> = channelFlow {
         val loadedConfig = if (conversation.isChat) com.androidharness.app.config.HarnessConfig()
@@ -746,7 +744,7 @@ class AgentEngine(
             // Auto-compact before the request grows past the context budget.
             val estimate = estimateContext(workingForProvider, requestSystemPrompt, tools, withBreakdown = true)
             emit(AgentEvent.EstimatedContext(estimate))
-            val decision = AutoCompaction.decide(summarySettings(), autoCompactTokens(), estimate.total,
+            val decision = AutoCompaction.decide(summarySettings(), estimate.total,
                 budget.limit, requestOptions.maxOutputTokens,
                 working.count { !it.ephemeral && it.role != Role.SYSTEM },
                 budget.recovery.forceCompaction) { budget.recovery.scaled(it) }

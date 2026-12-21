@@ -821,10 +821,9 @@ class RunManager(
                         metaCacheRetention24h = reasoningPrefs.metaCacheRetention24h,
                         metaReasoningSummary = reasoningPrefs.metaReasoningSummary),
                     maxContextTokens = contextLimit,
-                    autoCompactTokens = { controls.flow(sid).value.autoCompactTokens
-                        ?: settings.settings.first().autoCompactTokens },
                     summarySettings = { val s = settings.settings.first(); SummarySettings(
-                        enabled = s.summaryEnabled, tokenThreshold = s.summaryTokenThreshold,
+                        enabled = s.summaryEnabled,
+                        tokenThreshold = controls.flow(sid).value.autoCompactRatio ?: s.summaryTokenThreshold,
                         byMessageCount = s.summaryByMessageCount,
                         messageCountThreshold = s.summaryMessageCountThreshold) },
                     mode = if (conversation.isChat) AgentMode.ACT else mode,

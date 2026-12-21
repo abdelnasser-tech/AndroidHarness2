@@ -1,6 +1,7 @@
 package com.androidharness.app.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -84,7 +85,7 @@ data class AppSettings(
     val reasoningConfigs: Map<String, com.androidharness.app.agent.CustomReasoningConfig> = emptyMap(),
     val customThinkingLevels: Map<String, String> = emptyMap(),
     val maxContextTokens: Int = DEFAULT_MAX_CONTEXT,
-    /** Default Code auto-compaction threshold; zero keeps the automatic 80% policy. */
+    /** Legacy absolute auto-compact value, migrated to the summary ratio on load. Kept for old backups. */
     val autoCompactTokens: Int = 0,
     /** Sent when a paused or interrupted task resumes. Blank uses the built-in prompt; a chat can override it. */
     val resumePrompt: String = "",
@@ -663,7 +664,7 @@ class SettingsRepository(private val context: Context) {
             reasoningConfigs = decodeReasoningConfigs(prefs[Keys.REASONING_CONFIGS]),
             customThinkingLevels = decodeCustomLevels(prefs[Keys.CUSTOM_THINKING_LEVELS]),
             maxContextTokens = prefs[Keys.MAX_CONTEXT] ?: AppSettings.DEFAULT_MAX_CONTEXT,
-            autoCompactTokens = prefs[Keys.AUTO_COMPACT] ?: 0,
+            autoCompactTokens = 0,
             resumePrompt = prefs[Keys.RESUME_PROMPT].orEmpty(),
             maxOutputTokens = prefs[Keys.MAX_OUTPUT] ?: AppSettings.DEFAULT_MAX_OUTPUT,
             maxIterations = prefs[Keys.MAX_ITERATIONS] ?: AppSettings.DEFAULT_MAX_ITERATIONS,
@@ -809,11 +810,20 @@ class SettingsRepository(private val context: Context) {
             debugConsoleConsent = prefs[Keys.DEBUG_CONSOLE_CONSENT] ?: false,
             summaryEnabled = prefs[Keys.SUMMARY_ENABLED] ?: true,
             summaryTokenThreshold = AppSettings.sanitizeSummaryTokenThreshold(
-                prefs[Keys.SUMMARY_TOKEN_THRESHOLD] ?: AppSettings.DEFAULT_SUMMARY_TOKEN_THRESHOLD),
+                prefs[Keys.SUMMARY_TOKEN_THRESHOLD] ?: legacyAutoCompactRatio(prefs)
+                ?: AppSettings.DEFAULT_SUMMARY_TOKEN_THRESHOLD),
             summaryByMessageCount = prefs[Keys.SUMMARY_BY_MESSAGE_COUNT] ?: false,
             summaryMessageCountThreshold = AppSettings.sanitizeSummaryMessageCountThreshold(
                 prefs[Keys.SUMMARY_MESSAGE_COUNT_THRESHOLD] ?: AppSettings.DEFAULT_SUMMARY_MESSAGE_COUNT_THRESHOLD),
         )
+    }
+
+    /** Old absolute auto-compact value as a ratio, only when no summary ratio was ever saved. */
+    private fun legacyAutoCompactRatio(prefs: Preferences): Float? {
+        val tokens = prefs[Keys.AUTO_COMPACT] ?: return null
+        if (tokens <= 0) return null
+        val context = prefs[Keys.MAX_CONTEXT] ?: AppSettings.DEFAULT_MAX_CONTEXT
+        return (tokens.toFloat() / context.coerceAtLeast(1)).coerceIn(0.1f, 0.95f)
     }
 
     suspend fun restorePortable(s: AppSettings) {
@@ -847,7 +857,7 @@ class SettingsRepository(private val context: Context) {
             p[Keys.REASONING_CONFIGS] = kotlinx.serialization.json.Json.encodeToString(s.reasoningConfigs)
             p[Keys.CUSTOM_THINKING_LEVELS] = kotlinx.serialization.json.Json.encodeToString(s.customThinkingLevels)
             p[Keys.MAX_CONTEXT] = s.maxContextTokens
-            p[Keys.AUTO_COMPACT] = s.autoCompactTokens
+            p.remove(Keys.AUTO_COMPACT)
             p[Keys.RESUME_PROMPT] = s.resumePrompt
             p[Keys.MAX_OUTPUT] = s.maxOutputTokens
             p[Keys.MAX_ITERATIONS] = s.maxIterations
@@ -944,7 +954,10 @@ class SettingsRepository(private val context: Context) {
             p[Keys.CAVEMAN_INTENSITY] = s.cavemanIntensity.name
             p[Keys.CAVEMAN_WENYAN] = s.cavemanWenyan
             p[Keys.SUMMARY_ENABLED] = s.summaryEnabled
-            p[Keys.SUMMARY_TOKEN_THRESHOLD] = AppSettings.sanitizeSummaryTokenThreshold(s.summaryTokenThreshold)
+            p[Keys.SUMMARY_TOKEN_THRESHOLD] = AppSettings.sanitizeSummaryTokenThreshold(
+                if (s.autoCompactTokens > 0 && s.summaryTokenThreshold == AppSettings.DEFAULT_SUMMARY_TOKEN_THRESHOLD)
+                    (s.autoCompactTokens.toFloat() / s.maxContextTokens.coerceAtLeast(1)).coerceIn(0.1f, 0.95f)
+                else s.summaryTokenThreshold)
             p[Keys.SUMMARY_BY_MESSAGE_COUNT] = s.summaryByMessageCount
             p[Keys.SUMMARY_MESSAGE_COUNT_THRESHOLD] =
                 AppSettings.sanitizeSummaryMessageCountThreshold(s.summaryMessageCountThreshold)
@@ -1625,10 +1638,6 @@ class SettingsRepository(private val context: Context) {
         context.settingsStore.edit { it[Keys.MAX_CONTEXT] = tokens }
     }
 
-    suspend fun setAutoCompactTokens(tokens: Int) {
-        require(tokens == 0 || tokens >= 1_024)
-        context.settingsStore.edit { it[Keys.AUTO_COMPACT] = tokens }
-    }
 
     suspend fun setSummaryEnabled(enabled: Boolean) {
         context.settingsStore.edit { it[Keys.SUMMARY_ENABLED] = enabled }

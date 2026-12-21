@@ -1261,11 +1261,11 @@
     <string name="auto_compact_description">Absolute token trigger for Chat and Code. Ratio and message count can trigger sooner.</string>
     <string name="auto_compact_detail">Default absolute trigger for Chat and Code. Enter 250K, 350K, 1M, exact tokens, or auto for 80 percent. Summary ratio and message count trigger whichever comes first. /autocompact overrides this absolute value for one chat.</string>
     <string name="auto_compact_input_label">Tokens or auto</string>
-    <string name="auto_compact_invalid">Enter at least 1,024 tokens, such as 258K, 350K or 1M, or use auto for 80%.</string>
-    <string name="auto_compact_slash_hint">Set this chat’s threshold, e.g. /autocompact 350K</string>
+    <string name="auto_compact_invalid">Enter a ratio from 0.1 to 0.95, a percent like 75%, or tokens like 350K.</string>
+    <string name="auto_compact_slash_hint">Set this chat ratio, e.g. /autocompact 0.75</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Ratio, token cap, or count, whichever comes first. Per-chat /autocompact sets token cap.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Ratio or message count, whichever comes first. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Token Threshold</string>
     <string name="summary_settings_token_threshold_desc">Threshold for triggering chat summary (0.1-0.95)</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1300,7 +1300,7 @@
     <string name="slash_compact_title">Compact</string>
     <string name="slash_compact_hint">Summarize older context now</string>
     <string name="slash_autocompact_hint">Set when this chat compacts by itself</string>
-    <string name="slash_usage_autocompact">350K, 1M or auto</string>
+    <string name="slash_usage_autocompact">0.75, 75% or 350K</string>
     <string name="slash_cost_title">Cost</string>
     <string name="slash_cost_hint">Token and cost totals for this chat</string>
     <string name="slash_skills_title">Browse skills</string>
@@ -1405,10 +1405,10 @@
     <string name="goal_action_clear">Clear goal</string>
     <string name="goal_cleared">Goal cleared.</string>
     <string name="goal_none">No goal in this chat. Type /goal and what done looks like, e.g. /goal all tests pass.</string>
-    <string name="auto_compact_status">This chat auto compacts at about %1$s context tokens. Use /autocompact 350K to change it, or /autocompact default to follow settings.</string>
+    <string name="auto_compact_status">This chat auto compacts at about %1$s context tokens. Use /autocompact 0.75 to change it, or /autocompact default to follow Summary Settings.</string>
     <string name="auto_compact_saved">This chat will auto compact at about %1$s context tokens, then continue. Space for the reply is reserved.</string>
     <string name="auto_compact_reset">Following the default: auto compact at about %1$s context tokens.</string>
-    <string name="tip_auto_compact">Use /autocompact 350K to summarize context automatically at 350,000 tokens and continue this chat. Accepts 258K or 1M too. /autocompact default follows Settings → Coding → Agent behavior.</string>
+    <string name="tip_auto_compact">Use /autocompact 0.75 to summarize context automatically at 75 percent and continue this chat. Accepts 75% or 350K too. /autocompact default follows Summary Settings.</string>
     <string name="harness_free_quota_title">Harness free quota limit has been exhausted</string>
     <string name="harness_free_quota_body">The free allowance is shared by your network and renews over an hourly window. Please wait for it to reset, or switch providers to continue.</string>
     <string name="harness_free_rate_title">Harness free models are temporarily limited</string>

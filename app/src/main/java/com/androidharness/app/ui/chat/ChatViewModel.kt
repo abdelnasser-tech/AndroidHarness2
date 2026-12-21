@@ -137,7 +137,7 @@ data class ChatUiState(
     val learnedContextLimits: Map<String, Int> = emptyMap(),
     /** Self-hosted servers' reported per-request windows, keyed by [com.androidharness.app.llm.ServerContext.keyFor]. */
     val serverContextTokens: Map<String, Long> = emptyMap(),
-    val autoCompactTokens: Int = 0,
+    val summaryTokenThreshold: Float = 0.75f,
     /** App-wide resume prompt; blank means the built-in text. A chat's own prompt lives on its task record. */
     val resumePrompt: String = "",
     val maxOutputTokens: Int = 32_768,
@@ -783,7 +783,7 @@ class ChatViewModel(
             customThinkingLevels = selection.customThinkingLevels,
             maxContextTokens = settings.maxContextTokens,
             learnedContextLimits = settings.learnedContextLimits,
-            autoCompactTokens = settings.autoCompactTokens,
+            summaryTokenThreshold = settings.summaryTokenThreshold,
             resumePrompt = settings.resumePrompt,
             maxOutputTokens = settings.maxOutputTokens,
             maxIterations = settings.maxIterations,
@@ -907,18 +907,22 @@ class ChatViewModel(
             }
             SlashCommands.Kind.AUTO_COMPACT -> {
                 val argument = resolved.autoCompactArgument.orEmpty()
+                val contextLimit = com.androidharness.app.ui.chat.components.codeContextLimit(_state.value)
                 if (argument.isBlank()) {
-                    val override = sessionId?.let { c.runManager.controls.flow(it).value.autoCompactTokens }
-                    val configured = override ?: _state.value.autoCompactTokens
-                    val threshold = com.androidharness.app.agent.AutoCompaction.threshold(configured,
-                        com.androidharness.app.ui.chat.components.codeContextLimit(_state.value), _state.value.maxOutputTokens)
+                    val override = sessionId?.let { c.runManager.controls.flow(it).value.autoCompactRatio }
+                    val ratio = override ?: _state.value.summaryTokenThreshold
+                    val threshold = com.androidharness.app.agent.AutoCompaction.threshold(ratio,
+                        contextLimit, _state.value.maxOutputTokens)
                     _state.update { it.copy(error = null, modeToast = c.appContext.getString(R.string.auto_compact_status,
                         java.text.NumberFormat.getIntegerInstance().format(threshold))) }
                     return true
                 }
-                val inherit = argument.equals("default", ignoreCase = true) || argument.equals("reset", ignoreCase = true)
-                val tokens = if (inherit) null else com.androidharness.app.agent.AutoCompaction.parse(argument)
-                if (!inherit && tokens == null) {
+                val inherit = argument.equals("default", ignoreCase = true) ||
+                    argument.equals("reset", ignoreCase = true) ||
+                    argument.equals("auto", ignoreCase = true)
+                val ratio = if (inherit) null
+                    else com.androidharness.app.agent.AutoCompaction.parseRatio(argument, contextLimit)
+                if (!inherit && ratio == null) {
                     _state.update { it.copy(error = c.appContext.getString(R.string.auto_compact_invalid)) }
                     return false
                 }
@@ -926,11 +930,13 @@ class ChatViewModel(
                     try {
                         val sid = ensureSession()
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                            c.runManager.controls.update(sid) { it.copy(autoCompactTokens = tokens) }
+                            c.runManager.controls.update(sid) {
+                                it.copy(autoCompactRatio = ratio, autoCompactTokens = null)
+                            }
                         }
-                        val configured = tokens ?: c.settings.settings.first().autoCompactTokens
-                        val threshold = com.androidharness.app.agent.AutoCompaction.threshold(configured,
-                            com.androidharness.app.ui.chat.components.codeContextLimit(_state.value), _state.value.maxOutputTokens)
+                        val effective = ratio ?: c.settings.settings.first().summaryTokenThreshold
+                        val threshold = com.androidharness.app.agent.AutoCompaction.threshold(effective,
+                            contextLimit, _state.value.maxOutputTokens)
                         _state.update { it.copy(error = null, modeToast = c.appContext.getString(
                             if (inherit) R.string.auto_compact_reset else R.string.auto_compact_saved,
                             java.text.NumberFormat.getIntegerInstance().format(threshold))) }

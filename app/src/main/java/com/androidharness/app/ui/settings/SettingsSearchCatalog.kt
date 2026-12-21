@@ -189,13 +189,6 @@ internal val settingsControlEntries: List<SettingsSearchEntry> = listOfNotNull(
         "context tokens limit",
         anchor = R.string.settings_anchor_max_context,
     ),
-    SettingsSearchEntry(
-        R.string.auto_compact_title,
-        R.string.auto_compact_description,
-        SettingsPage.AGENT,
-        "auto compact autocompact compaction threshold context tokens summarize",
-        anchor = R.string.auto_compact_title,
-    ),
     control(SettingsPage.AGENT, R.string.summary_settings_enable, R.string.summary_settings_enable_desc,
         "summary summarize conversation context compact compaction enable automatic operit"),
     control(SettingsPage.AGENT, R.string.summary_settings_token_threshold, R.string.summary_settings_token_threshold_desc,

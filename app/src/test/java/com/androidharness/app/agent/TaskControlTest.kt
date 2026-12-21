@@ -10,16 +10,19 @@ import org.junit.rules.TemporaryFolder
 
 class TaskControlTest {
     @get:Rule val folder = TemporaryFolder()
-    @Test fun `auto compact overrides survive restart and stay scoped to their chat`() {
+    @Test fun `auto compact ratio overrides survive restart and legacy tokens migrate`() {
         val store = TaskControlStore(folder.root)
-        assertNull(store.flow("first").value.autoCompactTokens)
-        store.update("first") { it.copy(autoCompactTokens = 258_000) }
-        assertEquals(258_000, TaskControlStore(folder.root).flow("first").value.autoCompactTokens)
-        assertNull(TaskControlStore(folder.root).flow("second").value.autoCompactTokens)
-        store.update("first") { it.copy(autoCompactTokens = 0) }
-        assertEquals(0, TaskControlStore(folder.root).flow("first").value.autoCompactTokens)
-        store.update("first") { it.copy(autoCompactTokens = null) }
-        assertNull(TaskControlStore(folder.root).flow("first").value.autoCompactTokens)
+        assertNull(store.flow("first").value.autoCompactRatio)
+        store.update("first") { it.copy(autoCompactRatio = 0.5f) }
+        assertEquals(0.5f, TaskControlStore(folder.root).flow("first").value.autoCompactRatio)
+        assertNull(TaskControlStore(folder.root).flow("second").value.autoCompactRatio)
+        // Legacy absolute override converts against the saved max context.
+        store.update("legacy") { it.copy(autoCompactTokens = 250_000, maxContext = 1_000_000) }
+        val migrated = TaskControlStore(folder.root).flow("legacy").value
+        assertEquals(0.25f, migrated.autoCompactRatio)
+        assertNull(migrated.autoCompactTokens)
+        store.update("first") { it.copy(autoCompactRatio = null) }
+        assertNull(TaskControlStore(folder.root).flow("first").value.autoCompactRatio)
     }
 
     @Test fun `resume prompt resolves from the chat, then the app, then the built in text`() {

@@ -105,7 +105,6 @@ internal fun AgentBehaviorSection(
     onSteeringMode: (SteeringMode) -> Unit = {},
     onRunTips: (Boolean) -> Unit = {},
     onAutoContinueQuestions: (Boolean) -> Unit = {},
-    onAutoCompact: (Int) -> Unit = {},
     /** Blank restores the built-in resume prompt. */
     onResumePrompt: (String) -> Unit = {},
     onAgentSettingsAccess: (AgentSettingsAccess) -> Unit = {},
@@ -125,9 +124,6 @@ internal fun AgentBehaviorSection(
      */
     fullAccessApproval: ((onApproved: () -> Unit) -> Unit)? = null,
 ) {
-    var editAutoCompact by rememberSaveable { mutableStateOf(false) }
-    var autoCompactText by rememberSaveable { mutableStateOf("") }
-    var autoCompactError by rememberSaveable { mutableStateOf(false) }
     var editResumePrompt by rememberSaveable { mutableStateOf(false) }
     var editStallTimeout by rememberSaveable { mutableStateOf(false) }
     var pickerName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -170,19 +166,6 @@ internal fun AgentBehaviorSection(
                 )
             }
             BehaviorDivider()
-            SettingsAnchor(R.string.auto_compact_title) {
-                BehaviorValueRow(
-                    title = stringResource(R.string.auto_compact_title),
-                    value = if (settings.autoCompactTokens == 0) stringResource(R.string.auto_compact_automatic)
-                        else stringResource(R.string.settings_agent_context_value, java.text.NumberFormat.getIntegerInstance().format(settings.autoCompactTokens)),
-                    description = stringResource(R.string.auto_compact_description),
-                    onClick = {
-                        autoCompactText = if (settings.autoCompactTokens == 0) "auto" else settings.autoCompactTokens.toString()
-                        autoCompactError = false
-                        editAutoCompact = true
-                    },
-                )
-            }
             BehaviorDivider()
             SettingsAnchor(R.string.settings_anchor_tool_iterations) {
                 BehaviorValueRow(
@@ -441,34 +424,6 @@ internal fun AgentBehaviorSection(
             currentSeconds = settings.streamStallTimeoutSeconds,
             onPick = { onStallTimeout(it); editStallTimeout = false },
             onDismiss = { editStallTimeout = false },
-        )
-    }
-
-    if (editAutoCompact) {
-        AlertDialog(
-            onDismissRequest = { editAutoCompact = false },
-            title = { Text(stringResource(R.string.auto_compact_title)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(stringResource(R.string.auto_compact_detail))
-                    OutlinedTextField(
-                        value = autoCompactText,
-                        onValueChange = { autoCompactText = it; autoCompactError = false },
-                        singleLine = true,
-                        label = { Text(stringResource(R.string.auto_compact_input_label)) },
-                        isError = autoCompactError,
-                        supportingText = { if (autoCompactError) Text(stringResource(R.string.auto_compact_invalid)) },
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val tokens = com.androidharness.app.agent.AutoCompaction.parse(autoCompactText)
-                    if (tokens == null) autoCompactError = true
-                    else { onAutoCompact(tokens); editAutoCompact = false }
-                }) { Text(stringResource(R.string.settings_action_save)) }
-            },
-            dismissButton = { TextButton(onClick = { editAutoCompact = false }) { Text(stringResource(R.string.settings_action_cancel)) } },
         )
     }
 
