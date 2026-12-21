@@ -542,72 +542,9 @@ class AgentEngine(
         // the prefix head. Built from the PrefixSettings snapshot, never
         // live settings, with the components swap and caveman transform
         // folded in here instead of per round.
-        suspend fun runSystemPrompt(): String {
-            if (!agentContextEnabled) return ""
-            val inputs = SystemKeyInputs(
-                isChat = conversation.isChat,
-                cavemanInstalled = prefixSettings.cavemanInstalled,
-                cavemanIntensity = prefixSettings.cavemanIntensity.name,
-                cavemanWenyan = prefixSettings.cavemanWenyan,
-                pinnedInstructions = pinnedInstructions,
-                enabledSkillNames = selectedSkillStore.enabled().map { it.name },
-                skillCatalogHash = FrozenSystemCache.sha256(selectedSkillStore.catalog()),
-                projectConfigHash = FrozenSystemCache.sha256(
-                    projectConfig.prompt(runContext.agent) + projectConfig.autoLoad.joinToString(",") +
-                        projectConfig.memory.toString() + projectConfig.permissions.toSortedMap().toString()),
-                repoMapEnabled = repoMapEnabled,
-                memoryAllowed = conversation.personalizationEnabled,
-                workspaceDisplayPath = workspace.displayPath,
-                searchDepth = searchDepth.name,
-                imageFrequency = com.androidharness.app.core.ChatExperience
-                    .effectiveImageFrequency(conversation.imageFrequency, chatImageFrequency).name,
-                conversationHash = FrozenSystemCache.sha256(
-                    (conversation.agent?.let { com.androidharness.app.data.ChatAgentPolicy.promptHashInput(it) } ?: "") +
-                        conversation.effectiveInstructions(chatInstructions) +
-                        conversation.personalizationEnabled),
-                settingsHash = FrozenSystemCache.sha256(prefixSettings.hashInput()),
-                agentContextEnabled = agentContextEnabled,
-                worldBookSystemHash = FrozenSystemCache.sha256(
-                    worldBookPlan.frozenPrepend + "\u0000" + worldBookPlan.frozenAppend),
-            )
-            return frozenSystemCache.getOrBuild(sessionId, inputs) {
-                val base = if (conversation.isChat) chatSystemPrompt(sessionId, searchDepth, conversation,
-                    chatImageFrequency, chatInstructions, includeVolatile = false)
-                else systemPrompt(workspace,
-                    repoMapEnabled = repoMapEnabled, sessionId = sessionId,
-                    memoryAllowed = conversation.personalizationEnabled,
-                    includeVolatileMemory = false) +
-                    (if (pinnedInstructions.isBlank()) "" else "\n\nPinned user instructions:\n$pinnedInstructions")
-                val assembled = buildString {
-                    if (worldBookPlan.frozenPrepend.isNotBlank()) {
-                        append(worldBookPlan.frozenPrepend).append("\n\n")
-                    }
-                    append(base)
-                    if (worldBookPlan.frozenAppend.isNotBlank()) {
-                        append("\n\n").append(worldBookPlan.frozenAppend)
-                    }
-                }
-                // Components swap folded into the frozen build and key
-                // (componentsOnDemand is in settingsHash): the compact
-                // catalog needs visual_guide, which is a core tool when
-                // the registry carries it.
-                val components = if (prefixSettings.componentsOnDemand &&
-                    registry.get("visual_guide") != null) {
-                    assembled.replace(
-                        com.androidharness.app.core.response.RichResponse.INSTRUCTIONS,
-                        com.androidharness.app.core.response.RichResponse.COMPACT_INSTRUCTIONS,
-                    )
-                } else assembled
-                if (conversation.isChat) components
-                else com.androidharness.app.caveman.CavemanPolicy.apply(
-                    components,
-                    installed = prefixSettings.cavemanInstalled,
-                    intensity = prefixSettings.cavemanIntensity,
-                    wenyan = prefixSettings.cavemanWenyan,
-                )
-            }
-        }
-        var systemPrompt = runSystemPrompt()
+        var systemPrompt = runSystemPrompt(agentContextEnabled, conversation, prefixSettings, pinnedInstructions,
+            selectedSkillStore, projectConfig, runContext, repoMapEnabled, workspace, sessionId,
+            searchDepth, chatImageFrequency, chatInstructions, worldBookPlan)
         val memoryOn = universalMemory?.isEnabled(sessionId) == true && conversation.personalizationEnabled
         // Chat gets a run-scoped web_search so the header's research depth
         // limits distinct sources per turn without touching other sessions.
@@ -725,7 +662,9 @@ class AgentEngine(
             // permission switches do not rebuild it; they append a new
             // committed harness context version below.
             memoryQuery = recentMemoryQuery(working)
-            systemPrompt = runSystemPrompt()
+            systemPrompt = runSystemPrompt(agentContextEnabled, conversation, prefixSettings, pinnedInstructions,
+                selectedSkillStore, projectConfig, runContext, repoMapEnabled, workspace, sessionId,
+                searchDepth, chatImageFrequency, chatInstructions, worldBookPlan)
             // Open path resolution only exists on real-filesystem workspaces;
             // SAF has no shell root and stays inside its picked tree.
             val execWorkspace =
@@ -761,35 +700,15 @@ class AgentEngine(
             // ephemeral tail: todo, image inventory, file-block format,
             // worldbook matches, hook one-shots, loop guard, harness
             // notes and nudges.
-            var volatileTailText = round.tailText + loopTail(loopStage, loopNote) +
-                pendingTailNotes + pendingNudgeTail
-            pendingTailNotes = ""
-            pendingNudgeTail = ""
-            if (agentContextEnabled) {
-                val before = if (hooksActive) hook(com.androidharness.app.config.HookEvents.PROMPT, kotlinx.serialization.json.buildJsonObject {
-                    put("agent", runContext.agent); put("iteration", iterations)
-                }) else com.androidharness.app.config.HookResult()
-                earlyNotices.forEach { emit(AgentEvent.Notice(it)) }; earlyNotices.clear()
-                suppliedMemories = emptyList()
-                val memoryBlock = if (conversation.personalizationEnabled)
-                    universalMemory?.promptBlock(sessionId, memoryQuery,
-                        { memories -> suppliedMemories = memories.map {
-                            com.androidharness.app.core.SuppliedMemory(it.id, it.text) } },
-                        maxChars = memoryChars(), countUse = countMemoryUse()) else null
-                val sections = round.stableSections +
-                    ("memory" to stableBlock(conversation.isChat, memoryBlock))
-                for ((section, text) in sections) {
-                    HarnessContext.appendIfChanged(working, section, text)?.let { committed ->
-                        working += committed
-                        emit(AgentEvent.ToolMessageCommitted(committed))
-                    }
-                }
-                volatileTailText += tailBlock(worldBookTail,
-                    HookTailText.build(startNotes, runContext.drainInstructions(), before.instructions, firstRound = iterations == 1))
-            }
-            var volatileTailMessage: ChatMessage? = volatileTailText.takeIf { it.isNotBlank() }
-                ?.let { ChatMessage(role = Role.USER,
-                    text = "<harness-context>\n${it.trimStart()}\n</harness-context>", ephemeral = true) }
+            val tailNotes = pendingTailNotes; pendingTailNotes = ""
+            val nudgeTail = pendingNudgeTail; pendingNudgeTail = ""
+            val harnessTail = commitHarnessContext(round, loopStage, loopNote, tailNotes, nudgeTail,
+                agentContextEnabled, hooksActive, ::hook, earlyNotices, conversation, sessionId,
+                memoryQuery, ::memoryChars, ::countMemoryUse, working, worldBookTail, startNotes,
+                runContext, iterations, suppliedMemories) { emit(it) }
+            var volatileTailText = harnessTail.text
+            suppliedMemories = harnessTail.suppliedMemories
+            var volatileTailMessage: ChatMessage? = harnessTail.message
             // Assistant and at-depth worldbook entries insert ephemerally:
             // depth 0 sits after the stable history (cache-safe), larger
             // depths move up into history and break the prefix from there.
@@ -804,64 +723,22 @@ class AgentEngine(
                 emit(AgentEvent.Finished())
                 break
             }
-            // Auto-compact before the request grows past the context budget.
-            if (roundsSinceCompaction < Int.MAX_VALUE / 2) roundsSinceCompaction++
-            val estimateKey = TextFileWrites.modelKey(config.id, config.model)
-            val estimate = estimateContext(workingForProvider, requestSystemPrompt, tools,
-                withBreakdown = true, charsPerToken = learnedRatios[estimateKey],
-                anchor = estimateAnchor, anchorKey = estimateKey)
-            emit(AgentEvent.EstimatedContext(estimate))
-            var decision = AutoCompaction.decide(summarySettings(), estimate.total,
-                budget.limit, requestOptions.maxOutputTokens,
-                working.drop(working.indexOfLast { it.role == Role.SYSTEM &&
-                    it.text.startsWith(COMPACTION_PREFIX) } + 1)
-                    .count { !it.ephemeral && it.role != Role.SYSTEM },
-                budget.recovery.forceCompaction) { budget.recovery.scaled(it) }
-            // Hysteresis: a compaction a few rounds ago already paid for a
-            // summary and a cold prefix. Folding again in the same turn is
-            // held off unless the provider rejected the request as too
-            // long or the estimate reaches the hard ceiling, and then the
-            // cut goes deeper so it does not recur a third time.
-            val hardCeiling = ChatContextPolicy.compactAt(budget.limit, requestOptions.maxOutputTokens)
-            if (decision.needsCompaction && AutoCompaction.suppressedByHysteresis(
-                    roundsSinceCompaction, budget.recovery.forceCompaction,
-                    estimate.total, hardCeiling)) {
-                decision = decision.copy(needsCompaction = false)
-            }
-            val deepenCut = compactionsThisRun > 0 || budget.recovery.forceCompaction
-            val compactOutcome = maybeAutoCompact(decision, !localChat || agentContextEnabled,
-                conversation.isChat, working, ::providerMessages, requestSystemPrompt, tools, sessionId, config,
-                estimateForMessages = { messages -> estimateContext(messages, requestSystemPrompt, tools,
-                    withBreakdown = true, charsPerToken = learnedRatios[estimateKey],
-                    anchor = null, anchorKey = estimateKey) },
-                compactCall = { threshold, firstAttempt, emitEvent -> compact(provider, config, apiKey, working, maxContextTokens,
-                    sessionId, conversation.isChat, threshold, budget.recovery, projectConfig.functionalModels,
-                    catalogContextFor = { cfg -> options.modelCatalogs[cfg.id]?.firstOrNull { it.id == cfg.model }?.contextTokens },
-                    // Warm replay only on the first attempt: after a cut
-                    // the captured prefix no longer matches the history.
-                    warmPrefix = if (firstAttempt) HistoryCompactor.WarmPrefix(
-                        requestSystemPrompt, tools, workingForProvider, requestOptions) else null,
-                    fixedOverheadTokens = estimate.systemTokens + estimate.toolsTokens,
-                    deepen = deepenCut || !firstAttempt,
-                    charsPerToken = learnedRatios[estimateKey] ?: ContextEstimator.DEFAULT_CHARS_PER_TOKEN,
-                    emit = emitEvent) },
-                beforeCompact = {
-                    if (hooksActive) {
-                        hook(com.androidharness.app.config.HookEvents.COMPACT,
-                            kotlinx.serialization.json.buildJsonObject { put("trigger", "auto") })
-                            .instructions.takeIf(String::isNotBlank)?.let { runContext.pendingInstructions.add(it) }
-                        earlyNotices.forEach { emit(AgentEvent.Notice(it)) }; earlyNotices.clear()
-                    }
-                }) { emit(it) }
-            workingForProvider = compactOutcome.messages; config = compactOutcome.config
-            if (compactOutcome.compacted) {
+            val compactionStep = estimateAndMaybeCompact(roundsSinceCompaction, working,
+                workingForProvider, requestSystemPrompt, tools, learnedRatios, estimateAnchor,
+                config, summarySettings, budget, requestOptions, localChat, agentContextEnabled,
+                conversation, ::providerMessages, provider, apiKey, maxContextTokens, sessionId,
+                projectConfig, options, compactionsThisRun, hooksActive, ::hook, earlyNotices) { emit(it) }
+            roundsSinceCompaction = compactionStep.roundsSinceCompaction
+            val estimate = compactionStep.estimate
+            workingForProvider = compactionStep.messages; config = compactionStep.config
+            if (compactionStep.compacted) {
                 compactionsThisRun++
                 roundsSinceCompaction = 0
                 // The anchor counted the pre-compaction prefix; it would
                 // overstate every later estimate until the next usage.
                 estimateAnchor = null
             }
-            if (compactOutcome.breakRun) break
+            if (compactionStep.breakRun) break
             budget.settle()
 
             // Mirrors what this round sends, so /btw replays the same cached prefix.
@@ -1253,6 +1130,250 @@ class AgentEngine(
 
     // The helpers below hold parts of the run loop. That loop compiles to one coroutine
     // method close to the JVM's 64 KB limit, so its logic lives here instead of inline.
+
+    private suspend fun runSystemPrompt(
+        agentContextEnabled: Boolean,
+        conversation: com.androidharness.app.data.ConversationConfig,
+        prefixSettings: PrefixSettings,
+        pinnedInstructions: String,
+        selectedSkillStore: com.androidharness.app.skills.SkillStore,
+        projectConfig: com.androidharness.app.config.HarnessConfig,
+        runContext: com.androidharness.app.config.ConfigRunContext,
+        repoMapEnabled: Boolean,
+        workspace: WorkspaceFs,
+        sessionId: String,
+        searchDepth: com.androidharness.app.data.SearchDepth,
+        chatImageFrequency: com.androidharness.app.data.ImageFrequency,
+        chatInstructions: String,
+        worldBookPlan: com.androidharness.app.data.WorldBook.Match,
+    ): String {
+        if (!agentContextEnabled) return ""
+        val inputs = SystemKeyInputs(
+            isChat = conversation.isChat,
+            cavemanInstalled = prefixSettings.cavemanInstalled,
+            cavemanIntensity = prefixSettings.cavemanIntensity.name,
+            cavemanWenyan = prefixSettings.cavemanWenyan,
+            pinnedInstructions = pinnedInstructions,
+            enabledSkillNames = selectedSkillStore.enabled().map { it.name },
+            skillCatalogHash = FrozenSystemCache.sha256(selectedSkillStore.catalog()),
+            projectConfigHash = FrozenSystemCache.sha256(
+                projectConfig.prompt(runContext.agent) + projectConfig.autoLoad.joinToString(",") +
+                    projectConfig.memory.toString() + projectConfig.permissions.toSortedMap().toString()),
+            repoMapEnabled = repoMapEnabled,
+            memoryAllowed = conversation.personalizationEnabled,
+            workspaceDisplayPath = workspace.displayPath,
+            searchDepth = searchDepth.name,
+            imageFrequency = com.androidharness.app.core.ChatExperience
+                .effectiveImageFrequency(conversation.imageFrequency, chatImageFrequency).name,
+            conversationHash = FrozenSystemCache.sha256(
+                (conversation.agent?.let { com.androidharness.app.data.ChatAgentPolicy.promptHashInput(it) } ?: "") +
+                    conversation.effectiveInstructions(chatInstructions) +
+                    conversation.personalizationEnabled),
+            settingsHash = FrozenSystemCache.sha256(prefixSettings.hashInput()),
+            agentContextEnabled = agentContextEnabled,
+            worldBookSystemHash = FrozenSystemCache.sha256(
+                worldBookPlan.frozenPrepend + "\u0000" + worldBookPlan.frozenAppend),
+        )
+        return frozenSystemCache.getOrBuild(sessionId, inputs) {
+            val base = if (conversation.isChat) chatSystemPrompt(sessionId, searchDepth, conversation,
+                chatImageFrequency, chatInstructions, includeVolatile = false)
+            else systemPrompt(workspace,
+                repoMapEnabled = repoMapEnabled, sessionId = sessionId,
+                memoryAllowed = conversation.personalizationEnabled,
+                includeVolatileMemory = false) +
+                (if (pinnedInstructions.isBlank()) "" else "\n\nPinned user instructions:\n$pinnedInstructions")
+            val assembled = buildString {
+                if (worldBookPlan.frozenPrepend.isNotBlank()) {
+                    append(worldBookPlan.frozenPrepend).append("\n\n")
+                }
+                append(base)
+                if (worldBookPlan.frozenAppend.isNotBlank()) {
+                    append("\n\n").append(worldBookPlan.frozenAppend)
+                }
+            }
+            // Components swap folded into the frozen build and key
+            // (componentsOnDemand is in settingsHash): the compact
+            // catalog needs visual_guide, which is a core tool when
+            // the registry carries it.
+            val components = if (prefixSettings.componentsOnDemand &&
+                registry.get("visual_guide") != null) {
+                assembled.replace(
+                    com.androidharness.app.core.response.RichResponse.INSTRUCTIONS,
+                    com.androidharness.app.core.response.RichResponse.COMPACT_INSTRUCTIONS,
+                )
+            } else assembled
+            if (conversation.isChat) components
+            else com.androidharness.app.caveman.CavemanPolicy.apply(
+                components,
+                installed = prefixSettings.cavemanInstalled,
+                intensity = prefixSettings.cavemanIntensity,
+                wenyan = prefixSettings.cavemanWenyan,
+            )
+        }
+    }
+
+    private data class HarnessTail(
+        val text: String,
+        val message: ChatMessage?,
+        val suppliedMemories: List<com.androidharness.app.core.SuppliedMemory>,
+    )
+
+    /**
+     * Commits stable harness-context sections into [working] once per
+     * version and builds this round's ephemeral tail. Extracted from
+     * [run] for the JVM method size limit; behavior identical.
+     */
+    private suspend fun commitHarnessContext(
+        round: RoundRequest,
+        loopStage: LoopGuardStage,
+        loopNote: String,
+        pendingTailNotes: String,
+        pendingNudgeTail: String,
+        agentContextEnabled: Boolean,
+        hooksActive: Boolean,
+        hook: suspend (String, kotlinx.serialization.json.JsonObject) -> com.androidharness.app.config.HookResult,
+        earlyNotices: MutableList<String>,
+        conversation: com.androidharness.app.data.ConversationConfig,
+        sessionId: String,
+        memoryQuery: String,
+        memoryChars: () -> Int,
+        countMemoryUse: () -> Boolean,
+        working: MutableList<ChatMessage>,
+        worldBookTail: String,
+        startNotes: String,
+        runContext: com.androidharness.app.config.ConfigRunContext,
+        iterations: Int,
+        suppliedMemoriesIn: List<com.androidharness.app.core.SuppliedMemory>,
+        emit: suspend (AgentEvent) -> Unit,
+    ): HarnessTail {
+        var supplied = suppliedMemoriesIn
+        var volatileTailText = round.tailText + loopTail(loopStage, loopNote) +
+            pendingTailNotes + pendingNudgeTail
+        if (agentContextEnabled) {
+            val before = if (hooksActive) hook(com.androidharness.app.config.HookEvents.PROMPT, kotlinx.serialization.json.buildJsonObject {
+                put("agent", runContext.agent); put("iteration", iterations)
+            }) else com.androidharness.app.config.HookResult()
+            earlyNotices.forEach { emit(AgentEvent.Notice(it)) }; earlyNotices.clear()
+            supplied = emptyList()
+            val memoryBlock = if (conversation.personalizationEnabled)
+                universalMemory?.promptBlock(sessionId, memoryQuery,
+                    { memories -> supplied = memories.map {
+                        com.androidharness.app.core.SuppliedMemory(it.id, it.text) } },
+                    maxChars = memoryChars(), countUse = countMemoryUse()) else null
+            val sections = round.stableSections +
+                ("memory" to stableBlock(conversation.isChat, memoryBlock))
+            for ((section, text) in sections) {
+                HarnessContext.appendIfChanged(working, section, text)?.let { committed ->
+                    working += committed
+                    emit(AgentEvent.ToolMessageCommitted(committed))
+                }
+            }
+            volatileTailText += tailBlock(worldBookTail,
+                HookTailText.build(startNotes, runContext.drainInstructions(), before.instructions, firstRound = iterations == 1))
+        }
+        var volatileTailMessage: ChatMessage? = volatileTailText.takeIf { it.isNotBlank() }
+            ?.let { ChatMessage(role = Role.USER,
+                text = "<harness-context>\n${it.trimStart()}\n</harness-context>", ephemeral = true) }
+        return HarnessTail(volatileTailText, volatileTailMessage, supplied)
+    }
+
+    private data class CompactionStep(
+        val breakRun: Boolean,
+        val compacted: Boolean,
+        val messages: List<ChatMessage>,
+        val config: ProviderConfig,
+        val estimate: ContextEstimate,
+        val roundsSinceCompaction: Int,
+    )
+
+    /**
+     * Estimates this round's context and runs auto-compaction when the
+     * decision and hysteresis allow it. Extracted from [run] for the JVM
+     * method size limit; behavior identical. The caller applies the
+     * compacted bookkeeping and [ContextBudget.settle] after the break
+     * check, exactly as the inline code did.
+     */
+    private suspend fun estimateAndMaybeCompact(
+        roundsSinceCompactionIn: Int,
+        working: MutableList<ChatMessage>,
+        workingForProvider: List<ChatMessage>,
+        requestSystemPrompt: String,
+        tools: List<com.androidharness.app.llm.ToolSchema>,
+        learnedRatios: Map<String, Double>,
+        estimateAnchor: ContextEstimator.Anchor?,
+        config: ProviderConfig,
+        summarySettings: suspend () -> SummarySettings,
+        budget: ContextBudget,
+        requestOptions: RequestOptions,
+        localChat: Boolean,
+        agentContextEnabled: Boolean,
+        conversation: com.androidharness.app.data.ConversationConfig,
+        providerMessages: () -> List<ChatMessage>,
+        provider: LlmProvider,
+        apiKey: String,
+        maxContextTokens: Int,
+        sessionId: String,
+        projectConfig: com.androidharness.app.config.HarnessConfig,
+        options: RequestOptions,
+        compactionsThisRun: Int,
+        hooksActive: Boolean,
+        hook: suspend (String, kotlinx.serialization.json.JsonObject) -> com.androidharness.app.config.HookResult,
+        earlyNotices: MutableList<String>,
+        emit: suspend (AgentEvent) -> Unit,
+    ): CompactionStep {
+        var roundsSinceCompaction = roundsSinceCompactionIn
+        // Auto-compact before the request grows past the context budget.
+        if (roundsSinceCompaction < Int.MAX_VALUE / 2) roundsSinceCompaction++
+        val estimateKey = TextFileWrites.modelKey(config.id, config.model)
+        val estimate = estimateContext(workingForProvider, requestSystemPrompt, tools,
+            withBreakdown = true, charsPerToken = learnedRatios[estimateKey],
+            anchor = estimateAnchor, anchorKey = estimateKey)
+        emit(AgentEvent.EstimatedContext(estimate))
+        var decision = AutoCompaction.decide(summarySettings(), estimate.total,
+            budget.limit, requestOptions.maxOutputTokens,
+            working.drop(working.indexOfLast { it.role == Role.SYSTEM &&
+                it.text.startsWith(COMPACTION_PREFIX) } + 1)
+                .count { !it.ephemeral && it.role != Role.SYSTEM },
+            budget.recovery.forceCompaction) { budget.recovery.scaled(it) }
+        // Hysteresis: a compaction a few rounds ago already paid for a
+        // summary and a cold prefix. Folding again in the same turn is
+        // held off unless the provider rejected the request as too
+        // long or the estimate reaches the hard ceiling, and then the
+        // cut goes deeper so it does not recur a third time.
+        val hardCeiling = ChatContextPolicy.compactAt(budget.limit, requestOptions.maxOutputTokens)
+        if (decision.needsCompaction && AutoCompaction.suppressedByHysteresis(
+                roundsSinceCompaction, budget.recovery.forceCompaction,
+                estimate.total, hardCeiling)) {
+            decision = decision.copy(needsCompaction = false)
+        }
+        val deepenCut = compactionsThisRun > 0 || budget.recovery.forceCompaction
+        val compactOutcome = maybeAutoCompact(decision, !localChat || agentContextEnabled,
+            conversation.isChat, working, providerMessages, requestSystemPrompt, tools, sessionId, config,
+            estimateForMessages = { messages -> estimateContext(messages, requestSystemPrompt, tools,
+                withBreakdown = true, charsPerToken = learnedRatios[estimateKey],
+                anchor = null, anchorKey = estimateKey) },
+            compactCall = { threshold, firstAttempt, emitEvent -> compact(provider, config, apiKey, working, maxContextTokens,
+                sessionId, conversation.isChat, threshold, budget.recovery, projectConfig.functionalModels,
+                catalogContextFor = { cfg -> options.modelCatalogs[cfg.id]?.firstOrNull { it.id == cfg.model }?.contextTokens },
+                // Warm replay only on the first attempt: after a cut
+                // the captured prefix no longer matches the history.
+                warmPrefix = if (firstAttempt) HistoryCompactor.WarmPrefix(
+                    requestSystemPrompt, tools, workingForProvider, requestOptions) else null,
+                fixedOverheadTokens = estimate.systemTokens + estimate.toolsTokens,
+                deepen = deepenCut || !firstAttempt,
+                charsPerToken = learnedRatios[estimateKey] ?: ContextEstimator.DEFAULT_CHARS_PER_TOKEN,
+                emit = emitEvent) },
+            beforeCompact = {
+                if (hooksActive) {
+                    hook(com.androidharness.app.config.HookEvents.COMPACT,
+                        kotlinx.serialization.json.buildJsonObject { put("trigger", "auto") })
+                        .instructions.takeIf(String::isNotBlank)?.let { runContext.pendingInstructions.add(it) }
+                    earlyNotices.forEach { emit(AgentEvent.Notice(it)) }; earlyNotices.clear()
+                }
+            }) { emit(it) }
+        return CompactionStep(compactOutcome.breakRun, compactOutcome.compacted,
+            compactOutcome.messages, compactOutcome.config, estimate, roundsSinceCompaction)
+    }
 
     /** Every tool this run may offer, before the per-round filters in [roundRequest]. */
     private suspend fun runRegistry(
