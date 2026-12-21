@@ -112,7 +112,14 @@ object McpLaunchRepair {
         val version = pkg["version"]?.jsonPrimitive?.contentOrNull?.takeIf { packageVersion.matches(it) }
         val guessed = config.args.firstOrNull { it == name || (version != null && it == "$name@$version") }
             ?: return null
-        if (declaredNpxArgs(root, name) != null) return null
+        // A bare name@version declaration is indistinguishable from the
+        // guessed spec itself, including in the generated plugin.json an
+        // older install wrote. Only a declared form with anything beyond
+        // the bare spec (a subcommand, extra flags) proves the bundle
+        // itself chose the registry package.
+        val declared = declaredNpxArgs(root, name)
+        if (declared != null && declared !in listOf(
+                listOf(guessed), listOf("-y", guessed), listOf("--yes", guessed))) return null
         val args = config.args.map { if (it == guessed) "github:$repo" else it }
         val withYes = if ("-y" in args || "--yes" in args) args else listOf("-y") + args
         return config.copy(args = withYes) to
@@ -122,7 +129,8 @@ object McpLaunchRepair {
     /** The npx form the bundle itself declares for [name], if any. */
     private fun declaredNpxArgs(root: File, name: String): List<String>? {
         val documents = listOf("mcp.json", ".mcp.json", ".claude-plugin/plugin.json",
-            ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json", "plugin.json")
+            ".codex-plugin/plugin.json", ".cursor-plugin/plugin.json",
+            "plugin.original.json", "plugin.json")
         for (path in documents) {
             val doc = readJson(root.resolve(path)) ?: continue
             val servers = (doc["mcpServers"] as? JsonObject) ?: (doc["servers"] as? JsonObject)

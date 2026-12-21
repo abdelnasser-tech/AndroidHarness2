@@ -74,6 +74,9 @@
     <string name="ui_all_tasks_completed">"所有任务已完成"</string>
     <string name="ui_completed">"已完成"</string>
     <string name="ui_pending">"待处理"</string>
+    <string name="ui_deferred">"已推迟"</string>
+    <string name="ui_todo_blocked_count">%1$d 项受阻</string>
+    <string name="ui_todo_deferred_count">%1$d 项已推迟</string>
     <string name="ui_sends_after_this_turn">"本轮结束后发送"</string>
     <string name="ui_steer">"调整任务"</string>
     <string name="ui_cancel_queue">"取消排队"</string>

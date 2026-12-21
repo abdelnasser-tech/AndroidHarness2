@@ -74,6 +74,9 @@
     <string name="ui_all_tasks_completed">"Nakumpleto ang lahat ng gawain"</string>
     <string name="ui_completed">"Nakumpleto"</string>
     <string name="ui_pending">"Nakabinbin"</string>
+    <string name="ui_deferred">"Ipinagpaliban"</string>
+    <string name="ui_todo_blocked_count">%1$d naharang</string>
+    <string name="ui_todo_deferred_count">%1$d ipinagpaliban</string>
     <string name="ui_sends_after_this_turn">"Nagpapadala pagkatapos ng turn na ito"</string>
     <string name="ui_steer">"Patnubayan"</string>
     <string name="ui_cancel_queue">"Kanselahin ang pila"</string>

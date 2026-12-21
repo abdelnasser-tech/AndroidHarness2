@@ -1025,9 +1025,9 @@
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Trigger summary by message count</string>
-    <string name="summary_settings_by_message_count_desc">Trigger summary by messages since the last compaction summary</string>
+    <string name="summary_settings_by_message_count_desc">I-trigger din ang buod batay sa mga mensahe mula sa huling buod ng compaction, ngunit kapag umabot lamang ang paggamit ng konteksto sa kalahati ng ratio ng buod. Ang pag-compact sa mababang paggamit ng token ay sumisira sa cache ng prompt at mas mahal kaysa sa natitipid nito, kaya hindi kailanman ito ma-trigger ng bilang ng mensahe lamang.</string>
     <string name="summary_settings_message_count_threshold">Message Count Threshold</string>
-    <string name="summary_settings_message_count_threshold_desc">Messages since the last compaction summary that trigger a summary (1 to 100)</string>
+    <string name="summary_settings_message_count_threshold_desc">Mga mensahe mula sa huling buod ng compaction na nagti-trigger ng buod kapag ang paggamit ng konteksto ay hindi bababa sa kalahati ng ratio ng buod (1 hanggang 100)</string>
     <string name="summary_settings_message_count_invalid">Enter a whole number from 1 to 100.</string>
     <string name="auto_compact_status">"Awtomatikong nag-compact ang chat na ito sa humigit-kumulang %1$s token ng konteksto. Gamitin ang /autocompact 0.75 para baguhin, o /autocompact default para sumunod sa mga setting."</string>
     <string name="auto_compact_saved">"Awtomatikong mag-compact ang chat na ito sa humigit-kumulang %1$s token ng konteksto at magpapatuloy. Nakalaan ang puwang para sa sagot."</string>

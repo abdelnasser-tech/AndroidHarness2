@@ -1025,9 +1025,9 @@
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Trigger summary by message count</string>
-    <string name="summary_settings_by_message_count_desc">Trigger summary by messages since the last compaction summary</string>
+    <string name="summary_settings_by_message_count_desc">خلاصه را بر اساس پیام‌های پس از آخرین خلاصه فشرده‌سازی نیز فعال کنید، اما فقط زمانی که استفاده از زمینه به نصف نسبت خلاصه برسد. فشرده‌سازی در استفاده کم از توکن، حافظه پنهان اعلان را از بین می‌برد و هزینه آن بیشتر از صرفه‌جویی آن است، بنابراین تعداد پیام به تنهایی هرگز آن را فعال نمی‌کند.</string>
     <string name="summary_settings_message_count_threshold">Message Count Threshold</string>
-    <string name="summary_settings_message_count_threshold_desc">Messages since the last compaction summary that trigger a summary (1 to 100)</string>
+    <string name="summary_settings_message_count_threshold_desc">پیام‌های پس از آخرین خلاصه فشرده‌سازی که وقتی استفاده از زمینه دست‌کم نصف نسبت خلاصه باشد، خلاصه را فعال می‌کنند (1 تا 100)</string>
     <string name="summary_settings_message_count_invalid">Enter a whole number from 1 to 100.</string>
     <string name="auto_compact_status">این گفتگو به‌طور خودکار حدود %1$s توکن زمینه فشرده می‌شود. برای تغییر آن /autocompact 0.75 را بفرستید یا برای پیروی از تنظیمات /autocompact default را بفرستید.</string>
     <string name="auto_compact_saved">این گفتگو به‌طور خودکار حدود %1$s توکن زمینه فشرده می‌شود و سپس ادامه می‌دهد. جای پاسخ نگه داشته می‌شود.</string>

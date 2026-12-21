@@ -1025,9 +1025,9 @@
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Trigger summary by message count</string>
-    <string name="summary_settings_by_message_count_desc">Trigger summary by messages since the last compaction summary</string>
+    <string name="summary_settings_by_message_count_desc">Activar también el resumen según los mensajes desde el último resumen de compactación, pero solo cuando el uso del contexto alcance la mitad de la proporción de resumen. Compactar con un uso bajo de tokens destruye la caché del prompt y cuesta más de lo que ahorra, por lo que el número de mensajes por sí solo nunca lo activa.</string>
     <string name="summary_settings_message_count_threshold">Message Count Threshold</string>
-    <string name="summary_settings_message_count_threshold_desc">Messages since the last compaction summary that trigger a summary (1 to 100)</string>
+    <string name="summary_settings_message_count_threshold_desc">Mensajes desde el último resumen de compactación que activan un resumen cuando el uso del contexto es al menos la mitad de la proporción de resumen (1 a 100)</string>
     <string name="summary_settings_message_count_invalid">Enter a whole number from 1 to 100.</string>
     <string name="auto_compact_status">Este chat compacta automáticamente al llegar a unos %1$s tokens de contexto. Usa /autocompact 0.75 para cambiarlo o /autocompact default para seguir la configuración.</string>
     <string name="auto_compact_saved">Este chat compactará automáticamente a unos %1$s tokens de contexto y luego continuará. Se reserva espacio para la respuesta.</string>

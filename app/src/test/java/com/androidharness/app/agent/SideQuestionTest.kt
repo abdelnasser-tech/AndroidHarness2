@@ -60,9 +60,15 @@ class SideQuestionTest {
     }
 
     @Test
-    fun `an exchange followed by a user turn is never rewritten`() {
-        val later = listOf(user, assistant, ChatMessage(role = Role.USER, text = "next"))
-        assertSame(later, SideQuestion.closePendingCalls(later))
+    fun `pending calls before a user turn get placeholders in place`() {
+        val next = ChatMessage(role = Role.USER, text = "next")
+        val closed = SideQuestion.closePendingCalls(listOf(user, assistant, next))
+        // Placeholders sit inside the exchange, before the later turn,
+        // never appended after it as orphan results strict endpoints reject.
+        assertEquals(listOf(user, assistant), closed.take(2))
+        assertEquals(listOf("a", "b"), closed.drop(2).take(2).map { it.toolCallId })
+        assertTrue(closed.drop(2).take(2).all { it.text == SideQuestion.PENDING_RESULT })
+        assertSame(next, closed.last())
     }
 
     @Test

@@ -168,9 +168,12 @@ internal object MemoryPrompt {
      * cannot crowd out the conversation on small local models.
      */
     fun budgetFor(contextTokens: Int?, capChars: Int = 0): Int {
-        val tokens = contextTokens?.takeIf { it > 0 } ?: return MAX_CHARS
-        val scaled = if (tokens < 32_000) (tokens * 0.15).toInt().coerceIn(MIN_CHARS, MAX_CHARS)
-            else (tokens * 0.06).toInt().coerceIn(MAX_CHARS, LARGE_MAX_CHARS)
+        val tokens = contextTokens?.takeIf { it > 0 }
+        val scaled = when {
+            tokens == null -> MAX_CHARS
+            tokens < 32_000 -> (tokens * 0.15).toInt().coerceIn(MIN_CHARS, MAX_CHARS)
+            else -> (tokens * 0.06).toInt().coerceIn(MAX_CHARS, LARGE_MAX_CHARS)
+        }
         // Opt-in cap only ever lowers the scaled budget; it never raises a
         // small window's share. Quality tradeoff: fewer lower-ranked
         // memories are supplied up front; omitted ones stay searchable

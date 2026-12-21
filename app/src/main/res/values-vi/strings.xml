@@ -1024,9 +1024,9 @@
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Trigger summary by message count</string>
-    <string name="summary_settings_by_message_count_desc">Trigger summary by messages since the last compaction summary</string>
+    <string name="summary_settings_by_message_count_desc">Cũng kích hoạt bản tóm tắt theo số tin nhắn kể từ bản tóm tắt nén gần nhất, nhưng chỉ khi mức sử dụng ngữ cảnh đạt một nửa tỷ lệ tóm tắt. Nén khi mức sử dụng token thấp sẽ phá hủy bộ nhớ đệm prompt và tốn kém hơn phần tiết kiệm được, vì vậy chỉ riêng số tin nhắn sẽ không bao giờ kích hoạt nó.</string>
     <string name="summary_settings_message_count_threshold">Message Count Threshold</string>
-    <string name="summary_settings_message_count_threshold_desc">Messages since the last compaction summary that trigger a summary (1 to 100)</string>
+    <string name="summary_settings_message_count_threshold_desc">Số tin nhắn kể từ bản tóm tắt nén gần nhất kích hoạt bản tóm tắt khi mức sử dụng ngữ cảnh ít nhất bằng một nửa tỷ lệ tóm tắt (1 đến 100)</string>
     <string name="summary_settings_message_count_invalid">Enter a whole number from 1 to 100.</string>
     <string name="auto_compact_status">Cuộc trò chuyện này tự nén ở khoảng %1$s token ngữ cảnh. Dùng /autocompact 0.75 để thay đổi, hoặc /autocompact default để theo cài đặt.</string>
     <string name="auto_compact_saved">Cuộc trò chuyện này sẽ tự nén ở khoảng %1$s token ngữ cảnh rồi tiếp tục. Chỗ cho câu trả lời được giữ lại.</string>

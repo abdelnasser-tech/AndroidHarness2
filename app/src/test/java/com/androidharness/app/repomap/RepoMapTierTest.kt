@@ -22,13 +22,14 @@ class RepoMapTierTest {
         assertTrue(text1.length <= 1_000)
         // Grow just past the cap: without hysteresis this flips to a
         // poorer tier and rewrites the whole outline format.
-        val grown = entries(10, 95)
+        // Tier 1 outline lands just over 1,000 chars, inside the 10
+        // percent hysteresis margin (1,100).
+        val grown = entries(10, 72)
         val (_, tierNoHistory) = RepoMapGenerator.generateTiered(grown, maxChars = 1_000)
         val (keptText, tierKept) = RepoMapGenerator.generateTiered(grown, maxChars = 1_000, previousTier = 1)
-        if (tierNoHistory > 1) {
-            assertEquals(1, tierKept)
-            assertTrue(keptText.length <= 1_100)
-        }
+        assertTrue(tierNoHistory > 1)
+        assertEquals(1, tierKept)
+        assertTrue(keptText.length in 1_001..1_100)
         // Far past the margin the poorer tier wins again.
         val huge = entries(10, 400)
         val (_, tierHuge) = RepoMapGenerator.generateTiered(huge, maxChars = 1_000, previousTier = 1)

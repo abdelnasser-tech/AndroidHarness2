@@ -17,7 +17,9 @@ class MemoryWorldBookTest {
 
     @Test fun triggerOnlyMemoryStaysOutUntilAKeywordComesUp() {
         val lore = memory("lore", "The dragon guards the north gate.", keywords = "dragon, castle", triggerOnly = true, pinned = true)
-        val plain = memory("plain", "The user likes short answers.")
+        // Pinned so the relevance floor keeps it regardless of the query;
+        // this test is about the trigger-only entry staying out.
+        val plain = memory("plain", "The user likes short answers.", pinned = true)
         val quiet = MemoryPrompt.build(listOf(lore, plain), query = "what should I cook tonight")
         assertEquals(listOf("plain"), quiet.usedIds)
         assertEquals(0, quiet.omitted)

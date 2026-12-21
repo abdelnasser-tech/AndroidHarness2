@@ -30,7 +30,10 @@ class ContextHygieneTest {
         assertEquals(4, current.sumOf { it.imageData.size })
         assertTrue(current.drop(1).all { !it.isError && it.text.contains("\"image_attached\":true") })
         val later = ContextHygiene.shrinkToolResults(history + ChatMessage(Role.ASSISTANT, "Finished inspecting"))
-        assertEquals(2, later.sumOf { it.imageData.size })
+        // Stepped eviction (IMAGE_STEP 4): excess 2 over the quota of 2 is
+        // below one whole step, so nothing is evicted yet and the prefix
+        // bytes stay identical instead of rewriting deep history.
+        assertEquals(4, later.sumOf { it.imageData.size })
     }
 
     @Test fun everyPhotoInTheNewestUserMessageIsSentWhileOlderPhotosKeepTheBudget() {

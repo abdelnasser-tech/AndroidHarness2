@@ -74,6 +74,9 @@
     <string name="ui_all_tasks_completed">"Alle Aufgaben abgeschlossen"</string>
     <string name="ui_completed">"Abgeschlossen"</string>
     <string name="ui_pending">"Ausstehend"</string>
+    <string name="ui_deferred">"Zurückgestellt"</string>
+    <string name="ui_todo_blocked_count">%1$d blockiert</string>
+    <string name="ui_todo_deferred_count">%1$d zurückgestellt</string>
     <string name="ui_sends_after_this_turn">"Wird nach diesem Zug gesendet"</string>
     <string name="ui_steer">"Lenken"</string>
     <string name="ui_cancel_queue">"Warteschlange abbrechen"</string>

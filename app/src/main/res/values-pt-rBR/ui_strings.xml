@@ -74,6 +74,9 @@
     <string name="ui_all_tasks_completed">"Todas as tarefas concluídas"</string>
     <string name="ui_completed">"Concluído"</string>
     <string name="ui_pending">"Pendente"</string>
+    <string name="ui_deferred">"Adiado"</string>
+    <string name="ui_todo_blocked_count">%1$d bloqueados</string>
+    <string name="ui_todo_deferred_count">%1$d adiados</string>
     <string name="ui_sends_after_this_turn">"Envia após este turno"</string>
     <string name="ui_steer">"Direcionar"</string>
     <string name="ui_cancel_queue">"Cancelar fila"</string>

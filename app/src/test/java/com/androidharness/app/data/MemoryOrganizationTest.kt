@@ -94,9 +94,11 @@ class MemoryOrganizationTest {
         assertEquals(cap, MemoryPrompt.budgetFor(1_000_000, cap))
         assertEquals(cap, MemoryPrompt.budgetFor(400_000, cap))
         assertEquals(cap, MemoryPrompt.budgetFor(128_000, cap))
-        assertEquals(MemoryPrompt.MAX_CHARS, MemoryPrompt.budgetFor(32_000, cap))
+        // The compact cap (4,000) now sits below MAX_CHARS, so it also
+        // lowers a medium or unknown window; it never raises a small one.
+        assertEquals(cap, MemoryPrompt.budgetFor(32_000, cap))
         assertEquals(MemoryPrompt.MIN_CHARS, MemoryPrompt.budgetFor(4_096, cap))
-        assertEquals(MemoryPrompt.MAX_CHARS, MemoryPrompt.budgetFor(null, cap))
+        assertEquals(cap, MemoryPrompt.budgetFor(null, cap))
         // Default and invalid caps keep the full scaled budget.
         assertEquals(MemoryPrompt.LARGE_MAX_CHARS, MemoryPrompt.budgetFor(1_000_000, 0))
         assertEquals(MemoryPrompt.LARGE_MAX_CHARS, MemoryPrompt.budgetFor(1_000_000, -1))

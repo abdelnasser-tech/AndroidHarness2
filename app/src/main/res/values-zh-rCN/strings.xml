@@ -1063,9 +1063,9 @@
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Trigger summary by message count</string>
-    <string name="summary_settings_by_message_count_desc">Trigger summary by messages since the last compaction summary</string>
+    <string name="summary_settings_by_message_count_desc">也可根据自上次压缩摘要以来的消息数触发摘要，但仅当上下文使用量达到摘要比例的一半时才触发。在 token 使用量较低时压缩会破坏提示缓存，且成本高于节省的费用，因此仅凭消息数永远不会触发。</string>
     <string name="summary_settings_message_count_threshold">Message Count Threshold</string>
-    <string name="summary_settings_message_count_threshold_desc">Messages since the last compaction summary that trigger a summary (1 to 100)</string>
+    <string name="summary_settings_message_count_threshold_desc">自上次压缩摘要以来，在上下文使用量至少达到摘要比例一半时触发摘要的消息数（1 到 100）</string>
     <string name="summary_settings_message_count_invalid">Enter a whole number from 1 to 100.</string>
     <string name="auto_compact_status">此对话将在约 %1$s 个上下文 Token 时自动压缩。使用 /autocompact 0.75 修改，或使用 /autocompact default 跟随设置。</string>
     <string name="auto_compact_saved">此对话将在约 %1$s 个上下文 Token 时自动压缩后继续。已预留回复空间。</string>

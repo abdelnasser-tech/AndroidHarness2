@@ -346,7 +346,8 @@ internal object HistoryCompactor {
             // text proceeds to compression or capped accept below, and the
             // finish-reason checks do not apply to a stream we cut ourselves.
             if (failure != null && !streamCapped) {
-                if (ContextOverflow.isOverflow(failure)) throw SummaryOverflow(failure)
+                if (ContextOverflow.isOverflow(failure)) throw SummaryOverflow(
+                    listOfNotNull(failureCode?.let { "HTTP $it" }, failure).joinToString(": "))
                 error(listOfNotNull(failureCode?.let { "HTTP $it" }, failure).joinToString(": "))
             }
             if (!streamCapped) check(done) { "The summary stream ended before completion. Retry /compact." }
@@ -463,6 +464,11 @@ internal object HistoryCompactor {
                 splitOrOmit("[A transcript segment was omitted because the provider " +
                     "content filter rejected it during compaction.]")
             } catch (overflow: SummaryOverflow) {
+                // Split a large chunk and retry smaller, but never omit at
+                // minimum size: a tiny chunk rejected as too long means the
+                // configured context is wrong, and an omission note would
+                // replace the whole history. Fail and keep history instead.
+                if (chunk.length <= MIN_SPLIT_CHARS) throw overflow
                 splitOrOmit("[A transcript segment was omitted because the provider " +
                     "rejected it as too long during compaction.]")
             }

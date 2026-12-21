@@ -1024,9 +1024,9 @@
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Trigger summary by message count</string>
-    <string name="summary_settings_by_message_count_desc">Trigger summary by messages since the last compaction summary</string>
+    <string name="summary_settings_by_message_count_desc">Picu ringkasan juga berdasarkan pesan sejak ringkasan pemadatan terakhir, tetapi hanya setelah penggunaan konteks mencapai setengah rasio ringkasan. Memadatkan saat penggunaan token rendah merusak cache prompt dan biayanya lebih besar daripada penghematannya, jadi jumlah pesan saja tidak pernah memicunya.</string>
     <string name="summary_settings_message_count_threshold">Message Count Threshold</string>
-    <string name="summary_settings_message_count_threshold_desc">Messages since the last compaction summary that trigger a summary (1 to 100)</string>
+    <string name="summary_settings_message_count_threshold_desc">Pesan sejak ringkasan pemadatan terakhir yang memicu ringkasan setelah penggunaan konteks setidaknya setengah rasio ringkasan (1 hingga 100)</string>
     <string name="summary_settings_message_count_invalid">Enter a whole number from 1 to 100.</string>
     <string name="auto_compact_status">Obrolan ini memadatkan otomatis sekitar %1$s token konteks. Gunakan /autocompact 0.75 untuk mengubahnya, atau /autocompact default untuk mengikuti setelan.</string>
     <string name="auto_compact_saved">Obrolan ini akan memadatkan otomatis sekitar %1$s token konteks lalu melanjutkan. Ruang untuk balasan disisakan.</string>

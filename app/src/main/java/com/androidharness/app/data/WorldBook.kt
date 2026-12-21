@@ -648,6 +648,9 @@ object WorldBook {
             Bucket.TAIL to minOf(TAIL_CAP_CHARS, maxChars),
             Bucket.EPHEMERAL to minOf(EPHEMERAL_CAP_CHARS, maxChars),
         )
+        // Overall ceiling across buckets, reserving room for section
+        // headers and the truncation marker as the shared cap did.
+        var overallRemaining = (maxChars - 512).coerceAtLeast(0)
         var truncated = false
         val frozenPrepend = mutableListOf<String>()
         val frozenAppend = mutableListOf<String>()
@@ -659,13 +662,14 @@ object WorldBook {
         for (entry in entries) {
             var block = entryBlock(entry)
             val bucket = bucketOf(entry)
-            val remaining = bucketRemaining.getValue(bucket)
+            val remaining = minOf(bucketRemaining.getValue(bucket), overallRemaining)
             if (block.length > remaining) {
                 truncated = true
                 if (remaining < 200) continue
                 block = block.take(remaining)
             }
-            bucketRemaining[bucket] = remaining - block.length
+            bucketRemaining[bucket] = bucketRemaining.getValue(bucket) - block.length
+            overallRemaining -= block.length
             kept += entry
             when {
                 entry.injectionTarget == InjectionTarget.SYSTEM && entry.always &&

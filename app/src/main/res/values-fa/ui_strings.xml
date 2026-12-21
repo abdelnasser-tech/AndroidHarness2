@@ -74,6 +74,9 @@
     <string name="ui_all_tasks_completed">"تمام وظایف انجام شد"</string>
     <string name="ui_completed">"تکمیل شد"</string>
     <string name="ui_pending">"در انتظار"</string>
+    <string name="ui_deferred">"به تعویق افتاده"</string>
+    <string name="ui_todo_blocked_count">%1$d مسدود</string>
+    <string name="ui_todo_deferred_count">%1$d به تعویق افتاده</string>
     <string name="ui_sends_after_this_turn">"پس از این نوبت ارسال می کند"</string>
     <string name="ui_steer">"هدایت کنید"</string>
     <string name="ui_cancel_queue">"لغو صف"</string>

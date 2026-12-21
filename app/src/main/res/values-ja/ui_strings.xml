@@ -74,6 +74,9 @@
     <string name="ui_all_tasks_completed">"すべてのタスクが完了"</string>
     <string name="ui_completed">"完了"</string>
     <string name="ui_pending">"保留中"</string>
+    <string name="ui_deferred">"延期"</string>
+    <string name="ui_todo_blocked_count">%1$d 件ブロック中</string>
+    <string name="ui_todo_deferred_count">%1$d 件延期</string>
     <string name="ui_sends_after_this_turn">"このターン後に送信"</string>
     <string name="ui_steer">"割り込み送信"</string>
     <string name="ui_cancel_queue">"キューをキャンセル"</string>

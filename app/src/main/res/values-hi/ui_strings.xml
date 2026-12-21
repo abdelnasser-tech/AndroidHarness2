@@ -74,6 +74,9 @@
     <string name="ui_all_tasks_completed">"सभी कार्य पूर्ण"</string>
     <string name="ui_completed">"पूरा हुआ"</string>
     <string name="ui_pending">"लंबित"</string>
+    <string name="ui_deferred">"स्थगित"</string>
+    <string name="ui_todo_blocked_count">%1$d अवरुद्ध</string>
+    <string name="ui_todo_deferred_count">%1$d स्थगित</string>
     <string name="ui_sends_after_this_turn">"इस मोड़ के बाद भेजता है"</string>
     <string name="ui_steer">"संचालन"</string>
     <string name="ui_cancel_queue">"कतार रद्द करें"</string>

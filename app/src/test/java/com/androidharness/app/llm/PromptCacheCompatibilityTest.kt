@@ -139,10 +139,20 @@ class PromptCacheCompatibilityTest {
         }
     }
 
-    @Test fun `requests without a session key omit cache hints on session key endpoints`() = runBlocking {
+    @Test fun `requests without a session key derive a stable cache identity on documented endpoints`() = runBlocking {
+        // OpenAI and OpenRouter document prompt_cache_key, so a missing
+        // session id derives a stable identity from the frozen system
+        // instead of minting a fresh route per request. Strict gateways
+        // still omit every cache hint, covered above.
         for (type in protocols) {
             for (baseUrl in listOf("https://api.openai.com/v1", "https://openrouter.ai/api/v1")) {
-                request(baseUrl, type, null, rejectCacheFields = true)
+                val first = request(baseUrl, type, null)
+                val second = request(baseUrl, type, null)
+                val key = first["prompt_cache_key"]?.jsonPrimitive?.content
+                assertTrue(baseUrl, key.orEmpty().startsWith("ah2:main:"))
+                assertEquals(key, second["prompt_cache_key"]?.jsonPrimitive?.content)
+                assertEquals("pc_$key", first["user"]?.jsonPrimitive?.content)
+                assertFalse(baseUrl, first.containsKey("prompt_cache_retention"))
             }
         }
     }

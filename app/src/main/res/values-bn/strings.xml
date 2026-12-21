@@ -1025,9 +1025,9 @@
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Trigger summary by message count</string>
-    <string name="summary_settings_by_message_count_desc">Trigger summary by messages since the last compaction summary</string>
+    <string name="summary_settings_by_message_count_desc">শেষ কমপ্যাকশন সারাংশের পর থেকে বার্তার ভিত্তিতেও সারাংশ চালু করুন, তবে কেবল তখনই যখন প্রসঙ্গের ব্যবহার সারাংশের অনুপাতের অর্ধেকে পৌঁছায়। কম টোকেন ব্যবহারে কমপ্যাক্ট করা প্রম্পট ক্যাশ নষ্ট করে এবং সাশ্রয়ের চেয়ে বেশি খরচ হয়, তাই শুধু বার্তার সংখ্যা কখনোই এটি চালু করে না।</string>
     <string name="summary_settings_message_count_threshold">Message Count Threshold</string>
-    <string name="summary_settings_message_count_threshold_desc">Messages since the last compaction summary that trigger a summary (1 to 100)</string>
+    <string name="summary_settings_message_count_threshold_desc">শেষ কমপ্যাকশন সারাংশের পর থেকে বার্তা, যা প্রসঙ্গের ব্যবহার সারাংশের অনুপাতের অন্তত অর্ধেক হলে সারাংশ চালু করে (1 থেকে 100)</string>
     <string name="summary_settings_message_count_invalid">Enter a whole number from 1 to 100.</string>
     <string name="auto_compact_status">"এই চ্যাট প্রায় %1$s প্রসঙ্গ টোকেনে স্বয়ংক্রিয়ভাবে সংকুচিত হয়। পরিবর্তন করতে /autocompact 0.75, অথবা সেটিংস অনুসরণ করতে /autocompact default ব্যবহার করুন।"</string>
     <string name="auto_compact_saved">"এই চ্যাট প্রায় %1$s প্রসঙ্গ টোকেনে স্বয়ংক্রিয়ভাবে সংকুচিত হয়ে চালিয়ে যাবে। উত্তরের জন্য জায়গা সংরক্ষিত।"</string>

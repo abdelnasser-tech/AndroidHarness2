@@ -169,7 +169,9 @@ class CacheWireCanonicalTest {
             config, system, messages, tools, RequestOptions(cacheClass = "title"),
         )
         assertFalse(title.toString().contains("cache_control"))
-        val main = provider.buildRequestBody(config, system, messages, tools, RequestOptions())
+        // Main needs a prefix above the Anthropic cache minimum, or no
+        // breakpoint is written for size reasons alone.
+        val main = provider.buildRequestBody(config, system.repeat(10), messages, tools, RequestOptions())
         assertTrue(main.toString().contains("cache_control"))
         // Previous user message is a content array with or without the
         // ephemeral tail merged after it; its first block is unchanged.

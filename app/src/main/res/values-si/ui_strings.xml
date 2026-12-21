@@ -74,6 +74,9 @@
     <string name="ui_all_tasks_completed">"සියලු කාර්යයන් සම්පූර්ණ"</string>
     <string name="ui_completed">"සම්පූර්ණ"</string>
     <string name="ui_pending">"පිරිනැමීම"</string>
+    <string name="ui_deferred">"කල් දැමූ"</string>
+    <string name="ui_todo_blocked_count">%1$d අවහිරයි</string>
+    <string name="ui_todo_deferred_count">%1$d කල් දැමූ</string>
     <string name="ui_sends_after_this_turn">"මෙම පසුපස යැවීම"</string>
     <string name="ui_steer">"ස්ටෙරි"</string>
     <string name="ui_cancel_queue">"කැබිනට් cancell කරන්න"</string>
