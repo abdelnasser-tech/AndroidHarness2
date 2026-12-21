@@ -155,8 +155,13 @@ class McpConnection(
             close()
             throw e
         } catch (e: Exception) {
+            kotlinx.coroutines.delay(200)
+            val detail = stdio?.failureDetail()
             close()
-            throw ToolFailure("MCP server '$serverName' failed during startup: ${e.message}")
+            throw ToolFailure(
+                "MCP server '$serverName' failed during startup: ${e.message}" +
+                    (detail?.let { ": $it" } ?: ""),
+            )
         }
     }
 
