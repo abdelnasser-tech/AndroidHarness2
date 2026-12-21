@@ -392,12 +392,14 @@ class HarnessUserService() : IHarnessService.Stub() {
         val limit = maxBytes.coerceIn(1024, 512_000)
         val stdout = StringBuffer()
         val stderr = StringBuffer()
-        val out = Thread { gobble(process.inputStream, stdout, limit) }
-        val err = Thread { gobble(process.errorStream, stderr, limit) }
+        val watchdog = HangWatchdog(timeoutMs.toLong(), { pidOf(process) })
+        val out = Thread { gobble(process.inputStream, stdout, limit, watchdog) }
+        val err = Thread { gobble(process.errorStream, stderr, limit, watchdog) }
         listOf(out, err).forEach { it.isDaemon = true; it.start() }
 
         val startedAt = System.currentTimeMillis()
         var timedOut = false
+        var idleTimedOut = false
         var exit = -1
         try {
             while (true) {
@@ -407,6 +409,11 @@ class HarnessUserService() : IHarnessService.Stub() {
                 }
                 if (System.currentTimeMillis() - startedAt > timeoutMs) {
                     timedOut = true
+                    break
+                }
+                if (watchdog.hung()) {
+                    timedOut = true
+                    idleTimedOut = true
                     break
                 }
             }
@@ -442,7 +449,8 @@ class HarnessUserService() : IHarnessService.Stub() {
 
         return buildString {
             append("exit=").append(exit).append('\n')
-            append("timeout=").append(if (timedOut) 1 else 0).append('\n')
+            // timeout=2 is the hang watchdog: no output and no CPU progress.
+            append("timeout=").append(if (idleTimedOut) 2 else if (timedOut) 1 else 0).append('\n')
             append(stdout)
             if (stdout.isNotEmpty() && !stdout.endsWith("\n")) append('\n')
             append(STDERR_SEPARATOR).append('\n')
@@ -450,13 +458,14 @@ class HarnessUserService() : IHarnessService.Stub() {
         }
     }
 
-    private fun gobble(stream: java.io.InputStream, into: StringBuffer, max: Int) {
+    private fun gobble(stream: java.io.InputStream, into: StringBuffer, max: Int, watchdog: HangWatchdog? = null) {
         try {
             val buf = CharArray(4096)
             stream.bufferedReader().use { reader ->
                 while (true) {
                     val n = reader.read(buf)
                     if (n <= 0) break
+                    watchdog?.onOutput()
                     synchronized(into) {
                         if (into.length < max) {
                             val toAppend = minOf(n, max - into.length)

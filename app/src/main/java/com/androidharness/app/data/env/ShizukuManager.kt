@@ -53,6 +53,7 @@ data class PrivilegedResult(
     val timedOut: Boolean,
     val output: String,
     val stderr: String = "",
+    val idleTimedOut: Boolean = false,
 )
 
 /**
@@ -583,16 +584,17 @@ class ShizukuManager(
     private fun parseResult(raw: String): PrivilegedResult {
         val lines = raw.split('\n', limit = 3)
         val exit = lines.getOrNull(0)?.removePrefix("exit=")?.toIntOrNull() ?: -1
-        val timedOut = lines.getOrNull(1)?.removePrefix("timeout=")?.toIntOrNull() == 1
+        val timeoutCode = lines.getOrNull(1)?.removePrefix("timeout=")?.toIntOrNull() ?: 0
+        val timedOut = timeoutCode != 0
         val body = lines.getOrNull(2) ?: ""
         val sep = HarnessUserService.STDERR_SEPARATOR
         val sepIdx = body.indexOf(sep)
         return if (sepIdx >= 0) {
             val stdoutPart = body.substring(0, sepIdx).trimEnd('\n')
             val stderrPart = body.substring(sepIdx + sep.length).removePrefix("\n")
-            PrivilegedResult(exit, timedOut, stdoutPart, stderrPart)
+            PrivilegedResult(exit, timedOut, stdoutPart, stderrPart, idleTimedOut = timeoutCode == 2)
         } else {
-            PrivilegedResult(exit, timedOut, body)
+            PrivilegedResult(exit, timedOut, body, idleTimedOut = timeoutCode == 2)
         }
     }
 

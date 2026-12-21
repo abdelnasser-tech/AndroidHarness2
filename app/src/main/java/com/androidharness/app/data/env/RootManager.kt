@@ -256,6 +256,8 @@ internal fun parsePrivilegedResult(raw: String): PrivilegedResult {
     val parts = raw.split('\n', limit = 3)
     val body = parts.getOrElse(2) { "" }
     val split = body.split(HarnessUserService.STDERR_SEPARATOR, limit = 2)
+    val timeoutCode = parts.getOrNull(1)?.removePrefix("timeout=")?.toIntOrNull() ?: 0
     return PrivilegedResult(parts[0].removePrefix("exit=").toIntOrNull() ?: -1,
-        parts.getOrNull(1)?.removePrefix("timeout=") == "1", split[0].trimEnd('\n'), split.getOrElse(1) { "" }.trimStart('\n'))
+        timeoutCode != 0, split[0].trimEnd('\n'), split.getOrElse(1) { "" }.trimStart('\n'),
+        idleTimedOut = timeoutCode == 2)
 }

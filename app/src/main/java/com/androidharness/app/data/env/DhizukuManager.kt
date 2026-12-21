@@ -114,15 +114,24 @@ class DhizukuManager internal constructor(
             stderr = process.errorStream
             val outThread = out.read(stdout)
             val errThread = err.read(stderr)
+            var idleTimedOut = false
+            val idleLimitMs = HangGuard.idleLimitMs(timeoutMs)
             val finished = withTimeoutOrNull(timeoutMs) {
-                while (process.isAlive) delay(50)
-                true
+                while (process.isAlive) {
+                    val lastOutput = maxOf(out.lastWriteAtMs, err.lastWriteAtMs)
+                    if (System.currentTimeMillis() - lastOutput >= idleLimitMs) {
+                        idleTimedOut = true
+                        break
+                    }
+                    delay(50)
+                }
+                !idleTimedOut
             } ?: false
             if (!finished) runCatching { process.destroy() }
             // Bound stream drain time, including commands that leave a descendant holding a pipe.
             outThread.join(500)
             errThread.join(500)
-            PrivilegedResult(if (finished) process.exitValue() else -1, !finished, out.text(), err.text())
+            PrivilegedResult(if (finished) process.exitValue() else -1, !finished, out.text(), err.text(), idleTimedOut = idleTimedOut)
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) {
             mutableState.value = DhizukuConnection(DhizukuStatus.ERROR)
@@ -144,12 +153,15 @@ class DhizukuManager internal constructor(
 
     private class LimitedCapture {
         private val bytes = ByteArrayOutputStream()
+        @Volatile var lastWriteAtMs: Long = System.currentTimeMillis()
+            private set
         fun read(stream: InputStream) = thread(isDaemon = true, name = "Dhizuku-output") {
             runCatching {
                 val buffer = ByteArray(4096)
                 while (true) {
                     val count = stream.read(buffer)
                     if (count < 0) break
+                    if (count > 0) lastWriteAtMs = System.currentTimeMillis()
                     synchronized(bytes) { bytes.write(buffer, 0, minOf(count, 60_000 - bytes.size())) }
                 }
             }

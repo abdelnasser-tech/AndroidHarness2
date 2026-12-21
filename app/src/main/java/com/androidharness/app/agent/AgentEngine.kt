@@ -28,6 +28,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.sync.Mutex
@@ -2966,11 +2967,22 @@ class AgentEngine(
             val execute = suspend {
                 var outcome: ToolResult? = null
                 try {
-                    val completed = kotlinx.coroutines.withContext(phoneGate) {
+                    // Hard per-tool ceiling after approval: a hung MCP or
+                    // plugin tool cannot stall the turn forever. Shell keeps
+                    // its own 600s budget plus overhead; cancellation
+                    // propagates into the tool, whose process cleanup kills
+                    // its process group.
+                    val toolTimeoutMs = if (call.name == "shell") 660_000L else 600_000L
+                    val completed = withTimeoutOrNull(toolTimeoutMs) {
+                        kotlinx.coroutines.withContext(phoneGate) {
                         deviceAccess?.traceTool(route.binding?.id ?: (route.workspace as? ChatWorkspaceFs)?.primaryId, sessionId, args["access"]?.jsonPrimitive?.content == "root", args["access"]?.jsonPrimitive?.content == "shizuku") {
                             tool.execute(args, toolContext)
                         } ?: tool.execute(args, toolContext)
-                    }
+                        }
+                    } ?: ToolResult(false,
+                        "[hang guard: ${call.name} produced no result within ${toolTimeoutMs / 1000}s " +
+                        "and was cancelled. Do not retry unchanged; shrink the request, " +
+                        "check whether it partially ran, or use a background alternative.]")
                     outcome = completed
                     completed
                 } finally {

@@ -192,7 +192,17 @@ class SshConnections(private val keys: KeyStoreManager) {
             submitted = true
             channel.connect(10_000)
             val deadline = System.nanoTime() + timeoutMs.toLong() * 1_000_000
+            // No CPU signal over SSH, so the silence window is doubled.
+            val idleLimitMs = (com.androidharness.app.data.env.HangGuard.idleLimitMs(timeoutMs.toLong()) * 2)
+                .coerceAtMost(timeoutMs.toLong())
             while (!channel.isClosed && s.isConnected) {
+                val lastOutput = maxOf(out.lastWriteAtMs, err.lastWriteAtMs)
+                if (System.currentTimeMillis() - lastOutput >= idleLimitMs &&
+                    System.nanoTime() < deadline) {
+                    failed(id, "Command produced no output for ${idleLimitMs / 1000}s and was stopped. Check command status before retrying.", true)
+                    return@withContext ShellRunResult(-1, true, out.text(), err.text(), ExecutionTier.TERMUX_SSH,
+                        "Remote command outcome is uncertain; do not repeat it automatically.", idleTimedOut = true)
+                }
                 if (System.nanoTime() >= deadline) {
                     failed(id, "Command timed out. Check command status before retrying.", true)
                     return@withContext ShellRunResult(-1, true, out.text(), err.text(), ExecutionTier.TERMUX_SSH, "Remote command outcome is uncertain; do not repeat it automatically.")

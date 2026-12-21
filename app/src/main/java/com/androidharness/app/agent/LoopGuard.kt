@@ -38,6 +38,9 @@ enum class LoopGuardReason {
     THINKING_REPETITION,
     TODO_NO_PROGRESS,
     POLLING_STAGNATION,
+    SLEEP_POLLING,
+    TIMEOUT_REPEAT,
+    NO_PROGRESS_ROUNDS,
     ANSWER_ONLY_IGNORED,
 }
 
@@ -64,6 +67,18 @@ data class LoopGuardConfig(
     /** Unchanged polling rounds tolerated before steering. Changing
      *  polling results are progress and never reach this. */
     val pollingStagnationThreshold: Int = 8,
+    /** Tool rounds without hard progress (a distinct mutation or a todo
+     *  change) before steering, however varied the reads are. Signals
+     *  repeat every [noProgressGraceRounds] rounds after that. */
+    val noProgressRoundThreshold: Int = 40,
+    val noProgressGraceRounds: Int = 10,
+    /** Rounds containing a shell sleep, or cumulative slept seconds,
+     *  without hard progress before steering. */
+    val sleepRoundThreshold: Int = 3,
+    val sleepSecondsThreshold: Int = 120,
+    /** Timed-out tool results in one epoch before steering. Each timeout
+     *  already burned its full budget, so this is lower than error thrash. */
+    val timeoutRepeatThreshold: Int = 2,
     val fuzzySimilarity: Double = 0.85,
     val textSimilarity: Double = 0.90,
 ) {
@@ -76,6 +91,11 @@ data class LoopGuardConfig(
         require(textRepeatThreshold >= 2) { "textRepeatThreshold must be at least 2" }
         require(todoSameThreshold >= 2) { "todoSameThreshold must be at least 2" }
         require(pollingStagnationThreshold >= 2) { "pollingStagnationThreshold must be at least 2" }
+        require(noProgressRoundThreshold >= 2) { "noProgressRoundThreshold must be at least 2" }
+        require(noProgressGraceRounds >= 1) { "noProgressGraceRounds must be at least 1" }
+        require(sleepRoundThreshold >= 2) { "sleepRoundThreshold must be at least 2" }
+        require(sleepSecondsThreshold >= 1) { "sleepSecondsThreshold must be at least 1" }
+        require(timeoutRepeatThreshold >= 2) { "timeoutRepeatThreshold must be at least 2" }
         require(fuzzySimilarity in 0.0..1.0) { "fuzzySimilarity must be in 0..1" }
         require(textSimilarity in 0.0..1.0) { "textSimilarity must be in 0..1" }
     }
@@ -99,6 +119,8 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         val distinctMutation: Boolean,
         val todoChanged: Boolean,
         val progressResult: Boolean,
+        val sleepSeconds: Int = 0,
+        val timedOut: Boolean = false,
     )
 
     private data class TextEntry(val fingerprint: String, val tokens: Set<String>)
@@ -114,6 +136,10 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
     private var lastTodoFp: String? = null
     private var lastPollNumberSig: String? = null
     private var consecutiveTodoOnlyRounds = 0
+    private var roundsSinceHardProgress = 0
+    private var sleepRoundsSinceHardProgress = 0
+    private var sleepSecondsSinceHardProgress = 0
+    private var timeoutsSinceHardProgress = 0
 
     private val epochCalls = mutableListOf<CallEntry>()
     private val cycleHistory = mutableListOf<CallEntry>()
@@ -133,6 +159,10 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             lastTodoFp = null
             lastPollNumberSig = null
             consecutiveTodoOnlyRounds = 0
+            roundsSinceHardProgress = 0
+            sleepRoundsSinceHardProgress = 0
+            sleepSecondsSinceHardProgress = 0
+            timeoutsSinceHardProgress = 0
             epochCalls.clear()
             cycleHistory.clear()
             epochTexts.clear()
@@ -194,11 +224,39 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             )
         }
 
-        if (progress) {
+        if (infos.isNotEmpty()) {
+            if (hardProgress) {
+                roundsSinceHardProgress = 0
+                sleepRoundsSinceHardProgress = 0
+                sleepSecondsSinceHardProgress = 0
+                timeoutsSinceHardProgress = 0
+            } else {
+                roundsSinceHardProgress += 1
+                val slept = infos.sumOf { it.sleepSeconds }
+                if (slept > 0) {
+                    sleepRoundsSinceHardProgress += 1
+                    sleepSecondsSinceHardProgress += slept
+                }
+                timeoutsSinceHardProgress += infos.count { it.timedOut }
+            }
+        }
+        val guardSignalDue = !hardProgress && infos.isNotEmpty() && (
+            timeoutsSinceHardProgress >= config.timeoutRepeatThreshold ||
+            sleepRoundsSinceHardProgress >= config.sleepRoundThreshold ||
+            sleepSecondsSinceHardProgress >= config.sleepSecondsThreshold ||
+            (roundsSinceHardProgress >= config.noProgressRoundThreshold &&
+                (roundsSinceHardProgress - config.noProgressRoundThreshold) % config.noProgressGraceRounds == 0)
+            )
+        if (progress && !guardSignalDue) {
             epoch += 1
-            strikes = 0
-            stage = LoopGuardStage.NONE
-            lastReason = LoopGuardReason.NONE
+            // Soft progress below the no-progress threshold clears strikes;
+            // at or past it, strikes persist so escalation is not reset by
+            // one more varied read.
+            if (hardProgress || roundsSinceHardProgress < config.noProgressRoundThreshold) {
+                strikes = 0
+                stage = LoopGuardStage.NONE
+                lastReason = LoopGuardReason.NONE
+            }
             epochCalls.clear()
             epochTexts.clear()
             epochThinking.clear()
@@ -253,9 +311,17 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         LoopGuardReason.ERROR_THRASHING ->
             "Do not retry the same failing approach. Read the error, fix its cause, " +
                 "or answer and name the blocker."
-        LoopGuardReason.POLLING_STAGNATION ->
-            "Stop polling at this rate. Use one longer wait, check far less often, " +
-                "or report the current status and what is still running."
+        LoopGuardReason.POLLING_STAGNATION, LoopGuardReason.SLEEP_POLLING ->
+            "Stop sleep-polling. Run long work with shell_background and check bg_list " +
+                "sparingly, use one bounded wait that prints progress, or report the " +
+                "current status and what is still running. Never force-stop the app " +
+                "being tested just to end a poll."
+        LoopGuardReason.TIMEOUT_REPEAT ->
+            "Do not retry a timed-out command unchanged. Shrink its scope, add " +
+                "progress output, split it, or run it in the background."
+        LoopGuardReason.NO_PROGRESS_ROUNDS ->
+            "Checkpoint now: update the todo list with what is proven, make the " +
+                "next change, or give the substantive answer with the blocker."
         LoopGuardReason.TODO_NO_PROGRESS ->
             "Only write the todo list when a status actually changes. Do the next " +
                 "task, or answer and name the blocker."
@@ -318,6 +384,24 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         if (todoRepeated && readRepeated && textRepeated) return Signal(
             LoopGuardReason.CYCLE,
             "Unchanged todo list, repeated read-only target, and repeated assistant text cycled twice",
+        )
+        if (timeoutsSinceHardProgress >= config.timeoutRepeatThreshold &&
+            infos.any { it.timedOut }) return Signal(
+            LoopGuardReason.TIMEOUT_REPEAT,
+            "Tool calls timed out $timeoutsSinceHardProgress times with no hard progress between them",
+        )
+        if ((sleepRoundsSinceHardProgress >= config.sleepRoundThreshold ||
+                sleepSecondsSinceHardProgress >= config.sleepSecondsThreshold) &&
+            infos.any { it.sleepSeconds > 0 }) return Signal(
+            LoopGuardReason.SLEEP_POLLING,
+            "Shell sleep-polling ran $sleepRoundsSinceHardProgress rounds " +
+                "(${sleepSecondsSinceHardProgress}s slept) with no hard progress",
+        )
+        if (roundsSinceHardProgress >= config.noProgressRoundThreshold &&
+            (roundsSinceHardProgress - config.noProgressRoundThreshold) % config.noProgressGraceRounds == 0 &&
+            infos.isNotEmpty()) return Signal(
+            LoopGuardReason.NO_PROGRESS_ROUNDS,
+            "$roundsSinceHardProgress tool rounds passed with no distinct change or todo update",
         )
         // Error thrashing first: same normalized error, or error round
         // after error round with no progress in between.
@@ -484,7 +568,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         val command = stringArg(args, "command", "cmd", "script")
         val polling = isPolling(call.name, command)
         val todoFp = if (call.name == "todo_write") todoFingerprint(args, call.argumentsJson) else null
-        val mutationCandidate = isMutationCandidate(call.name, command, readOnlyNames)
+        val mutationCandidate = isMutationCandidate(call.name, command, readOnlyNames) && sleepSecondsIn(command) == 0
         val ok = result?.ok
 
         val normalizedResult = result?.let { normalizeLoose(it.output.take(MAX_RESULT_CHARS)) }
@@ -532,6 +616,8 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             distinctMutation = distinctMutation,
             todoChanged = todoChanged,
             progressResult = newResult || pollNumbersMoved,
+            sleepSeconds = sleepSecondsIn(command),
+            timedOut = result != null && !result.ok && TIMEOUT_MARKER.containsMatchIn(result.output),
         )
     }
 
@@ -731,6 +817,20 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             "--write", "--apply", "--fix", "--delete", "--remove", "--install",
             "--update", "--set", "--save", "--force", "-f",
         ) || lower.startsWith("--output=") || lower.startsWith("--out=")
+    }
+
+    /** Total seconds a shell command asks to sleep, 0 when it does not. */
+    private fun sleepSecondsIn(command: String?): Int {
+        if (command == null) return 0
+        return SLEEP_ARG.findAll(command.lowercase()).sumOf { match ->
+            val value = match.groupValues[1].toDoubleOrNull() ?: 0.0
+            val multiplier = when (match.groupValues[2]) {
+                "m" -> 60.0
+                "h" -> 3600.0
+                else -> 1.0
+            }
+            (value * multiplier).toInt()
+        }
     }
 
     private fun isPolling(name: String, command: String?): Boolean {
@@ -1161,6 +1261,11 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         )
         private val BUILD_WORD = Regex("\\b(build|ci|job|run|deploy|pipeline)\\b")
         private val WAIT_WORD = Regex("\\b(watch|status|view|list|sleep|poll|wait|check|checks)\\b")
+        private val SLEEP_ARG = Regex("\\bsleep\\s+(\\d+(?:\\.\\d+)?)([smh])?\\b")
+        private val TIMEOUT_MARKER = Regex(
+            "hang guard: killed|killed after \\d+s timeout|timed out|timeout",
+            RegexOption.IGNORE_CASE,
+        )
         private val PERCENT = Regex("(\\d+(?:\\.\\d+)?)\\s*%")
         private val FRACTION = Regex("\\b(\\d+)\\s*/\\s*(\\d+)\\b")
         private val SENTENCE_SPLIT = Regex("[.!?\\n]+")

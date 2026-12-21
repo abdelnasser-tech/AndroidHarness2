@@ -108,7 +108,13 @@ class ShellTool(
             if (res.tier == ExecutionTier.PRIVILEGED) {
                 sb.append("[note: ran through the privileged shell; the access receipt identifies the provider and verified UID]\n")
             }
-            if (res.timedOut) sb.append(if (res.tier == ExecutionTier.TERMUX_SSH)
+            if (res.idleTimedOut) sb.append(
+                "[hang guard: killed after no output and no CPU progress for " +
+                "${com.androidharness.app.data.env.HangGuard.idleLimitMs(timeoutSec * 1000L) / 1000}s " +
+                "(total timeout was ${timeoutSec}s); output below is what was written before the kill. " +
+                "Do not retry unchanged: add progress output, use one shorter bounded check, " +
+                "or run it with shell_background and check bg_list sparingly]\n")
+            else if (res.timedOut) sb.append(if (res.tier == ExecutionTier.TERMUX_SSH)
                 "[SSH channel closed after ${timeoutSec}s timeout; inspect Termux before retrying modifying commands]\n"
                 else "[killed after ${timeoutSec}s timeout; output below is what was written before the kill]\n")
             sb.append("exit code: ").append(if (res.timedOut) "killed (timeout)" else if (hasSymlinkError && res.exitCode == 0) 1 else res.exitCode).append('\n')

@@ -43,6 +43,8 @@ data class ShellRunResult(
     val rawStderr: String,
     val tier: ExecutionTier,
     val note: String?,
+    /** Killed by the no-output/no-CPU hang watchdog before the total timeout. */
+    val idleTimedOut: Boolean = false,
 )
 
     /**
@@ -209,6 +211,7 @@ class ShellTierRouter(
                 rawOutput = fb.rawOutput,
                 rawStderr = fb.rawStderr,
                 tier = ExecutionTier.APP_LINUX,
+                idleTimedOut = fb.idleTimedOut,
                 note = "[note: Shizuku's privileged runner was unavailable, so this ran as the app user: expect permission errors on this directory]",
             )
         }
@@ -218,7 +221,7 @@ class ShellTierRouter(
                 "[note: privileged shell running /system/bin/sh only: the shell-user copy of the Linux environment does not start (${shizuku.deployFailure}). bash/git/python/node still work as the app user]"
             else -> "[note: privileged shell running /system/bin/sh only: install the Linux environment in Settings → Terminal for bash/git/python/node here]"
         }
-        return ShellRunResult(r.exitCode, r.timedOut, r.output, r.stderr, ExecutionTier.PRIVILEGED, note)
+        return ShellRunResult(r.exitCode, r.timedOut, r.output, r.stderr, ExecutionTier.PRIVILEGED, note, idleTimedOut = r.idleTimedOut)
     }
 
     // --- app-uid tier ------------------------------------------------------
@@ -245,12 +248,19 @@ class ShellTierRouter(
 
         val stdout = StringBuffer()
         val stderr = StringBuffer()
-        val out = Thread { gobble(process.inputStream, stdout, maxOutput) }
-        val err = Thread { gobble(process.errorStream, stderr, maxOutput) }
+        val pidOf = {
+            runCatching {
+                process.javaClass.getDeclaredField("pid").apply { isAccessible = true }.getInt(process)
+            }.getOrNull()
+        }
+        val watchdog = HangWatchdog(timeoutMs.toLong(), pidOf)
+        val out = Thread { gobble(process.inputStream, stdout, maxOutput, watchdog) }
+        val err = Thread { gobble(process.errorStream, stderr, maxOutput, watchdog) }
         listOf(out, err).forEach { it.isDaemon = true; it.start() }
 
         val deadline = System.currentTimeMillis() + timeoutMs
         var timedOut = false
+        var idleTimedOut = false
         var exitCode = -1
         try {
             while (true) {
@@ -261,6 +271,11 @@ class ShellTierRouter(
                 }
                 if (System.currentTimeMillis() > deadline) {
                     timedOut = true
+                    break
+                }
+                if (watchdog.hung()) {
+                    timedOut = true
+                    idleTimedOut = true
                     break
                 }
             }
@@ -308,16 +323,18 @@ class ShellTierRouter(
             stderr.toString(),
             tier,
             permissionNote(cwd, tier) ?: StorageGate.commandNote(command, failed = timedOut || exitCode != 0),
+            idleTimedOut = idleTimedOut,
         )
     }
 
-    private fun gobble(stream: java.io.InputStream, into: StringBuffer, max: Int) {
+    private fun gobble(stream: java.io.InputStream, into: StringBuffer, max: Int, watchdog: HangWatchdog? = null) {
         try {
             val buf = CharArray(4096)
             stream.bufferedReader().use { reader ->
                 while (true) {
                     val n = reader.read(buf)
                     if (n <= 0) break
+                    watchdog?.onOutput()
                     synchronized(into) {
                         if (into.length < max) {
                             val toAppend = minOf(n, max - into.length)

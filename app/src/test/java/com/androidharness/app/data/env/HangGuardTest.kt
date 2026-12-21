@@ -1,0 +1,89 @@
+package com.androidharness.app.data.env
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+class HangGuardTest {
+    @Test fun idleLimitScalesWithTotalBudget() {
+        assertEquals(60_000L, HangGuard.idleLimitMs(120_000L))
+        assertEquals(90_000L, HangGuard.idleLimitMs(180_000L))
+        assertEquals(180_000L, HangGuard.idleLimitMs(600_000L))
+        assertEquals(30_000L, HangGuard.idleLimitMs(30_000L))
+    }
+
+    @Test fun parseProcStatHandlesCommWithSpacesAndParens() {
+        // pid (comm) state ppid pgrp session tty tpgid flags minflt cminflt
+        // majflt cmajflt utime stime ...
+        val line = "4242 (my (odd) proc) S 100 4242 4242 0 -1 4194304 100 0 0 0 700 300 0 0"
+        assertEquals(4242 to 1000L, HangGuard.parseProcStat(line))
+        assertNull(HangGuard.parseProcStat("not a stat line"))
+    }
+
+    @Test fun groupCpuTicksSumsOnlyTheGroup() {
+        val root = Files.createTempDirectory("proc").toFile()
+        try {
+            fun stat(pid: Int, pgrp: Int, utime: Long, stime: Long) {
+                val dir = File(root, pid.toString()).apply { mkdirs() }
+                File(dir, "stat").writeText(
+                    "$pid (sh) S 1 $pgrp $pgrp 0 -1 0 0 0 0 0 $utime $stime 0 0",
+                )
+            }
+            stat(10, 10, 100, 50)
+            stat(11, 10, 20, 5)
+            stat(12, 99, 900, 900)
+            File(root, "meminfo").writeText("ignored")
+            assertEquals(175L, HangGuard.groupCpuTicks(10, root))
+            assertNull(HangGuard.groupCpuTicks(77, root))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun silentIdleProcessIsHungAfterWindow() {
+        var now = 0L
+        val watchdog = HangWatchdog(120_000L, pid = { 10 }, cpuTicks = { 500L }, nowMs = { now })
+        assertFalse(watchdog.hung())
+        now = 59_000L
+        assertFalse(watchdog.hung())
+        now = 60_000L
+        assertTrue(watchdog.hung())
+    }
+
+    @Test fun outputResetsWatchdog() {
+        var now = 0L
+        val watchdog = HangWatchdog(120_000L, pid = { 10 }, cpuTicks = { 500L }, nowMs = { now })
+        watchdog.hung()
+        now = 50_000L
+        watchdog.onOutput()
+        now = 109_000L
+        assertFalse(watchdog.hung())
+        now = 110_000L
+        assertTrue(watchdog.hung())
+    }
+
+    @Test fun silentCpuWorkIsNotHungButSleepWakeupsAre() {
+        var now = 0L
+        var ticks = 0L
+        val compile = HangWatchdog(120_000L, pid = { 10 }, cpuTicks = { ticks }, nowMs = { now })
+        compile.hung()
+        now = 60_000L
+        ticks = 5_000L
+        assertFalse(compile.hung())
+        now = 119_000L
+        ticks = 9_000L
+        assertFalse(compile.hung())
+
+        var sleepNow = 0L
+        var sleepTicks = 0L
+        val sleeper = HangWatchdog(120_000L, pid = { 10 }, cpuTicks = { sleepTicks }, nowMs = { sleepNow })
+        sleeper.hung()
+        sleepNow = 60_000L
+        sleepTicks = 3L
+        assertTrue(sleeper.hung())
+    }
+}

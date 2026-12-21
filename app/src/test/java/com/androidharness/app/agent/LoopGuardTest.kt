@@ -523,4 +523,72 @@ class LoopGuardTest {
         assertStage(LoopGuardStage.NONE, verdict)
         assertFalse(verdict.blockTodoWrite)
     }
+
+    @Test fun sleepPollingSteersAfterThreeRounds() {
+        val guard = LoopGuard()
+        val outputs = listOf(
+            "sweep output file is still missing after the first wait period",
+            "sweep output file is still missing after the second wait period",
+            "sweep output file is still missing after the third wait period",
+        )
+        var verdict: LoopGuardVerdict? = null
+        for (output in outputs) {
+            verdict = round(guard, shell("sleep 30; test -f sweep.json && cat sweep.json"), ok(output))
+        }
+        assertStage(LoopGuardStage.STEER, verdict!!)
+        assertEquals(LoopGuardReason.SLEEP_POLLING, verdict.reason)
+        assertTrue(verdict.note.contains("shell_background"))
+    }
+
+    @Test fun oneLongSleepSteersByCumulativeSeconds() {
+        val guard = LoopGuard()
+        val verdict = round(
+            guard,
+            shell("sleep 180; cat sweep.json"),
+            ok("sweep output appeared after the long silent wait finished"),
+        )
+        assertStage(LoopGuardStage.STEER, verdict)
+        assertEquals(LoopGuardReason.SLEEP_POLLING, verdict.reason)
+    }
+
+    @Test fun secondTimeoutSteers() {
+        val guard = LoopGuard()
+        val first = round(
+            guard, shell("./sweep.sh --whole-note"),
+            err("[hang guard: killed after no output and no CPU progress for 90s]"),
+        )
+        assertStage(LoopGuardStage.NONE, first)
+        val second = round(
+            guard, shell("./sweep.sh --whole-note --retry"),
+            err("[killed after 180s timeout; output below is what was written before the kill]"),
+        )
+        assertStage(LoopGuardStage.STEER, second)
+        assertEquals(LoopGuardReason.TIMEOUT_REPEAT, second.reason)
+    }
+
+    @Test fun variedReadsWithoutHardProgressCheckpointAtThreshold() {
+        val guard = LoopGuard(
+            LoopGuardConfig(noProgressRoundThreshold = 5, noProgressGraceRounds = 3),
+        )
+        val outputs = listOf(
+            "Alpha module describes its parser entry points and error handling.",
+            "Beta module describes its renderer entry points and frame timing.",
+            "Gamma module describes its storage entry points and migration path.",
+            "Delta module describes its network entry points and retry policy.",
+            "Epsilon module describes its plugin entry points and sandbox rules.",
+        )
+        var verdict: LoopGuardVerdict? = null
+        for ((index, output) in outputs.withIndex()) {
+            verdict = round(guard, read("module$index.md"), ok(output))
+            if (index < 4) assertStage(LoopGuardStage.NONE, verdict)
+        }
+        assertStage(LoopGuardStage.STEER, verdict!!)
+        assertEquals(LoopGuardReason.NO_PROGRESS_ROUNDS, verdict.reason)
+
+        // A todo change is hard progress and resets the checkpoint clock.
+        assertStage(LoopGuardStage.NONE, round(guard, todo("in_progress"), ok("Task list updated.")))
+        assertStage(LoopGuardStage.NONE, round(guard, read("zeta.md"), ok(
+            "Zeta module describes its update entry points and release checks.",
+        )))
+    }
 }
