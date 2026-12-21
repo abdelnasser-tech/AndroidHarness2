@@ -727,7 +727,7 @@ class AgentEngine(
                 workingForProvider, requestSystemPrompt, tools, learnedRatios, estimateAnchor,
                 config, summarySettings, budget, requestOptions, localChat, agentContextEnabled,
                 conversation, ::providerMessages, provider, apiKey, maxContextTokens, sessionId,
-                projectConfig, options, compactionsThisRun, hooksActive, ::hook, earlyNotices) { emit(it) }
+                projectConfig, options, compactionsThisRun, hooksActive, ::hook, runContext, earlyNotices) { emit(it) }
             roundsSinceCompaction = compactionStep.roundsSinceCompaction
             val estimate = compactionStep.estimate
             workingForProvider = compactionStep.messages; config = compactionStep.config
@@ -1232,6 +1232,7 @@ class AgentEngine(
         agentContextEnabled: Boolean,
         hooksActive: Boolean,
         hook: suspend (String, kotlinx.serialization.json.JsonObject) -> com.androidharness.app.config.HookResult,
+        runContext: com.androidharness.app.config.ConfigRunContext,
         earlyNotices: MutableList<String>,
         conversation: com.androidharness.app.data.ConversationConfig,
         sessionId: String,
