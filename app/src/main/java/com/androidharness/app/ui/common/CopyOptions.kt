@@ -48,8 +48,9 @@ internal fun CopyOptionsMenuItems(options: List<CopyOption>, title: String, onDo
     }
 }
 
-internal fun plainMarkdownShareOptions(plain: () -> String, markdown: () -> String): List<CopyOption> = listOf(
+internal fun plainMarkdownShareOptions(plain: () -> String, markdown: () -> String, role: String = "assistant"): List<CopyOption> = listOf(
     CopyOption(R.string.copy_plain_text, text = plain),
     CopyOption(R.string.copy_markdown, text = markdown),
+    CopyOption(R.string.copy_xml_source, text = { CopyText.xmlSource(role, markdown()) }),
     CopyOption(R.string.copy_share, share = true, text = markdown),
 )

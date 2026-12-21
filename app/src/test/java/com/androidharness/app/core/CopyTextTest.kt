@@ -35,6 +35,10 @@ class CopyTextTest {
         assertEquals("Title\n\nBold link (https://example.com)\n\nval x = 1", text)
     }
 
+    @Test fun xmlSourceEscapesMarkup() {
+        assertEquals("<message role=\"assistant\">\nA &amp; &lt;B&gt;\n</message>", CopyText.xmlSource("assistant", "A & <B>"))
+    }
+
     @Test fun clipboardCapsBinderRisk() {
         assertEquals(CopyText.MAX_CLIPBOARD_CHARS, CopyText.clipboard("x".repeat(CopyText.MAX_CLIPBOARD_CHARS + 10)).length)
     }

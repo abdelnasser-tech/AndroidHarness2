@@ -16,4 +16,5 @@
     <string name="copy_tool_both">Copy tool input and output</string>
     <string name="copy_share_tool">Share tool input and output</string>
     <string name="copy_options">Copy options</string>
+    <string name="copy_xml_source">Copy XML source</string>
 </resources>

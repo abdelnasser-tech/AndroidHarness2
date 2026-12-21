@@ -1039,6 +1039,11 @@ private fun ChatScreenContent(
                         actionsMessage = null
                     }) { Text(uiContext.getString(R.string.copy_markdown)) }
                     TextButton(onClick = {
+                        com.androidharness.app.ui.common.copyToClipboard(uiContext, uiContext.getString(R.string.ui_copy),
+                            com.androidharness.app.core.CopyText.xmlSource("user", UserMessageContent.visibleText(msg.text)))
+                        actionsMessage = null
+                    }) { Text(uiContext.getString(R.string.copy_xml_source)) }
+                    TextButton(onClick = {
                         com.androidharness.app.ui.common.shareText(uiContext, uiContext.getString(R.string.ui_your_message), UserMessageContent.visibleText(msg.text))
                         actionsMessage = null
                     }) { Text(uiContext.getString(R.string.copy_share)) }

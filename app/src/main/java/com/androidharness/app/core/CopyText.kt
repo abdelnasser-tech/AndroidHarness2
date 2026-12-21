@@ -34,6 +34,12 @@ object CopyText {
         return out.joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim()
     }
 
+    fun xmlSource(role: String, text: String): String {
+        fun esc(value: String) = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            .replace("\"", "&quot;")
+        return "<message role=\"${esc(role)}\">\n${esc(text.trim())}\n</message>"
+    }
+
     fun codeMarkdown(code: String, language: String): String {
         val longestRun = Regex("`+").findAll(code).maxOfOrNull { it.value.length } ?: 0
         val fence = "`".repeat(maxOf(3, longestRun + 1))
