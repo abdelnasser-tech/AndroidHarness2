@@ -329,7 +329,7 @@ internal object AgentSettingsCatalog {
             read = { it.summaryTokenThreshold.toString() }, write = { r, v -> r.setSummaryTokenThreshold(v.toFloat()) }),
         AgentSetting("summary_by_message_count", R.string.summary_settings_by_message_count, SettingsPage.AGENT, SettingKind.Toggle,
             "Also trigger a conversation summary by message count, counting messages since the last compaction summary. " +
-                "It never fires below half the summary ratio threshold, because compacting at low token use destroys the prompt cache and costs more than it saves. " +
+                "It never fires below 90 percent of the summary ratio threshold, because compacting well before the limit destroys the prompt cache and costs more than it saves. " +
                 "Turning this on also turns summary_enabled on.",
             R.string.summary_settings_by_message_count, "summary summarize compaction compact message count messages trigger autocompact",
             requires = "summary_enabled" to "true",
@@ -337,7 +337,7 @@ internal object AgentSettingsCatalog {
         AgentSetting("summary_message_count_threshold", R.string.summary_settings_message_count_threshold, SettingsPage.AGENT,
             SettingKind.Range(1.0, 100.0, RangeUnit.COUNT, wholeNumber = true),
             "Messages since the last compaction summary that trigger a summary, 1 to 100. " +
-                "Only applies while summary_by_message_count and summary_enabled are on, and only once token use reaches half the summary ratio threshold.",
+                "Only applies while summary_by_message_count and summary_enabled are on, and only once token use reaches 90 percent of the summary ratio threshold.",
             R.string.summary_settings_message_count_threshold, "summary summarize compaction compact message count messages threshold trigger autocompact",
             read = { it.summaryMessageCountThreshold.toString() }, write = { r, v -> r.setSummaryMessageCountThreshold(v.toInt()) }),
         AgentSetting("resume_prompt", R.string.resume_prompt_title, SettingsPage.AGENT, SettingKind.Text(com.androidharness.app.agent.RunRecovery.MAX_PROMPT_CHARS),

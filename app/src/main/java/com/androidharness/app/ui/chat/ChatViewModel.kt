@@ -840,6 +840,9 @@ class ChatViewModel(
      * Computed once per state emission, not per recomposition.
      */
     private fun ChatUiState.computeCurrentAction(): String? = when {
+        // The compaction banner is the status row while it runs; a
+        // second Writing or Working line under it is duplicate noise.
+        compactionNote != null -> null
         pendingQuestion != null -> c.appContext.getString(R.string.ui_waiting_for_your_answer)
         pendingApproval != null -> "Waiting for your approval"
         installingEnvironment != null -> c.appContext.getString(R.string.ui_installing_linux_environment)

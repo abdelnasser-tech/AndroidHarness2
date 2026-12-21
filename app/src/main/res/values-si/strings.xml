@@ -1026,9 +1026,9 @@
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Trigger summary by message count</string>
-    <string name="summary_settings_by_message_count_desc">අවසාන සංයුක්ත සාරාංශයෙන් පසු පණිවිඩ අනුවද සාරාංශය ආරම්භ කරන්න, නමුත් සන්දර්භ භාවිතය සාරාංශ අනුපාතයෙන් අඩකට ළඟා වූ විට පමණි. අඩු ටෝකන් භාවිතයකදී සංයුක්ත කිරීම විමසුම් හැඹිලිය විනාශ කරන අතර ඉතිරි කරනවාට වඩා වියදම් වන බැවින්, පණිවිඩ ගණන පමණක් කිසිවිටෙක එය ආරම්භ නොකරයි.</string>
+    <string name="summary_settings_by_message_count_desc">අවසාන සංයුක්ත සාරාංශයෙන් පසු පණිවිඩ අනුවද සාරාංශය ආරම්භ කරන්න, නමුත් සන්දර්භ භාවිතය සාරාංශ අනුපාත සීමාවෙන් සියයට 90කට ළඟා වූ විට පමණි. අඩු ටෝකන් භාවිතයකදී සංයුක්ත කිරීම විමසුම් හැඹිලිය විනාශ කරන අතර ඉතිරි කරනවාට වඩා වියදම් වන බැවින්, පණිවිඩ ගණන පමණක් කිසිවිටෙක එය ආරම්භ නොකරයි.</string>
     <string name="summary_settings_message_count_threshold">Message Count Threshold</string>
-    <string name="summary_settings_message_count_threshold_desc">සන්දර්භ භාවිතය සාරාංශ අනුපාතයෙන් අවම වශයෙන් අඩක් වන විට සාරාංශයක් ආරම්භ කරන, අවසාන සංයුක්ත සාරාංශයෙන් පසු පණිවිඩ ගණන (1 සිට 100 දක්වා)</string>
+    <string name="summary_settings_message_count_threshold_desc">සන්දර්භ භාවිතය සාරාංශ අනුපාතයෙන් අවම වශයෙන් සියයට 90ක් වන විට සාරාංශයක් ආරම්භ කරන, අවසාන සංයුක්ත සාරාංශයෙන් පසු පණිවිඩ ගණන (1 සිට 100 දක්වා)</string>
     <string name="summary_settings_message_count_invalid">Enter a whole number from 1 to 100.</string>
     <string name="auto_compact_status">මෙම සංවාදය ආසන්න වශයෙන් සන්දර්භ ටෝකන් %1$sකදී ස්වයංක්‍රීයව සංක්ෂිප්ත වේ. වෙනස් කිරීමට /autocompact 0.75 භාවිතා කරන්න, නැතහොත් සැකසීම් අනුගමනය කිරීමට /autocompact default භාවිතා කරන්න.</string>
     <string name="auto_compact_saved">මෙම සංවාදය ආසන්න වශයෙන් සන්දර්භ ටෝකන් %1$sකදී ස්වයංක්‍රීයව සංක්ෂිප්ත වී දිගටම යයි. පිළිතුර සඳහා ඉඩ තබා ඇත.</string>

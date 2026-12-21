@@ -1026,9 +1026,9 @@
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Trigger summary by message count</string>
-    <string name="summary_settings_by_message_count_desc">கடைசி காம்பாக்ஷன் சுருக்கத்திற்குப் பிறகு வந்த செய்திகளின் அடிப்படையிலும் சுருக்கத்தைத் தொடங்கவும், ஆனால் சூழல் பயன்பாடு சுருக்க விகிதத்தின் பாதியை எட்டும்போது மட்டுமே. குறைந்த டோக்கன் பயன்பாட்டில் சுருக்குவது ப்ராம்ப்ட் கேச்சை அழிக்கிறது மற்றும் சேமிப்பதை விட அதிக செலவாகும், எனவே செய்திகளின் எண்ணிக்கை மட்டும் ஒருபோதும் அதைத் தொடங்காது.</string>
+    <string name="summary_settings_by_message_count_desc">கடைசி காம்பாக்ஷன் சுருக்கத்திற்குப் பிறகு வந்த செய்திகளின் அடிப்படையிலும் சுருக்கத்தைத் தொடங்கவும், ஆனால் சூழல் பயன்பாடு சுருக்க விகித வரம்பின் 90 சதவீதத்தை எட்டும்போது மட்டுமே. குறைந்த டோக்கன் பயன்பாட்டில் சுருக்குவது ப்ராம்ப்ட் கேச்சை அழிக்கிறது மற்றும் சேமிப்பதை விட அதிக செலவாகும், எனவே செய்திகளின் எண்ணிக்கை மட்டும் ஒருபோதும் அதைத் தொடங்காது.</string>
     <string name="summary_settings_message_count_threshold">Message Count Threshold</string>
-    <string name="summary_settings_message_count_threshold_desc">சூழல் பயன்பாடு சுருக்க விகிதத்தின் குறைந்தது பாதியாக இருக்கும்போது சுருக்கத்தைத் தொடங்கும், கடைசி காம்பாக்ஷன் சுருக்கத்திற்குப் பிறகு வந்த செய்திகள் (1 முதல் 100 வரை)</string>
+    <string name="summary_settings_message_count_threshold_desc">சூழல் பயன்பாடு சுருக்க விகிதத்தின் குறைந்தது 90 சதவீதமாக இருக்கும்போது சுருக்கத்தைத் தொடங்கும், கடைசி காம்பாக்ஷன் சுருக்கத்திற்குப் பிறகு வந்த செய்திகள் (1 முதல் 100 வரை)</string>
     <string name="summary_settings_message_count_invalid">Enter a whole number from 1 to 100.</string>
     <string name="auto_compact_status">"இந்த அரட்டை சுமார் %1$s சூழல் டோக்கன்களில் தானாகச் சுருக்கும். மாற்ற /autocompact 0.75, அல்லது அமைப்புகளைப் பின்பற்ற /autocompact default பயன்படுத்தவும்."</string>
     <string name="auto_compact_saved">"இந்த அரட்டை சுமார் %1$s சூழல் டோக்கன்களில் தானாகச் சுருக்கி தொடரும். பதிலுக்கான இடம் ஒதுக்கப்பட்டுள்ளது."</string>

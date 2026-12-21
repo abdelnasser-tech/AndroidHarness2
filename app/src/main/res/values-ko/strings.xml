@@ -1025,9 +1025,9 @@
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Trigger summary by message count</string>
-    <string name="summary_settings_by_message_count_desc">마지막 압축 요약 이후의 메시지 수로도 요약을 시작하되, 컨텍스트 사용량이 요약 비율의 절반에 도달한 경우에만 시작합니다. 토큰 사용량이 낮을 때 압축하면 프롬프트 캐시가 파괴되고 절약되는 비용보다 더 많은 비용이 들므로, 메시지 수만으로는 절대 시작되지 않습니다.</string>
+    <string name="summary_settings_by_message_count_desc">마지막 압축 요약 이후의 메시지 수로도 요약을 시작하되, 컨텍스트 사용량이 요약 비율 한도의 90퍼센트에 도달한 경우에만 시작합니다. 토큰 사용량이 낮을 때 압축하면 프롬프트 캐시가 파괴되고 절약되는 비용보다 더 많은 비용이 들므로, 메시지 수만으로는 절대 시작되지 않습니다.</string>
     <string name="summary_settings_message_count_threshold">Message Count Threshold</string>
-    <string name="summary_settings_message_count_threshold_desc">컨텍스트 사용량이 요약 비율의 절반 이상일 때 요약을 시작하는, 마지막 압축 요약 이후의 메시지 수 (1부터 100까지)</string>
+    <string name="summary_settings_message_count_threshold_desc">컨텍스트 사용량이 요약 비율 한도의 90퍼센트 이상일 때 요약을 시작하는, 마지막 압축 요약 이후의 메시지 수 (1부터 100까지)</string>
     <string name="summary_settings_message_count_invalid">Enter a whole number from 1 to 100.</string>
     <string name="auto_compact_status">"이 채팅은 약 %1$s 컨텍스트 토큰에서 자동 압축합니다. 변경하려면 /autocompact 0.75, 설정을 따르려면 /autocompact default를 사용하세요."</string>
     <string name="auto_compact_saved">"이 채팅은 약 %1$s 컨텍스트 토큰에서 자동 압축한 후 계속합니다. 답변 공간은 남겨 둡니다."</string>

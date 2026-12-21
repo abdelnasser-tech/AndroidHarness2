@@ -1026,9 +1026,9 @@
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Trigger summary by message count</string>
-    <string name="summary_settings_by_message_count_desc">Zusammenfassung auch anhand der Nachrichten seit der letzten Komprimierungszusammenfassung auslösen, aber erst, wenn die Kontextnutzung die Hälfte des Zusammenfassungsverhältnisses erreicht. Komprimieren bei geringer Tokennutzung zerstört den Prompt-Cache und kostet mehr, als es spart, sodass die Nachrichtenzahl allein sie niemals auslöst.</string>
+    <string name="summary_settings_by_message_count_desc">Zusammenfassung auch anhand der Nachrichten seit der letzten Komprimierungszusammenfassung auslösen, aber erst, wenn die Kontextnutzung 90 Prozent der Grenze des Zusammenfassungsverhältnisses erreicht. Komprimieren bei geringer Tokennutzung zerstört den Prompt-Cache und kostet mehr, als es spart, sodass die Nachrichtenzahl allein sie niemals auslöst.</string>
     <string name="summary_settings_message_count_threshold">Message Count Threshold</string>
-    <string name="summary_settings_message_count_threshold_desc">Nachrichten seit der letzten Komprimierungszusammenfassung, die eine Zusammenfassung auslösen, sobald die Kontextnutzung mindestens die Hälfte des Zusammenfassungsverhältnisses beträgt (1 bis 100)</string>
+    <string name="summary_settings_message_count_threshold_desc">Nachrichten seit der letzten Komprimierungszusammenfassung, die eine Zusammenfassung auslösen, sobald die Kontextnutzung mindestens 90 Prozent der Grenze des Zusammenfassungsverhältnisses beträgt (1 bis 100)</string>
     <string name="summary_settings_message_count_invalid">Enter a whole number from 1 to 100.</string>
     <string name="auto_compact_status">Dieser Chat komprimiert automatisch bei etwa %1$s Kontext-Tokens. Ändere das mit /autocompact 0.75 oder nutze /autocompact default, um den Einstellungen zu folgen.</string>
     <string name="auto_compact_saved">Dieser Chat komprimiert automatisch bei etwa %1$s Kontext-Tokens und arbeitet dann weiter. Platz für die Antwort bleibt reserviert.</string>

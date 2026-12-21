@@ -51,6 +51,7 @@ class TodoPanelTest {
         assertTrue(collapsed.completedRows.isEmpty())
         val expanded = TodoPanel.presentation(capped, showCompleted = true)
         assertEquals(9, expanded.completedRows.size)
-        assertEquals(25, expanded.completedRows.last().index)
+        assertEquals("Completed 25", expanded.completedRows.last().todo.content)
+        assertEquals(8, expanded.completedRows.last().index)
     }
 }

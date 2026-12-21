@@ -106,22 +106,23 @@ internal object AutoCompaction {
         if (!settings.enabled) return false
         if (force) return true
         if (estimateTokens >= tokenThreshold.coerceAtLeast(1)) return true
-        // The message-count trigger needs a substantial token floor.
-        // Without one, 25 short messages at a few percent of a large
-        // window fold the chat again and again in one turn, each time
-        // paying a summary and resetting the cached prefix to save
-        // almost nothing. The floor is half the ratio threshold, which
-        // is also the post-compaction size target: compacting below it
-        // cannot shrink the request at all, so it is pure cost. The
-        // saved toggle is left as the user set it; the floor makes it
-        // safe. Manual /compact is explicit and does not come through
-        // here, so it stays exempt.
+        // The message-count trigger needs a near-limit token floor.
+        // Without one, 25 messages at 411K of a 1M window (ratio 0.75,
+        // threshold 750K) folded the chat and reset the cached prefix
+        // to save little. Cache is the priority: the count trigger may
+        // only fire once token use reaches 90 percent of the ratio
+        // threshold (675K in that case), so it can pull compaction
+        // slightly earlier than the ratio trigger, never far earlier.
+        // The saved toggle is left as the user set it; the floor makes
+        // it safe. Manual /compact is explicit and does not come
+        // through here, so it stays exempt.
         return settings.byMessageCount && messageCount >= settings.messageCountThreshold &&
-            estimateTokens >= tokenThreshold.coerceAtLeast(1) / MESSAGE_COUNT_TOKEN_FLOOR_DIVISOR
+            estimateTokens.toLong() * 100 >=
+                tokenThreshold.coerceAtLeast(1).toLong() * MESSAGE_COUNT_TOKEN_FLOOR_PERCENT
     }
 
-    /** Message-count compaction only fires at or above this share of the token threshold. */
-    const val MESSAGE_COUNT_TOKEN_FLOOR_DIVISOR = 2
+    /** Message-count compaction only fires at or above this percent of the token threshold. */
+    const val MESSAGE_COUNT_TOKEN_FLOOR_PERCENT = 90
 
     /**
      * Token budget for the verbatim tail kept after a summary. The post

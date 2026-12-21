@@ -2685,7 +2685,7 @@ private fun ChatScreenContent(
                         state.streamingText?.let { streaming ->
                             // In chat the live disclosure above already shows
                             // progress; a blank dots bubble under it is noise.
-                            if (streaming.isNotBlank() || !state.conversation.isChat) {
+                            if (streaming.isNotBlank() || (!state.conversation.isChat && state.compactionNote == null)) {
                                 // Preserve the item identity and scroll offset when the same response is saved.
                                 val answerKey = if (state.conversation.isChat) "chat-$streamKey-answer" else "message-$streamKey-text"
                                 indexedItem(key = answerKey, contentType = ChatListContentType.AssistantText) {

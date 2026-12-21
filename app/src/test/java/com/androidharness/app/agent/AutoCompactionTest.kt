@@ -59,11 +59,12 @@ class AutoCompactionTest {
         val threshold = AutoCompaction.threshold(0.75f, 1_000_000, 32_768)
         assertTrue(AutoCompaction.shouldCompact(base, 750_000, threshold, 3))
         assertTrue(!AutoCompaction.shouldCompact(base, 100_000, threshold, 24))
-        // Message count alone never triggers below half the ratio
-        // threshold: 25 messages at low token use would fold the chat
-        // repeatedly and destroy the prompt cache for almost no saving.
+        // Message count alone never triggers below 90 percent of the
+        // ratio threshold: 25 messages well before the limit would fold
+        // the chat and destroy the prompt cache for almost no saving.
         assertTrue(!AutoCompaction.shouldCompact(base, 100_000, threshold, 25))
-        assertTrue(AutoCompaction.shouldCompact(base, 375_000, threshold, 25))
+        assertTrue(!AutoCompaction.shouldCompact(base, 375_000, threshold, 25))
+        assertTrue(AutoCompaction.shouldCompact(base, 675_000, threshold, 25))
         assertTrue(!AutoCompaction.shouldCompact(base.copy(byMessageCount = false), 100_000, threshold, 100))
         assertTrue(!AutoCompaction.shouldCompact(base.copy(enabled = false), 900_000, threshold, 100))
         // Disabled wins even over overflow force-compaction.
@@ -90,9 +91,14 @@ class AutoCompactionTest {
         assertEquals(750_000, threshold)
         assertFalse(AutoCompaction.shouldCompact(settings, 56_700, threshold, 25))
         assertFalse(AutoCompaction.shouldCompact(settings, 56_700, threshold, 100))
-        // At or above half the ratio threshold the count trigger applies.
-        assertTrue(AutoCompaction.shouldCompact(settings, 375_000, threshold, 25))
-        assertFalse(AutoCompaction.shouldCompact(settings, 374_999, threshold, 25))
+        // The reported early compaction: 411K of 1M, ratio 0.75,
+        // count on at 25. The old half floor (375K) fired here; the
+        // 90 percent floor (675K) must not.
+        assertFalse(AutoCompaction.shouldCompact(settings, 411_000, threshold, 25))
+        assertFalse(AutoCompaction.shouldCompact(settings, 674_999, threshold, 25))
+        // Near the ratio limit the count trigger applies again.
+        assertTrue(AutoCompaction.shouldCompact(settings, 675_000, threshold, 25))
+        assertTrue(AutoCompaction.shouldCompact(settings, 680_000, threshold, 25))
     }
 
     @Test fun `retained budget accounts for fixed overhead and summary`() {

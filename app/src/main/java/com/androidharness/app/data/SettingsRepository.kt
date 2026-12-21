@@ -340,7 +340,8 @@ data class AppSettings(
      * a summary is triggered once context use reaches [summaryTokenThreshold]
      * (a fraction of the available context), or, when
      * [summaryByMessageCount] is also on, once
-     * [summaryMessageCountThreshold] new messages have arrived.
+     * [summaryMessageCountThreshold] new messages have arrived and
+     * token use is at least 90 percent of the ratio threshold.
      */
     val summaryEnabled: Boolean = true,
     val summaryTokenThreshold: Float = DEFAULT_SUMMARY_TOKEN_THRESHOLD,
