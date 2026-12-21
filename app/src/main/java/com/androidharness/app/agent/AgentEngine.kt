@@ -751,40 +751,20 @@ class AgentEngine(
                 working.count { !it.ephemeral && it.role != Role.SYSTEM },
                 budget.recovery.forceCompaction) { budget.recovery.scaled(it) }
             val compactThreshold = decision.threshold
-            if ((!localChat || agentContextEnabled) && decision.needsCompaction && (conversation.isChat || working.size > 1)) {
-                decision.notice?.let { emit(AgentEvent.Notice(it)) }
-                if (hooksActive) {
-                    hook(com.androidharness.app.config.HookEvents.COMPACT, kotlinx.serialization.json.buildJsonObject { put("trigger", "auto") })
-                        .instructions.takeIf(String::isNotBlank)?.let { runContext.pendingInstructions.add(it) }
-                    earlyNotices.forEach { emit(AgentEvent.Notice(it)) }; earlyNotices.clear()
-                }
-                val compacted = compact(provider, config, apiKey, working, budget.limit, sessionId, conversation.isChat, compactThreshold, budget.recovery, projectConfig.functionalModels) {
-                    if (it is AgentEvent.ProviderChanged) config = it.config
-                    emit(it)
-                }
-                if (compacted == null) break
-                run {
-                    working.clear()
-                    working.addAll(compacted)
-                    // Compaction rewrites history and may reflect new
-                    // workspace state: drop the frozen snapshot so the next
-                    // round rebuilds it once. This round keeps the system
-                    // it started with; the tail is rebuilt next round.
-                    frozenSystemCache.invalidate(sessionId)
-                    workingForProvider = providerMessages()
-                    // Re-record so usage diagnostics diff the compacted
-                    // history actually sent, not the pre-compaction prefix.
-                    CachePrefixLogger.record(sessionId, requestSystemPrompt, tools, workingForProvider,
-                        identity = config.type.name + "|" + config.baseUrl + "|" + config.model)
-                    // The window just shrank: refresh the context panel now
-                    // instead of waiting for the next request's usage row.
-                    emit(AgentEvent.EstimatedContext(estimateContext(workingForProvider, requestSystemPrompt, tools, withBreakdown = true)))
-                }
-                if (conversation.isChat && estimateContext(workingForProvider, requestSystemPrompt, tools).total >= compactThreshold) {
-                    emit(AgentEvent.Error("The latest message is too large for the available context. Shorten it or choose a model with a larger context."))
-                    break
-                }
-            }
+            val compactOutcome = maybeAutoCompact(decision, !localChat || agentContextEnabled,
+                conversation.isChat, working, ::providerMessages, requestSystemPrompt, tools, sessionId, config,
+                compactCall = { threshold, emitEvent -> compact(provider, config, apiKey, working, budget.limit,
+                    sessionId, conversation.isChat, threshold, budget.recovery, projectConfig.functionalModels, emitEvent) },
+                beforeCompact = {
+                    if (hooksActive) {
+                        hook(com.androidharness.app.config.HookEvents.COMPACT,
+                            kotlinx.serialization.json.buildJsonObject { put("trigger", "auto") })
+                            .instructions.takeIf(String::isNotBlank)?.let { runContext.pendingInstructions.add(it) }
+                        earlyNotices.forEach { emit(AgentEvent.Notice(it)) }; earlyNotices.clear()
+                    }
+                }) { emit(it) }
+            workingForProvider = compactOutcome.messages; config = compactOutcome.config
+            if (compactOutcome.breakRun) break
             budget.settle()
 
             // Mirrors what this round sends, so /btw replays the same cached prefix.
@@ -1360,6 +1340,38 @@ class AgentEngine(
 
 
 
+
+
+    private data class CompactOutcome(val breakRun: Boolean, val messages: List<ChatMessage>,
+        val config: com.androidharness.app.llm.ProviderConfig)
+
+    private suspend fun maybeAutoCompact(decision: AutoCompaction.Decision, enabled: Boolean, isChat: Boolean,
+        working: MutableList<ChatMessage>, providerMessages: () -> List<ChatMessage>,
+        requestSystemPrompt: String, tools: List<com.androidharness.app.llm.ToolSchema>, sessionId: String,
+        configIn: com.androidharness.app.llm.ProviderConfig,
+        compactCall: suspend (Int, suspend (AgentEvent) -> Unit) -> List<ChatMessage>?,
+        beforeCompact: suspend () -> Unit, emit: suspend (AgentEvent) -> Unit): CompactOutcome {
+        var config = configIn; var messages = providerMessages()
+        if (!enabled || !decision.needsCompaction || (!isChat && working.size <= 1))
+            return CompactOutcome(false, messages, config)
+        decision.notice?.let { emit(AgentEvent.Notice(it)) }
+        beforeCompact()
+        val compacted = compactCall(decision.threshold) { event ->
+            if (event is AgentEvent.ProviderChanged) config = event.config
+            emit(event)
+        } ?: return CompactOutcome(true, messages, config)
+        working.clear(); working.addAll(compacted)
+        frozenSystemCache.invalidate(sessionId)
+        messages = providerMessages()
+        CachePrefixLogger.record(sessionId, requestSystemPrompt, tools, messages,
+            identity = config.type.name + "|" + config.baseUrl + "|" + config.model)
+        emit(AgentEvent.EstimatedContext(estimateContext(messages, requestSystemPrompt, tools, withBreakdown = true)))
+        if (isChat && estimateContext(messages, requestSystemPrompt, tools).total >= decision.threshold) {
+            emit(AgentEvent.Error("The latest message is too large for the available context. Shorten it or choose a model with a larger context."))
+            return CompactOutcome(true, messages, config)
+        }
+        return CompactOutcome(false, messages, config)
+    }
 
     private suspend fun commitToolResults(calls: List<ToolCallData>, results: Map<String, ToolResult>,
         working: MutableList<ChatMessage>, visionAvailable: Boolean, isChat: Boolean,
