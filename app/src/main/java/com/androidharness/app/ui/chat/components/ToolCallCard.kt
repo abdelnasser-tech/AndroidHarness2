@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -207,26 +210,46 @@ internal fun ToolCallCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ToolCopyButtons(call: ToolCallData, result: ChatMessage?) {
     val context = LocalContext.current
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        com.androidharness.app.ui.common.TextButton(onClick = {
+    // FlowRow, not Row: the four labels do not fit one phone-width line, and in a plain
+    // Row the last button (Share) is squeezed into the leftover width and wraps its
+    // label vertically, inflating the whole row into a tall empty gap above the panel.
+    // Wrapping whole buttons keeps every action visible at compact height in any locale.
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
+    ) {
+        ToolCopyButton(context.getString(R.string.copy_tool_input)) {
             com.androidharness.app.ui.common.copyToClipboard(context, call.name,
                 com.androidharness.app.core.CopyText.toolCall(call.name, call.argumentsJson))
-        }) { Text(context.getString(R.string.copy_tool_input), style = MaterialTheme.typography.labelSmall) }
-        com.androidharness.app.ui.common.TextButton(onClick = {
+        }
+        ToolCopyButton(context.getString(R.string.copy_tool_output)) {
             com.androidharness.app.ui.common.copyToClipboard(context, call.name,
                 com.androidharness.app.core.CopyText.toolResult(call.name, result?.text.orEmpty(), result?.isError == true))
-        }) { Text(context.getString(R.string.copy_tool_output), style = MaterialTheme.typography.labelSmall) }
-        com.androidharness.app.ui.common.TextButton(onClick = {
+        }
+        ToolCopyButton(context.getString(R.string.copy_tool_both)) {
             com.androidharness.app.ui.common.copyToClipboard(context, call.name,
                 com.androidharness.app.core.CopyText.toolBoth(call.name, call.argumentsJson, result?.text, result?.isError == true))
-        }) { Text(context.getString(R.string.copy_tool_both), style = MaterialTheme.typography.labelSmall) }
-        com.androidharness.app.ui.common.TextButton(onClick = {
+        }
+        ToolCopyButton(context.getString(R.string.copy_share)) {
             com.androidharness.app.ui.common.shareText(context, call.name,
                 com.androidharness.app.core.CopyText.toolBoth(call.name, call.argumentsJson, result?.text, result?.isError == true))
-        }) { Text(context.getString(R.string.copy_share), style = MaterialTheme.typography.labelSmall) }
+        }
+    }
+}
+
+@Composable
+private fun ToolCopyButton(label: String, onClick: () -> Unit) {
+    com.androidharness.app.ui.common.TextButton(
+        onClick = onClick,
+        modifier = Modifier.heightIn(min = 36.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
     }
 }
 
