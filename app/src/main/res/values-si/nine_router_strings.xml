@@ -27,6 +27,8 @@
     <string name="nine_router_update">%1$s වෙත යාවත්කාලීන කරන්න</string>
     <string name="nine_router_auto_start">9Router ස්වයංක්‍රීයව අරඹන්න</string>
     <string name="nine_router_auto_start_body">AndroidHarness විවෘත වන විට ස්ථාපිත රවුටරය අරඹයි.</string>
+    <string name="nine_router_auto_update">9Router ස්වයංක්‍රීයව යාවත්කාලීන කරන්න</string>
+    <string name="nine_router_auto_update_body">AndroidHarness විවෘත වන විට යාවත්කාලීන පරීක්ෂා කර, කිසිදු ධාවනයක් රවුටරය භාවිතා නොකරන විට ඒවා ස්ථාපනය කරයි. සපයන්නන් සහ API යතුරු රඳවා ගනී.</string>
     <string name="nine_router_add_provider">9Router සපයන්නන්ට එකතු කරන්න</string>
     <string name="nine_router_refresh_provider">9Router සපයන්නා යාවත්කාලීන කරන්න</string>
     <string name="nine_router_provider_body">අවශ්‍ය නම් 9Router අරඹා එහි දේශීය අන්ත ලක්ෂ්‍යය සහ API යතුර ස්වයංක්‍රීයව පුරවයි. සම්බන්ධිත ආකෘති චැට් සහ කේත ආකෘති තේරීම් තුළ දිස්වේ.</string>

@@ -28,6 +28,8 @@
     <string name="nine_router_update">"%1$s로 업데이트"</string>
     <string name="nine_router_auto_start">"자동 시작 9Router"</string>
     <string name="nine_router_auto_start_body">"AndroidHarness가 열리면 설치된 라우터를 시작하십시오."</string>
+    <string name="nine_router_auto_update">9Router 자동 업데이트</string>
+    <string name="nine_router_auto_update_body">AndroidHarness를 열 때 업데이트를 확인하고 라우터를 사용하는 실행이 없을 때 설치합니다. 공급자와 API 키는 유지됩니다.</string>
     <string name="nine_router_add_provider">"공급자에 9Router 추가"</string>
     <string name="nine_router_refresh_provider">"9Router 공급자 새로 고침"</string>
     <string name="nine_router_provider_body">"필요한 경우 9Router를 시작하고 로컬 엔드포인트와 API 키를 자동으로 채웁니다. 연결된 모델은 Chat 및 Code 모델 선택기에서 사용할 수 있습니다."</string>

@@ -28,6 +28,8 @@
     <string name="nine_router_update">"%1$s க்கு புதுப்பிக்கவும்"</string>
     <string name="nine_router_auto_start">"9Router தானாகத் தொடங்கவும்"</string>
     <string name="nine_router_auto_start_body">"AndroidHarness திறக்கும் போது நிறுவப்பட்ட திசைவியைத் தொடங்கவும்."</string>
+    <string name="nine_router_auto_update">9Router ஐத் தானாகப் புதுப்பி</string>
+    <string name="nine_router_auto_update_body">AndroidHarness திறக்கும்போது புதுப்பிப்புகளைச் சரிபார்த்து, எந்த இயக்கமும் ரூட்டரைப் பயன்படுத்தாதபோது நிறுவுகிறது. வழங்குநர்களும் API விசைகளும் வைக்கப்படும்.</string>
     <string name="nine_router_add_provider">"வழங்குநர்களுக்கு 9Router ஐச் சேர்க்கவும்"</string>
     <string name="nine_router_refresh_provider">"9Router வழங்குநரைப் புதுப்பிக்கவும்"</string>
     <string name="nine_router_provider_body">"தேவைப்பட்டால் 9Router ஐத் தொடங்கி அதன் உள்ளூர் இறுதிப்புள்ளி மற்றும் API விசையை தானாகவே நிரப்புகிறது. இணைக்கப்பட்ட மாதிரிகள் Chat மற்றும் Code மாடல் பிக்கர்களில் கிடைக்கும்."</string>

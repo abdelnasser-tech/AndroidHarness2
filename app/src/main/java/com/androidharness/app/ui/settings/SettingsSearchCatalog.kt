@@ -679,6 +679,7 @@ internal val settingsControlEntries: List<SettingsSearchEntry> = listOfNotNull(
     control(SettingsPage.TELEGRAM, R.string.settings_telegram_permissions, null, "telegram approvals permissions tools ask"),
     control(SettingsPage.GITHUB, R.string.settings_github_repositories, null, "github import clone commit push repositories repo"),
     control(SettingsPage.NINE_ROUTER, R.string.nine_router_auto_start, null, "9router nine router auto start boot launch"),
+    control(SettingsPage.NINE_ROUTER, R.string.nine_router_auto_update, null, "9router nine router auto update automatic upgrade version"),
     control(SettingsPage.CAVEMAN, R.string.ui_reply_intensity, null, "caveman intensity level lite full ultra terse short replies brevity"),
     SettingsSearchEntry(R.string.settings_caveman_install, R.string.settings_caveman_native_pack_desc, SettingsPage.CAVEMAN,
         "caveman install uninstall remove brevity tokens short native skill pack"),

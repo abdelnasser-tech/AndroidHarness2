@@ -28,6 +28,8 @@
     <string name="nine_router_update">"อัพเดตเป็น %1$s"</string>
     <string name="nine_router_auto_start">"สตาร์ทอัตโนมัติ 9Router"</string>
     <string name="nine_router_auto_start_body">"เริ่มเราเตอร์ที่ติดตั้งเมื่อเปิด AndroidHarness"</string>
+    <string name="nine_router_auto_update">อัปเดต 9Router โดยอัตโนมัติ</string>
+    <string name="nine_router_auto_update_body">ตรวจสอบการอัปเดตเมื่อเปิด AndroidHarness และติดตั้งเมื่อไม่มีการทำงานใดใช้เราเตอร์ ผู้ให้บริการและคีย์ API จะถูกเก็บไว้</string>
     <string name="nine_router_add_provider">"เพิ่ม 9Router ให้กับผู้ให้บริการ"</string>
     <string name="nine_router_refresh_provider">"รีเฟรชผู้ให้บริการ 9Router"</string>
     <string name="nine_router_provider_body">"สตาร์ท 9Router หากจำเป็น และเติมตำแหน่งข้อมูลในเครื่องและคีย์ API โดยอัตโนมัติ รุ่นที่เชื่อมต่อจะมีอยู่ในตัวเลือกรุ่น Chat และ Code"</string>

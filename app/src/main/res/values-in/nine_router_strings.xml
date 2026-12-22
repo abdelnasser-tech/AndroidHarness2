@@ -27,6 +27,8 @@
     <string name="nine_router_update">Perbarui ke %1$s</string>
     <string name="nine_router_auto_start">Mulai 9Router otomatis</string>
     <string name="nine_router_auto_start_body">Menjalankan router yang terpasang saat AndroidHarness dibuka.</string>
+    <string name="nine_router_auto_update">Perbarui 9Router secara otomatis</string>
+    <string name="nine_router_auto_update_body">Memeriksa pembaruan saat AndroidHarness dibuka dan memasangnya saat tidak ada run yang menggunakan router. Penyedia dan kunci API tetap disimpan.</string>
     <string name="nine_router_add_provider">Tambahkan 9Router ke penyedia</string>
     <string name="nine_router_refresh_provider">Segarkan penyedia 9Router</string>
     <string name="nine_router_provider_body">Menjalankan 9Router bila perlu dan mengisi endpoint lokal serta kunci API secara otomatis. Model yang terhubung muncul di pemilih model Chat dan Kode.</string>

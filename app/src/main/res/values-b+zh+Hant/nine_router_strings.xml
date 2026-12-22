@@ -28,6 +28,8 @@
     <string name="nine_router_update">"更新到 %1$s"</string>
     <string name="nine_router_auto_start">"自動啟動 9Router"</string>
     <string name="nine_router_auto_start_body">"在開啟 AndroidHarness 時啟動已安裝的路由器。"</string>
+    <string name="nine_router_auto_update">自動更新 9Router</string>
+    <string name="nine_router_auto_update_body">在 AndroidHarness 開啟時檢查更新，並在沒有執行中的工作使用路由器時安裝。供應商與 API 金鑰會保留。</string>
     <string name="nine_router_add_provider">"將 9Router 新增到提供方"</string>
     <string name="nine_router_refresh_provider">"重新整理 9Router 提供方"</string>
     <string name="nine_router_provider_body">"按需啟動 9Router，並自動填入其本地端點和 API 金鑰。已連線的模型會出現在聊天和程式碼的模型選擇器中。"</string>

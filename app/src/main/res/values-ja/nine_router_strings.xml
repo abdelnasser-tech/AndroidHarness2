@@ -27,6 +27,8 @@
     <string name="nine_router_update">%1$s に更新</string>
     <string name="nine_router_auto_start">9Router を自動起動</string>
     <string name="nine_router_auto_start_body">AndroidHarness を開いたときにインストール済みのルーターを起動します。</string>
+    <string name="nine_router_auto_update">9Routerを自動更新</string>
+    <string name="nine_router_auto_update_body">AndroidHarnessを開いたときに更新を確認し、ルーターを使っている実行がないときにインストールします。プロバイダーとAPIキーは保持されます。</string>
     <string name="nine_router_add_provider">9Router をプロバイダーに追加</string>
     <string name="nine_router_refresh_provider">9Router プロバイダーを更新</string>
     <string name="nine_router_provider_body">必要に応じて 9Router を起動し、ローカルエンドポイントと API キーを自動で入力します。接続したモデルはチャットとコードのモデル選択に表示されます。</string>

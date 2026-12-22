@@ -28,6 +28,8 @@
     <string name="nine_router_update">"%1$s-এ আপডেট করুন"</string>
     <string name="nine_router_auto_start">"স্বতঃ-শুরু 9Router"</string>
     <string name="nine_router_auto_start_body">"AndroidHarness খুললে ইনস্টল করা রাউটারটি চালু করুন।"</string>
+    <string name="nine_router_auto_update">9Router স্বয়ংক্রিয়ভাবে আপডেট করুন</string>
+    <string name="nine_router_auto_update_body">AndroidHarness খুললে আপডেট পরীক্ষা করে এবং কোনো রান রাউটার ব্যবহার না করলে ইনস্টল করে। প্রোভাইডার ও API কী রাখা হয়।</string>
     <string name="nine_router_add_provider">"প্রদানকারীদের 9Router যোগ করুন"</string>
     <string name="nine_router_refresh_provider">"রিফ্রেশ 9Router প্রদানকারী"</string>
     <string name="nine_router_provider_body">"প্রয়োজনে 9Router শুরু করে এবং স্বয়ংক্রিয়ভাবে এর স্থানীয় শেষ পয়েন্ট এবং API কী পূরণ করে। সংযুক্ত মডেলগুলি Chat এবং Code মডেল বাছাইকারীদের মধ্যে উপলব্ধ।"</string>

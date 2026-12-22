@@ -27,6 +27,8 @@
     <string name="nine_router_update">به‌روزرسانی به %1$s</string>
     <string name="nine_router_auto_start">شروع خودکار 9Router</string>
     <string name="nine_router_auto_start_body">مسیریاب نصب‌شده را هنگام باز شدن AndroidHarness اجرا می‌کند.</string>
+    <string name="nine_router_auto_update">به‌روزرسانی خودکار 9Router</string>
+    <string name="nine_router_auto_update_body">هنگام باز شدن AndroidHarness به‌روزرسانی‌ها را بررسی می‌کند و وقتی هیچ اجرایی از روتر استفاده نمی‌کند آن‌ها را نصب می‌کند. ارائه‌دهندگان و کلیدهای API حفظ می‌شوند.</string>
     <string name="nine_router_add_provider">افزودن 9Router به ارائه‌دهنده‌ها</string>
     <string name="nine_router_refresh_provider">به‌روزرسانی ارائه‌دهنده 9Router</string>
     <string name="nine_router_provider_body">در صورت نیاز 9Router را اجرا می‌کند و نشانی محلی و کلید API آن را خودکار پر می‌کند. مدل‌های متصل در انتخاب‌گر مدل گفتگو و کد نمایش داده می‌شوند.</string>

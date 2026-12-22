@@ -191,8 +191,11 @@ class AppContainer(val appContext: Context) {
     val pluginHooks = com.androidharness.app.config.PluginHooks(appContext) { linuxEnv.shellProcessBuilder(it) }
     private val lastForegroundPluginCheck = java.util.concurrent.atomic.AtomicLong(0)
 
-    /** Resume trigger for plugin auto-updates, throttled so activity churn cannot hammer sources. */
+    /** Resume trigger for automatic updates, throttled so activity churn cannot hammer sources. */
     fun onForeground() {
+        // 9Router throttles itself and defers while a run is using it.
+        runCatching { nineRouter.onForeground() }
+        managedComponentUpdates()
         val now = System.currentTimeMillis()
         val policy = com.androidharness.app.plugins.PluginAutoUpdatePolicy
         if (!policy.foregroundDue(lastForegroundPluginCheck.get(), now)) return
@@ -204,6 +207,43 @@ class AppContainer(val appContext: Context) {
         }
     }
 
+    /**
+     * Automatic upkeep for AH2-managed components besides plugins and
+     * 9Router, each throttled to six hours:
+     * - CodeGraph only auto-checks. Installing a new release stays manual:
+     *   it is a ~170 MB download, Harness patches the bundle per release,
+     *   and a new version can change its tool schemas and index format, so
+     *   the user picks when that lands. The check keeps the settings badge
+     *   current without opening the page.
+     * - JADX converges to the version this build pins (SHA-256 verified)
+     *   when an older pinned install is present and no run is active, so
+     *   an app update that bumps the pin does not wait for a manual
+     *   reinstall. It never fetches an unpinned upstream release.
+     * Deliberately manual, no automatic path: the Linux toolchain (package
+     * upgrades change the shell under every MCP server), local models
+     * (multi-GB user-chosen files), and the GPU runtime (its manifest is
+     * bundled with the app and the exact hash downloads on demand).
+     */
+    private fun managedComponentUpdates() {
+        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            val prefs = appContext.getSharedPreferences("managed_updates", android.content.Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            if (codeGraph.state.value.version != null && !codeGraph.state.value.busy &&
+                now - prefs.getLong("codeGraphCheck", 0) >= 6 * 60 * 60 * 1000L) {
+                prefs.edit().putLong("codeGraphCheck", now).apply()
+                runCatching { codeGraph.checkForUpdates() }
+            }
+            val jadxVersion = runCatching { jadx.refresh().version }.getOrNull()
+            if (jadxVersion != null && jadxVersion != com.androidharness.app.data.env.JadxProvision.VERSION &&
+                runManager.runningSessionIds.value.isEmpty() &&
+                runManager.subagents.runs.value.none { it.status.active } &&
+                now - prefs.getLong("jadxConverge", 0) >= 6 * 60 * 60 * 1000L) {
+                prefs.edit().putLong("jadxConverge", now).apply()
+                runCatching { jadx.installOrUpdate() }
+            }
+        }
+    }
+
     init {
         // Plugins with automatic updates are checked shortly after start, away from the first screen's work.
         // The periodic worker covers long-running installs; failures notify either way.
@@ -212,6 +252,7 @@ class AppContainer(val appContext: Context) {
             runCatching { pluginManager.autoUpdate() }.getOrNull()
                 ?.failures?.takeIf { it.isNotEmpty() }
                 ?.let { com.androidharness.app.plugins.PluginAutoUpdateWorker.notifyFailure(appContext, it) }
+            managedComponentUpdates()
         }
     }
     internal val runtimePolicy = AppRuntimePolicy(appContext, settings)
@@ -570,7 +611,17 @@ class AppContainer(val appContext: Context) {
      * toolchain so the new auth is live without an app restart.
      */
     val nineRouter by lazy { com.androidharness.app.router.NineRouterManager(appContext, linuxEnv,
-        runManager::acquireBackgroundKeepalive, runManager::releaseBackgroundKeepalive, providers, settings) }
+        runManager::acquireBackgroundKeepalive, runManager::releaseBackgroundKeepalive, providers, settings,
+        routerInUse = {
+            val routerIds = providers.providers.first()
+                .filter { com.androidharness.app.router.NineRouterManager.isRouterProvider(it) }
+                .map { it.id }.toSet()
+            runManager.runningSessionIds.value.any { sid ->
+                val record = runManager.controls.flow(sid).value
+                record.provider?.let { com.androidharness.app.router.NineRouterManager.isRouterProvider(it) } == true ||
+                    record.usedProviderIds.any { it in routerIds }
+            } || runManager.subagents.runs.value.any { it.status.active && it.providerId in routerIds }
+        }) }
 
     suspend fun refreshGitHubAuth() = linuxEnv.refreshGitHub(shizuku, strict = true)
 

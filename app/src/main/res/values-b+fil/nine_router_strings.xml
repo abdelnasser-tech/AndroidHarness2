@@ -28,6 +28,8 @@
     <string name="nine_router_update">"Update sa %1$s"</string>
     <string name="nine_router_auto_start">"Awtomatikong simulan ang 9Router"</string>
     <string name="nine_router_auto_start_body">"Simulan ang naka-install na router kapag bumukas ang AndroidHarness."</string>
+    <string name="nine_router_auto_update">Awtomatikong i-update ang 9Router</string>
+    <string name="nine_router_auto_update_body">Sinusuri ang mga update kapag binuksan ang AndroidHarness at ini-install ang mga ito kapag walang run na gumagamit ng router. Pinapanatili ang mga provider at API key.</string>
     <string name="nine_router_add_provider">"Magdagdag ng 9Router sa mga provider"</string>
     <string name="nine_router_refresh_provider">"I-refresh ang provider ng 9Router"</string>
     <string name="nine_router_provider_body">"Magsisimula ng 9Router kung kinakailangan at awtomatikong pinupunan ang lokal na endpoint at API key nito. Nagiging available ang mga konektadong modelo sa mga tagapili ng modelo ng Chat at Code."</string>

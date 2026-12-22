@@ -22,4 +22,32 @@ class NineRouterReleaseTest {
         assertFalse(NineRouterState(NineRouterPhase.READY, installedVersion = "0.5.112", latestVersion = "0.5.112").updateAvailable)
         assertFalse(NineRouterState(NineRouterPhase.INSTALL, latestVersion = "0.5.112").updateAvailable)
     }
+
+    @Test fun automaticUpdateDefersWhileARunUsesTheRouter() {
+        val policy = NineRouterAutoUpdatePolicy
+        assertEquals(policy.Decision.UPDATE_NOW,
+            policy.decide("0.6.3", "0.6.5", autoUpdate = true, inUse = false, now = 100, lastFailure = 0))
+        assertEquals(policy.Decision.DEFER_IN_USE,
+            policy.decide("0.6.3", "0.6.5", autoUpdate = true, inUse = true, now = 100, lastFailure = 0))
+        assertEquals(policy.Decision.DISABLED,
+            policy.decide("0.6.3", "0.6.5", autoUpdate = false, inUse = false, now = 100, lastFailure = 0))
+        assertEquals(policy.Decision.UP_TO_DATE,
+            policy.decide("0.6.5", "0.6.5", autoUpdate = true, inUse = false, now = 100, lastFailure = 0))
+        assertEquals(policy.Decision.UP_TO_DATE,
+            policy.decide(null, "0.6.5", autoUpdate = true, inUse = false, now = 100, lastFailure = 0))
+    }
+    @Test fun automaticUpdateBacksOffAfterFailureAndChecksAreThrottled() {
+        val policy = NineRouterAutoUpdatePolicy
+        val failedAt = 1_000_000L
+        assertEquals(policy.Decision.BACKOFF,
+            policy.decide("0.6.3", "0.6.5", true, inUse = false, now = failedAt + 60_000, lastFailure = failedAt))
+        assertEquals(policy.Decision.UPDATE_NOW,
+            policy.decide("0.6.3", "0.6.5", true, inUse = false,
+                now = failedAt + policy.FAILURE_BACKOFF_MS, lastFailure = failedAt))
+        assertTrue(policy.checkDue(now = 500, lastCheck = 0, pendingUpdate = false))
+        assertFalse(policy.checkDue(now = 500 + policy.CHECK_INTERVAL_MS - 1, lastCheck = 500, pendingUpdate = false))
+        assertTrue(policy.checkDue(now = 500 + policy.CHECK_INTERVAL_MS, lastCheck = 500, pendingUpdate = false))
+        // A pending update bypasses the check throttle so idle retries promptly.
+        assertTrue(policy.checkDue(now = 501, lastCheck = 500, pendingUpdate = true))
+    }
 }

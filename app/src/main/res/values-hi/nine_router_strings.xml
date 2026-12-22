@@ -28,6 +28,8 @@
     <string name="nine_router_update">"%1$s पर अपडेट करें"</string>
     <string name="nine_router_auto_start">"ऑटो-स्टार्ट 9Router"</string>
     <string name="nine_router_auto_start_body">"AndroidHarness खुलने पर स्थापित राउटर को प्रारंभ करें।"</string>
+    <string name="nine_router_auto_update">9Router स्वतः अपडेट करें</string>
+    <string name="nine_router_auto_update_body">AndroidHarness खुलने पर अपडेट जाँचता है और जब कोई रन राउटर का उपयोग न कर रहा हो तो उन्हें इंस्टॉल करता है। प्रोवाइडर और API कुंजियाँ रखी जाती हैं।</string>
     <string name="nine_router_add_provider">"प्रदाताओं में 9Router जोड़ें"</string>
     <string name="nine_router_refresh_provider">"9Router प्रदाता को ताज़ा करें"</string>
     <string name="nine_router_provider_body">"यदि आवश्यक हो तो 9Router प्रारंभ करता है और इसके स्थानीय समापन बिंदु और API कुंजी को स्वचालित रूप से भरता है। कनेक्टेड मॉडल Chat और Code मॉडल पिकर में उपलब्ध हो जाते हैं।"</string>

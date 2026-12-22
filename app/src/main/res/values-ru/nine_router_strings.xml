@@ -27,6 +27,8 @@
     <string name="nine_router_update">Обновить до %1$s</string>
     <string name="nine_router_auto_start">Автозапуск 9Router</string>
     <string name="nine_router_auto_start_body">Запускает установленный маршрутизатор при открытии AndroidHarness.</string>
+    <string name="nine_router_auto_update">Обновлять 9Router автоматически</string>
+    <string name="nine_router_auto_update_body">Проверяет обновления при открытии AndroidHarness и устанавливает их, когда ни один запуск не использует маршрутизатор. Провайдеры и ключи API сохраняются.</string>
     <string name="nine_router_add_provider">Добавить 9Router в провайдеры</string>
     <string name="nine_router_refresh_provider">Обновить провайдер 9Router</string>
     <string name="nine_router_provider_body">При необходимости запускает 9Router и автоматически подставляет локальную конечную точку и ключ API. Подключённые модели появляются в выборе моделей в чате и коде.</string>

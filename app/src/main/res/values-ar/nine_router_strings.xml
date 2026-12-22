@@ -27,6 +27,8 @@
     <string name="nine_router_update">التحديث إلى %1$s</string>
     <string name="nine_router_auto_start">تشغيل 9Router تلقائيًا</string>
     <string name="nine_router_auto_start_body">يشغّل الموجّه المثبَّت عند فتح AndroidHarness.</string>
+    <string name="nine_router_auto_update">تحديث 9Router تلقائيًا</string>
+    <string name="nine_router_auto_update_body">يتحقق من التحديثات عند فتح AndroidHarness ويثبّتها عندما لا يستخدم أي تشغيل الموجّه. يتم الاحتفاظ بالمزوّدين ومفاتيح API.</string>
     <string name="nine_router_add_provider">إضافة 9Router إلى الموفّرين</string>
     <string name="nine_router_refresh_provider">تحديث موفّر 9Router</string>
     <string name="nine_router_provider_body">يشغّل 9Router عند الحاجة ويملأ نقطة النهاية المحلية ومفتاح API تلقائيًا. تصبح النماذج المتصلة متاحة في منتقي النماذج في الدردشة والرمز.</string>

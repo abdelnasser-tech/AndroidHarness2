@@ -28,6 +28,8 @@
     <string name="nine_router_update">"%1$s\'ye güncelleme"</string>
     <string name="nine_router_auto_start">"Otomatik başlatma 9Router"</string>
     <string name="nine_router_auto_start_body">"AndroidHarness açıldığında kurulu yönlendiriciyi başlatın."</string>
+    <string name="nine_router_auto_update">9Router’ı otomatik güncelle</string>
+    <string name="nine_router_auto_update_body">AndroidHarness açıldığında güncellemeleri denetler ve hiçbir çalışma yönlendiriciyi kullanmıyorken kurar. Sağlayıcılar ve API anahtarları korunur.</string>
     <string name="nine_router_add_provider">"Sağlayıcılara 9Router ekleyin"</string>
     <string name="nine_router_refresh_provider">"9Router sağlayıcısını yenileyin"</string>
     <string name="nine_router_provider_body">"Gerekirse 9Router\'yi başlatır ve yerel uç noktasını ve API anahtarını otomatik olarak doldurur. Bağlı modeller Chat ve Code model seçicilerde kullanılabilir hale gelir."</string>

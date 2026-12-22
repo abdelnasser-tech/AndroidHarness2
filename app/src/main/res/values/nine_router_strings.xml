@@ -27,6 +27,8 @@
     <string name="nine_router_update">Update to %1$s</string>
     <string name="nine_router_auto_start">Auto-start 9Router</string>
     <string name="nine_router_auto_start_body">Start the installed router when AndroidHarness opens.</string>
+    <string name="nine_router_auto_update">Update 9Router automatically</string>
+    <string name="nine_router_auto_update_body">Check for updates when AndroidHarness opens and install them when no run is using the router. Providers and API keys are kept.</string>
     <string name="nine_router_add_provider">Add 9Router to providers</string>
     <string name="nine_router_refresh_provider">Refresh 9Router provider</string>
     <string name="nine_router_provider_body">Starts 9Router if needed and fills in its local endpoint and API key automatically. Connected models become available in the Chat and Code model pickers.</string>

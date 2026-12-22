@@ -28,6 +28,8 @@
     <string name="nine_router_update">"Cập nhật lên %1$s"</string>
     <string name="nine_router_auto_start">"Tự động khởi động 9Router"</string>
     <string name="nine_router_auto_start_body">"Khởi động bộ định tuyến đã cài đặt khi AndroidHarness mở."</string>
+    <string name="nine_router_auto_update">Tự động cập nhật 9Router</string>
+    <string name="nine_router_auto_update_body">Kiểm tra bản cập nhật khi AndroidHarness mở và cài đặt khi không có lượt chạy nào đang dùng bộ định tuyến. Nhà cung cấp và khóa API được giữ nguyên.</string>
     <string name="nine_router_add_provider">"Thêm 9Router vào nhà cung cấp"</string>
     <string name="nine_router_refresh_provider">"Làm mới nhà cung cấp 9Router"</string>
     <string name="nine_router_provider_body">"Khởi động 9Router nếu cần và tự động điền điểm cuối cục bộ của nó và API khóa. Các mô hình được kết nối sẽ có sẵn trong bộ chọn mô hình Chat và Code."</string>

@@ -37,7 +37,7 @@ internal fun NineRouterSection(container: AppContainer) {
     NineRouterPanel(state, manager::installLinux, manager::install, manager::start, manager::stop,
         { runCatching { uri.openUri(NineRouterManager.DASHBOARD) }.onFailure { android.widget.Toast.makeText(context, R.string.nine_router_browser_error, android.widget.Toast.LENGTH_LONG).show() } },
         onCheckUpdate = { manager.checkUpdates() }, onUpdate = manager::update, onUninstall = manager::uninstall,
-        onAutoStart = manager::setAutoStart, onAddProvider = manager::addProvider, onRemoveProvider = manager::removeProvider)
+        onAutoStart = manager::setAutoStart, onAutoUpdate = manager::setAutoUpdate, onAddProvider = manager::addProvider, onRemoveProvider = manager::removeProvider)
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -46,7 +46,7 @@ internal fun NineRouterPanel(
     state: NineRouterState, onInstallLinux: () -> Unit, onInstall: () -> Unit,
     onStart: () -> Unit, onStop: () -> Unit, onOpen: () -> Unit,
     onCheckUpdate: () -> Unit = {}, onUpdate: () -> Unit = {}, onUninstall: () -> Unit = {},
-    onAutoStart: (Boolean) -> Unit = {}, onAddProvider: () -> Unit = {}, onRemoveProvider: () -> Unit = {},
+    onAutoStart: (Boolean) -> Unit = {}, onAutoUpdate: (Boolean) -> Unit = {}, onAddProvider: () -> Unit = {}, onRemoveProvider: () -> Unit = {},
 ) {
     val running = state.phase == NineRouterPhase.RUNNING
     val installed = state.installedVersion != null
@@ -135,6 +135,13 @@ internal fun NineRouterPanel(
                             Text(stringResource(R.string.nine_router_auto_start_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = state.autoStart, onCheckedChange = onAutoStart, enabled = !state.busy)
+                    }
+                    Row(Modifier.settingsAnchor(R.string.nine_router_auto_update), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.nine_router_auto_update), style = MaterialTheme.typography.titleSmall)
+                            Text(stringResource(R.string.nine_router_auto_update_body), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = state.autoUpdate, onCheckedChange = onAutoUpdate, enabled = !state.busy)
                     }
                     FilledTonalButton(onClick = onAddProvider, enabled = !state.busy, shapes = ButtonDefaults.shapes(), modifier = Modifier.fillMaxWidth()) {
                         Icon(Icons.Rounded.Add, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
