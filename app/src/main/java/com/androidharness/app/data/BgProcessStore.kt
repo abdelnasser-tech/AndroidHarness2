@@ -139,14 +139,8 @@ class BgProcessStore(
                 linuxEnv.ensureShellDeploy(shizuku)
             }
             val toolchainDeployed = shizuku.isTmpPrefixDeployed(expected)
-            val cmd = if (toolchainDeployed) {
-                arrayOf("${linuxEnv.tmpPrefix}/bin/bash", "-c", monitoredCommand)
-            } else {
-                arrayOf("/system/bin/sh", "-c", monitoredCommand)
-            }
-            val env = if (toolchainDeployed) {
-                linuxEnv.tmpProcessEnv().map { "${it.key}=${it.value}" }.toTypedArray()
-            } else null
+            val (cmd, env) = linuxEnv.privilegedArgv(
+                monitoredCommand, toolchainDeployed, deviceAccess?.shizukuUid?.value)
             val pid = shizuku.spawnDetached(cmd, env, cwd.absolutePath, logFile.absolutePath)
             check(pid == null || pid > 0) { "Privileged background start failed or its result is uncertain; it was not replayed." }
             if (pid != null && pid > 0) {
@@ -197,8 +191,7 @@ class BgProcessStore(
                     val tag = linuxEnv.deployedTag()
                     if (linuxEnv.isReady && !shizuku.isTmpPrefixDeployed(tag)) linuxEnv.ensureShellDeploy(shizuku)
                     val deployed = shizuku.isTmpPrefixDeployed(tag)
-                    val args = if (deployed) arrayOf("${linuxEnv.tmpPrefix}/bin/bash", "-c", monitored) else arrayOf("/system/bin/sh", "-c", monitored)
-                    val env = if (deployed) linuxEnv.tmpProcessEnv().map { "${it.key}=${it.value}" }.toTypedArray() else null
+                    val (args, env) = linuxEnv.privilegedArgv(monitored, deployed, access.shizukuUid.value)
                     val pid = shizuku.spawnDetached(args, env, cwd.path, log.path)
                     pid?.let { com.androidharness.app.data.env.ShellRunResult(if (it > 0) 0 else -1, false, it.toString(), "Detached start failed or its result is uncertain; it was not replayed.", com.androidharness.app.data.env.ExecutionTier.PRIVILEGED, null) }
                 }

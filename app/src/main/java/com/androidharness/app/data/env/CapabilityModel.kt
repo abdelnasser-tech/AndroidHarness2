@@ -43,6 +43,11 @@ data class CapabilitySnapshot(
     val appUid: Int? = null,
     /** Conversation recall (search_chats trio) offered in this session. */
     val chatRecallEnabled: Boolean = true,
+    val appVersion: String? = null,
+    val linuxPackageCount: Int? = null,
+    val linuxPrefix: String? = null,
+    val tmpPrefix: String? = null,
+    val tmpDeployed: Boolean = false,
 ) {
     data class McpLine(val name: String, val state: String, val tools: Int = 0, val error: String? = null)
 
@@ -70,8 +75,24 @@ data class CapabilitySnapshot(
             .append(", UID=").append(shizukuUid?.toString() ?: "not verified")
             .append(". Dhizuku (Device Owner, its own domain, not root): ").append(dhizukuState).append(".\n")
         append("- Phone control: ").append(if (phoneControlAllowed) "allowed in this chat" else "not yet allowed; first control command shows the user a card, a refusal is final for the run").append(".\n")
-        append("- Linux userspace: ").append(if (linuxReady) "installed" else "not installed").append("; all-files storage: ")
+        appVersion?.let { append("- App version: ").append(it).append(".\n") }
+        append("- Linux userspace: ").append(if (linuxReady) "installed" else "not installed")
+            .append(linuxPackageCount?.let { " ($it packages, same installedPackages record Settings shows)" } ?: "")
+            .append("; all-files storage: ")
             .append(if (storageGranted) "granted" else "not granted").append(".\n")
+        append("- Shell routes differ, judge tools per route, never from one shell's PATH: ")
+            .append("app Linux shell and direct root both use the app prefix ")
+            .append(linuxPrefix ?: "(unknown)")
+            .append("/bin via linker bash with shims, so python3/pip/node/npm/git/gh resolve there when installed; ")
+            .append("Shizuku/Wireless ADB uses the deployed copy ")
+            .append(tmpPrefix ?: "(unknown)")
+            .append("/bin when deployed (deployed=").append(tmpDeployed).append("), ")
+            .append("the app prefix when its verified UID is 0, and bare /system/bin/sh with no toolchain PATH ")
+            .append("when UID 2000 has no deployed copy, because UID 2000 cannot enter app-private storage; ")
+            .append("Dhizuku is Device Owner only, not a toolchain shell. ")
+            .append("A tool missing in one route is not installed only if env_status says so for every route; ")
+            .append("otherwise try the app shell, root, or the full prefix path, and distinguish not installed ")
+            .append("from not on PATH, not executable under that UID, and W^X/linker restrictions.\n")
         if (mcp.isEmpty()) append("- MCP servers: none configured.\n")
         else {
             append("- MCP servers:\n")

@@ -319,7 +319,7 @@ internal data class CacheRequestDetail(
     val cacheWrite: Long,
     val appendedMessages: Int?,
 ) {
-    val percentLabel: String get() = cachePercentage(cached, totalInput) + "%"
+    val percentLabel: String get() = if (cached == 0L) "0%" else cachePercentage(cached, totalInput) + "%"
 }
 
 internal fun cacheRequestDetail(row: UsageEventEntity): CacheRequestDetail? {

@@ -153,8 +153,36 @@ class EnvStatusTool(
                 runCatching { capabilityReport(ctx.sessionId) }.getOrDefault("").takeIf { it.isNotBlank() }
                     ?.let { append(it).append("\n") }
                 accessReport?.let { append(it).append("\n\n") }
+                append("App version: ").append(com.androidharness.app.BuildConfig.VERSION_NAME)
+                    .append(" (").append(com.androidharness.app.BuildConfig.VERSION_CODE).append(")\n")
                 append("Shizuku: ").append(szText).append('\n')
                 append("Linux environment: ").append(envText).append('\n')
+                val packages = linuxEnv.installedPackages()
+                if (packages.isNotEmpty()) append("Linux packages: ").append(packages.size)
+                    .append(" installed (same installedPackages record Settings shows): ")
+                    .append(packages.joinToString(", ")).append('\n')
+                val pythonLib = java.io.File(linuxEnv.prefix, "lib").listFiles().orEmpty()
+                    .map { it.name }.filter { it.startsWith("python3.") }.sorted().lastOrNull()
+                val deployed = shizuku.isTmpPrefixDeployed(linuxEnv.deployedTag())
+                val szUid = router.deviceAccess?.shizukuUid?.value
+                append("Shell routes (tools are per route; missing in one route is not missing overall):\n")
+                append("- app Linux shell: PATH starts ").append(linuxEnv.prefix.absolutePath)
+                    .append("/bin, linker bash with shims; python3 at ")
+                    .append(linuxEnv.prefix.absolutePath).append("/bin/python3")
+                    .append(pythonLib?.let { " (lib/$it)" } ?: "").append('\n')
+                append("- direct root: same app prefix, linker bash, shims and env as the app shell; ")
+                    .append("python3/pip/node/npm/git/gh resolve there when installed\n")
+                append("- Shizuku/Wireless ADB: verified UID ").append(szUid?.toString() ?: "not verified")
+                    .append(", deployed copy ").append(if (deployed) "ready at " + linuxEnv.tmpPrefix else "not deployed")
+                    .append("; route is ").append(when {
+                        deployed -> "deployed tmp bash, PATH starts " + linuxEnv.tmpPrefix + "/bin"
+                        szUid == 0 -> "app prefix linker bash (UID 0 can enter it), PATH starts " +
+                            linuxEnv.prefix.absolutePath + "/bin"
+                        else -> "bare /system/bin/sh with no toolchain PATH (UID 2000 cannot enter " +
+                            "the app prefix); use the app shell or root for python3"
+                    }).append('\n')
+                append("- Dhizuku/Device Owner: owner-app execution only, not root and not a toolchain shell\n")
+                append("Workspace: ").append(cwd.absolutePath).append('\n')
                 append("Android build tools: ").append(linuxEnv.androidBuildStatus(probeRoot.absolutePath)).append('\n')
                 append("GitHub: ").append(ghText).append('\n')
                 append("TLS (Bug 1 fix): CA bundle ")

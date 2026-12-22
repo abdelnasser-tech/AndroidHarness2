@@ -542,6 +542,11 @@ class AppContainer(val appContext: Context) {
             deferTools = app.deferTools,
             summaryEnabled = app.summaryEnabled,
             appUid = android.os.Process.myUid(),
+            appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            linuxPackageCount = linuxEnv.installedPackages().size,
+            linuxPrefix = linuxEnv.prefix.absolutePath,
+            tmpPrefix = linuxEnv.tmpPrefix,
+            tmpDeployed = shizuku.isTmpPrefixDeployed(linuxEnv.deployedTag()),
             chatRecallEnabled = sessionId?.let { sessions.session(it) }
                 ?.let { com.androidharness.app.data.ConversationConfig.decode(it.conversationJson).personalizationEnabled }
                 ?: true,

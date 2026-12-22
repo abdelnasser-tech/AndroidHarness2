@@ -36,6 +36,24 @@ enum class ExecutionTier {
     TOYBOX,
 }
 
+/**
+ * Which toolchain a privileged (Shizuku/Wireless ADB) command gets. Routes
+ * differ by UID, and conflating them is how "no python3" happened while
+ * python3 ran fine in the root route: a UID 2000 shell cannot enter the
+ * app-private prefix and needs the deployed /data/local/tmp copy, while a
+ * UID 0 runner can use the app prefix exactly like direct root. Bare sh is
+ * only for UID 2000 with no deployed copy, and its note must say the tools
+ * exist in other routes instead of implying they are not installed.
+ */
+internal object PrivilegedShellPlan {
+    enum class Route { DEPLOYED_TMP, APP_PREFIX_ROOT_UID, BARE_SH }
+    fun decide(linuxReady: Boolean, deployed: Boolean, uid: Int?): Route = when {
+        linuxReady && deployed -> Route.DEPLOYED_TMP
+        linuxReady && uid == 0 -> Route.APP_PREFIX_ROOT_UID
+        else -> Route.BARE_SH
+    }
+}
+
 data class ShellRunResult(
     val exitCode: Int,
     val timedOut: Boolean,
@@ -191,15 +209,9 @@ class ShellTierRouter(
         // and is writable by both the shell uid and the app uid.
         runCatching { ensurePrivilegedScratch() }
 
-        val cmd = if (toolchain) {
-            arrayOf("${linuxEnv.tmpPrefix}/bin/bash", "-c", command)
-        } else {
-            arrayOf("/system/bin/sh", "-c", command)
-        }
-        val env = if (toolchain) {
-            linuxEnv.tmpProcessEnv().map { "${it.key}=${it.value}" }.toTypedArray()
-        } else null
-
+        val route = PrivilegedShellPlan.decide(
+            linuxEnv.isReady, toolchain, deviceAccess?.shizukuUid?.value)
+        val (cmd, env) = linuxEnv.privilegedArgv(command, toolchain, deviceAccess?.shizukuUid?.value)
         val r = shizuku.runPrivileged(cmd, env, cwd.absolutePath, timeoutMs, maxOutput)
         if (r == null) {
             if (!allowFallback) return null
@@ -216,9 +228,11 @@ class ShellTierRouter(
             )
         }
         val note = when {
-            toolchain -> null
+            route != PrivilegedShellPlan.Route.BARE_SH -> null
             linuxEnv.isReady && shizuku.deployFailure != null ->
-                "[note: privileged shell running /system/bin/sh only: the shell-user copy of the Linux environment does not start (${shizuku.deployFailure}). bash/git/python/node still work as the app user]"
+                "[note: this privileged sh route has no Linux toolchain on its PATH: the shell-user copy does not start (${shizuku.deployFailure}) and this UID cannot enter the app-private prefix. bash/git/python3/node are installed and still work in the app shell and the root route; do not conclude they are missing]"
+            linuxEnv.isReady ->
+                "[note: this privileged sh route has no Linux toolchain on its PATH: the deployed shell-user copy is unavailable and this UID cannot enter the app-private prefix. bash/git/python3/node are installed and still work in the app shell and the root route; do not conclude they are missing]"
             else -> "[note: privileged shell running /system/bin/sh only: install the Linux environment in Settings → Terminal for bash/git/python/node here]"
         }
         return ShellRunResult(r.exitCode, r.timedOut, r.output, r.stderr, ExecutionTier.PRIVILEGED, note, idleTimedOut = r.idleTimedOut)

@@ -68,4 +68,33 @@ class CapabilityModelTest {
         assertFalse(after.contains("direct root is not connected"))
         assertNotEquals(before, after)
     }
+
+    @Test fun shellRoutesReportedPerUidAndNeverMissingFromOnePath() {
+        val text = snapshot().copy(
+            appVersion = "4.1-57 (97)", linuxPackageCount = 146,
+            linuxPrefix = "/data/data/com.androidharness.app2/files/linux",
+            tmpPrefix = "/data/local/tmp/androidharness/com.androidharness.app2/linux",
+            tmpDeployed = false,
+        ).render()
+        assertTrue(text.contains("App version: 4.1-57 (97)"))
+        assertTrue(text.contains("146 packages, same installedPackages record Settings shows"))
+        assertTrue(text.contains("app Linux shell and direct root both use the app prefix"))
+        assertTrue(text.contains("bare /system/bin/sh with no toolchain PATH"))
+        assertTrue(text.contains("UID 2000 cannot enter app-private storage"))
+        assertTrue(text.contains("missing in one route is not installed only if"))
+        assertTrue(text.contains("not on PATH, not executable under that UID"))
+    }
+
+    @Test fun privilegedShellPlanByRoute() {
+        assertEquals(PrivilegedShellPlan.Route.DEPLOYED_TMP,
+            PrivilegedShellPlan.decide(linuxReady = true, deployed = true, uid = 2000))
+        assertEquals(PrivilegedShellPlan.Route.APP_PREFIX_ROOT_UID,
+            PrivilegedShellPlan.decide(linuxReady = true, deployed = false, uid = 0))
+        assertEquals(PrivilegedShellPlan.Route.BARE_SH,
+            PrivilegedShellPlan.decide(linuxReady = true, deployed = false, uid = 2000))
+        assertEquals(PrivilegedShellPlan.Route.BARE_SH,
+            PrivilegedShellPlan.decide(linuxReady = true, deployed = false, uid = null))
+        assertEquals(PrivilegedShellPlan.Route.BARE_SH,
+            PrivilegedShellPlan.decide(linuxReady = false, deployed = true, uid = 0))
+    }
 }

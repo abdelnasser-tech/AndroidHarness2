@@ -1654,6 +1654,27 @@ class LinuxEnvironmentManager(
         }
     }
 
+    /**
+     * Argv and env for a privileged (Shizuku/Wireless ADB) command, by
+     * [PrivilegedShellPlan] route: deployed tmp bash for UID 2000, the app
+     * prefix linker bash with shims for UID 0 (same as direct root, so
+     * python3 resolves), bare sh only when neither is reachable.
+     */
+    fun privilegedArgv(command: String, deployed: Boolean, uid: Int?): Pair<Array<String>, Array<String>?> =
+        when (PrivilegedShellPlan.decide(isReady, deployed, uid)) {
+            PrivilegedShellPlan.Route.DEPLOYED_TMP ->
+                arrayOf("$tmpPrefix/bin/bash", "-c", command) to
+                    tmpProcessEnv().map { "${it.key}=${it.value}" }.toTypedArray()
+            PrivilegedShellPlan.Route.APP_PREFIX_ROOT_UID ->
+                shellProcessBuilder(command).command().toTypedArray() to
+                    (processEnv() + mapOf(
+                        "HARNESS_TMP_LIB" to "$prefix/lib",
+                        "HARNESS_TMP_BIN" to "$prefix/bin",
+                    )).map { "${it.key}=${it.value}" }.toTypedArray()
+            PrivilegedShellPlan.Route.BARE_SH ->
+                arrayOf("/system/bin/sh", "-c", command) to null
+        }
+
     /** bash if installed, else null (callers fall back to toybox sh). */
     fun bashExecutable(): File? {
         val bash = File(prefix, "bin/bash")

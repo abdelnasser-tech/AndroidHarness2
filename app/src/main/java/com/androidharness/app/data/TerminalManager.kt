@@ -356,13 +356,16 @@ class TerminalManager(
                 linuxEnv.ensureShellDeploy(shizuku)
             }
             val script = "cd \"\$HC_DIR\" && eval \"\$HC_CMD\"; ec=\$?; echo \"$marker:\$ec:\$PWD\""
-            val env = linuxEnv.tmpProcessEnv()
+            val deployed = shizuku.isTmpPrefixDeployed(expected)
+            val (argv, baseEnv) = linuxEnv.privilegedArgv(
+                script, deployed, router?.deviceAccess?.shizukuUid?.value)
+            val env = ((baseEnv?.mapNotNull {
+                val i = it.indexOf('=')
+                if (i > 0) it.substring(0, i) to it.substring(i + 1) else null
+            }?.toMap() ?: linuxEnv.tmpProcessEnv())
                 .plus("HC_DIR" to cwd.absolutePath)
-                .plus("HC_CMD" to cmd)
+                .plus("HC_CMD" to cmd))
                 .map { "${it.key}=${it.value}" }.toTypedArray()
-            val bash = "${linuxEnv.tmpPrefix}/bin/bash"
-            val useTmpBash = shizuku.isTmpPrefixDeployed(expected)
-            val argv = if (useTmpBash) arrayOf(bash, "-c", script) else arrayOf("/system/bin/sh", "-c", script)
             val res = shizuku.runPrivileged(argv, env, cwd.absolutePath, timeoutMs = 120_000, maxBytes = 60_000)
             if (res == null) {
                 appendLines(listOf("# Shizuku unavailable: dropped to app tier"))
