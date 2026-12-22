@@ -3274,15 +3274,19 @@ class AgentEngine(
                     outcome = completed
                     completed
                 } finally {
-                    beforeTexts.keys.forEach { path ->
-                        checkpointer.saveVersion(sessionId, checkpointWorkspace, route.path(path), "after ${call.name}",
-                            recordMissing = outcome?.ok == true && call.name in setOf("delete_file", "move_file", "apply_patch"))
+                    // Only the checkpoint save is non-cancellable: if the
+                    // turn is cancelled mid-tool, the tool itself aborts,
+                    // but the after-state of any file it touched is still
+                    // recorded for recovery.
+                    if (beforeTexts.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        beforeTexts.keys.forEach { path ->
+                            checkpointer.saveVersion(sessionId, checkpointWorkspace, route.path(path), "after ${call.name}",
+                                recordMissing = outcome?.ok == true && call.name in setOf("delete_file", "move_file", "apply_patch"))
+                        }
                     }
                 }
             }
-            // Native file writes and their durable recovery copies finish as
-            // one action even if the screen/task is paused during the write.
-            val raw = if (beforeTexts.isEmpty()) execute() else kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { execute() }
+            val raw = execute()
             raw.redacted()
         } catch (ce: CancellationException) {
             throw ce
