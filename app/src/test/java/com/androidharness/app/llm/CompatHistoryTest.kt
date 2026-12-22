@@ -58,6 +58,79 @@ class CompatHistoryTest {
         assertTrue(out.last().text.contains("result-a"))
     }
 
+    @Test fun `system and blank notices between calls and results do not break the exchange`() {
+        val notice = ChatMessage(role = Role.SYSTEM, text = "[Context compacted: earlier messages were summarized]")
+        val messages = listOf(
+            ChatMessage(role = Role.ASSISTANT, toolCalls = listOf(call("a"), call("b"))),
+            notice,
+            result("b"),
+            ChatMessage(role = Role.SYSTEM, text = "  "),
+            ChatMessage(role = Role.USER, text = ""),
+            result("a"),
+            ChatMessage(role = Role.USER, text = "next"),
+        )
+        val out = CompatHistory.normalize(messages)
+        // Structured exchange first, results in call order, the notice
+        // after it, blanks dropped, then the real user turn.
+        assertEquals(listOf("a", "b"), out.drop(1).take(2).map { it.toolCallId })
+        assertEquals(notice, out[3])
+        assertEquals("next", out[4].text)
+        assertEquals(5, out.size)
+    }
+
+    @Test fun `ephemeral insertion between call and result is held after the exchange`() {
+        val tail = ChatMessage(role = Role.USER, text = "<harness-context>todo</harness-context>", ephemeral = true)
+        val out = CompatHistory.normalize(listOf(
+            ChatMessage(role = Role.ASSISTANT, toolCalls = listOf(call("a"))), tail, result("a")))
+        assertEquals(listOf("a"), out.drop(1).take(1).map { it.toolCallId })
+        assertEquals(tail, out.last())
+    }
+
+    @Test fun `results are never pulled across a real user message`() {
+        val notice = ChatMessage(role = Role.SYSTEM, text = "notice")
+        val out = CompatHistory.normalize(listOf(
+            ChatMessage(role = Role.ASSISTANT, toolCalls = listOf(call("a"), call("b"))),
+            notice, result("a"),
+            ChatMessage(role = Role.USER, text = "stop, do this instead"),
+            result("b"),
+        ))
+        // The exchange downgrades with only the result before the user
+        // turn; the notice follows it, then the user turn, then the late
+        // result as recorded text. Nothing crosses the user message.
+        assertTrue(out.all { it.toolCalls.isEmpty() && it.role != Role.TOOL })
+        assertTrue(out[0].text.contains("result-a")); assertFalse(out[0].text.contains("result-b"))
+        assertEquals(notice, out[1])
+        assertEquals("stop, do this instead", out[2].text)
+        assertTrue(out[3].text.contains("result-b"))
+    }
+
+    @Test fun `foreign and duplicate results held while waiting become recorded text after a valid exchange`() {
+        val out = CompatHistory.normalize(listOf(
+            ChatMessage(role = Role.ASSISTANT, toolCalls = listOf(call("a"), call("b"))),
+            result("x"), result("a"), result("a"), result("b"),
+            ChatMessage(role = Role.SYSTEM, text = "after"),
+            result("y"),
+        ))
+        assertEquals(listOf("a", "b"), out.drop(1).take(2).map { it.toolCallId })
+        assertTrue(out[3].text.contains("result-x")); assertEquals(Role.USER, out[3].role)
+        assertTrue(out[4].text.contains("result-a")); assertEquals(Role.USER, out[4].role)
+        // Trailing notice and orphan after the complete exchange were
+        // not pulled into it and keep their order.
+        assertEquals("after", out[5].text)
+        assertTrue(out[6].text.contains("result-y"))
+    }
+
+    @Test fun `notice after a complete exchange keeps its exact place`() {
+        val notice = ChatMessage(role = Role.SYSTEM, text = "notice")
+        val messages = listOf(
+            ChatMessage(role = Role.ASSISTANT, toolCalls = listOf(call("a"))),
+            result("a"), notice, result("orphan"))
+        val out = CompatHistory.normalize(messages)
+        assertEquals(notice, out[2])
+        assertTrue(out[3].text.contains("result-orphan"))
+        assertEquals(1, out.count { it.toolCalls.isNotEmpty() })
+    }
+
     @Test fun `image delivery envelope is updated on every wire`() {
         val original = ChatMessage(Role.TOOL,
             """{"ok":false,"image_attached":false,"error":"not_in_current_context","available_image":{"attachment_id":"img_1"}}""",

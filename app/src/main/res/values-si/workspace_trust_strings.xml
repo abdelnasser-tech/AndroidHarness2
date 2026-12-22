@@ -34,4 +34,6 @@
     <string name="trust_forget">"මගේ පිළිතුරු අමතක කරන්න"</string>
     <string name="trust_changed_reload">"වින්‍යාසය වෙනස් විය. කිසිවකට ඉඩ දීමට පෙර නැවත සමාලෝචනය කරන්න."</string>
     <string name="trust_needs_approval">"ව්‍යාපෘති මෙවලම්වලට අනුමැතිය අවශ්‍යයි: %1$s. ඒවාට ඉඩ දීමට මෙම කතාබස විවෘත කරන්න, නැතහොත් වින්‍යාස සැකසුම්වල මෙම වැඩබිම තම මෙවලම් විශ්වාස කරන ආකාරය තෝරන්න."</string>
+    <string name="trust_health_unsupported">"සහාය නොදක්වයි"</string>
+    <string name="trust_health_failed">"අසාර්ථකයි"</string>
 </resources>

@@ -46,12 +46,12 @@ class FunctionalVisionTest {
     }
 
     @Test
-    fun `vision options carry the vision class and follow the retention toggle`() {
+    fun `vision options carry the vision class and never retain`() {
         val on = FunctionalVision.options(metaCacheRetention24h = true)
         assertEquals("vision", on.cacheClass)
         assertNull(on.cacheRoutingClass)
         assertEquals("vision", CacheDiagnostics(cacheClass = on.cacheClass).sanitized().cacheClass)
-        assertTrue(PromptCachePolicy.wantsRetention(on.cacheClass, on.metaCacheRetention24h))
+        assertFalse(PromptCachePolicy.wantsRetention(on.cacheClass, on.metaCacheRetention24h))
         val off = FunctionalVision.options(
             thinking = ThinkingLevel.HIGH, temperature = 0.1,
             maxOutputTokens = 99_999, metaCacheRetention24h = false,

@@ -14,6 +14,8 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import java.io.File
 import java.time.Instant
+import java.util.Collections
+import java.util.IdentityHashMap
 import java.util.Locale
 
 /**
@@ -113,6 +115,16 @@ object WorldBook {
      * re-billed everything after the old position uncached. After a
      * compaction shrinks history below the anchor, the insertion clamps
      * to the end, before [tail]. Entries are never persisted.
+     *
+     * An anchor that would land inside an assistant tool-call /
+     * tool-result exchange moves before the assistant tool-call message,
+     * never between the call and its results and never between results.
+     * Before, not after: the exchange start is fixed in the anchored
+     * history, while the end moves as results append during the run, so
+     * moving before is the cache-stable choice. An incomplete exchange
+     * at the end of the current history counts as inside for the same
+     * reason: inserting after a pending call would split it from the
+     * results that append next round and shift position then.
      */
     fun insertEphemeral(
         messages: List<ChatMessage>,
@@ -121,26 +133,102 @@ object WorldBook {
         anchorSize: Int,
     ): List<ChatMessage> {
         if (ephemeral.isEmpty()) return if (tail == null) messages else messages + tail
-        val out = messages.toMutableList()
-        // Largest index first (shallowest depth) so insertions do not
-        // shift the anchor-relative index of entries still to place;
-        // same-index entries insert in reverse so their authored order
-        // survives in the result.
-        ephemeral.withIndex()
-            .sortedWith(compareBy<IndexedValue<EphemeralInjection>> {
-                it.value.depth.coerceAtMost(MAX_EFFECTIVE_DEPTH)
-            }.thenByDescending { it.index })
-            .forEach { (_, injection) ->
-                val index = (anchorSize - injection.depth.coerceAtMost(MAX_EFFECTIVE_DEPTH))
-                    .coerceIn(0, out.size)
-                out.add(index, ChatMessage(
-                    role = if (injection.target == InjectionTarget.ASSISTANT) Role.ASSISTANT else Role.USER,
-                    text = "<harness-context>\n" + injection.text + "\n</harness-context>",
-                    ephemeral = true,
-                ))
+        val spans = toolExchangeSpans(messages)
+        fun adjustedIndex(injection: EphemeralInjection): Int {
+            var index = (anchorSize - injection.depth.coerceIn(0, MAX_EFFECTIVE_DEPTH))
+                .coerceIn(0, messages.size)
+            // Overlapping spans (a subagent inner exchange inside the
+            // parent call/result span) resolve to the earliest start.
+            while (true) {
+                val span = spans.filter { it.first < index && index < it.second }
+                    .minByOrNull { it.first } ?: break
+                index = span.first
             }
+            return index
+        }
+        val grouped = ephemeral.withIndex().groupBy { adjustedIndex(it.value) }
+        val out = mutableListOf<ChatMessage>()
+        for (index in 0..messages.size) {
+            // Entries landing on the same index keep deeper-first, then
+            // authored order, so adjustment never reorders them between
+            // rounds.
+            grouped[index].orEmpty()
+                .sortedWith(compareByDescending<IndexedValue<EphemeralInjection>> {
+                    it.value.depth.coerceIn(0, MAX_EFFECTIVE_DEPTH)
+                }.thenBy { it.index })
+                .forEach { (_, injection) ->
+                    out += ChatMessage(
+                        role = if (injection.target == InjectionTarget.ASSISTANT) {
+                            Role.ASSISTANT
+                        } else {
+                            Role.USER
+                        },
+                        text = "<harness-context>\n" + injection.text + "\n</harness-context>",
+                        ephemeral = true,
+                    )
+                }
+            if (index < messages.size) out += messages[index]
+        }
         tail?.let { out += it }
         return out
+    }
+
+    /**
+     * Tool-exchange spans as (assistant call index, end-exclusive index).
+     * The end is just past the last matching result; notices, foreign
+     * results, and subagent inner turns between call and results are
+     * inside the span. Collection stops at a real user or assistant
+     * turn, past which a result would be an orphan, not part of the
+     * exchange. An exchange still incomplete at the end of the history
+     * gets a sentinel end past the list, so an insertion at the very
+     * end counts as inside it and moves before the call instead of
+     * splitting it from results that have not appended yet.
+     */
+    private fun toolExchangeSpans(messages: List<ChatMessage>): List<Pair<Int, Int>> {
+        val spans = mutableListOf<Pair<Int, Int>>()
+        messages.forEachIndexed { start, message ->
+            if (message.role != Role.ASSISTANT || message.toolCalls.isEmpty()) {
+                return@forEachIndexed
+            }
+            val expected = message.toolCalls.map { it.id }.toSet()
+            val collected = mutableSetOf<String>()
+            var lastResult = -1
+            var boundary = messages.size
+            var index = start + 1
+            while (index < messages.size && collected.size < expected.size) {
+                val next = messages[index]
+                when {
+                    next.role == Role.TOOL && next.toolCallId in expected &&
+                        collected.add(next.toolCallId!!) -> lastResult = index
+                    isRealTurnBoundary(next) -> {
+                        boundary = index
+                        break
+                    }
+                    else -> Unit
+                }
+                index++
+            }
+            val end = when {
+                collected.size == expected.size -> lastResult + 1
+                boundary < messages.size -> boundary
+                else -> messages.size + 1
+            }
+            spans += start to end
+        }
+        return spans
+    }
+
+    /**
+     * A real user or assistant turn ends tool-result collection. System
+     * notices, ephemeral insertions, blank placeholders, and subagent
+     * inner turns (assistant rows carrying a parent toolCallId) do not.
+     */
+    private fun isRealTurnBoundary(message: ChatMessage): Boolean {
+        if (message.ephemeral || message.toolCallId != null) return false
+        if (message.role != Role.USER && message.role != Role.ASSISTANT) return false
+        val blankPlaceholder = message.text.isBlank() && message.toolCalls.isEmpty() &&
+            message.images.isEmpty() && message.thinking.isBlank() && message.artifact == null
+        return !blankPlaceholder
     }
 
     data class Template(val id: String, val label: String, val content: String)
@@ -253,36 +341,62 @@ object WorldBook {
 
     /**
      * Blocking read; callers run this on IO. Resolution order: the current
-     * workspace store, then each fallback candidate (App workspace, then the
-     * global user-skills store). A present but invalid store fails closed
-     * instead of silently falling through to a different book.
+     * workspace store, then each fallback candidate (App workspace, then
+     * the global user-skills store, then shared folders).
+     *
+     * A blank file, or a file that parses to zero entries, does not shadow
+     * a real store later in the order: it falls through to the next
+     * candidate. If every candidate is empty, the first empty candidate
+     * loads, preserving its source, display path, and file as the save
+     * target, so authoring writes back where the empty store already is
+     * instead of inventing a new location. A present but invalid or
+     * oversized store still fails closed wherever it sits in the order,
+     * including after an empty candidate: silently falling through to a
+     * different book would hide corruption in the store the user edits.
      */
     fun load(workspace: WorkspaceFs, fallbacks: List<Candidate> = emptyList()): LoadResult = try {
+        data class LoadCandidate(
+            val source: Source,
+            val displayPath: String,
+            val file: File?,
+            val length: Long,
+            val readText: () -> String,
+        )
+        val workspacePath = workspace.displayPath.trimEnd('/') + "/" + ENTRIES_PATH
         val node = workspace.resolve(ENTRIES_PATH)
-        when {
-            node.exists && node.isFile -> {
-                if (node.length > MAX_FILE_BYTES) LoadResult.Failed("entries.json is larger than 4 MB")
-                else LoadResult.Loaded(
-                    parse(node.readText()), Source.WORKSPACE,
-                    workspace.displayPath.trimEnd('/') + "/" + ENTRIES_PATH,
-                    workspace.shellRoot?.resolve(ENTRIES_PATH),
-                )
-            }
-            else -> {
-                val candidate = fallbacks.firstOrNull { it.file.isFile }
-                when {
-                    candidate == null -> LoadResult.Missing(
-                        (listOf(workspace.displayPath.trimEnd('/') + "/" + ENTRIES_PATH) +
-                            fallbacks.map { it.file.absolutePath }).distinct())
-                    candidate.file.length() > MAX_FILE_BYTES ->
-                        LoadResult.Failed("entries.json is larger than 4 MB")
-                    else -> LoadResult.Loaded(
-                        parse(candidate.file.readText()), candidate.source,
-                        candidate.file.absolutePath, candidate.file,
-                    )
-                }
-            }
+        val candidates = mutableListOf<LoadCandidate>()
+        if (node.exists && node.isFile) {
+            candidates += LoadCandidate(
+                Source.WORKSPACE, workspacePath,
+                workspace.shellRoot?.resolve(ENTRIES_PATH), node.length,
+            ) { node.readText() }
         }
+        fallbacks.filter { it.file.isFile }.forEach { candidate ->
+            candidates += LoadCandidate(
+                candidate.source, candidate.file.absolutePath,
+                candidate.file, candidate.file.length(),
+            ) { candidate.file.readText() }
+        }
+        var firstEmpty: LoadResult.Loaded? = null
+        var result: LoadResult? = null
+        for (candidate in candidates) {
+            if (candidate.length > MAX_FILE_BYTES) {
+                result = LoadResult.Failed("entries.json is larger than 4 MB")
+                break
+            }
+            val text = candidate.readText()
+            val book = if (text.isBlank()) Book() else parse(text)
+            val loaded = LoadResult.Loaded(
+                book, candidate.source, candidate.displayPath, candidate.file,
+            )
+            if (book.entries.isNotEmpty()) {
+                result = loaded
+                break
+            }
+            if (firstEmpty == null) firstEmpty = loaded
+        }
+        result ?: firstEmpty ?: LoadResult.Missing(
+            (listOf(workspacePath) + fallbacks.map { it.file.absolutePath }).distinct())
     } catch (e: Exception) {
         LoadResult.Failed(e.message?.lineSequence()?.firstOrNull()?.take(160) ?: "invalid JSON")
     }
@@ -436,8 +550,10 @@ object WorldBook {
      * only when their rendered text changes), dynamic system and user
      * entries ride the volatile tail, and assistant or at-depth entries
      * become ephemeral history insertions that are never persisted.
-     * Priority orders selection and rendering, higher first, so the cap
-     * drops low-priority entries first.
+     * Budget allocation gives each bucket a reserved share of the cap,
+     * seeds allocate before related entries, and priority orders within
+     * each class, higher first, so the cap drops low-priority related
+     * entries before the entries that actually matched.
      */
     fun match(
         book: Book,
@@ -498,7 +614,11 @@ object WorldBook {
             }
         }
         val selected = selectedIds.mapNotNull(byId::get).sortedWith(entryOrder)
-        return renderPlan(selected, reasons, maxChars)
+        // Identity, not id: a seed that is also reachable through related
+        // expansion keeps seed status for budget allocation.
+        val seedSet = Collections.newSetFromMap(IdentityHashMap<Entry, Boolean>())
+        seedSet.addAll(seeds)
+        return renderPlan(selected, reasons, maxChars, seedSet)
     }
 
     fun match(
@@ -669,15 +789,34 @@ object WorldBook {
         append(entry.content.trim()).append('\n')
     }
 
-    // Separate caps per bucket: dynamic tail and at-depth entries churn
-    // every round, so they get a smaller budget than the frozen
-    // always-active system text, and a flood of keyword matches can no
-    // longer starve the frozen bucket (or the reverse).
-    private const val FROZEN_CAP_CHARS = 4_000
-    private const val TAIL_CAP_CHARS = 3_000
-    private const val EPHEMERAL_CAP_CHARS = 2_000
+    // Reserved budget weights per bucket. Dynamic tail and at-depth
+    // entries churn every round, so they reserve less than the frozen
+    // always-active system text. Reservations are shares of maxChars
+    // (4:3:2), not independent caps: they sum to maxChars, so no bucket
+    // can starve another in the reserved pass, and whatever a bucket
+    // does not use is redistributed in a second pass.
+    private const val FROZEN_BUDGET_WEIGHT = 4
+    private const val TAIL_BUDGET_WEIGHT = 3
+    private const val EPHEMERAL_BUDGET_WEIGHT = 2
+
+    /**
+     * A truncated block must still carry this much entry content (or
+     * most of a short entry) to be worth injecting. A mid-cut fragment
+     * smaller than that is dropped whole instead of spending budget on
+     * a heading and a sliver, freeing the remainder for smaller entries.
+     */
+    private const val MIN_TRUNCATED_CONTENT_CHARS = 200
+    private const val MIN_TRUNCATED_NEAR_COMPLETE_CHARS = 40
 
     private enum class Bucket { FROZEN, TAIL, EPHEMERAL }
+
+    private enum class SectionKind { FROZEN_PREPEND, FROZEN_APPEND, TAIL, EPHEMERAL }
+
+    private data class SectionKey(
+        val kind: SectionKind,
+        val target: InjectionTarget = InjectionTarget.USER,
+        val depth: Int = 0,
+    )
 
     private fun bucketOf(entry: Entry): Bucket = when {
         entry.injectionTarget == InjectionTarget.SYSTEM && entry.always -> Bucket.FROZEN
@@ -686,81 +825,357 @@ object WorldBook {
         else -> Bucket.TAIL
     }
 
-    /**
-     * Allocate each bucket cap in priority order within the bucket, so a
-     * low-priority entry is dropped or truncated before a high-priority
-     * one. [maxChars] remains an overall ceiling across buckets.
-     */
-    private fun renderPlan(entries: List<Entry>, reasons: Map<String, String>, maxChars: Int): Match {
-        if (entries.isEmpty() || maxChars <= 0) return Match()
-        val bucketRemaining = mutableMapOf(
-            Bucket.FROZEN to minOf(FROZEN_CAP_CHARS, maxChars),
-            Bucket.TAIL to minOf(TAIL_CAP_CHARS, maxChars),
-            Bucket.EPHEMERAL to minOf(EPHEMERAL_CAP_CHARS, maxChars),
+    private fun sectionOf(entry: Entry): SectionKey = when (bucketOf(entry)) {
+        Bucket.FROZEN -> SectionKey(
+            if (entry.injectionPosition == InjectionPosition.PREPEND) {
+                SectionKind.FROZEN_PREPEND
+            } else {
+                SectionKind.FROZEN_APPEND
+            },
         )
-        // Overall ceiling across buckets, reserving room for section
-        // headers and the truncation marker as the shared cap did.
-        var overallRemaining = (maxChars - 512).coerceAtLeast(0)
-        var truncated = false
-        val frozenPrepend = mutableListOf<String>()
-        val frozenAppend = mutableListOf<String>()
-        val tailPrepend = mutableListOf<String>()
-        val tailSystem = mutableListOf<String>()
-        val tailAppend = mutableListOf<String>()
-        val ephemeralBlocks = linkedMapOf<Pair<InjectionTarget, Int>, MutableList<Pair<String, String>>>()
-        val kept = mutableListOf<Entry>()
-        for (entry in entries) {
-            var block = entryBlock(entry)
-            val bucket = bucketOf(entry)
-            val remaining = minOf(bucketRemaining.getValue(bucket), overallRemaining)
-            if (block.length > remaining) {
-                truncated = true
-                if (remaining < 200) continue
-                block = block.take(remaining)
+        Bucket.EPHEMERAL -> SectionKey(
+            SectionKind.EPHEMERAL, entry.injectionTarget, entry.injectionDepth,
+        )
+        Bucket.TAIL -> SectionKey(SectionKind.TAIL)
+    }
+
+    /** Block order inside the tail section: prepend, system, append. */
+    private fun tailRank(entry: Entry): Int = when {
+        entry.injectionTarget == InjectionTarget.SYSTEM -> 1
+        entry.injectionPosition == InjectionPosition.PREPEND -> 0
+        else -> 2
+    }
+
+    private fun sectionHeader(key: SectionKey): String =
+        if (key.kind == SectionKind.FROZEN_PREPEND || key.kind == SectionKind.FROZEN_APPEND) {
+            FROZEN_HEADER
+        } else {
+            HEADER
+        }
+
+    private fun sectionLabel(key: SectionKey): String = when (key.kind) {
+        SectionKind.FROZEN_PREPEND -> "[Frozen system prepend]"
+        SectionKind.FROZEN_APPEND -> "[Frozen system append]"
+        SectionKind.TAIL -> "[Volatile tail]"
+        SectionKind.EPHEMERAL -> "[Ephemeral " +
+            key.target.name.lowercase(Locale.ROOT) + " at depth " + key.depth + "]"
+    }
+
+    /**
+     * Fixed cost of emitting a section, charged to its bucket budget
+     * before any block: the section header, the preview label and its
+     * separator, and for ephemeral sections the harness-context wrapper
+     * added at insertion. The truncation marker is charged separately,
+     * only to sections that actually truncate. Charging all of this
+     * inside the budget is what lets the preview assemble whole
+     * sections within maxChars instead of hard-cutting the joined
+     * preview at maxChars and losing whichever bucket came last.
+     */
+    private fun sectionOverhead(key: SectionKey): Int =
+        sectionHeader(key).length + sectionLabel(key).length + 3 +
+            if (key.kind == SectionKind.EPHEMERAL) {
+                "<harness-context>\n".length + "\n</harness-context>".length
+            } else {
+                0
             }
-            bucketRemaining[bucket] = bucketRemaining.getValue(bucket) - block.length
-            overallRemaining -= block.length
-            kept += entry
-            when {
-                entry.injectionTarget == InjectionTarget.SYSTEM && entry.always &&
-                    entry.injectionPosition == InjectionPosition.PREPEND -> frozenPrepend += block
-                entry.injectionTarget == InjectionTarget.SYSTEM && entry.always -> frozenAppend += block
-                entry.injectionTarget == InjectionTarget.SYSTEM -> tailSystem += block
-                entry.injectionTarget == InjectionTarget.ASSISTANT ||
-                    entry.injectionPosition == InjectionPosition.AT_DEPTH ->
-                    ephemeralBlocks.getOrPut(entry.injectionTarget to entry.injectionDepth) {
-                        mutableListOf()
-                    } += entry.id to block
-                entry.injectionPosition == InjectionPosition.PREPEND -> tailPrepend += block
-                else -> tailAppend += block
+
+    /** Per-bucket reservations: weighted shares summing to [maxChars]. */
+    private fun bucketReservations(maxChars: Int): Map<Bucket, Int> {
+        val weights = listOf(
+            Bucket.FROZEN to FROZEN_BUDGET_WEIGHT,
+            Bucket.TAIL to TAIL_BUDGET_WEIGHT,
+            Bucket.EPHEMERAL to EPHEMERAL_BUDGET_WEIGHT,
+        )
+        val totalWeight = weights.sumOf { it.second }
+        val reservations = weights.associate { (bucket, weight) ->
+            bucket to (maxChars.toLong() * weight / totalWeight).toInt()
+        }.toMutableMap()
+        var remainder = maxChars - reservations.values.sum()
+        // Largest fractional share first, bucket order breaks ties, so
+        // the split is deterministic for every maxChars.
+        val byFraction = weights.sortedWith(
+            compareByDescending<Pair<Bucket, Int>> { maxChars.toLong() * it.second % totalWeight }
+                .thenBy { it.first.ordinal },
+        )
+        for ((bucket, _) in byFraction) {
+            if (remainder <= 0) break
+            reservations[bucket] = reservations.getValue(bucket) + 1
+            remainder--
+        }
+        return reservations
+    }
+
+    private class EntryPlan(
+        val entry: Entry,
+        val block: String,
+        val bucket: Bucket,
+        val section: SectionKey,
+        val seed: Boolean,
+    ) {
+        var allocated: Int = 0
+        val full: Boolean get() = allocated >= block.length
+        val needed: Int get() = block.length - allocated
+    }
+
+    private class SectionPlan(val key: SectionKey, val bucket: Bucket) {
+        val plans = mutableListOf<EntryPlan>()
+        var active: Boolean = false
+        var markerCharged: Boolean = false
+        val complete: Boolean get() = plans.all { it.full }
+        val truncated: Boolean get() = active && !complete
+    }
+
+    /** Block text cut to [allocated] chars, backing off a mid-word cut. */
+    private fun cutBlock(block: String, allocated: Int): String {
+        if (allocated >= block.length) return block
+        var candidate = block.take(allocated.coerceAtLeast(0))
+        if (candidate.isNotEmpty() && candidate.last().isHighSurrogate()) {
+            candidate = candidate.dropLast(1)
+        }
+        if (candidate.isNotEmpty() && !candidate.last().isWhitespace() &&
+            allocated < block.length && !block[allocated].isWhitespace()
+        ) {
+            val headingEnd = block.indexOf('\n', 1)
+            val lastSpace = candidate.lastIndexOfAny(charArrayOf(' ', '\n', '\t'))
+            if (lastSpace > headingEnd && candidate.length - lastSpace <= 80) {
+                candidate = candidate.substring(0, lastSpace)
             }
         }
-        fun section(header: String, blocks: List<String>): String =
-            if (blocks.isEmpty()) "" else (header + blocks.joinToString("")).trimEnd() +
-                if (truncated) TRUNCATION_MARKER else ""
-        val frozenPre = section(FROZEN_HEADER, frozenPrepend)
-        val frozenApp = section(FROZEN_HEADER, frozenAppend)
-        val tail = section(HEADER, tailPrepend + tailSystem + tailAppend)
-        val ephemeral = ephemeralBlocks.entries
-            .sortedWith(compareBy({ it.key.second }, { it.key.first.name }))
-            .map { (key, blocks) ->
-                EphemeralInjection(key.first, key.second,
-                    section(HEADER, blocks.map { it.second }), blocks.map { it.first })
+        return candidate
+    }
+
+    private fun usefulPartial(block: String, candidate: String): Boolean {
+        val headingEnd = block.indexOf('\n', 1)
+        if (headingEnd < 0) return false
+        val contentStart = headingEnd + 1
+        val fragment = candidate.trimEnd().length - contentStart
+        val contentLength = block.trimEnd().length - contentStart
+        if (fragment <= 0 || contentLength <= 0) return false
+        return fragment >= MIN_TRUNCATED_CONTENT_CHARS ||
+            (fragment >= MIN_TRUNCATED_NEAR_COMPLETE_CHARS && fragment * 4 >= contentLength * 3)
+    }
+
+    /**
+     * Allocate [entries] under [maxChars] with per-bucket reserved
+     * budgets. Seeds (always, keyword, regex matches) allocate before
+     * related-expansion entries in every pass, so a related flood
+     * cannot displace the entries that actually matched; priority
+     * orders within each class.
+     *
+     * Pass one spends each bucket's reservation only inside that
+     * bucket. Pass two redistributes what reservations left unused:
+     * pending seeds first, but never the share another bucket still
+     * needs for its related entries, then related entries from their
+     * own remaining reservation and finally from any global remainder.
+     * Section headers, preview labels, ephemeral wrappers, and
+     * truncation markers are all charged inside the budget, so the
+     * frozen, tail, and ephemeral texts and the joined preview each
+     * stay within [maxChars] with no final hard cut.
+     */
+    private fun renderPlan(
+        entries: List<Entry>,
+        reasons: Map<String, String>,
+        maxChars: Int,
+        seedSet: Set<Entry>,
+    ): Match {
+        if (entries.isEmpty() || maxChars <= 0) return Match()
+        val ordered = entries.sortedWith(entryOrder)
+        val plans = ordered.map { entry ->
+            EntryPlan(entry, entryBlock(entry), bucketOf(entry), sectionOf(entry), entry in seedSet)
+        }
+        val sections = linkedMapOf<SectionKey, SectionPlan>()
+        plans.forEach { plan ->
+            sections.getOrPut(plan.section) { SectionPlan(plan.section, plan.bucket) }
+                .plans += plan
+        }
+        val reservations = bucketReservations(maxChars)
+        val bucketSpent = Bucket.entries.associateWith { 0 }.toMutableMap()
+        var totalSpent = 0
+
+        fun charge(bucket: Bucket, delta: Int) {
+            bucketSpent[bucket] = bucketSpent.getValue(bucket) + delta
+            totalSpent += delta
+        }
+
+        // A marker reserved for a section that ended complete is unused
+        // budget; release it back to the redistribution pool.
+        fun releaseCompletedMarkers(): Int {
+            var freed = 0
+            sections.values.forEach { section ->
+                if (section.markerCharged && section.complete) {
+                    section.markerCharged = false
+                    charge(section.bucket, -TRUNCATION_MARKER.length)
+                    freed += TRUNCATION_MARKER.length
+                }
             }
-        val preview = buildString {
-            if (frozenPre.isNotBlank()) append("[Frozen system prepend]\n").append(frozenPre).append("\n\n")
-            if (frozenApp.isNotBlank()) append("[Frozen system append]\n").append(frozenApp).append("\n\n")
-            if (tail.isNotBlank()) append("[Volatile tail]\n").append(tail).append("\n\n")
-            ephemeral.forEach { injection ->
-                append("[Ephemeral ").append(injection.target.name.lowercase(Locale.ROOT))
-                    .append(" at depth ").append(injection.depth).append("]\n")
-                    .append(injection.text).append("\n\n")
+            return freed
+        }
+
+        /**
+         * Spend up to [cap] additional budget on [plan]: full block if
+         * it fits, else a useful partial, else nothing. Returns true
+         * when allocation grew. Completing a section waives (or
+         * releases) its marker charge, since a complete section emits
+         * no marker.
+         */
+        fun attempt(plan: EntryPlan, cap: Int): Boolean {
+            if (plan.full || cap <= 0) return false
+            val section = sections.getValue(plan.section)
+            val fixedDelta = if (section.active) 0 else sectionOverhead(plan.section)
+            val completesSection = section.plans.all { it === plan || it.full }
+            // A marker is charged unless this allocation actually
+            // completes the section: a lone partial block still emits
+            // the marker, and a full block in a section with other
+            // pending entries does too. Completing releases a marker
+            // charged earlier, and that release may fund the final
+            // chars of the completing block, but never a partial one.
+            val markerCharge = if (section.markerCharged) 0 else TRUNCATION_MARKER.length
+            val markerRelease = if (section.markerCharged && completesSection) {
+                TRUNCATION_MARKER.length
+            } else {
+                0
             }
-        }.trimEnd().take(maxChars)
+            val fullMarkerDelta = if (completesSection) -markerRelease else markerCharge
+            val fullAvailable = cap - fixedDelta - fullMarkerDelta
+            if (fullAvailable <= 0) return false
+            if (plan.needed <= fullAvailable) {
+                val delta = plan.needed + fixedDelta + fullMarkerDelta
+                plan.allocated = plan.block.length
+                section.active = true
+                if (fullMarkerDelta > 0) section.markerCharged = true
+                if (markerRelease > 0) section.markerCharged = false
+                charge(plan.bucket, delta)
+                return true
+            }
+            val available = cap - fixedDelta - markerCharge
+            if (available <= 0) return false
+            val candidate = cutBlock(plan.block, plan.allocated + available)
+            if (plan.allocated == 0 && !usefulPartial(plan.block, candidate)) return false
+            // An extension that does not change the clean-cut text only
+            // burns budget other entries could use.
+            if (plan.allocated > 0 &&
+                candidate.trimEnd().length <= cutBlock(plan.block, plan.allocated).trimEnd().length
+            ) {
+                return false
+            }
+            val delta = candidate.length - plan.allocated + fixedDelta + markerCharge
+            plan.allocated = candidate.length
+            section.active = true
+            if (markerCharge > 0) section.markerCharged = true
+            charge(plan.bucket, delta)
+            return true
+        }
+
+        fun attemptReserved(plan: EntryPlan): Boolean =
+            attempt(plan, reservations.getValue(plan.bucket) - bucketSpent.getValue(plan.bucket))
+
+        val seedPlans = plans.filter { it.seed }
+        val relatedPlans = plans.filter { !it.seed }
+
+        // Budget another bucket still needs for its related entries, up
+        // to its remaining reservation. Seed redistribution must not
+        // spend this: related entries keep their bucket's reservation
+        // even though seeds allocate first.
+        fun relatedReserveExcluding(bucket: Bucket): Int {
+            var reserve = 0
+            for (other in Bucket.entries) {
+                if (other == bucket) continue
+                val remainingReservation =
+                    (reservations.getValue(other) - bucketSpent.getValue(other)).coerceAtLeast(0)
+                if (remainingReservation == 0) continue
+                var demand = relatedPlans.filter { it.bucket == other && !it.full }
+                    .sumOf { it.needed }
+                sections.values.filter { it.bucket == other }.forEach { section ->
+                    if (section.plans.any { !it.seed && !it.full }) {
+                        if (!section.active) demand += sectionOverhead(section.key)
+                        if (!section.markerCharged) demand += TRUNCATION_MARKER.length
+                    }
+                }
+                reserve += minOf(remainingReservation, demand)
+            }
+            return reserve
+        }
+
+        // Pass one: seeds inside their bucket reservation.
+        seedPlans.forEach { attemptReserved(it) }
+        releaseCompletedMarkers()
+
+        // Pass two for seeds: redistribute unused reservations, keeping
+        // other buckets' related reserve intact. Related entries in a
+        // seed's own bucket are not protected from that seed.
+        var seedProgress = true
+        while (seedProgress) {
+            seedProgress = false
+            for (plan in seedPlans) {
+                if (plan.full) continue
+                val pool = maxChars - totalSpent - relatedReserveExcluding(plan.bucket)
+                if (attempt(plan, pool)) seedProgress = true
+            }
+            if (releaseCompletedMarkers() > 0) seedProgress = true
+        }
+
+        // Related entries take their bucket's remaining reservation,
+        // then a final redistribution loop gives any global remainder
+        // (including marker charges released by completed sections and
+        // related reserve that went unused) to pending seeds first,
+        // then pending related entries.
+        relatedPlans.forEach { attemptReserved(it) }
+        var progress = true
+        while (progress) {
+            progress = releaseCompletedMarkers() > 0
+            for (plan in seedPlans + relatedPlans) {
+                if (plan.full) continue
+                if (attempt(plan, maxChars - totalSpent)) progress = true
+            }
+        }
+
+        fun sectionText(section: SectionPlan): String {
+            if (!section.active) return ""
+            val blocks = section.plans.filter { it.allocated > 0 }
+                .sortedWith { a, b ->
+                    val rank = tailRank(a.entry).compareTo(tailRank(b.entry))
+                    if (rank != 0) rank else entryOrder.compare(a.entry, b.entry)
+                }
+                .map { cutBlock(it.block, it.allocated) }
+            if (blocks.isEmpty()) return ""
+            return (sectionHeader(section.key) + blocks.joinToString("")).trimEnd() +
+                if (section.truncated) TRUNCATION_MARKER else ""
+        }
+
+        val frozenPre = sections[SectionKey(SectionKind.FROZEN_PREPEND)]
+            ?.let(::sectionText).orEmpty()
+        val frozenApp = sections[SectionKey(SectionKind.FROZEN_APPEND)]
+            ?.let(::sectionText).orEmpty()
+        val tail = sections[SectionKey(SectionKind.TAIL)]?.let(::sectionText).orEmpty()
+        val ephemeralSections = sections.values
+            .filter { it.key.kind == SectionKind.EPHEMERAL && it.active }
+            .sortedWith(compareBy({ it.key.depth }, { it.key.target.name }))
+        val ephemeral = ephemeralSections.map { section ->
+            EphemeralInjection(
+                section.key.target, section.key.depth, sectionText(section),
+                section.plans.filter { it.allocated > 0 }.map { it.entry.id },
+            )
+        }
+        // Whole sections only; the budget already charged every label,
+        // header, wrapper, and marker, so this fits maxChars as joined.
+        val previewParts = mutableListOf<String>()
+        if (frozenPre.isNotBlank()) {
+            previewParts += sectionLabel(SectionKey(SectionKind.FROZEN_PREPEND)) + "\n" + frozenPre
+        }
+        if (frozenApp.isNotBlank()) {
+            previewParts += sectionLabel(SectionKey(SectionKind.FROZEN_APPEND)) + "\n" + frozenApp
+        }
+        if (tail.isNotBlank()) {
+            previewParts += sectionLabel(SectionKey(SectionKind.TAIL)) + "\n" + tail
+        }
+        ephemeralSections.forEach { section ->
+            previewParts += sectionLabel(section.key) + "\n" + sectionText(section)
+        }
+        val kept = plans.filter { it.allocated > 0 }.map { it.entry }
         return Match(
             entries = kept,
-            rendered = preview,
-            truncated = truncated,
+            rendered = previewParts.joinToString("\n\n"),
+            truncated = plans.any { !it.full },
             reasons = reasons.filterKeys { id -> kept.any { it.id == id } },
             frozenPrepend = frozenPre,
             frozenAppend = frozenApp,

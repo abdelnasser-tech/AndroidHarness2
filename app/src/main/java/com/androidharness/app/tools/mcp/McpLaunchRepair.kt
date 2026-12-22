@@ -49,6 +49,24 @@ object McpLaunchRepair {
             notes += note
         }
 
+        // A bundle that declares its own published package often pins the
+        // version it was written against (rea-agents@7.1.0). When the plugin
+        // updates and the bundle is newer than the pin, the pin is stale:
+        // running it keeps the old release alive silently, however current
+        // the plugin claims to be. Rewrite it to the bundle's own version.
+        if (root != null && current.command.substringAfterLast('/') == "npx") {
+            val pkg = readJson(root.resolve("package.json"))
+            val name = pkg?.get("name")?.jsonPrimitive?.contentOrNull?.takeIf { packageName.matches(it) }
+            val version = pkg?.get("version")?.jsonPrimitive?.contentOrNull?.takeIf { packageVersion.matches(it) }
+            if (name != null && version != null) {
+                val (args, note) = refreshPinnedSpec(current.args, name, version)
+                if (note != null) {
+                    current = current.copy(args = args)
+                    notes += note
+                }
+            }
+        }
+
         val command = current.command.substringAfterLast('/')
         // npx github:... without -y can hang on an install prompt with no TTY.
         if (command == "npx" && current.args.any { it.startsWith("github:") } && "-y" !in current.args) {
@@ -84,12 +102,54 @@ object McpLaunchRepair {
         // form, or the plugin came from npm. Guessing a registry package
         // breaks plugins that are GitHub-only, such as episodic-memory and
         // private-journal-mcp, which have no published npm package.
-        val fallbackArgs = declaredNpxArgs(bundle, name)
+        val declaredArgs = declaredNpxArgs(bundle, name)
             ?: if (originKind == "npm") listOf("-y", "$name@$version") else null
             ?: return Result(current, notes.joinToString(" ").takeIf(String::isNotBlank))
+        // The declared form may pin the release it was written against;
+        // the bundle in hand is the version that should run.
+        val (fallbackArgs, pinNote) = refreshPinnedSpec(declaredArgs, name, version)
+        pinNote?.let { notes += it }
         val reason = if (scriptMissing) "launcher script is missing" else "source bundle has no built dist runtime"
         notes += "Plugin MCP $reason, so the published $name@$version npm package will run instead."
         return Result(current.copy(command = "npx", args = fallbackArgs), notes.joinToString(" "))
+    }
+
+    /**
+     * Rewrites a pinned `name@oldVersion` npx spec to [bundleVersion] when
+     * the installed bundle is newer than the pin, returning the args and a
+     * plain note. A pin at or ahead of the bundle, a bare name, a dist-tag
+     * such as `latest`, and other packages' specs are left exactly as
+     * declared. Shared by install-time adaptation and load-time repair so
+     * an updated plugin never silently keeps running its previous release.
+     */
+    fun refreshPinnedSpec(args: List<String>, packageName: String, bundleVersion: String): Pair<List<String>, String?> {
+        if (!packageVersion.matches(bundleVersion)) return args to null
+        var note: String? = null
+        val refreshed = args.map { arg ->
+            val pin = arg.removePrefix("$packageName@").takeIf { it != arg && packageVersion.matches(it) }
+            if (pin != null && compareVersions(bundleVersion, pin) > 0) {
+                note = "Updated the pinned $packageName@$pin spec to $packageName@$bundleVersion, " +
+                    "the installed plugin's version, so it does not keep running the old release."
+                "$packageName@$bundleVersion"
+            } else arg
+        }
+        return refreshed to note
+    }
+
+    /** Numeric dotted-version comparison; a release beats its own prereleases. */
+    internal fun compareVersions(a: String, b: String): Int {
+        fun core(v: String) = v.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        val x = core(a); val y = core(b)
+        for (i in 0 until maxOf(x.size, y.size)) {
+            val c = (x.getOrNull(i) ?: 0).compareTo(y.getOrNull(i) ?: 0)
+            if (c != 0) return c
+        }
+        val aPre = '-' in a; val bPre = '-' in b
+        return when {
+            aPre == bPre -> 0
+            aPre -> -1
+            else -> 1
+        }
     }
 
     /**

@@ -27,10 +27,13 @@ data class McpStoredStatus(
 )
 
 /**
- * Pure decision logic for startup auto-reconnect: reconnect exactly the
- * enabled app-side servers that connected successfully before. A past
+ * Pure decision logic for startup auto-reconnect and foreground warming:
+ * every enabled app-side server warms, whether or not it has connected
+ * before, so its tools are ready before the first run instead of appearing
+ * on the next one and changing the tool snapshot between runs. A past
  * failure never disqualifies a server, networks come up after the app
- * does, and a fresh attempt each launch is the whole point.
+ * does, and a fresh attempt each launch is the whole point. Only a
+ * terminal unsupported verdict keeps a server down.
  */
 object McpReconnectPolicy {
 
@@ -119,14 +122,17 @@ object McpReconnectPolicy {
     suspend fun awaitInFlight(jobs: Collection<kotlinx.coroutines.Job>, graceMs: Long = CONNECT_GRACE_MS): Boolean =
         jobs.isEmpty() || kotlinx.coroutines.withTimeoutOrNull(graceMs) { jobs.joinAll(); true } == true
 
-    /** Enabled, previously-connected servers to reconnect at startup. Unsupported servers stay down. */
+    /**
+     * Enabled servers to warm at startup and on foreground. A server that
+     * has never connected yet (just installed, first launch after adding
+     * it, or a background process start with no activity) warms too;
+     * unsupported servers stay down until manually retried.
+     */
     fun candidates(
         servers: List<McpServerConfig>,
         stored: Map<String, McpStoredStatus>,
     ): List<McpServerConfig> = servers.filter {
-        it.enabled && stored[it.name]?.let { status ->
-            status.connectedAtMs > 0 && status.unsupportedReason.isBlank()
-        } == true
+        it.enabled && stored[it.name]?.unsupportedReason.isNullOrBlank()
     }
 
     /**

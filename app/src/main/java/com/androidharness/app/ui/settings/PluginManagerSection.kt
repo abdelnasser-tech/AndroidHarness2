@@ -428,9 +428,13 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                     catch (e: Exception) { error = e.message }
                                 } }, enabled = !busy) { Text(stringResource(R.string.pm_settings)) }
                                 if (record.origin.kind !in setOf("archive", "folder")) {
-                                    if (record.id in updates) FilledTonalButton(onClick = { prepare(record.origin, record) }, enabled = !busy) {
+                                    // Update resolves the moving target, not
+                                    // an exact-version install pin that can
+                                    // only ever return the same release.
+                                    val updateOrigin = PluginAutoUpdatePolicy.updateOrigin(record.origin)
+                                    if (record.id in updates) FilledTonalButton(onClick = { prepare(updateOrigin, record) }, enabled = !busy) {
                                         Icon(Icons.Rounded.Upgrade, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.pm_update))
-                                    } else TextButton(onClick = { prepare(record.origin, record) }, enabled = !busy) { Text(stringResource(R.string.pm_update)) }
+                                    } else TextButton(onClick = { prepare(updateOrigin, record) }, enabled = !busy) { Text(stringResource(R.string.pm_update)) }
                                 }
                                 IconButton(onClick = { deleting = record }, enabled = !busy) {
                                     Icon(Icons.Rounded.DeleteOutline, stringResource(R.string.pm_uninstall_named, record.name))

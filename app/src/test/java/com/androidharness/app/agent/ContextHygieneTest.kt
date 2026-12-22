@@ -240,6 +240,44 @@ class ContextHygieneTest {
         assertEquals("fresh", out[2].text)
     }
 
+    @Test
+    fun `forModel scales stale thresholds with the context window and defaults to legacy`() {
+        val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
+            ChatMessage(role = Role.TOOL, text = "keep-$i", toolCallId = "n$i", toolName = "grep")
+        }
+        val history = (1..8).map { dump(it) } + recent +
+            ChatMessage(role = Role.USER, text = "next thing")
+        // Unknown window (the default) keeps the legacy 120k mark.
+        assertEquals(5, ContextHygiene.forModel(history).count { it.text.contains("truncated") })
+        assertEquals(5, ContextHygiene.forModel(history, contextTokens = 0)
+            .count { it.text.contains("truncated") })
+        // A known 1M window scales the mark to 600k: nothing rewrites.
+        val scaled = ContextHygiene.forModel(history, contextTokens = 1_000_000)
+        assertEquals(0, scaled.count { it.text.contains("truncated") })
+        assertEquals(history.map { it.text }, scaled.map { it.text })
+    }
+
+    @Test
+    fun `forModel threads mid-turn deferral for truncation and image eviction`() {
+        val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
+            ChatMessage(role = Role.TOOL, text = "keep-$i", toolCallId = "n$i", toolName = "grep")
+        }
+        val dumps = (1..8).map { dump(it) } + recent +
+            ChatMessage(role = Role.USER, text = "next thing")
+        // Deferred mid-turn pass rewrites nothing below the hard ceiling,
+        // even at the legacy thresholds; the boundary pass batches once.
+        val deferred = ContextHygiene.forModel(dumps, deferToolTruncation = true)
+        assertEquals(0, deferred.count { it.text.contains("truncated") })
+        assertEquals(5, ContextHygiene.forModel(deferred).count { it.text.contains("truncated") })
+        // Image eviction defers the same way through forModel.
+        val count = 2 + ContextHygiene.IMAGE_STEP
+        val images = (1..count).map { imgTool(it) } +
+            ChatMessage(role = Role.USER, text = "next thing")
+        assertEquals(count, ContextHygiene.forModel(images, deferImageEviction = true)
+            .sumOf { it.imageData.size })
+        assertEquals(2, ContextHygiene.forModel(images).sumOf { it.imageData.size })
+    }
+
     private fun imgTool(i: Int, base64Chars: Int = 8) = ChatMessage(
         role = Role.TOOL, text = "result $i", toolCallId = "c$i",
         toolName = "read_image",

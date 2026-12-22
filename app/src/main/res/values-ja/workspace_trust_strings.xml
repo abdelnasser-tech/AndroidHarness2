@@ -34,4 +34,6 @@
     <string name="trust_forget">"回答を忘れる"</string>
     <string name="trust_changed_reload">"構成が変更されました。許可する前に再度確認してください。"</string>
     <string name="trust_needs_approval">"プロジェクトのツールの承認が必要です: %1$s。このチャットを開いて許可するか、構成設定でこのワークスペースの信頼方法を選んでください。"</string>
+    <string name="trust_health_unsupported">"未対応"</string>
+    <string name="trust_health_failed">"失敗"</string>
 </resources>

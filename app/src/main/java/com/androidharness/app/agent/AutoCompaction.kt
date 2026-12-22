@@ -235,6 +235,15 @@ internal object AutoCompaction {
             roles.getOrNull(messageTokens.size - count) == com.androidharness.app.core.Role.TOOL) {
             count++
         }
+        // Cap can leave tail starting with tool result when older must
+        // stay non-empty; move boundary past results instead.
+        if (count >= messageTokens.size && messageTokens.size > 1) {
+            count = messageTokens.size - 1
+            while (count > 0 &&
+                roles.getOrNull(messageTokens.size - count) == com.androidharness.app.core.Role.TOOL) {
+                count--
+            }
+        }
         return count
     }
 

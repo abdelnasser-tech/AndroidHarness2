@@ -72,6 +72,44 @@ class SideQuestionTest {
     }
 
     @Test
+    fun `notices between calls and results pair matching results and stay after placeholders`() {
+        val notice = ChatMessage(role = Role.SYSTEM, text = "[Context compacted: summarized]")
+        val blank = ChatMessage(role = Role.USER, text = "")
+        // One result arrived past the notice; the other is still pending.
+        val closed = SideQuestion.closePendingCalls(listOf(user, assistant, notice, blank, result("b")))
+        assertEquals(listOf(user, assistant), closed.take(2))
+        assertEquals(listOf("a", "b"), closed.drop(2).take(2).map { it.toolCallId })
+        assertEquals(SideQuestion.PENDING_RESULT, closed[2].text)
+        assertEquals("done b", closed[3].text)
+        // Held notices are preserved after the exchange, in order.
+        assertEquals(listOf(notice, blank), closed.drop(4))
+    }
+
+    @Test
+    fun `closed exchange with interleaved notices passes through untouched`() {
+        val notice = ChatMessage(role = Role.SYSTEM, text = "notice")
+        val tail = ChatMessage(role = Role.USER, text = "<harness-context>x</harness-context>", ephemeral = true)
+        val messages = listOf(user, assistant, notice, result("a"), tail, result("b"),
+            ChatMessage(role = Role.USER, text = "next"))
+        assertSame(messages, SideQuestion.closePendingCalls(messages))
+    }
+
+    @Test
+    fun `late result across a real user turn is not pulled into the exchange`() {
+        val notice = ChatMessage(role = Role.SYSTEM, text = "notice")
+        val next = ChatMessage(role = Role.USER, text = "next")
+        val closed = SideQuestion.closePendingCalls(
+            listOf(user, assistant, notice, result("a"), next, result("b")))
+        // Placeholder for b inside the exchange, notice after it, then
+        // the user turn and the late result exactly where they were.
+        assertEquals(listOf("a", "b"), closed.drop(2).take(2).map { it.toolCallId })
+        assertEquals(SideQuestion.PENDING_RESULT, closed[3].text)
+        assertEquals(notice, closed[4])
+        assertSame(next, closed[5])
+        assertEquals("done b", closed[6].text)
+    }
+
+    @Test
     fun `warm requests append the question after the unchanged prefix`() {
         val prefix = listOf(user, assistant, result("a"), result("b"))
         val request = SideQuestion.requestMessages(context(prefix), "  Why Room?  ")

@@ -46,7 +46,15 @@ internal fun WorkspaceTrustDialog(
                         },
                         verticalAlignment = Alignment.Top,
                     ) {
-                        Checkbox(checked = checked, onCheckedChange = null, enabled = !trustAll, modifier = Modifier.padding(12.dp))
+                        // Trusting everything disables each box; a checked
+                        // box keeps the full accent instead of disabled grey,
+                        // which reads as unticked.
+                        Checkbox(checked = checked, onCheckedChange = null, enabled = !trustAll, modifier = Modifier.padding(12.dp),
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = MaterialTheme.colorScheme.primary,
+                                checkmarkColor = MaterialTheme.colorScheme.onPrimary,
+                                disabledCheckedColor = MaterialTheme.colorScheme.primary,
+                            ))
                         Column(Modifier.weight(1f).padding(top = 10.dp, bottom = 6.dp)) {
                             Text(prompt.item.name, style = MaterialTheme.typography.titleSmall)
                             Text(trustItemSummary(prompt), style = MaterialTheme.typography.labelMedium,

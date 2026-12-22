@@ -76,7 +76,11 @@ class MainActivity : AppCompatActivity() {
         container = (application as HarnessApp).container
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                container.mcp.reconnectBackground()
+                // Warm global and globally installed plugin MCP servers
+                // for the current workspace, so their tools are ready
+                // before the first run instead of appearing on the next.
+                val workspace = runCatching { container.workspace.current.first() }.getOrNull()
+                container.mcp.reconnectBackground(workspace)
                 kotlinx.coroutines.delay(2_000)
                 container.updates.checkOnForeground()
             }

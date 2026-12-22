@@ -34,4 +34,6 @@
     <string name="trust_forget">"نسيان إجاباتي"</string>
     <string name="trust_changed_reload">"تغيّر التكوين. راجعه مرة أخرى قبل السماح بأي شيء."</string>
     <string name="trust_needs_approval">"أدوات المشروع تحتاج إلى موافقة: %1$s. افتح هذه الدردشة للسماح بها، أو اختر كيف تثق مساحة العمل هذه بأدواتها في إعدادات التكوين."</string>
+    <string name="trust_health_unsupported">"غير مدعوم"</string>
+    <string name="trust_health_failed">"فشل"</string>
 </resources>

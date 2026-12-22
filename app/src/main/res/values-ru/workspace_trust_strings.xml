@@ -34,4 +34,6 @@
     <string name="trust_forget">"Забыть мои ответы"</string>
     <string name="trust_changed_reload">"Конфигурация изменилась. Проверьте её снова, прежде чем что-то разрешать."</string>
     <string name="trust_needs_approval">"Инструменты проекта требуют подтверждения: %1$s. Откройте этот чат, чтобы разрешить их, или выберите в настройках конфигурации, как это рабочее пространство доверяет своим инструментам."</string>
+    <string name="trust_health_unsupported">"Не поддерживается"</string>
+    <string name="trust_health_failed">"Сбой"</string>
 </resources>

@@ -23,6 +23,14 @@ import kotlinx.serialization.json.JsonObject
  * tool calls, images, thinking, or native state are dropped: several
  * wires reject empty content blocks, and a compaction placeholder must
  * not turn into a second system message or an empty turn.
+ *
+ * A notice persisted or injected between an assistant tool call and its
+ * results (a compaction notice, another system note, an ephemeral
+ * harness insertion, or a blank placeholder) does not break the
+ * exchange: matching results are collected past it and the notice is
+ * emitted after the whole exchange, in its original relative order.
+ * Collection stops at a real user or assistant message, so a result is
+ * never reordered across a real turn to pair with an earlier call.
  */
 internal object CompatHistory {
     fun normalize(rawMessages: List<ChatMessage>): List<ChatMessage> {
@@ -40,7 +48,32 @@ internal object CompatHistory {
             val m = messages[i++]
             if (m.role == Role.ASSISTANT && m.toolCalls.isNotEmpty()) {
                 val results = mutableListOf<ChatMessage>()
-                while (i < messages.size && messages[i].role == Role.TOOL) results += messages[i++]
+                // Notices and foreign or duplicate results found while
+                // still waiting for a matching result, in original order.
+                val held = mutableListOf<ChatMessage>()
+                val expected = m.toolCalls.map { it.id }.toSet()
+                val collected = mutableSetOf<String>()
+                // Stop as soon as every call is paired: trailing notices
+                // and orphans after a complete exchange keep their exact
+                // place instead of being pulled into it.
+                while (i < messages.size && collected.size < expected.size) {
+                    val next = messages[i]
+                    when {
+                        next.role == Role.TOOL && next.toolCallId in expected &&
+                            next.toolCallId !in collected -> {
+                            results += next
+                            collected += next.toolCallId!!
+                        }
+                        next.role == Role.TOOL -> held += next
+                        // Blank placeholders are dropped wherever they sit.
+                        isBlankPlaceholder(next) -> Unit
+                        isHeldNotice(next) -> held += next
+                        // A real user or assistant turn ends the exchange:
+                        // later results are orphans, never pulled across it.
+                        else -> break
+                    }
+                    i++
+                }
                 val ids = m.toolCalls.map { it.id }
                 val valid = ids.all { it.isNotBlank() && it !in seen } && ids.distinct().size == ids.size &&
                     m.toolCalls.all { it.name.isNotBlank() && runCatching { Json.parseToJsonElement(it.argumentsJson) is JsonObject }.getOrDefault(false) } &&
@@ -57,6 +90,7 @@ internal object CompatHistory {
                     // result set is one more generic 400 cause.
                     val byId = results.associateBy { it.toolCallId }
                     ids.forEach { id -> byId[id]?.let { out += it } }
+                    out += held.map { if (it.role == Role.TOOL) recordedResult(it) else it }
                 } else {
                     out += m.copy(
                         toolCalls = emptyList(),
@@ -77,11 +111,10 @@ internal object CompatHistory {
                             imageData = images,
                         )
                     }
+                    out += held.map { if (it.role == Role.TOOL) recordedResult(it) else it }
                 }
             } else if (m.role == Role.TOOL) {
-                out += m.copy(role = Role.USER, toolCallId = null, toolName = null,
-                    generation = m.generation.copy(state = null),
-                    text = "[Recorded ${m.toolName ?: "tool"} result from earlier activity]\n${m.text}")
+                out += recordedResult(m)
             } else if (isBlankPlaceholder(m)) {
                 // Dropped, see class doc. A blank ephemeral tail goes too:
                 // it would serialize as an empty final user turn.
@@ -91,8 +124,25 @@ internal object CompatHistory {
         return out
     }
 
-    private fun isBlankPlaceholder(m: ChatMessage): Boolean =
+    private fun recordedResult(m: ChatMessage): ChatMessage =
+        m.copy(role = Role.USER, toolCallId = null, toolName = null,
+            generation = m.generation.copy(state = null),
+            text = "[Recorded ${m.toolName ?: "tool"} result from earlier activity]\n${m.text}")
+
+    internal fun isBlankPlaceholder(m: ChatMessage): Boolean =
         m.text.isBlank() && m.toolCalls.isEmpty() && m.imageData.isEmpty() &&
             m.thinking.isBlank() && m.generation.state == null && m.artifact == null &&
             m.role != Role.TOOL
+
+    /**
+     * A message that may sit between a tool call and its results without
+     * ending the exchange: a system notice or an ephemeral harness
+     * insertion, never a real user or assistant turn. Shared with
+     * SideQuestion.closePendingCalls so both layers tolerate exactly the
+     * same adjacency. Blank placeholders are handled separately because
+     * this layer drops them while the side-question layer preserves them.
+     */
+    internal fun isHeldNotice(m: ChatMessage): Boolean =
+        m.toolCalls.isEmpty() && m.role != Role.TOOL && !isBlankPlaceholder(m) &&
+            (m.role == Role.SYSTEM || m.ephemeral)
 }

@@ -34,4 +34,6 @@
     <string name="trust_forget">"Antworten vergessen"</string>
     <string name="trust_changed_reload">"Konfiguration geändert. Prüfe sie erneut, bevor du etwas erlaubst."</string>
     <string name="trust_needs_approval">"Projektwerkzeuge brauchen eine Freigabe: %1$s. Öffne diesen Chat, um sie zu erlauben, oder wähle in den Konfigurationseinstellungen, wie dieser Arbeitsbereich seinen Werkzeugen vertraut."</string>
+    <string name="trust_health_unsupported">"Nicht unterstützt"</string>
+    <string name="trust_health_failed">"Fehlgeschlagen"</string>
 </resources>

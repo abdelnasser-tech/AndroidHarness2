@@ -46,6 +46,8 @@ data class SystemKeyInputs(
     val agentContextEnabled: Boolean,
     /** Hash of always-active system-targeted worldbook text in the snapshot. */
     val worldBookSystemHash: String = "",
+    /** Hash of exact inserted bodies (AGENTS/memory/repo/skills/routing). */
+    val bodiesHash: String = "",
 )
 
 /**
@@ -218,6 +220,29 @@ class FrozenSystemCache(
             generations[sessionId] = (generations[sessionId] ?: 0L) + 1
         }
         dir?.let { runCatching { sessionDir(it, sessionId).deleteRecursively() } }
+    }
+
+    /** Clone all entries to a fresh session id (fork/copy). Never overwrites. */
+    fun copySession(fromId: String, toId: String): Boolean {
+        synchronized(lock) {
+            if (entries.containsKey(toId)) return false
+            entries[fromId]?.let { entries[toId] = LinkedHashMap(it) }
+        }
+        val root = dir ?: return entries.containsKey(toId)
+        return runCatching {
+            val from = sessionDir(root, fromId)
+            val to = sessionDir(root, toId)
+            if (!from.isDirectory || to.exists()) return@runCatching entries.containsKey(toId)
+            to.mkdirs()
+            var copied = false
+            from.listFiles()?.filter { ENTRY_NAME.matches(it.name) || it.name == LAST_USED_NAME }
+                ?.forEach { src ->
+                    val dst = File(to, src.name)
+                    if (!dst.exists()) { src.copyTo(dst); copied = true }
+                }
+            if (!copied) to.delete()
+            copied || entries.containsKey(toId)
+        }.getOrDefault(false)
     }
 
     fun invalidateAll() {
@@ -424,6 +449,7 @@ class FrozenSystemCache(
                 inputs.workspaceDisplayPath, inputs.searchDepth, inputs.imageFrequency,
                 inputs.conversationHash, inputs.settingsHash,
                 inputs.agentContextEnabled.toString(), inputs.worldBookSystemHash,
+                inputs.bodiesHash,
             )
             return sha256(fields.joinToString("") { "${it.length}:${it};" })
         }

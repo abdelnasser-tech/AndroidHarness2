@@ -14,9 +14,12 @@ import java.util.Collections
  * the tag). Adapted from PR #78 Step 0.
  *
  * Logs per request: system section hashes, tool-list hash, message hashes,
- * and the first element that changed vs the previous request in the session
- * (firstDiff=system§…, tools, toolsAppend, msg[N], append, msgCount,
- * compaction, shrink, imageEvicted, or a firstRequest label). Usage lines
+ * and every element that changed vs the previous request in the session as
+ * a composite firstDiff label of at most five '+'-joined numeric components
+ * (system[i], systemCount(a->b), tools[i], toolsAppend(a->b), msg[N](ROLE),
+ * msgCount(a->b), append(+n), params, key, strip), optionally wrapped by a
+ * change label (compaction, shrink, imageEvicted) or a firstRequest label
+ * that keeps the underlying diff beside it instead of replacing it. Usage lines
  * add cached/input and hit%. No prompt text, user data, or credentials are
  * logged, only truncated SHA-256 hashes and counts.
  *
@@ -24,7 +27,7 @@ import java.util.Collections
  * - Only the stable history is snapshotted. Ephemeral volatile-tail
  *   messages are stripped before hashing and diffing, so a changed tail
  *   can never masquerade as a history rewrite, and a strict-prefix
- *   extension diffs as "append", not as a mutation at the tail index.
+ *   extension diffs as "append(+n)", not as a mutation at the tail index.
  * - Kinds are separate slots. A keepalive ping diffs against the main
  *   snapshot but never overwrites it, in memory or on disk, so the next
  *   main request still diffs against the last main request actually sent.
@@ -33,8 +36,14 @@ import java.util.Collections
  *   the first record). The diff is then computed against the last request
  *   before the superseded record, not against a list that never went out.
  * - A caller that knows why early history was rewritten passes
- *   changeLabel (compaction, shrink, imageEvicted); it replaces the
- *   generic msg[N] or tools label, but never a truthful none or append.
+ *   changeLabel (compaction, shrink, imageEvicted); it wraps the diff
+ *   (shrink+msg[1](TOOL)) instead of replacing it, and is omitted when
+ *   the diff is only none, append, or a params/key/strip change, so a
+ *   label can never turn a stable prefix into a rewrite alarm.
+ * - [prepare] is read-only and returns a [Pending] carrying the label;
+ *   [commit] advances the slot, request count, last diff, and (main
+ *   only) the persisted snapshot, exactly once per Pending. [record]
+ *   is commit(prepare(...)) for callers that send immediately.
  *
  * Hash reconciliation (K5 vs K10): this diagnostic snapshot hashes tools
  * in wire order, names included, because it must detect any byte change
@@ -57,7 +66,19 @@ object CachePrefixLogger {
         val systemHash: String = "",
         /** Per-tool hashes in wire order; empty for legacy snapshots. */
         val toolHashes: List<String> = emptyList(),
-    )
+        /**
+         * Params, effective cache-key, and effective strip hashes from
+         * [com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes].
+         * Empty fields are unknown (legacy 7-column rows, callers that
+         * supply no hashes) and suppress that diff component.
+         */
+        val requestHashes: CacheDiagnostics.RequestHashes =
+            CacheDiagnostics.RequestHashes(),
+    ) {
+        val paramsHash: String get() = requestHashes.paramsHash
+        val keyHash: String get() = requestHashes.keyHash
+        val stripHash: String get() = requestHashes.stripHash
+    }
 
     /**
      * One kind's slot for a session. [previous] is the snapshot before
@@ -97,23 +118,62 @@ object CachePrefixLogger {
         runCatching {
             if (!file.exists()) return
             file.readLines().take(64).forEach { line ->
-                val parts = line.split("\t")
-                // Only the current 7-column format. Legacy rows hashed the
-                // ephemeral tail into the message list, so diffing against
-                // one would invent a history mutation; dropping the row
-                // yields an honest firstRequestNoSnapshot instead.
-                if (parts.size != 7) return@forEach
-                val sessionHash = parts[0].takeIf { it.matches(Regex("[0-9a-f]{16}")) } ?: return@forEach
-                persisted[sessionHash] = Snapshot(
-                    sections = parts[3].split(",").filter { it.isNotBlank() }.map { "" to it },
-                    toolsHash = parts[2],
-                    messageHashes = parts[4].split(",").filter { it.isNotBlank() }.take(2000),
-                    identityHash = parts[1],
-                    systemHash = parts[5],
-                    toolHashes = parts[6].split(",").filter { it.isNotBlank() }.take(2000),
-                )
+                val (sessionHash, snapshot) = decodePersisted(line) ?: return@forEach
+                persisted[sessionHash] = snapshot
             }
         }
+    }
+
+    /**
+     * One persisted main snapshot as a TSV row. The eighth column carries
+     * the params, key, and strip hashes comma-joined; the first seven
+     * columns are the previous format, unchanged, so a downgrade reads
+     * the row as a legacy snapshot instead of losing it entirely.
+     */
+    internal fun encodePersisted(sessionHash: String, snap: Snapshot): String =
+        listOf(
+            sessionHash, snap.identityHash, snap.toolsHash,
+            snap.sections.joinToString(",") { it.second },
+            snap.messageHashes.take(2000).joinToString(","),
+            snap.systemHash,
+            snap.toolHashes.take(2000).joinToString(","),
+            listOf(snap.paramsHash, snap.keyHash, snap.stripHash).joinToString(","),
+        ).joinToString("\t")
+
+    /**
+     * Parses a persisted row, or null for anything unrecognized. Both
+     * the current 8-column format and the legacy 7-column format load:
+     * a legacy row's system, tool, and message hashes are still exact,
+     * and its missing request hashes read as unknown, which suppresses
+     * params/key/strip diff components instead of inventing changes
+     * against the first hashed request after an update. Older formats
+     * hashed the ephemeral tail into the message list, so diffing
+     * against one would invent a history mutation; dropping the row
+     * yields an honest firstRequestNoSnapshot instead.
+     */
+    internal fun decodePersisted(line: String): Pair<String, Snapshot>? {
+        val parts = line.split("\t")
+        if (parts.size !in 7..8) return null
+        val sessionHash = parts[0].takeIf { it.matches(Regex("[0-9a-f]{16}")) } ?: return null
+        val hashes = if (parts.size == 8) {
+            val fields = parts[7].split(",")
+            CacheDiagnostics.RequestHashes(
+                paramsHash = fields.getOrElse(0) { "" },
+                keyHash = fields.getOrElse(1) { "" },
+                stripHash = fields.getOrElse(2) { "" },
+            ).sanitized()
+        } else {
+            CacheDiagnostics.RequestHashes()
+        }
+        return sessionHash to Snapshot(
+            sections = parts[3].split(",").filter { it.isNotBlank() }.map { "" to it },
+            toolsHash = parts[2],
+            messageHashes = parts[4].split(",").filter { it.isNotBlank() }.take(2000),
+            identityHash = parts[1],
+            systemHash = parts[5],
+            toolHashes = parts[6].split(",").filter { it.isNotBlank() }.take(2000),
+            requestHashes = hashes,
+        )
     }
 
     private fun persist() {
@@ -121,11 +181,7 @@ object CachePrefixLogger {
         runCatching {
             val text = synchronized(persisted) {
                 persisted.entries.joinToString("\n") { (sessionHash, snap) ->
-                    listOf(sessionHash, snap.identityHash, snap.toolsHash,
-                        snap.sections.joinToString(",") { it.second },
-                        snap.messageHashes.take(2000).joinToString(","),
-                        snap.systemHash,
-                        snap.toolHashes.take(2000).joinToString(",")).joinToString("\t")
+                    encodePersisted(sessionHash, snap)
                 }
             }
             val tmp = File(file.parentFile, file.name + ".tmp")
@@ -151,11 +207,23 @@ object CachePrefixLogger {
             }
             return if (hasPriorHistory) "firstRequestNoSnapshot" else "firstRequestNewChat"
         }
+        // The wrapper keeps the underlying diff beside it: a restart that
+        // only appended reads firstRequestRestart+append(+2), a prefix
+        // that moved while away reads firstRequestPrefixChanged+system[1],
+        // and a provider switch still names what else changed. A diff of
+        // only params/key/strip is not a prefix change, so it stays a
+        // restart with those components attached.
+        val underlying = firstDiffComponents(persistedSnapshot, current, messages)
+            .ifEmpty { listOf("none") }
         if (persistedSnapshot.identityHash.isNotBlank() && current.identityHash.isNotBlank() &&
-            persistedSnapshot.identityHash != current.identityHash) return "firstRequestProviderSwitch"
-        val diff = firstDiff(persistedSnapshot, current, messages)
-        return if (diff == "none" || diff == "append") "firstRequestRestart"
-        else "firstRequestPrefixChanged"
+            persistedSnapshot.identityHash != current.identityHash) {
+            return composeLabel("firstRequestProviderSwitch", null, underlying)
+        }
+        return if (underlying.any(::isPrefixMutation)) {
+            composeLabel("firstRequestPrefixChanged", null, underlying)
+        } else {
+            composeLabel("firstRequestRestart", null, underlying)
+        }
     }
 
     /** Sanitized firstDiff label of the session's latest request of [kind]. */
@@ -173,16 +241,47 @@ object CachePrefixLogger {
     private fun enabled(): Boolean = Log.isLoggable(TAG, Log.DEBUG)
 
     /**
-     * Records the request about to be sent and returns the sanitized
-     * firstDiff label for its usage row. [kind] is the cache class slot:
-     * "main" (also code/chat turns, which share the session prefix) or
-     * "keepalive", which diffs against main without overwriting it.
-     * [changeLabel] is one of CacheDiagnostics.CHANGE_LABELS when the
-     * caller knows early history was rewritten on purpose. [supersede]
-     * re-describes the previous record of the same request instead of
-     * counting a new one, diffing against the request before it.
+     * A prepared request: its sanitized firstDiff [label] is known, but
+     * nothing has advanced yet. Hand it to [commit] once the request is
+     * actually sent; dropping it (a cancelled turn, a request that never
+     * went out) leaves every slot, count, last diff, and the persisted
+     * main snapshot exactly as they were, so the next request still
+     * diffs against the last one that really went out.
      */
-    fun record(
+    class Pending internal constructor(
+        /** Sanitized composite firstDiff label for the usage row. */
+        val label: String,
+        internal val key: String,
+        internal val sessionHash: String,
+        internal val current: Snapshot,
+        internal val previous: Snapshot?,
+        internal val firstBaseline: Snapshot?,
+        internal val supersede: Boolean,
+        internal val isMain: Boolean,
+        internal val logLine: (Int) -> String?,
+    ) {
+        /** Alias for [label], named for the usage-row field it fills. */
+        val firstDiff: String get() = label
+        internal var committed: Boolean = false
+    }
+
+    /**
+     * Computes the firstDiff label for the request about to be sent
+     * without recording it. Read-only: no slot, request count, last
+     * diff, or persisted snapshot moves, and preparing twice against
+     * the same state yields the same label. [kind] is the cache class
+     * slot: "main" (also code/chat turns, which share the session
+     * prefix) or "keepalive", which diffs against the committed main
+     * snapshot without overwriting it. [changeLabel] is one of
+     * CacheDiagnostics.CHANGE_LABELS when the caller knows early history
+     * was rewritten on purpose; it wraps the underlying diff instead of
+     * replacing it. [supersede] re-describes the previous record of the
+     * same request, diffing against the request before it. [hashes]
+     * carries the params/key/strip hashes from
+     * PromptCachePolicy.diagnosticHashes; omit it and those components
+     * stay unknown and suppressed.
+     */
+    fun prepare(
         sessionId: String,
         systemPrompt: String,
         tools: List<ToolSchema>,
@@ -191,73 +290,92 @@ object CachePrefixLogger {
         kind: String = "main",
         changeLabel: String? = null,
         supersede: Boolean = false,
-    ): String {
+        hashes: CacheDiagnostics.RequestHashes = CacheDiagnostics.RequestHashes(),
+    ): Pending {
         // Always computed so the label can persist on the usage row in
         // release builds; only the log line stays DEBUG-gated. Hashes and
-        // counts only, and the stored label is sanitized (a raw system
-        // firstDiff embeds a prompt heading, which must never persist).
+        // counts only, and the label is sanitized before it can persist.
         val label = changeLabel?.takeIf { it in CacheDiagnostics.CHANGE_LABELS }
         val key = slotKey(sessionId, kind)
         val isKeepalive = key.endsWith("\u0000keepalive")
-        val current = snapshot(systemPrompt, tools, messages, identity)
+        val current = snapshot(systemPrompt, tools, messages, identity, hashes)
         val sessionHash = hash(sessionId)
-        val (req, diff) = synchronized(slots) {
-            var requestNumber = 1
-            val slot = slots[key]
-            val baseline: Snapshot?
-            val firstBaseline: Snapshot?
-            when {
-                isKeepalive -> {
-                    // Diff against the main prefix the ping is meant to
-                    // keep warm; the main slot and persisted row stay put.
-                    baseline = slots[slotKey(sessionId, "main")]?.current ?: persisted[sessionHash]
-                    firstBaseline = persisted[sessionHash]
-                    slots[key] = Slot(current, slot?.current, firstBaseline)
-                    requestNumber = requestCounts.merge(key, 1, Int::plus) ?: 1
-                }
-                supersede && slot != null -> {
-                    baseline = slot.previous
-                    firstBaseline = slot.firstBaseline
-                    slots[key] = Slot(current, slot.previous, slot.firstBaseline)
-                    requestNumber = requestCounts[key] ?: 1
-                }
-                else -> {
-                    baseline = slot?.current
-                    firstBaseline = if (slot == null) persisted[sessionHash] else slot.firstBaseline
-                    slots[key] = Slot(current, baseline, firstBaseline)
-                    requestNumber = requestCounts.merge(key, 1, Int::plus) ?: 1
-                }
+        // Iterate instead of get(): the access-ordered maps would
+        // otherwise reorder on a read, and prepare must not mutate.
+        val (slot, mainSlot, persistedSnapshot) = synchronized(slots) {
+            val own = slots.entries.firstOrNull { it.key == key }?.value
+            val main = slots.entries
+                .firstOrNull { it.key == slotKey(sessionId, "main") }?.value
+            val persistedSnap = synchronized(persisted) {
+                persisted.entries.firstOrNull { it.key == sessionHash }?.value
             }
-            val rawDiff = when {
-                baseline != null && baseline.identityHash.isNotBlank() &&
+            Triple(own, main, persistedSnap)
+        }
+        val baseline: Snapshot?
+        val firstBaseline: Snapshot?
+        val previous: Snapshot?
+        when {
+            isKeepalive -> {
+                // Diff against the main prefix the ping is meant to keep
+                // warm, committed main only: an uncommitted main Pending
+                // is not a baseline, and the ping never becomes one.
+                baseline = mainSlot?.current ?: persistedSnapshot
+                firstBaseline = persistedSnapshot
+                previous = slot?.current
+            }
+            supersede && slot != null -> {
+                baseline = slot.previous
+                firstBaseline = slot.firstBaseline
+                previous = slot.previous
+            }
+            else -> {
+                baseline = slot?.current
+                firstBaseline = if (slot == null) persistedSnapshot else slot.firstBaseline
+                previous = baseline
+            }
+        }
+        val rawDiff = when {
+            baseline != null -> {
+                val underlying = firstDiffComponents(baseline, current, messages)
+                    .ifEmpty { listOf("none") }
+                // A known rewrite wraps the generic diff; a stable,
+                // append-only, or params/key/strip-only prefix stays
+                // truthful even if the caller expected a rewrite that
+                // did not reach the stable history.
+                val change = label?.takeIf { underlying.any(::isLabelWorthy) }
+                if (baseline.identityHash.isNotBlank() &&
                     current.identityHash.isNotBlank() &&
-                    baseline.identityHash != current.identityHash -> "firstRequestProviderSwitch"
-                baseline != null -> firstDiff(baseline, current, messages).let { raw ->
-                    // A known rewrite explains the generic label; a stable
-                    // or append-only prefix stays truthful even if the
-                    // caller expected a rewrite that did not happen.
-                    if (label != null && raw != "none" && raw != "append") label else raw
+                    baseline.identityHash != current.identityHash) {
+                    composeLabel("firstRequestProviderSwitch", change, underlying)
+                } else {
+                    composeLabel(null, change, underlying)
                 }
-                // A known rewrite (compaction fold, hygiene batch) is
-                // still the truth when no snapshot survived the restart.
-                // Reporting firstRequestNoSnapshot for the first main
-                // request after compaction hid the fold behind a generic
-                // restart label.
-                label != null -> label
-                else -> firstRequestLabel(firstBaseline, current, messages)
             }
-            requestNumber to rawDiff
+            else -> {
+                // A known rewrite (compaction fold, hygiene batch) is
+                // still the truth when no snapshot survived the restart,
+                // and it now sits beside the firstRequest wrapper and
+                // any diff against the persisted snapshot instead of
+                // hiding either behind a generic restart label.
+                val first = firstRequestLabel(firstBaseline, current, messages)
+                val components = CacheDiagnostics.firstDiffComponents(first)
+                val wrapper = components.firstOrNull()
+                val underlying = components.drop(1)
+                if (label != null && (wrapper == "firstRequestNoSnapshot" ||
+                        wrapper == "firstRequestNewChat" ||
+                        underlying.any(::isLabelWorthy))) {
+                    composeLabel(wrapper, label, underlying)
+                } else {
+                    first
+                }
+            }
         }
-        // Only the main slot persists; keepalive, subagent, compaction,
-        // and every other class must not overwrite the main snapshot a
-        // restarted process will diff its first main request against.
-        if (key == slotKey(sessionId, "main")) {
-            persisted[sessionHash] = current
-            persist()
-        }
-        val sanitized = CacheDiagnostics.sanitizeFirstDiff(diff) ?: diff
-        lastDiffs[key] = sanitized
-        if (enabled()) {
+        val sanitized = CacheDiagnostics.sanitizeFirstDiff(rawDiff) ?: rawDiff
+        // Capture the debug line's inputs now; the request number is
+        // only known at commit, and the caller's message list may move.
+        val logLine: (Int) -> String? = if (!enabled()) {
+            { null }
+        } else {
             val stable = messages.count { !it.ephemeral }
             // Ephemeral tail and reasoning-state diagnostics: sizes and
             // hashes only. The tail is excluded from the snapshot, so
@@ -276,13 +394,81 @@ object CachePrefixLogger {
                         (message.generation.state?.items?.joinToString(",") { it.toString() } ?: "")
                 },
             )
-            Log.d(TAG, "session=${sessionId.take(8)} kind=${key.substringAfter('\u0000')} req=$req " +
-                "sections=${current.sections.size} tools=${tools.size} msgs=$stable firstDiff=$diff " +
-                "tailMsgs=${tail.size} tailChars=$tailChars tailHash=$tailHash " +
-                "reasoningMsgs=${reasoning.size} reasoningHash=$reasoningHash")
+            val slotName = key.substringAfter('\u0000')
+            val sessionPrefix = sessionId.take(8)
+            val sectionCount = current.sections.size
+            val toolCount = tools.size
+            { req ->
+                "session=$sessionPrefix kind=$slotName req=$req " +
+                    "sections=$sectionCount tools=$toolCount msgs=$stable firstDiff=$sanitized " +
+                    "tailMsgs=${tail.size} tailChars=$tailChars tailHash=$tailHash " +
+                    "reasoningMsgs=${reasoning.size} reasoningHash=$reasoningHash"
+            }
         }
-        return sanitized
+        return Pending(
+            label = sanitized,
+            key = key,
+            sessionHash = sessionHash,
+            current = current,
+            previous = previous,
+            firstBaseline = firstBaseline,
+            supersede = supersede && slot != null && !isKeepalive,
+            isMain = key == slotKey(sessionId, "main"),
+            logLine = logLine,
+        )
     }
+
+    /**
+     * Records a prepared request as sent and returns its label.
+     * Idempotent: committing the same [Pending] again returns the same
+     * label and advances nothing, so a retry of the commit itself can
+     * never double-count the request or roll the slot back over a newer
+     * request. Only the main slot persists; keepalive, subagent,
+     * compaction, and every other class must not overwrite the main
+     * snapshot a restarted process will diff its first main request
+     * against, and a keepalive commit touches only its own slot, count,
+     * and last diff.
+     */
+    fun commit(pending: Pending): String {
+        var requestNumber = 1
+        var persistMain = false
+        synchronized(slots) {
+            if (pending.committed) return pending.label
+            pending.committed = true
+            slots[pending.key] = Slot(pending.current, pending.previous, pending.firstBaseline)
+            requestNumber = if (pending.supersede) {
+                requestCounts[pending.key] ?: 1
+            } else {
+                requestCounts.merge(pending.key, 1, Int::plus) ?: 1
+            }
+            lastDiffs[pending.key] = pending.label
+            persistMain = pending.isMain
+            if (persistMain) persisted[pending.sessionHash] = pending.current
+        }
+        if (persistMain) persist()
+        pending.logLine(requestNumber)?.let { Log.d(TAG, it) }
+        return pending.label
+    }
+
+    /**
+     * Records the request about to be sent and returns the sanitized
+     * firstDiff label for its usage row: commit(prepare(...)) for
+     * callers that send immediately and need no two-phase split.
+     */
+    fun record(
+        sessionId: String,
+        systemPrompt: String,
+        tools: List<ToolSchema>,
+        messages: List<ChatMessage>,
+        identity: String = "",
+        kind: String = "main",
+        changeLabel: String? = null,
+        supersede: Boolean = false,
+        hashes: CacheDiagnostics.RequestHashes = CacheDiagnostics.RequestHashes(),
+    ): String = commit(
+        prepare(sessionId, systemPrompt, tools, messages, identity, kind,
+            changeLabel, supersede, hashes),
+    )
 
     fun recordUsage(sessionId: String, cachedTokens: Int, inputTokens: Int, kind: String = "main") {
         if (!enabled()) return
@@ -325,6 +511,7 @@ object CachePrefixLogger {
         tools: List<ToolSchema>,
         messages: List<ChatMessage>,
         identity: String = "",
+        hashes: CacheDiagnostics.RequestHashes = CacheDiagnostics.RequestHashes(),
     ): Snapshot {
         // Wire order, names included: diagnostic hash, see class doc.
         val toolHashes = tools.map { tool ->
@@ -339,6 +526,9 @@ object CachePrefixLogger {
             identityHash = if (identity.isBlank()) "" else hash(canonicalIdentity(identity)),
             systemHash = hash(systemPrompt),
             toolHashes = toolHashes,
+            // Bounded hex only: a caller that handed over a raw key or
+            // session id by mistake stores unknown, never the raw value.
+            requestHashes = hashes.sanitized(),
         )
     }
 
@@ -383,66 +573,190 @@ object CachePrefixLogger {
         append(';')
     }
 
-    internal fun firstDiff(prev: Snapshot, current: Snapshot, messages: List<ChatMessage>): String {
-        systemDiff(prev, current)?.let { return it }
-        if (prev.toolsHash != current.toolsHash) {
-            // Deferred tools append at the end: the shared head is intact,
-            // only the tool list grew. Anything else is a tool rewrite.
-            val appended = prev.toolHashes.isNotEmpty() &&
-                current.toolHashes.size > prev.toolHashes.size &&
-                current.toolHashes.subList(0, prev.toolHashes.size) == prev.toolHashes
-            return if (appended) "toolsAppend" else "tools"
-        }
+    /**
+     * Composite diff label between two snapshots, or "none" when the
+     * prefix, parameters, key, and strip all match (or are unknown on
+     * one side). Components join with '+' in wire order: system, tools,
+     * messages, then params, key, and strip.
+     */
+    internal fun firstDiff(prev: Snapshot, current: Snapshot, messages: List<ChatMessage>): String =
+        firstDiffComponents(prev, current, messages)
+            .ifEmpty { listOf("none") }
+            .joinToString("+")
+
+    /**
+     * Every changed element between two snapshots as allowlisted
+     * components, capped at five. An empty list means no known change:
+     * callers that need a label render it as "none", and wrappers keep
+     * it beside their own component. Params, key, and strip compare
+     * only when both sides carry a hash, so a legacy snapshot or a
+     * caller that supplies no hashes can never invent those changes.
+     */
+    internal fun firstDiffComponents(
+        prev: Snapshot,
+        current: Snapshot,
+        messages: List<ChatMessage>,
+    ): List<String> {
+        val components = mutableListOf<String>()
+        components += systemDiff(prev, current)
+        toolsDiff(prev, current)?.let { components += it }
         // Ephemeral tail messages never enter the snapshot, so indices
         // here are stable-history indices and the role lookup filters too.
         val stable = messages.filterNot { it.ephemeral }
         val overlap = minOf(prev.messageHashes.size, current.messageHashes.size)
+        var mutated = false
         for (i in 0 until overlap) {
             if (prev.messageHashes[i] != current.messageHashes[i]) {
-                val role = stable.getOrNull(i)?.role?.name ?: "?"
-                return "msg[$i]($role)"
+                val role = stable.getOrNull(i)?.role?.name
+                components += if (role == null) "msg[$i]" else "msg[$i]($role)"
+                mutated = true
+                break
             }
         }
-        // No mutation inside the overlapping prefix: growth is a pure
-        // append (no history-change alarm), shrinkage is a count change
-        // the caller can label compaction or shrink when it knows why.
-        return when {
-            current.messageHashes.size > prev.messageHashes.size -> "append"
-            current.messageHashes.size < prev.messageHashes.size ->
-                "msgCount(${prev.messageHashes.size}->${current.messageHashes.size})"
-            else -> "none"
+        when {
+            // Pure growth is an append, with its size: no history-change
+            // alarm, and the count says how much new tail is uncached.
+            !mutated && current.messageHashes.size > prev.messageHashes.size ->
+                components += "append(+${current.messageHashes.size - prev.messageHashes.size})"
+            // Shrinkage, or a mutation that also resized the history,
+            // keeps both numbers beside the mutation component.
+            current.messageHashes.size != prev.messageHashes.size ->
+                components += "msgCount(${prev.messageHashes.size}->${current.messageHashes.size})"
         }
+        if (prev.paramsHash.isNotBlank() && current.paramsHash.isNotBlank() &&
+            prev.paramsHash != current.paramsHash) components += "params"
+        if (prev.keyHash.isNotBlank() && current.keyHash.isNotBlank() &&
+            prev.keyHash != current.keyHash) components += "key"
+        if (prev.stripHash.isNotBlank() && current.stripHash.isNotBlank() &&
+            prev.stripHash != current.stripHash) components += "strip"
+        return capComponents(components)
     }
 
     /**
-     * Ordered section comparison: duplicate headings and reordered
-     * sections are visible, where a heading-keyed map hid both. The full
-     * raw systemHash short-circuits the common unchanged case and catches
-     * any change the section split might normalize away.
+     * Ordered section comparison by hash only: duplicate headings and
+     * reordered sections are visible, where a heading-keyed map hid
+     * both, and no heading text ever enters the label. The full raw
+     * systemHash short-circuits the common unchanged case and catches
+     * any change the section split might normalize away. A section
+     * rewrite and a section-count change report both components.
      */
-    private fun systemDiff(prev: Snapshot, current: Snapshot): String? {
-        if (prev.systemHash.isNotBlank() && prev.systemHash == current.systemHash) return null
-        if (prev.sections.any { it.first.isBlank() }) {
-            // Persisted snapshot: headings were never stored, compare the
-            // ordered section hashes.
-            return if (prev.sections.map { it.second } != current.sections.map { it.second }) {
-                "system"
-            } else if (prev.systemHash.isNotBlank() && current.systemHash.isNotBlank()) {
-                "system"
-            } else null
+    private fun systemDiff(prev: Snapshot, current: Snapshot): List<String> {
+        if (prev.systemHash.isNotBlank() && prev.systemHash == current.systemHash) {
+            return emptyList()
         }
+        // An empty section list is a legacy unknown, not a zero-section
+        // system: only the raw hash may speak for it.
+        if (prev.sections.isEmpty() || current.sections.isEmpty()) {
+            return if (prev.systemHash.isNotBlank() && current.systemHash.isNotBlank()) {
+                listOf("system")
+            } else {
+                emptyList()
+            }
+        }
+        val components = mutableListOf<String>()
         val overlap = minOf(prev.sections.size, current.sections.size)
         for (i in 0 until overlap) {
-            if (prev.sections[i] != current.sections[i]) {
-                return "system§${current.sections[i].first.trimStart('#').trim().take(40)}"
+            if (prev.sections[i].second != current.sections[i].second) {
+                components += "system[$i]"
+                break
             }
         }
         if (prev.sections.size != current.sections.size) {
-            return "system§(section-count ${prev.sections.size}->${current.sections.size})"
+            components += "systemCount(${prev.sections.size}->${current.sections.size})"
         }
-        // Sections agree but the raw hash does not (or is missing on a
-        // legacy snapshot): trust the raw hash when both sides have one.
-        return if (prev.systemHash.isNotBlank() && current.systemHash.isNotBlank()) "system" else null
+        if (components.isEmpty() && prev.systemHash.isNotBlank() &&
+            current.systemHash.isNotBlank()) {
+            // Sections agree but the raw hash does not: trust the raw
+            // hash when both sides have one. A missing hash on a legacy
+            // snapshot with agreeing sections stays silent.
+            components += "system"
+        }
+        return components
+    }
+
+    /**
+     * Tool-list diff in wire order. Deferred tools append at the end:
+     * the shared head is intact and only the list grew, which still
+     * discards cached history after the tools, so it reports its own
+     * component with both counts. A rewrite or reorder names the first
+     * differing index; a pure shrink names the first missing index.
+     * Legacy snapshots without per-tool hashes fall back to "tools".
+     */
+    private fun toolsDiff(prev: Snapshot, current: Snapshot): String? {
+        if (prev.toolsHash == current.toolsHash) return null
+        // An empty per-tool list with a non-empty tools hash is a legacy
+        // unknown; an empty list whose hash is the empty-list hash is a
+        // genuine zero-tool request and diffs by index and count below.
+        val emptyToolsHash = hash("")
+        if ((prev.toolHashes.isEmpty() && prev.toolsHash != emptyToolsHash) ||
+            (current.toolHashes.isEmpty() && current.toolsHash != emptyToolsHash)) {
+            return "tools"
+        }
+        val overlap = minOf(prev.toolHashes.size, current.toolHashes.size)
+        for (i in 0 until overlap) {
+            if (prev.toolHashes[i] != current.toolHashes[i]) return "tools[$i]"
+        }
+        return when {
+            current.toolHashes.size > prev.toolHashes.size ->
+                "toolsAppend(${prev.toolHashes.size}->${current.toolHashes.size})"
+            current.toolHashes.size < prev.toolHashes.size ->
+                "tools[${current.toolHashes.size}]"
+            else -> "tools"
+        }
+    }
+
+    /** A component that means the cached prefix itself moved. */
+    private fun isPrefixMutation(component: String): Boolean =
+        component == "system" || component.startsWith("system[") ||
+            component.startsWith("systemCount(") ||
+            component == "tools" || component.startsWith("tools[") ||
+            component.startsWith("toolsAppend") ||
+            component.startsWith("msg[") || component.startsWith("msgCount(")
+
+    /**
+     * A component a change label may wrap. Append and none are stable
+     * truth, and params/key/strip changes are routing truth; neither
+     * proves the early-history rewrite the label claims.
+     */
+    private fun isLabelWorthy(component: String): Boolean = isPrefixMutation(component)
+
+    /**
+     * Wrapper plus change label plus underlying diff, capped at five
+     * components. Secondary counts and params drop first; the wrapper,
+     * the change label, and the earliest prefix mutation always stay.
+     */
+    private fun composeLabel(
+        wrapper: String?,
+        changeLabel: String?,
+        underlying: List<String>,
+    ): String = capComponents(listOfNotNull(wrapper, changeLabel) + underlying)
+        .joinToString("+")
+
+    private fun capComponents(components: List<String>): List<String> {
+        val distinct = components.distinct()
+        val max = CacheDiagnostics.MAX_FIRST_DIFF_COMPONENTS
+        if (distinct.size <= max) return distinct
+        fun rank(component: String): Int = when {
+            component in CacheDiagnostics.FIRST_REQUEST_LABELS ||
+                component in CacheDiagnostics.CHANGE_LABELS -> 0
+            component == "system" || component.startsWith("system[") -> 1
+            component == "tools" || component.startsWith("tools[") ||
+                component.startsWith("toolsAppend") -> 2
+            component.startsWith("msg[") -> 3
+            component == "key" -> 4
+            component == "strip" -> 5
+            component == "params" -> 6
+            component.startsWith("systemCount(") -> 7
+            component.startsWith("msgCount(") -> 8
+            component.startsWith("append") -> 9
+            else -> 10
+        }
+        val kept = distinct.withIndex()
+            .sortedWith(compareBy({ rank(it.value) }, { it.index }))
+            .take(max)
+            .map { it.index }
+            .toSet()
+        return distinct.filterIndexed { index, _ -> index in kept }
     }
 
     /**

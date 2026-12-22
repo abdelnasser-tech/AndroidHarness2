@@ -214,7 +214,7 @@ internal object PromptCachePolicy {
      * sensitive chats. The cache key is unaffected either way.
      */
     fun wantsRetention(cacheClass: String, enabled: Boolean = true): Boolean =
-        enabled && cacheClass.trim().lowercase() !in setOf("title", "improve", "aside", "automation") // subagent keeps 24h: parallel bursts reuse the shared head
+        enabled && cacheClass.trim().lowercase() !in setOf("title", "improve", "aside", "automation", "vision") // subagent keeps 24h: parallel bursts reuse the shared head
 
     /** Classes that are normally one-off calls with no warm prefix to preserve. */
     val ONE_OFF_CLASSES = setOf("title", "improve", "aside", "automation", "vision")
@@ -285,6 +285,172 @@ internal object PromptCachePolicy {
         }
     }
 
+
+    /**
+     * Strip level this request will actually send with: the caller's
+     * [RequestOptions.cacheStrip] maxed with the persisted downgrade
+     * registry, on every endpoint family that carries strippable cache
+     * fields. Meta (Chat Completions and Responses only) strips to 3;
+     * the exact OpenAI host strips to 2 and its registry entry counts
+     * exactly like Meta's, so a remembered OpenAI rejection is visible
+     * in diagnostics instead of only in the fallback wrapper. OpenRouter
+     * carries the session key, session id, and legacy user field, so a
+     * caller strip at level 2 still removes them, but no registry entry
+     * is ever recorded there and level 1 removes nothing it sends, so
+     * it normalizes to 0 instead of inventing a strip change.
+     * Every other endpoint, and the Meta Messages wire, sends no
+     * strippable cache fields, so the effective level is 0 however the
+     * caller set cacheStrip: reporting a strip there would invent a
+     * routing change on a wire that never carried the fields.
+     */
+    fun effectiveCacheStrip(config: ProviderConfig, options: RequestOptions): Int {
+        val api = if (config.type == ProviderType.OPENAI_RESPONSES) "responses" else "chat"
+        return when {
+            supportsMetaCacheFields(config.type, config.baseUrl) -> maxOf(
+                options.cacheStrip, downgradeLevelForClass(config.model, api, config.baseUrl, routingClass(options)),
+            ).coerceIn(0, 3)
+            (config.type == ProviderType.OPENAI_COMPAT ||
+                config.type == ProviderType.OPENAI_RESPONSES) && isOpenAi(config.baseUrl) -> maxOf(
+                options.cacheStrip, downgradeLevelForClass(config.model, api, config.baseUrl, routingClass(options)),
+            ).coerceIn(0, 2)
+            (config.type == ProviderType.OPENAI_COMPAT ||
+                config.type == ProviderType.OPENAI_RESPONSES) && isOpenRouter(config.baseUrl) ->
+                if (options.cacheStrip >= 2) 2 else 0
+            else -> 0
+        }
+    }
+
+    /**
+     * Hash-only request identity for cache diagnostics: generation and
+     * routing parameters, the effective cache routing key, and the
+     * effective strip level, each as a truncated SHA-256. Nothing raw
+     * is returned, so the hashes are safe to snapshot, persist, and diff.
+     *
+     * The key hash is of the key actually sent. Meta gets the
+     * prefix-class [metaKey] exactly as the providers build it; the
+     * session id in [RequestOptions.cacheKey] never enters it, in raw
+     * or hashed form, so changing sessions cannot move a Meta key hash
+     * and the hash cannot be matched back to a session. OpenAI and
+     * OpenRouter get [effectiveSessionKey] (the supplied session
+     * identity, a cold one-off suffix, or the stable derived identity),
+     * hashed before it leaves this function. At strip level 2 or above,
+     * and on endpoints that send no key at all, the hash is of a fixed
+     * absent sentinel, so a key appearing or disappearing diffs as a
+     * key change instead of comparing against an unknown.
+     *
+     * The params hash covers the parameters as resolved for the wire,
+     * before strip removal (the strip hash reports that separately):
+     * resolved thinking (style, level, effort, budget, toggle field,
+     * custom level and mapping), temperature, the resolved output
+     * limit, the reasoning summary this wire would request, the routing
+     * class, and the retention this endpoint and model would request.
+     * Two requested thinking levels that resolve to the same wire dial
+     * hash identically; a summary or retention setting the endpoint
+     * never sends does not move the hash.
+     */
+    fun diagnosticHashes(
+        config: ProviderConfig,
+        options: RequestOptions,
+        systemPrompt: String,
+    ): CacheDiagnostics.RequestHashes {
+        val strip = effectiveCacheStrip(config, options)
+        val meta = supportsMetaCacheFields(config.type, config.baseUrl)
+        val openAi = (config.type == ProviderType.OPENAI_COMPAT ||
+            config.type == ProviderType.OPENAI_RESPONSES) && isOpenAi(config.baseUrl)
+        val sessionKeyEndpoint = (config.type == ProviderType.OPENAI_COMPAT ||
+            config.type == ProviderType.OPENAI_RESPONSES) &&
+            (isOpenAi(config.baseUrl) || isOpenRouter(config.baseUrl))
+        val api = if (config.type == ProviderType.OPENAI_RESPONSES) "responses" else "chat"
+        val effectiveKey = when {
+            strip >= 2 -> null
+            meta -> metaKey(
+                config.model, api, options.cacheRoutingClass ?: options.cacheClass,
+                prefixHash(systemPrompt),
+            )
+            sessionKeyEndpoint -> effectiveSessionKey(options, systemPrompt, config.model)
+            else -> null
+        }
+        val keyHash = diagnosticHash(
+            "key", effectiveKey ?: "ah2-cache-key-absent-v1",
+        )
+        val stripped = when {
+            meta || openAi -> strippedFields(
+                strip, meta = meta, gpt56OrLater = isGpt56OrLater(config.model),
+            )
+            sessionKeyEndpoint && strip >= 2 ->
+                listOf("prompt_cache_key", "session_id", "user")
+            else -> emptyList()
+        }
+        val stripHash = diagnosticHash(
+            "strip", strip.toString(), stripped.joinToString(","),
+        )
+        val thinking = options.resolveThinking(config)
+        // Summary this wire would request before any strip: Responses
+        // only, never at effort none, Meta detail on Meta and auto
+        // elsewhere. A Chat Completions summary setting is inert.
+        val summary = if (config.type == ProviderType.OPENAI_RESPONSES &&
+            thinking.effort != "none" && (thinking.effort != null || meta)) {
+            if (meta) options.metaReasoningSummary.wireValue else "auto"
+        } else {
+            ""
+        }
+        // Retention this endpoint and model would request before any
+        // strip, keyed on the routing class like the providers.
+        val retentionKind = when {
+            meta -> "meta24h"
+            openAi && supportsOpenAiRetention(config.type, config.baseUrl, config.model) ->
+                "openai24h"
+            openAi -> openAiCacheOptionsTtl(config.type, config.baseUrl, config.model)
+                ?.let { "openaiTtl$it" } ?: "none"
+            else -> "none"
+        }
+        // An endpoint with no retention field reads "none" whether the
+        // toggle is on or off; the toggle only diffs where it sends.
+        val retention = if (retentionKind == "none" || wantsRetention(options)) {
+            retentionKind
+        } else {
+            "off"
+        }
+        val paramsHash = diagnosticHash(
+            "params",
+            thinking.spec.style.name,
+            thinking.level.name,
+            thinking.effort.orEmpty(),
+            thinking.budget?.toString().orEmpty(),
+            thinking.spec.toggleField.orEmpty(),
+            thinking.customLevel.orEmpty(),
+            // The mapping text itself can carry user-authored CEL; only
+            // its hash enters, so a mapping edit diffs without leaking.
+            thinking.requestMapping?.let { sha256Hex(it) }.orEmpty(),
+            thinking.customConfig?.let {
+                sha256Hex(it.levels.joinToString(",") + "\u0000" + it.mapping)
+            }.orEmpty(),
+            options.forceThinkingOff.toString(),
+            // Normalize -0.0 so the two spellings of zero hash alike;
+            // absent temperature is distinct from any sent value.
+            options.temperature?.let { (it + 0.0).toString() }.orEmpty(),
+            thinking.maxOutputTokens.toString(),
+            summary,
+            routingClass(options),
+            retention,
+        )
+        return CacheDiagnostics.RequestHashes(
+            paramsHash = paramsHash, keyHash = keyHash, stripHash = stripHash,
+        )
+    }
+
+    /** Length-prefixed domain-separated diagnostic hash, 16 hex chars. */
+    private fun diagnosticHash(domain: String, vararg fields: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        digest.update("ah2-diagnostic-$domain-v1".toByteArray(Charsets.UTF_8))
+        for (field in fields) {
+            digest.update(0)
+            digest.update(field.length.toString().toByteArray(Charsets.UTF_8))
+            digest.update(0)
+            digest.update(field.toByteArray(Charsets.UTF_8))
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }.take(16)
+    }
 
     /**
      * Burst correlation for hot-key evidence. Counts requests per Meta
@@ -362,10 +528,17 @@ internal object PromptCachePolicy {
     fun downgradeLevel(model: String, api: String, baseUrl: String): Int =
         downgradeLevel(model, api, baseUrl, System.currentTimeMillis())
 
-    internal fun downgradeLevel(model: String, api: String, baseUrl: String, nowMs: Long): Int {
+    /** Reprobe after TTL only on main-class requests; aux keeps strip. */
+    fun downgradeLevelForClass(model: String, api: String, baseUrl: String, routingClass: String): Int =
+        downgradeLevel(model, api, baseUrl, System.currentTimeMillis(),
+            allowReprobe = routingClass.trim().lowercase() in setOf("main", "code", "chat"))
+
+    internal fun downgradeLevel(model: String, api: String, baseUrl: String, nowMs: Long,
+        allowReprobe: Boolean = true): Int {
         val key = downgradeKey(model, api, baseUrl)
         val entry = CacheStateStore.get(key)?.let { decodeDowngrade(key, it) } ?: return 0
         if (nowMs - entry.atMs >= DOWNGRADE_TTL_MS) {
+            if (!allowReprobe) return entry.level
             CacheStateStore.remove(key)
             return 0
         }
@@ -504,7 +677,8 @@ internal class CacheFieldFallbackProvider(private val delegate: LlmProvider) : L
         val maxStrip = if (meta) 3 else 2
         val initialStrip = maxOf(
             options.cacheStrip,
-            PromptCachePolicy.downgradeLevel(config.model, api, config.baseUrl),
+            PromptCachePolicy.downgradeLevelForClass(config.model, api, config.baseUrl,
+                PromptCachePolicy.routingClass(options)),
         ).coerceIn(0, maxStrip)
         // Whether the first attempt carries a strippable lifetime field;
         // the OpenAI generic-400 step exists only in that case.

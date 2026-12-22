@@ -785,17 +785,20 @@ class RunManager(
                 // Approval filtering and MCP connection are independent given
                 // the loaded configuration; overlap them pre-dispatch.
                 val runPermissionMode = settings.settings.first().permissionMode
-                val (projectConfiguration, mcpTools) = coroutineScope {
+                val (projectConfiguration, mcpResult) = coroutineScope {
                     val approved = async(Dispatchers.IO) {
                         if (conversation.isChat || mcp == null) loadedConfiguration
                         else mcp.approvedConfiguration(runWorkspace, loadedConfiguration)
                     }
                     val tools = async {
-                        if (conversation.isChat || runWorkspace is ChatWorkspaceFs) emptyList()
-                        else mcp?.activeTools(runWorkspace, loadedConfiguration, runPermissionMode, "$sid:$turnId").orEmpty()
+                        if (conversation.isChat || runWorkspace is ChatWorkspaceFs)
+                            emptyList<com.androidharness.app.tools.Tool>() to true
+                        else mcp?.activeToolsWithStatus(runWorkspace, loadedConfiguration, runPermissionMode, "$sid:$turnId")
+                            ?: (emptyList<com.androidharness.app.tools.Tool>() to true)
                     }
                     approved.await() to tools.await()
                 }
+                val (mcpTools, catalogComplete) = mcpResult
                 android.util.Log.i(
                     "HarnessDispatch",
                     "pre-dispatch mcp ms=${System.currentTimeMillis() - dispatchStartMs} tools=${mcpTools.size}",
@@ -838,6 +841,7 @@ class RunManager(
                     // Connected MCP servers ride into this run; a failing
                     // server must never block the run itself.
                     extraTools = mcpTools,
+                    catalogComplete = catalogComplete,
                     projectConfiguration = projectConfiguration,
                     pluginsApproved = projectToolsApproved,
                     resolveSubagentModel = modelResolver::resolve,
@@ -1247,7 +1251,7 @@ class RunManager(
 
             is AgentEvent.Compacted -> {
                 val snapshot = requireNotNull(compactionSnapshots[sessionId])
-                val before = sessions.commitCompaction(sessionId, event.summary, snapshot, event.retainedMessageCount)
+                val before = sessions.commitCompaction(sessionId, event.summary, snapshot, event.retainedMessageCount, event.retainedBoundaryId)
                 compactionSnapshots.remove(sessionId)
                 controls.update(sessionId) { it.copy(summaryOverride = event.summary, contextAfter = before) }
                 live.update { it.copy(compactionNote = null) }

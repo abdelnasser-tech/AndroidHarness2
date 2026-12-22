@@ -96,6 +96,37 @@ class PluginAutoUpdatePolicyTest {
         assertTrue(PluginAutoUpdatePolicy.foregroundDue(1_000_000L, 1_000_000L + interval))
     }
 
+    @Test fun updateOriginUnpinsExactVersionsButKeepsMovingRefs() {
+        // An exact-version install pin resolves to itself forever, so an
+        // update must track the moving target instead of reporting current
+        // while latest moves on.
+        assertEquals("latest",
+            PluginAutoUpdatePolicy.updateOrigin(PluginOrigin("npm", "rea-agents", "7.1.0")).ref)
+        assertEquals("latest",
+            PluginAutoUpdatePolicy.updateOrigin(PluginOrigin("npm", "rea-agents", "v7.1.0")).ref)
+        assertEquals("",
+            PluginAutoUpdatePolicy.updateOrigin(PluginOrigin("github", "morluto/rea", "v7.1.0")).ref)
+        assertEquals("",
+            PluginAutoUpdatePolicy.updateOrigin(PluginOrigin("git", "https://example.com/rea", "7.1.0")).ref)
+        // Moving refs already track updates and stay as chosen.
+        assertEquals("latest",
+            PluginAutoUpdatePolicy.updateOrigin(PluginOrigin("npm", "rea-agents", "latest")).ref)
+        assertEquals("beta",
+            PluginAutoUpdatePolicy.updateOrigin(PluginOrigin("npm", "rea-agents", "beta")).ref)
+        assertEquals("main",
+            PluginAutoUpdatePolicy.updateOrigin(PluginOrigin("github", "morluto/rea", "main")).ref)
+        assertEquals("",
+            PluginAutoUpdatePolicy.updateOrigin(PluginOrigin("github", "morluto/rea", "")).ref)
+        // Other kinds are untouched.
+        assertEquals("7.1.0",
+            PluginAutoUpdatePolicy.updateOrigin(PluginOrigin("archive", "file.zip", "7.1.0")).ref)
+        // Identity fields survive unpinning.
+        val unpinned = PluginAutoUpdatePolicy.updateOrigin(
+            PluginOrigin("github", "morluto/rea", "v7.1.0", "plugins/rea", "{}", "market", "rea"))
+        assertEquals("plugins/rea", unpinned.subdirectory)
+        assertEquals("rea", unpinned.name)
+    }
+
     @Test fun branchTrackedPromptUpdateAndNextAttempt() {
         val every = 6 * 60 * 60 * 1000L
         val rea = record("rea", checkedAt = 1_000_000L).copy(

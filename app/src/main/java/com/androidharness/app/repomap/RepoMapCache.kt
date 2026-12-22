@@ -15,17 +15,24 @@ class RepoMapCache {
     private data class FileKey(val workspace: String, val relPath: String)
     private val fileCache = ConcurrentHashMap<FileKey, CachedFile>()
     private val lastTier = ConcurrentHashMap<String, Int>()
+    // Memoized rendered map per workspace+cap, cleared on invalidate.
+    // Frozen-system body hashing reads it every round; without this the
+    // 200-file walk would run per round instead of per change.
+    private val memo = ConcurrentHashMap<String, String>()
 
     fun invalidate(relPath: String) {
         fileCache.keys.filter { it.relPath == relPath }.forEach { fileCache.remove(it) }
+        memo.clear()
     }
 
     fun clear() {
         fileCache.clear()
+        memo.clear()
     }
 
-    suspend fun getMap(workspace: WorkspaceFs, maxChars: Int = 10_000): String =
-        withContext(Dispatchers.IO) {
+    suspend fun getMap(workspace: WorkspaceFs, maxChars: Int = 10_000): String {
+        memo[workspace.displayPath + "|" + maxChars]?.let { return it }
+        return withContext(Dispatchers.IO) {
             try {
                 // Sort before the cap: walk order is filesystem order, so
                 // taking the first 200 unsorted picked a different file
@@ -58,11 +65,13 @@ class RepoMapCache {
                     entries, maxChars, lastTier[workspace.displayPath],
                 )
                 lastTier[workspace.displayPath] = tier
+                memo[workspace.displayPath + "|" + maxChars] = map
                 map
             } catch (_: Exception) {
                 ""
             }
         }
+    }
 
     private fun isIndexable(fileName: String): Boolean {
         val ext = fileName.substringAfterLast('.', "").lowercase()

@@ -664,6 +664,7 @@ class ChatViewModel(
                     val fresh = c.engine.estimateFor(
                         com.androidharness.app.agent.ContextHygiene.forModel(
                             with(c.sessions) { historyFor(initialSessionId).second.withoutSubagentTurns() },
+                            contextTokens = _state.value.maxContextTokens,
                         ),
                         chatWorkspace(),
                         _state.value.mode,
@@ -2901,11 +2902,12 @@ class ChatViewModel(
                             _state.update { it.copy(compactionNote = "Retrying summary · attempt ${event.attempt} · ${event.reason}") }
                         else -> Unit
                     } }) }
-                val before = c.sessions.commitCompaction(sid, summary, snapshot, retained)
+                val before = c.sessions.commitCompaction(sid, summary, snapshot, retained,
+                    snapshot.history.drop(snapshot.history.size - retained).firstOrNull { it.id != null }?.id)
                 committed = true
                 c.runManager.controls.update(sid) { it.copy(summaryOverride = summary, contextAfter = before) }
                 val fresh = c.engine.estimateFor(com.androidharness.app.agent.ContextHygiene.forModel(
-                    c.sessions.historyFor(sid).second), chatWorkspace(), current.mode,
+                    c.sessions.historyFor(sid).second, contextTokens = current.maxContextTokens), chatWorkspace(), current.mode,
                     current.permissionMode == PermissionMode.FULL_ACCESS, conversation = current.conversation,
                     sessionId = sid, searchDepth = current.searchDepth,
                     chatInstructions = c.settings.settings.first().chatInstructions)

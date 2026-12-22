@@ -358,6 +358,11 @@ class McpManager(
         return legacy.filterNot { old -> snapshot.servers.any { it.name.equals(old.name, true) } } + snapshot.servers
     }
 
+    /** The name errors and statuses show: a plugin's own server name, never a qualified internal id. */
+    private fun displayName(config: McpServerConfig, snapshot: com.androidharness.app.config.HarnessConfig? = null): String =
+        snapshot?.serverSources?.get(config.name)?.name?.takeIf(String::isNotBlank)
+            ?: McpProvisioning.displayName(config.name)
+
     fun workspaceConnectionName(workspace: WorkspaceFs, config: McpServerConfig): String =
         config.name + "_ws_" + sha256(workspace.displayPath + config.deviceLocal + json.encodeToString(McpServerConfig.serializer(), config)).take(12)
 
@@ -480,7 +485,12 @@ class McpManager(
      * spawns commands until a chat dialog says so. Global servers are
      * unaffected by the gate.
      */
-    suspend fun activeTools(workspace: WorkspaceFs, snapshot: com.androidharness.app.config.HarnessConfig = configuration(workspace), permissionMode: com.androidharness.app.agent.PermissionMode = com.androidharness.app.agent.PermissionMode.FULL_AUTO, leaseId: String? = null): List<Tool> {
+    suspend fun activeTools(workspace: WorkspaceFs, snapshot: com.androidharness.app.config.HarnessConfig = configuration(workspace), permissionMode: com.androidharness.app.agent.PermissionMode = com.androidharness.app.agent.PermissionMode.FULL_AUTO, leaseId: String? = null): List<Tool> =
+        activeToolsWithStatus(workspace, snapshot, permissionMode, leaseId).first
+
+    /** Tools plus catalog completeness: false when an enabled server is still connecting. */
+    suspend fun activeToolsWithStatus(workspace: WorkspaceFs, snapshot: com.androidharness.app.config.HarnessConfig = configuration(workspace), permissionMode: com.androidharness.app.agent.PermissionMode = com.androidharness.app.agent.PermissionMode.FULL_AUTO, leaseId: String? = null): Pair<List<Tool>, Boolean> {
+        var catalogComplete = true
         val global = _servers.value.filter { it.enabled }
         val record = trustRecord(workspace, snapshot)
         val items = trustItems(workspace, snapshot).associateBy { it.key }
@@ -530,7 +540,7 @@ class McpManager(
         } catch (e: Exception) {
             android.util.Log.w("JADX", "MCP startup failed; continuing without APK Analysis", e)
         }
-        if (configs.isEmpty()) return tools.sortedBy { it.name }
+        if (configs.isEmpty()) return tools.sortedBy { it.name } to catalogComplete
 
         val cwd = workspace.shellRoot ?: context.filesDir
         // Workspace-scoped and SSH-forwarded servers connect lazily on first use in parallel;
@@ -540,6 +550,7 @@ class McpManager(
             val config: McpServerConfig,
             val dir: File,
             val remote: com.androidharness.app.workspace.SshFs?,
+            val displayName: String,
         )
         val lazyServers = mutableListOf<LazyServer>()
         // Global servers that were already connecting when this message started (app launch,
@@ -566,6 +577,7 @@ class McpManager(
                         ?.takeIf { graceSpent.add(it) }
                         ?.let { connecting += original to it }
                     // Otherwise not live: leave it out of this message and nudge a background reconnect.
+                    if (unsupportedReason(original.name) == null) catalogComplete = false
                     connectInBackground(original, force = false)
                 }
             } else {
@@ -583,11 +595,12 @@ class McpManager(
                 } else if (McpReconnectPolicy.negativeCached(lastFailedAt[config.name], System.currentTimeMillis())) {
                     // Dead a moment ago: do not pay the full connect cost again
                     // on this message. The status already records the failure.
+                    catalogComplete = false
                     android.util.Log.i("HarnessDispatch", "mcp negative-cache skip serverHash=${original.name.hashCode().toString(16)}")
                 } else {
                     val dir = McpLaunchRepair.rootOf(original)
                         ?: if (original.deviceLocal) context.filesDir else cwd
-                    lazyServers += LazyServer(original, config, dir, remote)
+                    lazyServers += LazyServer(original, config, dir, remote, displayName(original, snapshot))
                 }
             }
         }
@@ -607,7 +620,7 @@ class McpManager(
             // connection serves the next message instead of dying at 10s
             // mid download on every attempt.
             val jobs = lazyServers.map { target ->
-                target to startDetachedConnect(target.config, target.dir, target.remote)
+                target to startDetachedConnect(target.config, target.dir, target.remote, target.displayName)
             }
             kotlinx.coroutines.withTimeoutOrNull(McpReconnectPolicy.TOTAL_CONNECT_BUDGET_MS) {
                 jobs.forEach { it.second.join() }
@@ -619,6 +632,7 @@ class McpManager(
                         McpToolAdapter(target.original.name, info, conn) { disconnect(target.config.name) }
                     }
                 } else if (!job.isCompleted) {
+                    catalogComplete = false
                     _statuses.update {
                         it + (target.config.name to McpServerStatus(
                             "connecting",
@@ -632,11 +646,14 @@ class McpManager(
         }
         // Deterministic tool order: connect completion order must not change
         // the prompt prefix between turns.
-        return tools.sortedBy { it.name }
+        // Connecting globals that never came live also incomplete.
+        if (connecting.any { liveConnection(it.first.name) == null &&
+                unsupportedReason(it.first.name) == null }) catalogComplete = false
+        return tools.sortedBy { it.name } to catalogComplete
     }
 
     /** Live connection if healthy; otherwise fresh connect (single attempt for remote/SSH, one cold-start retry for local stdio). */
-    private suspend fun connectionFor(config: McpServerConfig, cwd: File, remote: com.androidharness.app.workspace.SshFs? = null): McpConnection? =
+    private suspend fun connectionFor(config: McpServerConfig, cwd: File, remote: com.androidharness.app.workspace.SshFs? = null, displayName: String = McpProvisioning.displayName(config.name)): McpConnection? =
         lockFor(config.name).withLock {
             synchronized(connections) { connections[config.name] }?.let { existing ->
                 if (existing.isAlive) return@withLock existing
@@ -644,7 +661,7 @@ class McpManager(
                 existing.close()
             }
             val firstStart = System.currentTimeMillis()
-            tryConnect(config, cwd, remote)?.let { connected ->
+            tryConnect(config, cwd, remote, displayName)?.let { connected ->
                 synchronized(connections) { connections[config.name] = connected }
                 return@withLock connected
             }
@@ -655,7 +672,7 @@ class McpManager(
             if (System.currentTimeMillis() - firstStart >= McpReconnectPolicy.PER_SERVER_CONNECT_BUDGET_MS / 2) {
                 return@withLock null
             }
-            tryConnect(config, cwd)?.let { connected ->
+            tryConnect(config, cwd, displayName = displayName)?.let { connected ->
                 synchronized(connections) { connections[config.name] = connected }
                 return@withLock connected
             }
@@ -667,11 +684,12 @@ class McpManager(
         config: McpServerConfig,
         cwd: File,
         remote: com.androidharness.app.workspace.SshFs? = null,
+        displayName: String = McpProvisioning.displayName(config.name),
     ): Job {
         connectingInFlight[config.name]?.takeIf { it.isActive }?.let { return it }
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                connectionFor(config, cwd, remote)
+                connectionFor(config, cwd, remote, displayName)
             } finally {
                 connectingInFlight.remove(config.name, coroutineContext.job)
                 graceSpent.remove(coroutineContext.job)
@@ -695,17 +713,69 @@ class McpManager(
         _statuses.update { it + (identity to McpServerStatus("connecting")) }
         val cwd = McpLaunchRepair.rootOf(config)
             ?: if (config.deviceLocal) context.filesDir else workspace.shellRoot ?: context.filesDir
-        startDetachedConnect(config.copy(name = identity), cwd)
+        val display = runCatching { displayName(config, configuration(workspace)) }
+            .getOrDefault(McpProvisioning.displayName(config.name))
+        startDetachedConnect(config.copy(name = identity), cwd, displayName = display)
     }
 
     /**
-     * Non-blocking background reconnect pass for enabled global servers. Safe to
-     * call on app resume; respects per-server failure cooldown and skips servers
-     * already connected, connecting, or awaiting OAuth.
+     * Non-blocking warm pass for enabled global servers: the app-side list
+     * plus, when [workspace] is given, globally installed plugin servers
+     * resolved for that workspace. Safe to call on app start and every
+     * foreground; respects per-server failure cooldown and skips servers
+     * already connected, connecting, unsupported, or awaiting OAuth.
+     * Warming before a run is what keeps the tool snapshot stable: tools
+     * that only connect during the first run appear on the second one and
+     * change the prompt prefix between runs.
      */
-    fun reconnectBackground() {
-        _servers.value.filter { it.enabled }.forEach { config ->
+    fun reconnectBackground(workspace: WorkspaceFs? = null) {
+        McpReconnectPolicy.candidates(_servers.value, storedStatuses).forEach { config ->
             connectInBackground(config, force = false)
+        }
+        if (workspace != null) warmGlobalPluginServers(workspace)
+    }
+
+    /**
+     * Warms globally installed plugin servers (context7, rea, …) for
+     * [workspace] under the same identity a run would use, so the run
+     * finds them live. Project-defined servers are not warmed: opening
+     * the app must not spawn a repo's own commands. Trust approval,
+     * enabled state, unsupported verdicts and the failure negative cache
+     * all apply exactly as they do in [activeTools].
+     */
+    private fun warmGlobalPluginServers(workspace: WorkspaceFs) {
+        scope.launch {
+            val snapshot = runCatching { configuration(workspace) }.getOrNull() ?: return@launch
+            val record = trustRecord(workspace, snapshot)
+            val items = trustItems(workspace, snapshot).associateBy { it.key }
+            val globalNames = _servers.value.filter { it.enabled }.map { it.name.lowercase() }.toSet()
+            workspaceConfigs(workspace, snapshot)
+                .filter { it.enabled }
+                .filter { McpProvisioning.isGlobalSource(snapshot.serverSources[it.name]?.source.orEmpty()) }
+                .filter { it.name.lowercase() !in globalNames }
+                .filter { server -> items["server:${server.name}"]?.let { WorkspaceTrust.approved(it, record) } == true }
+                .forEach { original ->
+                    val identity = workspaceConnectionName(workspace, original)
+                    if (liveConnection(identity) != null) return@forEach
+                    if (unsupportedReason(identity) != null) return@forEach
+                    if (McpReconnectPolicy.negativeCached(lastFailedAt[identity], System.currentTimeMillis())) return@forEach
+                    if (connectingInFlight[identity]?.isActive == true) return@forEach
+                    // Per server, so a stdio server waiting for the
+                    // toolchain never blocks a remote one behind it. A
+                    // stdio server spawned before the toolchain exists
+                    // records a bogus failure; wait for Ready like the
+                    // global background connect does.
+                    scope.launch {
+                        if (!original.isRemote) linuxEnv.state.first { it is EnvState.Ready }
+                        val dir = McpLaunchRepair.rootOf(original)
+                            ?: if (original.deviceLocal) context.filesDir
+                            else workspace.shellRoot ?: context.filesDir
+                        startDetachedConnect(
+                            original.copy(name = identity), dir,
+                            displayName = displayName(original, snapshot),
+                        )
+                    }
+                }
         }
     }
 
@@ -755,19 +825,21 @@ class McpManager(
     }
 
     /**
-     * Startup auto-reconnect: servers that connected successfully before come
-     * back on their own after the app dies or restarts, so MCP tools are
-     * usable (and Settings shows real statuses) without a run or a manual
-     * Test first. Remote servers connect immediately; stdio servers wait for
-     * the toolchain to be Ready, because connecting before bash exists would
-     * record a bogus failure.
+     * Startup warm: every enabled global server connects on its own after
+     * the app dies or restarts, including one that has never connected
+     * yet, so MCP tools are ready (and Settings shows real statuses)
+     * before the first run instead of appearing on the next one. Remote
+     * servers connect immediately; stdio servers wait for the toolchain
+     * to be Ready, because connecting before bash exists would record a
+     * bogus failure. Globally installed plugin servers warm on
+     * foreground via [reconnectBackground], which knows the workspace.
      */
     private fun autoReconnect() {
         val candidates = McpReconnectPolicy.candidates(_servers.value, storedStatuses)
         candidates.forEach { config -> connectInBackground(config, force = true) }
     }
 
-    private suspend fun tryConnect(rawConfig: McpServerConfig, cwd: File, remote: com.androidharness.app.workspace.SshFs? = null): McpConnection? {
+    private suspend fun tryConnect(rawConfig: McpServerConfig, cwd: File, remote: com.androidharness.app.workspace.SshFs? = null, displayName: String = McpProvisioning.displayName(rawConfig.name)): McpConnection? {
         // Launch repair already ran in the config loader, before trust
         // hashing, so the approved command is the command that runs.
         val config = rawConfig
@@ -786,11 +858,11 @@ class McpManager(
         }
         _statuses.update { it + (config.name to McpServerStatus("connecting")) }
         val conn = McpConnection(
-            serverName = config.name,
+            serverName = displayName,
             config = config,
             processFactory = { cwd2 ->
-                if (remote == null) spawnStdio(config, cwd2) else {
-                    val env = config.env.entries.joinToString(" ") { (k, v) ->
+                if (remote == null) spawnStdio(config, cwd2, displayName) else {
+                    val env = (McpProvisioning.envFor(config) + config.env).entries.joinToString(" ") { (k, v) ->
                         require(k.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) { "Invalid environment name" }
                         "$k=${v.shellQuoted()}"
                     }
@@ -855,10 +927,14 @@ class McpManager(
      * the transport and surfaced in the failure status. Remote servers
      * never touch this.
      */
-    private fun spawnStdio(config: McpServerConfig, cwd: File): Process {
+    private fun spawnStdio(
+        config: McpServerConfig,
+        cwd: File,
+        displayName: String = McpProvisioning.displayName(config.name),
+    ): Process {
         if (linuxEnv.bashExecutable() == null) {
             throw ToolFailure(
-                "The MCP server '${config.name}' needs node/python from the Linux environment. " +
+                "The MCP server '$displayName' needs node/python from the Linux environment. " +
                     "Install it in Settings → Terminal & environment first.",
             )
         }
@@ -867,6 +943,11 @@ class McpManager(
             config.args.forEach { append(' ').append(it.shellQuoted()) }
         }
         val pb = linuxEnv.shellProcessBuilder(commandLine)
+        // npm 12 will not fetch a Git package spec unless this install
+        // opts in; a user-approved plugin server launched as
+        // `npx -y github:owner/repo` is that opt-in, scoped to this
+        // process and to the spec on its own command line.
+        McpProvisioning.envFor(config).forEach { (k, v) -> pb.environment()[k] = v }
         config.env.forEach { (k, v) -> pb.environment()[k] = v }
         val root = McpLaunchRepair.rootOf(config)
         if (root != null) {
@@ -925,7 +1006,7 @@ class McpManager(
         }
         _statuses.update { it + (config.name to McpServerStatus("connecting")) }
         val conn = McpConnection(
-            serverName = config.name,
+            serverName = McpProvisioning.displayName(config.name),
             config = config,
             processFactory = { cwd -> spawnStdio(config, cwd) },
             authHeader = { authHeaderFor(config.name) },
@@ -1072,9 +1153,13 @@ class McpManager(
         runCatching { keys.putMcpOAuthState(name, json.encodeToString(McpOAuthState.serializer(), state)) }
     }
 
-    /** Stderr can echo env secrets back; never surface them in Settings. */
+    /**
+     * Stderr can echo env secrets back; never surface them in Settings.
+     * The raw failure is humanized first (no mangled connection id, no
+     * npm debug-log path), then secrets are redacted from what remains.
+     */
     private fun redactError(config: McpServerConfig, message: String): String {
-        var out = com.androidharness.app.tools.SecretRedactor.redact(message)
+        var out = com.androidharness.app.tools.SecretRedactor.redact(McpProvisioning.humanError(message))
         config.env.values.filter { it.length >= 4 }.forEach { out = out.replace(it, "[redacted]") }
         config.headers.values.filter { it.length >= 4 }.forEach { out = out.replace(it, "[redacted]") }
         return out.take(800)

@@ -71,6 +71,27 @@ object PluginAutoUpdatePolicy {
         records.filter { it.id in updateIds && it.autoUpdate && it.origin.kind in updatableKinds }
             .map { it.id }.toSet()
 
+    private val exactVersion = Regex("v?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\\+[A-Za-z0-9.-]+)?")
+
+    /**
+     * The origin an update should resolve. Installing from an exact version
+     * (`rea-agents@7.1.0`, a `v7.1.0` tag) stores that pin as the origin
+     * ref, and resolving it again can only ever return the same release:
+     * the update check reports current forever while latest moves on, a
+     * silent stale pin. An update the user asked for, or consented to with
+     * the auto-update toggle, tracks the moving target instead: npm
+     * `latest`, the repository's default branch. Dist-tags such as `beta`
+     * and branch names already move and are kept. The prepared update
+     * carries this origin, so the stored record stops being pinned.
+     */
+    fun updateOrigin(origin: PluginOrigin): PluginOrigin = when {
+        origin.kind == "npm" && exactVersion.matches(origin.ref.trim()) ->
+            origin.copy(ref = "latest")
+        origin.kind in setOf("github", "git") && exactVersion.matches(origin.ref.trim()) ->
+            origin.copy(ref = "")
+        else -> origin
+    }
+
     /**
      * Which installed plugins the Installed tab shows. "updates" is its own filter
      * across both scopes; it must not fall through to the project-scope branch,

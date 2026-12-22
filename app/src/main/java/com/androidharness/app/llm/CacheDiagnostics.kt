@@ -15,15 +15,42 @@ data class CacheDiagnostics(
     val protocol: String? = null,
     /** Prompt-cache function class: main, compaction, subagent, aside, ... */
     val cacheClass: String? = null,
-    /** First prefix element that changed vs the previous request, label only. */
+    /** Composite changed-element label vs the previous request, labels only. */
     val firstDiff: String? = null,
     /** Output list price USD per 1M tokens at request time; null if unknown. */
     val outputPrice: Double? = null,
-    /** Meta cache-field downgrade level in effect: 0 none, 1 no retention, 2 no key. */
+    /** Effective cache-field strip level: 0 none, 1 no cache lifetime, 2 no key, 3 no summary. */
     val downgradeLevel: Int = 0,
     /** first, retry, or fallback: how this send relates to the turn's first send. */
     val attemptKind: String? = null,
 ) {
+    /**
+     * Hash-only identity of the request parameters, the effective cache
+     * routing key, and the effective cache-field strip level. Each value
+     * is a truncated SHA-256 hex digest (see
+     * [PromptCachePolicy.diagnosticHashes]); the raw session id, cache
+     * key, temperature, and every other input stay out of storage. An
+     * empty value means unknown (a legacy snapshot or a caller that did
+     * not supply hashes) and must suppress that component of a diff
+     * rather than inventing a change against a known value.
+     */
+    data class RequestHashes(
+        val paramsHash: String = "",
+        val keyHash: String = "",
+        val stripHash: String = "",
+    ) {
+        /** Only bounded lowercase hex survives; anything else reads as unknown. */
+        fun sanitized(): RequestHashes = RequestHashes(
+            paramsHash = paramsHash.takeIf { HASH.matches(it) }.orEmpty(),
+            keyHash = keyHash.takeIf { HASH.matches(it) }.orEmpty(),
+            stripHash = stripHash.takeIf { HASH.matches(it) }.orEmpty(),
+        )
+
+        companion object {
+            private val HASH = Regex("[0-9a-f]{16,64}")
+        }
+    }
+
     fun sanitized(): CacheDiagnostics = CacheDiagnostics(
         protocol = protocol?.takeIf { it in PROTOCOLS },
         cacheClass = cacheClass?.lowercase()?.takeIf { it in CACHE_CLASSES },
@@ -65,26 +92,95 @@ data class CacheDiagnostics(
 
         /** Diff labels that describe a stable or knowingly rewritten prefix. */
         val DIFF_LABELS = setOf(
-            "none", "tools", "toolsAppend", "append", "msgCount",
+            "none", "system", "tools", "toolsAppend", "append", "msgCount",
+            "params", "key", "strip",
         ) + CHANGE_LABELS + COMPACTION_LABELS
 
-        private val MSG_DIFF = Regex("""msg\[(\d{1,6})]\((USER|ASSISTANT|SYSTEM|TOOL)(\(tail\))?\)""")
-        private val MSG_COUNT = Regex("""msgCount\(\d{1,6}->\d{1,6}\)""")
+        /** Most components a composite firstDiff label may carry. */
+        const val MAX_FIRST_DIFF_COMPONENTS = 5
+
+        private val MSG_DIFF = Regex("""msg\[(\d{1,6})](?:\((USER|ASSISTANT|SYSTEM|TOOL)(\(tail\))?\))?""")
+        private val SYSTEM_DIFF = Regex("""system\[(\d{1,6})]""")
+        private val SYSTEM_COUNT = Regex("""systemCount\((\d{1,6})->(\d{1,6})\)""")
+        // Legacy raw form embedded the heading: system§(section-count 3->4).
+        private val SYSTEM_COUNT_LEGACY = Regex("""system§\(section-count (\d{1,6})->(\d{1,6})\)""")
+        private val TOOLS_DIFF = Regex("""tools\[(\d{1,6})]""")
+        private val TOOLS_APPEND = Regex("""toolsAppend\((\d{1,6})->(\d{1,6})\)""")
+        private val MSG_COUNT = Regex("""msgCount\((\d{1,6})->(\d{1,6})\)""")
+        private val APPEND = Regex("""append\(\+(\d{1,6})\)""")
+
+        /**
+         * Splits a composite label on '+' separators that sit outside
+         * parentheses, so append(+2) and msg[3](USER(tail)) stay whole.
+         * Unbalanced parentheses simply keep the rest in one component,
+         * which the allowlist then rejects.
+         */
+        private fun splitComponents(raw: String): List<String> {
+            val parts = mutableListOf<String>()
+            var depth = 0
+            var start = 0
+            for (i in raw.indices) {
+                when (raw[i]) {
+                    '(' -> depth++
+                    ')' -> if (depth > 0) depth--
+                    '+' -> if (depth == 0) {
+                        parts += raw.substring(start, i)
+                        start = i + 1
+                    }
+                }
+            }
+            parts += raw.substring(start)
+            return parts
+        }
+
+        /** One allowlisted component, or null. Headings and raw text never survive. */
+        private fun sanitizeComponent(raw: String): String? = when {
+            raw in FIRST_REQUEST_LABELS || raw in DIFF_LABELS -> raw
+            SYSTEM_DIFF.matches(raw) -> raw
+            SYSTEM_COUNT.matches(raw) -> raw
+            SYSTEM_COUNT_LEGACY.matches(raw) -> {
+                val match = SYSTEM_COUNT_LEGACY.matchEntire(raw)!!
+                "systemCount(${match.groupValues[1]}->${match.groupValues[2]})"
+            }
+            // Any other system§<heading> form collapses to plain "system":
+            // the heading is prompt text and must never persist.
+            raw.startsWith("system§") -> "system"
+            TOOLS_DIFF.matches(raw) -> raw
+            TOOLS_APPEND.matches(raw) -> raw
+            MSG_DIFF.matches(raw) -> raw
+            // Numeric counts are preserved, not collapsed: how far the
+            // history shrank or grew is the diagnostic.
+            MSG_COUNT.matches(raw) -> raw
+            APPEND.matches(raw) -> raw
+            else -> null
+        }
+
+        /**
+         * Sanitized components of a (possibly composite) firstDiff label,
+         * in order, deduplicated, capped at [MAX_FIRST_DIFF_COMPONENTS].
+         * Unrecognized components drop out instead of poisoning the whole
+         * label, so one raw or legacy fragment cannot erase the truthful
+         * components beside it. Empty when nothing is allowlisted.
+         */
+        fun firstDiffComponents(raw: String?): List<String> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return splitComponents(raw.trim())
+                .mapNotNull { sanitizeComponent(it.trim()) }
+                .distinct()
+                .take(MAX_FIRST_DIFF_COMPONENTS)
+        }
 
         /**
          * Reduces a CachePrefixLogger firstDiff to a storage-safe label.
-         * The system form embeds a prompt heading ("system§Saved memory"),
-         * so it collapses to plain "system"; message forms keep only the
-         * index and role. Anything unrecognized becomes null, never raw text.
+         * Composite labels join up to five allowlisted components with
+         * '+', for example "compaction+msg[0](SYSTEM)+msgCount(3->2)" or
+         * "firstRequestRestart+append(+2)". The legacy system form embeds
+         * a prompt heading ("system§Saved memory"), so it collapses to
+         * plain "system"; numeric forms keep only indexes and counts.
+         * Anything unrecognized becomes null, never raw text.
          */
-        fun sanitizeFirstDiff(raw: String?): String? = when {
-            raw == null -> null
-            raw in FIRST_REQUEST_LABELS || raw in DIFF_LABELS -> raw
-            raw.startsWith("system") -> "system"
-            MSG_DIFF.matches(raw) -> raw
-            MSG_COUNT.matches(raw) -> "msgCount"
-            else -> null
-        }
+        fun sanitizeFirstDiff(raw: String?): String? =
+            firstDiffComponents(raw).takeIf { it.isNotEmpty() }?.joinToString("+")
 
         /**
          * Meta prompt_cache_key routing hash (K5): the FULL frozen system

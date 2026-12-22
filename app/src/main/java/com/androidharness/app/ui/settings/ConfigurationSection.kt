@@ -52,6 +52,8 @@ internal fun ConfigurationSection(container: AppContainer, workspaceOverride: Wo
     var approvalFingerprint by remember { mutableStateOf("") }
     var trustMode by remember { mutableStateOf(com.androidharness.app.tools.mcp.WorkspaceTrustMode.ASK_CHANGES) }
     var trustItems by remember { mutableStateOf<List<com.androidharness.app.tools.mcp.TrustPrompt>>(emptyList()) }
+    var trustHealthInputs by remember { mutableStateOf(com.androidharness.app.tools.mcp.TrustHealthInputs()) }
+    val mcpStatuses by container.mcp.statuses.collectAsStateWithLifecycle()
     var trustBusy by remember { mutableStateOf(false) }
     var editor by rememberSaveable { mutableStateOf(false) }
     var editWorkspacePath by rememberSaveable { mutableStateOf("") }
@@ -78,6 +80,22 @@ internal fun ConfigurationSection(container: AppContainer, workspaceOverride: Wo
             com.androidharness.app.tools.mcp.TrustPrompt(it, com.androidharness.app.tools.mcp.WorkspaceTrust.state(it, record))
         }
         approvalFingerprint = container.mcp.approvalFingerprint(target, resolved)
+        // Health beside approval: Allowed must not imply a server works.
+        // Static reasons badge native-dependency servers unsupported before
+        // any launch; live statuses merge in at render time.
+        val servers = container.mcp.workspaceConfigs(target, resolved)
+        val updateFailures = runCatching { container.pluginManager.store.list() }.getOrDefault(emptyList())
+            .filter { it.lastUpdateError.isNotBlank() }
+            .associate { it.name to "Plugin update failed: ${it.lastUpdateError} Open Plugins to retry the update." }
+        trustHealthInputs = com.androidharness.app.tools.mcp.TrustHealthInputs(
+            servers = servers,
+            serverPlugin = resolved.serverSources.mapValues { it.value.plugin },
+            staticReasons = servers.mapNotNull { server ->
+                com.androidharness.app.tools.mcp.McpLaunchRepair.unsupportedReason(server)
+                    ?.let { server.name to it }
+            }.toMap(),
+            pluginProblems = resolved.pluginProblems + updateFailures,
+        )
     }
     LaunchedEffect(fs?.displayPath, global, refresh, configRevision) {
         loading = true; error = null; snapshot = null; document = null; trustItems = emptyList()
@@ -201,10 +219,18 @@ internal fun ConfigurationSection(container: AppContainer, workspaceOverride: Wo
                     catch (e: Exception) { error = e.message }
                     finally { trustBusy = false }
                 } }
+                val trustHealth = remember(trustItems, trustHealthInputs, mcpStatuses, fs?.displayPath) {
+                    val target = fs
+                    if (target == null) emptyMap()
+                    else com.androidharness.app.tools.mcp.TrustItemHealthResolver.resolve(
+                        trustItems.map { it.item }, trustHealthInputs, mcpStatuses,
+                    ) { server -> container.mcp.workspaceConnectionName(target, server) }
+                }
                 WorkspaceTrustPanel(
                     mode = trustMode,
                     items = trustItems,
                     enabled = !loading && !trustBusy,
+                    health = trustHealth,
                     onMode = { mode -> answer { target, current ->
                         container.mcp.setTrustMode(target, mode, current)
                     } },

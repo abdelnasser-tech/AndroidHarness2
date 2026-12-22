@@ -70,12 +70,8 @@ internal fun cacheDiagnosticsFor(
         cacheClass = options.cacheClass,
         firstDiff = firstDiff,
         outputPrice = outputPrice,
-        downgradeLevel = maxOf(
-            options.cacheStrip,
-            if (com.androidharness.app.llm.PromptCachePolicy.isMeta(config.baseUrl))
-                com.androidharness.app.llm.PromptCachePolicy.downgradeLevel(
-                    config.model, api, config.baseUrl) else 0,
-        ),
+        downgradeLevel = com.androidharness.app.llm.PromptCachePolicy
+            .effectiveCacheStrip(config, options),
         attemptKind = com.androidharness.app.llm.CacheDiagnostics.attemptKind(options.debugAttempt),
     ).sanitized()
 }
@@ -91,14 +87,22 @@ internal fun compactionCacheLabel(
     coldReason: HistoryCompactor.ColdReason?,
     prefixDiff: String?,
 ): String = when (path) {
-    HistoryCompactor.Path.WARM -> when (prefixDiff) {
-        "firstRequestNoSnapshot", "firstRequest" -> "compactionWarmNoSnapshot"
-        "firstRequestPrefixChanged", "firstRequestProviderSwitch",
-        "system", "tools", "toolsAppend", "shrink", "imageEvicted", "msgCount" ->
-            "compactionWarmPrefixChanged"
-        else -> if (prefixDiff?.startsWith("msg[") == true &&
-            !prefixDiff.contains("(tail)")) "compactionWarmPrefixChanged"
-        else "compactionWarm"
+    HistoryCompactor.Path.WARM -> {
+        val parts = com.androidharness.app.llm.CacheDiagnostics.firstDiffComponents(prefixDiff)
+        val base = when {
+            parts.any { it == "firstRequestNoSnapshot" || it == "firstRequest" } ->
+                "compactionWarmNoSnapshot"
+            parts.any { it == "firstRequestPrefixChanged" || it == "firstRequestProviderSwitch" ||
+                it == "system" || it.startsWith("system[") || it.startsWith("systemCount(") ||
+                it == "tools" || it.startsWith("tools[") || it.startsWith("toolsAppend(") ||
+                it == "shrink" || it == "imageEvicted" || it == "compaction" ||
+                it.startsWith("msgCount(") ||
+                (it.startsWith("msg[") && !it.contains("(tail)")) } ->
+                "compactionWarmPrefixChanged"
+            else -> "compactionWarm"
+        }
+        val suffix = parts.filter { it in setOf("params", "key") || it.startsWith("strip") }
+        if (suffix.isEmpty()) base else (listOf(base) + suffix).joinToString("+")
     }
     HistoryCompactor.Path.TRANSCRIPT -> when (coldReason) {
         HistoryCompactor.ColdReason.DIFFERENT_MODEL -> "compactionColdDifferentModel"
@@ -108,7 +112,6 @@ internal fun compactionCacheLabel(
         HistoryCompactor.ColdReason.NO_PREFIX, null -> "compactionColdNoPrefix"
     }
 }
-
 /** ACT executes tools; PLAN only allows inspection and must end with a plan. */
 enum class AgentMode { ACT, PLAN }
 
@@ -271,7 +274,7 @@ sealed interface AgentEvent {
     data class Retrying(val attempt: Int, val delayMs: Long, val reason: String) : AgentEvent
     data class EstimatedContext(val estimate: ContextEstimate) : AgentEvent
     data class Compacting(val reason: String) : AgentEvent
-    data class Compacted(val summary: String, val retainedMessageCount: Int = 0) : AgentEvent
+    data class Compacted(val summary: String, val retainedMessageCount: Int = 0, val retainedBoundaryId: String? = null) : AgentEvent
     data class Error(val message: String, val recoverable: Boolean = false) : AgentEvent
 
     /** One progress line from inside a running subagent (the task tool). */
@@ -383,6 +386,7 @@ class AgentEngine(
     /** Append-only tool-schema snapshot per session; see [ToolSchemaSnapshotStore]. */
     private val toolSchemaSnapshots = ToolSchemaSnapshotStore(
         prefixSnapshotDir?.let { java.io.File(it, "tool-schemas") },
+        onPersistFailure = { android.util.Log.w("CachePrefix", it) },
     )
 
     /** Skill fingerprint last loaded per session scope; unchanged skills load once. */
@@ -394,6 +398,12 @@ class AgentEngine(
         toolSchemaSnapshots.invalidate(sessionId)
         CachePrefixLogger.clearSession(sessionId)
         sessionSkillLoads.keys.removeIf { it.startsWith("$sessionId|") }
+    }
+
+    /** Clone prefix snapshots to a fork/copy so its first run keeps exact bytes. */
+    suspend fun copyPrefixSnapshots(fromId: String, toId: String) {
+        runCatching { frozenSystemCache.copySession(fromId, toId) }
+        runCatching { toolSchemaSnapshots.copySession(fromId, toId) }
     }
 
     /** Exact prefix pieces reconstructed from disk snapshots and DB history. */
@@ -430,7 +440,7 @@ class AgentEngine(
         } ?: return null
         val tools = toolSchemaSnapshots.persistedAttached(sessionId, chat) ?: return null
         val resolved = history.map { it.withImagesResolved() }
-            .let { if (chat) it else ImageWorkspaceNotes.annotate(it, modelSeesImages = imageCapable) }
+            .let { if (chat) it else ImageWorkspaceNotes.clampThenAnnotate(it, modelSeesImages = imageCapable) }
         val attached = if (chat && imageCapable) {
             ChatImageContext.attach(resolved, resolve = imageStore::resolve, load = imageStore::remoteImage)
         } else resolved
@@ -473,6 +483,7 @@ class AgentEngine(
         maxIterations: Int = 0,
         /** Run-scoped tools (e.g. connected MCP servers) on top of the registry. */
         extraTools: List<com.androidharness.app.tools.Tool> = emptyList(),
+        catalogComplete: Boolean = true,
         /**
          * Resolves the task tool's optional `model` override to a catalog id.
          * Null disables overrides: a task that passes `model` is refused with
@@ -494,7 +505,7 @@ class AgentEngine(
         var preparedOrNull: PreparedRun? = null
         try {
         val prepared = prepareRun(sessionId, config, apiKey, history, permissionMode,
-            workspace, options, maxContextTokens, mode, extraTools, repoMapEnabled,
+            workspace, options, maxContextTokens, mode, extraTools, catalogComplete, repoMapEnabled,
             pinnedInstructions, durableEvent, conversation, searchDepth,
             chatImageFrequency, chatInstructions, subagentRuns, projectConfiguration,
             pluginsApproved) { send(it) }.also { preparedOrNull = it }
@@ -538,6 +549,7 @@ class AgentEngine(
         val runRegistry = prepared.runRegistry
         val provider = prepared.provider
         val requestOptions = prepared.requestOptions
+        val catalogComplete = prepared.catalogComplete
         var iterations = 0
         val deterministicFailures = java.util.concurrent.ConcurrentHashMap<String, String>()
         val toolCallCache = TurnToolCallCache()
@@ -646,7 +658,8 @@ class AgentEngine(
             // replySettings equals nextReplySettings here: the check above copied it over when they differed.
             val round = roundRequest(runRegistry, conversation, visionAvailable, runContext, projectConfig, effectiveMode,
                 replySettings, agentContextEnabled, mode, execWorkspace, sandboxOff, sessionId, workspace, config, options,
-                turnImages, working, systemPrompt, roundsWithoutTodoUpdate, fileBlocksDeclined)
+                turnImages, working, systemPrompt, roundsWithoutTodoUpdate, fileBlocksDeclined,
+                catalogComplete)
             var roundRegistry = round.registry
             // Tools stay attached across loop-guard stages, vision loss
             // and mode switches; forbidden calls are gated at execution
@@ -684,9 +697,12 @@ class AgentEngine(
             fun providerMessages(): List<ChatMessage> =
                 providerMessages(working, worldBookPlan.ephemeral, volatileTailMessage, history.size)
             var workingForProvider: List<ChatMessage> = providerMessages()
-            val prefixDiff = CachePrefixLogger.record(sessionId, requestSystemPrompt, tools, workingForProvider,
+            var pendingPrefix = CachePrefixLogger.prepare(sessionId, requestSystemPrompt, tools, workingForProvider,
                 identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
-                changeLabel = hygieneLabel)
+                changeLabel = hygieneLabel,
+                hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
+                    config, requestOptions, requestSystemPrompt))
+            val prefixDiff = pendingPrefix.label
             runContext.stopRequested.get()?.let { reason ->
                 emit(AgentEvent.Notice("A plugin hook stopped the run: $reason"))
                 emit(AgentEvent.Finished())
@@ -709,6 +725,14 @@ class AgentEngine(
                 estimateAnchor = null
             }
             if (compactionStep.breakRun) break
+            if (compactionStep.compacted) {
+                pendingPrefix = CachePrefixLogger.prepare(sessionId, requestSystemPrompt, tools,
+                    workingForProvider,
+                    identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
+                    changeLabel = "compaction",
+                    hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
+                        config, requestOptions, requestSystemPrompt))
+            }
             budget.settle()
 
             // Mirrors what this round sends, so /btw replays the same cached prefix.
@@ -867,7 +891,7 @@ class AgentEngine(
                                 providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(config.baseUrl),
                                 cachePrices = if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(config.id)) null else com.androidharness.app.llm.ModelsDev.exactCachePrices(config.baseUrl, config.model),
                                 diagnostics = cacheDiagnosticsFor(config, requestOptions, event.inputTokens,
-                                    CachePrefixLogger.lastFirstDiff(sessionId)),
+                                    pendingPrefix.label),
                             )
                         )
                     }
@@ -896,6 +920,7 @@ class AgentEngine(
                     val sent = estimateContext(workingForProvider, requestSystemPrompt, tools)
                     pendingRequestChars = sent.serializedChars
                     pendingImageTokens = sent.imageTokens
+                    CachePrefixLogger.commit(pendingPrefix)
                     provider.streamChat(config, apiKey, requestSystemPrompt, workingForProvider, tools, requestOptions)
                 },
                 onAttemptStart = {
@@ -947,9 +972,12 @@ class AgentEngine(
                     workingForProvider = providerMessages()
                 }
                 // Snapshot must describe the stripped list actually resent.
-                CachePrefixLogger.record(sessionId, requestSystemPrompt, tools, providerMessages(),
+                pendingPrefix = CachePrefixLogger.prepare(sessionId, requestSystemPrompt, tools,
+                    providerMessages(),
                     identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
-                    changeLabel = "imageEvicted")
+                    changeLabel = "imageEvicted",
+                    hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
+                        config, requestOptions, requestSystemPrompt))
                 failure = requestRound(allowRetries = !managedFallback)
             }
 
@@ -1170,6 +1198,7 @@ class AgentEngine(
         val requestOptions: RequestOptions,
         private val sessionId: String,
         private val memoryBudgets: MutableMap<String, Int>,
+        val catalogComplete: Boolean = true,
     ) {
         // Memory gets a share of this model's window; it shrinks with the
         // window when a server rejects a request as too long.
@@ -1196,6 +1225,7 @@ class AgentEngine(
         maxContextTokens: Int,
         mode: AgentMode,
         extraTools: List<com.androidharness.app.tools.Tool>,
+        catalogComplete: Boolean,
         repoMapEnabled: Boolean,
         pinnedInstructions: String,
         durableEvent: (suspend (AgentEvent) -> Unit)?,
@@ -1208,6 +1238,11 @@ class AgentEngine(
         pluginsApproved: Boolean,
         sendEvent: suspend (AgentEvent) -> Unit,
     ): PreparedRun? {
+        // One settings snapshot per run, read before skill freeze: the
+        // read also refreshes the caveman/disabled atomics the store
+        // consults, so catalog, style block, and frozen key agree even
+        // on the first run after process start or a just-made toggle.
+        val runSettings = cavemanSettings()
         val loadedConfig = if (conversation.isChat) com.androidharness.app.config.HarnessConfig()
             else projectConfiguration ?: configuration(workspace)
         val projectConfig = if (pluginsApproved) loadedConfig
@@ -1270,7 +1305,7 @@ class AgentEngine(
         }
         // Rebuilt when Full access toggles, because the path rules the model
         // is told about change with it.
-        var replySettings = cavemanSettings()
+        var replySettings = runSettings
         // Prefix-relevant settings freeze for this run; unrelated mid-run
         // settings writes must not rebuild the system prompt or tool set
         // between rounds. Non-prefix fields stay live. See PrefixSettings.
@@ -1323,7 +1358,17 @@ class AgentEngine(
                 }
             }
         } else com.androidharness.app.data.WorldBook.Match()
-        val worldBookTail = worldBookPlan.tail
+        // Dynamic at-depth/assistant entries churn turn to turn; in the
+        // volatile tail that churn costs tail tokens only, instead of
+        // moving an ephemeral insertion and re-billing history after it.
+        // Always-active ephemeral entries keep their anchored placement.
+        val dynamicEphemeral = worldBookPlan.ephemeral.filter { injection ->
+            injection.entryIds.any { worldBookPlan.reasons[it] != "always" }
+        }
+        val worldBookTail = listOf(worldBookPlan.tail) + dynamicEphemeral.map { it.text }
+            .filter { it.isNotBlank() }.joinToString("\n\n")
+        val worldBookPlanStable = worldBookPlan.copy(
+            ephemeral = worldBookPlan.ephemeral - dynamicEphemeral.toSet())
         var suppliedMemories = emptyList<com.androidharness.app.core.SuppliedMemory>()
         var memoryQuery = recentMemoryQuery(history)
         // Memory gets a share of this model's window; it shrinks with the window when a server rejects a request as too long.
@@ -1367,7 +1412,7 @@ class AgentEngine(
         val chatHistory = if (agentContextEnabled) history else com.androidharness.app.local.LocalChatCodec.plainChatMessages(history)
         // Resolve first; delivery status is reconciled with the actual request bytes below.
         val resolvedHistory = chatHistory.map { it.withImagesResolved() }
-            .let { if (conversation.isChat) it else ImageWorkspaceNotes.annotate(it, modelSeesImages = imageCapable) }
+            .let { if (conversation.isChat) it else ImageWorkspaceNotes.clampThenAnnotate(it, modelSeesImages = imageCapable) }
         val working = (if (conversation.isChat && imageCapable)
             ChatImageContext.attach(resolvedHistory, resolve = imageStore::resolve, load = imageStore::remoteImage) else resolvedHistory).toMutableList()
         // If active model is known to be text-only, strip image data upfront.
@@ -1395,10 +1440,10 @@ class AgentEngine(
             hooksActive, startNotes, ::emit, config, replySettings, prefixSettings,
             localChat, budget, agentContextEnabled, learnedRatios, estimateAnchor,
             pendingRequestChars, pendingImageTokens, roundsSinceCompaction,
-            compactionsThisRun, successfulKeyId, successfulKeySlot, worldBookPlan,
+            compactionsThisRun, successfulKeyId, successfulKeySlot, worldBookPlanStable,
             worldBookTail, suppliedMemories, memoryQuery, systemPrompt, scopedSearch,
             working, turnImages, visionAvailable, runRegistry, provider,
-            requestOptions, sessionId, memoryBudgets,
+            requestOptions, sessionId, memoryBudgets, catalogComplete,
         ).also { preparedRef = it }
         }
     }
@@ -1423,6 +1468,26 @@ class AgentEngine(
         worldBookPlan: com.androidharness.app.data.WorldBook.Match,
     ): String {
         if (!agentContextEnabled) return ""
+        // Exact inserted bodies are keyed, so a body edit rebuilds once
+        // with correct attribution and an unrelated toggle never drags
+        // pending body edits in or flip-flops them. Chat bodies are
+        // already fully keyed by conversation/settings hashes.
+        val bodiesHash = if (conversation.isChat) "" else FrozenSystemCache.sha256(buildString {
+            fun field(v: String?) { append(v?.length ?: -1).append(':'); if (v != null) append(v); append(';') }
+            field(readWorkspaceDoc(workspace, "AGENTS.md") ?: readWorkspaceDoc(workspace, "HARNESS.md"))
+            field(readWorkspaceDoc(workspace, "memory"))
+            field(runCatching {
+                com.androidharness.app.tools.listMemoryTopics(workspace, projectConfig.memory.topics)
+                    .joinToString(",")
+            }.getOrDefault(""))
+            selectedSkillStore.enabled().sortedBy { it.name }.forEach { meta ->
+                field(meta.name); field(selectedSkillStore.viewFingerprint(meta.name))
+            }
+            field(selectedSkillStore.viewFingerprint(HarnessEnvironmentPrompt.SKILL))
+            field(if (repoMapEnabled) runCatching { repoMap?.getMap(workspace, 10_000) }.getOrNull() else null)
+            field((workspace as? ChatWorkspaceFs)?.let { WorkspaceToolRouting.instructions(it) })
+            field(universalMemory?.isEnabled(sessionId)?.toString())
+        })
         val inputs = SystemKeyInputs(
             isChat = conversation.isChat,
             cavemanInstalled = prefixSettings.cavemanInstalled,
@@ -1448,6 +1513,7 @@ class AgentEngine(
             agentContextEnabled = agentContextEnabled,
             worldBookSystemHash = FrozenSystemCache.sha256(
                 worldBookPlan.frozenPrepend + "\u0000" + worldBookPlan.frozenAppend),
+            bodiesHash = bodiesHash,
         )
         return frozenSystemCache.getOrBuild(sessionId, inputs) {
             val base = if (conversation.isChat) chatSystemPrompt(sessionId, searchDepth, conversation,
@@ -1756,6 +1822,7 @@ class AgentEngine(
         systemPrompt: String,
         roundsWithoutTodoUpdate: Int,
         fileBlocksDeclined: Boolean,
+        catalogComplete: Boolean = true,
     ): RoundRequest {
         // Mode, permission and vision do not filter schemas: plan mode
         // and disabled switches gate at execution, so the attached tool
@@ -1782,6 +1849,7 @@ class AgentEngine(
             loaded = DeferredTools.loaded(working),
             searchLoaded = DeferredTools.loadedFromSearch(working),
             deferEnabled = settings.deferTools,
+            catalogComplete = catalogComplete,
         )
         val tools = snapshot?.attached.orEmpty()
         // tool_search stays registered while deferral is active, even once every tool is loaded,
@@ -1980,9 +2048,6 @@ class AgentEngine(
             // Frozen system stays: compaction changes history, not system inputs.
             // getOrBuild rebuilds only when its key inputs actually change.
             messages = providerMessages()
-            CachePrefixLogger.record(sessionId, requestSystemPrompt, tools, messages,
-                identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
-                changeLabel = "compaction", supersede = true)
             val postEstimate = estimateForMessages(messages)
             emit(AgentEvent.EstimatedContext(postEstimate))
             // Enforce the retained cap, not just under the ratio
@@ -3473,7 +3538,11 @@ class AgentEngine(
             cacheClass = "subagent",
             cacheRoutingClass = requestOptions.cacheRoutingClass ?: requestOptions.cacheClass,
         ) else requestOptions.copy(
-            cacheKey = requestOptions.cacheKey?.let { "$it:subagent" },
+            cacheKey = requestOptions.cacheKey?.let {
+                // Shard parallel legacy subagents: one shared key can
+                // exceed provider per-key request-rate guidance.
+                "$it:subagent:" + FrozenSystemCache.sha256(parentCallId).take(8)
+            },
             cacheClass = "subagent",
             cacheRoutingClass = null,
         )
@@ -3792,7 +3861,8 @@ class AgentEngine(
                                     summaryPath, summaryColdReason, prefixDiff))))
                         else -> Unit
                     } })
-                emit(AgentEvent.Compacted(summary, keepCount))
+                emit(AgentEvent.Compacted(summary, keepCount,
+                    working.drop(working.size - keepCount).firstOrNull { it.id != null }?.id))
                 listOf(ContextHygiene.summaryMessage(summary)) + working.takeLast(keepCount)
             }
         } catch (e: CancellationException) { throw e }

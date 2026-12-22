@@ -20,6 +20,43 @@ class SettingsSearchTest {
         assertEquals(setOf(R.string.settings_device_advanced), settingsRevealFor(root.anchor))
     }
 
+    @Test fun `defer tools lands on the load tools when needed toggle`() {
+        for (query in listOf("defer tools", "deferred tools", "load tools when needed", "defer_tools")) {
+            val result = first(query)
+            assertEquals(query, R.string.defer_tools_title, result.anchor)
+            assertEquals(query, SettingsPage.AGENT, result.page)
+        }
+        assertTrue(matchingSettingsEntries("tool_search", english)
+            .any { it.anchor == R.string.defer_tools_title && it.page == SettingsPage.AGENT })
+    }
+
+    /**
+     * The agent catalog and the search catalog are edited separately, so a
+     * setting can exist with no way to find it in Settings search (defer_tools
+     * did). Every agent setting must be findable by its visible title and by
+     * its key, landing on an entry for that control, and each of its keyword
+     * synonyms must at least land on its page.
+     */
+    @Test fun `every agent setting is searchable by title, key and keywords`() {
+        val index = SettingsSearchIndex(allSettingsEntries, english)
+        fun covers(entry: SettingsSearchEntry, setting: AgentSetting) = entry.page == setting.page && (
+            entry.title == setting.title || entry.anchor == setting.title ||
+                (setting.anchor != null && (entry.anchor == setting.anchor || entry.title == setting.anchor)) ||
+                english(entry.title) == english(setting.title))
+        val failures = mutableListOf<String>()
+        for (setting in AgentSettingsCatalog.all) {
+            val title = english(setting.title)
+            if (index.search(title).none { covers(it, setting) }) failures += "${setting.key}: title \"$title\""
+            val key = setting.key.replace('_', ' ')
+            if (index.search(key).none { covers(it, setting) }) failures += "${setting.key}: key \"$key\""
+            val terms = SettingsSearch.terms("${setting.keywords} $key").filter { it.length >= 3 }.distinct()
+            for (term in terms) {
+                if (index.search(term).none { it.page == setting.page }) failures += "${setting.key}: keyword \"$term\""
+            }
+        }
+        assertTrue("Settings search gaps:\n" + failures.joinToString("\n"), failures.isEmpty())
+    }
+
     @Test fun `memory character controls are searchable and open the memory page`() {
         val unlimited = matchingSettingsEntries("unlimited memory entries", english)
             .first { it.anchor == R.string.memory_entry_unlimited }

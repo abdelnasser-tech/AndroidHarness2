@@ -2,6 +2,7 @@ package com.androidharness.app.agent
 
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
+import com.androidharness.app.llm.CacheDiagnostics
 import com.androidharness.app.llm.ToolSchema
 import java.io.File
 import java.nio.file.Files
@@ -10,6 +11,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -17,6 +19,7 @@ class FrozenSystemCacheTest {
 
     private fun inputs(
         pinned: String = "",
+        bodiesHash: String = "",
         settingsHash: String = "a",
         conversationHash: String = "b",
         isChat: Boolean = false,
@@ -28,6 +31,7 @@ class FrozenSystemCacheTest {
         memoryAllowed = true, workspaceDisplayPath = "/ws", searchDepth = "AUTO",
         imageFrequency = "DEFAULT", conversationHash = conversationHash,
         settingsHash = settingsHash, agentContextEnabled = true,
+        bodiesHash = bodiesHash,
     )
 
     @Test
@@ -98,24 +102,24 @@ class FrozenSystemCacheTest {
         assertEquals(prev.messageHashes, current.messageHashes)
 
         val changedSystem = CachePrefixLogger.snapshot("# Rules\nchanged", listOf(tool), history + tail)
-        assertEquals("system§Rules", CachePrefixLogger.firstDiff(prev, changedSystem, history + tail))
+        assertEquals("system[0]", CachePrefixLogger.firstDiff(prev, changedSystem, history + tail))
 
         val changedTools = CachePrefixLogger.snapshot("# Rules\nstable",
             listOf(tool.copy(description = "read v2")), history + tail)
-        assertEquals("tools", CachePrefixLogger.firstDiff(prev, changedTools, history + tail))
+        assertEquals("tools[0]", CachePrefixLogger.firstDiff(prev, changedTools, history + tail))
 
         // Previous is a strict prefix: append, no history-change alarm,
         // even though the tail also moved.
         val appended = history + ChatMessage(Role.ASSISTANT, "hello") +
             tail.copy(text = "<harness-context>memory v3</harness-context>")
         val appendedSnap = CachePrefixLogger.snapshot("# Rules\nstable", listOf(tool), appended)
-        assertEquals("append", CachePrefixLogger.firstDiff(prev, appendedSnap, appended))
+        assertEquals("append(+1)", CachePrefixLogger.firstDiff(prev, appendedSnap, appended))
 
         // A mutation inside the overlapping prefix still pinpoints it.
         val mutated = listOf(ChatMessage(Role.USER, "hi edited"),
             ChatMessage(Role.ASSISTANT, "hello")) + tail
         val mutatedSnap = CachePrefixLogger.snapshot("# Rules\nstable", listOf(tool), mutated)
-        assertEquals("msg[0](USER)", CachePrefixLogger.firstDiff(prev, mutatedSnap, mutated))
+        assertEquals("msg[0](USER)+msgCount(1->2)", CachePrefixLogger.firstDiff(prev, mutatedSnap, mutated))
 
         // Pure shrinkage with no overlap mutation is a count change.
         val longer = CachePrefixLogger.snapshot("# Rules\nstable", listOf(tool),
@@ -146,17 +150,17 @@ class FrozenSystemCacheTest {
         val b = ToolSchema("b_tool", "b", buildJsonObject { })
         val ab = CachePrefixLogger.snapshot("sys", listOf(a, b), emptyList())
         val ba = CachePrefixLogger.snapshot("sys", listOf(b, a), emptyList())
-        assertEquals("tools", CachePrefixLogger.firstDiff(ab, ba, emptyList()))
+        assertEquals("tools[0]", CachePrefixLogger.firstDiff(ab, ba, emptyList()))
         val aOnly = CachePrefixLogger.snapshot("sys", listOf(a), emptyList())
-        assertEquals("toolsAppend", CachePrefixLogger.firstDiff(aOnly, ab, emptyList()))
+        assertEquals("toolsAppend(1->2)", CachePrefixLogger.firstDiff(aOnly, ab, emptyList()))
 
         // Duplicate and reordered system headings are visible.
         val dup = CachePrefixLogger.snapshot("# A\none\n# A\ntwo", emptyList(), emptyList())
         val dupChanged = CachePrefixLogger.snapshot("# A\none\n# A\nchanged", emptyList(), emptyList())
-        assertTrue(CachePrefixLogger.firstDiff(dup, dupChanged, emptyList()).startsWith("system"))
+        assertEquals("system[1]", CachePrefixLogger.firstDiff(dup, dupChanged, emptyList()))
         val ordered = CachePrefixLogger.snapshot("# A\none\n# B\ntwo", emptyList(), emptyList())
         val reordered = CachePrefixLogger.snapshot("# B\ntwo\n# A\none", emptyList(), emptyList())
-        assertTrue(CachePrefixLogger.firstDiff(ordered, reordered, emptyList()).startsWith("system"))
+        assertEquals("system[0]", CachePrefixLogger.firstDiff(ordered, reordered, emptyList()))
     }
 
     @Test
@@ -174,7 +178,7 @@ class FrozenSystemCacheTest {
         // Next main request appends to the main history: still append,
         // proving the ping never became the main baseline.
         val next = history + ChatMessage(Role.USER, "again")
-        assertEquals("append", CachePrefixLogger.record(session, "# Rules\nstable",
+        assertEquals("append(+1)", CachePrefixLogger.record(session, "# Rules\nstable",
             emptyList(), next, identity = "id1"))
         CachePrefixLogger.clearSession(session)
     }
@@ -192,11 +196,11 @@ class FrozenSystemCacheTest {
             history + ChatMessage(Role.USER, "unsent"), identity = "id1")
         val compacted = listOf(ChatMessage(Role.SYSTEM, "summary"),
             ChatMessage(Role.USER, "more"))
-        assertEquals("compaction", CachePrefixLogger.record(session, "# Rules\nstable",
+        assertEquals("compaction+msg[0](SYSTEM)+msgCount(3->2)", CachePrefixLogger.record(session, "# Rules\nstable",
             emptyList(), compacted, identity = "id1",
             changeLabel = "compaction", supersede = true))
         // The compacted list is now the baseline for the next append.
-        assertEquals("append", CachePrefixLogger.record(session, "# Rules\nstable",
+        assertEquals("append(+1)", CachePrefixLogger.record(session, "# Rules\nstable",
             emptyList(), compacted + ChatMessage(Role.ASSISTANT, "ok"), identity = "id1"))
         CachePrefixLogger.clearSession(session)
     }
@@ -213,7 +217,7 @@ class FrozenSystemCacheTest {
             session, "# Rules\nstable", emptyList(), history, identity = "id1"))
         val compacted = listOf(ChatMessage(Role.SYSTEM, "summary"),
             ChatMessage(Role.USER, "more"))
-        assertEquals("compaction", CachePrefixLogger.record(session, "# Rules\nstable",
+        assertEquals("firstRequestNoSnapshot+compaction", CachePrefixLogger.record(session, "# Rules\nstable",
             emptyList(), compacted, identity = "id1",
             changeLabel = "compaction", supersede = true))
         CachePrefixLogger.clearSession(session)
@@ -228,7 +232,7 @@ class FrozenSystemCacheTest {
         CachePrefixLogger.record(session, "sys", emptyList(), history, identity = "id1")
         val shrunk = listOf(history[0], toolMsg.copy(text = "x".repeat(100)))
         assertEquals("shrink", CachePrefixLogger.hygieneChangeLabel(history, shrunk))
-        assertEquals("shrink", CachePrefixLogger.record(session, "sys", emptyList(), shrunk,
+        assertEquals("shrink+msg[1](TOOL)", CachePrefixLogger.record(session, "sys", emptyList(), shrunk,
             identity = "id1", changeLabel = CachePrefixLogger.hygieneChangeLabel(history, shrunk)))
         // Image eviction labels the same way.
         val withImage = shrunk[1].copy(imageData = listOf(
@@ -237,13 +241,157 @@ class FrozenSystemCacheTest {
         CachePrefixLogger.record(session, "sys", emptyList(), imaged, identity = "id1")
         val stripped = listOf(shrunk[0], withImage.copy(imageData = emptyList()))
         assertEquals("imageEvicted", CachePrefixLogger.hygieneChangeLabel(imaged, stripped))
-        assertEquals("imageEvicted", CachePrefixLogger.record(session, "sys", emptyList(), stripped,
+        assertEquals("imageEvicted+msg[1](TOOL)", CachePrefixLogger.record(session, "sys", emptyList(), stripped,
             identity = "id1", changeLabel = "imageEvicted"))
         // A label cannot turn a pure append into a rewrite alarm.
-        assertEquals("append", CachePrefixLogger.record(session, "sys", emptyList(),
+        assertEquals("append(+1)", CachePrefixLogger.record(session, "sys", emptyList(),
             stripped + ChatMessage(Role.USER, "next"), identity = "id1", changeLabel = "shrink"))
         assertEquals(null, CachePrefixLogger.hygieneChangeLabel(history, history))
         CachePrefixLogger.clearSession(session)
+    }
+
+    @Test
+    fun `composite diff names every changed element capped at five`() {
+        val a = ToolSchema("a_tool", "a", buildJsonObject { })
+        val b = ToolSchema("b_tool", "b", buildJsonObject { })
+        val hashes = CacheDiagnostics.RequestHashes(
+            "a".repeat(16), "b".repeat(16), "c".repeat(16))
+        val history = listOf(ChatMessage(Role.USER, "hi"), ChatMessage(Role.ASSISTANT, "hello"))
+        val prev = CachePrefixLogger.snapshot(
+            "# A\none\n# B\ntwo\n", listOf(a), history, hashes = hashes)
+        assertEquals("a".repeat(16), prev.paramsHash)
+        assertEquals("b".repeat(16), prev.keyHash)
+        assertEquals("c".repeat(16), prev.stripHash)
+
+        // Pure section growth and pure tool shrink get numeric labels.
+        val sectionGrown = CachePrefixLogger.snapshot(
+            "# A\none\n# B\ntwo\n# C\nthree\n", listOf(a), history, hashes = hashes)
+        assertEquals("systemCount(2->3)",
+            CachePrefixLogger.firstDiff(prev, sectionGrown, history))
+        val ab = CachePrefixLogger.snapshot("sys", listOf(a, b), history)
+        val aOnly = CachePrefixLogger.snapshot("sys", listOf(a), history)
+        assertEquals("tools[1]", CachePrefixLogger.firstDiff(ab, aOnly, history))
+
+        // Params, key, and strip diff beside an append, in wire order.
+        val appended = history + ChatMessage(Role.USER, "again")
+        val rekeyed = CachePrefixLogger.snapshot(
+            "# A\none\n# B\ntwo\n", listOf(a), appended,
+            hashes = CacheDiagnostics.RequestHashes(
+                "d".repeat(16), "e".repeat(16), "f".repeat(16)))
+        assertEquals("append(+1)+params+key+strip",
+            CachePrefixLogger.firstDiff(prev, rekeyed, appended))
+
+        // Everything at once caps at five: wrapper-free here, so the
+        // earliest prefix mutations plus key and strip stay, and the
+        // secondary counts and params drop.
+        val everything = CachePrefixLogger.snapshot(
+            "# A\nchanged\n# B\ntwo\n# C\nthree", listOf(b),
+            listOf(ChatMessage(Role.USER, "hi edited")),
+            hashes = CacheDiagnostics.RequestHashes(
+                "d".repeat(16), "e".repeat(16), "f".repeat(16)))
+        assertEquals("system[0]+tools[0]+msg[0](USER)+key+strip",
+            CachePrefixLogger.firstDiff(prev, everything,
+                listOf(ChatMessage(Role.USER, "hi edited"))))
+    }
+
+    @Test
+    fun `prepare is read only and commit is idempotent`() {
+        val session = "prepare-commit-session"
+        CachePrefixLogger.clearSession(session)
+        val history = listOf(ChatMessage(Role.USER, "hi"))
+        val first = CachePrefixLogger.prepare(session, "sys", emptyList(), history, identity = "id1")
+        assertEquals("firstRequestNewChat", first.label)
+        // Nothing advanced: no last diff, and preparing again agrees.
+        assertNull(CachePrefixLogger.lastFirstDiff(session))
+        assertEquals(first.label,
+            CachePrefixLogger.prepare(session, "sys", emptyList(), history, identity = "id1").label)
+        assertEquals(first.label, CachePrefixLogger.commit(first))
+        assertEquals(first.label, CachePrefixLogger.lastFirstDiff(session))
+        // A second commit of the same Pending advances nothing.
+        assertEquals(first.label, CachePrefixLogger.commit(first))
+
+        val next = history + ChatMessage(Role.ASSISTANT, "hello")
+        val second = CachePrefixLogger.prepare(session, "sys", emptyList(), next, identity = "id1")
+        assertEquals("append(+1)", second.label)
+        assertEquals("append(+1)", CachePrefixLogger.commit(second))
+        // Re-committing the older Pending cannot roll the slot back.
+        assertEquals(first.label, CachePrefixLogger.commit(first))
+        assertEquals("append(+1)", CachePrefixLogger.lastFirstDiff(session))
+        assertEquals("none",
+            CachePrefixLogger.prepare(session, "sys", emptyList(), next, identity = "id1").label)
+
+        // A dropped Pending never becomes the baseline.
+        val dropped = next + ChatMessage(Role.USER, "again")
+        assertEquals("append(+1)",
+            CachePrefixLogger.prepare(session, "sys", emptyList(), dropped, identity = "id1").label)
+        assertEquals("append(+1)",
+            CachePrefixLogger.prepare(session, "sys", emptyList(), dropped, identity = "id1").label)
+        CachePrefixLogger.clearSession(session)
+    }
+
+    @Test
+    fun `keepalive prepare and commit stay isolated from main`() {
+        val session = "prepare-keepalive-session"
+        CachePrefixLogger.clearSession(session)
+        val history = listOf(ChatMessage(Role.USER, "hi"), ChatMessage(Role.ASSISTANT, "hello"))
+        CachePrefixLogger.record(session, "sys", emptyList(), history, identity = "id1")
+        val mainLabel = CachePrefixLogger.lastFirstDiff(session)
+        // An uncommitted main Pending is not the keepalive baseline:
+        // the ping still diffs clean against the committed main prefix.
+        val pendingMain = CachePrefixLogger.prepare(
+            session, "sys", emptyList(), history + ChatMessage(Role.USER, "again"), identity = "id1")
+        assertEquals("append(+1)", pendingMain.label)
+        val ping = history + ChatMessage(Role.USER, "Cache keepalive. Reply OK.", ephemeral = true)
+        val pendingPing = CachePrefixLogger.prepare(
+            session, "sys", emptyList(), ping, identity = "id1", kind = "keepalive")
+        assertEquals("none", pendingPing.label)
+        assertNull(CachePrefixLogger.lastFirstDiff(session, "keepalive"))
+        assertEquals("none", CachePrefixLogger.commit(pendingPing))
+        assertEquals("none", CachePrefixLogger.commit(pendingPing))
+        // Main slot, count, and last diff are untouched by the ping.
+        assertEquals(mainLabel, CachePrefixLogger.lastFirstDiff(session))
+        assertEquals("none", CachePrefixLogger.lastFirstDiff(session, "keepalive"))
+        assertEquals("append(+1)", CachePrefixLogger.commit(pendingMain))
+        assertEquals("none", CachePrefixLogger.prepare(
+            session, "sys", emptyList(), history + ChatMessage(Role.USER, "again"),
+            identity = "id1").label)
+        CachePrefixLogger.clearSession(session)
+    }
+
+    @Test
+    fun `persisted snapshot carries request hashes and legacy rows suppress them`() {
+        val hashes = CacheDiagnostics.RequestHashes(
+            "a".repeat(16), "b".repeat(16), "c".repeat(16))
+        val history = listOf(ChatMessage(Role.USER, "hi"), ChatMessage(Role.ASSISTANT, "hello"))
+        val snap = CachePrefixLogger.snapshot(
+            "# Rules\nstable", emptyList(), history, identity = "id1", hashes = hashes)
+        val line = CachePrefixLogger.encodePersisted("0123456789abcdef", snap)
+        assertEquals(8, line.split("\t").size)
+        val (sessionHash, decoded) = CachePrefixLogger.decodePersisted(line)!!
+        assertEquals("0123456789abcdef", sessionHash)
+        assertEquals(hashes, decoded.requestHashes)
+        assertEquals(snap.messageHashes, decoded.messageHashes)
+        assertEquals("none", CachePrefixLogger.firstDiff(decoded, snap, history))
+
+        // Legacy 7-column row: exact prefix hashes, unknown request
+        // hashes, so the first hashed request invents no params, key,
+        // or strip change against it.
+        val legacyLine = line.substringBeforeLast("\t")
+        assertEquals(7, legacyLine.split("\t").size)
+        val legacy = CachePrefixLogger.decodePersisted(legacyLine)!!.second
+        assertEquals(CacheDiagnostics.RequestHashes(), legacy.requestHashes)
+        assertEquals("none", CachePrefixLogger.firstDiff(legacy, snap, history))
+        assertEquals("firstRequestRestart+none",
+            CachePrefixLogger.firstRequestLabel(legacy, snap, history))
+
+        // A raw value in the eighth column reads as unknown, never stored.
+        val rawLine = legacyLine + "\traw-session-id,also-raw,strip"
+        assertEquals(CacheDiagnostics.RequestHashes(),
+            CachePrefixLogger.decodePersisted(rawLine)!!.second.requestHashes)
+        // Older or malformed rows still drop.
+        assertNull(CachePrefixLogger.decodePersisted("a\tb\tc"))
+        assertNull(CachePrefixLogger.decodePersisted(
+            "not-a-hash" + line.substringAfter("\t").let { "\t$it" }))
     }
 
     @Test
@@ -276,17 +424,17 @@ class FrozenSystemCacheTest {
             CachePrefixLogger.firstRequestLabel(null, current, history))
         // Persisted hash-only snapshot, same identity and prefix: restart.
         val persisted = current.copy(sections = current.sections.map { "" to it.second })
-        assertEquals("firstRequestRestart",
+        assertEquals("firstRequestRestart+none",
             CachePrefixLogger.firstRequestLabel(persisted, current, history))
         // Chat to Responses switch: provider switch even with same prefix.
         val chatIdentity = CachePrefixLogger.snapshot("# Rules\nstable", emptyList(), history,
             "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1")
             .copy(sections = current.sections.map { "" to it.second })
-        assertEquals("firstRequestProviderSwitch",
+        assertEquals("firstRequestProviderSwitch+none",
             CachePrefixLogger.firstRequestLabel(chatIdentity, current, history))
         // Prefix changed while app was gone.
         val changed = CachePrefixLogger.snapshot("# Rules\nchanged", emptyList(), history, identity)
-        assertEquals("firstRequestPrefixChanged",
+        assertEquals("firstRequestPrefixChanged+system[0]",
             CachePrefixLogger.firstRequestLabel(persisted, changed, history))
     }
 
@@ -402,4 +550,17 @@ class FrozenSystemCacheTest {
         // The rebuilt entry is persisted cleanly for the next restart.
         assertEquals("rebuilt", FrozenSystemCache(corruptDir).getOrBuild("s1", inputs()) { "again" })
     }
+    @Test
+    fun `body edit changes key and copy session clones exact bytes`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-copy").toFile()
+        val cache = FrozenSystemCache(dir)
+        assertEquals("one", cache.getOrBuild("s1", inputs(bodiesHash = "h1")) { "one" })
+        assertEquals("two", cache.getOrBuild("s1", inputs(bodiesHash = "h2")) { "two" })
+        assertEquals("one", cache.getOrBuild("s1", inputs(bodiesHash = "h1")) { "rebuilt" })
+        assertTrue(cache.copySession("s1", "s2"))
+        val restarted = FrozenSystemCache(dir)
+        assertEquals("one", restarted.getOrBuild("s2", inputs(bodiesHash = "h1")) { "rebuilt" })
+        assertEquals("two", restarted.latestPersisted("s2", isChat = false))
+    }
+
 }

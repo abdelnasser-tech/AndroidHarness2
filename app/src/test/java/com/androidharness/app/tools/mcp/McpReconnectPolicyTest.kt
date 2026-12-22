@@ -16,7 +16,7 @@ class McpReconnectPolicyTest {
     private val disabled = McpServerConfig(name = "off", command = "old", enabled = false)
 
     @Test
-    fun `reconnects exactly the enabled previously-connected servers`() {
+    fun `warms exactly the enabled servers`() {
         val stored = mapOf(
             "files" to McpStoredStatus(3, 1L),
             "supa" to McpStoredStatus(14, 2L),
@@ -26,15 +26,23 @@ class McpReconnectPolicyTest {
     }
 
     @Test
-    fun `servers that never connected are not auto-reconnected`() {
+    fun `servers that never connected still warm at startup`() {
+        // Just installed or first launch after adding: warming now is what
+        // keeps their tools in the first run's snapshot instead of the next.
         val stored = mapOf("supa" to McpStoredStatus(14, 1L))
         val picked = McpReconnectPolicy.candidates(listOf(stdio, remote), stored)
-        assertEquals(listOf(remote), picked)
+        assertEquals(listOf(stdio, remote), picked)
+        assertEquals(listOf(stdio, remote),
+            McpReconnectPolicy.candidates(listOf(stdio, remote), emptyMap()))
     }
 
     @Test
-    fun `empty stored markers yield no candidates`() {
-        assertTrue(McpReconnectPolicy.candidates(listOf(stdio, remote), emptyMap()).isEmpty())
+    fun `unsupported servers do not warm`() {
+        val stored = mapOf(
+            "files" to McpStoredStatus(unsupportedReason = "Unsupported on Android"),
+        )
+        assertEquals(listOf(remote),
+            McpReconnectPolicy.candidates(listOf(stdio, remote), stored))
     }
 
     @Test

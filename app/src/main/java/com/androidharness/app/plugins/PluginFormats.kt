@@ -249,7 +249,19 @@ object PluginAdapter {
                     if (server["command"].str() != "npx") continue
                     val args = (server["args"] as? JsonArray)?.mapNotNull { it.str() } ?: continue
                     if (args.any { it == packageName || it.startsWith("$packageName@") }) {
-                        return if ("-y" in args || "--yes" in args) args else listOf("-y") + args
+                        val withYes = if ("-y" in args || "--yes" in args) args else listOf("-y") + args
+                        // The declared form may pin the release it was
+                        // written against (rea-agents@7.1.0 in a 7.2.0
+                        // bundle). The bundle being installed is the
+                        // version that should run, never the stale pin.
+                        val pkg = read(root.resolve("package.json"))
+                        val bundleVersion = pkg?.get("version").str()
+                            ?.takeIf { pkg?.get("name").str() == packageName }
+                        if (bundleVersion == null) return withYes
+                        val (refreshed, note) = com.androidharness.app.tools.mcp.McpLaunchRepair
+                            .refreshPinnedSpec(withYes, packageName, bundleVersion)
+                        note?.let { notes += it }
+                        return refreshed
                     }
                 }
             }
@@ -460,7 +472,25 @@ object PluginAdapter {
             val servers = (document["mcpServers"] as? JsonObject) ?: (document["servers"] as? JsonObject) ?: document
             servers.forEach { (key, value) ->
                 val server = value as? JsonObject ?: return@forEach
-                val converted = PluginMcp.convert(server) { notes += "$key: $it" } ?: return@forEach
+                var converted = PluginMcp.convert(server) { notes += "$key: $it" } ?: return@forEach
+                // A server that runs this bundle's own published package
+                // may pin the release it was written against. When the
+                // bundle updates past that pin, refresh it instead of
+                // silently running the old release forever.
+                if (converted["command"].str() == "npx") {
+                    val pkg = read(root.resolve("package.json"))
+                    val ownName = pkg?.get("name").str()
+                    val ownVersion = pkg?.get("version").str()
+                    val args = (converted["args"] as? JsonArray)?.mapNotNull { it.str() }.orEmpty()
+                    if (ownName != null && ownVersion != null && args.isNotEmpty()) {
+                        val (refreshed, note) = com.androidharness.app.tools.mcp.McpLaunchRepair
+                            .refreshPinnedSpec(args, ownName, ownVersion)
+                        if (note != null) {
+                            notes += "$key: $note"
+                            converted = JsonObject(converted + ("args" to JsonArray(refreshed.map { JsonPrimitive(it) })))
+                        }
+                    }
+                }
                 var id = key.replace(Regex("[^A-Za-z0-9_-]+"), "-").trim('-', '_').take(32).ifBlank { "server" }
                 if (!id.first().isLetterOrDigit()) id = "s$id".take(32)
                 while (mcp.keys.any { it.lowercase().replace('-', '_') == id.lowercase().replace('-', '_') }) id = (id.take(29) + mcp.size).take(32)

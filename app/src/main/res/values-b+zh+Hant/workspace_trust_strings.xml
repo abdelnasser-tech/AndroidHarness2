@@ -34,4 +34,6 @@
     <string name="trust_forget">"忘記我的回答"</string>
     <string name="trust_changed_reload">"設定已變更。請重新查看後再允許任何內容。"</string>
     <string name="trust_needs_approval">"專案工具需要批准：%1$s。開啟此聊天以允許它們，或在設定中選擇此工作區如何信任其工具。"</string>
+    <string name="trust_health_unsupported">"不支援"</string>
+    <string name="trust_health_failed">"失敗"</string>
 </resources>

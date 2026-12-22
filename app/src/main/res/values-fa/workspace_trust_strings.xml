@@ -34,4 +34,6 @@
     <string name="trust_forget">"فراموش کردن پاسخ‌های من"</string>
     <string name="trust_changed_reload">"پیکربندی تغییر کرد. پیش از اجازه دادن دوباره بررسی کنید."</string>
     <string name="trust_needs_approval">"ابزارهای پروژه به تأیید نیاز دارند: %1$s. این گفتگو را باز کنید تا مجاز شوند، یا در تنظیمات پیکربندی نحوه اعتماد این فضای کاری به ابزارهایش را انتخاب کنید."</string>
+    <string name="trust_health_unsupported">"پشتیبانی نمی‌شود"</string>
+    <string name="trust_health_failed">"ناموفق"</string>
 </resources>

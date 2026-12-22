@@ -146,19 +146,43 @@ object SideQuestion {
     fun closePendingCalls(messages: List<ChatMessage>): List<ChatMessage> {
         val index = messages.indexOfLast { it.role == Role.ASSISTANT && it.toolCalls.isNotEmpty() }
         if (index < 0) return messages
-        // Only the contiguous tool results directly after the assistant
-        // message pair with its calls. Missing placeholders are inserted
-        // in call order inside that segment, before whatever follows
-        // (an ephemeral tail or a later turn), never appended at the end
-        // where strict endpoints reject them as orphan results.
-        var end = index + 1
-        while (end < messages.size && messages[end].role == Role.TOOL) end++
+        // Matching tool results pair with the calls even when a blank
+        // placeholder, a system notice, or an ephemeral insertion sits
+        // between them, the same adjacency CompatHistory tolerates on
+        // the wire. Collection stops at a real user or assistant turn,
+        // so a late result is never pulled across it, and stops as soon
+        // as every call is paired, so trailing messages keep their exact
+        // place. Missing placeholders are inserted in call order inside
+        // the exchange, before the held notices and whatever follows,
+        // never appended at the end where strict endpoints reject them
+        // as orphan results.
         val calls = messages[index].toolCalls
-        val results = messages.subList(index + 1, end).associateBy { it.toolCallId }
+        val expected = calls.map { it.id }.toSet()
+        val results = mutableMapOf<String, ChatMessage>()
+        val held = mutableListOf<ChatMessage>()
+        var end = index + 1
+        while (end < messages.size && results.size < expected.size) {
+            val next = messages[end]
+            when {
+                next.role == Role.TOOL && next.toolCallId in expected &&
+                    next.toolCallId !in results -> results[next.toolCallId!!] = next
+                // Foreign or duplicate results, blank placeholders, and
+                // notices are preserved after the exchange, not dropped:
+                // this layer only closes pending calls, CompatHistory
+                // decides what the wire does with them.
+                next.role == Role.TOOL ||
+                    com.androidharness.app.llm.CompatHistory.isBlankPlaceholder(next) ||
+                    com.androidharness.app.llm.CompatHistory.isHeldNotice(next) -> held += next
+                else -> break
+            }
+            end++
+        }
+        // Already closed, notices interleaved or not: return the list
+        // untouched so the captured prefix stays byte-identical.
         if (calls.all { it.id in results }) return messages
         return messages.subList(0, index + 1) + calls.map { call ->
             results[call.id] ?: ChatMessage(role = Role.TOOL, text = PENDING_RESULT, toolCallId = call.id, toolName = call.name)
-        } + messages.subList(end, messages.size)
+        } + held + messages.subList(end, messages.size)
     }
 
     /**

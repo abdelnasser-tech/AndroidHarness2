@@ -34,4 +34,6 @@
     <string name="trust_forget">"Olvidar mis respuestas"</string>
     <string name="trust_changed_reload">"La configuración cambió. Revísala de nuevo antes de permitir nada."</string>
     <string name="trust_needs_approval">"Las herramientas del proyecto necesitan aprobación: %1$s. Abre este chat para permitirlas o elige cómo confía este espacio de trabajo en sus herramientas en los ajustes de Configuración."</string>
+    <string name="trust_health_unsupported">"No compatible"</string>
+    <string name="trust_health_failed">"Falló"</string>
 </resources>

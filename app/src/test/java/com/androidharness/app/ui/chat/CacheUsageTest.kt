@@ -208,6 +208,62 @@ class CacheUsageTest {
         assertTrue(cacheMissReason(low("msgCount"))!!.contains("History got shorter"))
     }
 
+    @Test fun `composite diff components each earn their reason`() {
+        fun low(diff: String, cls: String? = "main", downgrade: Int = 0) =
+            row(300000, 4084).copy(firstDiff = diff, cacheClass = cls, downgradeLevel = downgrade)
+        val composite = cacheMissReason(low("system[1]+tools[2]+msg[3](USER)+key"))!!
+        assertTrue(composite.contains("System prefix changed at system[1]"))
+        assertTrue(composite.contains("tool set changed at tools[2]"))
+        assertTrue(composite.contains("history changed at msg[3](USER)"))
+        assertTrue(composite.contains("cache routing key changed"))
+        val restartAppend = cacheMissReason(low("firstRequestRestart+append(+2)"))!!
+        assertTrue(restartAppend.contains("since app restart"))
+        assertTrue(restartAppend.contains("Only new messages were appended (+2)"))
+        assertFalse(restartAppend.contains("prefix unchanged"))
+        val prefixChanged = cacheMissReason(low("firstRequestPrefixChanged+systemCount(2->3)"))!!
+        assertTrue(prefixChanged.contains("since app restart"))
+        assertTrue(prefixChanged.contains("System section count changed (2->3)"))
+        val compaction = cacheMissReason(low("compaction+msg[0](SYSTEM)+msgCount(3->2)"))!!
+        assertTrue(compaction.contains("compacted into a summary"))
+        assertTrue(compaction.contains("history got shorter (3->2"))
+        val toolsAppend = cacheMissReason(low("toolsAppend(4->7)+params"))!!
+        assertTrue(toolsAppend.contains("appended to the tool list (4->7)"))
+        assertTrue(toolsAppend.contains("request parameters changed"))
+        val stripOnly = cacheMissReason(low("append(+1)+strip", cls = "subagent"))!!
+        assertTrue(stripOnly.startsWith("Subagent request:"))
+        assertTrue(stripOnly.contains("strip level changed"))
+        // Warm compaction keeps its headline and names the underlying diff.
+        val warm = cacheMissReason(low("compactionWarm+system[1]", cls = "compaction"))!!
+        assertTrue(warm.contains("Warm compaction replayed"))
+        assertTrue(warm.contains("system prefix changed at system[1]"))
+    }
+
+    @Test fun `main row strip level is its own miss reason`() {
+        fun low(diff: String?, downgrade: Int, cls: String? = "main") =
+            row(300000, 4084).copy(firstDiff = diff, cacheClass = cls, downgradeLevel = downgrade)
+        // Stable prefix plus a recorded downgrade: both truths show.
+        val stable = cacheMissReason(low("none", downgrade = 2))!!
+        assertTrue(stable.contains("cache-block rounding"))
+        assertTrue(stable.contains("Cache routing key and cache-lifetime (retention) field were stripped"))
+        assertTrue(stable.contains("strip level 2"))
+        // No diff recorded at all: the strip still explains the miss.
+        val unrecorded = cacheMissReason(low(null, downgrade = 1))!!
+        assertTrue(unrecorded.contains("cache-lifetime (retention) field was stripped"))
+        assertTrue(unrecorded.contains("strip level 1"))
+        val level3 = cacheMissReason(low("append(+1)+strip", downgrade = 3))!!
+        assertTrue(level3.contains("reasoning summary were stripped"))
+        assertFalse(level3.contains("strip level changed"))
+        // Legacy null-class rows are main rows; aux rows get no strip
+        // sentence beyond their own component phrase.
+        assertTrue(cacheMissReason(low(null, downgrade = 2, cls = null))!!
+            .contains("were stripped by a recorded provider downgrade"))
+        assertFalse(cacheMissReason(low(null, downgrade = 2, cls = "subagent"))!!
+            .contains("recorded provider downgrade"))
+        // A high hit shows no reason, stripped or not.
+        assertNull(cacheMissReason(row(300000, 290000).copy(
+            firstDiff = "none", cacheClass = "main", downgradeLevel = 2)))
+    }
+
     @Test fun `explicit free variant rows price at zero in the dashboard path`() {
         val free = row(1_000_000, 800_000, model = "deepseek-v4.1-flash:free")
         val price = cachePricesFor(free)!!

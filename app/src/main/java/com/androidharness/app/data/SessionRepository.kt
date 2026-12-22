@@ -85,6 +85,8 @@ class SessionRepository(
      * container once the engine exists.
      */
     var onSessionsDeleted: ((List<String>) -> Unit)? = null
+    /** Called after a fork commits, to clone prefix snapshots. */
+    var onSessionForked: (suspend (String, String) -> Unit)? = null
     private val json = Json { ignoreUnknownKeys = true }
     private val toolCallList = ListSerializer(ToolCallData.serializer())
     private val imageList = ListSerializer(ImageRef.serializer())
@@ -246,7 +248,7 @@ class SessionRepository(
 
     /** Commit only a complete summary of the same snapshot; never delete original messages. */
     suspend fun commitCompaction(sessionId: String, summary: String, snapshot: CompactionSnapshot,
-        retainedMessageCount: Int = 0): Long = db.withTransaction {
+        retainedMessageCount: Int = 0, retainedBoundaryId: String? = null): Long = db.withTransaction {
         require(summary.isNotBlank())
         val current = requireNotNull(db.dao().session(sessionId)) { "This chat is no longer available." }
         check(current.compactionSummary == snapshot.summary && current.compactionBefore == snapshot.before &&
@@ -257,7 +259,12 @@ class SessionRepository(
         // is still recorded for legacy readers (task controls, forks
         // of pre-id records), but it no longer decides the slice:
         // equal-millisecond rows before the tail stay summarized.
-        val boundary = retainedBoundaryMessage(snapshot.history, retainedMessageCount)
+        // Explicit boundary id from the compacting working copy wins;
+        // recounting in snapshot domain retained wrong rows when the
+        // working copy held synthetic/id-less messages.
+        val boundary = retainedBoundaryId?.let { id ->
+            snapshot.history.firstOrNull { it.id == id }
+        } ?: retainedBoundaryMessage(snapshot.history, retainedMessageCount)
         val before = boundary?.createdAt ?: minOf(snapshot.lastMessageAt + 1, System.currentTimeMillis())
         db.dao().setCompaction(sessionId, summary, before, boundary?.id)
         addMessage(sessionId, com.androidharness.app.agent.ContextHygiene.compactionNotice())
@@ -342,7 +349,12 @@ class SessionRepository(
                 }.getOrDefault(call)
             })
         }
-        val safeCalls = if (compactCalls.length <= MAX_PERSISTED_FIELD_CHARS) compactCalls else "[]"
+        // Preserve call id/name with placeholder args instead of []:
+        // dropping calls orphans their results on reload.
+        val safeCalls = if (compactCalls.length <= MAX_PERSISTED_FIELD_CHARS) compactCalls else
+            json.encodeToString(toolCallList, message.toolCalls.map { call ->
+                call.copy(argumentsJson = "{\"truncated_for_storage\":true}")
+            })
         db.dao().insertMessage(
             MessageEntity(
                 id = id,
@@ -415,8 +427,8 @@ class SessionRepository(
      * usage_events up to this turn are copied so context window usage,
      * hit ratio, and model stats in ContextDialog remain accurate.
      */
-    suspend fun forkSession(parentSessionId: String, targetAssistantMessageId: String): String =
-        db.withTransaction {
+    suspend fun forkSession(parentSessionId: String, targetAssistantMessageId: String): String {
+        val newId = db.withTransaction {
             val parent = db.dao().session(parentSessionId)
                 ?: error("Parent session not found: $parentSessionId")
             val allMessages = db.dao().messages(parentSessionId)
@@ -487,6 +499,9 @@ class SessionRepository(
             }
             newSessionId
         }
+        runCatching { onSessionForked?.invoke(parentSessionId, newId) }
+        return newId
+    }
 
     /**
      * Drawer message search. Word mode hits the FTS4 index (every token must

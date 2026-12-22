@@ -34,4 +34,6 @@
     <string name="trust_forget">"Lupakan jawapan saya"</string>
     <string name="trust_changed_reload">"Konfigurasi berubah. Semak semula sebelum membenarkan apa-apa."</string>
     <string name="trust_needs_approval">"Alat projek memerlukan kelulusan: %1$s. Buka sembang ini untuk membenarkannya, atau pilih cara ruang kerja ini mempercayai alatnya dalam tetapan Konfigurasi."</string>
+    <string name="trust_health_unsupported">"Tidak disokong"</string>
+    <string name="trust_health_failed">"Gagal"</string>
 </resources>

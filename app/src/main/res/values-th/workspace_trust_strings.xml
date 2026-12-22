@@ -34,4 +34,6 @@
     <string name="trust_forget">"ลืมคำตอบของฉัน"</string>
     <string name="trust_changed_reload">"การกำหนดค่าเปลี่ยน โปรดตรวจสอบอีกครั้งก่อนอนุญาตสิ่งใด"</string>
     <string name="trust_needs_approval">"เครื่องมือโปรเจกต์ต้องได้รับการอนุมัติ: %1$s เปิดแชทนี้เพื่ออนุญาต หรือเลือกวิธีที่พื้นที่ทำงานนี้ไว้วางใจเครื่องมือในการตั้งค่าการกำหนดค่า"</string>
+    <string name="trust_health_unsupported">"ไม่รองรับ"</string>
+    <string name="trust_health_failed">"ล้มเหลว"</string>
 </resources>

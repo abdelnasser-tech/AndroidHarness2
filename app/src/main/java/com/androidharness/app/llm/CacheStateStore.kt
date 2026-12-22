@@ -47,6 +47,9 @@ internal object CacheStateStore {
 
     fun get(key: String): String? = entries[key]?.value
 
+    fun getFresh(key: String, maxAgeMs: Long, nowMs: Long = System.currentTimeMillis()): String? =
+        entries[key]?.takeIf { nowMs - it.updatedAtMs in 0..maxAgeMs }?.value
+
     fun snapshot(): Map<String, String> = entries.mapValues { it.value.value }
 
     @Synchronized

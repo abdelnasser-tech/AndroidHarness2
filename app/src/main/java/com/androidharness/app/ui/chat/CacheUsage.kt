@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.androidharness.app.data.db.UsageEventEntity
+import com.androidharness.app.llm.CacheDiagnostics
 import com.androidharness.app.llm.ModelsDev
 import com.androidharness.app.ui.theme.LocalStatusColors
 import java.util.Locale
@@ -91,93 +92,209 @@ internal fun cacheClassLabel(row: UsageEventEntity): String? {
 }
 
 /**
- * Human reason for a low cache hit, from the sanitized firstDiff persisted on
- * the usage row. Null when the hit was high. "none", "append", and a legacy
+ * Human reason for a low cache hit, from the sanitized composite firstDiff
+ * persisted on the usage row, matched component by component. Null when the
+ * hit was high. "none", "append(+n)", and a legacy
  * user-tail-only diff mean the prefix was stable: the uncached share there
  * is normally just the newly appended output and tool results (a large new
  * result alone drops an append-only request under 90 percent), plus
  * provider cache-block rounding at the tail, where the last partial block
  * is not reusable until it fills. That is not idle eviction, and the label
  * must not claim it is; only a restart row points at eviction or routing.
- * Auxiliary rows
- * are explained as their own prefix class, except compaction: a warm
+ * Auxiliary rows are explained as their own prefix class, except
+ * compaction: a warm
  * compaction replays the main prefix, so its label states warm or the
  * exact cold reason.
  */
 internal fun cacheMissReason(row: UsageEventEntity): String? {
     if (!validCacheUsage(row)) return null
     if (row.cachedTokens * 100 >= row.inputTokens * 90) return null
-    val diff = row.firstDiff
-    val base = when {
-        diff == "firstRequestNewChat" -> "First request in a new chat, cold cache expected"
-        diff == "firstRequestRestart" -> "First request since app restart, prefix unchanged, likely idle eviction or cold routing"
-        diff == "firstRequestProviderSwitch" -> "Provider, protocol or model changed since the last request, cold cache expected"
-        diff == "firstRequestPrefixChanged" -> "First request since app restart and the prefix changed while away"
-        diff == "firstRequestNoSnapshot" -> "First request since app restart or snapshot reset, cold cache possible"
-        diff == "firstRequest" -> "First request since app restart or snapshot reset, cold cache possible"
-        diff == "system" -> "System prefix changed (skills, settings, agent or worldbook)"
-        diff == "tools" -> "Tool set changed (plugins, MCP or deferred tools)"
-        diff == "toolsAppend" -> "Tools were appended to the tool list, which sits before the history, so cached history after it was discarded"
-        diff == "compaction" -> "History was compacted into a summary, so the folded prefix is cold by design"
-        diff == "shrink" -> "Older tool results were shrunk in a stepped hygiene batch, rewriting early history"
-        diff == "imageEvicted" -> "Older images were evicted or stripped, rewriting early history"
-        diff == "msgCount" -> "History got shorter (compaction, shrink or edit)"
-        diff == "none" -> "Prefix identical; the uncached share is the new tail and provider cache-block rounding, not a history rewrite"
-        diff == "append" -> "Only new messages were appended; the uncached share is that new output and tool results, plus cache-block rounding at the tail"
-        diff != null && diff.contains("(tail)") -> "Only the new tail changed; the uncached share is the new tail and cache-block rounding"
-        diff != null && diff.startsWith("msg[") -> "History changed at $diff"
+    // Composite labels match by component, never by whole string: a
+    // wrapper (firstRequestRestart, compaction, shrink) keeps its
+    // underlying diff beside it, and each component earns its phrase.
+    val components = CacheDiagnostics.firstDiffComponents(row.firstDiff)
+    val label = cacheClassLabel(row)
+    if (row.cacheClass == "compaction") return compactionMissReason(row, components)
+    // Main rows carry the recorded strip level as its own reason, even
+    // when the diff itself is stable, append-only, or unrecorded: a
+    // stripped routing key or retention field is a cold-routing cause
+    // the prefix diff alone cannot see. The strip component phrase is
+    // then redundant and drops out in favor of the level sentence.
+    val stripReason = if (label == null) mainStripReason(row) else null
+    val base = componentPhrases(components, suppressStrip = stripReason != null)
+    val withStrip = when {
+        base == null -> stripReason
+        stripReason == null -> base
+        else -> "$base. $stripReason"
+    }
+    if (label == null) return withStrip
+    if (row.cacheClass == "keepalive" && withStrip != null) return "Keepalive ping: $withStrip"
+    val own = "$label request under its own cache class, separate from the main prefix"
+    return if (withStrip == null) own else "$label request: ${withStrip.replaceFirstChar { it.lowercase() }}"
+}
+
+/** Recorded provider downgrade on a main row, by strip level. */
+private fun mainStripReason(row: UsageEventEntity): String? = when {
+    row.downgradeLevel >= 3 ->
+        "Cache routing key, cache-lifetime (retention) field and reasoning summary " +
+            "were stripped by a recorded provider downgrade (strip level ${row.downgradeLevel})."
+    row.downgradeLevel >= 2 ->
+        "Cache routing key and cache-lifetime (retention) field were stripped " +
+            "by a recorded provider downgrade (strip level ${row.downgradeLevel})."
+    row.downgradeLevel >= 1 ->
+        "The cache-lifetime (retention) field was stripped by a recorded " +
+            "provider downgrade (strip level ${row.downgradeLevel})."
+    else -> null
+}
+
+/**
+ * Compaction truth comes from the recorded warm/cold component. A warm
+ * summary replays the exact main prefix under main routing, so a low
+ * hit there is a real prefix miss, not a separate class working as
+ * designed. A cold summary states why warm replay was impossible. Any
+ * underlying diff components beside the warm/cold label keep their
+ * phrases after it.
+ */
+private fun compactionMissReason(row: UsageEventEntity, components: List<String>): String {
+    val downgrade = when {
+        row.downgradeLevel >= 2 ->
+            " Cache routing key and retention were stripped by a recorded provider downgrade."
+        row.downgradeLevel >= 1 ->
+            " The 24h retention field was stripped by a recorded provider downgrade."
+        else -> ""
+    }
+    val warmCold = components.firstOrNull { it in CacheDiagnostics.COMPACTION_LABELS }
+    val headline = when (warmCold) {
+        "compactionWarm" ->
+            "Warm compaction replayed the exact main prefix and routed with the main " +
+                "cache class, but the provider served only the head. Likely idle " +
+                "eviction or cold routing.$downgrade"
+        "compactionWarmNoSnapshot" ->
+            "Warm compaction replayed the reconstructed main prefix and routed with " +
+                "the main cache class, but the provider served only the head. No " +
+                "persisted prefix snapshot survived to prove the prefix was unchanged, " +
+                "so it may have changed while away, or the cache evicted.$downgrade"
+        "compactionWarmPrefixChanged" ->
+            "Warm compaction replayed the current main prefix, but that prefix had " +
+                "already changed since the last request, so only the shared head " +
+                "could hit.$downgrade"
+        "compactionColdDifferentModel" ->
+            "Cold compaction: the summary model differs from the main model, so it " +
+                "summarized from a transcript instead of replaying the main prefix.$downgrade"
+        "compactionColdNoPrefix" ->
+            "Cold compaction: no exact main prefix was available to replay, so it " +
+                "summarized from a transcript.$downgrade"
+        "compactionColdTooLarge" ->
+            "Cold compaction: the main prefix was too large for the summary window, " +
+                "so it summarized from a transcript.$downgrade"
+        "compactionColdWarmFailed" ->
+            "Cold compaction: the warm summary attempt could not be used, so it fell " +
+                "back to a transcript summary.$downgrade"
+        "compactionColdCompression" ->
+            "Cold compaction compression pass over an oversized summary, separate " +
+                "from the main prefix.$downgrade"
+        else ->
+            "Compaction request: this row predates warm/cold recording, so whether " +
+                "it replayed the main prefix is unknown.$downgrade"
+    }
+    val underlying = componentPhrases(
+        components.filter { it !in CacheDiagnostics.COMPACTION_LABELS && it != "none" },
+        suppressStrip = row.downgradeLevel >= 1,
+    )
+    return if (underlying == null) headline
+    else "$headline Also: ${underlying.replaceFirstChar { it.lowercase() }}."
+}
+
+/** Joined phrases for every component that earns one, or null. */
+private fun componentPhrases(components: List<String>, suppressStrip: Boolean): String? {
+    val phrases = components.mapNotNull { componentPhrase(it, components, suppressStrip) }
+    if (phrases.isEmpty()) return null
+    return phrases.mapIndexed { index, phrase ->
+        if (index == 0) phrase else phrase.replaceFirstChar { it.lowercase() }
+    }.joinToString("; ")
+}
+
+private fun componentPhrase(
+    component: String,
+    components: List<String>,
+    suppressStrip: Boolean,
+): String? {
+    val counts = Regex("""\((\d+)->(\d+)\)""").find(component)
+    val from = counts?.groupValues?.get(1)
+    val to = counts?.groupValues?.get(2)
+    return when {
+        component == "firstRequestNewChat" ->
+            "First request in a new chat, cold cache expected"
+        component == "firstRequestRestart" ->
+            if (components.size > 1 && "none" !in components) {
+                "First request since app restart, likely idle eviction or cold routing"
+            } else {
+                "First request since app restart, prefix unchanged, likely idle eviction or cold routing"
+            }
+        component == "firstRequestProviderSwitch" ->
+            "Provider, protocol or model changed since the last request, cold cache expected"
+        component == "firstRequestPrefixChanged" ->
+            if (components.size > 1) "First request since app restart"
+            else "First request since app restart and the prefix changed while away"
+        component == "firstRequestNoSnapshot" || component == "firstRequest" ->
+            "First request since app restart or snapshot reset, cold cache possible"
+        component == "system" ->
+            "System prefix changed (skills, settings, agent or worldbook)"
+        component.startsWith("system[") ->
+            "System prefix changed at $component (skills, settings, agent or worldbook)"
+        component.startsWith("systemCount(") ->
+            "System section count changed ($from->$to; skills, settings, agent or worldbook)"
+        component == "tools" ->
+            "Tool set changed (plugins, MCP or deferred tools)"
+        component.startsWith("tools[") ->
+            "Tool set changed at $component (plugins, MCP or deferred tools)"
+        component == "toolsAppend" ->
+            "Tools were appended to the tool list, which sits before the history, so cached history after it was discarded"
+        component.startsWith("toolsAppend(") ->
+            "Tools were appended to the tool list ($from->$to), which sits before the history, so cached history after it was discarded"
+        component == "compaction" ->
+            "History was compacted into a summary, so the folded prefix is cold by design"
+        component == "shrink" ->
+            "Older tool results were shrunk in a stepped hygiene batch, rewriting early history"
+        component == "imageEvicted" ->
+            "Older images were evicted or stripped, rewriting early history"
+        component == "msgCount" ->
+            "History got shorter (compaction, shrink or edit)"
+        component.startsWith("msgCount(") -> when {
+            from != null && to != null && to.toInt() < from.toInt() ->
+                "History got shorter ($from->$to; compaction, shrink or edit)"
+            from != null && to != null && to.toInt() > from.toInt() ->
+                "History message count changed ($from->$to)"
+            else -> null
+        }
+        component == "none" ->
+            // A wrapper already states the stable prefix; alone, the
+            // uncached share is the new tail and block rounding.
+            if (components.any { it in CacheDiagnostics.FIRST_REQUEST_LABELS }) null
+            else "Prefix identical; the uncached share is the new tail and provider cache-block rounding, not a history rewrite"
+        component == "append" ->
+            "Only new messages were appended; the uncached share is that new output and tool results, plus cache-block rounding at the tail"
+        component.startsWith("append(+") -> {
+            val added = component.removePrefix("append(+").removeSuffix(")")
+            "Only new messages were appended (+$added); the uncached share is that new " +
+                "output and tool results, plus cache-block rounding at the tail"
+        }
+        component.contains("(tail)") ->
+            "Only the new tail changed; the uncached share is the new tail and cache-block rounding"
+        component.startsWith("msg[") ->
+            "History changed at $component"
+        component == "params" ->
+            "Request parameters changed since the previous request (thinking, " +
+                "temperature, output limit, summary, routing or retention)"
+        component == "key" ->
+            "Cache routing key changed since the previous request, so it may have " +
+                "routed to a backend without the warm prefix"
+        component == "strip" ->
+            if (suppressStrip) null
+            else "Cache-field strip level changed since the previous request, so " +
+                "cache routing fields were added or removed"
         else -> null
     }
-    val label = cacheClassLabel(row) ?: return base
-    // Compaction truth comes from the recorded warm/cold label. A warm
-    // summary replays the exact main prefix under main routing, so a low
-    // hit there is a real prefix miss, not a separate class working as
-    // designed. A cold summary states why warm replay was impossible.
-    if (row.cacheClass == "compaction") {
-        val downgrade = when {
-            row.downgradeLevel >= 2 ->
-                " Cache routing key and retention were stripped by a recorded provider downgrade."
-            row.downgradeLevel >= 1 ->
-                " The 24h retention field was stripped by a recorded provider downgrade."
-            else -> ""
-        }
-        return when (diff) {
-            "compactionWarm" ->
-                "Warm compaction replayed the exact main prefix and routed with the main " +
-                    "cache class, but the provider served only the head. Likely idle " +
-                    "eviction or cold routing.$downgrade"
-            "compactionWarmNoSnapshot" ->
-                "Warm compaction replayed the reconstructed main prefix and routed with " +
-                    "the main cache class, but the provider served only the head. No " +
-                    "persisted prefix snapshot survived to prove the prefix was unchanged, " +
-                    "so it may have changed while away, or the cache evicted.$downgrade"
-            "compactionWarmPrefixChanged" ->
-                "Warm compaction replayed the current main prefix, but that prefix had " +
-                    "already changed since the last request, so only the shared head " +
-                    "could hit.$downgrade"
-            "compactionColdDifferentModel" ->
-                "Cold compaction: the summary model differs from the main model, so it " +
-                    "summarized from a transcript instead of replaying the main prefix.$downgrade"
-            "compactionColdNoPrefix" ->
-                "Cold compaction: no exact main prefix was available to replay, so it " +
-                    "summarized from a transcript.$downgrade"
-            "compactionColdTooLarge" ->
-                "Cold compaction: the main prefix was too large for the summary window, " +
-                    "so it summarized from a transcript.$downgrade"
-            "compactionColdWarmFailed" ->
-                "Cold compaction: the warm summary attempt could not be used, so it fell " +
-                    "back to a transcript summary.$downgrade"
-            "compactionColdCompression" ->
-                "Cold compaction compression pass over an oversized summary, separate " +
-                    "from the main prefix.$downgrade"
-            else ->
-                "Compaction request: this row predates warm/cold recording, so whether " +
-                    "it replayed the main prefix is unknown.$downgrade"
-        }
-    }
-    if (row.cacheClass == "keepalive" && base != null) return "Keepalive ping: $base"
-    val own = "$label request under its own cache class, separate from the main prefix"
-    return if (base == null) own else "$label request: ${base.replaceFirstChar { it.lowercase() }}"
 }
 
 internal fun validCacheUsage(row: UsageEventEntity): Boolean = row.cacheReported &&

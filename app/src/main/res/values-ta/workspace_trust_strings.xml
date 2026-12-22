@@ -34,4 +34,6 @@
     <string name="trust_forget">"என் பதில்களை மறந்துவிடு"</string>
     <string name="trust_changed_reload">"உள்ளமைவு மாறியது. எதையும் அனுமதிக்கும் முன் மீண்டும் பாருங்கள்."</string>
     <string name="trust_needs_approval">"திட்டக் கருவிகளுக்கு ஒப்புதல் தேவை: %1$s. அவற்றை அனுமதிக்க இந்த அரட்டையைத் திறக்கவும், அல்லது உள்ளமைவு அமைப்புகளில் இந்த பணியிடம் தன் கருவிகளை எப்படி நம்புகிறது என்பதைத் தேர்ந்தெடுக்கவும்."</string>
+    <string name="trust_health_unsupported">"ஆதரிக்கப்படவில்லை"</string>
+    <string name="trust_health_failed">"தோல்வி"</string>
 </resources>

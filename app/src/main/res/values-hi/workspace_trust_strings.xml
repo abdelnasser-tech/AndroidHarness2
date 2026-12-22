@@ -34,4 +34,6 @@
     <string name="trust_forget">"मेरे उत्तर भूल जाएं"</string>
     <string name="trust_changed_reload">"कॉन्फ़िगरेशन बदला। कुछ भी अनुमति देने से पहले इसे फिर देखें।"</string>
     <string name="trust_needs_approval">"प्रोजेक्ट टूल्स को स्वीकृति चाहिए: %1$s। इस चैट को खोलकर उन्हें अनुमति दें, या कॉन्फ़िगरेशन सेटिंग्स में चुनें कि यह वर्कस्पेस अपने टूल्स पर कैसे भरोसा करता है।"</string>
+    <string name="trust_health_unsupported">"समर्थित नहीं"</string>
+    <string name="trust_health_failed">"विफल"</string>
 </resources>

@@ -34,4 +34,6 @@
     <string name="trust_forget">"Yanıtlarımı unut"</string>
     <string name="trust_changed_reload">"Yapılandırma değişti. Herhangi bir şeye izin vermeden önce yeniden inceleyin."</string>
     <string name="trust_needs_approval">"Proje araçları onay gerektiriyor: %1$s. İzin vermek için bu sohbeti açın veya Yapılandırma ayarlarında bu çalışma alanının araçlarına nasıl güvendiğini seçin."</string>
+    <string name="trust_health_unsupported">"Desteklenmiyor"</string>
+    <string name="trust_health_failed">"Başarısız"</string>
 </resources>

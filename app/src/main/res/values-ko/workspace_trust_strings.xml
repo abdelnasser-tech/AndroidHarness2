@@ -34,4 +34,6 @@
     <string name="trust_forget">"내 응답 잊기"</string>
     <string name="trust_changed_reload">"구성이 변경되었습니다. 허용하기 전에 다시 검토하세요."</string>
     <string name="trust_needs_approval">"프로젝트 도구에 승인이 필요합니다: %1$s. 이 채팅을 열어 허용하거나 구성 설정에서 이 작업 공간이 도구를 신뢰하는 방식을 선택하세요."</string>
+    <string name="trust_health_unsupported">"지원되지 않음"</string>
+    <string name="trust_health_failed">"실패"</string>
 </resources>

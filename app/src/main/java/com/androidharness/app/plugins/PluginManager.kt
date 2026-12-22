@@ -116,9 +116,12 @@ class PluginManager(
             for (record in due) {
                 var completed = false
                 try {
-                    val latest = downloads.resolve(record.origin)
+                    // An exact-version install pin resolves to itself
+                    // forever; track the moving target instead.
+                    val updateOrigin = PluginAutoUpdatePolicy.updateOrigin(record.origin)
+                    val latest = downloads.resolve(updateOrigin)
                     if (latest.revision != record.revision) {
-                        val prepared = prepare(record.origin, record)
+                        val prepared = prepare(updateOrigin, record)
                         if (prepared.digest == record.digest) {
                             // Branch moved outside the plugin folder: record
                             // the new revision so the badge clears.

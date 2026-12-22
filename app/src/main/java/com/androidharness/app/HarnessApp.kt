@@ -546,6 +546,8 @@ class AppContainer(val appContext: Context) {
     val cacheKeepalive = com.androidharness.app.agent.CacheKeepaliveManager(appContext, this)
     init {
         sessions.onSessionsDeleted = { ids -> ids.forEach { engine.invalidateFrozenSystem(it) } }
+        sessions.onSessionForked = { from, to -> engine.copyPrefixSnapshots(from, to) }
+        chatBackup.onChatCopied = { from, to -> engine.copyPrefixSnapshots(from, to) }
         runManager.cacheKeepaliveCancel = { reason -> cacheKeepalive.cancel(reason) }
         runManager.cacheKeepaliveSchedule = { sessionId, config, inputTokens ->
             cacheKeepalive.scheduleAfterMainTurn(sessionId, config, inputTokens)

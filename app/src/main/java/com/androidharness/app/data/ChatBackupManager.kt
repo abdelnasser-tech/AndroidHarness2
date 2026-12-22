@@ -80,6 +80,8 @@ class ChatBackupManager(
     private val appContext: Context,
     private val workspace: com.androidharness.app.workspace.WorkspaceManager = com.androidharness.app.workspace.WorkspaceManager(appContext, db.dao()),
 ) {
+    /** Same-device copy with identity workspace: clone prefix snapshots. */
+    var onChatCopied: (suspend (String, String) -> Unit)? = null
     data class ExportOptions(
         val chatIds: Set<String>? = null,
         val memories: Boolean = true,
@@ -339,6 +341,10 @@ class ChatBackupManager(
                     .takeIf { it.isNotEmpty() }?.let { dao.insertImportedAnswerVersions(it) }
                 session.savedAnswers.map { SavedAnswerEntity(it.messageId, session.id, it.text, it.answeredAt, it.savedAt) }
                     .takeIf { it.isNotEmpty() }?.let { dao.insertImportedSavedAnswers(it) }
+            }
+            if (exists && remapped.projectId == incoming.projectId &&
+                remapped.workspaceSelectionJson == incoming.workspaceSelectionJson) {
+                runCatching { onChatCopied?.invoke(incoming.id, session.id) }
             }
             session.messages.forEach { wanted += ChatBackupArchive.imageNames(it.imagesJson) }
             sessions++

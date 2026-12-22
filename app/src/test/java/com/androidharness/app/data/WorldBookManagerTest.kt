@@ -10,6 +10,13 @@ import org.junit.Test
 class WorldBookManagerTest {
     private fun tempDir(): File = Files.createTempDirectory("wb").toFile()
 
+    private fun writeEntries(root: File, path: String, text: String): File {
+        val file = File(root, path)
+        file.parentFile.mkdirs()
+        file.writeText(text)
+        return file
+    }
+
     @Test fun crudRoundTripsThroughSerialize() {
         var book = WorldBook.Book()
         book = WorldBook.upsertGroup(book, WorldBook.Group("core", "Core Rules"))
@@ -95,6 +102,59 @@ class WorldBookManagerTest {
         File(appRoot, ".harness/skills/worldbook/entries.json").writeText(
             """{"entries":[{"id":"a","title":"App","content":"a"}]}""")
         assertTrue(WorldBook.load(FileFs(workspace), WorldBook.fallbacks(appRoot, skills))
+            is WorldBook.LoadResult.Failed)
+    }
+
+    @Test fun blankAndParsedEmptyStoresFallThrough() {
+        val workspace = tempDir(); val appRoot = tempDir(); val skills = tempDir()
+        val fallbacks = WorldBook.fallbacks(appRoot, skills)
+        writeEntries(workspace, ".harness/skills/worldbook/entries.json", "  \n")
+        writeEntries(appRoot, ".harness/skills/worldbook/entries.json", """{"entries":[]}""")
+        writeEntries(skills, "worldbook/entries.json",
+            """{"entries":[{"id":"g","title":"Global","content":"g"}]}""")
+        var loaded = WorldBook.load(FileFs(workspace), fallbacks) as WorldBook.LoadResult.Loaded
+        assertEquals(WorldBook.Source.GLOBAL_SKILLS, loaded.source)
+        assertEquals("g", loaded.book.entries.single().id)
+        // A store whose entries all parse away (blank content) is empty
+        // for resolution too, not a shadow over the real store.
+        writeEntries(workspace, ".harness/skills/worldbook/entries.json",
+            """{"entries":[{"id":"blank","title":"Blank","content":"  "}]}""")
+        loaded = WorldBook.load(FileFs(workspace), fallbacks) as WorldBook.LoadResult.Loaded
+        assertEquals(WorldBook.Source.GLOBAL_SKILLS, loaded.source)
+    }
+
+    @Test fun allEmptyStoresReturnFirstEmptySaveTarget() {
+        val workspace = tempDir(); val appRoot = tempDir(); val skills = tempDir()
+        val fallbacks = WorldBook.fallbacks(appRoot, skills)
+        val workspaceFile = writeEntries(workspace, ".harness/skills/worldbook/entries.json",
+            """{"version":2,"character_cards":{"alice":{"name":"Alice"}},"groups":[]}""")
+        writeEntries(appRoot, ".harness/skills/worldbook/entries.json", "")
+        writeEntries(skills, "worldbook/entries.json", """{"entries":[]}""")
+        var loaded = WorldBook.load(FileFs(workspace), fallbacks) as WorldBook.LoadResult.Loaded
+        assertEquals(WorldBook.Source.WORKSPACE, loaded.source)
+        assertEquals(workspaceFile.absolutePath, loaded.file?.absolutePath)
+        assertTrue(loaded.book.entries.isEmpty())
+        assertEquals("Alice", loaded.book.characterCards["alice"])
+        // A blank first store is still the save target when all are empty.
+        writeEntries(workspace, ".harness/skills/worldbook/entries.json", " \n")
+        loaded = WorldBook.load(FileFs(workspace), fallbacks) as WorldBook.LoadResult.Loaded
+        assertEquals(WorldBook.Source.WORKSPACE, loaded.source)
+        assertEquals(workspaceFile.absolutePath, loaded.file?.absolutePath)
+        assertTrue(loaded.book.entries.isEmpty())
+    }
+
+    @Test fun invalidOrOversizedAfterEmptyFailsClosed() {
+        val workspace = tempDir(); val appRoot = tempDir(); val skills = tempDir()
+        val fallbacks = WorldBook.fallbacks(appRoot, skills)
+        writeEntries(workspace, ".harness/skills/worldbook/entries.json", "")
+        writeEntries(appRoot, ".harness/skills/worldbook/entries.json", "{broken")
+        writeEntries(skills, "worldbook/entries.json",
+            """{"entries":[{"id":"g","title":"Global","content":"g"}]}""")
+        assertTrue(WorldBook.load(FileFs(workspace), fallbacks)
+            is WorldBook.LoadResult.Failed)
+        writeEntries(appRoot, ".harness/skills/worldbook/entries.json",
+            "x".repeat(4_000_001))
+        assertTrue(WorldBook.load(FileFs(workspace), fallbacks)
             is WorldBook.LoadResult.Failed)
     }
 

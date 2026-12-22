@@ -33,7 +33,8 @@ object PluginInstallers {
         when (result.code) {
             null -> error("The installer did not finish within $TIMEOUT_MINUTES minutes. Nothing was installed.")
             0 -> Unit
-            else -> error("The installer exited with code ${result.code}. Nothing was installed.\n\n" + result.log.takeLast(2000))
+            else -> error("The installer exited with code ${result.code}. Nothing was installed.\n\n" +
+                com.androidharness.app.tools.mcp.McpProvisioning.humanError(result.log))
         }
         listOf(".npm", ".cache", ".local/share/pnpm", ".bun").forEach { File(workspace, "home/$it").deleteRecursively() }
         return workspace
@@ -59,6 +60,12 @@ object PluginInstallers {
             put("XDG_CACHE_HOME", cache.absolutePath); put("npm_config_cache", File(cache, "npm").absolutePath)
             put("UV_CACHE_DIR", File(cache, "uv").absolutePath); put("PIP_CACHE_DIR", File(cache, "pip").absolutePath)
             put("npm_config_yes", "true"); put("npm_config_update_notifier", "false"); put("npm_config_fund", "false"); put("npm_config_audit", "false")
+            // npm 12 refuses Git package specs (EALLOWGIT) unless the
+            // install opts in. The user approved this exact installer
+            // command, so allow the Git spec it names directly (`root`),
+            // never Git dependencies deeper in the tree. A caller may
+            // still override through [environment].
+            put(com.androidharness.app.tools.mcp.McpProvisioning.ALLOW_GIT_ENV, "root")
             put("CI", "1"); put("NO_COLOR", "1"); put("TERM", "dumb"); put("FORCE_COLOR", "0")
             putAll(environment)
         }

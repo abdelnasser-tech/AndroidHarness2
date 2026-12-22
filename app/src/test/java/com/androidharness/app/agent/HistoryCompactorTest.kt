@@ -495,11 +495,17 @@ class HistoryCompactorTest {
 
     @Test fun `warm prefix too large reports cold reason instead of silent transcript`() = runBlocking {
         val paths = mutableListOf<Pair<HistoryCompactor.Path, HistoryCompactor.ColdReason?>>()
-        val messages = listOf(ChatMessage(role = Role.USER, text = "x".repeat(20_000)))
+        // Oversized warm prefix via tool schemas, small history: the
+        // transcript fits one chunk, so exactly one path report is due.
+        // A 20k history instead chunks into several transcript requests,
+        // each legitimately reporting TOO_LARGE.
+        val messages = listOf(ChatMessage(role = Role.USER, text = "goal"))
         val result = HistoryCompactor.summarize(
             provider { flowOf(StreamEvent.TextDelta("transcript summary"), StreamEvent.Done("stop")) },
             config, "key", messages, 4_096, "sid",
-            warm = HistoryCompactor.WarmPrefix("system", emptyList(), messages,
+            warm = HistoryCompactor.WarmPrefix("system",
+                listOf(ToolSchema("shell", "x".repeat(20_000),
+                    kotlinx.serialization.json.buildJsonObject { })), messages,
                 RequestOptions(cacheClass = "main")),
             path = { path, reason -> paths += path to reason })
         assertEquals("transcript summary", result)

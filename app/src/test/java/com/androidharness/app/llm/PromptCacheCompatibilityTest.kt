@@ -15,6 +15,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -647,6 +648,145 @@ class PromptCacheCompatibilityTest {
         } finally {
             CacheStateStore.clearForTest()
             file.delete()
+        }
+    }
+
+    @Test fun `diagnostic hashes meta key never derives from the session`() {
+        PromptCachePolicy.clearDowngradesForTest()
+        try {
+            val config = ProviderConfig("t", "T", ProviderType.OPENAI_RESPONSES,
+                "https://api.meta.ai/v1", "muse-spark-1.3")
+            fun hashes(options: RequestOptions, system: String = "sys") =
+                PromptCachePolicy.diagnosticHashes(config, options, system)
+            val first = hashes(RequestOptions(cacheKey = "session-a"))
+            // Session identity, present or absent, cannot move a Meta key.
+            assertEquals(first, hashes(RequestOptions(cacheKey = "session-b")))
+            assertEquals(first, hashes(RequestOptions(cacheKey = null)))
+            assertEquals(16, first.keyHash.length)
+            assertTrue(first.keyHash.all { it in '0'..'9' || it in 'a'..'f' })
+            val sessionHash = java.security.MessageDigest.getInstance("SHA-256")
+                .digest("session-a".toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }.take(16)
+            assertNotEquals(sessionHash, first.keyHash)
+            // System and routing class are the key's real inputs.
+            assertNotEquals(first.keyHash, hashes(RequestOptions(), "sys v2").keyHash)
+            val subagent = hashes(RequestOptions(cacheClass = "subagent"))
+            assertNotEquals(first.keyHash, subagent.keyHash)
+            assertNotEquals(first.paramsHash, subagent.paramsHash)
+            // A warm aside pinned to main routing keys and hashes as main.
+            assertEquals(first, hashes(RequestOptions(
+                cacheClass = "aside", cacheRoutingClass = "main")))
+            // Strip 2 removes the key: key and strip hashes move, the
+            // intended parameters do not.
+            val stripped = hashes(RequestOptions(cacheStrip = 2))
+            assertNotEquals(first.keyHash, stripped.keyHash)
+            assertNotEquals(first.stripHash, stripped.stripHash)
+            assertEquals(first.paramsHash, stripped.paramsHash)
+            assertEquals(2, PromptCachePolicy.effectiveCacheStrip(
+                config, RequestOptions(cacheStrip = 2)))
+        } finally {
+            PromptCachePolicy.clearDowngradesForTest()
+        }
+    }
+
+    @Test fun `diagnostic hashes openai key and registry strip are effective`() {
+        PromptCachePolicy.clearDowngradesForTest()
+        try {
+            val model = "gpt-5.4-diagnostic-${System.nanoTime()}"
+            val config = ProviderConfig("t", "T", ProviderType.OPENAI_COMPAT,
+                "https://api.openai.com/v1", model)
+            fun hashes(options: RequestOptions) =
+                PromptCachePolicy.diagnosticHashes(config, options, "sys")
+            val first = hashes(RequestOptions(cacheKey = "session-a"))
+            assertNotEquals(first.keyHash, hashes(RequestOptions(cacheKey = "session-b")).keyHash)
+            // No session id derives a stable identity, never a fresh one.
+            assertEquals(hashes(RequestOptions()).keyHash, hashes(RequestOptions()).keyHash)
+            assertNotEquals(first.keyHash, hashes(RequestOptions()).keyHash)
+            assertEquals(0, PromptCachePolicy.effectiveCacheStrip(config, RequestOptions()))
+            // A remembered OpenAI rejection strips exactly like a caller
+            // strip, in the effective level and in both hashes.
+            PromptCachePolicy.recordDowngrade(model, "chat", config.baseUrl, 2)
+            assertEquals(2, PromptCachePolicy.effectiveCacheStrip(config, RequestOptions()))
+            val remembered = hashes(RequestOptions(cacheKey = "session-a"))
+            val callerStripped = hashes(RequestOptions(cacheKey = "session-a", cacheStrip = 2))
+            assertEquals(callerStripped.stripHash, remembered.stripHash)
+            assertEquals(callerStripped.keyHash, remembered.keyHash)
+            assertEquals(first.paramsHash, remembered.paramsHash)
+            // The registry is per wire: Responses is untouched.
+            assertEquals(0, PromptCachePolicy.effectiveCacheStrip(
+                config.copy(type = ProviderType.OPENAI_RESPONSES), RequestOptions()))
+            // OpenRouter keys on the session but has no registry strip;
+            // a strict gateway sends no key and no strip at all.
+            val openRouter = config.copy(baseUrl = "https://openrouter.ai/api/v1")
+            assertNotEquals(
+                PromptCachePolicy.diagnosticHashes(
+                    openRouter, RequestOptions(cacheKey = "session-a"), "sys").keyHash,
+                PromptCachePolicy.diagnosticHashes(
+                    openRouter, RequestOptions(cacheKey = "session-b"), "sys").keyHash)
+            PromptCachePolicy.recordDowngrade(model, "chat", openRouter.baseUrl, 2)
+            assertEquals(0, PromptCachePolicy.effectiveCacheStrip(openRouter, RequestOptions()))
+            // Level 1 removes nothing OpenRouter sends, so it reads as 0.
+            assertEquals(0, PromptCachePolicy.effectiveCacheStrip(
+                openRouter, RequestOptions(cacheStrip = 1)))
+            assertEquals(2, PromptCachePolicy.effectiveCacheStrip(
+                openRouter, RequestOptions(cacheStrip = 2)))
+            val gateway = config.copy(baseUrl = "https://gateway.example.com/v1")
+            PromptCachePolicy.recordDowngrade(model, "chat", gateway.baseUrl, 2)
+            assertEquals(0, PromptCachePolicy.effectiveCacheStrip(
+                gateway, RequestOptions(cacheStrip = 2)))
+            assertEquals(
+                PromptCachePolicy.diagnosticHashes(
+                    gateway, RequestOptions(cacheKey = "session-a", cacheStrip = 2), "sys").keyHash,
+                PromptCachePolicy.diagnosticHashes(
+                    gateway, RequestOptions(cacheKey = "session-b"), "sys").keyHash)
+        } finally {
+            PromptCachePolicy.clearDowngradesForTest()
+        }
+    }
+
+    @Test fun `diagnostic params hash covers resolved thinking and request fields`() {
+        PromptCachePolicy.clearDowngradesForTest()
+        try {
+            val config = ProviderConfig("t", "T", ProviderType.OPENAI_RESPONSES,
+                "https://api.meta.ai/v1", "muse-spark-1.3")
+            val base = RequestOptions(
+                thinking = com.androidharness.app.agent.ThinkingLevel.HIGH,
+                temperature = 0.2, maxOutputTokens = 4_096)
+            fun params(options: RequestOptions, cfg: ProviderConfig = config) =
+                PromptCachePolicy.diagnosticHashes(cfg, options, "sys").paramsHash
+            val baseParams = params(base)
+            assertNotEquals(baseParams, params(base.copy(
+                thinking = com.androidharness.app.agent.ThinkingLevel.LOW)))
+            // Requested levels that resolve to the same wire dial hash
+            // alike: Spark cannot turn thinking off, Off resolves to
+            // the minimal default exactly like an explicit Minimal.
+            assertEquals(
+                params(base.copy(thinking = com.androidharness.app.agent.ThinkingLevel.OFF)),
+                params(base.copy(thinking = com.androidharness.app.agent.ThinkingLevel.MINIMAL)))
+            assertNotEquals(baseParams, params(base.copy(temperature = null)))
+            assertNotEquals(baseParams, params(base.copy(temperature = 0.3)))
+            assertEquals(params(base.copy(temperature = -0.0)),
+                params(base.copy(temperature = 0.0)))
+            assertNotEquals(baseParams, params(base.copy(maxOutputTokens = 8_192)))
+            assertNotEquals(baseParams, params(base.copy(
+                metaReasoningSummary = com.androidharness.app.data.MetaReasoningSummary.CONCISE)))
+            // The summary setting is inert on the Chat Completions wire.
+            val chat = config.copy(type = ProviderType.OPENAI_COMPAT)
+            assertEquals(params(base, chat), params(base.copy(
+                metaReasoningSummary = com.androidharness.app.data.MetaReasoningSummary.CONCISE), chat))
+            assertNotEquals(baseParams, params(base.copy(cacheClass = "subagent")))
+            assertNotEquals(baseParams, params(base.copy(metaCacheRetention24h = false)))
+            // Retention only diffs where a retention field is sent:
+            // documented OpenAI model yes, undocumented model no.
+            val openAi = ProviderConfig("t", "T", ProviderType.OPENAI_COMPAT,
+                "https://api.openai.com/v1", "gpt-5.4")
+            assertNotEquals(params(RequestOptions(), openAi),
+                params(RequestOptions(metaCacheRetention24h = false), openAi))
+            val undocumented = openAi.copy(model = "gpt-4o")
+            assertEquals(params(RequestOptions(), undocumented),
+                params(RequestOptions(metaCacheRetention24h = false), undocumented))
+        } finally {
+            PromptCachePolicy.clearDowngradesForTest()
         }
     }
 

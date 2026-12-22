@@ -34,4 +34,6 @@
     <string name="trust_forget">"Quên câu trả lời của tôi"</string>
     <string name="trust_changed_reload">"Cấu hình đã thay đổi. Xem lại trước khi cho phép bất cứ điều gì."</string>
     <string name="trust_needs_approval">"Công cụ dự án cần phê duyệt: %1$s. Mở cuộc trò chuyện này để cho phép, hoặc chọn cách không gian làm việc này tin tưởng công cụ của nó trong cài đặt Cấu hình."</string>
+    <string name="trust_health_unsupported">"Không được hỗ trợ"</string>
+    <string name="trust_health_failed">"Thất bại"</string>
 </resources>

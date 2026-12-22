@@ -36,4 +36,6 @@
     <string name="trust_forget">Forget my answers</string>
     <string name="trust_changed_reload">Configuration changed. Review it again before allowing anything.</string>
     <string name="trust_needs_approval">Project tools need approval: %1$s. Open this chat to allow them, or choose how this workspace trusts its tools in Configuration settings.</string>
+    <string name="trust_health_unsupported">Unsupported</string>
+    <string name="trust_health_failed">Failed</string>
 </resources>

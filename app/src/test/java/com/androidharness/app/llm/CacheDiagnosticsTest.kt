@@ -23,7 +23,7 @@ class CacheDiagnosticsTest {
         assertEquals("tools", CacheDiagnostics.sanitizeFirstDiff("tools"))
         assertEquals("msg[12](USER(tail))", CacheDiagnostics.sanitizeFirstDiff("msg[12](USER(tail))"))
         assertEquals("msg[3](TOOL)", CacheDiagnostics.sanitizeFirstDiff("msg[3](TOOL)"))
-        assertEquals("msgCount", CacheDiagnostics.sanitizeFirstDiff("msgCount(4->9)"))
+        assertEquals("msgCount(4->9)", CacheDiagnostics.sanitizeFirstDiff("msgCount(4->9)"))
         assertEquals("append", CacheDiagnostics.sanitizeFirstDiff("append"))
         assertEquals("toolsAppend", CacheDiagnostics.sanitizeFirstDiff("toolsAppend"))
         assertEquals("compaction", CacheDiagnostics.sanitizeFirstDiff("compaction"))
@@ -71,6 +71,62 @@ class CacheDiagnosticsTest {
         assertEquals(0.35, diag.outputPrice!!, 0.0)
         assertEquals(1, diag.downgradeLevel)
         assertEquals("retry", diag.attemptKind)
+    }
+
+    @Test
+    fun `enriched numeric components survive sanitizing`() {
+        assertEquals("system[2]", CacheDiagnostics.sanitizeFirstDiff("system[2]"))
+        assertEquals("systemCount(3->4)", CacheDiagnostics.sanitizeFirstDiff("systemCount(3->4)"))
+        assertEquals("tools[0]", CacheDiagnostics.sanitizeFirstDiff("tools[0]"))
+        assertEquals("toolsAppend(4->7)", CacheDiagnostics.sanitizeFirstDiff("toolsAppend(4->7)"))
+        assertEquals("msgCount(9->4)", CacheDiagnostics.sanitizeFirstDiff("msgCount(9->4)"))
+        assertEquals("append(+3)", CacheDiagnostics.sanitizeFirstDiff("append(+3)"))
+        assertEquals("params", CacheDiagnostics.sanitizeFirstDiff("params"))
+        assertEquals("key", CacheDiagnostics.sanitizeFirstDiff("key"))
+        assertEquals("strip", CacheDiagnostics.sanitizeFirstDiff("strip"))
+        // Legacy raw system forms collapse without leaking the heading,
+        // and the legacy section-count form keeps its numbers.
+        assertEquals("system", CacheDiagnostics.sanitizeFirstDiff("system§Saved memory"))
+        assertEquals("systemCount(3->4)",
+            CacheDiagnostics.sanitizeFirstDiff("system§(section-count 3->4)"))
+    }
+
+    @Test
+    fun `composite labels keep wrapper and underlying diff capped at five`() {
+        assertEquals("compaction+msg[0](SYSTEM)+msgCount(3->2)",
+            CacheDiagnostics.sanitizeFirstDiff("compaction+msg[0](SYSTEM)+msgCount(3->2)"))
+        // The '+' inside append(+n) is not a separator.
+        assertEquals("firstRequestRestart+append(+2)+params",
+            CacheDiagnostics.sanitizeFirstDiff("firstRequestRestart+append(+2)+params"))
+        assertEquals(listOf("firstRequestRestart", "append(+2)", "params"),
+            CacheDiagnostics.firstDiffComponents("firstRequestRestart+append(+2)+params"))
+        assertEquals(listOf("msg[3](USER(tail))", "key"),
+            CacheDiagnostics.firstDiffComponents("msg[3](USER(tail))+key"))
+        // At most five components, in order, duplicates dropped.
+        assertEquals("system[1]+tools[2]+msg[3](USER)+key+strip",
+            CacheDiagnostics.sanitizeFirstDiff(
+                "system[1]+tools[2]+msg[3](USER)+key+strip+params+system[1]"))
+        // A raw or heading component drops out; its truthful neighbors stay.
+        assertEquals("system+tools[1]",
+            CacheDiagnostics.sanitizeFirstDiff("system§Private heading+tools[1]"))
+        assertEquals("tools[1]",
+            CacheDiagnostics.sanitizeFirstDiff("user typed a secret+tools[1]"))
+        assertNull(CacheDiagnostics.sanitizeFirstDiff("secret+also secret"))
+        assertEquals(emptyList<String>(), CacheDiagnostics.firstDiffComponents(null))
+        assertEquals(emptyList<String>(), CacheDiagnostics.firstDiffComponents("  "))
+    }
+
+    @Test
+    fun `request hashes keep only bounded hex`() {
+        val hashes = CacheDiagnostics.RequestHashes(
+            paramsHash = "a".repeat(16),
+            keyHash = "raw-session-id",
+            stripHash = "B".repeat(16),
+        ).sanitized()
+        assertEquals("a".repeat(16), hashes.paramsHash)
+        assertEquals("", hashes.keyHash)
+        assertEquals("", hashes.stripHash)
+        assertEquals(CacheDiagnostics.RequestHashes(), CacheDiagnostics.RequestHashes())
     }
 
     @Test

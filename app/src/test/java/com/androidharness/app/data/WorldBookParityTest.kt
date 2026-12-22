@@ -178,6 +178,184 @@ class WorldBookParityTest {
         assertEquals(3, shrunk.size)
     }
 
+    @Test fun reservedBucketBudgetsSumWithinCapAndDoNotStarve() {
+        val b = book(
+            entry("frozen", always = true, priority = 1000, content = "F".repeat(5000),
+                target = WorldBook.InjectionTarget.SYSTEM),
+            entry("tail", keywords = listOf("go"), priority = 1, content = "T".repeat(5000)),
+            entry("eph", keywords = listOf("go"), priority = 0, content = "E".repeat(5000),
+                target = WorldBook.InjectionTarget.ASSISTANT, depth = 0),
+        )
+        val match = WorldBook.match(b, "go")
+        // The high-priority frozen flood cannot consume the tail or
+        // ephemeral reservations, and headers/markers are inside the cap.
+        assertTrue(match.frozenAppend.length > 3000)
+        assertTrue(match.tail.length > 2000)
+        assertEquals(1, match.ephemeral.size)
+        assertTrue(match.ephemeral.single().text.length > 1200)
+        assertTrue(match.frozenAppend.length + match.tail.length +
+            match.ephemeral.single().text.length <= WorldBook.MAX_INJECTION_CHARS)
+        assertTrue(match.rendered.length <= WorldBook.MAX_INJECTION_CHARS)
+        // Preview assembles whole sections; the last bucket is present
+        // with its marker instead of being hard-cut at the cap.
+        assertTrue(match.rendered.contains("[Ephemeral assistant at depth 0]"))
+        assertTrue(match.rendered.endsWith("Worldbook truncated to fit the injection cap.]"))
+        assertTrue(match.truncated)
+    }
+
+    @Test fun secondPassRedistributesUnusedReservation() {
+        val b = book(
+            entry("frozen", always = true, content = "small frozen",
+                target = WorldBook.InjectionTarget.SYSTEM),
+            entry("tail", keywords = listOf("go"), content = "T".repeat(20_000)),
+        )
+        val match = WorldBook.match(b, "go")
+        assertTrue(match.frozenAppend.contains("small frozen"))
+        // Tail grows far past its own reservation into the unused
+        // frozen and ephemeral shares.
+        assertTrue(match.tail.length > 6000)
+        assertTrue(match.frozenAppend.length + match.tail.length <=
+            WorldBook.MAX_INJECTION_CHARS)
+        assertTrue(match.rendered.length <= WorldBook.MAX_INJECTION_CHARS)
+    }
+
+    @Test fun seedRedistributionKeepsRelatedBucketReservation() {
+        val b = book(
+            entry("tail", keywords = listOf("go"), content = "T".repeat(20_000),
+                related = setOf("eph")),
+            entry("eph", keywords = listOf("never"), content = "E".repeat(20_000),
+                target = WorldBook.InjectionTarget.ASSISTANT),
+        )
+        val match = WorldBook.match(b, "go")
+        assertTrue(match.reasons.getValue("eph").startsWith("related"))
+        assertTrue(match.tail.length > 5000)
+        assertEquals(1, match.ephemeral.size)
+        assertTrue(match.ephemeral.single().text.length > 1200)
+        assertTrue(match.tail.length + match.ephemeral.single().text.length <=
+            WorldBook.MAX_INJECTION_CHARS)
+        assertTrue(match.rendered.length <= WorldBook.MAX_INJECTION_CHARS)
+    }
+
+    @Test fun seedsAllocateBeforeRelatedRegardlessOfPriority() {
+        val b = book(
+            entry("seed", keywords = listOf("go"), priority = 1, content = "S".repeat(1000),
+                related = setOf("rel")),
+            entry("rel", keywords = listOf("never"), priority = 1000, content = "R".repeat(1000)),
+        )
+        val match = WorldBook.match(b, "go", maxChars = 1200)
+        assertEquals(listOf("seed"), match.entries.map { it.id })
+        assertTrue(match.tail.contains("S".repeat(500)))
+        assertFalse(match.tail.contains("RRRR"))
+        assertTrue(match.rendered.length <= 1200)
+    }
+
+    @Test fun tinyMidCutFragmentDroppedAndSmallerEntryFits() {
+        val b = book(
+            entry("first", keywords = listOf("go"), priority = 100, content = "F".repeat(650)),
+            entry("big", keywords = listOf("go"), priority = 99, content = "B".repeat(1000)),
+            entry("small", keywords = listOf("go"), priority = 98,
+                content = "small-content-123456"),
+        )
+        val match = WorldBook.match(b, "go", maxChars = 1000)
+        assertEquals(setOf("first", "small"), match.entries.map { it.id }.toSet())
+        assertTrue(match.tail.contains("small-content-123456"))
+        assertFalse(match.tail.contains("BBBB"))
+        assertTrue(match.truncated)
+        assertTrue(match.rendered.length <= 1000)
+    }
+
+    @Test fun completeSectionPaysNoMarkerAndTinyCapEmitsNothing() {
+        val b = book(entry("tail", keywords = listOf("go"), content = "T".repeat(500)))
+        val match = WorldBook.match(b, "go", maxChars = 716)
+        assertFalse(match.truncated)
+        assertTrue(match.tail.contains("T".repeat(500)))
+        assertFalse(match.rendered.contains("Worldbook truncated"))
+        assertTrue(match.rendered.length <= 716)
+
+        val huge = book(entry("huge", keywords = listOf("go"), content = "H".repeat(5000)))
+        val tiny = WorldBook.match(huge, "go", maxChars = 40)
+        assertTrue(tiny.entries.isEmpty())
+        assertEquals("", tiny.rendered)
+        assertTrue(tiny.truncated)
+    }
+
+    @Test fun insertEphemeralNeverSplitsToolExchange() {
+        fun call(id: String) = com.androidharness.app.core.ToolCallData(id, "tool", "{}")
+        fun msg(
+            text: String,
+            role: com.androidharness.app.core.Role = com.androidharness.app.core.Role.USER,
+            toolCalls: List<com.androidharness.app.core.ToolCallData> = emptyList(),
+            toolCallId: String? = null,
+        ) = com.androidharness.app.core.ChatMessage(
+            role = role, text = text, toolCalls = toolCalls, toolCallId = toolCallId)
+        fun injection(depth: Int, text: String) =
+            WorldBook.EphemeralInjection(WorldBook.InjectionTarget.USER, depth, text)
+        fun wrapped(text: String) = "<harness-context>\n$text\n</harness-context>"
+
+        val history = listOf(
+            msg("user"),
+            msg("call", com.androidharness.app.core.Role.ASSISTANT,
+                listOf(call("a"), call("b"))),
+            msg("result-a", com.androidharness.app.core.Role.TOOL, toolCallId = "a"),
+            msg("result-b", com.androidharness.app.core.Role.TOOL, toolCallId = "b"),
+            msg("next"),
+        )
+        // Depth 2 would land between the two results; it moves before
+        // the assistant tool call instead.
+        val between = WorldBook.insertEphemeral(
+            history, listOf(injection(2, "deep")), null, anchorSize = history.size)
+        assertEquals(listOf("user", wrapped("deep"), "call", "result-a", "result-b", "next"),
+            between.map { it.text })
+        // Depth 1 lands after the results, before the next turn: kept.
+        val after = WorldBook.insertEphemeral(
+            history, listOf(injection(1, "shallow")), null, anchorSize = history.size)
+        assertEquals(listOf("user", "call", "result-a", "result-b", wrapped("shallow"), "next"),
+            after.map { it.text })
+
+        // An incomplete exchange at the anchor end: insertion moves
+        // before the pending call and stays there once results append,
+        // so the prefix position never shifts between rounds.
+        val pending = listOf(
+            msg("user"),
+            msg("call", com.androidharness.app.core.Role.ASSISTANT, listOf(call("a"))),
+        )
+        val first = WorldBook.insertEphemeral(
+            pending, listOf(injection(0, "note")), null, anchorSize = pending.size)
+        assertEquals(listOf("user", wrapped("note"), "call"), first.map { it.text })
+        val grown = pending + msg("result-a", com.androidharness.app.core.Role.TOOL,
+            toolCallId = "a") + msg("done", com.androidharness.app.core.Role.ASSISTANT)
+        val second = WorldBook.insertEphemeral(
+            grown, listOf(injection(0, "note")), null, anchorSize = pending.size)
+        assertEquals(first.map { it.text }, second.map { it.text }.take(first.size))
+        assertEquals(listOf("user", wrapped("note"), "call", "result-a", "done"),
+            second.map { it.text })
+
+        // Two depths adjusting to the same exchange start keep
+        // deeper-first order.
+        val both = WorldBook.insertEphemeral(
+            history, listOf(injection(1, "shallow"), injection(2, "deep")),
+            null, anchorSize = 4)
+        assertEquals(
+            listOf("user", wrapped("deep"), wrapped("shallow"), "call",
+                "result-a", "result-b", "next"),
+            both.map { it.text })
+
+        // A subagent inner exchange inside the parent span resolves to
+        // the parent call, not the inner one.
+        val nested = listOf(
+            msg("parent-call", com.androidharness.app.core.Role.ASSISTANT, listOf(call("p"))),
+            msg("inner-call", com.androidharness.app.core.Role.ASSISTANT,
+                listOf(call("i")), toolCallId = "p"),
+            msg("inner-result", com.androidharness.app.core.Role.TOOL, toolCallId = "i"),
+            msg("parent-result", com.androidharness.app.core.Role.TOOL, toolCallId = "p"),
+            msg("next"),
+        )
+        val nestedOut = WorldBook.insertEphemeral(
+            nested, listOf(injection(2, "note")), null, anchorSize = nested.size)
+        assertEquals(wrapped("note"), nestedOut.first().text)
+        assertEquals("parent-call", nestedOut[1].text)
+    }
+
     @Test fun legacyDefaultsUnchanged() {
         val parsed = WorldBook.parse(
             """{"entries":[{"id":"x","title":"X","keywords":["x"],"content":"C"}]}""")

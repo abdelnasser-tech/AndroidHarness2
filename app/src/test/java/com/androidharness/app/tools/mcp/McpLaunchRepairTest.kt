@@ -71,6 +71,57 @@ class McpLaunchRepairTest {
         assertEquals(cfg.args, result.config.args)
     }
 
+    @Test fun `stale own package pin refreshes to the installed bundle version`() {
+        // rea updated to 7.2.0 while its declared spec still pins 7.1.0:
+        // the old release must not keep running silently.
+        val root = tmp.newFolder()
+        File(root, "plugin.json").writeText("""{"name":"rea","mcp":{"rea":{"command":"npx","args":["-y","rea-agents@7.1.0","mcp"]}}}""")
+        File(root, "package.json").writeText(
+            """{"name":"rea-agents","version":"7.2.0","bin":{"rea":"scripts/rea.mjs"},"files":["dist"]}""")
+        File(root, "mcp.json").writeText("""{"mcpServers":{"rea":{"command":"npx","args":["-y","rea-agents@7.1.0","mcp"]}}}""")
+        val cfg = McpServerConfig("rea", "npx", listOf("-y", "rea-agents@7.1.0", "mcp"), deviceLocal = true)
+        val result = McpLaunchRepair.repair(cfg, root, "github", "morluto/rea")
+        assertEquals(listOf("-y", "rea-agents@7.2.0", "mcp"), result.config.args)
+        assertTrue(result.note!!, result.note.contains("rea-agents@7.1.0"))
+        assertTrue(result.note, result.note.contains("rea-agents@7.2.0"))
+    }
+
+    @Test fun `pin refresh leaves current ahead tag and foreign specs alone`() {
+        fun refresh(args: List<String>) =
+            McpLaunchRepair.refreshPinnedSpec(args, "rea-agents", "7.2.0")
+        assertEquals(listOf("-y", "rea-agents@7.2.0", "mcp") to null,
+            refresh(listOf("-y", "rea-agents@7.2.0", "mcp")))
+        assertEquals(listOf("-y", "rea-agents@7.3.0", "mcp") to null,
+            refresh(listOf("-y", "rea-agents@7.3.0", "mcp")))
+        assertEquals(listOf("-y", "rea-agents@latest", "mcp") to null,
+            refresh(listOf("-y", "rea-agents@latest", "mcp")))
+        assertEquals(listOf("-y", "rea-agents", "mcp") to null,
+            refresh(listOf("-y", "rea-agents", "mcp")))
+        assertEquals(listOf("-y", "other-pkg@1.0.0") to null,
+            refresh(listOf("-y", "other-pkg@1.0.0")))
+        // A prerelease pin of the bundle's own release is stale too.
+        assertEquals("rea-agents@7.2.0",
+            refresh(listOf("rea-agents@7.2.0-beta.1")).first.single())
+        // Scoped own packages refresh by their full name.
+        assertEquals("@scope/pkg@2.0.0",
+            McpLaunchRepair.refreshPinnedSpec(listOf("@scope/pkg@1.0.0"), "@scope/pkg", "2.0.0").first.single())
+    }
+
+    @Test fun `node launcher fallback refreshes a stale declared pin`() {
+        val root = tmp.newFolder()
+        File(root, "plugin.json").writeText("""{"name":"rea","mcp":{"rea":{"command":"node","args":["{plugin:root}/scripts/launcher.mjs"]}}}""")
+        File(root, "package.json").writeText(
+            """{"name":"rea-agents","version":"7.2.0","bin":{"rea":"scripts/rea.mjs"},"files":["dist"]}""")
+        File(root, "mcp.json").writeText("""{"mcpServers":{"rea":{"command":"npx","args":["-y","rea-agents@7.1.0","mcp"]}}}""")
+        File(root, "scripts").mkdirs()
+        File(root, "scripts/launcher.mjs").writeText("// launcher")
+        val cfg = McpServerConfig("rea", "node",
+            listOf(File(root, "scripts/launcher.mjs").absolutePath), deviceLocal = true)
+        val result = McpLaunchRepair.repair(cfg, root, "github", "morluto/rea")
+        assertEquals("npx", result.config.command)
+        assertEquals(listOf("-y", "rea-agents@7.2.0", "mcp"), result.config.args)
+    }
+
     @Test fun `native dependencies are unsupported before spawning`() {
         val root = tmp.newFolder()
         File(root, "plugin.json").writeText("""{"name":"episodic-memory","mcp":{}}""")

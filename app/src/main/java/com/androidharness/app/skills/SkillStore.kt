@@ -19,8 +19,13 @@ class SkillStore(
     private val workspaceRoot: File? = null,
 ) {
     private var frozen: List<Located>? = null
+    // Disabled set captured at freeze: a mid-run settings write or a late
+    // collector emission must not change catalog/key between rounds.
+    private var frozenDisabled: Set<String>? = null
+    private fun disabledNow(): Set<String> = frozenDisabled ?: disabled()
     fun freeze(): SkillStore {
         if (frozen != null) return this
+        frozenDisabled = disabled()
         // Single pass over every layer. The previous list().flatMap { findAll }
         // rescanned and re-read every skill directory once per listed skill,
         // quadratic disk IO on the pre-dispatch path of every run. The
@@ -75,7 +80,7 @@ class SkillStore(
     )
 
     fun list(): List<SkillMeta> {
-        val off = disabled()
+        val off = disabledNow()
         fun finish(meta: SkillMeta, duplicates: Int) = meta.copy(
             enabled = meta.name !in off && configuration?.skillEnabled(meta.name) != false,
             duplicateCount = duplicates,
@@ -169,7 +174,7 @@ class SkillStore(
         if (key.isEmpty()) return Result.failure(SkillParseException("Missing skill name."))
         if (".." in key) return Result.failure(SkillParseException("Path traversal is not allowed."))
 
-        if (key in disabled() || configuration?.skillEnabled(key) == false) {
+        if (key in disabledNow() || configuration?.skillEnabled(key) == false) {
             return Result.failure(
                 SkillParseException("Skill '$key' is disabled. Enable it in Settings → Skills."),
             )
@@ -233,7 +238,7 @@ class SkillStore(
     fun viewFingerprint(name: String, filePath: String? = null): String? {
         val key = resolve(name)
         if (key.isEmpty() || ".." in key) return null
-        if (key in disabled() || configuration?.skillEnabled(key) == false) return null
+        if (key in disabledNow() || configuration?.skillEnabled(key) == false) return null
         val winner = pickWinner(findAll(key)) ?: return null
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         fun feed(text: String) { digest.update(text.toByteArray(Charsets.UTF_8)); digest.update(0) }
@@ -274,7 +279,7 @@ class SkillStore(
     /** The skill behind /[name] when it is a command or takes arguments; null for an ordinary skill. */
     fun command(name: String): Command? {
         val key = resolve(name)
-        if (key in disabled() || configuration?.skillEnabled(key) == false) return null
+        if (key in disabledNow() || configuration?.skillEnabled(key) == false) return null
         val winner = pickWinner(findAll(key)) ?: return null
         val parsed = runCatching { SkillParser.parse(winner.content) }.getOrNull() ?: return null
         if (!CommandTemplate.applies(parsed.fields, parsed.body)) return null
@@ -285,7 +290,7 @@ class SkillStore(
     fun document(name: String): SkillDocument? {
         val key = resolve(name)
         val winner = pickWinner(findAll(key)) ?: return null
-        return SkillDocument(winner.meta.copy(enabled = key !in disabled() && configuration?.skillEnabled(key) != false),
+        return SkillDocument(winner.meta.copy(enabled = key !in disabledNow() && configuration?.skillEnabled(key) != false),
             winner.content, winner.linkedFiles, winner.directory?.path)
     }
 

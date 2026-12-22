@@ -107,14 +107,14 @@ internal object DeferredTools {
         splitLoaded(tools, loaded(history), chat)
 
     /** [split] with the loaded names already read from the conversation. */
-    fun splitLoaded(tools: List<ToolSchema>, loadedNames: List<String>, chat: Boolean): Split {
+    fun splitLoaded(tools: List<ToolSchema>, loadedNames: List<String>, chat: Boolean, allowPreload: Boolean = true): Split {
         val (core, rest) = tools.partition { isCore(it.name, chat) }
         // tool_search is always attached when deferral is enabled, even
         // when the whole catalog preloads or nothing is deferrable yet:
         // a tool that appears later must load through it, and appending
         // tool_search then would bust the cached history just the same.
         val head = (core + ToolSearchTool.SCHEMA).sortedBy { it.name }
-        val preload = rest.size <= PRELOAD_MAX_TOOLS &&
+        val preload = allowPreload && rest.size <= PRELOAD_MAX_TOOLS &&
             rest.sumOf { it.wireChars } <= PRELOAD_MAX_CHARS
         if (preload) {
             // Whole catalog attached from the first request, sorted so

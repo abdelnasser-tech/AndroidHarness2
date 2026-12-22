@@ -34,4 +34,6 @@
     <string name="trust_forget">"Kalimutan ang mga sagot ko"</string>
     <string name="trust_changed_reload">"Nagbago ang configuration. Suriin muli bago payagan ang anuman."</string>
     <string name="trust_needs_approval">"Kailangan ng pag-apruba ang mga tool ng proyekto: %1$s. Buksan ang chat na ito para payagan ang mga ito, o piliin kung paano pinagkakatiwalaan ng workspace na ito ang mga tool nito sa mga setting ng Configuration."</string>
+    <string name="trust_health_unsupported">"Hindi sinusuportahan"</string>
+    <string name="trust_health_failed">"Nabigo"</string>
 </resources>

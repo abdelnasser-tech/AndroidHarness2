@@ -217,6 +217,8 @@ object PluginTools {
             compiling -> "${tool.name} or one of its dependencies has to be compiled for this phone, and that failed" + (if (noCompiler) NO_COMPILER else ".")
             Regex("(?i)Temporary failure in name resolution|ENOTFOUND|Network is unreachable|ConnectionError|ECONNRESET").containsMatchIn(log) ->
                 "The install could not reach the package registry. Check the connection and try again."
+            "eallowgit" in log.lowercase() ->
+                com.androidharness.app.tools.mcp.McpProvisioning.humanError(log)
             Regex("(?i)No matching distribution|Could not find a version|ETARGET|notarget").containsMatchIn(log) ->
                 "A dependency of ${tool.name} has no version that installs here."
             unbuilt.isNotEmpty() -> "$names could not be built."
@@ -224,9 +226,15 @@ object PluginTools {
             else -> "The install exited with code ${result.code}."
         }
         // The lines that say what went wrong, not the build chatter before them.
-        val errors = log.lineSequence().map(String::trim).filter { Regex("(?i)^(error|ERROR|npm ERR!|gyp ERR!)|error:|Failed to build").containsMatchIn(it) }
-            .distinct().toList().takeLast(8)
-        val detail = errors.ifEmpty { log.lineSequence().toList().takeLast(8) }.joinToString("\n").takeLast(1500)
+        val humanLines = log.lineSequence().map(String::trim).filter { line ->
+            !line.contains("complete log of this run", ignoreCase = true) &&
+                !Regex("(?i)(debug|error)-\\d+\\.log\\b").containsMatchIn(line)
+        }.toList()
+        val errors = humanLines.filter { Regex("(?i)^(error|ERROR|npm ERR!|gyp ERR!)|error:|Failed to build").containsMatchIn(it) }
+            .distinct().takeLast(8)
+        // The plain EALLOWGIT reason already says it all; raw npm lines add nothing.
+        val detail = if ("eallowgit" in log.lowercase()) ""
+            else errors.ifEmpty { humanLines.takeLast(8) }.joinToString("\n").takeLast(1500)
         return if (detail.isBlank()) reason else "$reason\n\n$detail"
     }
 

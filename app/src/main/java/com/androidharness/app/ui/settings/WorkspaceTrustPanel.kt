@@ -12,6 +12,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.R
+import com.androidharness.app.tools.mcp.TrustHealthKind
+import com.androidharness.app.tools.mcp.TrustItemHealth
 import com.androidharness.app.tools.mcp.TrustItemKind
 import com.androidharness.app.tools.mcp.TrustItemState
 import com.androidharness.app.tools.mcp.TrustPrompt
@@ -43,6 +45,8 @@ internal fun WorkspaceTrustPanel(
     mode: WorkspaceTrustMode,
     items: List<TrustPrompt>,
     enabled: Boolean,
+    /** Unsupported or failing health per item key; Allowed never implies it works. */
+    health: Map<String, TrustItemHealth> = emptyMap(),
     onMode: (WorkspaceTrustMode) -> Unit,
     onItem: (key: String, allow: Boolean) -> Unit,
     onAllowAll: () -> Unit,
@@ -96,14 +100,56 @@ internal fun WorkspaceTrustPanel(
                     ) {
                         Column(Modifier.weight(1f).padding(end = 12.dp)) {
                             Text(prompt.item.name, style = MaterialTheme.typography.titleSmall)
-                            Text(trustItemSummary(prompt), style = MaterialTheme.typography.labelMedium,
-                                color = if (prompt.state == TrustItemState.NEW || prompt.state == TrustItemState.CHANGED)
-                                    MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(trustItemSummary(prompt), style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (allowed) androidx.compose.ui.text.font.FontWeight.SemiBold else null,
+                                    color = if (allowed || prompt.state == TrustItemState.NEW || prompt.state == TrustItemState.CHANGED)
+                                        MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                                health[prompt.item.key]?.let { itemHealth ->
+                                    Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
+                                        color = if (itemHealth.kind == TrustHealthKind.UNSUPPORTED)
+                                            MaterialTheme.colorScheme.errorContainer
+                                        else MaterialTheme.colorScheme.tertiaryContainer) {
+                                        Text(stringResource(if (itemHealth.kind == TrustHealthKind.UNSUPPORTED)
+                                                R.string.trust_health_unsupported else R.string.trust_health_failed),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                            color = if (itemHealth.kind == TrustHealthKind.UNSUPPORTED)
+                                                MaterialTheme.colorScheme.onErrorContainer
+                                            else MaterialTheme.colorScheme.onTertiaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
+                                    }
+                                }
+                            }
                             if (prompt.item.detail.isNotBlank()) Text(prompt.item.detail, style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            health[prompt.item.key]?.let { itemHealth ->
+                                Text(itemHealth.reason, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error, maxLines = 6,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
                         }
-                        Switch(checked = allowed, onCheckedChange = null, enabled = enabled && asking)
+                        // The row is only toggleable while asking, but the
+                        // switch itself stays enabled for rendering: when
+                        // the mode decides for every item, a disabled
+                        // checked switch renders grey (or faded, in glass
+                        // mode) with a check, which reads as off while the
+                        // row says Allowed. The note above the list already
+                        // says the mode decides; the switch must show the
+                        // state it is in, at full accent.
+                        Switch(checked = allowed, onCheckedChange = null, enabled = enabled,
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                checkedIconColor = MaterialTheme.colorScheme.primary,
+                                checkedBorderColor = MaterialTheme.colorScheme.primary,
+                                disabledCheckedTrackColor = MaterialTheme.colorScheme.primary,
+                                disabledCheckedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                disabledCheckedIconColor = MaterialTheme.colorScheme.primary,
+                                disabledCheckedBorderColor = MaterialTheme.colorScheme.primary,
+                            ))
                     }
                     itemExtra(prompt)
                 }

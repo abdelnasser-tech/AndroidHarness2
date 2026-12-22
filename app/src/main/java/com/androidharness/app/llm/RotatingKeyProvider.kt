@@ -62,11 +62,19 @@ class RotatingKeyProvider(
         // later does not move existing sessions off the key that warmed
         // their cache. Meta never learns: its start key stays the first
         // enabled key exactly as before.
-        val sticky = pool.rotate && !PromptCachePolicy.isMeta(config.baseUrl) &&
-            !PromptCachePolicy.isMetaMessages(config.baseUrl)
+        val meta = PromptCachePolicy.isMeta(config.baseUrl) ||
+            PromptCachePolicy.isMetaMessages(config.baseUrl)
+        val sticky = pool.rotate && !meta
         val scope = if (sticky) stickyScope(config, systemPrompt, options) else null
+        // Meta: no rotation, but a failover success is learned for 6h so
+        // a dead slot 0 is not retried first on every request forever.
+        val metaScope = if (meta && pool.rotate && enabled.size > 1)
+            "metakey|" + sha256Hex(config.id + "\u0000" + canonicalEndpoint(config.baseUrl)) else null
         val start = when {
             scope != null -> stickyStart(scope, enabled)
+            metaScope != null -> enabled.indexOfFirst {
+                it.id == CacheStateStore.getFresh(metaScope, META_KEY_TTL_MS)
+            }.takeIf { it >= 0 } ?: 0
             else -> 0
         }
         // One group per turn keeps every rotated attempt together in the debug console.
@@ -114,6 +122,7 @@ class RotatingKeyProvider(
                 // Failover success is learned exactly the same way, so a
                 // rejected starter is not retried first next turn.
                 if (scope != null) learnSticky(scope, config, key.id)
+                if (metaScope != null && attempt > 0) CacheStateStore.put(metaScope, key.id)
                 return@flow
             }
             val canRotate = rejected.code in setOf(401, 402, 403, 429) ||
@@ -129,6 +138,7 @@ class RotatingKeyProvider(
     }
 
     companion object {
+        internal const val META_KEY_TTL_MS = 6L * 60 * 60 * 1000
         @Volatile var pools: suspend (ProviderConfig) -> ProviderKeyPool? = { null }
 
         /**
@@ -179,6 +189,7 @@ class RotatingKeyProvider(
         internal fun clearStickyForTest() {
             CacheStateStore.removePrefix("sticky|")
             CacheStateStore.removePrefix("lastkey|")
+            CacheStateStore.removePrefix("metakey|")
         }
 
         /**

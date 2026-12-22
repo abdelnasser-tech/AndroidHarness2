@@ -486,7 +486,8 @@ internal object AgentSettingsCatalog {
                     (if (id == com.androidharness.app.tools.SearchProviders.KEYLESS || com.androidharness.app.tools.SearchProviders.info(id)?.sharedKey != null)
                         "it needs no key." else "it only works once a key is saved on the Web search page.") +
                     " Every provider that is on and ready can be used, and web_search picks between them.",
-                keywords = "search engine provider $id ${name.lowercase()}",
+                keywords = "search engine provider $id " +
+                    if (id == com.androidharness.app.tools.SearchProviders.KEYLESS) "keyless public engines" else name.lowercase(),
                 read = { (id !in it.disabledSearchProviders).toString() },
                 write = { r, v -> r.setSearchProviderEnabled(id, bool(v)) })
         }.toTypedArray(),

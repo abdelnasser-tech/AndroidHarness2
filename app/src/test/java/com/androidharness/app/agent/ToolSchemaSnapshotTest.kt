@@ -37,8 +37,9 @@ class ToolSchemaSnapshotTest {
         loaded: List<String> = emptyList(),
         searchLoaded: List<String> = emptyList(),
         deferEnabled: Boolean = true,
+        catalogComplete: Boolean = true,
     ): ToolSchemaSnapshotStore.Result = runBlocking {
-        store.resolve(session, chat, candidates, loaded, searchLoaded, deferEnabled)
+        store.resolve(session, chat, candidates, loaded, searchLoaded, deferEnabled, catalogComplete)
     }
 
     private fun names(schemas: List<ToolSchema>): List<String> = schemas.map { it.name }
@@ -350,5 +351,72 @@ class ToolSchemaSnapshotTest {
         assertEquals(listOf("github_api", "git_diff"), DeferredTools.loadedFromSearch(history))
         val index = DeferredTools.indexOrdered(listOf(schema("zeta"), schema("alpha")))
         assertTrue(index.indexOf("- zeta:") < index.indexOf("- alpha:"))
+    }
+
+    @Test
+    fun `persist failure retries on identical resolve and reports`() {
+        val parent = tempDir()
+        val blocker = File(parent, "blocked")
+        blocker.writeText("file, not a directory")
+        val failures = mutableListOf<String>()
+        val store = ToolSchemaSnapshotStore(blocker, onPersistFailure = { failures += it })
+        resolve(store)
+        assertEquals(1, failures.size)
+        blocker.delete()
+        blocker.mkdirs()
+        resolve(store)
+        assertEquals(1, store.diskFileCount())
+        val restarted = resolve(ToolSchemaSnapshotStore(blocker))
+        assertEquals(listOf("read_file", "shell", "tool_search"), names(restarted.attached))
+    }
+
+    @Test
+    fun `unknown version attached usable after resolve, version zero rebuilds`() {
+        val dir = tempDir()
+        val file = File(dir, FrozenSystemCache.sha256("s1") + "-code.json")
+        file.writeText("""{"version":99,"future":true}""")
+        val store = ToolSchemaSnapshotStore(dir)
+        assertEquals(null, runBlocking { store.persistedAttached("s1", false) })
+        val first = resolve(store)
+        assertEquals(first.attached, runBlocking { store.persistedAttached("s1", false) })
+        assertEquals("""{"version":99,"future":true}""", file.readText())
+        file.writeText("""{"version":0}""")
+        val rebuilt = resolve(ToolSchemaSnapshotStore(dir))
+        assertEquals(names(first.attached), names(rebuilt.attached))
+        assertTrue(file.readText().contains("\"version\":1"))
+    }
+
+    @Test
+    fun `valid empty snapshot then deferral attaches core`() {
+        val dir = tempDir()
+        val store = ToolSchemaSnapshotStore(dir)
+        resolve(store, candidates = emptyList(), deferEnabled = false)
+        val small = listOf("read_file", "shell", "git_log").map { schema(it) }
+        val result = resolve(store, candidates = small)
+        assertTrue("read_file" in names(result.attached))
+        assertTrue("shell" in names(result.attached))
+    }
+
+    @Test
+    fun `incomplete catalog never preloads and late tools defer`() {
+        val store = ToolSchemaSnapshotStore(tempDir())
+        val small = listOf("read_file", "shell", "git_log").map { schema(it) }
+        val first = resolve(store, candidates = small, catalogComplete = false)
+        assertEquals(listOf("read_file", "shell", "tool_search"), names(first.attached))
+        assertEquals(listOf("git_log"), names(first.deferred))
+        val grown = resolve(store, candidates = small + schema("alarm_set"))
+        assertEquals(names(first.attached), names(grown.attached))
+        assertTrue("alarm_set" in names(grown.deferred))
+    }
+
+    @Test
+    fun `copy session clones exact attached for fork`() {
+        val dir = tempDir()
+        val store = ToolSchemaSnapshotStore(dir)
+        val first = resolve(store)
+        assertTrue(runBlocking { store.copySession("s1", "s2") })
+        assertEquals(first.attached, runBlocking { store.persistedAttached("s2", false) })
+        val restarted = resolve(ToolSchemaSnapshotStore(dir), session = "s2")
+        assertEquals(first.attached, restarted.attached)
     }
 }

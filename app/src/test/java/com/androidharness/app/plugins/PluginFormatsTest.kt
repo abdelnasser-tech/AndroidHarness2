@@ -87,6 +87,31 @@ class PluginFormatsTest {
         assertFalse(manifest, manifest.contains("plugin-mcp-launcher"))
     }
 
+    @Test fun `updated bundle refreshes its stale declared pin instead of running the old release`() {
+        // The plugin updated to 7.2.0 but its declared npx form still pins
+        // 7.1.0; adapting the update must not keep the old release alive.
+        val root = tmp.newFolder()
+        file(root, ".claude-plugin/plugin.json", """{"name":"rea","version":"7.2.0","skills":"./skills","mcpServers":{"rea":{"command":"node","args":["${'$'}{CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs","7.2.0"]}}}""")
+        file(root, "package.json", """{"name":"rea-agents","version":"7.2.0","bin":{"rea":"scripts/rea.mjs"},"files":["dist","skills","scripts/rea.mjs"]}""")
+        file(root, "mcp.json", """{"mcpServers":{"rea":{"command":"npx","args":["-y","rea-agents@7.1.0","mcp"]}}}""")
+        file(root, "scripts/plugin-mcp-launcher.mjs", "// requires dist")
+        adapt(root)
+        val manifest = root.resolve("plugin.json").readText()
+        assertTrue(manifest, manifest.contains("\"rea-agents@7.2.0\""))
+        assertFalse(manifest, manifest.contains("\"rea-agents@7.1.0\""))
+    }
+
+    @Test fun `directly declared npx server refreshes a stale own package pin`() {
+        val root = tmp.newFolder()
+        file(root, ".claude-plugin/plugin.json", """{"name":"rea","version":"7.2.0","mcpServers":{"rea":{"command":"npx","args":["-y","rea-agents@7.1.0","mcp"]}}}""")
+        file(root, "package.json", """{"name":"rea-agents","version":"7.2.0","bin":{"rea":"scripts/rea.mjs"},"files":["dist"]}""")
+        adapt(root)
+        val manifest = root.resolve("plugin.json").readText()
+        assertTrue(manifest, manifest.contains("\"rea-agents@7.2.0\""))
+        assertFalse(manifest, manifest.contains("\"rea-agents@7.1.0\""))
+        assertTrue(manifest, manifest.contains("old release"))
+    }
+
     @Test fun `source plugin with built dist keeps local launcher`() {
         val root = tmp.newFolder()
         file(root, ".claude-plugin/plugin.json", """{"name":"rea","version":"7.1.0","mcpServers":{"rea":{"command":"node","args":["${'$'}{CLAUDE_PLUGIN_ROOT}/scripts/plugin-mcp-launcher.mjs","7.1.0"]}}}""")

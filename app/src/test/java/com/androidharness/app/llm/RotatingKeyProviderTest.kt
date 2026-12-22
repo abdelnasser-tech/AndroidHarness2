@@ -93,7 +93,7 @@ class RotatingKeyProviderTest {
         }
     }
 
-    @Test fun metaStartKeyAndFailoverAreUnchangedAndNothingIsLearned() = runBlocking {
+    @Test fun metaFailoverSuccessIsLearnedForNextRequest() = runBlocking {
         val cfg = config.copy(
             id = "pool-meta-${System.nanoTime()}", baseUrl = "https://api.meta.ai/v1")
         val keys = mutableListOf<String>()
@@ -106,9 +106,9 @@ class RotatingKeyProviderTest {
             rotating.streamChat(cfg, "ignored", "sys", emptyList(), emptyList(),
                 RequestOptions(cacheKey = "meta-session")).toList()
         }
-        // Every request still starts at the first enabled key and fails
-        // over; the failover success is not learned for Meta.
-        assertEquals(listOf("alpha-key", "beta-key", "alpha-key", "beta-key"), keys)
+        // First request fails over; success learned (6h TTL), second
+        // starts on the working key instead of retrying dead slot 0.
+        assertEquals(listOf("alpha-key", "beta-key", "beta-key"), keys)
     }
 
     @Test fun rotationOffStartsAtFirstKeyAndLearnsNothing() = runBlocking {

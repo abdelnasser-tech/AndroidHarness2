@@ -407,13 +407,33 @@ object ContextHygiene {
     /**
      * Model-facing slice: last compaction summary plus everything after it,
      * with stale tool dumps truncated. The UI still sees the full transcript.
+     *
+     * [contextTokens] is the active model's context window and scales the
+     * stale thresholds exactly as in [shrinkToolResults]; the legacy
+     * fixed thresholds apply only when it is 0 (unknown window), so a
+     * caller that knows the window must pass it or a large-window chat
+     * batches truncation far more often than the scaled policy intends.
+     * [deferImageEviction] and [deferToolTruncation] thread the mid-turn
+     * deferral through unchanged: a mid-turn caller passes true so this
+     * slice cannot rewrite the prefix the current turn is reusing below
+     * the hard ceilings.
      */
-    fun forModel(history: List<ChatMessage>): List<ChatMessage> {
+    fun forModel(
+        history: List<ChatMessage>,
+        contextTokens: Int = 0,
+        deferImageEviction: Boolean = false,
+        deferToolTruncation: Boolean = false,
+    ): List<ChatMessage> {
         val lastSummary = history.indexOfLast {
             it.role == Role.SYSTEM && it.text.startsWith(AgentEngine.COMPACTION_PREFIX)
         }
         val sliced = if (lastSummary >= 0) history.subList(lastSummary, history.size) else history
-        return shrinkToolResults(sliced).map(Steering::forModel)
+        return shrinkToolResults(
+            sliced,
+            deferImageEviction = deferImageEviction,
+            contextTokens = contextTokens,
+            deferToolTruncation = deferToolTruncation,
+        ).map(Steering::forModel)
     }
 
     private fun truncate(text: String, maxChars: Int, toolCallId: String?): String {

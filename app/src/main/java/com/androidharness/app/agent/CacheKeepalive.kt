@@ -671,16 +671,19 @@ class CacheKeepaliveManager(
         // Record under the keepalive kind only: it diffs against the main
         // prefix without overwriting the main session snapshot, its
         // persisted copy, or the main last firstDiff.
-        val firstDiff = CachePrefixLogger.record(
+        val pending = CachePrefixLogger.prepare(
             sessionId, systemPrompt, tools, messages,
             identity = current.type.name + "|" + current.baseUrl + "|" + current.model,
             kind = "keepalive",
+            hashes = PromptCachePolicy.diagnosticHashes(current, options, systemPrompt),
         )
+        val firstDiff = pending.label
         var usage: StreamEvent.Usage? = null
         var failure: String? = null
         try {
             // Direct wire provider only: no fallback model, no key rotation,
             // and no cache-field strip retry that could bill a second call.
+            CachePrefixLogger.commit(pending)
             ProviderFactory.create(current.type).streamChat(
                 current,
                 apiKey,
