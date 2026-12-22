@@ -106,9 +106,9 @@ internal fun cacheClassLabel(row: UsageEventEntity): String? {
  * compaction replays the main prefix, so its label states warm or the
  * exact cold reason.
  */
-internal fun cacheMissReason(row: UsageEventEntity): String? {
+internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): String? {
     if (!validCacheUsage(row)) return null
-    if (row.cachedTokens * 100 >= row.inputTokens * 90) return null
+    if (!force && row.cachedTokens * 100 >= row.inputTokens * 90) return null
     // Composite labels match by component, never by whole string: a
     // wrapper (firstRequestRestart, compaction, shrink) keeps its
     // underlying diff beside it, and each component earns its phrase.
@@ -127,7 +127,14 @@ internal fun cacheMissReason(row: UsageEventEntity): String? {
         stripReason == null -> base
         else -> "$base. $stripReason"
     }
-    if (label == null) return withStrip
+    if (label == null) {
+        if (withStrip == null && force && row.cachedTokens <= 0) {
+            return "Cold cache with no recorded prefix diff: the provider served " +
+                "nothing from cache, so the entry had expired or evicted, routing " +
+                "moved to a cold backend, or the prefix diverged before recording."
+        }
+        return withStrip
+    }
     if (row.cacheClass == "keepalive" && withStrip != null) return "Keepalive ping: $withStrip"
     val own = "$label request under its own cache class, separate from the main prefix"
     return if (withStrip == null) own else "$label request: ${withStrip.replaceFirstChar { it.lowercase() }}"
@@ -356,6 +363,111 @@ internal fun cacheRequestDetailLine(row: UsageEventEntity): String? {
     return base + " · appended +$appended messages; appended tokens are not reported " +
         "separately, so the uncached count is the new-batch proxy (new output and " +
         "tool results, plus cache-block rounding at the tail)"
+}
+
+
+/**
+ * Problem classification is event-based, never percent-based: a healthy
+ * append-only request stays compact even at 89 percent when the uncached
+ * share is the newly appended batch (on device, append +2 at 89.33
+ * percent with a large tool result, beside append rows at 96.96 and
+ * 98.2 percent). Full explanations are reserved for rows where cache
+ * actually went wrong: a prefix/history mutation, system/tools/params/
+ * routing-key change, unexpected cold, a cached-token drop versus the
+ * previous main request beyond cache-block rounding, eviction or
+ * hygiene shrink, compaction, a recorded strip/downgrade, a retry or
+ * fallback attempt, or unreported/invalid usage. A first request in a
+ * new chat is expected cold and stays compact. Returns stable kind ids,
+ * empty for a healthy row.
+ */
+internal fun cacheProblemKinds(row: UsageEventEntity, previousMainCached: Long? = null): List<String> {
+    if (!validCacheUsage(row)) return listOf("unreported")
+    val kinds = linkedSetOf<String>()
+    val components = CacheDiagnostics.firstDiffComponents(row.firstDiff)
+    if (row.cacheClass == "compaction") kinds += "compaction"
+    if (row.downgradeLevel >= 1) kinds += "strip"
+    if (row.attemptKind == "retry" || row.attemptKind == "fallback") kinds += "retry"
+    for (component in components) {
+        when {
+            component == "none" || component == "append" ||
+                component.startsWith("append(+") || component.contains("(tail)") ||
+                component == "firstRequestNewChat" -> Unit
+            component in CacheDiagnostics.COMPACTION_LABELS || component == "compaction" ->
+                kinds += "compaction"
+            component == "shrink" || component == "imageEvicted" -> kinds += "eviction"
+            component == "system" || component.startsWith("system[") ||
+                component.startsWith("systemCount(") -> kinds += "system"
+            component == "tools" || component.startsWith("tools[") ||
+                component == "toolsAppend" || component.startsWith("toolsAppend(") ->
+                kinds += "tools"
+            component == "params" || component == "key" -> kinds += "routing"
+            component == "strip" -> kinds += "strip"
+            component in CacheDiagnostics.FIRST_REQUEST_LABELS -> kinds += "restart"
+            component.startsWith("msg[") || component == "msgCount" ||
+                component.startsWith("msgCount(") -> kinds += "history"
+            else -> kinds += "history"
+        }
+    }
+    if (row.cachedTokens <= 0 && "firstRequestNewChat" !in components) kinds += "cold"
+    // Append-only cached tokens should not fall versus the previous main
+    // request; allow cache-block rounding at the tail (the larger of
+    // 2,048 tokens or 1 percent of the previous cached count) before
+    // calling it a drop, which points at expiry or cold routing that
+    // the recorded diff alone cannot see.
+    if (previousMainCached != null && isMainCacheRow(row)) {
+        val allowance = maxOf(2048L, previousMainCached / 100)
+        if (row.cachedTokens < previousMainCached - allowance) kinds += "drop"
+    }
+    return kinds.toList()
+}
+
+private val CACHE_PROBLEM_LABELS = mapOf(
+    "unreported" to "unreported usage",
+    "compaction" to "compaction",
+    "strip" to "strip/downgrade",
+    "retry" to "retry/fallback",
+    "eviction" to "eviction/hygiene shrink",
+    "system" to "system change",
+    "tools" to "tools change",
+    "routing" to "params/routing-key change",
+    "restart" to "restart/provider switch",
+    "history" to "history change",
+    "cold" to "cold cache",
+    "drop" to "cached-token drop",
+)
+
+/** Problem kinds per row, tracking the previous valid main cached count. */
+internal fun cacheProblemKindsByRow(rows: List<UsageEventEntity>): List<List<String>> {
+    var previousMainCached: Long? = null
+    return rows.map { row ->
+        val kinds = cacheProblemKinds(row, previousMainCached)
+        if (isMainCacheRow(row) && validCacheUsage(row)) previousMainCached = row.cachedTokens
+        kinds
+    }
+}
+
+/** One summary line naming problem count and kinds, null when healthy. */
+internal fun cacheProblemSummary(rows: List<UsageEventEntity>): String? {
+    val byRow = cacheProblemKindsByRow(rows)
+    val problemRows = byRow.count { it.isNotEmpty() }
+    if (problemRows == 0) return null
+    val kinds = byRow.flatten().distinct()
+        .map { CACHE_PROBLEM_LABELS[it] ?: it }
+    return "Cache problems on $problemRows of ${rows.size} requests: " +
+        kinds.joinToString(", ") + ". Full detail on those rows only."
+}
+
+/**
+ * Compact healthy-row numbers: denominator, percent, uncached/write
+ * split and appended count in one line, no explanation paragraph.
+ */
+internal fun cacheRequestCompactLine(row: UsageEventEntity): String? {
+    val d = cacheRequestDetail(row) ?: return null
+    val base = "${cacheTokenCount(d.cached)} of ${cacheTokenCount(d.totalInput)} cached " +
+        "(${d.percentLabel}) · ${cacheTokenCount(d.uncached)} uncached" +
+        if (d.cacheWrite > 0) ", ${cacheTokenCount(d.cacheWrite)} cache write" else ""
+    val appended = d.appendedMessages ?: return base
+    return base + " · appended +$appended"
 }
 
 /** Last headline request percent, or null when that row did not report usage. */
@@ -604,17 +716,22 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
                         style = MaterialTheme.typography.labelSmall, color = successColor)
                     Text(uiContext.getString(R.string.ui_estimated_total_input_including_cached_uncached_and),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                    val problemKinds = remember(rows) { cacheProblemKindsByRow(rows) }
+                    val hasProblems = problemKinds.any { it.isNotEmpty() }
+                    cacheProblemSummary(rows)?.let { problemSummary ->
+                        Text(problemSummary, style = MaterialTheme.typography.labelSmall, color = scheme.error)
+                    }
                     if (summary.unknown > 0) Text(uiContext.getString(R.string.ui_requests_did_not_report_cache_usage_excluded, (summary.unknown).toString()),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     // Aux rows are in the cost total above but not in the
                     // headline rate; say so instead of letting the numbers
                     // look inconsistent.
-                    if (rows.any { !isMainCacheRow(it) } && rows.any(::isMainCacheRow)) Text(
+                    if (hasProblems && rows.any { !isMainCacheRow(it) } && rows.any(::isMainCacheRow)) Text(
                         "Headline rate covers main requests only. Compaction, subagent, " +
                             "vision and other auxiliary requests are labeled below and " +
                             "counted in cost, not in the headline hit rate.",
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                    rows.forEachIndexed { i, r -> CacheRequestRow(i, r, successColor) }
+                    rows.forEachIndexed { i, r -> CacheRequestRow(i, r, successColor, problemKinds[i]) }
                 }
             }
         }
@@ -644,7 +761,7 @@ private fun CacheRing(progress: () -> Float, color: androidx.compose.ui.graphics
 
 /** One request: a bar of its cached share that grows in, each row arriving a beat after the last. */
 @Composable
-private fun CacheRequestRow(index: Int, row: UsageEventEntity, success: androidx.compose.ui.graphics.Color) {
+private fun CacheRequestRow(index: Int, row: UsageEventEntity, success: androidx.compose.ui.graphics.Color, problemKinds: List<String>) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val valid = validCacheUsage(row)
@@ -677,11 +794,24 @@ private fun CacheRequestRow(index: Int, row: UsageEventEntity, success: androidx
             if (valid) Box(Modifier.fillMaxHeight().fillMaxWidth(fill.value.coerceIn(0f, 1f)).clip(CircleShape)
                 .background(if (row.cachedTokens > 0) success else scheme.error))
         }
-        cacheRequestDetailLine(row)?.let { detail ->
+        // Healthy rows: compact numbers only, no explanation. Problem
+        // rows keep the full denominator detail and explanation.
+        (if (problemKinds.isNotEmpty()) cacheRequestDetailLine(row) else cacheRequestCompactLine(row))?.let { detail ->
             Text(detail, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
         }
-        cacheMissReason(row)?.let { reason ->
-            Text(reason, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+        if (problemKinds.isNotEmpty()) {
+            cacheMissReason(row, force = true)?.let { reason ->
+                Text(reason, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+            }
+            if ("drop" in problemKinds) Text(
+                "Cached tokens fell versus the previous main request by more than " +
+                    "cache-block rounding allows, which points at provider expiry, " +
+                    "eviction, or cold routing beyond the recorded diff.",
+                style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+            if ("unreported" in problemKinds) Text(
+                "Cache usage was not reported or was invalid for this request, so " +
+                    "no hit rate is shown instead of fake zeros.",
+                style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
         }
     }
 }

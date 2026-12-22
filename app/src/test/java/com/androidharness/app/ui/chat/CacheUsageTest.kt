@@ -335,4 +335,84 @@ class CacheUsageTest {
         assertNull(lastCacheRequestDetail(unreportedLast))
         assertNull(lastCacheRequestDetail(emptyList()))
     }
+
+    @Test fun `healthy append stays compact at any percent, problem is event based`() {
+        // On device: append +2 at 89.33 percent (large new batch), and
+        // append rows at 96.96 / 98.2 percent. None is a problem.
+        val lowAppend = row(113186, 101108).copy(firstDiff = "append(+2)", cacheClass = "main")
+        val midAppend = row(293584, 284660).copy(firstDiff = "append(+2)", cacheClass = "main")
+        val highAppend = row(295346, 290036).copy(firstDiff = "append(+3)", cacheClass = "main")
+        val none = row(100000, 50000).copy(firstDiff = "none", cacheClass = "main")
+        val tail = row(100000, 50000).copy(firstDiff = "msg[9](USER(tail))", cacheClass = "main")
+        val newChat = row(50000, 0).copy(firstDiff = "firstRequestNewChat", cacheClass = "main")
+        listOf(lowAppend, midAppend, highAppend, none, tail, newChat).forEach {
+            assertTrue(cacheProblemKinds(it).isEmpty())
+        }
+        assertNull(cacheProblemSummary(listOf(lowAppend, midAppend, highAppend)))
+        // Compact line: numbers only, no proxy explanation paragraph.
+        val compact = cacheRequestCompactLine(lowAppend)!!
+        assertTrue(compact.contains("101,108 of 113,186 cached (89.33%)"))
+        assertTrue(compact.contains("12,078 uncached"))
+        assertTrue(compact.contains("appended +2"))
+        assertFalse(compact.contains("proxy"))
+        assertFalse(compact.contains("not reported separately"))
+    }
+
+    @Test fun `mutation cold compaction strip retry unreported are problems`() {
+        fun kinds(diff: String?, cls: String? = "main", cached: Long = 50000,
+                  downgrade: Int = 0, attempt: String? = null, reported: Boolean = true) =
+            cacheProblemKinds(row(100000, cached, reported = reported).copy(
+                firstDiff = diff, cacheClass = cls, downgradeLevel = downgrade, attemptKind = attempt))
+        assertEquals(listOf("history"), kinds("msg[509](TOOL)"))
+        assertEquals(listOf("history"), kinds("msgCount(521->524)"))
+        assertEquals(listOf("system"), kinds("system[1]"))
+        assertEquals(listOf("tools"), kinds("toolsAppend(4->7)"))
+        assertEquals(listOf("routing"), kinds("key"))
+        assertEquals(listOf("routing"), kinds("params"))
+        assertEquals(listOf("eviction"), kinds("imageEvicted"))
+        assertEquals(listOf("eviction"), kinds("shrink"))
+        assertEquals(listOf("compaction"), kinds("compactionWarm", cls = "compaction"))
+        assertEquals(listOf("restart"), kinds("firstRequestRestart+append(+2)"))
+        assertEquals(listOf("strip"), kinds("append(+1)", downgrade = 2))
+        assertEquals(listOf("retry"), kinds("append(+1)", attempt = "fallback"))
+        assertEquals(listOf("cold"), kinds("append(+1)", cached = 0))
+        assertEquals(listOf("cold"), kinds(null, cached = 0))
+        assertEquals(listOf("unreported"), kinds("append(+1)", reported = false))
+        // Summary names count and kinds once.
+        val rows = listOf(
+            row(113186, 101108).copy(firstDiff = "append(+2)", cacheClass = "main"),
+            row(100000, 10000).copy(firstDiff = "imageEvicted", cacheClass = "main"),
+            row(100000, 0).copy(firstDiff = "append(+1)", cacheClass = "main"),
+        )
+        val summary = cacheProblemSummary(rows)!!
+        assertTrue(summary.contains("2 of 3 requests"))
+        assertTrue(summary.contains("eviction/hygiene shrink"))
+        assertTrue(summary.contains("cold cache"))
+        // Problem rows keep a forced explanation even at a high hit.
+        val mutatedHigh = row(100000, 95000).copy(firstDiff = "system", cacheClass = "main")
+        assertNull(cacheMissReason(mutatedHigh))
+        assertTrue(cacheMissReason(mutatedHigh, force = true)!!.contains("System prefix changed"))
+        val coldNoDiff = row(100000, 0).copy(cacheClass = "main")
+        assertTrue(cacheMissReason(coldNoDiff, force = true)!!.contains("Cold cache"))
+    }
+
+    @Test fun `cached drop beyond rounding allowance is a problem, within is not`() {
+        val prev = 200000L
+        fun appendRow(cached: Long) =
+            row(300000, cached).copy(firstDiff = "append(+2)", cacheClass = "main")
+        // Allowance is max(2048, 1 percent of 200000) = 2048.
+        assertTrue(cacheProblemKinds(appendRow(prev - 2048), prev).isEmpty())
+        assertEquals(listOf("drop"), cacheProblemKinds(appendRow(prev - 2049), prev))
+        assertTrue(cacheProblemKinds(appendRow(prev + 5000), prev).isEmpty())
+        // By-row tracking follows main rows and skips aux for the baseline.
+        val rows = listOf(
+            row(210000, 200000).copy(firstDiff = "append(+1)", cacheClass = "main"),
+            row(5000, 0).copy(cacheClass = "vision"),
+            row(300000, 150000).copy(firstDiff = "append(+2)", cacheClass = "main"),
+        )
+        val byRow = cacheProblemKindsByRow(rows)
+        assertTrue(byRow[0].isEmpty())
+        assertTrue(byRow[1].isEmpty())
+        assertEquals(listOf("drop"), byRow[2])
+    }
 }
