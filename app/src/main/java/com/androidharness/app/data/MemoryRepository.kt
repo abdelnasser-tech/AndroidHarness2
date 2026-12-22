@@ -90,6 +90,56 @@ object MemoryScopeMoves {
     }
 }
 
+/**
+ * One-time migration to the global store. Every memory becomes
+ * scope=GLOBAL, projectId=null, section=SHARED, preserving id, content,
+ * enabled, pinned, folder, keywords, timestamps and ownership. Exact-fact
+ * duplicates that only existed because scopes partitioned them collapse to
+ * one canonical entry (enabled/pinned merged, keywords unioned, use counts
+ * summed); the rest are deleted. Consolidated originals and digests are
+ * never deduped against each other. Pure and idempotent: a global store
+ * plans no changes, so prompt bytes stay stable after the first run.
+ */
+object MemoryGlobalMigration {
+    data class Plan(val upserts: List<MemoryEntity>, val deletes: List<String>)
+
+    fun globalized(memory: MemoryEntity): MemoryEntity =
+        if (memory.scope == MemoryScope.GLOBAL.name && memory.projectId == null &&
+            memory.section == MemorySection.SHARED.name) memory
+        else memory.copy(scope = MemoryScope.GLOBAL.name, projectId = null, section = MemorySection.SHARED.name)
+
+    fun plan(all: List<MemoryEntity>): Plan {
+        val deletes = mutableListOf<String>()
+        val merged = mutableMapOf<String, MemoryEntity>()
+        val groups = all.filter { it.consolidatedInto == null && !it.isSummary }
+            .groupBy { listOf(it.agentId.orEmpty(), it.folder.orEmpty(), it.category, MemoryMatch.key(it.text)).joinToString("\u0000") }
+        for (group in groups.values) {
+            if (group.size < 2) continue
+            // Canonical: already-global first, then enabled, pinned, oldest.
+            val canonical = group.sortedWith(
+                compareByDescending<MemoryEntity> { it.scope == MemoryScope.GLOBAL.name && it.projectId == null }
+                    .thenByDescending { it.enabled }.thenByDescending { it.pinned }
+                    .thenBy { it.createdAt }.thenBy { it.id }).first()
+            val others = group.filter { it.id != canonical.id }
+            deletes += others.map { it.id }
+            merged[canonical.id] = canonical.copy(
+                enabled = group.any { it.enabled },
+                pinned = group.any { it.pinned },
+                keywords = MemoryKeywords.parse(group.joinToString(",") { it.keywords })
+                    .take(MemoryKeywords.MAX_KEYWORDS).joinToString(", "),
+                triggerOnly = group.all { it.triggerOnly },
+                useCount = group.sumOf { it.useCount },
+                lastUsedAt = group.maxOf { it.lastUsedAt },
+            )
+        }
+        val upserts = all.filter { it.id !in deletes }.mapNotNull { memory ->
+            val target = globalized(merged[memory.id] ?: memory)
+            target.takeIf { it != memory }
+        }
+        return Plan(upserts, deletes)
+    }
+}
+
 enum class MemoryCategory {
     PROFILE, PREFERENCE, PROJECT, DECISION, FACT;
 
@@ -186,7 +236,6 @@ internal object MemoryPrompt {
             .thenByDescending { MemoryKeywords.hit(it.keywords, query) }
             .thenByDescending { MemoryMatch.relevance(it.text, query) }
             .thenByDescending { it.category in setOf("PROFILE", "PREFERENCE") }
-            .thenByDescending { it.scope == MemoryScope.PROJECT.name }
             // Within a tier, memories that keep proving useful stay ahead and unused ones fade.
             .thenByDescending { MemoryUse.score(it, now) }
             .thenByDescending { it.updatedAt }
@@ -243,19 +292,32 @@ internal object MemoryPrompt {
 }
 
 /**
- * App-owned Chat, Code and legacy Shared memories. It is independent of providers and
- * of the workspace files used for project notes.
+ * App-owned global memories, shared by Chat, Code and every workspace. Independent
+ * of providers and of the workspace files used for project notes.
  */
 class MemoryRepository(private val db: AppDatabase, private val settings: SettingsRepository) {
     private val dao get() = db.dao()
 
     val memories: Flow<List<MemoryEntity>> get() = dao.memoriesFlow()
 
+    @Volatile private var globalized = false
+
+    /** Runs the one-time global migration before any read or write path. */
+    suspend fun ensureGlobal() {
+        if (globalized) return
+        db.withTransaction {
+            val plan = MemoryGlobalMigration.plan(dao.allMemories())
+            plan.deletes.forEach { dao.deleteMemory(it) }
+            plan.upserts.forEach { dao.upsertMemory(it) }
+        }
+        globalized = true
+    }
+
     /** Folders the user or agent created. Folders only named by a memory (from a backup) are added by the UI. */
     val folders: Flow<List<MemoryFolderEntity>> get() = dao.memoryFoldersFlow()
 
     /** Every memory in backup form, each carrying its folder's agent limit. */
-    suspend fun backup(): List<BackupMemory> = dao.allMemories().toBackupMemories(dao.memoryFolders())
+    suspend fun backup(): List<BackupMemory> { ensureGlobal(); return dao.allMemories().toBackupMemories(dao.memoryFolders()) }
 
     suspend fun sectionForSession(sessionId: String?): MemorySection =
         if (sessionId != null && ConversationConfig.decode(dao.session(sessionId)?.conversationJson).isChat) MemorySection.CHAT else MemorySection.CODE
@@ -287,7 +349,7 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
 
     suspend fun projectIdForSession(sessionId: String?): String? = if (agentOwner(sessionId) != null) null else sessionId?.takeIf { it.isNotBlank() }?.let { dao.projectIdForSession(it) }
 
-    /** Always supplies own/shared memories. Other-section lookup requires an explicit recall request. */
+    /** Supplies global memories (private-agent and folder limits still apply). */
     suspend fun promptBlock(
         sessionId: String?,
         query: String = "",
@@ -296,9 +358,10 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
         countUse: Boolean = true,
     ): String? {
         onUsed(emptyList())
+        ensureGlobal()
         if (!isEnabled(sessionId)) return null
         val viewer = viewer(sessionId)
-        val available = dao.activeMemories(projectIdForSession(sessionId)).filter { viewer.sees(it) }
+        val available = dao.activeMemories(null).filter { viewer.sees(it) }
         val block = MemoryPrompt.build(available, maxChars = maxChars, query = query)
         if (block.text.isBlank()) return null
         onUsed(block.supplied)
@@ -386,19 +449,18 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
         folder: String? = null, keywords: String? = null, triggerOnly: Boolean? = null,
     ): WriteResult {
         check(isEnabled(sessionId)) { "Memory is off for this section." }
+        ensureGlobal()
         val viewer = viewer(sessionId)
-        val section = viewer.section
+        val section = MemorySection.SHARED
         val owner = viewer.owner
-        val project = projectIdForSession(sessionId)
         return db.withTransaction {
-            val available = dao.allMemories().filter { it.consolidatedInto == null && viewer.sees(it) &&
-                (it.scope == MemoryScope.GLOBAL.name || it.projectId == project && project != null) }
+            val available = dao.allMemories().filter { it.consolidatedInto == null && viewer.sees(it) }
             if (memoryId != null) {
-                val current = available.firstOrNull { it.id == memoryId } ?: error("Memory is not available in this section/project. Recall it first.")
+                val current = available.firstOrNull { it.id == memoryId } ?: error("Memory is not available here. Recall it first.")
                 val clean = checkedText(text, current.isSummary)
                 check(previousText != null && previousText == current.text) { "Memory changed or previous_text is missing. Recall it again before updating." }
                 check(current.enabled) { "This memory is disabled. Enable it in Settings first." }
-                val conflict = available.firstOrNull { it.id != current.id && it.scope == current.scope && it.projectId == current.projectId &&
+                val conflict = available.firstOrNull { it.id != current.id && it.agentId == current.agentId &&
                     MemoryMatch.key(it.text) == MemoryMatch.key(clean) }
                 check(conflict == null) { "The replacement already exists as memory ${conflict?.id}." }
                 val (target, created) = if (folder != null) ensure(MemoryFolders.target(folder, category ?: MemoryCategory.fromStored(current.category)))
@@ -414,9 +476,8 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
                 WriteResult(updated, Action.UPDATED, created)
             } else {
                 val clean = checkedText(text)
-                val scope = if (requestedScope == MemoryScope.PROJECT && project != null) MemoryScope.PROJECT else MemoryScope.GLOBAL
-                val projectId = project.takeIf { scope == MemoryScope.PROJECT }
-                val candidates = available.filter { !it.isSummary && (scope == MemoryScope.PROJECT || it.scope == MemoryScope.GLOBAL.name) }
+                // Requested scope is legacy input; memories always land global.
+                val candidates = available.filter { !it.isSummary }
                 val duplicate = candidates.firstOrNull { MemoryMatch.key(it.text) == MemoryMatch.key(clean) }
                 if (duplicate != null) {
                     check(duplicate.enabled) { "This fact already exists as a disabled memory. Enable it in Settings before using it again." }
@@ -430,7 +491,7 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
                 val gated = checkedTriggerOnly(triggerOnly == true, words)
                 viewer.checkFolder(MemoryFolders.target(folder, category ?: MemoryCategory.FACT).folder)
                 val (target, created) = ensure(MemoryFolders.target(folder, category ?: MemoryCategory.FACT))
-                save(clean, target, scope, projectId, sessionId, section, owner, words, gated).copy(createdFolder = created)
+                save(clean, target, MemoryScope.GLOBAL, null, sessionId, section, owner, words, gated).copy(createdFolder = created)
             }
         }
     }
@@ -439,27 +500,27 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
         text: String, category: MemoryCategory, requestedScope: MemoryScope, projectId: String?, section: MemorySection = MemorySection.SHARED,
         folder: String? = null, keywords: String = "", triggerOnly: Boolean = false,
     ): MemoryEntity? =
-        if (text.isBlank()) null else db.withTransaction {
+        if (text.isBlank()) null else { ensureGlobal(); db.withTransaction {
             val words = MemoryKeywords.checked(keywords)
-            save(checkedText(text), ensure(MemoryFolderTarget(category, folder)).first, requestedScope, projectId, null, section, keywords = words,
+            save(checkedText(text), ensure(MemoryFolderTarget(category, folder)).first, MemoryScope.GLOBAL, null, null, MemorySection.SHARED, keywords = words,
                 triggerOnly = checkedTriggerOnly(triggerOnly, words)).memory
-        }
+        } }
 
     private suspend fun save(
         text: String, target: MemoryFolderTarget, requestedScope: MemoryScope, projectId: String?, sessionId: String?, section: MemorySection,
         owner: String? = null, keywords: String = "", triggerOnly: Boolean = false,
     ): WriteResult {
-        val scope = if (requestedScope == MemoryScope.PROJECT && projectId != null) MemoryScope.PROJECT else MemoryScope.GLOBAL
-        val actualProject = projectId.takeIf { scope == MemoryScope.PROJECT }
-        val existing = dao.allMemories().firstOrNull { it.consolidatedInto == null && !it.isSummary && it.scope == scope.name &&
-            it.projectId == actualProject && MemoryAccess.belongsTo(it, section, owner) && MemoryMatch.key(it.text) == MemoryMatch.key(text) }
+        val scope = MemoryScope.GLOBAL
+        val actualProject: String? = null
+        val existing = dao.allMemories().firstOrNull { it.consolidatedInto == null && !it.isSummary &&
+            MemoryAccess.belongsTo(it, MemorySection.SHARED, owner) && MemoryMatch.key(it.text) == MemoryMatch.key(text) }
         if (existing != null) {
             check(existing.enabled) { "This fact already exists as a disabled memory. Enable it in Settings before using it again." }
             return WriteResult(existing, Action.UNCHANGED)
         }
         val now = System.currentTimeMillis()
         val memory = MemoryEntity(UUID.randomUUID().toString(), text, target.category.name, scope.name, actualProject,
-            sessionId, createdAt = now, updatedAt = now, section = section.name, agentId = owner, folder = target.folder, keywords = keywords, triggerOnly = triggerOnly)
+            sessionId, createdAt = now, updatedAt = now, section = MemorySection.SHARED.name, agentId = owner, folder = target.folder, keywords = keywords, triggerOnly = triggerOnly)
         dao.upsertMemory(memory)
         trim()
         return WriteResult(memory, Action.SAVED)
@@ -478,28 +539,27 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
         memory: MemoryEntity, text: String, category: MemoryCategory, scope: MemoryScope, projectId: String?,
         section: MemorySection = MemorySection.fromStored(memory.section), folder: String? = memory.folder, keywords: String = memory.keywords,
         triggerOnly: Boolean = memory.triggerOnly,
-    ) = db.withTransaction {
+    ): Unit { ensureGlobal(); db.withTransaction {
         val current = dao.memory(memory.id) ?: error("This memory was deleted.")
         check(current.updatedAt == memory.updatedAt && current.text == memory.text && current.consolidatedInto == null) { "This memory changed. Reopen it before saving." }
-        check(current.agentId == null || section == MemorySection.CHAT && scope == MemoryScope.GLOBAL) { "Private agent memories stay in this agent." }
+        // Editing never moves a memory out of the global store or its private owner.
         val clean = checkedText(text, current.isSummary)
-        val actualProject = projectId.takeIf { scope == MemoryScope.PROJECT }
-        check(dao.allMemories().none { it.id != memory.id && it.consolidatedInto == null && it.section == section.name && it.agentId == current.agentId &&
-            it.scope == scope.name && it.projectId == actualProject && MemoryMatch.key(it.text) == MemoryMatch.key(clean) }) { "This memory already exists." }
+        check(dao.allMemories().none { it.id != memory.id && it.consolidatedInto == null && it.agentId == current.agentId &&
+            MemoryMatch.key(it.text) == MemoryMatch.key(clean) }) { "This memory already exists." }
         val words = MemoryKeywords.checked(keywords)
         val gated = checkedTriggerOnly(triggerOnly, words)
         val target = ensure(MemoryFolderTarget(category, folder)).first
-        dao.upsertMemory(current.copy(text = clean, category = target.category.name, scope = if (actualProject != null) "PROJECT" else "GLOBAL",
-            projectId = actualProject, section = section.name, folder = target.folder, keywords = words, triggerOnly = gated, updatedAt = System.currentTimeMillis()))
-    }
+        dao.upsertMemory(current.copy(text = clean, category = target.category.name, scope = MemoryScope.GLOBAL.name,
+            projectId = null, section = MemorySection.SHARED.name, folder = target.folder, keywords = words, triggerOnly = gated, updatedAt = System.currentTimeMillis()))
+    } }
 
-    suspend fun consolidate(plan: MemoryConsolidation, reviewedText: String): MemoryEntity = db.withTransaction {
+    suspend fun consolidate(plan: MemoryConsolidation, reviewedText: String): MemoryEntity { ensureGlobal(); return db.withTransaction {
         val current = plan.originals.map { original ->
             val latest = dao.memory(original.id)
             check(latest != null && latest.copy(lastUsedAt = original.lastUsedAt, useCount = original.useCount) == original && latest.consolidatedInto == null && latest.enabled) { "Memories changed. Review the consolidation again." }
             latest
         }
-        check(current.size >= 2 && current.map { listOf(it.section, it.scope, it.projectId, it.agentId) }.distinct().size == 1) { "Choose memories from one section and scope." }
+        check(current.size >= 2 && current.map { it.agentId }.distinct().size == 1) { "Choose memories from one owner." }
         val text = checkedText(reviewedText, summary = true)
         val now = System.currentTimeMillis()
         // A digest of one folder stays in that folder; a mixed digest goes to Facts.
@@ -511,7 +571,7 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
         dao.upsertMemory(summary)
         dao.consolidateMemories(current.map { it.id }, summary.id)
         summary
-    }
+    } }
 
     suspend fun restoreOriginals(summaryId: String) = db.withTransaction {
         val summary = dao.memory(summaryId)
@@ -583,8 +643,8 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
 
     suspend fun previewMoveScope(
         ids: Collection<String>, scope: MemoryScope, projectId: String?,
-    ): MemoryScopeMovePlan = MemoryScopeMoves.plan(
-        dao.allMemories(), ids, scope, if (scope == MemoryScope.PROJECT) projectId else null)
+    ): MemoryScopeMovePlan { ensureGlobal(); return MemoryScopeMoves.plan(
+        dao.allMemories(), ids, MemoryScope.GLOBAL, null) }
 
     /**
      * Mass scope move between Global and a workspace. Only scope and
@@ -593,14 +653,11 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
      */
     suspend fun moveScope(
         ids: Collection<String>, scope: MemoryScope, projectId: String?,
-    ): MemoryScopeMoveResult = db.withTransaction {
-        val destinationProject = if (scope == MemoryScope.PROJECT) projectId else null
-        require(scope != MemoryScope.PROJECT || destinationProject != null) {
-            "Choose a workspace first."
-        }
-        val plan = MemoryScopeMoves.plan(dao.allMemories(), ids, scope, destinationProject)
+    ): MemoryScopeMoveResult { ensureGlobal(); return db.withTransaction {
+        // Legacy entry point: the only destination is global.
+        val plan = MemoryScopeMoves.plan(dao.allMemories(), ids, MemoryScope.GLOBAL, null)
         plan.toMove.forEach { memory ->
-            dao.upsertMemory(memory.copy(scope = scope.name, projectId = destinationProject))
+            dao.upsertMemory(MemoryGlobalMigration.globalized(memory))
         }
         MemoryScopeMoveResult(
             moved = plan.toMove.size,
@@ -608,19 +665,12 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
             duplicatesSkipped = plan.duplicates.size,
             prior = plan.toMove.map { MemoryScopePrior(it.id, it.scope, it.projectId) },
         )
-    }
+    } }
 
     /** Restore exact prior scope/project for a scope move. */
-    suspend fun undoMoveScope(prior: List<MemoryScopePrior>): Int = db.withTransaction {
-        var restored = 0
-        prior.forEach { entry ->
-            val current = dao.memory(entry.id) ?: return@forEach
-            if (current.scope != entry.scope || current.projectId != entry.projectId) {
-                dao.upsertMemory(current.copy(scope = entry.scope, projectId = entry.projectId))
-                restored++
-            }
-        }
-        restored
+    suspend fun undoMoveScope(prior: List<MemoryScopePrior>): Int {
+        // Undoing into a workspace would re-partition the store; global is final.
+        return 0
     }
 
     suspend fun setPinned(id: String, pinned: Boolean) = dao.setMemoryPinned(id, pinned, System.currentTimeMillis())
@@ -635,6 +685,7 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
         incoming: List<BackupMemory>,
         remapProject: (String?) -> String? = { it },
     ): Int {
+        ensureGlobal()
         val plan = MemoryBackupMerge.plan(dao.allMemories(), incoming, remapProject)
         if (plan.isEmpty()) return 0
         val now = System.currentTimeMillis()
@@ -667,7 +718,9 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
      * skipped), SKIP_DUPLICATES only adds what is missing.
      */
     suspend fun importMass(text: String, mode: MassImportMode): MassResult {
-        val (incoming, _) = MassTransfer.parseMemories(text)
+        ensureGlobal()
+        val rawIncoming = MassTransfer.parseMemories(text).first
+        val incoming = rawIncoming.mapNotNull { MemoryBackupMerge.normalize(it) }
         val now = System.currentTimeMillis()
         var imported = 0
         var skipped = 0
@@ -704,27 +757,20 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
 
     suspend fun recallById(id: String, sessionId: String?, requestedSection: MemorySection? = null): MemoryEntity {
         check(isEnabled(sessionId)) { "Memory is off for this conversation." }
+        ensureGlobal()
         val viewer = viewer(sessionId)
-        val from = viewer.section
-        val target = requestedSection ?: from
-        check(viewer.owner == null || target == MemorySection.CHAT) { "This agent only has access to its own memory." }
-        check(MemoryAccess.canRecall(settings.settings.first(), from, target)) { "Memory lookup for that section is off in Settings > Memory." }
-        val entry = dao.activeMemories(projectIdForSession(sessionId)).firstOrNull { it.id == id && viewer.sees(it, target) }
-            ?: error("This memory is not available in this section/project. Recall current memories first.")
+        val entry = dao.activeMemories(null).firstOrNull { it.id == id && viewer.sees(it) }
+            ?: error("This memory is not available here. Recall current memories first.")
         dao.markMemoriesUsed(listOf(entry.id), System.currentTimeMillis())
         return entry
     }
 
-    /** Explicit cross-section lookup is possible only when its switch is enabled. */
+    /** Global lookup: Chat, Code and every workspace search the same store. */
     suspend fun search(query: String, sessionId: String?, requestedSection: MemorySection? = null, folder: String? = null): List<MemoryEntity> {
         check(isEnabled(sessionId)) { "Memory is off for this conversation." }
+        ensureGlobal()
         val viewer = viewer(sessionId)
-        val from = viewer.section
-        val target = requestedSection ?: from
-        check(viewer.owner == null || target == MemorySection.CHAT) { "This agent only has access to its own memory." }
-        val prefs = settings.settings.first()
-        check(MemoryAccess.canRecall(prefs, from, target)) { "Memory lookup for that section is off in Settings > Memory." }
-        val active = dao.activeMemories(projectIdForSession(sessionId)).filter { viewer.sees(it, target) }
+        val active = dao.activeMemories(null).filter { viewer.sees(it) }
         val inFolder = folder?.takeIf { it.isNotBlank() }?.let { name ->
             val builtIn = MemoryFolders.builtIn(name)
             active.filter { if (builtIn != null) it.folder == null && it.category == builtIn.name else MemoryFolders.same(it.folder, name) }

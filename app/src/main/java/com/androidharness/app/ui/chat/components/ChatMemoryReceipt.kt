@@ -14,10 +14,8 @@ import com.androidharness.app.AppContainer
 import com.androidharness.app.R
 import com.androidharness.app.core.ChatActivityPresentation
 import com.androidharness.app.core.ChatMessage
-import com.androidharness.app.data.MemorySection
 import com.androidharness.app.data.db.MemoryEntity
 import com.androidharness.app.ui.settings.MemoryEditDialog
-import com.androidharness.app.ui.settings.sectionLabel
 import kotlinx.coroutines.launch
 import com.androidharness.app.ui.common.TextButton
 
@@ -40,7 +38,6 @@ internal fun ChatMemoryReceipt(messages: List<ChatMessage>, container: AppContai
     ChatMemorySaved(label = label) { open = true }
     if (!open) return
     val memories by container.memory.memories.collectAsStateWithLifecycle(initialValue = emptyList())
-    val projects by container.workspace.projects.collectAsStateWithLifecycle(initialValue = emptyList())
     val settings by container.settings.settings.collectAsStateWithLifecycle(initialValue = com.androidharness.app.data.AppSettings())
     val ids = remember(messages, supplied) { ChatActivityPresentation.savedMemoryIds(messages) + supplied.map { it.id } }
     val currentIds = ids.map { id -> memories.firstOrNull { it.id == id }?.consolidatedInto ?: id }.toSet()
@@ -62,7 +59,7 @@ internal fun ChatMemoryReceipt(messages: List<ChatMessage>, container: AppContai
                         Column(Modifier.fillMaxWidth().clickable(enabled = !busy && !saving) { editing = memory; error = null }
                             .padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                Text(stringResource(sectionLabel(MemorySection.fromStored(memory.section))), modifier = Modifier.weight(1f),
+                                Text(stringResource(com.androidharness.app.R.string.settings_memory_global)), modifier = Modifier.weight(1f),
                                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                                 TextButton(enabled = !busy && !saving, onClick = { editing = memory; error = null }) {
                                     Text(stringResource(R.string.settings_memory_edit_title))
@@ -80,7 +77,7 @@ internal fun ChatMemoryReceipt(messages: List<ChatMessage>, container: AppContai
 
     editing?.let { memory ->
         if (saved.none { it.id == memory.id }) { LaunchedEffect(memory.id) { editing = null }; return@let }
-        MemoryEditDialog(memory, projects, enabled = !busy && !saving, error = error, settings = settings,
+        MemoryEditDialog(memory, enabled = !busy && !saving, error = error, settings = settings,
             folders = com.androidharness.app.ui.settings.rememberMemoryFolderNames(container),
             onDismiss = { if (!saving) { editing = null; error = null } },
             onSave = { draft ->

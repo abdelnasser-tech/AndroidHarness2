@@ -153,7 +153,6 @@ internal fun MemorySelectionToolbar(
     onDelete: () -> Unit,
     onEnable: () -> Unit = {},
     onDisable: () -> Unit = {},
-    onMoveScope: () -> Unit = {},
 ) {
     // Placed against the window, not the page: the page is as tall as all its memories.
     val bottomOfWindow = remember {
@@ -188,9 +187,6 @@ internal fun MemorySelectionToolbar(
                 }
                 IconButton(enabled = enabled, onClick = onDisable) {
                     Icon(Icons.Rounded.Block, contentDescription = stringResource(R.string.memory_bulk_disable))
-                }
-                IconButton(enabled = enabled, onClick = onMoveScope) {
-                    Icon(Icons.Rounded.SwapHoriz, contentDescription = stringResource(R.string.memory_move_scope))
                 }
                 IconButton(enabled = enabled, onClick = onDelete) {
                     Icon(Icons.Rounded.DeleteOutline, contentDescription = stringResource(R.string.settings_action_delete))

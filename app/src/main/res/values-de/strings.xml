@@ -963,7 +963,7 @@
     <string name="memory_consolidate">"Erinnerungen zusammenfassen"</string>
     <string name="memory_cleanup_suggestion">"Zeit, deine Erinnerungen zu organisieren"</string>
     <string name="memory_consolidate_desc">"Gruppiere verwandte Einträge zu einer organisierten Erinnerung. Prüfe den Text vor dem Speichern; Originale bleiben zum Wiederherstellen verfügbar."</string>
-    <string name="memory_consolidate_group">"Organisieren %1$d · %2$s · %3$s"</string>
+    <string name="memory_consolidate_group">"Organisieren %1$d · %2$s"</string>
     <string name="memory_consolidate_review">"Prüfe diese Zusammenfassung von %1$d Erinnerungen. Behalte nützliche Details. Du kannst die ursprünglichen Einträge später wiederherstellen. Wenn du die Zusammenfassung bearbeitest, bleiben diese Änderungen als deaktivierte Erinnerung erhalten, wenn du wiederherstellst."</string>
     <string name="memory_review_digest">"Organisierte Erinnerung"</string>
     <string name="memory_consolidated">"Zusammengefasste Erinnerung"</string>

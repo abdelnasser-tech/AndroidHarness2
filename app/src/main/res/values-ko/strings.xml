@@ -971,7 +971,7 @@
     <string name="memory_consolidate">"추억을 통합하세요"</string>
     <string name="memory_cleanup_suggestion">"추억을 정리하는 시간"</string>
     <string name="memory_consolidate_desc">"관련된 항목을 하나의 정리된 메모리로 그룹화합니다. 저장하기 전에 텍스트를 검토하세요. 원본은 복원 가능한 상태로 유지됩니다."</string>
-    <string name="memory_consolidate_group">"%1$d · %2$s · %3$s 정리"</string>
+    <string name="memory_consolidate_group">"%1$d · %2$s 정리"</string>
     <string name="memory_consolidate_review">"%1$d 추억의 다이제스트를 검토하세요. 유용한 세부정보를 유지하세요. 나중에 원래 항목을 복원할 수 있습니다. 다이제스트를 편집하면 해당 편집 내용은 복원 시 비활성화된 메모리로 유지됩니다."</string>
     <string name="memory_review_digest">"정리된 기억"</string>
     <string name="memory_consolidated">"통합 메모리"</string>

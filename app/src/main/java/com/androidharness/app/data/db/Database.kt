@@ -832,7 +832,7 @@ interface HarnessDao {
     @Query("SELECT * FROM memories ORDER BY pinned DESC, updatedAt DESC")
     suspend fun allMemories(): List<MemoryEntity>
 
-    @Query("SELECT * FROM memories WHERE enabled = 1 AND consolidatedInto IS NULL AND (scope = 'GLOBAL' OR (scope = 'PROJECT' AND projectId = :projectId)) ORDER BY pinned DESC, lastUsedAt DESC, updatedAt DESC")
+    @Query("SELECT * FROM memories WHERE enabled = 1 AND consolidatedInto IS NULL ORDER BY pinned DESC, lastUsedAt DESC, updatedAt DESC")
     suspend fun activeMemories(projectId: String?): List<MemoryEntity>
 
     @Query("SELECT * FROM memories WHERE enabled = 1 AND consolidatedInto IS NULL")

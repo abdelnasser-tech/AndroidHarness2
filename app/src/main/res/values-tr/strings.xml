@@ -972,7 +972,7 @@
     <string name="memory_consolidate">"Anıları birleştirin"</string>
     <string name="memory_cleanup_suggestion">"Anılarınızı düzenleme zamanı"</string>
     <string name="memory_consolidate_desc">"İlgili girişleri tek bir organize hafızada gruplayın. Kaydetmeden önce metni gözden geçirin; orijinaller geri yüklemeye hazır kalır."</string>
-    <string name="memory_consolidate_group">"Düzenle %1$d · %2$s · %3$s"</string>
+    <string name="memory_consolidate_group">"Düzenle %1$d · %2$s"</string>
     <string name="memory_consolidate_review">"%1$d anılarının bu özetini inceleyin. Yararlı ayrıntıları saklayın. Orijinal girişleri daha sonra geri yükleyebilirsiniz. Özeti düzenlerseniz, bu düzenlemeler geri yükleme yaptığınızda devre dışı bırakılmış bir bellek olarak saklanır."</string>
     <string name="memory_review_digest">"Organize hafıza"</string>
     <string name="memory_consolidated">"Birleştirilmiş bellek"</string>

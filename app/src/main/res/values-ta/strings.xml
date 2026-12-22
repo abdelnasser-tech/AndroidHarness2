@@ -972,7 +972,7 @@
     <string name="memory_consolidate">"நினைவுகளை ஒருங்கிணைக்கவும்"</string>
     <string name="memory_cleanup_suggestion">"உங்கள் நினைவுகளை ஒழுங்கமைக்க வேண்டிய நேரம்"</string>
     <string name="memory_consolidate_desc">"ஒரு ஒழுங்கமைக்கப்பட்ட நினைவகத்தில் குழு தொடர்பான உள்ளீடுகள். சேமிப்பதற்கு முன் உரையை மதிப்பாய்வு செய்யவும்; மீட்டெடுக்க அசல் கிடைக்கும்."</string>
-    <string name="memory_consolidate_group">"%1$d · %2$s · %3$s ஒழுங்கமைக்கவும்"</string>
+    <string name="memory_consolidate_group">"%1$d · %2$s ஒழுங்கமைக்கவும்"</string>
     <string name="memory_consolidate_review">"%1$d நினைவுகளின் இந்த செரிமானத்தை மதிப்பாய்வு செய்யவும். பயனுள்ள விவரங்களை வைத்திருங்கள். அசல் உள்ளீடுகளை நீங்கள் பின்னர் மீட்டெடுக்கலாம். நீங்கள் டைஜெஸ்டைத் திருத்தினால், நீங்கள் மீட்டமைக்கும்போது அந்தத் திருத்தங்கள் முடக்கப்பட்ட நினைவகமாக வைக்கப்படும்."</string>
     <string name="memory_review_digest">"ஒழுங்கமைக்கப்பட்ட நினைவகம்"</string>
     <string name="memory_consolidated">"ஒருங்கிணைந்த நினைவகம்"</string>

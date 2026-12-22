@@ -973,7 +973,7 @@
     <string name="memory_consolidate">"Объединить воспоминания"</string>
     <string name="memory_cleanup_suggestion">"Пора разобрать воспоминания"</string>
     <string name="memory_consolidate_desc">"Объедините связанные записи в одно упорядоченное воспоминание. Проверьте текст перед сохранением; исходные записи можно восстановить."</string>
-    <string name="memory_consolidate_group">"Упорядочить %1$d · %2$s · %3$s"</string>
+    <string name="memory_consolidate_group">"Упорядочить %1$d · %2$s"</string>
     <string name="memory_consolidate_review">"Проверьте этот дайджест из %1$d воспоминаний. Сохраните полезные детали. Исходные записи можно восстановить позже. Если вы измените дайджест, при восстановлении изменения сохранятся как отключённое воспоминание."</string>
     <string name="memory_review_digest">"Упорядоченное воспоминание"</string>
     <string name="memory_consolidated">"Объединённое воспоминание"</string>

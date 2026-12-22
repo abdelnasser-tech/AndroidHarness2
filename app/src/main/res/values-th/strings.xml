@@ -971,7 +971,7 @@
     <string name="memory_consolidate">"รวบรวมความทรงจำ"</string>
     <string name="memory_cleanup_suggestion">"ถึงเวลาจัดระเบียบความทรงจำของคุณ"</string>
     <string name="memory_consolidate_desc">"จัดกลุ่มรายการที่เกี่ยวข้องให้เป็นหน่วยความจำเดียว ตรวจสอบข้อความก่อนบันทึก ต้นฉบับยังคงมีอยู่เพื่อเรียกคืน"</string>
-    <string name="memory_consolidate_group">"จัดระเบียบ %1$d · %2$s · %3$s"</string>
+    <string name="memory_consolidate_group">"จัดระเบียบ %1$d · %2$s"</string>
     <string name="memory_consolidate_review">"ทบทวนความทรงจำของ %1$d โดยสรุปนี้ เก็บรายละเอียดที่เป็นประโยชน์ คุณสามารถกู้คืนรายการต้นฉบับได้ในภายหลัง หากคุณแก้ไขไดเจสต์ การแก้ไขเหล่านั้นจะถูกเก็บเป็นหน่วยความจำที่ปิดใช้งานเมื่อคุณกู้คืน"</string>
     <string name="memory_review_digest">"หน่วยความจำที่จัดระเบียบ"</string>
     <string name="memory_consolidated">"หน่วยความจำรวม"</string>

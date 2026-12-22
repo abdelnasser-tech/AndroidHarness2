@@ -972,7 +972,7 @@
     <string name="memory_consolidate">"Pagsama-samahin ang mga alaala"</string>
     <string name="memory_cleanup_suggestion">"Oras na para ayusin ang iyong mga alaala"</string>
     <string name="memory_consolidate_desc">"Igrupo ang mga nauugnay na entry sa isang organisadong memorya. Suriin ang teksto bago i-save; ang mga orihinal ay nananatiling magagamit upang maibalik."</string>
-    <string name="memory_consolidate_group">"Ayusin ang %1$d · %2$s · %3$s"</string>
+    <string name="memory_consolidate_group">"Ayusin ang %1$d · %2$s"</string>
     <string name="memory_consolidate_review">"Suriin ang digest na ito ng %1$d memory. Panatilihin ang mga kapaki-pakinabang na detalye. Maaari mong ibalik ang orihinal na mga entry sa ibang pagkakataon. Kung ie-edit mo ang digest, ang mga pag-edit na iyon ay pananatilihin bilang isang naka-disable na memory kapag na-restore mo."</string>
     <string name="memory_review_digest">"Organisadong memorya"</string>
     <string name="memory_consolidated">"Pinagsama-samang memorya"</string>

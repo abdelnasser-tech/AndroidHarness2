@@ -10,19 +10,15 @@ class MemoryReliabilityTest {
         MemoryEntity(id, text, category, scope, projectId = if (scope == "PROJECT") "project" else null,
             createdAt = 1, updatedAt = updated, section = section, enabled = enabled, consolidatedInto = parent, isSummary = summary)
 
-    @Test fun ownershipAndCrossLookupRespectBothSectionsAndMasterSwitch() {
+    @Test fun globalLookupIgnoresSectionAndRespectsModeAndMasterSwitches() {
         val prefs = AppSettings()
-        assertTrue(MemoryAccess.canRecall(prefs, MemorySection.CHAT, MemorySection.CHAT))
-        assertTrue(MemoryAccess.canRecall(prefs, MemorySection.CODE, MemorySection.SHARED))
-        assertFalse(MemoryAccess.canRecall(prefs, MemorySection.CHAT, MemorySection.CODE))
-        val cross = prefs.copy(chatRecallCodeMemory = true)
-        assertTrue(MemoryAccess.canRecall(cross, MemorySection.CHAT, MemorySection.CODE))
-        assertFalse(MemoryAccess.canRecall(cross, MemorySection.CODE, MemorySection.CHAT))
-        assertFalse(MemoryAccess.canRecall(cross.copy(codeMemoryEnabled = false), MemorySection.CHAT, MemorySection.CODE))
-        assertFalse(MemoryAccess.canRecall(cross.copy(chatMemoryEnabled = false), MemorySection.CHAT, MemorySection.SHARED))
-        assertFalse(MemoryAccess.canRecall(cross.copy(memoryEnabled = false), MemorySection.CHAT, MemorySection.CODE))
-        assertFalse(MemoryAccess.belongsTo(memory("a", "Code fact", section = "CODE"), MemorySection.CHAT))
-        assertTrue(MemoryAccess.belongsTo(memory("b", "Legacy fact", section = "SHARED"), MemorySection.CHAT))
+        assertTrue(MemoryAccess.canRecall(prefs, MemorySection.CHAT, MemorySection.CODE))
+        assertTrue(MemoryAccess.canRecall(prefs, MemorySection.CODE, MemorySection.CHAT))
+        assertFalse(MemoryAccess.canRecall(prefs.copy(codeMemoryEnabled = false), MemorySection.CODE, MemorySection.CHAT))
+        assertTrue(MemoryAccess.canRecall(prefs.copy(codeMemoryEnabled = false), MemorySection.CHAT, MemorySection.CODE))
+        assertFalse(MemoryAccess.canRecall(prefs.copy(memoryEnabled = false), MemorySection.CHAT, MemorySection.CODE))
+        assertTrue(MemoryAccess.belongsTo(memory("a", "Code fact", section = "CODE"), MemorySection.CHAT))
+        assertTrue(MemoryAccess.belongsTo(memory("b", "Project fact", scope = "PROJECT"), MemorySection.CHAT))
     }
 
     @Test fun duplicateKeysKeepTechnicalIdentifiersNegationAndNumbersDistinct() {
@@ -50,13 +46,14 @@ class MemoryReliabilityTest {
         assertTrue(block.text.isEmpty())
     }
 
-    @Test fun consolidationSeparatesSectionsProjectsAndRetainsAllOriginalFacts() {
+    @Test fun consolidationIsOneGlobalGroupAndRetainsAllOriginalFacts() {
         val data = listOf(memory("a", "Name is Sam", category = "PROFILE"),
             memory("b", "Use concise replies", category = "PREFERENCE"),
             memory("c", "Ship weekly", category = "DECISION"), memory("d", "Lives in Kochi"),
             memory("code", "Kotlin code", section = "CODE"), memory("project", "Project fact", scope = "PROJECT"))
         val plan = MemoryConsolidation.plans(data).single()
-        assertEquals(setOf("a", "b", "c", "d"), plan.originals.map { it.id }.toSet())
+        assertEquals(setOf("a", "b", "c", "d", "code", "project"), plan.originals.map { it.id }.toSet())
+        assertEquals(MemorySection.SHARED, plan.section); assertEquals(MemoryScope.GLOBAL, plan.scope); assertNull(plan.projectId)
         assertTrue(plan.text.contains("Profile:")); assertTrue(plan.text.contains("Preferences:"))
         assertTrue(plan.text.contains("Facts:")); assertTrue(plan.text.contains("Decisions:"))
         plan.originals.forEach { assertTrue(plan.text.contains(it.text)) }
@@ -79,12 +76,12 @@ class MemoryReliabilityTest {
         val digest = memory("digest", "Facts:\n• A fact", summary = true)
         val plan = MemoryBackupMerge.plan(emptyList(), listOf(existing.toBackupMemory(), digest.toBackupMemory()))
         assertEquals("digest", plan.first { it.id == "original" }.consolidatedInto)
-        assertEquals("CHAT", plan.first().section)
+        assertEquals("SHARED", plan.first().section)
         assertTrue(plan.first { it.id == "digest" }.isSummary)
         val orphan = MemoryBackupMerge.plan(emptyList(), listOf(existing.toBackupMemory())).single()
         assertNull(orphan.consolidatedInto)
         assertEquals("SHARED", MemoryBackupMerge.normalize(BackupMemory("legacy", "Legacy memory"))!!.section)
-        assertEquals(listOf(existing, digest), plan.map { MemoryBackupMerge.entity(it) })
+        assertEquals(listOf(existing, digest).map { it.copy(section = "SHARED") }, plan.map { MemoryBackupMerge.entity(it) })
     }
     @Test fun memoryPreferencesRoundTripWithoutEnablingCrossSectionLookup() {
         val prefs = AppSettings(chatMemoryEnabled = false, codeMemoryEnabled = true, chatRecallCodeMemory = false, codeRecallChatMemory = true)

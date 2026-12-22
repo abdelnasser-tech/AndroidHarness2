@@ -962,7 +962,7 @@
     <string name="memory_consolidate">"メモリを統合"</string>
     <string name="memory_cleanup_suggestion">"メモリを整理する時期です"</string>
     <string name="memory_consolidate_desc">"関連する項目を1つの整理済みメモリにまとめます。保存前に内容を確認してください。元の項目は復元できます。"</string>
-    <string name="memory_consolidate_group">"整理 %1$d · %2$s · %3$s"</string>
+    <string name="memory_consolidate_group">"整理 %1$d · %2$s"</string>
     <string name="memory_consolidate_review">"%1$d件のメモリの要約を確認します。有用な詳細を残してください。元の項目は後で復元できます。要約を編集した場合、復元時にその編集内容は無効化されたメモリとして保持されます。"</string>
     <string name="memory_review_digest">"整理済みメモリ"</string>
     <string name="memory_consolidated">"統合済みメモリ"</string>

@@ -962,7 +962,7 @@
     <string name="memory_consolidate">"整理記憶"</string>
     <string name="memory_cleanup_suggestion">"該整理一下記憶了"</string>
     <string name="memory_consolidate_desc">"把相關條目合併成一條整理後的記憶。儲存前請檢查文字；原始條目仍可恢復。"</string>
-    <string name="memory_consolidate_group">"整理 %1$d · %2$s · %3$s"</string>
+    <string name="memory_consolidate_group">"整理 %1$d · %2$s"</string>
     <string name="memory_consolidate_review">"請檢查這條包含 %1$d 條記憶的摘要。保留有用的細節。之後可以恢復原始條目。如果修改了摘要，恢復時這些修改會保留為一條已停用的記憶。"</string>
     <string name="memory_review_digest">"整理後的記憶"</string>
     <string name="memory_consolidated">"合併記憶"</string>

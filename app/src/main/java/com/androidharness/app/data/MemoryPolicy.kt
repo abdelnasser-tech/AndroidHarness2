@@ -4,7 +4,7 @@ import com.androidharness.app.data.db.MemoryEntity
 import java.text.Normalizer
 import java.util.Locale
 
-/** SHARED keeps existing memories available after upgrading; new agent writes have an owner. */
+/** Legacy section tag. Memories are global now; SHARED is the only stored value. */
 enum class MemorySection {
     CHAT, CODE, SHARED;
     companion object {
@@ -19,12 +19,9 @@ internal object MemoryAccess {
         MemorySection.SHARED -> true
     }
 
+    /** Memories are global: any section recalls the same store. Only the per-mode enable switch gates it. */
     fun canRecall(settings: AppSettings, from: MemorySection, target: MemorySection): Boolean =
-        enabled(settings, from) && (target == from || target == MemorySection.SHARED || when (from) {
-            MemorySection.CHAT -> settings.chatRecallCodeMemory && settings.codeMemoryEnabled
-            MemorySection.CODE -> settings.codeRecallChatMemory && settings.chatMemoryEnabled
-            MemorySection.SHARED -> false
-        })
+        enabled(settings, from)
 
     /**
      * [owner] is the agent whose private memory is in use, [agent] the chat
@@ -36,7 +33,8 @@ internal object MemoryAccess {
         memory: MemoryEntity, section: MemorySection, owner: String? = null,
         agent: String? = owner, folderAgents: Map<String, Set<String>> = emptyMap(),
     ): Boolean {
-        if (memory.section != section.name && memory.section != MemorySection.SHARED.name) return false
+        // Global store: Chat/Code/workspace no longer partition memories.
+        // Private-agent ownership and folder agent limits still apply.
         if (memory.agentId != null) return memory.agentId == owner
         val allowed = MemoryFolderAgents.allowed(memory.folder, folderAgents) ?: return owner == null
         return agent != null && agent in allowed
@@ -71,16 +69,16 @@ data class MemoryConsolidation(
     val originals: List<MemoryEntity>,
     val text: String,
 ) {
-    val section get() = MemorySection.fromStored(originals.first().section)
-    val scope get() = MemoryScope.fromStored(originals.first().scope)
-    val projectId get() = originals.first().projectId
+    val section get() = MemorySection.SHARED
+    val scope get() = MemoryScope.GLOBAL
+    val projectId: String? get() = null
     val agentId get() = originals.first().agentId
 
     companion object {
         const val MAX_CHARS = 20_000
         fun plans(memories: List<MemoryEntity>): List<MemoryConsolidation> = memories
             .filter { it.enabled && it.consolidatedInto == null && !it.isSummary }
-            .groupBy { listOf(it.section, it.scope, it.projectId, it.agentId) }.values.mapNotNull { group ->
+            .groupBy { it.agentId }.values.mapNotNull { group ->
                 val batch = mutableListOf<MemoryEntity>()
                 for (entry in group.sortedBy { it.createdAt }) {
                     if (digest(batch + entry).length > MAX_CHARS) break

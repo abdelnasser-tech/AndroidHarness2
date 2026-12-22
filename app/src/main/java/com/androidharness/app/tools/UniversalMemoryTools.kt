@@ -14,7 +14,7 @@ import kotlinx.serialization.json.jsonPrimitive
 class RememberTool(private val memory: MemoryRepository) : Tool {
     override val name = "remember"
     override val description =
-        "Save a durable fact in the current Chat or Code memory. Recall related facts before saving. " +
+        "Save a durable fact in the global memory shared by Chat, Code and every workspace. Recall related facts before saving. " +
         "To correct a saved fact, pass its memory_id and exact previous_text instead of creating a duplicate. " +
         "For a consolidated memory, first retrieve its full text with recall(memory_id) and preserve the other facts when editing. " +
             "Use it for stable user preferences, ongoing work, decisions, and reusable project facts. " +
@@ -30,10 +30,6 @@ class RememberTool(private val memory: MemoryRepository) : Tool {
             "previous_text" to Schema.string("Required when updating: exact text most recently supplied or recalled for this ID."),
             "allow_similar" to Schema.boolean("Set true only after checking the similar memory and confirming these are distinct facts."),
             "text" to Schema.string("The fact to remember, written as a short standalone statement."),
-            "scope" to Schema.string(
-                "'global' applies throughout the current Chat/Code memory section; 'project' only to the current project, " +
-                    "'auto' (default) uses the project when this conversation has one and global otherwise.",
-            ),
             "category" to Schema.string(
                 "One of profile, preference, project, decision, or fact (default fact). Ignored when folder is set.",
             ),
@@ -61,14 +57,8 @@ class RememberTool(private val memory: MemoryRepository) : Tool {
         val folder = args["folder"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
         val category = (folder?.let { com.androidharness.app.data.MemoryFolders.builtIn(it) })
             ?: args["category"]?.jsonPrimitive?.content?.let { MemoryCategory.fromStored(it) }
-        val requested = when (args["scope"]?.jsonPrimitive?.content?.trim()?.lowercase()) {
-            "global" -> MemoryScope.GLOBAL
-            "project" -> MemoryScope.PROJECT
-            // Stable user traits belong everywhere even when the chat has a project.
-            else -> if (category in setOf(MemoryCategory.PROFILE, MemoryCategory.PREFERENCE) ||
-                memory.projectIdForSession(ctx.sessionId) == null) MemoryScope.GLOBAL
-            else MemoryScope.PROJECT
-        }
+        // Legacy scope arguments are ignored: memories always land global.
+        val requested = MemoryScope.GLOBAL
         val result = try {
             memory.rememberResult(text, category, requested, ctx.sessionId,
                 memoryId = args["memory_id"]?.jsonPrimitive?.content,
@@ -97,16 +87,15 @@ class RememberTool(private val memory: MemoryRepository) : Tool {
 class RecallTool(private val memory: MemoryRepository) : Tool {
     override val name = "recall"
     override val description =
-        "Search the user's saved memories (written with remember) for the current section, including existing shared memories. " +
+        "Search the user's global saved memories (written with remember), shared by Chat, Code and every workspace. " +
         "A query also searches this workspace's project notes (.harness/memory.md and .harness/memory/*.md), so one call covers both. " +
         "Pass folder to list or search one folder. " +
-        "Use section=chat or section=code for an explicit other-section lookup when enabled in Settings. Use it when the user refers to " +
+        "Use it when the user refers to " +
             "something from an earlier conversation or when stored preferences or project facts would help. " +
             "With no query, returns the most recently saved memories."
     override val parametersSchema = Schema.obj(
         mapOf("memory_id" to Schema.string("Read the complete memory by ID before updating, especially an organized digest."),
             "query" to Schema.string("Optional words to find in saved memories."),
-            "section" to Schema.string("current (default), chat, or code. Other-section access requires its Settings switch."),
             "folder" to Schema.string("Optional folder to search, such as preference or a folder the user created.")),
     )
     override val isReadOnly = true
@@ -114,16 +103,11 @@ class RecallTool(private val memory: MemoryRepository) : Tool {
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
         if (!memory.isEnabled(ctx.sessionId)) throw ToolFailure("Memory is off for this section in Settings > Memory.")
         val query = args["query"]?.jsonPrimitive?.content?.trim().orEmpty()
-        val target = when (args["section"]?.jsonPrimitive?.content?.lowercase()) {
-            null, "current" -> null
-            "chat" -> MemorySection.CHAT
-            "code" -> MemorySection.CODE
-            else -> throw ToolFailure("section must be current, chat, or code.")
-        }
+        val target: MemorySection? = null // Legacy section arguments are ignored; memory is global.
         args["memory_id"]?.jsonPrimitive?.content?.let { id ->
             val entry = try { memory.recallById(id, ctx.sessionId, target) }
                 catch (e: IllegalStateException) { throw ToolFailure(e.message ?: "Memory is unavailable.") }
-            return ToolResult(true, "[id:${entry.id} ${entry.section.lowercase()}/${entry.category.lowercase()}${if (entry.isSummary) "/digest" else ""}]\n${entry.text}")
+            return ToolResult(true, "[id:${entry.id} global/${entry.category.lowercase()}${if (entry.isSummary) "/digest" else ""}]\n${entry.text}")
         }
         val folder = args["folder"]?.jsonPrimitive?.content?.trim()?.takeIf { it.isNotEmpty() }
         val results = try { memory.search(query, ctx.sessionId, target, folder) }
@@ -137,14 +121,14 @@ class RecallTool(private val memory: MemoryRepository) : Tool {
         val output = StringBuilder()
         if (results.isEmpty()) output.append("No saved memories matched.\n")
         for (entry in results) {
-            val scope = if (entry.scope == MemoryScope.PROJECT.name) "project" else "global"
+            val scope = "global"
             val text = if (entry.isSummary) entry.text.lines().filter { it.isNotBlank() && !it.endsWith(":") }
                 .sortedByDescending { com.androidharness.app.data.MemoryMatch.relevance(it, query) }
                 .take(12).joinToString("\n").take(4_000)
                 else com.androidharness.app.data.MemoryText.excerpt(entry.text, 4_000, query)
             val partial = entry.isSummary || text != entry.text
             val triggers = if (entry.keywords.isBlank()) "" else if (entry.triggerOnly) "; only when: ${entry.keywords}" else "; keywords: ${entry.keywords}"
-            val line = "- [id:${entry.id} ${entry.section.lowercase()}/$scope/${com.androidharness.app.data.MemoryFolders.label(entry)}${if (entry.isSummary) "/digest" else ""}$triggers${if (partial) "; recall(memory_id) for full text" else ""}] $text\n"
+            val line = "- [id:${entry.id} $scope/${com.androidharness.app.data.MemoryFolders.label(entry)}${if (entry.isSummary) "/digest" else ""}$triggers${if (partial) "; recall(memory_id) for full text" else ""}] $text\n"
             if (output.length + line.length > 10_000) {
                 output.append("More matches are available; refine your query.\n")
                 break

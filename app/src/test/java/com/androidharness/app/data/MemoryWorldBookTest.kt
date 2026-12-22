@@ -41,6 +41,7 @@ class MemoryWorldBookTest {
         assertFalse(MemoryAccess.belongsTo(lore, MemorySection.CHAT, owner = null, agent = "coder", folderAgents = limits))
         assertFalse(MemoryAccess.belongsTo(lore, MemorySection.CHAT, owner = null, agent = null, folderAgents = limits))
         assertFalse(MemoryAccess.belongsTo(lore.copy(section = "SHARED"), MemorySection.CODE, folderAgents = limits))
+        assertTrue(MemoryAccess.belongsTo(lore, MemorySection.CODE, owner = null, agent = "aria", folderAgents = limits))
         // A listed agent with private memory still sees the folder; an unlisted one sees nothing shared.
         assertTrue(MemoryAccess.belongsTo(lore, MemorySection.CHAT, owner = "kai", agent = "kai", folderAgents = limits))
         assertFalse(MemoryAccess.belongsTo(open, MemorySection.CHAT, owner = "kai", agent = "kai", folderAgents = limits))

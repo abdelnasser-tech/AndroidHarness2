@@ -36,13 +36,10 @@ import com.androidharness.app.data.MemoryFolderTarget
 import com.androidharness.app.data.MemoryFolderAgents
 import com.androidharness.app.data.MemoryRepository
 import com.androidharness.app.data.MemoryScope
-import com.androidharness.app.data.MemoryScopeMovePlan
-import com.androidharness.app.data.MemoryScopeMoveResult
 import com.androidharness.app.data.MemoryStatusFilter
 import com.androidharness.app.data.MemoryStatusFilters
 import com.androidharness.app.data.MemoryText
 import com.androidharness.app.data.db.MemoryEntity
-import com.androidharness.app.data.db.ProjectEntity
 import kotlinx.coroutines.launch
 import com.androidharness.app.ui.common.IconButton
 import com.androidharness.app.ui.common.OutlinedButton
@@ -80,13 +77,9 @@ internal fun MemoryOptionsSection(
                 }
                 MemoryPreferenceRow(stringResource(R.string.memory_chat_enabled), stringResource(R.string.memory_chat_enabled_desc),
                     settings.chatMemoryEnabled, settings.memoryEnabled) { value -> work.launch { container.settings.setSectionMemoryEnabled(MemorySection.CHAT, value) } }
-                MemoryPreferenceRow(stringResource(R.string.memory_chat_cross), stringResource(R.string.memory_cross_desc),
-                    settings.chatRecallCodeMemory, settings.memoryEnabled && settings.chatMemoryEnabled && settings.codeMemoryEnabled) { value -> work.launch { container.settings.setCrossSectionMemory(MemorySection.CHAT, value) } }
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                 MemoryPreferenceRow(stringResource(R.string.memory_code_enabled), stringResource(R.string.memory_code_enabled_desc),
                     settings.codeMemoryEnabled, settings.memoryEnabled) { value -> work.launch { container.settings.setSectionMemoryEnabled(MemorySection.CODE, value) } }
-                MemoryPreferenceRow(stringResource(R.string.memory_code_cross), stringResource(R.string.memory_cross_desc),
-                    settings.codeRecallChatMemory, settings.memoryEnabled && settings.codeMemoryEnabled && settings.chatMemoryEnabled) { value -> work.launch { container.settings.setCrossSectionMemory(MemorySection.CODE, value) } }
                 HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                 MemoryPreferenceRow(stringResource(R.string.memory_entry_unlimited), stringResource(R.string.memory_entry_unlimited_desc),
                     settings.memoryEntryUnlimited, settings.memoryEnabled) { value -> work.launch { container.settings.setMemoryEntryUnlimited(value) } }
@@ -169,7 +162,6 @@ private fun MemoryEntryLimitDialog(initial: Int, onDismiss: () -> Unit, onSave: 
 @Composable
 internal fun MemoryManagerSection(container: AppContainer) {
     val memories by container.memory.memories.collectAsStateWithLifecycle(initialValue = emptyList())
-    val projects by container.workspace.projects.collectAsStateWithLifecycle(initialValue = emptyList())
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var adding by remember { mutableStateOf(false) }
@@ -177,8 +169,8 @@ internal fun MemoryManagerSection(container: AppContainer) {
     var deleting by remember { mutableStateOf<MemoryEntity?>(null) }
     var clearing by remember { mutableStateOf(false) }
     val agentSettings by container.settings.settings.collectAsStateWithLifecycle(initialValue = com.androidharness.app.data.AppSettings())
-    val projectNames = remember(projects) { projects.associate { it.id to it.name } }
-    var section by rememberSaveable { mutableStateOf<String?>(null) }
+    // One-time global migration so the list never shows workspace buckets.
+    LaunchedEffect(Unit) { runCatching { container.memory.ensureGlobal() } }
     var statusFilter by rememberSaveable { mutableStateOf(MemoryStatusFilter.ALL) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -200,7 +192,7 @@ internal fun MemoryManagerSection(container: AppContainer) {
         key.startsWith("c:") -> memory.folder == null && memory.category == key.removePrefix("c:")
         else -> memory.folder == key.removePrefix("f:")
     }
-    val inSection = entries.filter { section == null || it.section == section }
+    val inSection = entries
     LaunchedEffect(folderNames) {
         // A folder renamed or deleted elsewhere (by the agent, or a restore) drops out of the filter.
         if (folderFilter?.startsWith("f:") == true && folderFilter?.removePrefix("f:") !in folderNames) folderFilter = null
@@ -213,7 +205,7 @@ internal fun MemoryManagerSection(container: AppContainer) {
     val statusCounts = MemoryStatusFilters.counts(filteredBase)
     val visible = MemoryStatusFilters.filter(filteredBase, statusFilter)
         .sortedWith(compareByDescending<MemoryEntity> { it.pinned }.thenByDescending { it.updatedAt })
-    val plans = remember(memories, section) { MemoryConsolidation.plans(entries.filter { section == null || it.section == section }) }
+    val plans = remember(memories) { MemoryConsolidation.plans(entries) }
     // Long-press a memory to start selecting; the selection empties itself when its memories go away.
     var selected by remember { mutableStateOf(emptySet<String>()) }
     val selecting = selected.isNotEmpty()
@@ -221,8 +213,6 @@ internal fun MemoryManagerSection(container: AppContainer) {
     LaunchedEffect(entries) { val ids = entries.mapTo(HashSet()) { it.id }; if (!selected.all { it in ids }) selected = selected.filter { it in ids }.toSet() }
     androidx.activity.compose.BackHandler(enabled = selecting) { selected = emptySet() }
     var moving by remember { mutableStateOf(false) }
-    var moveScopeIds by remember { mutableStateOf<Set<String>?>(null) }
-    var moveScopeUndo by remember { mutableStateOf<Pair<MemoryScopeMoveResult, String>?>(null) }
     var deletingSelected by remember { mutableStateOf(false) }
     var mapOpen by rememberSaveable { mutableStateOf(false) }
     val collapsed = remember { mutableStateListOf<String>() }
@@ -273,11 +263,6 @@ internal fun MemoryManagerSection(container: AppContainer) {
                 onApply = { text, mode -> container.memory.importMass(text, mode) },
                 onChanged = { selected = emptySet() },
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilterChip(selected = section == null, onClick = { section = null }, label = { Text(stringResource(R.string.memory_all_sections)) })
-                MemorySection.entries.forEach { option ->
-                    FilterChip(selected = section == option.name, onClick = { section = option.name }, label = { Text(stringResource(sectionLabel(option))) })
-                }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(selected = statusFilter == MemoryStatusFilter.ALL,
@@ -292,9 +277,6 @@ internal fun MemoryManagerSection(container: AppContainer) {
                     onClick = { statusFilter = MemoryStatusFilter.DISABLED },
                     label = { Text(stringResource(R.string.memory_status_disabled,
                         statusCounts[MemoryStatusFilter.DISABLED] ?: 0)) })
-                if (visible.isNotEmpty()) AssistChip(enabled = !saving,
-                    onClick = { moveScopeIds = visible.map { it.id }.toSet(); error = null },
-                    label = { Text(stringResource(R.string.memory_move_all_filtered, visible.size)) })
             }
             Text(stringResource(R.string.memory_folder_label), style = MaterialTheme.typography.labelLarge)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -376,17 +358,6 @@ internal fun MemoryManagerSection(container: AppContainer) {
             }
         }
     }
-    moveScopeUndo?.let { (result, message) ->
-        SettingsPanel(Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                TextButton(enabled = !saving, onClick = {
-                    mutate({ container.memory.undoMoveScope(result.prior) }) { moveScopeUndo = null }
-                }) { Text(stringResource(R.string.memory_move_scope_undo)) }
-            }
-        }
-    }
     if (plans.isNotEmpty()) SettingsPanel(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(if (plans.any { it.originals.size >= 10 }) R.string.memory_cleanup_suggestion else R.string.memory_consolidate), style = MaterialTheme.typography.titleSmall)
@@ -394,7 +365,7 @@ internal fun MemoryManagerSection(container: AppContainer) {
             plans.forEach { plan ->
                 OutlinedButton(enabled = !saving, onClick = { consolidation = plan }) {
                     Text(stringResource(R.string.memory_consolidate_group, plan.originals.size,
-                        stringResource(sectionLabel(plan.section)), plan.projectId?.let { projectNames[it] ?: stringResource(R.string.settings_memory_project) } ?: stringResource(R.string.settings_memory_global)))
+                        stringResource(R.string.settings_memory_global)))
                 }
             }
         }
@@ -411,7 +382,6 @@ internal fun MemoryManagerSection(container: AppContainer) {
             MemoryRow(
                 memory = memory,
                 folderLabel = memory.folder ?: builtInLabels.getValue(MemoryCategory.fromStored(memory.category)),
-                projectName = memory.projectId?.let { projectNames[it] },
                 agentName = agentSettings.chatAgents.firstOrNull { it.id == memory.agentId }?.name,
                 onEdit = { if (!saving) { editing = memory; error = null } },
                 onPinned = { pinned -> mutate({ container.memory.setPinned(memory.id, pinned) }) },
@@ -491,12 +461,10 @@ internal fun MemoryManagerSection(container: AppContainer) {
     if (adding || editing != null) {
         MemoryEditDialog(
             initial = editing,
-            projects = projects,
             onDismiss = { if (!saving) { adding = false; editing = null; error = null } },
             enabled = !saving,
             error = error,
             settings = agentSettings,
-            initialSection = section?.let { MemorySection.fromStored(it) } ?: MemorySection.CHAT,
             folders = folderNames,
             initialFolder = folderFilter?.let { key ->
                 if (key.startsWith("c:")) MemoryFolderTarget(MemoryCategory.fromStored(key.removePrefix("c:")), null)
@@ -519,7 +487,7 @@ internal fun MemoryManagerSection(container: AppContainer) {
         )
     }
 
-    if (selecting && !moving && !deletingSelected && moveScopeIds == null) MemorySelectionToolbar(
+    if (selecting && !moving && !deletingSelected) MemorySelectionToolbar(
         count = selected.size,
         allSelected = visible.isNotEmpty() && visible.all { it.id in selected },
         enabled = !saving,
@@ -529,35 +497,11 @@ internal fun MemoryManagerSection(container: AppContainer) {
         onDelete = { deletingSelected = true; error = null },
         onEnable = { mutate({ container.memory.setEnabledMany(selected, true) }) { selected = emptySet() } },
         onDisable = { mutate({ container.memory.setEnabledMany(selected, false) }) { selected = emptySet() } },
-        onMoveScope = { moveScopeIds = selected; error = null },
     )
 
     if (moving) MemoryMoveDialog(selected.size, folderNames, builtInLabels, saving, error,
         onDismiss = { if (!saving) { moving = false; error = null } }) { target ->
         mutate({ container.memory.moveMemories(selected, target) }) { moving = false; selected = emptySet() }
-    }
-
-    moveScopeIds?.let { ids ->
-        MemoryScopeMoveDialog(
-            count = ids.size, projects = projects, saving = saving, error = error,
-            preview = { scope, projectId -> container.memory.previewMoveScope(ids, scope, projectId) },
-            onDismiss = { if (!saving) { moveScopeIds = null; error = null } },
-            onMove = { scope, projectId ->
-                mutate({
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        val dir = java.io.File(container.appContext.filesDir, "mass-backups").apply { mkdirs() }
-                        val stamp = java.time.Instant.now().toString().replace(Regex("[^0-9]"), "").take(14)
-                        java.io.File(dir, "memories-scope-move-backup-$stamp.json")
-                            .writeText(com.androidharness.app.data.MassTransfer
-                                .exportMemories(container.memory.backup()))
-                    }
-                    val result = container.memory.moveScope(ids, scope, projectId)
-                    moveScopeUndo = result to container.appContext.getString(
-                        R.string.memory_move_scope_done, result.moved,
-                        result.alreadyThere, result.duplicatesSkipped)
-                }) { moveScopeIds = null; selected = emptySet() }
-            },
-        )
     }
 
     if (deletingSelected) AlertDialog(
@@ -658,7 +602,6 @@ internal fun MemoryManagerSection(container: AppContainer) {
 private fun MemoryRow(
     memory: MemoryEntity,
     folderLabel: String,
-    projectName: String?,
     agentName: String? = null,
     onEdit: () -> Unit,
     onPinned: (Boolean) -> Unit,
@@ -701,11 +644,10 @@ private fun MemoryRow(
             Text(
                 listOfNotNull(
                     if (!memory.enabled) stringResource(R.string.memory_disabled_badge) else null,
-                    if (memory.agentId == null) stringResource(sectionLabel(MemorySection.fromStored(memory.section))) else
-                        stringResource(R.string.chat_agents_private_memory_label) + " · " + (agentName ?: memory.agentId.take(8)),
+                    if (memory.agentId != null)
+                        stringResource(R.string.chat_agents_private_memory_label) + " · " + (agentName ?: memory.agentId.take(8)) else null,
                     if (memory.isSummary) stringResource(R.string.memory_consolidated) + " · " + folderLabel else folderLabel,
-                    if (memory.scope == MemoryScope.PROJECT.name) projectName ?: stringResource(R.string.settings_memory_project)
-                    else stringResource(R.string.settings_memory_global),
+                    stringResource(R.string.settings_memory_global),
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -741,28 +683,21 @@ private fun MemoryRow(
 @Composable
 internal fun MemoryEditDialog(
     initial: MemoryEntity?,
-    projects: List<ProjectEntity>,
     onDismiss: () -> Unit,
     onSave: (MemoryDraft) -> Unit,
     onDelete: () -> Unit,
     enabled: Boolean = true,
-    initialSection: MemorySection = MemorySection.CHAT,
     error: String? = null,
     settings: AppSettings = AppSettings(),
     folders: List<String> = emptyList(),
     initialFolder: MemoryFolderTarget? = null,
 ) {
-    var owner by remember(initial?.id) { mutableStateOf(initial?.let { MemorySection.fromStored(it.section) } ?: initialSection) }
     val maxChars = MemoryText.maxChars(settings, summary = initial?.isSummary == true)
     var text by remember(initial?.id) { mutableStateOf(initial?.text.orEmpty()) }
     var folder by remember(initial?.id) { mutableStateOf(initial?.let { MemoryFolderTarget.of(it) } ?: initialFolder ?: MemoryFolderTarget(MemoryCategory.FACT, null)) }
     var keywords by remember(initial?.id) { mutableStateOf(initial?.keywords.orEmpty()) }
     var triggerOnly by remember(initial?.id) { mutableStateOf(initial?.triggerOnly == true) }
     val hasTriggers = keywords.split(',', '\n', ';').any { it.isNotBlank() }
-    var scope by remember(initial?.id) { mutableStateOf(MemoryScope.fromStored(initial?.scope)) }
-    var projectId by remember(initial?.id, projects) {
-        mutableStateOf(initial?.projectId ?: projects.firstOrNull()?.id)
-    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -791,11 +726,6 @@ internal fun MemoryEditDialog(
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Text(stringResource(R.string.memory_section_label), style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MemorySection.entries.forEach { option ->
-                        FilterChip(enabled = enabled && initial?.agentId == null, selected = owner == option, onClick = { owner = option }, label = { Text(stringResource(sectionLabel(option))) })
-                    }
                 }
                 Text(stringResource(R.string.memory_folder_label), style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -838,29 +768,13 @@ internal fun MemoryEditDialog(
                     }
                     Switch(checked = triggerOnly && hasTriggers, enabled = enabled && hasTriggers, onCheckedChange = null)
                 }
-                Text(stringResource(R.string.settings_memory_scope_label), style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        enabled = enabled,
-                        selected = scope == MemoryScope.GLOBAL,
-                        onClick = { scope = MemoryScope.GLOBAL },
-                        label = { Text(stringResource(R.string.settings_memory_global)) },
-                    )
-                    projects.forEach { project ->
-                        FilterChip(
-                            enabled = enabled && initial?.agentId == null,
-                            selected = scope == MemoryScope.PROJECT && projectId == project.id,
-                            onClick = { scope = MemoryScope.PROJECT; projectId = project.id },
-                            label = { Text(project.name) },
-                        )
-                    }
-                }
+            }
             }
         },
         confirmButton = {
             TextButton(
                 enabled = enabled && text.isNotBlank() && (maxChars == null || text.length <= maxChars),
-                onClick = { onSave(MemoryDraft(text, folder, scope, if (scope == MemoryScope.PROJECT) projectId else null, owner, keywords, triggerOnly && hasTriggers)) },
+                onClick = { onSave(MemoryDraft(text, folder, MemoryScope.GLOBAL, null, MemorySection.SHARED, keywords, triggerOnly && hasTriggers)) },
             ) { Text(stringResource(R.string.settings_memory_save)) }
         },
         dismissButton = {
@@ -1086,67 +1000,4 @@ private fun MemoryConsolidationDialog(plan: MemoryConsolidation, maxChars: Int?,
         },
         confirmButton = { TextButton(enabled = !saving && text.isNotBlank() && (maxChars == null || text.length <= maxChars), onClick = { onSave(text) }) { Text(stringResource(R.string.settings_memory_save)) } },
         dismissButton = { TextButton(enabled = !saving, onClick = onDismiss) { Text(stringResource(R.string.settings_action_cancel)) } })
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun MemoryScopeMoveDialog(
-    count: Int,
-    projects: List<ProjectEntity>,
-    saving: Boolean,
-    error: String?,
-    preview: suspend (MemoryScope, String?) -> MemoryScopeMovePlan,
-    onDismiss: () -> Unit,
-    onMove: (MemoryScope, String?) -> Unit,
-) {
-    var scope by remember { mutableStateOf(MemoryScope.GLOBAL) }
-    var projectId by remember(projects) { mutableStateOf(projects.firstOrNull()?.id) }
-    var plan by remember { mutableStateOf<MemoryScopeMovePlan?>(null) }
-    LaunchedEffect(scope, projectId) {
-        plan = runCatching { preview(scope, projectId) }.getOrNull()
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.memory_move_scope_title, count)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(stringResource(R.string.memory_move_scope_destination),
-                    style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(enabled = !saving, selected = scope == MemoryScope.GLOBAL,
-                        onClick = { scope = MemoryScope.GLOBAL },
-                        label = { Text(stringResource(R.string.settings_memory_global)) })
-                    projects.forEach { project ->
-                        FilterChip(enabled = !saving,
-                            selected = scope == MemoryScope.PROJECT && projectId == project.id,
-                            onClick = { scope = MemoryScope.PROJECT; projectId = project.id },
-                            label = { Text(project.name) })
-                    }
-                }
-                plan?.let {
-                    Text(stringResource(R.string.memory_move_scope_preview,
-                        it.toMove.size, it.alreadyThere, it.duplicates.size),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    it.duplicates.take(3).forEach { duplicate ->
-                        Text(duplicate.text, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = !saving && (plan?.toMove?.isNotEmpty() == true),
-                onClick = { onMove(scope, projectId) }) {
-                Text(stringResource(R.string.memory_move_scope))
-            }
-        },
-        dismissButton = {
-            TextButton(enabled = !saving, onClick = onDismiss) {
-                Text(stringResource(R.string.settings_action_cancel))
-            }
-        },
-    )
 }

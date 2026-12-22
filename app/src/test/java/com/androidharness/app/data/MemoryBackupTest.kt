@@ -4,6 +4,7 @@ import com.androidharness.app.data.db.MemoryEntity
 import com.androidharness.app.data.db.SnippetEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MemoryBackupTest {
@@ -41,12 +42,12 @@ class MemoryBackupTest {
     }
 
     @Test
-    fun `the same fact in different projects is kept`() {
+    fun `the same fact in different projects dedupes globally`() {
         val plan = MemoryBackupMerge.plan(
             listOf(existing("a", "Uses Room", "PROJECT", "p1")),
             listOf(incoming("b", "Uses Room", "PROJECT", "p2")),
         )
-        assertEquals(listOf("b"), plan.map { it.id })
+        assertTrue(plan.isEmpty())
     }
 
     @Test
@@ -60,13 +61,14 @@ class MemoryBackupTest {
     }
 
     @Test
-    fun `a remapped project keeps its project scope`() {
+    fun `a remapped project still lands global`() {
         val plan = MemoryBackupMerge.plan(
             emptyList(),
             listOf(incoming("a", "Uses Room", "PROJECT", "old")),
         ) { if (it == "old") "new" else it }
-        assertEquals("PROJECT", plan.single().scope)
-        assertEquals("new", plan.single().projectId)
+        assertEquals("GLOBAL", plan.single().scope)
+        assertNull(plan.single().projectId)
+        assertEquals("SHARED", plan.single().section)
     }
 
     @Test

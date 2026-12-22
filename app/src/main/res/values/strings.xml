@@ -1192,7 +1192,7 @@
     <string name="memory_chat_cross">Let Chat look up Code memories</string>
     <string name="memory_code_cross">Let Code look up Chat memories</string>
     <string name="memory_cross_desc">The assistant can look up relevant facts from the other section when needed.</string>
-    <string name="memory_shared_explanation">Existing memories are Shared. You can move each one to Chat or Code when editing it.</string>
+    <string name="memory_shared_explanation">All memories are global: Chat, Code and every workspace use the same store.</string>
     <string name="memory_entry_unlimited">Unlimited memory entries</string>
     <string name="memory_entry_unlimited_desc">Save memories of any length. Off by default.</string>
     <string name="memory_entry_max_chars">Characters per memory</string>
@@ -1205,7 +1205,7 @@
     <string name="memory_consolidate">Consolidate memories</string>
     <string name="memory_cleanup_suggestion">Time to organize your memories</string>
     <string name="memory_consolidate_desc">Group related entries into one organized memory. Review the text before saving; originals remain available to restore.</string>
-    <string name="memory_consolidate_group">Organize %1$d · %2$s · %3$s</string>
+    <string name="memory_consolidate_group">Organize %1$d · %2$s</string>
     <string name="memory_consolidate_review">Review this digest of %1$d memories. Keep useful details. You can restore the original entries later. If you edit the digest, those edits are kept as a disabled memory when you restore.</string>
     <string name="memory_review_digest">Organized memory</string>
     <string name="memory_consolidated">Consolidated memory</string>

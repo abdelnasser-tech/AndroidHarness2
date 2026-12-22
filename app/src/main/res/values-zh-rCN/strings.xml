@@ -1001,7 +1001,7 @@
     <string name="memory_consolidate">整理记忆</string>
     <string name="memory_cleanup_suggestion">该整理一下记忆了</string>
     <string name="memory_consolidate_desc">把相关条目合并成一条整理后的记忆。保存前请检查文本；原始条目仍可恢复。</string>
-    <string name="memory_consolidate_group">整理 %1$d · %2$s · %3$s</string>
+    <string name="memory_consolidate_group">整理 %1$d · %2$s</string>
     <string name="memory_consolidate_review">请检查这条包含 %1$d 条记忆的摘要。保留有用的细节。之后可以恢复原始条目。如果修改了摘要，恢复时这些修改会保留为一条已停用的记忆。</string>
     <string name="memory_review_digest">整理后的记忆</string>
     <string name="memory_consolidated">合并记忆</string>

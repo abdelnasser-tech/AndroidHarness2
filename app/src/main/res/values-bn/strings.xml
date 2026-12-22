@@ -972,7 +972,7 @@
     <string name="memory_consolidate">"স্মৃতি একত্রিত করুন"</string>
     <string name="memory_cleanup_suggestion">"আপনার স্মৃতি সংগঠিত করার সময়"</string>
     <string name="memory_consolidate_desc">"একটি সংগঠিত মেমরিতে গ্রুপ সম্পর্কিত এন্ট্রি। সংরক্ষণ করার আগে পাঠ্য পর্যালোচনা করুন; মূলগুলি পুনরুদ্ধার করার জন্য উপলব্ধ থাকে।"</string>
-    <string name="memory_consolidate_group">"%1$d · %2$s · %3$s সংগঠিত করুন"</string>
+    <string name="memory_consolidate_group">"%1$d · %2$s সংগঠিত করুন"</string>
     <string name="memory_consolidate_review">"%1$d স্মৃতির এই ডাইজেস্টটি পর্যালোচনা করুন। দরকারী বিবরণ রাখুন. আপনি পরে মূল এন্ট্রি পুনরুদ্ধার করতে পারেন. আপনি যদি ডাইজেস্ট সম্পাদনা করেন, আপনি পুনরুদ্ধার করার সময় সেই সম্পাদনাগুলি একটি অক্ষম মেমরি হিসাবে রাখা হয়।"</string>
     <string name="memory_review_digest">"সংগঠিত স্মৃতি"</string>
     <string name="memory_consolidated">"একত্রিত স্মৃতি"</string>

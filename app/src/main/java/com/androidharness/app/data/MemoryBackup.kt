@@ -68,9 +68,8 @@ internal fun SnippetEntity.toBackupSnippet(): BackupSnippet = BackupSnippet(id, 
 
 /**
  * Imports never overwrite what is already on the device. Duplicates are
- * matched by id and by the same normalized fact in the same scope, so a
- * restored backup cannot double the memory list. A project memory whose
- * project is missing is restored as global instead of disappearing.
+ * matched by id and by the same normalized fact, so a restored backup
+ * cannot double the memory list. Every imported memory lands global.
  */
 internal object MemoryBackupMerge {
     private const val MAX_ID = 200
@@ -92,22 +91,20 @@ internal object MemoryBackupMerge {
     }
 
     fun normalize(entry: BackupMemory, remapProject: (String?) -> String? = { it }): BackupMemory? {
-        if (entry.agentId != null && (entry.agentId.length !in 1..100 || entry.section != "CHAT")) return null
-        if (entry.section !in MemorySection.entries.map { it.name }) return null
+        if (entry.agentId != null && entry.agentId.length !in 1..100) return null
         // Saved entries can outlive a lower character limit; restoring must never shorten them.
         val text = if (entry.isSummary) entry.text.trim().takeIf { it.isNotBlank() }
             else MemoryText.normalize(entry.text)
         text ?: return null
         if (entry.id.isBlank() || entry.id.length > MAX_ID) return null
-        val projectId = remapProject(entry.projectId)?.takeIf { it.isNotBlank() }
+        // Imported memories land global whatever scope/section/workspace the file claims.
+        remapProject(entry.projectId)
         // A folder name that is invalid here, or that names a built-in folder, falls back to the category.
         val place = runCatching { MemoryFolders.target(entry.folder, MemoryCategory.fromStored(entry.category)) }
             .getOrDefault(MemoryFolderTarget(MemoryCategory.fromStored(entry.category), null))
         val keywords = MemoryKeywords.parse(entry.keywords).filter { it.length <= MemoryKeywords.MAX_KEYWORD }
             .take(MemoryKeywords.MAX_KEYWORDS).joinToString(", ")
-        val scope = if (entry.scope == MemoryScope.PROJECT.name && projectId != null) {
-            MemoryScope.PROJECT.name
-        } else MemoryScope.GLOBAL.name
+        val scope = MemoryScope.GLOBAL.name
         return entry.copy(
             text = text,
             category = place.category.name,
@@ -117,8 +114,8 @@ internal object MemoryBackupMerge {
             triggerOnly = entry.triggerOnly && keywords.isNotEmpty(),
             folderAgents = MemoryFolderAgents.encode(MemoryFolderAgents.parse(entry.folderAgents).filter { it.length <= 100 }).takeIf { place.folder != null }.orEmpty(),
             scope = scope,
-            projectId = projectId.takeIf { scope == MemoryScope.PROJECT.name },
-            section = MemorySection.fromStored(entry.section).name,
+            projectId = null,
+            section = MemorySection.SHARED.name,
             lastUsedAt = entry.lastUsedAt.coerceAtLeast(0),
             useCount = entry.useCount.coerceAtLeast(0),
         )
@@ -160,7 +157,7 @@ internal object MemoryBackupMerge {
     }
 
     private fun key(text: String, scope: String, projectId: String?, section: String, parent: String?, summary: Boolean, agentId: String?): String =
-        MemoryMatch.key(text) + "\u0000" + scope + "\u0000" + projectId.orEmpty() + "\u0000" + section + "\u0000" + parent.orEmpty() + "\u0000" + summary + "\u0000" + agentId.orEmpty()
+        MemoryMatch.key(text) + "\u0000" + parent.orEmpty() + "\u0000" + summary + "\u0000" + agentId.orEmpty()
 
 }
 

@@ -51,7 +51,7 @@ class ChatAgentsTest {
         assertFalse(MemoryAccess.belongsTo(private, MemorySection.CHAT))
         assertFalse(MemoryAccess.belongsTo(private, MemorySection.CHAT, "writer"))
         assertFalse(MemoryAccess.belongsTo(memory("shared"), MemorySection.CHAT, "tutor"))
-        assertFalse(MemoryAccess.belongsTo(private, MemorySection.CODE, "tutor"))
+        assertTrue(MemoryAccess.belongsTo(private, MemorySection.CODE, "tutor"))
     }
 
     @Test fun consolidationAndBackupDeduplicationKeepAgentBoundaries() {
@@ -64,7 +64,7 @@ class ChatAgentsTest {
         val merged = MemoryBackupMerge.plan(listOf(entries.first()), incoming)
         assertEquals(3, merged.size)
         assertEquals("writer", MemoryBackupMerge.entity(merged.first { it.id == "c" }).agentId)
-        assertNull(MemoryBackupMerge.normalize(memory("bad", "tutor").toBackupMemory().copy(section = "CODE")))
+        assertEquals("SHARED", MemoryBackupMerge.normalize(memory("bad", "tutor").toBackupMemory().copy(section = "CODE"))!!.section)
     }
 
     @Test fun knowledgeSearchFindsRelevantSourcesAndBoundsOutput() {

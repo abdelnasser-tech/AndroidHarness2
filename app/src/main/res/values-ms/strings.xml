@@ -971,7 +971,7 @@
     <string name="memory_consolidate">"Satukan kenangan"</string>
     <string name="memory_cleanup_suggestion">"Masa untuk mengatur kenangan anda"</string>
     <string name="memory_consolidate_desc">"Kumpulan entri berkaitan ke dalam satu ingatan yang teratur. Semak teks sebelum menyimpan; asal kekal tersedia untuk dipulihkan."</string>
-    <string name="memory_consolidate_group">"Susun %1$d · %2$s · %3$s"</string>
+    <string name="memory_consolidate_group">"Susun %1$d · %2$s"</string>
     <string name="memory_consolidate_review">"Semak ringkasan kenangan %1$d ini. Simpan butiran berguna. Anda boleh memulihkan entri asal kemudian. Jika anda mengedit ringkasan, suntingan tersebut disimpan sebagai memori yang dilumpuhkan apabila anda memulihkan."</string>
     <string name="memory_review_digest">"Ingatan yang teratur"</string>
     <string name="memory_consolidated">"Memori yang disatukan"</string>

@@ -963,7 +963,7 @@
     <string name="memory_consolidate">"خاطرات را تثبیت کنید"</string>
     <string name="memory_cleanup_suggestion">"زمان سازماندهی خاطراتتان است"</string>
     <string name="memory_consolidate_desc">"ورودی های مرتبط را در یک حافظه سازمان یافته گروه بندی کنید. قبل از ذخیره متن را مرور کنید. نسخه های اصلی برای بازیابی در دسترس هستند."</string>
-    <string name="memory_consolidate_group">"سازماندهی %1$d · %2$s · %3$s"</string>
+    <string name="memory_consolidate_group">"سازماندهی %1$d · %2$s"</string>
     <string name="memory_consolidate_review">"این خلاصه از خاطرات %1$d را مرور کنید. جزئیات مفید را حفظ کنید بعداً می‌توانید ورودی‌های اصلی را بازیابی کنید. اگر خلاصه را ویرایش کنید، هنگام بازیابی، آن ویرایش‌ها به‌عنوان یک حافظه غیرفعال نگهداری می‌شوند."</string>
     <string name="memory_review_digest">"حافظه سازمان یافته"</string>
     <string name="memory_consolidated">"حافظه تلفیقی"</string>

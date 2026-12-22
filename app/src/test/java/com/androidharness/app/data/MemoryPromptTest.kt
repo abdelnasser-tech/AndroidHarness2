@@ -28,7 +28,7 @@ class MemoryPromptTest {
         lastUsedAt = lastUsedAt,
     )
 
-    @Test fun pinnedEntriesComeFirstThenProjectThenRecentGlobal() {
+    @Test fun pinnedEntriesComeFirstThenRecent() {
         val block = MemoryPrompt.build(
             listOf(
                 memory("global-new", "New global fact", lastUsedAt = 300, updatedAt = 300),
@@ -36,7 +36,7 @@ class MemoryPromptTest {
                 memory("pinned", "Pinned fact", pinned = true, lastUsedAt = 1, updatedAt = 1),
             ),
         )
-        assertEquals(listOf("pinned", "project", "global-new"), block.usedIds)
+        assertEquals(listOf("pinned", "global-new", "project"), block.usedIds)
         assertTrue(block.text.indexOf("Pinned fact") < block.text.indexOf("Project fact"))
     }
 

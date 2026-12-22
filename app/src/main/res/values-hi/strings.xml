@@ -972,7 +972,7 @@
     <string name="memory_consolidate">"स्मृतियों को समेकित करें"</string>
     <string name="memory_cleanup_suggestion">"अपनी यादों को व्यवस्थित करने का समय"</string>
     <string name="memory_consolidate_desc">"संबंधित प्रविष्टियों को एक संगठित मेमोरी में समूहित करें। सहेजने से पहले पाठ की समीक्षा करें; मूल पुनर्स्थापित करने के लिए उपलब्ध रहते हैं।"</string>
-    <string name="memory_consolidate_group">"%1$d · %2$s · %3$s व्यवस्थित करें"</string>
+    <string name="memory_consolidate_group">"%1$d · %2$s व्यवस्थित करें"</string>
     <string name="memory_consolidate_review">"%1$d यादों के इस डाइजेस्ट की समीक्षा करें। उपयोगी विवरण रखें. आप मूल प्रविष्टियों को बाद में पुनर्स्थापित कर सकते हैं। यदि आप डाइजेस्ट को संपादित करते हैं, तो पुनर्स्थापित करते समय उन संपादनों को एक अक्षम मेमोरी के रूप में रखा जाता है।"</string>
     <string name="memory_review_digest">"व्यवस्थित स्मृति"</string>
     <string name="memory_consolidated">"समेकित स्मृति"</string>

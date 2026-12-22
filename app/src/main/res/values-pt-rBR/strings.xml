@@ -973,7 +973,7 @@
     <string name="memory_consolidate">"Consolidar memórias"</string>
     <string name="memory_cleanup_suggestion">"Hora de organizar suas memórias"</string>
     <string name="memory_consolidate_desc">"Agrupe entradas relacionadas em uma memória organizada. Revise o texto antes de salvar; as originais permanecem disponíveis para restaurar."</string>
-    <string name="memory_consolidate_group">"Organizar %1$d · %2$s · %3$s"</string>
+    <string name="memory_consolidate_group">"Organizar %1$d · %2$s"</string>
     <string name="memory_consolidate_review">"Revise este resumo de %1$d memórias. Mantenha detalhes úteis. Você pode restaurar as entradas originais depois. Se você editar o resumo, essas edições serão mantidas como uma memória desativada ao restaurar."</string>
     <string name="memory_review_digest">"Memória organizada"</string>
     <string name="memory_consolidated">"Memória consolidada"</string>
