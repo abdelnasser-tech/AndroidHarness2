@@ -252,7 +252,7 @@ object ContextHygiene {
         val totalChars = olderChars + exemptChars
         fun evictForByteCap(cap: Long): Int {
             if (totalChars <= cap) return 0
-            // Batch headroom: evict down to three quarters of the
+            // Batch headroom: evict down to about three quarters of the
             // cap, or every new screenshot past the cap would evict
             // one oldest image and rewrite the suffix every round.
             val target = cap / 4 * 3
@@ -272,7 +272,8 @@ object ContextHygiene {
             return count
         }
         var evictImages = (olderCount - maxImages).coerceAtLeast(0)
-        // Same headroom on the count cap: down to three quarters.
+        // Same headroom on the count cap: down to about three
+        // quarters (a 50 cap batches to 38).
         val countTarget = imagePressure.hardMaxImages -
             (imagePressure.hardMaxImages / 4).coerceAtLeast(1)
         evictImages = maxOf(evictImages,

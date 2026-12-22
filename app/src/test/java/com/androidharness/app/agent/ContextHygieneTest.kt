@@ -308,7 +308,8 @@ class ContextHygieneTest {
     @Test
     fun `hard provider cap evicts oldest once even mid-turn`() {
         // Meta-shaped cap: 50 images per request. 60 older images
-        // batch down to three quarters of the cap (38) oldest first,
+        // batch down to about three quarters of the cap (38, 76%)
+        // oldest first,
         // deferred or not, so the next appends do not evict one by
         // one; the boundary is stable on append and on DB reload.
         val pressure = ContextHygiene.ImagePressure(hardMaxImages = 50)
@@ -367,7 +368,7 @@ class ContextHygieneTest {
         val history = (1..10).map { imgTool(it) }
         val out = ContextHygiene.shrinkToolResults(history,
             imagePressure = ContextHygiene.ImagePressure(hardMaxImages = 4))
-        // Crossing the cap batches down to three quarters of it (3),
+        // Crossing the cap batches down to about three quarters (3),
         // and only those surviving images cost the allowance: the
         // seven evicted stamped refs cost nothing.
         assertEquals(3, out.sumOf { it.imageData.size })
@@ -379,7 +380,7 @@ class ContextHygieneTest {
     }
 
     @Test
-    fun `provider pressure caps match documented wire limits`() {
+    fun `provider pressure caps match documented counts and AH2 char policy`() {
         fun cfg(type: com.androidharness.app.llm.ProviderType, url: String) =
             com.androidharness.app.llm.ProviderConfig("id", "n", type, url, "m")
         val meta = ImagePressurePolicy.forRun(
@@ -394,6 +395,11 @@ class ContextHygieneTest {
             cfg(com.androidharness.app.llm.ProviderType.ANTHROPIC,
                 "https://api.anthropic.com"), 1_000_000, heapPressure = false)
         assertEquals(600, anthropic1m.hardMaxImages)
+        val anthropicUnknown = ImagePressurePolicy.forRun(
+            cfg(com.androidharness.app.llm.ProviderType.ANTHROPIC,
+                "https://api.anthropic.com"), 0, heapPressure = false)
+        assertEquals(100, anthropicUnknown.hardMaxImages)
+        assertEquals(24_000_000L, anthropicUnknown.hardMaxImageChars)
         val openai = ImagePressurePolicy.forRun(
             cfg(com.androidharness.app.llm.ProviderType.OPENAI_RESPONSES,
                 "https://api.openai.com/v1"), 1_000_000, heapPressure = false)
@@ -402,7 +408,16 @@ class ContextHygieneTest {
             cfg(com.androidharness.app.llm.ProviderType.GEMINI,
                 "https://generativelanguage.googleapis.com/v1beta"),
             1_000_000, heapPressure = false)
+        assertEquals(3_000, gemini.hardMaxImages)
         assertEquals(16_000_000L, gemini.hardMaxImageChars)
+        // Azure documented count is 50 (GPT-4o/GPT-4.1); the 16M
+        // char cap is AH2 policy, not a vendor limit.
+        val azure = ImagePressurePolicy.forRun(
+            cfg(com.androidharness.app.llm.ProviderType.OPENAI_COMPAT,
+                "https://example.openai.azure.com"), 1_000_000,
+            heapPressure = false)
+        assertEquals(50, azure.hardMaxImages)
+        assertEquals(16_000_000L, azure.hardMaxImageChars)
         val heap = ImagePressurePolicy.forRun(
             cfg(com.androidharness.app.llm.ProviderType.OPENAI_COMPAT,
                 "https://api.meta.ai/v1"), 1_000_000, heapPressure = true)

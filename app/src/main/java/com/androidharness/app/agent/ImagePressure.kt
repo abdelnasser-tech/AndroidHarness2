@@ -22,8 +22,11 @@ object ImageHeapPressure {
 }
 
 /**
- * Provider image limits, read from vendor docs Dec 22, 2026. These are
- * the only standing caps: below them images stay in the prefix
+ * Provider image caps. Count caps follow vendor docs checked
+ * Dec 22, 2026 where a count is documented; the base64-char caps
+ * are AH2 heap/cache policy, not vendor limits, and sit far under
+ * documented payload ceilings. These are the only standing caps:
+ * below them images stay in the prefix
  * indefinitely, because a kept image re-bills mostly at the cached
  * rate (about 1,024 estimate tokens) while one eviction batch
  * re-bills the whole suffix behind it uncached (about 188k tokens
@@ -50,23 +53,31 @@ internal object ImagePressurePolicy {
         relieveImages: Int = 0,
     ): ContextHygiene.ImagePressure {
         val host = config.baseUrl.trim().toHttpUrlOrNull()?.host.orEmpty()
-        // Meta vision docs: practical ceiling about 50 images per
-        // request, bounded by payload and context. Anthropic: 100 per
-        // request on 200k-context models, 600 otherwise, 32MB request
-        // size on standard endpoints. OpenAI: 1,500 images, 512MB
-        // payload; Azure OpenAI: 10 images per chat call. Gemini
-        // inline data: 20MB total request, thousands of files.
-        // Unknown gateways get the conservative Anthropic-shaped cap
-        // rather than assuming OpenAI-sized room.
+        // Documented count caps (vendor docs, Dec 22, 2026): Meta
+        // hard cap 50 images per request (over 50 returns 400). Anthropic: 100 per request on
+        // 200k-context models, 600 on larger-context models, 128MB
+        // request size on the first-party endpoint; unknown context
+        // (0) defaults to 100, since the model may be a 200k one.
+        // OpenAI: 1,500 images, 512MB payload. Azure OpenAI: 50
+        // images per request documented for GPT-4o/GPT-4.1; other
+        // Azure models are not distinguished here. Gemini: 3,000
+        // combined images/documents on standard text models, not a
+        // universal cap (image-generation models allow far fewer);
+        // the char policy cap binds long before the count for
+        // screenshot-sized images. Unknown gateways get the
+        // conservative Anthropic-shaped cap rather than assuming
+        // OpenAI-sized room.
+        // The char caps paired below are AH2 heap/cache policy, not
+        // vendor wire limits.
         val (maxImages, maxChars) = when {
             PromptCachePolicy.isMeta(config.baseUrl) ||
                 PromptCachePolicy.isMetaMessages(config.baseUrl) ->
                 50 to 24_000_000L
             host == "api.anthropic.com" ->
-                (if (contextTokens in 1..200_000) 100 else 600) to 24_000_000L
+                (if (contextTokens > 200_000) 600 else 100) to 24_000_000L
             host == "api.openai.com" -> 1_500 to 64_000_000L
             host.endsWith(".openai.azure.com") || host.contains("azure") ->
-                10 to 16_000_000L
+                50 to 16_000_000L
             config.type == ProviderType.GEMINI -> 3_000 to 16_000_000L
             config.type == ProviderType.ANTHROPIC -> 100 to 24_000_000L
             else -> 100 to 24_000_000L
