@@ -310,6 +310,58 @@ internal fun validCacheUsage(row: UsageEventEntity): Boolean = row.cacheReported
     row.inputTokens > 0 && row.cachedTokens in 0..row.inputTokens &&
     row.cacheWriteTokens in 0..(row.inputTokens - row.cachedTokens)
 
+/** Per-request denominator detail. Null when usage was not reported or is invalid. */
+internal data class CacheRequestDetail(
+    val totalInput: Long,
+    val cached: Long,
+    val notCached: Long,
+    val uncached: Long,
+    val cacheWrite: Long,
+    val appendedMessages: Int?,
+) {
+    val percentLabel: String get() = cachePercentage(cached, totalInput) + "%"
+}
+
+internal fun cacheRequestDetail(row: UsageEventEntity): CacheRequestDetail? {
+    if (!validCacheUsage(row)) return null
+    val appended = CacheDiagnostics.firstDiffComponents(row.firstDiff)
+        .firstNotNullOfOrNull { component ->
+            Regex("""append\(\+(\d+)\)""").matchEntire(component)?.groupValues?.get(1)?.toIntOrNull()
+        }
+    val notCached = row.inputTokens - row.cachedTokens
+    return CacheRequestDetail(
+        totalInput = row.inputTokens,
+        cached = row.cachedTokens,
+        notCached = notCached,
+        uncached = notCached - row.cacheWriteTokens,
+        cacheWrite = row.cacheWriteTokens,
+        appendedMessages = appended,
+    )
+}
+
+internal fun cacheTokenCount(value: Long): String = String.format(Locale.US, "%,d", value)
+
+/**
+ * Full per-request numbers, shown beside the existing explanation, never
+ * instead of it. Providers do not report appended-batch tokens separately,
+ * so on an append-only row the uncached count is named as the new-batch
+ * proxy, with its rounding and tail caveat, not as a measured batch size.
+ */
+internal fun cacheRequestDetailLine(row: UsageEventEntity): String? {
+    val d = cacheRequestDetail(row) ?: return null
+    val base = "${cacheTokenCount(d.cached)} of ${cacheTokenCount(d.totalInput)} input tokens " +
+        "cached (${d.percentLabel} this request) · ${cacheTokenCount(d.notCached)} not cached: " +
+        "${cacheTokenCount(d.uncached)} uncached, ${cacheTokenCount(d.cacheWrite)} cache write"
+    val appended = d.appendedMessages ?: return base
+    return base + " · appended +$appended messages; appended tokens are not reported " +
+        "separately, so the uncached count is the new-batch proxy (new output and " +
+        "tool results, plus cache-block rounding at the tail)"
+}
+
+/** Last headline request percent, or null when that row did not report usage. */
+internal fun lastCacheRequestDetail(rows: List<UsageEventEntity>): CacheRequestDetail? =
+    headlineCacheRows(rows).lastOrNull()?.let(::cacheRequestDetail)
+
 /**
  * Rows the headline hit rate describes: main-class rows when the turn has
  * any, so compaction, subagent, and vision usage cannot drag the headline
@@ -529,6 +581,14 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
                     LaunchedEffect(target) { meter.animateTo(target, spring(dampingRatio = 0.75f, stiffness = 90f)) }
                     com.androidharness.app.ui.common.AppLinearProgressIndicator(progress = { meter.value }, modifier = Modifier.fillMaxWidth(),
                         color = if (summary.cached > 0) successColor else scheme.error, trackColor = scheme.surfaceContainerHighest)
+                    lastCacheRequestDetail(rows)?.let { last ->
+                        Text("Cumulative this turn: " +
+                            (if (summary.rate == null) "unavailable" else cachePercentage(summary.cached, summary.input) + "%") +
+                            " · Last request: ${last.percentLabel} " +
+                            "(${cacheTokenCount(last.cached)} of ${cacheTokenCount(last.totalInput)} input tokens cached, " +
+                            "${cacheTokenCount(last.notCached)} not cached)",
+                            style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                    }
                     if (running) Text(uiContext.getString(R.string.ui_last_completed_request, (indicator.label).toString()),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     val costLabel = uiContext.getString(R.string.ui_input_cost_this_turn)
@@ -554,7 +614,7 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
                             "vision and other auxiliary requests are labeled below and " +
                             "counted in cost, not in the headline hit rate.",
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                    if (rows.size > 1) rows.forEachIndexed { i, r -> CacheRequestRow(i, r, successColor) }
+                    rows.forEachIndexed { i, r -> CacheRequestRow(i, r, successColor) }
                 }
             }
         }
@@ -616,6 +676,9 @@ private fun CacheRequestRow(index: Int, row: UsageEventEntity, success: androidx
         Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(scheme.surfaceContainerHighest)) {
             if (valid) Box(Modifier.fillMaxHeight().fillMaxWidth(fill.value.coerceIn(0f, 1f)).clip(CircleShape)
                 .background(if (row.cachedTokens > 0) success else scheme.error))
+        }
+        cacheRequestDetailLine(row)?.let { detail ->
+            Text(detail, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
         }
         cacheMissReason(row)?.let { reason ->
             Text(reason, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)

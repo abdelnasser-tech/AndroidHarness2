@@ -282,4 +282,57 @@ class CacheUsageTest {
         val saved = free.copy(inputPrice = 0.05, cacheReadPrice = 0.01, cacheWritePrice = 0.05)
         assertEquals(0.05, cachePricesFor(saved)!!.input, 0.0)
     }
+
+    @Test fun `per request detail shows denominator uncached writes and percent`() {
+        val d = cacheRequestDetail(row(201234, 179700, writes = 1000))!!
+        assertEquals(201234, d.totalInput)
+        assertEquals(21534, d.notCached)
+        assertEquals(20534, d.uncached)
+        assertEquals(1000, d.cacheWrite)
+        assertEquals("89.3%", d.percentLabel)
+        assertNull(d.appendedMessages)
+        val line = cacheRequestDetailLine(row(201234, 179700, writes = 1000))!!
+        assertTrue(line.contains("179,700 of 201,234 input tokens cached (89.3% this request)"))
+        assertTrue(line.contains("21,534 not cached: 20,534 uncached, 1,000 cache write"))
+        // Cold zero is real and shown, full hit is exactly 100.
+        assertEquals("0%", cacheRequestDetail(row(100, 0))!!.percentLabel)
+        assertEquals("100%", cacheRequestDetail(row(100, 100))!!.percentLabel)
+        assertEquals(0, cacheRequestDetail(row(100, 100))!!.notCached)
+    }
+
+    @Test fun `append detail names message count and uncached as proxy not measured batch`() {
+        val r = row(200000, 180000).copy(firstDiff = "append(+3)", cacheClass = "main")
+        assertEquals(3, cacheRequestDetail(r)!!.appendedMessages)
+        val line = cacheRequestDetailLine(r)!!
+        assertTrue(line.contains("appended +3 messages"))
+        assertTrue(line.contains("appended tokens are not reported separately"))
+        assertTrue(line.contains("uncached count is the new-batch proxy"))
+        // Composite diffs still find the append count.
+        val composite = row(200000, 180000).copy(firstDiff = "firstRequestRestart+append(+2)")
+        assertEquals(2, cacheRequestDetail(composite)!!.appendedMessages)
+    }
+
+    @Test fun `missing or invalid usage omits detail instead of fake zeros`() {
+        assertNull(cacheRequestDetail(row(100, 80, reported = false)))
+        assertNull(cacheRequestDetailLine(row(100, 80, reported = false)))
+        assertNull(cacheRequestDetail(row(0, 0)))
+        assertNull(cacheRequestDetail(row(100, 101)))
+        assertNull(cacheRequestDetail(row(100, 80, writes = 30)))
+        // Legacy row without diagnostics still gets its numbers.
+        val legacy = cacheRequestDetailLine(row(1000, 900))!!
+        assertTrue(legacy.contains("900 of 1,000"))
+        assertFalse(legacy.contains("appended"))
+    }
+
+    @Test fun `last request detail follows headline rows and never reuses stale hit`() {
+        val rows = listOf(
+            row(1000, 500).copy(cacheClass = "main"),
+            row(2000, 1900).copy(cacheClass = "main"),
+            row(5000, 0).copy(cacheClass = "compaction"),
+        )
+        assertEquals("95%", lastCacheRequestDetail(rows)!!.percentLabel)
+        val unreportedLast = listOf(row(1000, 900), row(1000, 0, reported = false))
+        assertNull(lastCacheRequestDetail(unreportedLast))
+        assertNull(lastCacheRequestDetail(emptyList()))
+    }
 }
