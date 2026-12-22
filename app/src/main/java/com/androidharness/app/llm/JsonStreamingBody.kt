@@ -128,8 +128,9 @@ private fun jsonStringByteLength(value: String): Long {
                 i++
                 4L
             }
-            // Lone surrogates encode as the 3-byte replacement character
-            // in okio's writeUtf8, matching String.toByteArray(UTF_8).
+            // Lone surrogates encode as a 1-byte '?' in okio's
+            // writeUtf8, matching String.toByteArray(UTF_8).
+            c.isSurrogate() -> 1L
             else -> 3L
         }
         i++
@@ -149,6 +150,7 @@ private fun utf8ByteLength(value: String): Long {
                 i++
                 4L
             }
+            c.isSurrogate() -> 1L
             else -> 3L
         }
         i++
