@@ -98,7 +98,7 @@ class SessionRepository(
      * tool-call JSON of the ENTIRE session (O(n) per commit, O(n²) per run).
      * Bounded across open chats so browsing old history cannot retain it all.
      */
-    private class CachedMessage(val toolCallsJson: String, val generationJson: String,
+    private class CachedMessage(val toolCallsJson: String?, val generationJson: String?,
         val message: ChatMessage, val weightChars: Int)
     // Bounded by retained characters, not entry count: 512 entries of
     // near-250k-char tool results would retain over 100M chars and OOM a
@@ -1013,7 +1013,7 @@ class SessionRepository(
     private fun MessageEntity.toChatMessageCached(): ChatMessage = synchronized(messageCache) {
         messageCache[id]?.takeIf { it.toolCallsJson == toolCallsJson && it.generationJson == generationJson }?.message
             ?: toChatMessage().also { decoded ->
-                val weight = text.length + thinking.length + toolCallsJson.length + generationJson.length +
+                val weight = text.length + thinking.length + (toolCallsJson?.length ?: 0) + (generationJson?.length ?: 0) +
                     imagesJson.length + (artifactJson?.length ?: 0)
                 messageCache.remove(id)?.let { messageCacheChars -= it.weightChars }
                 if (weight <= MAX_MESSAGE_CACHE_CHARS) {
