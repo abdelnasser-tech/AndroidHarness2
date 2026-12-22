@@ -116,6 +116,74 @@ class ContextHygieneTest {
     }
 
     @Test
+    fun `stale thresholds scale with the context window`() {
+        // Legacy pair for unknown and small windows.
+        assertEquals(120_000L, ContextHygiene.staleHighWaterChars(0))
+        assertEquals(120_000L, ContextHygiene.staleHighWaterChars(128_000))
+        // 1M window: 600k high, 200k low, one 400k span per batch.
+        assertEquals(600_000L, ContextHygiene.staleHighWaterChars(1_000_000))
+        assertEquals(200_000L, ContextHygiene.staleLowWaterChars(1_000_000))
+        // Capped so stale output stays bounded on huge windows.
+        assertEquals(800_000L, ContextHygiene.staleHighWaterChars(4_000_000))
+        // The device shape: eight 20k dumps crossed the old 120k mark
+        // and batched twice in three requests. At 1M context the same
+        // history rewrites nothing.
+        val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
+            ChatMessage(role = Role.TOOL, text = "keep-$i", toolCallId = "n$i", toolName = "grep")
+        }
+        val history = (1..8).map { dump(it) } + recent
+        val scaled = ContextHygiene.shrinkToolResults(history, contextTokens = 1_000_000)
+        assertEquals(0, scaled.count { it.text.contains("truncated") })
+        assertEquals(history.map { it.text }, scaled.map { it.text })
+    }
+
+    @Test
+    fun `mid-turn truncation defers to the boundary below the hard ceiling`() {
+        val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
+            ChatMessage(role = Role.TOOL, text = "keep-$i", toolCallId = "n$i", toolName = "grep")
+        }
+        // Crosses the legacy high water mark, far below 3x it: a
+        // deferred mid-turn pass rewrites nothing, the boundary pass
+        // runs the batch once.
+        val history = (1..8).map { dump(it) } + recent
+        val midTurn = ContextHygiene.shrinkToolResults(history, deferToolTruncation = true)
+        assertEquals(0, midTurn.count { it.text.contains("truncated") })
+        val boundary = ContextHygiene.shrinkToolResults(midTurn)
+        assertEquals(5, boundary.count { it.text.contains("truncated") })
+        // Past the hard ceiling the batch runs even mid-turn, so one
+        // very long turn stays bounded.
+        val huge = (1..30).map { dump(it) } + recent
+        val forced = ContextHygiene.shrinkToolResults(huge, deferToolTruncation = true)
+        assertTrue(forced.count { it.text.contains("truncated") } > 0)
+    }
+
+    @Test
+    fun `current turn results and tool_search schemas are never shrunk`() {
+        val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
+            ChatMessage(role = Role.TOOL, text = "keep-$i", toolCallId = "n$i", toolName = "grep")
+        }
+        // Eight dumps after the latest user message are current-turn
+        // work the model is still acting on: eligible only next turn.
+        val currentTurn = listOf(ChatMessage(Role.USER, "do the thing")) +
+            (1..8).map { dump(it) } + recent
+        val out = ContextHygiene.shrinkToolResults(currentTurn)
+        assertEquals(0, out.count { it.text.contains("truncated") })
+        // Next turn the same dumps are stale and batch at the boundary.
+        val nextTurn = ContextHygiene.shrinkToolResults(
+            currentTurn + ChatMessage(Role.ASSISTANT, "done") +
+                ChatMessage(Role.USER, "next thing"))
+        assertEquals(5, nextTurn.count { it.text.contains("truncated") })
+        // A tool_search result carries loaded schemas; truncating it
+        // would cut the definition the model calls from.
+        val schemaResult = ChatMessage(role = Role.TOOL,
+            text = "Loaded tools: git_log\n" + "s".repeat(200_000),
+            toolCallId = "ts1", toolName = "tool_search")
+        val withSchema = listOf(schemaResult) + (1..8).map { dump(it) } + recent
+        val shrunk = ContextHygiene.shrinkToolResults(withSchema)
+        assertEquals(schemaResult.text, shrunk.first().text)
+    }
+
+    @Test
     fun `newest tool batch is never shrunk however large`() {
         val calls = (1..10).map { com.androidharness.app.core.ToolCallData("b$it", "shell", "{}") }
         val batch = calls.map {

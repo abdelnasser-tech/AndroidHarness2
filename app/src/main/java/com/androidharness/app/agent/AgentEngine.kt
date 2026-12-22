@@ -523,7 +523,9 @@ class AgentEngine(
             // mid-turn it would rewrite early history and bust the warm
             // prefix, so later rounds defer past a hard ceiling.
             val shrunk = ContextHygiene.shrinkToolResults(working,
-                deferImageEviction = iterations > 1)
+                deferImageEviction = iterations > 1,
+                contextTokens = maxContextTokens,
+                deferToolTruncation = iterations > 1)
             val hygieneLabel = CachePrefixLogger.hygieneChangeLabel(working, shrunk)
             working.clear()
             working.addAll(shrunk)
@@ -1666,8 +1668,12 @@ class AgentEngine(
         // The persisted snapshot merges this round's available tools
         // append-only: exact attached schemas and order survive turns and
         // restarts, unavailable tools stay as execution-gated stubs, and
-        // new tools (late MCP servers included) only append. The full
-        // registry still runs a deferred tool the model calls directly.
+        // new tools (late MCP servers included) never append to the
+        // attached list: they load through tool_search, whose result
+        // carries the schema at the end of history, and the full
+        // registry then runs the loaded tool the model calls directly.
+        // Appending a schema to the tool list would sit before every
+        // message in the prefix and discard the cached history.
         val snapshot = if (!agentContextEnabled) null else toolSchemaSnapshots.resolve(
             sessionId = sessionId,
             chat = conversation.isChat,
@@ -1683,7 +1689,10 @@ class AgentEngine(
         // tool_search stays registered while deferral is active, even once every tool is loaded,
         // matching its schema staying attached for prompt-cache prefix stability.
         val requestRegistry = if (snapshot == null || !settings.deferTools || !snapshot.deferralActive) roundRegistry
-            else roundRegistry.withExtra(listOf(com.androidharness.app.tools.ToolSearchTool(snapshot.deferred)))
+            else roundRegistry.withExtra(listOf(com.androidharness.app.tools.ToolSearchTool(
+                snapshot.deferred,
+                alreadyLoaded = DeferredTools.loadedWithSchema(working),
+            )))
         val stableSections = if (!agentContextEnabled) emptyList() else listOf(
             "environment" to runtimeEnvironment(workspace, sessionId, mode, effectiveMode, tools, conversation.isChat),
             "deferred-tools" to (snapshot?.index ?: ""),

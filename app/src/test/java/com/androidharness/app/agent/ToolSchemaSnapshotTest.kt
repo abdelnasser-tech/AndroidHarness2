@@ -19,8 +19,13 @@ class ToolSchemaSnapshotTest {
     private fun schema(name: String, description: String = "Does $name things. More detail.") =
         ToolSchema(name, description, JsonObject(emptyMap()))
 
+    // Deferrable schemas are huge so the catalog exceeds the preload
+    // ceiling and actually defers instead of attaching in full.
     private val base = listOf("read_file", "shell", "git_diff", "git_log", "github_api")
-        .map { schema(it) }
+        .map { name ->
+            if (name in setOf("read_file", "shell")) schema(name)
+            else schema(name, "Does $name things. More detail. " + "x".repeat(50_000))
+        }
 
     private fun tempDir(): File = Files.createTempDirectory("tool-snapshot-test").toFile()
 
@@ -61,7 +66,7 @@ class ToolSchemaSnapshotTest {
         val params = Json.parseToJsonElement(
             """{"z":1.0,"a":{"y":1e3,"b":"x\ny"},"type":"object"}""",
         ).jsonObject
-        val original = ToolSchema("git_log", "Original description.", params)
+        val original = ToolSchema("git_log", "Original description. " + "x".repeat(50_000), params)
         val candidates = base.map { if (it.name == "git_log") original else it }
         resolve(ToolSchemaSnapshotStore(dir), candidates = candidates)
 
@@ -72,23 +77,28 @@ class ToolSchemaSnapshotTest {
             ToolSchemaSnapshotStore(dir), candidates = changed,
             loaded = listOf("git_log"), searchLoaded = listOf("git_log"),
         )
-        val attached = after.attached.first { it.name == "git_log" }
-        assertEquals("Original description.", attached.description)
-        assertEquals(params.toString(), attached.parametersJson.toString())
+        // Loading never attaches; the exact schema survives in the
+        // deferred set tool_search returns from.
+        assertFalse("git_log" in names(after.attached))
+        val deferred = after.deferred.first { it.name == "git_log" }
+        assertTrue(deferred.description.startsWith("Original description."))
+        assertEquals(params.toString(), deferred.parametersJson.toString())
     }
 
     @Test
-    fun `unavailable loaded tool stays attached as a gated stub forever`() {
+    fun `loaded tool never attaches and unavailable stays gated forever`() {
         val dir = tempDir()
         val store = ToolSchemaSnapshotStore(dir)
         resolve(store)
         val loadedResult = resolve(
             store, loaded = listOf("git_log"), searchLoaded = listOf("git_log"),
         )
-        assertEquals(
-            listOf("read_file", "shell", "tool_search", "git_log"),
-            names(loadedResult.attached),
-        )
+        // Frozen attached list: the load appended nothing before the
+        // history, and the loaded tool is executable by name.
+        assertEquals(listOf("read_file", "shell", "tool_search"), names(loadedResult.attached))
+        assertFalse("git_log" in loadedResult.blockedTools)
+        // An unloaded deferred tool is gated until tool_search loads it.
+        assertTrue(first.blockedTools.getValue("git_log").contains("tool_search"))
 
         // The tool vanishes and its live schema would differ if it returned.
         val gone = resolve(
@@ -97,8 +107,8 @@ class ToolSchemaSnapshotTest {
             loaded = listOf("git_log"), searchLoaded = listOf("git_log"),
         )
         assertEquals(names(loadedResult.attached), names(gone.attached))
-        assertEquals("Does git_log things. More detail.",
-            gone.attached.first { it.name == "git_log" }.description)
+        assertTrue(gone.deferred.first { it.name == "git_log" }.description
+            .startsWith("Does git_log things. More detail."))
         assertTrue(gone.blockedTools.getValue("git_log").contains("unavailable"))
         assertTrue(gone.blockedTools.getValue("shell").contains("unavailable"))
         assertFalse("tool_search" in gone.blockedTools)
@@ -113,7 +123,7 @@ class ToolSchemaSnapshotTest {
     }
 
     @Test
-    fun `new core appends and new deferred appends to the index`() {
+    fun `new tools join the deferred index and never append to the attached list`() {
         val dir = tempDir()
         val store = ToolSchemaSnapshotStore(dir)
         val first = resolve(store)
@@ -121,35 +131,38 @@ class ToolSchemaSnapshotTest {
             store,
             candidates = base + schema("ask_user") + schema("alarm_set"),
         )
-        // ask_user is core but appends at the end, never inserts sorted.
-        assertEquals(names(first.attached) + "ask_user", names(grown.attached))
-        // alarm_set appends one index line; earlier index bytes are a prefix.
+        // ask_user is core but the attached list is frozen; it loads
+        // through tool_search like everything newly appearing.
+        assertEquals(names(first.attached), names(grown.attached))
+        // New tools append index lines; earlier index bytes are a prefix.
         assertTrue(grown.index.startsWith(first.index))
+        assertTrue(grown.index.contains("- ask_user: Does ask_user things."))
         assertTrue(grown.index.trimEnd().endsWith("- alarm_set: Does alarm_set things."))
         assertEquals(
-            listOf("git_diff", "git_log", "github_api", "alarm_set"),
+            listOf("git_diff", "git_log", "github_api", "alarm_set", "ask_user"),
             names(grown.deferred),
         )
     }
 
     @Test
-    fun `loaded tools append in first use order`() {
+    fun `repeated loads in one turn never change the attached list`() {
         val store = ToolSchemaSnapshotStore(tempDir())
-        resolve(store)
-        val result = resolve(
-            store,
-            loaded = listOf("git_log", "git_diff"),
-            searchLoaded = listOf("git_log", "git_diff"),
-        )
-        assertEquals(
-            listOf("read_file", "shell", "tool_search", "git_log", "git_diff"),
-            names(result.attached),
-        )
-        assertEquals(listOf("github_api"), names(result.deferred))
+        val first = resolve(store)
+        // Device evidence: deferred loads happened at Req10 and again
+        // at Req13 in one turn, each append discarding cached history.
+        var result = first
+        for (loaded in listOf(listOf("git_log"), listOf("git_log", "git_diff"),
+            listOf("git_log", "git_diff", "github_api"))) {
+            result = resolve(store, loaded = loaded, searchLoaded = loaded)
+            assertEquals(names(first.attached), names(result.attached))
+            assertEquals(first.index, result.index)
+        }
+        assertEquals(listOf("git_diff", "git_log", "github_api"), names(result.deferred))
+        assertTrue(result.blockedTools.isEmpty())
     }
 
     @Test
-    fun `unavailable deferred tool loads its exact schema as a stub`() {
+    fun `unavailable deferred tool keeps its exact schema gated in the deferred set`() {
         val store = ToolSchemaSnapshotStore(tempDir())
         val first = resolve(store)
         val result = resolve(
@@ -157,7 +170,7 @@ class ToolSchemaSnapshotTest {
             candidates = base.filter { it.name != "git_log" },
             loaded = listOf("git_log"), searchLoaded = listOf("git_log"),
         )
-        assertEquals(names(first.attached) + "git_log", names(result.attached))
+        assertEquals(names(first.attached), names(result.attached))
         assertTrue("git_log" in result.blockedTools)
         assertEquals(first.index, result.index)
     }
@@ -188,14 +201,15 @@ class ToolSchemaSnapshotTest {
     }
 
     @Test
-    fun `loaded tool with no surviving schema gets a permanent stub on upgrade`() {
+    fun `loaded tool with no surviving schema gets a gated stub in the deferred set`() {
         val store = ToolSchemaSnapshotStore(tempDir())
         val result = resolve(
             store,
             loaded = listOf("mcp__gone__tool"),
             searchLoaded = listOf("mcp__gone__tool"),
         )
-        assertTrue("mcp__gone__tool" in names(result.attached))
+        assertFalse("mcp__gone__tool" in names(result.attached))
+        assertTrue("mcp__gone__tool" in names(result.deferred))
         assertTrue("mcp__gone__tool" in result.blockedTools)
         assertTrue(result.index.contains("- mcp__gone__tool:"))
         // A direct call of an unknown name earns no stub.
@@ -213,7 +227,10 @@ class ToolSchemaSnapshotTest {
         val store = ToolSchemaSnapshotStore(dir)
         resolve(store, chat = false)
         val chatTools = listOf("web_search", "recent_chats", "github_api", "github_file", "github_search")
-            .map { schema(it) }
+            .map { name ->
+                if (name in setOf("web_search", "recent_chats")) schema(name)
+                else schema(name, "Does $name things. " + "x".repeat(50_000))
+            }
         val chat = resolve(store, chat = true, candidates = chatTools)
         assertEquals(listOf("recent_chats", "tool_search", "web_search"), names(chat.attached))
         assertEquals(2, store.diskFileCount())
@@ -233,7 +250,8 @@ class ToolSchemaSnapshotTest {
         val first = resolve(store)
         assertEquals(listOf("read_file", "shell", "tool_search"), names(first.attached))
         val grown = resolve(store, candidates = base + schema("ask_user"))
-        assertEquals(names(first.attached) + "ask_user", names(grown.attached))
+        assertEquals(names(first.attached), names(grown.attached))
+        assertTrue("ask_user" in names(grown.deferred))
         assertEquals("""{"version":99,"future":true}""", file.readText())
     }
 
@@ -281,6 +299,26 @@ class ToolSchemaSnapshotTest {
         )
         assertEquals("Does git_log things. More detail.",
             result.attached.first { it.name == "git_log" }.description)
+    }
+
+    @Test
+    fun `feasible catalog preloads frozen and later tools defer`() {
+        val store = ToolSchemaSnapshotStore(tempDir())
+        val small = listOf("read_file", "shell", "git_log").map { schema(it) }
+        val first = resolve(store, candidates = small)
+        assertEquals(listOf("git_log", "read_file", "shell", "tool_search"), names(first.attached))
+        assertTrue(first.deferred.isEmpty())
+        assertEquals("", first.index)
+        // A tool appearing later never appends; it joins the index and
+        // is gated until tool_search loads it.
+        val grown = resolve(store, candidates = small + schema("alarm_set"))
+        assertEquals(names(first.attached), names(grown.attached))
+        assertEquals(listOf("alarm_set"), names(grown.deferred))
+        assertTrue(grown.blockedTools.getValue("alarm_set").contains("tool_search"))
+        val loaded = resolve(store, candidates = small + schema("alarm_set"),
+            loaded = listOf("alarm_set"), searchLoaded = listOf("alarm_set"))
+        assertEquals(names(first.attached), names(loaded.attached))
+        assertFalse("alarm_set" in loaded.blockedTools)
     }
 
     @Test

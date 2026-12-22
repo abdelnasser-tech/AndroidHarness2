@@ -6,12 +6,25 @@ import com.androidharness.app.llm.ToolSchema
 import com.androidharness.app.tools.ToolSearchTool
 
 /**
- * Keeps rarely used tool schemas out of a request until the model asks for them. Core
- * tools always go out in full; every other tool is named in the prompt with one line and
- * gets its schema attached once tool_search loads it or the model calls it. What counts
- * as loaded is read from the conversation itself and the resulting split is persisted
- * per session by [ToolSchemaSnapshotStore], so it survives restarts and only grows,
- * which keeps the attached tool list a stable prefix for provider prompt caches.
+ * Keeps rarely used tool schemas out of a request until the model asks for them, without
+ * ever changing the attached tool list mid-conversation. The tool list sits before every
+ * message in the provider prefix, so appending a loaded schema there discards the cached
+ * history after it (device evidence: 82,164 cached tokens fell to 16,244 on the request
+ * after a deferred load). Instead the attached list is frozen at the first request:
+ *
+ * - A feasible catalog (at most [PRELOAD_MAX_TOOLS] deferrable tools and
+ *   [PRELOAD_MAX_CHARS] wire chars, roughly 30k tokens) preloads in full plus tool_search.
+ *   The schemas bill at the cached rate and no load can ever bust the prefix.
+ * - A larger catalog attaches core tools plus tool_search only. Every other tool is named
+ *   in the prompt with one line; tool_search returns its full schema in the tool result,
+ *   appended at the end of history where it joins the cached prefix without rewriting it,
+ *   and the model then calls the loaded tool by name through the full registry. This is
+ *   the same append-at-the-end shape provider tool-search features use.
+ *
+ * What counts as loaded is read from the conversation itself and the split is persisted
+ * per session by [ToolSchemaSnapshotStore], so it survives restarts. Tools that appear
+ * later never append to the attached list either; they join the deferred index and load
+ * through tool_search the same way.
  */
 internal object DeferredTools {
     private val CODE_CORE = setOf(
@@ -26,9 +39,14 @@ internal object DeferredTools {
     )
 
     /** Below this count and size, the index and the extra step cost more than the schemas they save. */
-    internal const val MIN_DEFERRED = 3
-    /** Two huge MCP schemas can outweigh three small ones; defer by bytes too, about 1,500 tokens. */
-    internal const val MIN_DEFERRED_CHARS = 6_000
+    /**
+     * Preload ceiling for the deferrable catalog. Below it, attaching every schema from
+     * the first request costs only cached-rate tokens and removes every load-time prefix
+     * bust; above it (hundreds of MCP tools) the catalog itself would crowd the window,
+     * so schemas load through tool_search results instead.
+     */
+    internal const val PRELOAD_MAX_TOOLS = 96
+    internal const val PRELOAD_MAX_CHARS = 120_000
     private const val SUMMARY_CHARS = 72
 
     /** [index] is byte-stable across loads: it lists every deferrable tool, loaded or not. */
@@ -64,6 +82,24 @@ internal object DeferredTools {
     }
 
     /**
+     * Loaded names whose full schema is actually in the visible history.
+     * Older builds loaded by attaching the schema instead, so their
+     * tool_search results name the tool without carrying its schema;
+     * those must load again to get the schema into history, and the
+     * already-loaded short-circuit must not suppress that.
+     */
+    fun loadedWithSchema(history: List<ChatMessage>): Set<String> {
+        val names = LinkedHashSet<String>()
+        for (m in history) {
+            if (m.role == Role.TOOL && m.toolName == ToolSearchTool.NAME &&
+                m.text.contains("\n  parameters:")) {
+                names += ToolSearchTool.loadedNames(m.text)
+            }
+        }
+        return names
+    }
+
+    /**
      * [tools] is the full sorted schema list for the round. Core tools keep that order and
      * loaded tools follow in first-use order, so loading one only appends to the list.
      */
@@ -73,22 +109,23 @@ internal object DeferredTools {
     /** [split] with the loaded names already read from the conversation. */
     fun splitLoaded(tools: List<ToolSchema>, loadedNames: List<String>, chat: Boolean): Split {
         val (core, rest) = tools.partition { isCore(it.name, chat) }
-        val loaded = loadedNames
-        // Hysteresis: once this conversation has loaded a deferred tool, deferral stays on even
-        // if the deferrable set later shrinks below MIN_DEFERRED (MCP server gone, mode change).
-        // Flipping back to the all-attached scheme would reorder the whole tool list and break
-        // the prompt cache prefix. Decided on what could be deferred, not on what is left.
-        // Trigger on count or wire size (6000 chars), decided on what could
-        // be deferred so loading tools never reorders the list.
-        val active = rest.size >= MIN_DEFERRED || rest.sumOf { it.wireChars } >= MIN_DEFERRED_CHARS ||
-            rest.any { it.name in loaded }
-        if (!active) return Split(tools, emptyList())
-        val (now, deferred) = rest.partition { it.name in loaded }
-        val order = loaded.withIndex().associate { it.value to it.index }
-        // tool_search stays attached even after the last deferred tool loads; removing it
-        // would delete a schema from the middle of the head and break the cached prefix.
+        // tool_search is always attached when deferral is enabled, even
+        // when the whole catalog preloads or nothing is deferrable yet:
+        // a tool that appears later must load through it, and appending
+        // tool_search then would bust the cached history just the same.
         val head = (core + ToolSearchTool.SCHEMA).sortedBy { it.name }
-        return Split(head + now.sortedBy { order[it.name] ?: Int.MAX_VALUE }, deferred, index(rest))
+        val preload = rest.size <= PRELOAD_MAX_TOOLS &&
+            rest.sumOf { it.wireChars } <= PRELOAD_MAX_CHARS
+        if (preload) {
+            // Whole catalog attached from the first request, sorted so
+            // the order is deterministic. Loaded names change nothing:
+            // the list is already complete and frozen.
+            return Split((head + rest).sortedBy { it.name }, emptyList())
+        }
+        // Large catalog: core plus tool_search only, forever. Loaded
+        // tools do not append; their schemas already arrived in the
+        // tool_search result at the end of history.
+        return Split(head, rest, index(rest))
     }
 
     /** The prompt section that tells the model which tools exist without their schemas. */
@@ -104,9 +141,10 @@ internal object DeferredTools {
      */
     fun indexOrdered(deferred: List<ToolSchema>): String = if (deferred.isEmpty()) "" else buildString {
         append("\n## Deferred tools\n")
-        append("These tools are available; a schema attaches once loaded and stays attached. Before calling one that is not attached yet, load it with ")
-        append(ToolSearchTool.NAME).append(" using query \"select:name\" (several names comma separated, or keywords). ")
-        append("A loaded tool stays attached for the rest of this conversation. When a task clearly needs several, load them in one call.\n")
+        append("These tools are available but their schemas are not attached. Before calling one, load it with ")
+        append(ToolSearchTool.NAME).append(" using query \"select:name\" (several names comma separated, or keywords); ")
+        append("the result carries its full schema, and you then call it by its exact name. ")
+        append("A loaded tool stays callable for the rest of this conversation. When a task clearly needs several, load them in one call.\n")
         deferred.forEach { append("- ").append(it.name).append(": ").append(summary(it.description)).append('\n') }
     }
 

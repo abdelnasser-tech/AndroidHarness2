@@ -45,6 +45,38 @@ object ContextHygiene {
     const val STALE_LOW_WATER_CHARS = 40_000L
 
     /**
+     * Context-scaled stale thresholds. The fixed 120k/40k pair is only
+     * about 30k tokens: in a 1M-token chat a few large shell dumps age
+     * out of the recent window and cross an 80k-char span every couple
+     * of rounds, so batches fired twice in three requests on device
+     * (Req9 and Req11) and each rewrite discarded most of the warm
+     * history. Scale the high water mark with the window instead:
+     * about 0.6 chars per context token (600k chars, roughly 150k
+     * tokens, at 1M), floored at the legacy pair for small or unknown
+     * windows and capped so a huge window still bounds stale output.
+     * The low mark is a third of high, so one batch removes about
+     * 400k chars at 1M and the next cannot fire until that much new
+     * stale excess has actually accumulated. Compaction at the ratio
+     * threshold normally folds the chat before hygiene needs to run
+     * at all on large windows, which is the cache-cheapest outcome.
+     */
+    fun staleHighWaterChars(contextTokens: Int): Long =
+        if (contextTokens <= 0) STALE_HIGH_WATER_CHARS
+        else (contextTokens.toLong() * 3 / 5).coerceIn(STALE_HIGH_WATER_CHARS, 800_000L)
+
+    fun staleLowWaterChars(contextTokens: Int): Long =
+        staleHighWaterChars(contextTokens) / 3
+
+    /**
+     * Mid-turn hard ceiling as a multiple of the high water mark.
+     * Below it a deferred (mid-turn) pass never truncates: the batch
+     * waits for the turn boundary or compaction instead of rewriting
+     * the prefix the current turn is actively reusing. Past it the
+     * quantized batch still runs so one very long turn stays bounded.
+     */
+    const val STALE_HARD_WATER_MULTIPLE = 3L
+
+    /**
      * Older images evict in whole batches of this many beyond the quota.
      * Raised from 4, then 8: eviction rewrites the prefix from the
      * evicted image on (device evidence: one mid-turn batch dropped
@@ -112,6 +144,14 @@ object ContextHygiene {
          * An explicit zero budget still evicts immediately.
          */
         deferImageEviction: Boolean = false,
+        /** Model context window in tokens, 0 when unknown. Scales stale thresholds. */
+        contextTokens: Int = 0,
+        /**
+         * True for rounds after the first in a turn: stale truncation
+         * is deferred to the turn boundary or compaction unless the
+         * hard ceiling is passed, mirroring image eviction.
+         */
+        deferToolTruncation: Boolean = false,
     ): List<ChatMessage> {
         // Working bytes must equal DB bytes: a tool result longer than
         // the storage cap is clamped in the DB, so clamp it here too,
@@ -143,9 +183,25 @@ object ContextHygiene {
         // newest batch and the most recent results are never stale.
         val toolIndices = history.indices.filter { history[it].role == Role.TOOL }
         val recentIndices = toolIndices.takeLast(recentFull.coerceAtLeast(0)).toSet()
-        val staleIndices = toolIndices.filter { it !in recentIndices && !isExempt(it) }
+        // Results from the current turn (after the latest user message)
+        // are never stale: the model is still acting on them, and
+        // shrinking them mid-turn rewrites the warm prefix for output
+        // it may need verbatim. They become eligible next turn, when
+        // the batch can run once at the boundary. Steering messages
+        // are user-role too, so the mid-turn deferral below is the
+        // guard there. tool_search results carry loaded schemas the
+        // model calls from, so they are never truncated either.
+        val lastUser = history.indexOfLast { it.role == Role.USER }
+        val staleIndices = toolIndices.filter {
+            it !in recentIndices && !isExempt(it) &&
+                (lastUser < 0 || it < lastUser) &&
+                history[it].toolName != com.androidharness.app.tools.ToolSearchTool.NAME
+        }
         val staleExcess = staleIndices.sumOf { staleExcessChars(history[it], maxChars) }
-        val removal = batchRemoval(staleExcess, STALE_HIGH_WATER_CHARS, STALE_LOW_WATER_CHARS)
+        val highWater = staleHighWaterChars(contextTokens)
+        val removal = if (deferToolTruncation &&
+            staleExcess <= highWater * STALE_HARD_WATER_MULTIPLE) 0L
+            else batchRemoval(staleExcess, highWater, staleLowWaterChars(contextTokens))
         val truncatedIndices = HashSet<Int>()
         if (removal > 0) {
             var removed = 0L

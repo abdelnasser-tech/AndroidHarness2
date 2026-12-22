@@ -114,8 +114,11 @@ class CacheUsageTest {
             row(300000, 4084).copy(firstDiff = diff, cacheClass = cls)
         assertTrue(cacheMissReason(low("system"))!!.contains("System prefix changed"))
         assertTrue(cacheMissReason(low("tools"))!!.contains("Tool set changed"))
-        assertTrue(cacheMissReason(low("none"))!!.contains("idle eviction"))
-        assertTrue(cacheMissReason(low("msg[42](USER(tail))"))!!.contains("idle eviction"))
+        // Stable-prefix rows must not claim idle eviction: the uncached
+        // share is normally the new tail and cache-block rounding.
+        assertFalse(cacheMissReason(low("none"))!!.contains("idle eviction"))
+        assertTrue(cacheMissReason(low("none"))!!.contains("cache-block rounding"))
+        assertFalse(cacheMissReason(low("msg[42](USER(tail))"))!!.contains("idle eviction"))
         assertTrue(cacheMissReason(low("firstRequestNewChat"))!!.contains("new chat"))
         assertTrue(cacheMissReason(low("firstRequestRestart"))!!.contains("since app restart"))
         assertTrue(cacheMissReason(low("firstRequestProviderSwitch"))!!.contains("protocol or model changed"))
@@ -185,6 +188,8 @@ class CacheUsageTest {
         fun low(diff: String) = row(300000, 4084).copy(firstDiff = diff, cacheClass = "main")
         val append = cacheMissReason(low("append"))!!
         assertTrue(append.contains("Only new messages were appended"))
+        assertTrue(append.contains("new output and tool results"))
+        assertFalse(append.contains("idle eviction"))
         assertFalse(append.contains("History changed"))
         assertTrue(cacheMissReason(low("toolsAppend"))!!.contains("appended to the tool list"))
         assertTrue(cacheMissReason(low("compaction"))!!.contains("compacted into a summary"))

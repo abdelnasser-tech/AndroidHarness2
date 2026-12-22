@@ -32,12 +32,16 @@ import kotlinx.serialization.json.putJsonObject
  *   deny, workspace change) keeps its attached schema as a permanent stub
  *   and is gated at execution through [ToolSnapshotResult.blockedTools]
  *   instead of being deleted from the middle of the prefix.
- * - Newly appearing tools only append: new core tools append to the
- *   attached list, newly discovered deferred tools append to the deferred
- *   index in first-seen order, and a deferred tool appends to the attached
- *   list when it is loaded. Nothing ever inserts into the middle.
- * - Turning deferral off appends every available tool; turning it back on
- *   never removes the ones that attached while it was off.
+ * - The attached list is frozen once built. It sits before every message
+ *   in the provider prefix, so appending a schema there (a loaded deferred
+ *   tool, a newly appearing core tool) discards the cached history after
+ *   it. Newly appearing tools instead append to the deferred index in
+ *   first-seen order and load through tool_search, whose result carries
+ *   the schema at the end of history. Already-attached schemas from older
+ *   builds stay attached; nothing is ever removed or reordered.
+ * - Turning deferral off appends every available tool (an explicit user
+ *   setting change); turning it back on never removes the ones that
+ *   attached while it was off.
  *
  * Chat and code keep separate snapshots for the same session id, matching
  * the frozen system key. Call [invalidate] on session deletion only.
@@ -59,9 +63,9 @@ class ToolSchemaSnapshotStore(
 
     data class State(
         val chat: Boolean,
-        /** Deferral has activated at least once in this session. */
+        /** Tool-search loading is active in this session (deferral enabled). */
         val deferralActive: Boolean,
-        /** Exact attached schemas in wire order. Only ever appended to. */
+        /** Exact attached schemas in wire order. Frozen once built; see class doc. */
         val attached: List<ToolSchema>,
         /**
          * Every deferrable tool ever seen, exact schema, first-seen order.
@@ -110,7 +114,7 @@ class ToolSchemaSnapshotStore(
             val merged = merge(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools)
             memory[key] = merged
             if (merged.persistable && merged != existing) persist(sessionId, merged)
-            result(merged, candidates, deferEnabled)
+            result(merged, candidates, deferEnabled, searchLoaded)
         }
     }
 
@@ -137,7 +141,12 @@ class ToolSchemaSnapshotStore(
     private fun fileFor(root: File, sessionId: String, chat: Boolean): File =
         File(root, FrozenSystemCache.sha256(sessionId) + if (chat) "-chat.json" else "-code.json")
 
-    private fun result(state: State, candidates: List<ToolSchema>, deferEnabled: Boolean): Result {
+    private fun result(
+        state: State,
+        candidates: List<ToolSchema>,
+        deferEnabled: Boolean,
+        searchLoaded: List<String> = emptyList(),
+    ): Result {
         val candidateNames = candidates.mapTo(HashSet()) { it.name }
         val attachedNames = state.attached.mapTo(HashSet()) { it.name }
         val deferring = deferEnabled && state.deferralActive
@@ -150,8 +159,14 @@ class ToolSchemaSnapshotStore(
         }
         for (schema in state.knownDeferred) {
             val name = schema.name
-            if (name !in attachedNames && name !in candidateNames && name !in blocked) {
-                blocked[name] = unavailableMessage(name)
+            if (name in attachedNames || name in blocked) continue
+            when {
+                name !in candidateNames -> blocked[name] = unavailableMessage(name)
+                // A deferred tool runs only after tool_search loaded its
+                // schema into history. Guessing a call without loading is
+                // refused with the load instruction, so the schema the
+                // model acts on is always the exact snapshot schema.
+                deferring && name !in searchLoaded -> blocked[name] = loadFirstMessage(name)
             }
         }
         return Result(
@@ -316,6 +331,11 @@ class ToolSchemaSnapshotStore(
                 "for conversation stability, but it cannot run. Use another tool, or tell " +
                 "the user it is unavailable."
 
+        fun loadFirstMessage(name: String): String =
+            "$name is a deferred tool and has not been loaded in this conversation. " +
+                "Load it first with tool_search query \"select:$name\", then call it " +
+                "by its exact name using the schema in the result."
+
         fun unavailableMessage(name: String): String =
             "$name is unavailable in this session right now and cannot run. Use another " +
                 "tool, or tell the user it is unavailable."
@@ -377,69 +397,51 @@ class ToolSchemaSnapshotStore(
                 knownNames += schema.name
             }
 
-            if (deferEnabled && !active) {
-                val rest = candidates.filter {
-                    it.name !in attachedNames && !DeferredTools.isCore(it.name, chat)
-                }
-                active = rest.size >= DeferredTools.MIN_DEFERRED ||
-                    rest.sumOf { it.wireChars } >= DeferredTools.MIN_DEFERRED_CHARS ||
-                    rest.any { it.name in loaded } ||
-                    searchLoaded.any { it !in attachedNames }
-            }
-
-            if (!deferEnabled || !active) {
-                // Everything available attaches, appended in name order.
-                // A tool loaded before deferral was switched off attaches
-                // its exact known schema even if it is unavailable now.
+            if (!deferEnabled) {
+                // Explicit user setting change: everything available
+                // attaches, appended in name order. A tool loaded before
+                // deferral was switched off attaches its exact known
+                // schema even if it is unavailable now, and loaded stubs
+                // with no surviving schema still attach.
                 searchLoaded.forEach { name ->
                     knownDeferred.firstOrNull { it.name == name }?.let { appendAttached(it) }
                 }
                 candidates.filter { it.name !in attachedNames }
                     .sortedBy { it.name }
                     .forEach { appendAttached(it) }
-                if (!deferEnabled) {
-                    // Loaded stubs with no surviving schema still attach.
-                    searchLoaded.filter { it !in attachedNames && it !in candidateByName }
-                        .forEach { name ->
-                            val stub = stubSchema(name)
-                            appendKnown(stub)
-                            appendAttached(stub)
-                        }
-                }
-            } else {
-                // tool_search appends before the tools it loads, matching
-                // the initial split where it sits in the head.
-                appendAttached(ToolSearchTool.SCHEMA)
-                // Loaded tools append in first-use order, exact schema from
-                // the snapshot when known, stub when only the load record
-                // survives. A direct call of an unknown name earns nothing.
-                for (name in loaded) {
-                    if (name in attachedNames || name == ToolSearchTool.NAME) continue
-                    val known = knownDeferred.firstOrNull { it.name == name }
-                    val candidate = candidateByName[name]
-                    when {
-                        known != null -> appendAttached(known)
-                        candidate != null && !DeferredTools.isCore(name, chat) -> {
-                            appendKnown(candidate)
-                            appendAttached(candidate)
-                        }
-                        name in searchLoaded -> {
-                            val stub = stubSchema(name)
-                            appendKnown(stub)
-                            appendAttached(stub)
-                        }
+                searchLoaded.filter { it !in attachedNames && it !in candidateByName }
+                    .forEach { name ->
+                        val stub = stubSchema(name)
+                        appendKnown(stub)
+                        appendAttached(stub)
                     }
+            } else {
+                active = true
+                // Legacy snapshots may lack tool_search (deferral had not
+                // activated, or it was off). Appending it once is the one
+                // unavoidable tool-list change; after that the list is
+                // frozen and every later tool loads through it.
+                appendAttached(ToolSearchTool.SCHEMA)
+                // Loaded tools never append to the attached list. Their
+                // exact schema is remembered in the deferred index set so
+                // tool_search can return it again after compaction, and a
+                // load record with no surviving schema becomes a gated
+                // stub there instead of an attached one. A direct call of
+                // an unknown name earns nothing.
+                for (name in searchLoaded) {
+                    if (name in attachedNames || name in knownNames) continue
+                    val candidate = candidateByName[name]
+                    if (candidate != null) appendKnown(candidate)
+                    else appendKnown(stubSchema(name))
                 }
-                // New core tools append; new deferred tools append to the
-                // index. Known tools keep their exact snapshot schema, so
-                // a live description or parameter change never rewrites
-                // bytes already sent in this session.
+                // Every newly appearing tool, core or not, joins the
+                // deferred index in name order and loads through
+                // tool_search. Known tools keep their exact snapshot
+                // schema, so a live description or parameter change never
+                // rewrites bytes already sent in this session.
                 candidates.filter { it.name !in attachedNames && it.name !in knownNames }
                     .sortedBy { it.name }
-                    .forEach { schema ->
-                        if (DeferredTools.isCore(schema.name, chat)) appendAttached(schema)
-                        else appendKnown(schema)
-                    }
+                    .forEach { appendKnown(it) }
             }
 
             return existing.copy(
@@ -467,34 +469,28 @@ class ToolSchemaSnapshotStore(
             if (deferEnabled) {
                 val split = DeferredTools.splitLoaded(candidates, loaded, chat)
                 attached += split.attached
-                active = split.index.isNotEmpty() || ToolSearchTool.NAME in split.attached.map { it.name }
-                if (active) {
-                    // Index order starts sorted, exactly as the pre-snapshot
-                    // index rendered it; later discoveries append.
-                    knownDeferred += candidates
-                        .filter { !DeferredTools.isCore(it.name, chat) }
-                        .sortedBy { it.name }
-                }
+                active = true
+                // Only tools the split actually deferred join the index
+                // set, in sorted order; a preloaded catalog indexes
+                // nothing. Later discoveries append in first-seen order.
+                knownDeferred += split.deferred.sortedBy { it.name }
             } else {
                 attached += candidates.sortedBy { it.name }
             }
 
             // Tools loaded before this snapshot existed whose schema is
-            // gone: permanent stubs, appended after everything that was
-            // already attached. Their presence proves deferral was active.
+            // gone: gated stubs in the deferred set, never attached.
+            // Their presence proves tool-search loading was active.
             val missingLoaded = searchLoaded.filter {
-                it !in candidateByName && attached.none { schema -> schema.name == it }
+                it !in candidateByName && attached.none { schema -> schema.name == it } &&
+                    knownDeferred.none { schema -> schema.name == it }
             }
             if (missingLoaded.isNotEmpty()) {
-                if (attached.none { it.name == ToolSearchTool.NAME }) {
+                if (deferEnabled && attached.none { it.name == ToolSearchTool.NAME }) {
                     attached += ToolSearchTool.SCHEMA
                 }
-                active = true
-                missingLoaded.forEach { name ->
-                    val stub = stubSchema(name)
-                    knownDeferred += stub
-                    attached += stub
-                }
+                if (deferEnabled) active = true
+                missingLoaded.forEach { name -> knownDeferred += stubSchema(name) }
             }
 
             val attachedCapped = attached.distinctBy { it.name }.take(maxTools)

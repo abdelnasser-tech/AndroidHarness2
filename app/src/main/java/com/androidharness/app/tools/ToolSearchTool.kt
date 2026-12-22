@@ -7,11 +7,20 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * Loads deferred tools for the rest of a conversation. It only names what it loaded: the
- * engine reads that line back from the history and attaches the full schemas from the next
- * request on, so a schema is never paid for twice.
+ * Loads deferred tools for the rest of a conversation. The result carries each loaded
+ * tool's full schema at the end of history, where it joins the cached prefix without
+ * rewriting it; the attached tool list never changes, because appending a schema there
+ * sits before every message and discards the cached history. The engine reads the loaded
+ * line back from history and gates execution: a deferred tool runs only after a load, and
+ * then by its exact name through the full registry, with the usual approvals.
+ * [alreadyLoaded] names whose schema is already in the visible history get a short
+ * confirmation instead of a second copy; after compaction drops the schema, the name
+ * leaves that set and a fresh load returns the schema again.
  */
-class ToolSearchTool(private val deferred: List<ToolSchema>) : Tool {
+class ToolSearchTool(
+    private val deferred: List<ToolSchema>,
+    private val alreadyLoaded: Set<String> = emptySet(),
+) : Tool {
     override val name = NAME
     override val description = DESCRIPTION
     override val parametersSchema = PARAMETERS
@@ -31,8 +40,18 @@ class ToolSearchTool(private val deferred: List<ToolSchema>) : Tool {
         if (matches.isEmpty()) return ToolResult(true, "No deferred tool matches \"$query\". Deferred tools: ${deferred.joinToString { it.name }}.")
         return ToolResult(true, buildString {
             append(LOADED_PREFIX).append(matches.joinToString(", ") { it.name }).append('\n')
-            append("Their full schemas are attached from your next step for the rest of this conversation; call them then.\n")
-            matches.forEach { append("- ").append(it.name).append(": ").append(it.description.replace(Regex("\\s+"), " ").take(240)).append('\n') }
+            append("Call each loaded tool by its exact name from your next step, using the schema below. ")
+            append("Loaded tools stay callable for the rest of this conversation; their schemas are ")
+            append("intentionally not added to the attached tool list.\n")
+            matches.forEach { schema ->
+                if (schema.name in alreadyLoaded) {
+                    append("- ").append(schema.name)
+                        .append(": already loaded earlier in this conversation; use the schema from that result.\n")
+                } else {
+                    append("- ").append(schema.name).append(": ").append(schema.description).append('\n')
+                    append("  parameters: ").append(schema.parametersJson.toString()).append('\n')
+                }
+            }
         }.trimEnd())
     }
 
@@ -54,9 +73,9 @@ class ToolSearchTool(private val deferred: List<ToolSchema>) : Tool {
         private const val DEFAULT_RESULTS = 5
         private const val MAX_RESULTS = 10
         private const val DESCRIPTION = "Load deferred tools so you can call them. The system prompt lists deferred tools by name; their " +
-            "schemas are not attached until loaded. Use query \"select:name\" (comma separated for several) when you know the " +
-            "names, or keywords to find tools by what they do. Loaded tools stay attached for the rest of the conversation and can " +
-            "be called from your next step."
+            "schemas are not attached. Use query \"select:name\" (comma separated for several) when you know the " +
+            "names, or keywords to find tools by what they do. The result carries each loaded tool's full schema; " +
+            "call it by its exact name from your next step. Loaded tools stay callable for the rest of the conversation."
         private val PARAMETERS = Schema.obj(
             mapOf(
                 "query" to Schema.string("\"select:name1,name2\" to load exact tools, or keywords describing what you need."),

@@ -365,7 +365,7 @@ internal object AgentSettingsCatalog {
             R.string.stream_writes_title, "stream file writes text large files live stall",
             read = { it.streamFileWritesAsText.toString() }, write = { r, v -> r.setStreamFileWritesAsText(bool(v)) }),
         AgentSetting("defer_tools", R.string.defer_tools_title, SettingsPage.AGENT, SettingKind.Toggle,
-            "Send only the main tools in full with each request and list the rest by name; the model loads others with tool_search when it needs them. Saves prompt tokens.",
+            "Freeze each chat tool list for prompt-cache stability: a feasible catalog attaches in full, a large one lists the rest by name and the model loads schemas with tool_search when it needs them.",
             R.string.defer_tools_title, "defer tools load on demand tool search tokens context prompt size",
             read = { it.deferTools.toString() }, write = { r, v -> r.setDeferTools(bool(v)) }),
         AgentSetting("components_on_demand", R.string.components_on_demand_title, SettingsPage.AGENT, SettingKind.Toggle,

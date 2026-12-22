@@ -93,8 +93,13 @@ internal fun cacheClassLabel(row: UsageEventEntity): String? {
 /**
  * Human reason for a low cache hit, from the sanitized firstDiff persisted on
  * the usage row. Null when the hit was high. "none", "append", and a legacy
- * user-tail-only diff mean the prefix was stable, so a miss there points at
- * provider idle eviction or cold-shard routing, not churn. Auxiliary rows
+ * user-tail-only diff mean the prefix was stable: the uncached share there
+ * is normally just the newly appended output and tool results (a large new
+ * result alone drops an append-only request under 90 percent), plus
+ * provider cache-block rounding at the tail, where the last partial block
+ * is not reusable until it fills. That is not idle eviction, and the label
+ * must not claim it is; only a restart row points at eviction or routing.
+ * Auxiliary rows
  * are explained as their own prefix class, never as a main-prefix failure,
  * even when no firstDiff was recorded for them.
  */
@@ -111,14 +116,14 @@ internal fun cacheMissReason(row: UsageEventEntity): String? {
         diff == "firstRequest" -> "First request since app restart or snapshot reset, cold cache possible"
         diff == "system" -> "System prefix changed (skills, settings, agent or worldbook)"
         diff == "tools" -> "Tool set changed (plugins, MCP or deferred tools)"
-        diff == "toolsAppend" -> "Deferred tools were appended to the tool list, the earlier prefix is still shared"
+        diff == "toolsAppend" -> "Tools were appended to the tool list, which sits before the history, so cached history after it was discarded"
         diff == "compaction" -> "History was compacted into a summary, so the folded prefix is cold by design"
         diff == "shrink" -> "Older tool results were shrunk in a stepped hygiene batch, rewriting early history"
         diff == "imageEvicted" -> "Older images were evicted or stripped, rewriting early history"
         diff == "msgCount" -> "History got shorter (compaction, shrink or edit)"
-        diff == "none" -> "Prefix identical, likely idle eviction or cold routing"
-        diff == "append" -> "Only new messages were appended and the earlier prefix is unchanged, likely idle eviction or cold routing"
-        diff != null && diff.contains("(tail)") -> "Only the new tail changed, likely idle eviction or cold routing"
+        diff == "none" -> "Prefix identical; the uncached share is the new tail and provider cache-block rounding, not a history rewrite"
+        diff == "append" -> "Only new messages were appended; the uncached share is that new output and tool results, plus cache-block rounding at the tail"
+        diff != null && diff.contains("(tail)") -> "Only the new tail changed; the uncached share is the new tail and cache-block rounding"
         diff != null && diff.startsWith("msg[") -> "History changed at $diff"
         else -> null
     }
