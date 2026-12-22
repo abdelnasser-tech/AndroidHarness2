@@ -57,6 +57,8 @@ object DeviceAccessPolicy {
         mode: AccessMode, fallback: Boolean, rootReady: Boolean, shizukuUid: Int?,
         rootAllowed: Boolean, paused: Boolean = false, appWorkspace: Boolean = false,
         requireRoot: Boolean = false, requireShizuku: Boolean = false,
+        /** Command names a protected path: prefer root when already ready and allowed, else fall through. */
+        preferRoot: Boolean = false,
     ): AccessDecision {
         if (requireShizuku) return when {
             requireRoot -> AccessDecision(null, "Choose either Shizuku or direct root for this command")
@@ -65,7 +67,12 @@ object DeviceAccessPolicy {
             shizukuUid == null -> AccessDecision(null, "Shizuku is unavailable; reconnect it before retrying. This command was not run as another user.")
             else -> AccessDecision(DeviceBackend.SHIZUKU, uid = shizukuUid)
         }
-        if (appWorkspace && !requireRoot) return AccessDecision(DeviceBackend.NORMAL)
+        // A protected-path command leaves the app-UID pin only when root is
+        // already ready and allowed in a root-capable mode; otherwise the
+        // ordinary route (and its permission result) stands, no escalation.
+        val upgrade = preferRoot && rootReady && rootAllowed && !paused &&
+            mode in setOf(AccessMode.AUTO, AccessMode.ROOT, AccessMode.BOTH)
+        if (appWorkspace && !requireRoot && !upgrade) return AccessDecision(DeviceBackend.NORMAL)
         val order = when (mode) {
             AccessMode.NORMAL -> listOf(DeviceBackend.NORMAL)
             AccessMode.SHIZUKU -> if (fallback) listOf(DeviceBackend.SHIZUKU, DeviceBackend.NORMAL) else listOf(DeviceBackend.SHIZUKU)
@@ -78,7 +85,7 @@ object DeviceAccessPolicy {
             // Normal commands stay on the ADB shell while both connections are
             // live; explicit root requests still use the direct root service.
             AccessMode.BOTH -> when {
-                requireRoot -> listOf(DeviceBackend.ROOT, DeviceBackend.SHIZUKU)
+                requireRoot || upgrade -> listOf(DeviceBackend.ROOT, DeviceBackend.SHIZUKU)
                 fallback -> listOf(DeviceBackend.SHIZUKU, DeviceBackend.ROOT, DeviceBackend.NORMAL)
                 else -> listOf(DeviceBackend.SHIZUKU, DeviceBackend.ROOT)
             }

@@ -69,6 +69,23 @@ private const val MAX_READ_LINE_CHARS = 10_000
 private const val MAX_SEARCH_RESULTS = 300
 private const val MAX_GREP_MATCHES = 200
 
+/**
+ * File tools run as the app UID, so stat on another app's private data
+ * fails and used to surface as a misleading "does not exist" for files
+ * that plainly exist (verified on device against an ObjectBox store).
+ * Name the real cause and the copy-out route instead. A protected path
+ * the app UID can actually read still proceeds normally.
+ */
+internal fun protectedPathFailure(path: String): ToolFailure? {
+    if (!com.androidharness.app.data.env.ProtectedPaths.isProtected(path)) return null
+    if (runCatching { java.io.File(path).canRead() }.getOrDefault(false)) return null
+    return ToolFailure(
+        "Protected path (file tools run as the app UID and cannot stat or read it; this does not mean it does not exist): $path. " +
+            "Use copy_protected_file to copy it into the workspace through the root route, or shell with access=\"root\" " +
+            "(for example ls /proc/1/root$path), then parse the workspace copy.",
+    )
+}
+
 class ListDirTool : Tool {
     override val name = "list_dir"
     override val description =
@@ -87,6 +104,7 @@ class ListDirTool : Tool {
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult =
         withContext(Dispatchers.IO) {
             val path = args["path"]?.jsonPrimitive?.content ?: "."
+            protectedPathFailure(path)?.let { throw it }
             val dir = ctx.workspace.resolve(path)
             if (!dir.exists) throw ToolFailure("Directory does not exist: $path")
             if (!dir.isDirectory) throw ToolFailure("Not a directory: $path")
@@ -135,6 +153,7 @@ class ReadFileTool : Tool {
         withContext(Dispatchers.IO) {
             val path = args["path"]?.jsonPrimitive?.content
                 ?: throw ToolFailure("Missing required argument: path")
+            protectedPathFailure(path)?.let { throw it }
             try {
                 val file = ctx.workspace.resolve(path)
                 if (!file.exists) {
@@ -371,6 +390,7 @@ class FileInfoTool : Tool {
             val path = args["path"]?.jsonPrimitive?.content
                 ?: throw ToolFailure("Missing required argument: path")
             if (path.isBlank()) throw ToolFailure("path must not be empty. Use '.' explicitly for the workspace root.")
+            protectedPathFailure(path)?.let { throw it }
             try {
                 val node = ctx.workspace.resolve(path)
                 if (!node.exists) {
@@ -500,6 +520,7 @@ class EditFileTool : Tool {
                 ?: throw ToolFailure("Missing required argument: new_string")
             val replaceAll = args["replace_all"]?.jsonPrimitive?.booleanOrNull ?: false
 
+            protectedPathFailure(path)?.let { throw it }
             val file = ctx.workspace.resolve(path)
             if (!file.exists || !file.isFile) throw ToolFailure("File does not exist: $path")
 

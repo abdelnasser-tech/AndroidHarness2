@@ -474,6 +474,7 @@ class AppContainer(val appContext: Context) {
         sessionMessages = { sessions.messages(it) },
         appSettings = settings,
         plugins = pluginManager,
+        capabilityReport = { sessionId -> capabilitySnapshot(sessionId).render() },
         // Declared below; resolved on each call, after construction.
         automations = com.androidharness.app.tools.AutomationToolHost(
             target = { sid ->
@@ -487,6 +488,61 @@ class AppContainer(val appContext: Context) {
             manager = { automation },
         ),
     )
+    /** Live capability self-model for env_status; derived, never cached. */
+    internal suspend fun capabilitySnapshot(sessionId: String?): com.androidharness.app.data.env.CapabilitySnapshot {
+        val prefs = deviceAccess.preferences.value
+        val device = deviceAccess.environmentForAgent(null, sessionId)
+        val app = settings.settings.first()
+        val statuses = mcp.statuses.value
+        return com.androidharness.app.data.env.CapabilitySnapshot(
+            accessMode = prefs.mode.label,
+            rootReady = device.rootReady,
+            rootState = device.rootState,
+            rootAllowed = device.rootAllowed,
+            temporaryRoot = prefs.temporaryRoot,
+            shizukuReady = device.shizukuReady,
+            shizukuUid = device.shizukuUid,
+            dhizukuState = dhizuku.state.value.status.name,
+            paused = device.paused,
+            phoneControlAllowed = device.phoneControlAllowed,
+            linuxReady = linuxEnv.isReady,
+            storageGranted = linuxEnv.storageAccessGranted,
+            mcp = mcp.servers.value.map { server ->
+                val status = statuses[server.name]
+                com.androidharness.app.data.env.CapabilitySnapshot.McpLine(
+                    server.name,
+                    when {
+                        !server.enabled -> "disabled"
+                        status == null -> "not connected yet"
+                        else -> status.state
+                    },
+                    status?.toolCount ?: 0,
+                    status?.error,
+                )
+            },
+            plugins = runCatching { pluginManager.store.list() }.getOrDefault(emptyList())
+                .map { "${it.name} ${it.version}" + if (it.enabled) "" else " (disabled)" },
+            jadxVersion = jadx.state.value.version,
+            jadxEnabled = jadxMcpEnabled.get(),
+            jadxRunning = jadx.state.value.running,
+            codeGraphVersion = codeGraph.state.value.version,
+            codeGraphUpdate = codeGraph.state.value.updateAvailable,
+            nineRouterPhase = nineRouter.state.value.phase.name,
+            nineRouterVersion = nineRouter.state.value.installedVersion,
+            nineRouterAutoUpdate = nineRouter.state.value.autoUpdate,
+            gpuPhase = localModels.gpuSupport.state.value.phase.name,
+            localModelsInstalled = localModels.installed.value.size,
+            localModelLoaded = localModels.loaded.value,
+            settingsTools = true,
+            memoryEnabled = app.memoryEnabled,
+            worldBookEnabled = app.worldBookEnabled,
+            skillsCount = runCatching { skills.list().size }.getOrDefault(0),
+            deferTools = app.deferTools,
+            summaryEnabled = app.summaryEnabled,
+            appUid = android.os.Process.myUid(),
+        )
+    }
+
     val mcp = com.androidharness.app.tools.mcp.McpManager(appContext, linuxEnv, keys, codeGraph, configuration, jadx, jadxEnabled = { jadxMcpEnabled.get() })
     val github = com.androidharness.app.github.GitHubAuth(BuildConfig.GITHUB_CLIENT_ID,
         keys::githubCredential, keys::putGitHubCredential, { refreshGitHubAuth() })

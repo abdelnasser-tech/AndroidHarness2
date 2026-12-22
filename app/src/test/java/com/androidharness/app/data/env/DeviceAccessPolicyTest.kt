@@ -127,4 +127,20 @@ class DeviceAccessPolicyTest {
         assertEquals("Wireless ADB", ExecutionReceipt(DeviceBackend.SHIZUKU, 2000, transport = "Wireless ADB").label)
         assertTrue(GenerationMetadata.decode("{\"reasoningTokens\":42}").execution.isEmpty())
     }
+
+    @Test fun protectedPathUpgradesOnlyWhenRootReadyAllowedAndModePermits() {
+        fun prefer(mode: AccessMode, root: Boolean = true, allowed: Boolean = true, paused: Boolean = false) =
+            DeviceAccessPolicy.choose(mode, true, root, 2000, allowed, paused = paused,
+                appWorkspace = true, preferRoot = true)
+        // App-workspace pin lifts for Auto/Both when root is ready and allowed.
+        assertEquals(DeviceBackend.ROOT, prefer(AccessMode.AUTO).backend)
+        assertEquals(DeviceBackend.ROOT, prefer(AccessMode.BOTH).backend)
+        assertEquals(DeviceBackend.ROOT, prefer(AccessMode.ROOT).backend)
+        // Explicit modes and missing allowance/readiness never escalate.
+        assertEquals(DeviceBackend.NORMAL, prefer(AccessMode.NORMAL).backend)
+        assertEquals(DeviceBackend.NORMAL, prefer(AccessMode.SHIZUKU).backend)
+        assertEquals(DeviceBackend.NORMAL, prefer(AccessMode.AUTO, allowed = false).backend)
+        assertEquals(DeviceBackend.NORMAL, prefer(AccessMode.AUTO, root = false).backend)
+        assertEquals(DeviceBackend.NORMAL, prefer(AccessMode.AUTO, paused = true).backend)
+    }
 }

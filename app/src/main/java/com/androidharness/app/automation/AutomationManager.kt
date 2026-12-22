@@ -295,7 +295,7 @@ class AutomationManager(private val c: AppContainer) {
                     saveRun(requireNotNull(run).copy(checking = true))
                 }
                 status(AutomationStatus.RUNNING, "Verifying result · attempt ${active.attempt} of $attempts")
-                val check = c.deviceAccess.traceTool(task.projectId, session) { com.androidharness.app.tools.ShellTool(c.linuxEnv, c.shellRouter).execute(
+                val check = c.deviceAccess.traceTool(task.projectId, session, protectedPath = com.androidharness.app.data.env.ProtectedPaths.references(task.checkCommand)) { com.androidharness.app.tools.ShellTool(c.linuxEnv, c.shellRouter).execute(
                     kotlinx.serialization.json.buildJsonObject {
                         put("command", kotlinx.serialization.json.JsonPrimitive(task.checkCommand))
                         put("timeout_seconds", kotlinx.serialization.json.JsonPrimitive(600))

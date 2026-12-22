@@ -18,10 +18,15 @@ class EnvStatusTool(
     private val shizuku: ShizukuManager,
     private val linuxEnv: LinuxEnvironmentManager,
     private val router: ShellTierRouter,
+    /** Live capability self-model, derived at call time; empty when unwired. */
+    private val capabilityReport: suspend (String?) -> String = { "" },
 ) : Tool {
     override val name = "env_status"
     override val description =
-        "Report the live state of the device environment: Shizuku connection + user-service state, " +
+        "Report your live capabilities, derived from actual state: root/Shizuku/Dhizuku ready and allowed, " +
+        "file vs shell privileges, MCP servers connected or failed, plugins, JADX/CodeGraph/9Router/GPU/local models, " +
+        "deferred tools, settings, memory/worldbook/skills, compaction/cache, and what you cannot do with the exact unlock step. " +
+        "Check this before claiming you cannot do something. Also reports Shizuku connection + user-service state, " +
         "the Linux toolchain installation, which execution tier the shell tool will use for the " +
         "current workspace, and what the user must do to unlock more. Call this instead of probing " +
         "/data/local/tmp or testing exec paths yourself: the harness knows the authoritative state."
@@ -145,6 +150,8 @@ class EnvStatusTool(
         return ToolResult(
             true,
             buildString {
+                runCatching { capabilityReport(ctx.sessionId) }.getOrDefault("").takeIf { it.isNotBlank() }
+                    ?.let { append(it).append("\n") }
                 accessReport?.let { append(it).append("\n\n") }
                 append("Shizuku: ").append(szText).append('\n')
                 append("Linux environment: ").append(envText).append('\n')

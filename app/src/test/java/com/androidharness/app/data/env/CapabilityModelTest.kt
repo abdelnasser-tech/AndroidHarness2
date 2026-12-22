@@ -1,0 +1,60 @@
+package com.androidharness.app.data.env
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class CapabilityModelTest {
+    private fun snapshot(
+        rootReady: Boolean = true, rootAllowed: Boolean = true, mode: String = "Both",
+        mcp: List<CapabilitySnapshot.McpLine> = emptyList(),
+    ) = CapabilitySnapshot(
+        accessMode = mode, rootReady = rootReady, rootState = if (rootReady) "Ready" else "Unavailable",
+        rootAllowed = rootAllowed, temporaryRoot = true, shizukuReady = true, shizukuUid = 2000,
+        dhizukuState = "NOT_INSTALLED", paused = false, phoneControlAllowed = true,
+        linuxReady = true, storageGranted = true, mcp = mcp,
+        jadxVersion = "0.9.0", jadxEnabled = true, codeGraphVersion = "1.0",
+    )
+
+    @Test fun usableRootStatesAutoRoutingAndCopyOut() {
+        val text = snapshot().render()
+        assertTrue(text.contains("auto-routes to root"))
+        assertTrue(text.contains("copy_protected_file"))
+        assertTrue(text.contains("copy a database or store out before parsing"))
+        assertTrue(text.contains("Verified UIDs per transport: direct root=0"))
+        assertTrue(text.contains("Shizuku/Wireless ADB=2000"))
+        assertTrue(text.contains("dumpsys package <pkg>"))
+        assertTrue(text.contains("/proc/1/root<dataDir>"))
+        assertTrue(text.contains("live copy"))
+        assertFalse(text.contains("Read other apps' private data:"))
+    }
+
+    @Test fun connectedButNotAllowedNamesExactUnlock() {
+        val text = snapshot(rootAllowed = false).render()
+        assertTrue(text.contains("not allowed for this project/chat"))
+        assertTrue(text.contains("enables root use for this chat/project"))
+    }
+
+    @Test fun normalModeNeverClaimsRoot() {
+        val text = snapshot(mode = "Normal").render()
+        assertTrue(text.contains("access mode is Normal"))
+        assertFalse(snapshot(mode = "Normal").rootUsable)
+    }
+
+    @Test fun failedMcpIsCannotWithReason() {
+        val text = snapshot(mcp = listOf(
+            CapabilitySnapshot.McpLine("rea", "connected", 285),
+            CapabilitySnapshot.McpLine("episodic-memory", "failed", 0, "native deps have no Android build"),
+        )).render()
+        assertTrue(text.contains("rea: connected, 285 tools"))
+        assertTrue(text.contains("Use MCP server episodic-memory"))
+        assertTrue(text.contains("native deps have no Android build"))
+    }
+
+    @Test fun renderDerivesFromSnapshotSoStaleStateCannotPersist() {
+        val before = snapshot(rootReady = false).render()
+        val after = snapshot(rootReady = true).render()
+        assertTrue(before.contains("direct root is not connected"))
+        assertFalse(after.contains("direct root is not connected"))
+        assertNotEquals(before, after)
+    }
+}

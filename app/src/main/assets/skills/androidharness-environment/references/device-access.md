@@ -37,8 +37,22 @@ A detected Magisk/KernelSU/APatch-family manager is not a root grant. Root is re
 
 The prompt does not request root, wake a grant dialog or consume an allowance. Ask for a user-controlled grant only if the user's task actually requires unavailable privilege. When neither privileged transport is ready, normal app development and file access can still work within Android's storage permissions.
 
+## Other apps' private data
+
+File tools run as the app UID. They cannot stat or read another app's private data, and a "does not exist" from them on such a path means "not visible to the app UID", not absent. Do not parse a database or store (SQLite, ObjectBox `data.mdb`, LevelDB) in place.
+
+Exact recipe:
+
+1. Find the data directory: `shell` with `access="shizuku"`, `dumpsys package <pkg> | grep dataDir` (for example `/data/user/0/com.ai.assistance.operit`).
+2. List it as root through init's mount namespace: `shell` with `access="root"`, `ls /proc/1/root<dataDir>/files`. A command naming `/data/data/<pkg>`, `/data/user/0/<pkg>` or `/data/system` also auto-routes to root when root is ready and allowed, but explicit `access="root"` is unambiguous. Never use `su`.
+3. Copy the whole store folder binary-safe into a workspace snapshot with `copy_protected_file`, including sidecars (`data.mdb` plus any `-wal`, `-shm`, `-lock` files), not just the main file.
+4. Parse only the workspace copy with ordinary tools.
+5. Consistency: a live copy of a running app's store can be torn or stale. Prefer copying while the app is stopped; otherwise state that results are a snapshot and may miss unflushed writes.
+
+Judge transports by verified UID, not name: a root-started Shizuku runner verified at UID 0 can enter app-private data; the usual UID 2000 shell cannot. `env_status` reports the verified UID per transport and the exact unlock step when root is connected but not allowed, paused, or in Normal/Shizuku mode.
+
 ## Storage and dispatch failures
 
-The shell UID cannot enter app-private data just because Shizuku is connected. Android's shared storage normally cannot host executable native tools or symlinks. The harness owns separate app and shell Linux prefixes and scratch directories; use the active tier's returned environment.
+A UID 2000 shell cannot enter app-private data just because Shizuku is connected; a verified UID 0 runner can. Android's shared storage normally cannot host executable native tools or symlinks. The harness owns separate app and shell Linux prefixes and scratch directories; use the active tier's returned environment.
 
 Fallback can occur before dispatch when a route cannot start. A possibly dispatched command is never automatically replayed on another transport. After a connection loss, check the process, files or remote operation's state before retrying a mutation. Do not work around an explicit transport request by changing the whole access mode.

@@ -13,6 +13,7 @@ import kotlin.coroutines.CoroutineContext
 internal class AccessRequest(
     val projectId: String?, val sessionId: String?, val requireRoot: Boolean = false,
     val forceDevice: Boolean = false, val manual: Boolean = false, val requireShizuku: Boolean = false,
+    val protectedPath: Boolean = false,
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<AccessRequest>
     val rootLease = RootLease()
@@ -180,11 +181,11 @@ class DeviceAccessManager(
 
     internal suspend fun <T> withRequest(
         projectId: String?, sessionId: String?, requireRoot: Boolean = false, forceDevice: Boolean = false,
-        manual: Boolean = false, requireShizuku: Boolean = false, block: suspend () -> T,
-    ): T = withContext(AccessRequest(projectId ?: sessionId?.let { projectForSession(it) }, sessionId, requireRoot, forceDevice, manual, requireShizuku)) { block() }
+        manual: Boolean = false, requireShizuku: Boolean = false, protectedPath: Boolean = false, block: suspend () -> T,
+    ): T = withContext(AccessRequest(projectId ?: sessionId?.let { projectForSession(it) }, sessionId, requireRoot, forceDevice, manual, requireShizuku, protectedPath)) { block() }
 
-    suspend fun traceTool(projectId: String?, sessionId: String?, requireRoot: Boolean = false, requireShizuku: Boolean = false, block: suspend () -> ToolResult): ToolResult =
-        withRequest(projectId, sessionId, requireRoot, requireShizuku = requireShizuku) {
+    suspend fun traceTool(projectId: String?, sessionId: String?, requireRoot: Boolean = false, requireShizuku: Boolean = false, protectedPath: Boolean = false, block: suspend () -> ToolResult): ToolResult =
+        withRequest(projectId, sessionId, requireRoot, requireShizuku = requireShizuku, protectedPath = protectedPath) {
             val request = currentCoroutineContext()[AccessRequest]!!
             val result = block()
             result.copy(execution = result.execution + request.receipts.distinct())
@@ -193,13 +194,14 @@ class DeviceAccessManager(
     internal suspend fun select(appWorkspace: Boolean = false, excluded: Set<DeviceBackend> = emptySet()): AccessDecision {
         val request = currentCoroutineContext()[AccessRequest] ?: AccessRequest(null, null)
         val prefs = store.preferences.first()
-        if (appWorkspace && !request.forceDevice && !request.requireRoot && !request.requireShizuku) return AccessDecision(DeviceBackend.NORMAL)
+        if (appWorkspace && !request.forceDevice && !request.requireRoot && !request.requireShizuku && !request.protectedPath) return AccessDecision(DeviceBackend.NORMAL)
         val allowed = rootAllowed(request, prefs)
         val rootReady = !request.requireShizuku && prefs.mode in ROOT_MODES && allowed &&
             DeviceBackend.ROOT !in excluded && reconnectRoot()
         val uid = if (prefs.mode == AccessMode.NORMAL || DeviceBackend.SHIZUKU in excluded) null else probeShizuku()
         return DeviceAccessPolicy.choose(prefs.mode, prefs.autoFallback, rootReady, uid,
-            allowed, stopped.value, appWorkspace && !request.forceDevice, request.requireRoot, request.requireShizuku)
+            allowed, stopped.value, appWorkspace && !request.forceDevice, request.requireRoot, request.requireShizuku,
+            preferRoot = request.protectedPath)
     }
 
     /** A null callback result means dispatch never began. Exceptions/results are never replayed. */
@@ -338,8 +340,8 @@ class DeviceAccessManager(
             "A dispatched command is never automatically replayed after a connection failure."
     }
 
-    internal suspend fun <T> rootFiles(projectId: String?, sessionId: String?, action: suspend (RootFileClient) -> T): T =
-        withRequest(projectId, sessionId, requireRoot = true, forceDevice = true, manual = true) {
+    internal suspend fun <T> rootFiles(projectId: String?, sessionId: String?, manual: Boolean = true, action: suspend (RootFileClient) -> T): T =
+        withRequest(projectId, sessionId, requireRoot = true, forceDevice = true, manual = manual) {
             withContext(Dispatchers.IO) {
                 val request = currentCoroutineContext()[AccessRequest]!!
                 val decision = select()

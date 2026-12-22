@@ -104,6 +104,7 @@ class ToolRegistry(private val tools: List<Tool>) {
             appSettings: com.androidharness.app.data.SettingsRepository? = null,
             automations: AutomationToolHost? = null,
             plugins: com.androidharness.app.plugins.PluginManager? = null,
+            capabilityReport: suspend (String?) -> String = { "" },
         ): ToolRegistry {
             val baseTools = mutableListOf<Tool>(
                 ListDirTool(),
@@ -117,7 +118,7 @@ class ToolRegistry(private val tools: List<Tool>) {
                 GrepTool(),
                 ShellTool(linuxEnv, shellRouter),
                 ShellBackgroundTool(bgStore, linuxEnv, shellRouter),
-                EnvStatusTool(shizuku, linuxEnv, shellRouter),
+                EnvStatusTool(shizuku, linuxEnv, shellRouter, capabilityReport),
                 DoctorTool(linuxEnv, shizuku, shellRouter, httpClient),
                 ReadLogcatTool(shizuku, router = shellRouter),
                 PkgInstallTool(linuxEnv),
@@ -176,6 +177,7 @@ class ToolRegistry(private val tools: List<Tool>) {
                 baseTools += AutomationManageTool(automations)
             }
             if (dhizuku != null && deviceAccess != null) baseTools += DeviceOwnerShellTool(dhizuku, deviceAccess)
+            if (deviceAccess != null) baseTools += CopyProtectedFileTool(shellRouter)
             if (pullRequests != null) baseTools += GitHubCreatePullRequestTool(pullRequests, sessionMessages)
             if (artifactLoader != null) {
                 baseTools.add(CreateArtifactTool(artifactLoader))

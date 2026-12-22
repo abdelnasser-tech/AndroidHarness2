@@ -3134,6 +3134,17 @@ class AgentEngine(
         kotlin.coroutines.coroutineContext[TaskBudget]?.check()
         val startedAt = System.currentTimeMillis()
         val linuxWasReady = linuxEnv.isReady
+        // Path-aware routing: an auto shell command naming another app's
+        // private data or root-owned system state upgrades to root when
+        // root is already ready and allowed. Explicit access choices and
+        // SSH workspaces are never overridden, and the phone-control card
+        // and root allowance still gate the upgraded call.
+        val shellAccess = args["access"]?.jsonPrimitive?.content
+        val protectedAutoRoot = call.name in setOf("shell", "shell_background") &&
+            workspace !is com.androidharness.app.workspace.SshFs &&
+            (shellAccess == null || shellAccess == "auto") &&
+            com.androidharness.app.data.env.ProtectedPaths.references(command)
+        val requireRootCall = shellAccess == "root" || call.name == "copy_protected_file"
         // Asked at most once per chat, when the user turned on "Ask before controlling the phone".
         val phoneGate = com.androidharness.app.data.env.PhoneControlGate(sessionId, turnId) { backend, privileged, risk ->
             val request = ApprovalRequest(call, PHONE_CONTROL_TITLE,
@@ -3157,7 +3168,7 @@ class AgentEngine(
                     val toolTimeoutMs = if (call.name == "shell") 660_000L else 600_000L
                     val completed = withTimeoutOrNull(toolTimeoutMs) {
                         kotlinx.coroutines.withContext(phoneGate) {
-                        deviceAccess?.traceTool(route.binding?.id ?: (route.workspace as? ChatWorkspaceFs)?.primaryId, sessionId, args["access"]?.jsonPrimitive?.content == "root", args["access"]?.jsonPrimitive?.content == "shizuku") {
+                        deviceAccess?.traceTool(route.binding?.id ?: (route.workspace as? ChatWorkspaceFs)?.primaryId, sessionId, requireRootCall, shellAccess == "shizuku", protectedPath = protectedAutoRoot) {
                             tool.execute(args, toolContext)
                         } ?: tool.execute(args, toolContext)
                         }
@@ -3231,7 +3242,7 @@ class AgentEngine(
                     kotlin.coroutines.coroutineContext[TaskBudget]?.check()
                     val retry = try {
                         kotlinx.coroutines.withContext(phoneGate) {
-                            deviceAccess?.traceTool(route.binding?.id ?: (route.workspace as? ChatWorkspaceFs)?.primaryId, sessionId, args["access"]?.jsonPrimitive?.content == "root", args["access"]?.jsonPrimitive?.content == "shizuku") {
+                            deviceAccess?.traceTool(route.binding?.id ?: (route.workspace as? ChatWorkspaceFs)?.primaryId, sessionId, requireRootCall, shellAccess == "shizuku", protectedPath = protectedAutoRoot) {
                                 tool.execute(args, toolContext)
                             } ?: tool.execute(args, toolContext)
                         }
