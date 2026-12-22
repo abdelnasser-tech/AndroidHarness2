@@ -609,6 +609,7 @@ class FrozenSystemCacheTest {
     @Test
     fun `persisted main identity survives memory reset`() {
         val dir = Files.createTempDirectory("cache-prefix-main").toFile()
+        CachePrefixLogger.resetMemoryForTest()
         CachePrefixLogger.init(dir)
         val session = "persisted-main-session"
         CachePrefixLogger.clearSession(session)
@@ -625,5 +626,6 @@ class FrozenSystemCacheTest {
         CachePrefixLogger.init(dir)
         assertEquals(before, CachePrefixLogger.persistedMain(session))
         CachePrefixLogger.clearSession(session)
+        CachePrefixLogger.resetMemoryForTest()
     }
 }
