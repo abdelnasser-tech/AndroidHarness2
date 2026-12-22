@@ -81,6 +81,12 @@ import androidx.compose.foundation.content.MediaType
 import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
 import android.provider.Settings
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.content.ReceiveContentListener
 import androidx.compose.foundation.text.input.TextFieldDecorator
@@ -111,6 +117,7 @@ import com.androidharness.app.ui.theme.HarnessGlassSurface as Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -144,6 +151,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.ui.platform.PlatformTextInputMethodRequest
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.focus.FocusRequester
@@ -186,7 +197,7 @@ private val LockDistance = 68.dp
  * - Compact waveform capsule and gesture guidance for Groq Whisper
  * - Inbuilt audio fallback
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 internal fun MessageComposer(
     busy: Boolean,
@@ -261,12 +272,50 @@ internal fun MessageComposer(
     // paste from the Yandex keyboard itself is off, the attach button still
     // works, other keyboards are unchanged. Re-read on focus change so
     // switching keyboards takes effect.
-    val currentImeId = remember(focused) {
-        runCatching {
-            Settings.Secure.getString(uiContext.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-        }.getOrNull()
+    // Live IME id, not remember(focused): switching keyboards while the
+    // composer stays focused (globe key, IME picker) never changes focused,
+    // so a focus-keyed read stayed stale and the receiver stayed attached
+    // for the whole Yandex session, which is how 4.1-53 could still fail.
+    // A content observer on the secure setting catches in-place switches;
+    // focus gain re-reads too, in case the setting changed while away.
+    var currentImeId by remember { mutableStateOf(readDefaultImeId(uiContext)) }
+    DisposableEffect(uiContext) {
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                currentImeId = readDefaultImeId(uiContext)
+            }
+        }
+        val uri = Settings.Secure.getUriFor(Settings.Secure.DEFAULT_INPUT_METHOD)
+        runCatching { uiContext.contentResolver.registerContentObserver(uri, false, observer) }
+        onDispose { runCatching { uiContext.contentResolver.unregisterContentObserver(observer) } }
+    }
+    LaunchedEffect(focused) {
+        if (focused) currentImeId = readDefaultImeId(uiContext)
     }
     val yandexIme = isYandexIme(currentImeId)
+    // If the IME flips to or from Yandex mid-session, the running session
+    // still carries the old EditorInfo (including any */* contentMimeTypes
+    // the receiver advertised). Restart input so the new keyboard rebuilds
+    // it from the current modifier chain. Only on an actual flip while
+    // focused, never on first composition or per keystroke.
+    val composerView = LocalView.current
+    var lastYandexIme by remember { mutableStateOf(yandexIme) }
+    LaunchedEffect(yandexIme, focused) {
+        if (focused && yandexIme != lastYandexIme) {
+            runCatching {
+                val imm = uiContext.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                    as? InputMethodManager
+                imm?.restartInput(composerView)
+            }
+        }
+        lastYandexIme = yandexIme
+    }
+    // Belt and braces at the EditorInfo itself: whatever the modifier chain
+    // stood at when the session started, a Yandex session gets a plain text
+    // editor (no rich-content MIME types, suggestions and autocorrect on,
+    // no personalized-learning or force-ASCII flags). Other keyboards pass
+    // through untouched, so Gboard/Samsung image paste keeps working.
+    val plainTextInterceptor = remember(uiContext) { yandexPlainTextInterceptor(uiContext) }
     val richContentEnabled = onPasteImages != null && !yandexIme
     var inputLineCount by remember { mutableIntStateOf(1) }
     // A draft that wraps moves above the buttons, so a narrow phone keeps more than two
@@ -454,6 +503,7 @@ internal fun MessageComposer(
             VoiceRecorderCapsule(groqRecordState, recordingDurationMs, levels, cancelArmed, Modifier.fillMaxWidth())
         } else {
             // Floating text pill with soft ring on focus
+            InterceptPlatformTextInput(interceptor = plainTextInterceptor) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -593,6 +643,7 @@ internal fun MessageComposer(
                             shape = RoundedCornerShape(26.dp),
                         ),
                 )
+            }
             }
         }
 
@@ -868,6 +919,7 @@ internal fun MessageComposer(
  * as the composer, so draft, cursor, selection, attachments, and queue state
  * are the composer's own and survive collapse untouched.
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun ExpandedComposerEditor(
     value: TextFieldValue,
@@ -949,6 +1001,9 @@ private fun ExpandedComposerEditor(
                     }
                 }
                 attachments()
+                InterceptPlatformTextInput(
+                    interceptor = remember(uiContext) { yandexPlainTextInterceptor(uiContext) },
+                ) {
                 BasicTextField(
                     state = editorState,
                     modifier = Modifier.fillMaxSize()
@@ -967,6 +1022,7 @@ private fun ExpandedComposerEditor(
                         imeAction = ImeAction.Default,
                     ),
                 )
+                }
             }
         }
     }
@@ -1783,6 +1839,73 @@ internal fun isYandexIme(imeId: String?): Boolean =
  * the phrase offered in the strip and committed as plain text.
  */
 internal fun composerContentReceiverEnabled(yandexIme: Boolean): Boolean = !yandexIme
+
+/** Current default IME id, or null when unreadable. Read fresh at session start. */
+internal fun readDefaultImeId(context: android.content.Context): String? =
+    runCatching {
+        Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+    }.getOrNull()
+
+/**
+ * Plain-text inputType for a Yandex session: text class, normal variation,
+ * autocorrect on, and neither NO_SUGGESTIONS nor AUTO_COMPLETE (both tell
+ * the IME to keep dictionary candidates, which is where saved-clip
+ * shortcuts live, out of the strip). Multiline and capitalization flags
+ * pass through untouched.
+ */
+internal fun yandexPlainTextInputType(inputType: Int): Int {
+    if (inputType and InputType.TYPE_MASK_CLASS != InputType.TYPE_CLASS_TEXT) return inputType
+    val cleared = inputType and InputType.TYPE_MASK_VARIATION.inv() and
+        InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS.inv() and
+        InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE.inv()
+    return cleared or InputType.TYPE_TEXT_VARIATION_NORMAL or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+}
+
+/**
+ * Plain imeOptions for a Yandex session: action bits and presentation flags
+ * pass through; NO_PERSONALIZED_LEARNING (incognito-style classification a
+ * keyboard may map to hiding personalized offers) and FORCE_ASCII (can move
+ * the keyboard to a layout where the shortcut does not match) are cleared.
+ */
+internal fun yandexPlainImeOptions(imeOptions: Int): Int =
+    imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING.inv() and
+        EditorInfo.IME_FLAG_FORCE_ASCII.inv()
+
+/** Mutates [info] into a plain text editor when [yandexIme]; no-op otherwise. */
+internal fun sanitizeEditorInfoForYandex(info: EditorInfo, yandexIme: Boolean) {
+    if (!yandexIme) return
+    // No rich-content acceptance: this is the field the contentReceiver
+    // advertised as */*, and Yandex answered with strip chips instead of
+    // offering the saved-clip shortcut phrase.
+    info.contentMimeTypes = null
+    info.inputType = yandexPlainTextInputType(info.inputType)
+    info.imeOptions = yandexPlainImeOptions(info.imeOptions)
+    info.privateImeOptions = null
+    info.hintLocales = null
+}
+
+/**
+ * Session-start interceptor: reads the default IME fresh when the input
+ * connection is created, so a keyboard switch that raced focus or
+ * recomposition cannot leave Yandex with the previous keyboard's
+ * EditorInfo. Non-Yandex sessions are byte-identical to before.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+internal fun yandexPlainTextInterceptor(
+    context: android.content.Context,
+): PlatformTextInputInterceptor = PlatformTextInputInterceptor { request, nextHandler ->
+    val appContext = context.applicationContext
+    nextHandler.startInputMethod(
+        PlatformTextInputMethodRequest { outAttributes ->
+            request.createInputConnection(outAttributes).also {
+                sanitizeEditorInfoForYandex(
+                    outAttributes,
+                    isYandexIme(readDefaultImeId(appContext)),
+                )
+            }
+        },
+    )
+}
 
 /** True when an expanded-editor value carries a text or selection change. */
 internal fun editorValueChanged(previous: TextFieldValue, next: TextFieldValue): Boolean =

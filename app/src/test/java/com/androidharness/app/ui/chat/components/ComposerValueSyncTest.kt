@@ -166,3 +166,52 @@ class ComposerValueSyncTest {
         assertFalse(isYandexIme("com.example.ime/.YandexStyleService"))
     }
 }
+
+class YandexPlainEditorTest {
+    @Test fun `yandex ime id detection`() {
+        assertTrue(isYandexIme("ru.yandex.androidkeyboard/.YandexIME"))
+        assertFalse(isYandexIme("com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"))
+        assertFalse(isYandexIme(null))
+        assertFalse(composerContentReceiverEnabled(yandexIme = true))
+        assertTrue(composerContentReceiverEnabled(yandexIme = false))
+    }
+
+    @Test fun `plain input type clears suggestion suppressors and keeps multiline`() {
+        val hostile = android.text.InputType.TYPE_CLASS_TEXT or
+            android.text.InputType.TYPE_TEXT_VARIATION_FILTER or
+            android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+            android.text.InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE or
+            android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+            android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        val plain = yandexPlainTextInputType(hostile)
+        assertEquals(
+            android.text.InputType.TYPE_TEXT_VARIATION_NORMAL,
+            plain and android.text.InputType.TYPE_MASK_VARIATION,
+        )
+        assertEquals(0, plain and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)
+        assertEquals(0, plain and android.text.InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE)
+        assertTrue(plain and android.text.InputType.TYPE_TEXT_FLAG_AUTO_CORRECT != 0)
+        assertTrue(plain and android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0)
+        assertTrue(plain and android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES != 0)
+    }
+
+    @Test fun `non text input type untouched`() {
+        val number = android.text.InputType.TYPE_CLASS_NUMBER
+        assertEquals(number, yandexPlainTextInputType(number))
+    }
+
+    @Test fun `plain ime options clear personalized learning and force ascii only`() {
+        val hostile = android.view.inputmethod.EditorInfo.IME_ACTION_SEND or
+            android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN or
+            android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or
+            android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII
+        val plain = yandexPlainImeOptions(hostile)
+        assertEquals(
+            android.view.inputmethod.EditorInfo.IME_ACTION_SEND,
+            plain and android.view.inputmethod.EditorInfo.IME_MASK_ACTION,
+        )
+        assertTrue(plain and android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN != 0)
+        assertEquals(0, plain and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
+        assertEquals(0, plain and android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII)
+    }
+}
