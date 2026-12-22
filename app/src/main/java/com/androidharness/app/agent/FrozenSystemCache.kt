@@ -90,6 +90,22 @@ class FrozenSystemCache(
 
     private val lock = Any()
 
+    // Last inputs/text actually served per session this process. A change
+    // confined to volatile inputs (file bodies, worldbook system text,
+    // skill catalog) is deferred: serving the pinned bytes keeps the
+    // provider prefix and routing key stable mid-session, and the new
+    // content still reaches the model through tail/harness-context
+    // appends or the next process/session. Intentional inputs (settings,
+    // conversation, pinned instructions, enabled skills) still rebuild.
+    private val pinned = object : LinkedHashMap<String, Pair<SystemKeyInputs, String>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<SystemKeyInputs, String>>) =
+            size > maxSessions
+    }
+
+    private fun volatileOnlyChange(a: SystemKeyInputs, b: SystemKeyInputs): Boolean =
+        a.copy(bodiesHash = "", worldBookSystemHash = "", skillCatalogHash = "") ==
+            b.copy(bodiesHash = "", worldBookSystemHash = "", skillCatalogHash = "")
+
     // Access-ordered so the eldest session is the least recently used.
     private val entries = object : LinkedHashMap<String, LinkedHashMap<String, String>>(16, 0.75f, true) {
         override fun removeEldestEntry(
@@ -115,9 +131,13 @@ class FrozenSystemCache(
         inputs: SystemKeyInputs,
         build: suspend () -> String,
     ): String {
+        synchronized(lock) {
+            pinned[sessionId]?.takeIf { volatileOnlyChange(it.first, inputs) }
+                ?.let { return it.second }
+        }
         val key = buildKey(inputs)
         val expectedGeneration = generation(sessionId)
-        synchronized(lock) { entries[sessionId]?.get(key)?.let { return it } }
+        synchronized(lock) { entries[sessionId]?.get(key)?.let { pinned[sessionId] = inputs to it; return it } }
 
         if (dir != null) {
             val fromDisk = withContext(Dispatchers.IO) {
@@ -129,6 +149,7 @@ class FrozenSystemCache(
                     byKey[key]?.let { return it }
                     byKey[key] = fromDisk
                     trimMemory(byKey)
+                    pinned[sessionId] = inputs to fromDisk
                 }
                 return fromDisk
             }
@@ -146,7 +167,7 @@ class FrozenSystemCache(
             byKey[key] = text
             trimMemory(byKey)
             text
-        } ?: return text
+        } ?: return text.also { synchronized(lock) { pinned[sessionId] = inputs to it } }
         if (winner === text && dir != null) {
             withContext(Dispatchers.IO) {
                 writeDisk(sessionId, key, text, expectedGeneration)
@@ -155,6 +176,7 @@ class FrozenSystemCache(
                 }
             }
         }
+        synchronized(lock) { pinned[sessionId] = inputs to winner }
         return winner
     }
 
@@ -217,6 +239,7 @@ class FrozenSystemCache(
     fun invalidate(sessionId: String) {
         synchronized(lock) {
             entries.remove(sessionId)
+            pinned.remove(sessionId)
             generations[sessionId] = (generations[sessionId] ?: 0L) + 1
         }
         dir?.let { runCatching { sessionDir(it, sessionId).deleteRecursively() } }
@@ -248,6 +271,7 @@ class FrozenSystemCache(
     fun invalidateAll() {
         synchronized(lock) {
             entries.clear()
+            pinned.clear()
             generations.clear()
             globalGeneration++
         }

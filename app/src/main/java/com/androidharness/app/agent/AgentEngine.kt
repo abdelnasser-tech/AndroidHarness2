@@ -574,6 +574,10 @@ class AgentEngine(
         // A substantive report already shown this turn. A later status-only
         // extra after it is discarded, never nudged into a repeated report.
         var priorSubstantiveReport = false
+        // Exact prefix of the last main request actually sent this run.
+        // Warm compaction replays this, extended append-only with newer
+        // messages, never a rebuilt current prefix.
+        var lastSentCapture: Pair<ProviderConfig, HistoryCompactor.WarmPrefix>? = null
         // One-round harness notes and nudges ride the ephemeral tail of
         // the next request instead of being appended to a persisted tool
         // result or added as unpersisted history rows, either of which
@@ -643,9 +647,12 @@ class AgentEngine(
             // permission switches do not rebuild it; they append a new
             // committed harness context version below.
             memoryQuery = recentMemoryQuery(working)
-            systemPrompt = runSystemPrompt(agentContextEnabled, conversation, prefixSettings, pinnedInstructions,
-                selectedSkillStore, projectConfig, runContext, repoMapEnabled, workspace, sessionId,
-                searchDepth, chatImageFrequency, chatInstructions, worldBookPlan)
+            // systemPrompt is pinned for the whole run (built once in
+            // prepareRun). Recomputing per round let mid-turn writes
+            // (memory, workspace files, repo map, skills) rebuild the
+            // frozen head and rekey routing between requests, busting a
+            // 651k-token warm prefix before compaction. New content
+            // reaches the model via harness-context/tail appends.
             // Open path resolution only exists on real-filesystem workspaces;
             // SAF has no shell root and stays inside its picked tree.
             val execWorkspace =
@@ -713,7 +720,7 @@ class AgentEngine(
                 config, summarySettings, budget, requestOptions, localChat, agentContextEnabled,
                 conversation, ::providerMessages, provider, apiKey, maxContextTokens, sessionId,
                 projectConfig, options, compactionsThisRun, hooksActive, ::hook, runContext, earlyNotices,
-                prefixDiff) { emit(it) }
+                prefixDiff, lastSentCapture) { emit(it) }
             roundsSinceCompaction = compactionStep.roundsSinceCompaction
             val estimate = compactionStep.estimate
             workingForProvider = compactionStep.messages; config = compactionStep.config
@@ -917,6 +924,8 @@ class AgentEngine(
             suspend fun requestRound(allowRetries: Boolean) = StreamRetrier.run(
                 streamFor = {
                     publishSide()
+                    lastSentCapture = config to HistoryCompactor.WarmPrefix(
+                        requestSystemPrompt, tools, workingForProvider.toList(), requestOptions)
                     val sent = estimateContext(workingForProvider, requestSystemPrompt, tools)
                     pendingRequestChars = sent.serializedChars
                     pendingImageTokens = sent.imageTokens
@@ -1662,6 +1671,7 @@ class AgentEngine(
         runContext: com.androidharness.app.config.ConfigRunContext,
         earlyNotices: MutableList<String>,
         prefixDiff: String?,
+        lastSentCapture: Pair<ProviderConfig, HistoryCompactor.WarmPrefix>? = null,
         emit: suspend (AgentEvent) -> Unit,
     ): CompactionStep {
         var roundsSinceCompaction = roundsSinceCompactionIn
@@ -1705,7 +1715,10 @@ class AgentEngine(
                 // and the retained anchor tells the summary where the
                 // deeper tail begins. Dropping to a transcript for the
                 // second cut billed the whole history cold again.
-                warmPrefix = HistoryCompactor.WarmPrefix(
+                warmPrefix = HistoryCompactor.extendCaptured(
+                    lastSentCapture?.takeIf { HistoryCompactor.sameWire(it.first, config) }?.second,
+                    workingForProvider,
+                ) ?: HistoryCompactor.WarmPrefix(
                     requestSystemPrompt, tools, workingForProvider, requestOptions),
                 fixedOverheadTokens = estimate.systemTokens + estimate.toolsTokens,
                 deepen = deepenCut || !firstAttempt,

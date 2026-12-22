@@ -53,7 +53,7 @@ data class CapabilitySnapshot(
         append("- Shell: app UID by default in app workspaces; access=\"shizuku\" pins the privileged shell, access=\"root\" pins UID 0. ")
         append("A command naming another app's private data (/data/data/<pkg>, /data/user/0/<pkg>) or /data/system auto-routes to root when root is ready and allowed; explicit access and Normal/Shizuku modes are never overridden. Never invoke su/sudo.\n")
         append("- File tools run as the app UID inside the workspace; they cannot read other apps' private data. ")
-        append("Use copy_protected_file to copy a protected file or folder into the workspace binary-safe, then parse the copy (for example a database) with workspace tools.\n")
+        append("Use copy_protected_file to copy a protected file or folder into the workspace binary-safe: copy a database or store out before parsing it with workspace tools.\n")
         append("- Private-data recipe: find dataDir with shell access=\"shizuku\" dumpsys package <pkg> | grep dataDir; list with shell access=\"root\" ls /proc/1/root<dataDir>; copy the store folder (data.mdb plus -wal/-lock sidecars) with copy_protected_file into a workspace snapshot; parse only the copy. A live copy of a running app's store can be inconsistent, prefer copying while the app is stopped or treat results as a snapshot.\n")
         append("- Root: ").append(rootState).append("; ready=").append(rootReady)
             .append(", allowed for this project/chat=").append(rootAllowed)

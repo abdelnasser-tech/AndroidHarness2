@@ -551,15 +551,19 @@ class FrozenSystemCacheTest {
         assertEquals("rebuilt", FrozenSystemCache(corruptDir).getOrBuild("s1", inputs()) { "again" })
     }
     @Test
-    fun `body edit changes key and copy session clones exact bytes`() = runBlocking {
+    fun `body edit defers in session and copy session clones exact bytes`() = runBlocking {
         val dir = Files.createTempDirectory("frozen-copy").toFile()
         val cache = FrozenSystemCache(dir)
         assertEquals("one", cache.getOrBuild("s1", inputs(bodiesHash = "h1")) { "one" })
-        assertEquals("two", cache.getOrBuild("s1", inputs(bodiesHash = "h2")) { "two" })
-        assertEquals("one", cache.getOrBuild("s1", inputs(bodiesHash = "h1")) { "rebuilt" })
+        // Volatile-only change (file bodies) defers: pinned bytes keep the
+        // provider prefix and routing key stable mid-session.
+        assertEquals("one", cache.getOrBuild("s1", inputs(bodiesHash = "h2")) { "two" })
+        // Intentional change still rebuilds and repins.
+        assertEquals("two", cache.getOrBuild("s1", inputs(bodiesHash = "h2", pinned = "x")) { "two" })
+        assertEquals("two", cache.getOrBuild("s1", inputs(bodiesHash = "h3", pinned = "x")) { "three" })
         assertTrue(cache.copySession("s1", "s2"))
         val restarted = FrozenSystemCache(dir)
-        // Copy clones the last-used record too: h2 was built last.
+        // Copy clones the last-used record too: the pinned rebuild was last.
         assertEquals("two", restarted.latestPersisted("s2", isChat = false))
         assertEquals("one", restarted.getOrBuild("s2", inputs(bodiesHash = "h1")) { "rebuilt" })
         // Using h1 makes it the most recently used entry.

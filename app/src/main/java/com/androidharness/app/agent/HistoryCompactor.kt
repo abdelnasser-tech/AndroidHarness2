@@ -79,6 +79,25 @@ internal object HistoryCompactor {
             canonicalEndpoint(main.baseUrl) == canonicalEndpoint(summary.baseUrl) &&
             main.headers == summary.headers
 
+    /**
+     * Warm prefix from the exact last-sent capture, extended append-only
+     * with messages newer than the capture (tool results, harness-context
+     * commits), so the summary still covers them while the provider
+     * cache serves the captured head. Null when there is no capture or
+     * early history was rewritten since it (common prefix too short),
+     * in which case the caller falls back to the current prefix.
+     */
+    fun extendCaptured(captured: WarmPrefix?, current: List<ChatMessage>): WarmPrefix? {
+        if (captured == null || captured.messages.isEmpty()) return null
+        var common = 0
+        val limit = minOf(captured.messages.size, current.size)
+        while (common < limit && captured.messages[common] == current[common]) common++
+        // Allow the captured volatile tail (last message or two) to differ.
+        if (common < captured.messages.size - 2) return null
+        val delta = current.drop(common).filterNot { it.ephemeral }
+        return captured.copy(messages = captured.messages + delta)
+    }
+
     /** Which request shape one summary attempt actually sent. */
     enum class Path { WARM, TRANSCRIPT }
 
@@ -172,14 +191,16 @@ internal object HistoryCompactor {
         (maxContextTokens / 16).coerceIn(4_000, 16_000)
 
     /** Accepted ceiling after the compression pass; close to the target, never a hard failure. */
-    fun acceptedSummaryChars(maxContextTokens: Int): Int = summaryTargetChars(maxContextTokens) * 3 / 2
+    fun acceptedSummaryChars(maxContextTokens: Int): Int = summaryTargetChars(maxContextTokens) * 2
 
     /**
      * Above this a summary gets one compression pass. The trigger is the
-     * accepted ceiling itself, not 5/4 of target: a summary between the
-     * two was already acceptable capped, yet still paid a second cold
-     * compression request to shrink it toward target. Only a summary
-     * too large to accept as-is earns the extra pass.
+     * accepted ceiling, now twice target: device evidence showed the
+     * model overshooting a 12k ask past the old 24k ceiling, buying a
+     * cold compression pass (summary-only input, about 6k uncached
+     * tokens plus output) to save at most 8k chars resent at cached
+     * rates. Accepting up to 32k at 1M context is cheaper unless the
+     * chat then runs dozens more rounds.
      */
     fun compressionTriggerChars(maxContextTokens: Int): Int = acceptedSummaryChars(maxContextTokens)
 

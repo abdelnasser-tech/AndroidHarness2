@@ -556,8 +556,8 @@ class HistoryCompactorTest {
         assertEquals(4_000, HistoryCompactor.summaryTargetChars(32_000))
         assertEquals(12_000, HistoryCompactor.summaryTargetChars(192_000))
         assertEquals(16_000, HistoryCompactor.summaryTargetChars(1_000_000))
-        // Accepted cap stays close to the target.
-        assertEquals(18_000, HistoryCompactor.acceptedSummaryChars(192_000))
+        // Accepted cap is twice target, so routine overshoot does not buy a cold compression pass.
+        assertEquals(24_000, HistoryCompactor.acceptedSummaryChars(192_000))
         // Chunk chars grow with the window instead of stopping at 160k.
         assertTrue(HistoryCompactor.chunkChars(1_000_000, 16_384, 3.0) > 1_000_000)
         assertTrue(HistoryCompactor.chunkChars(32_000, 4_000, 3.0) in 60_000..80_000)
@@ -601,5 +601,20 @@ class HistoryCompactorTest {
         assertEquals(1_000, capped.length)
         assertTrue(capped.startsWith("HEAD"))
         assertTrue(capped.endsWith("NEXT STEPS"))
+    }
+
+    @Test fun `extendCaptured appends only newer messages to the exact capture`() {
+        val m1 = ChatMessage(role = Role.USER, text = "one")
+        val m2 = ChatMessage(role = Role.ASSISTANT, text = "two")
+        val tail = ChatMessage(role = Role.USER, text = "tail", ephemeral = true)
+        val m3 = ChatMessage(role = Role.TOOL, toolCallId = "a", toolName = "shell", text = "result")
+        val captured = HistoryCompactor.WarmPrefix("sys-old", emptyList(), listOf(m1, m2, tail), RequestOptions())
+        val extended = HistoryCompactor.extendCaptured(captured, listOf(m1, m2, m3))
+        assertEquals("sys-old", extended?.systemPrompt)
+        assertEquals(listOf(m1, m2, tail, m3), extended?.messages)
+        // Early rewrite since capture: no extension, caller falls back.
+        val rewritten = ChatMessage(role = Role.USER, text = "changed")
+        assertNull(HistoryCompactor.extendCaptured(captured, listOf(rewritten, m2, m3)))
+        assertNull(HistoryCompactor.extendCaptured(null, listOf(m1)))
     }
 }
