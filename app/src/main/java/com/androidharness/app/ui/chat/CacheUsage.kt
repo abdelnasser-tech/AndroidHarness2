@@ -100,7 +100,7 @@ internal fun cacheClassLabel(row: UsageEventEntity): String? {
  * result alone drops an append-only request under 90 percent), plus
  * provider cache-block rounding at the tail, where the last partial block
  * is not reusable until it fills. That is not idle eviction, and the label
- * must not claim it is; only a restart row points at eviction or routing.
+ * must not claim it is; only a low or cold restart row points at eviction or routing.
  * Auxiliary rows are explained as their own prefix class, except
  * compaction: a warm
  * compaction replays the main prefix, so its label states warm or the
@@ -114,14 +114,19 @@ internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): Str
     // underlying diff beside it, and each component earns its phrase.
     val components = CacheDiagnostics.firstDiffComponents(row.firstDiff)
     val label = cacheClassLabel(row)
-    if (row.cacheClass == "compaction") return compactionMissReason(row, components)
+    // A high hit proves the prefix stayed warm, so a restart or provider
+    // switch beside it must not claim idle eviction or cold routing.
+    // That wording is reserved for a low or cold hit (and, in the panel,
+    // the separate cached-token drop note).
+    val highHit = row.cachedTokens * 100 >= row.inputTokens * 90
+    if (row.cacheClass == "compaction") return compactionMissReason(row, components, highHit)
     // Main rows carry the recorded strip level as its own reason, even
     // when the diff itself is stable, append-only, or unrecorded: a
     // stripped routing key or retention field is a cold-routing cause
     // the prefix diff alone cannot see. The strip component phrase is
     // then redundant and drops out in favor of the level sentence.
     val stripReason = if (label == null) mainStripReason(row) else null
-    val base = componentPhrases(components, suppressStrip = stripReason != null)
+    val base = componentPhrases(components, suppressStrip = stripReason != null, highHit = highHit)
     val withStrip = when {
         base == null -> stripReason
         stripReason == null -> base
@@ -162,7 +167,11 @@ private fun mainStripReason(row: UsageEventEntity): String? = when {
  * underlying diff components beside the warm/cold label keep their
  * phrases after it.
  */
-private fun compactionMissReason(row: UsageEventEntity, components: List<String>): String {
+private fun compactionMissReason(
+    row: UsageEventEntity,
+    components: List<String>,
+    highHit: Boolean = false,
+): String {
     val downgrade = when {
         row.downgradeLevel >= 2 ->
             " Cache routing key and retention were stripped by a recorded provider downgrade."
@@ -216,14 +225,19 @@ private fun compactionMissReason(row: UsageEventEntity, components: List<String>
     val underlying = componentPhrases(
         components.filter { it !in CacheDiagnostics.COMPACTION_LABELS && it != "none" },
         suppressStrip = row.downgradeLevel >= 1,
+        highHit = highHit,
     )
     return if (underlying == null) headline
     else "$headline Also: ${underlying.replaceFirstChar { it.lowercase() }}."
 }
 
 /** Joined phrases for every component that earns one, or null. */
-private fun componentPhrases(components: List<String>, suppressStrip: Boolean): String? {
-    val phrases = components.mapNotNull { componentPhrase(it, components, suppressStrip) }
+private fun componentPhrases(
+    components: List<String>,
+    suppressStrip: Boolean,
+    highHit: Boolean = false,
+): String? {
+    val phrases = components.mapNotNull { componentPhrase(it, components, suppressStrip, highHit) }
     if (phrases.isEmpty()) return null
     return phrases.mapIndexed { index, phrase ->
         if (index == 0) phrase else phrase.replaceFirstChar { it.lowercase() }
@@ -234,6 +248,7 @@ private fun componentPhrase(
     component: String,
     components: List<String>,
     suppressStrip: Boolean,
+    highHit: Boolean = false,
 ): String? {
     val counts = Regex("""\((\d+)->(\d+)\)""").find(component)
     val from = counts?.groupValues?.get(1)
@@ -241,14 +256,24 @@ private fun componentPhrase(
     return when {
         component == "firstRequestNewChat" ->
             "First request in a new chat, cold cache expected"
-        component == "firstRequestRestart" ->
-            if (components.size > 1 && "none" !in components) {
+        component == "firstRequestRestart" -> when {
+            // Warm restart: the cached share proves the prefix survived,
+            // so no eviction or cold-routing claim.
+            highHit && components.size > 1 && "none" !in components ->
+                "First request since app restart"
+            highHit ->
+                "First request since app restart, prefix unchanged"
+            components.size > 1 && "none" !in components ->
                 "First request since app restart, likely idle eviction or cold routing"
-            } else {
+            else ->
                 "First request since app restart, prefix unchanged, likely idle eviction or cold routing"
-            }
+        }
         component == "firstRequestProviderSwitch" ->
-            "Provider, protocol or model changed since the last request, cold cache expected"
+            if (highHit) {
+                "Provider, protocol or model changed since the last request"
+            } else {
+                "Provider, protocol or model changed since the last request, cold cache expected"
+            }
         component == "firstRequestPrefixChanged" ->
             if (components.size > 1) "First request since app restart"
             else "First request since app restart and the prefix changed while away"
@@ -377,16 +402,54 @@ internal fun cacheRequestDetailLine(row: UsageEventEntity): String? {
  * previous main request beyond cache-block rounding, eviction or
  * hygiene shrink, compaction, a recorded strip/downgrade, a retry or
  * fallback attempt, or unreported/invalid usage. A first request in a
- * new chat is expected cold and stays compact. Returns stable kind ids,
+ * new chat is expected cold and stays compact.
+ *
+ * A restart or provider switch alone is not a problem when the row is
+ * warm: cached tokens are present, they have not dropped versus the
+ * previous main request beyond cache-block rounding (the larger of
+ * 2,048 tokens or 1 percent of the previous cached count), and either
+ * the hit is high (at least 90 percent, the only signal on a first row
+ * with no previous main request in the turn) or cached tokens track a
+ * previous main prefix that was itself a high hit, so a large appended
+ * batch lowering the percent does not fake a miss. On device a restart
+ * append at 98.87 percent (394,484 of 399,008 cached, appended +4) was
+ * flagged "restart/provider switch" with an idle-eviction explanation
+ * even though the prefix plainly stayed warm. A cold or low restart, a
+ * drop beyond the allowance, and any mutation, system/tools/params/
+ * routing-key change, compaction, eviction, strip, retry, or
+ * unreported usage beside the restart stay problems with full detail;
+ * only the restart kind itself drops out on a warm row. A prefix that
+ * changed while away, and a restart with no snapshot to prove the
+ * prefix unchanged, keep the restart kind. Returns stable kind ids,
  * empty for a healthy row.
  */
-internal fun cacheProblemKinds(row: UsageEventEntity, previousMainCached: Long? = null): List<String> {
+internal fun cacheProblemKinds(
+    row: UsageEventEntity,
+    previousMainCached: Long? = null,
+    previousMainInput: Long? = null,
+): List<String> {
     if (!validCacheUsage(row)) return listOf("unreported")
     val kinds = linkedSetOf<String>()
     val components = CacheDiagnostics.firstDiffComponents(row.firstDiff)
     if (row.cacheClass == "compaction") kinds += "compaction"
     if (row.downgradeLevel >= 1) kinds += "strip"
     if (row.attemptKind == "retry" || row.attemptKind == "fallback") kinds += "retry"
+    // Append-only cached tokens should not fall versus the previous main
+    // request; allow cache-block rounding at the tail (the larger of
+    // 2,048 tokens or 1 percent of the previous cached count) before
+    // calling it a drop, which points at expiry or cold routing that
+    // the recorded diff alone cannot see.
+    val drop = previousMainCached != null && isMainCacheRow(row) &&
+        row.cachedTokens < previousMainCached - maxOf(2048L, previousMainCached / 100)
+    val highHit = row.cachedTokens * 100 >= row.inputTokens * 90
+    // Tracking counts only when the previous main prefix was itself
+    // warm; tracking a cold previous row is still a low hit. A caller
+    // that supplies no previous input gets tracking on cached alone.
+    val tracksPrevious = previousMainCached != null && isMainCacheRow(row) && !drop &&
+        row.cachedTokens > 0 &&
+        (previousMainInput == null || previousMainInput <= 0 ||
+            previousMainCached * 100 >= previousMainInput * 90)
+    val warmRestart = row.cachedTokens > 0 && !drop && (highHit || tracksPrevious)
     for (component in components) {
         when {
             component == "none" || component == "append" ||
@@ -402,6 +465,10 @@ internal fun cacheProblemKinds(row: UsageEventEntity, previousMainCached: Long? 
                 kinds += "tools"
             component == "params" || component == "key" -> kinds += "routing"
             component == "strip" -> kinds += "strip"
+            // Warm restart or provider switch: not a problem by itself.
+            // Any other problem component beside it still adds its kind.
+            warmRestart && (component == "firstRequestRestart" ||
+                component == "firstRequestProviderSwitch") -> Unit
             component in CacheDiagnostics.FIRST_REQUEST_LABELS -> kinds += "restart"
             component.startsWith("msg[") || component == "msgCount" ||
                 component.startsWith("msgCount(") -> kinds += "history"
@@ -413,15 +480,7 @@ internal fun cacheProblemKinds(row: UsageEventEntity, previousMainCached: Long? 
     // and on compaction, which replays the main prefix when warm.
     if (row.cachedTokens <= 0 && "firstRequestNewChat" !in components &&
         (isMainCacheRow(row) || row.cacheClass == "compaction")) kinds += "cold"
-    // Append-only cached tokens should not fall versus the previous main
-    // request; allow cache-block rounding at the tail (the larger of
-    // 2,048 tokens or 1 percent of the previous cached count) before
-    // calling it a drop, which points at expiry or cold routing that
-    // the recorded diff alone cannot see.
-    if (previousMainCached != null && isMainCacheRow(row)) {
-        val allowance = maxOf(2048L, previousMainCached / 100)
-        if (row.cachedTokens < previousMainCached - allowance) kinds += "drop"
-    }
+    if (drop) kinds += "drop"
     return kinds.toList()
 }
 
@@ -440,12 +499,16 @@ private val CACHE_PROBLEM_LABELS = mapOf(
     "drop" to "cached-token drop",
 )
 
-/** Problem kinds per row, tracking the previous valid main cached count. */
+/** Problem kinds per row, tracking the previous valid main request. */
 internal fun cacheProblemKindsByRow(rows: List<UsageEventEntity>): List<List<String>> {
     var previousMainCached: Long? = null
+    var previousMainInput: Long? = null
     return rows.map { row ->
-        val kinds = cacheProblemKinds(row, previousMainCached)
-        if (isMainCacheRow(row) && validCacheUsage(row)) previousMainCached = row.cachedTokens
+        val kinds = cacheProblemKinds(row, previousMainCached, previousMainInput)
+        if (isMainCacheRow(row) && validCacheUsage(row)) {
+            previousMainCached = row.cachedTokens
+            previousMainInput = row.inputTokens
+        }
         kinds
     }
 }
@@ -470,8 +533,16 @@ internal fun cacheRequestCompactLine(row: UsageEventEntity): String? {
     val base = "${cacheTokenCount(d.cached)} of ${cacheTokenCount(d.totalInput)} cached " +
         "(${d.percentLabel}) · ${cacheTokenCount(d.uncached)} uncached" +
         if (d.cacheWrite > 0) ", ${cacheTokenCount(d.cacheWrite)} cache write" else ""
-    val appended = d.appendedMessages ?: return base
-    return base + " · appended +$appended"
+    val withAppend = d.appendedMessages?.let { base + " · appended +$it" } ?: base
+    // A warm restart or provider switch collapses with the healthy run;
+    // its expanded compact row still says where it sat, with no
+    // eviction explanation.
+    val components = CacheDiagnostics.firstDiffComponents(row.firstDiff)
+    return when {
+        "firstRequestRestart" in components -> withAppend + " · after restart"
+        "firstRequestProviderSwitch" in components -> withAppend + " · after provider switch"
+        else -> withAppend
+    }
 }
 
 /**

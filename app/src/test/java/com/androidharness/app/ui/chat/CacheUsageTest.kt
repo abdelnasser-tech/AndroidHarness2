@@ -393,6 +393,121 @@ class CacheUsageTest {
         assertFalse(cacheHealthyGroupLabel(mixed, 2..2).contains("append"))
     }
 
+    @Test fun `warm restart and provider switch collapse, cold low and changed stay problems`() {
+        // On device Request 1: first since app restart, 394,484 of
+        // 399,008 cached (98.87 percent), appended +4, flagged problem
+        // "restart/provider switch" with an idle-eviction explanation
+        // even though the prefix stayed warm. Requests 2-4 were healthy
+        // appends at 97.7-99.9 percent and collapsed correctly.
+        val warmRestart = row(399008, 394484).copy(
+            firstDiff = "firstRequestRestart+append(+4)", cacheClass = "main")
+        assertTrue(cacheProblemKinds(warmRestart).isEmpty())
+        val rows = listOf(
+            warmRestart,
+            row(405000, 396000).copy(firstDiff = "append(+2)", cacheClass = "main"),
+            row(410000, 408000).copy(firstDiff = "append(+2)", cacheClass = "main"),
+            row(412000, 411500).copy(firstDiff = "append(+1)", cacheClass = "main"),
+        )
+        assertNull(cacheProblemSummary(rows))
+        val kinds = cacheProblemKindsByRow(rows)
+        assertTrue(kinds.all { it.isEmpty() })
+        // The warm restart groups with the following healthy appends,
+        // and the summary percent range includes it.
+        assertEquals(listOf(0..3), cacheRequestDisplayGroups(rows, kinds))
+        val label = cacheHealthyGroupLabel(rows, 0..3)
+        assertTrue(label.startsWith("Requests 1-4 healthy append"))
+        assertTrue(label.contains("97.8-99.9%"))
+        // Expanded compact row: numbers, append count, after restart,
+        // and no eviction explanation anywhere.
+        val compact = cacheRequestCompactLine(warmRestart)!!
+        assertTrue(compact.contains("394,484 of 399,008 cached (98.87%)"))
+        assertTrue(compact.contains("appended +4"))
+        assertTrue(compact.contains("after restart"))
+        assertFalse(compact.contains("idle eviction"))
+        assertNull(cacheMissReason(warmRestart))
+        val forced = cacheMissReason(warmRestart, force = true)!!
+        assertTrue(forced.contains("since app restart"))
+        assertFalse(forced.contains("idle eviction"))
+        assertFalse(forced.contains("cold routing"))
+
+        // Warm provider switch is healthy the same way.
+        val warmSwitch = row(399008, 394484).copy(
+            firstDiff = "firstRequestProviderSwitch+append(+4)", cacheClass = "main")
+        assertTrue(cacheProblemKinds(warmSwitch).isEmpty())
+        assertTrue(cacheRequestCompactLine(warmSwitch)!!.contains("after provider switch"))
+        assertFalse(cacheMissReason(warmSwitch, force = true)!!.contains("cold cache expected"))
+
+        // Cold restart: problem with full detail, never grouped.
+        val coldRestart = row(399008, 0).copy(
+            firstDiff = "firstRequestRestart+append(+4)", cacheClass = "main")
+        assertEquals(listOf("restart", "cold"), cacheProblemKinds(coldRestart))
+        assertTrue(cacheMissReason(coldRestart, force = true)!!.contains("idle eviction"))
+        val coldRows = listOf(coldRestart, rows[1])
+        assertEquals(listOf(0..0, 1..1),
+            cacheRequestDisplayGroups(coldRows, cacheProblemKindsByRow(coldRows)))
+        assertTrue(cacheProblemSummary(coldRows)!!.contains("restart/provider switch"))
+
+        // Low restart and low provider switch keep the restart kind and
+        // the eviction or cold wording.
+        val lowRestart = row(300000, 4084).copy(
+            firstDiff = "firstRequestRestart+append(+2)", cacheClass = "main")
+        assertEquals(listOf("restart"), cacheProblemKinds(lowRestart))
+        assertTrue(cacheMissReason(lowRestart)!!.contains("idle eviction"))
+        val lowSwitch = row(300000, 4084).copy(
+            firstDiff = "firstRequestProviderSwitch+append(+2)", cacheClass = "main")
+        assertEquals(listOf("restart"), cacheProblemKinds(lowSwitch))
+        assertTrue(cacheMissReason(lowSwitch)!!.contains("cold cache expected"))
+
+        // Restart with a cached drop beyond the allowance (larger of
+        // 2,048 or 1 percent of 394,484) is a problem; tracking the
+        // previous warm prefix within the allowance is healthy even
+        // when a large appended batch pulls the percent under 90.
+        val dropped = row(400000, 300000).copy(
+            firstDiff = "firstRequestRestart+append(+2)", cacheClass = "main")
+        assertEquals(listOf("restart", "drop"),
+            cacheProblemKinds(dropped, previousMainCached = 394484, previousMainInput = 399008))
+        val tracking = row(450000, 392000).copy(
+            firstDiff = "firstRequestRestart+append(+4)", cacheClass = "main")
+        assertTrue(cacheProblemKinds(tracking,
+            previousMainCached = 394484, previousMainInput = 399008).isEmpty())
+        // Tracking a previous cold row is still low, not warm.
+        val trackingCold = row(400000, 10000).copy(
+            firstDiff = "firstRequestRestart+append(+2)", cacheClass = "main")
+        assertEquals(listOf("restart"), cacheProblemKinds(trackingCold,
+            previousMainCached = 10000, previousMainInput = 400000))
+
+        // A system or routing change beside a warm restart or switch
+        // stays a problem even at a high hit, with its own kind and
+        // full detail, and no false eviction claim.
+        val systemChange = row(399008, 394484).copy(
+            firstDiff = "firstRequestRestart+system[1]", cacheClass = "main")
+        assertEquals(listOf("system"), cacheProblemKinds(systemChange))
+        val systemReason = cacheMissReason(systemChange, force = true)!!
+        assertTrue(systemReason.contains("System prefix changed"))
+        assertFalse(systemReason.contains("idle eviction"))
+        val routingChange = row(399008, 394484).copy(
+            firstDiff = "firstRequestProviderSwitch+key", cacheClass = "main")
+        assertEquals(listOf("routing"), cacheProblemKinds(routingChange))
+        val paramsChange = row(399008, 394484).copy(
+            firstDiff = "firstRequestRestart+params", cacheClass = "main")
+        assertEquals(listOf("routing"), cacheProblemKinds(paramsChange))
+
+        // Strip, retry, and eviction beside a warm restart stay
+        // problems; a prefix that changed while away, or a restart
+        // with no snapshot to prove it unchanged, keeps the restart
+        // kind even at a high hit.
+        assertEquals(listOf("strip"), cacheProblemKinds(warmRestart.copy(downgradeLevel = 1)))
+        assertEquals(listOf("retry"), cacheProblemKinds(warmRestart.copy(attemptKind = "fallback")))
+        assertEquals(listOf("eviction"), cacheProblemKinds(row(399008, 394484).copy(
+            firstDiff = "firstRequestRestart+imageEvicted", cacheClass = "main")))
+        assertEquals(listOf("restart", "system"), cacheProblemKinds(row(399008, 394484).copy(
+            firstDiff = "firstRequestPrefixChanged+system[1]", cacheClass = "main")))
+        assertEquals(listOf("restart"), cacheProblemKinds(row(399008, 394484).copy(
+            firstDiff = "firstRequestNoSnapshot", cacheClass = "main")))
+        assertEquals(listOf("unreported"),
+            cacheProblemKinds(warmRestart.copy(cacheReported = false)))
+    }
+
     @Test fun `mutation cold compaction strip retry unreported are problems`() {
         fun kinds(diff: String?, cls: String? = "main", cached: Long = 50000,
                   downgrade: Int = 0, attempt: String? = null, reported: Boolean = true) =
