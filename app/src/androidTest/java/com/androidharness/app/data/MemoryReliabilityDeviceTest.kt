@@ -29,8 +29,6 @@ class MemoryReliabilityDeviceTest {
             c.settings.setMemoryEntryMaxChars(600)
             c.settings.setSectionMemoryEnabled(MemorySection.CHAT, true)
             c.settings.setSectionMemoryEnabled(MemorySection.CODE, true)
-            c.settings.setCrossSectionMemory(MemorySection.CHAT, false)
-            c.settings.setCrossSectionMemory(MemorySection.CODE, false)
             for ((id, kind) in listOf("chat" to ConversationKind.CHAT, "code" to ConversationKind.CODE, "elsewhere" to ConversationKind.CODE)) {
                 db.dao().insertSession(SessionEntity(id, id, 1, 1, projectId = if (id == "elsewhere") "other" else "project",
                     conversationJson = ConversationConfig.encode(ConversationConfig(kind))))
@@ -42,8 +40,6 @@ class MemoryReliabilityDeviceTest {
             c.settings.setMemoryEntryMaxChars(before.memoryEntryMaxChars)
             c.settings.setSectionMemoryEnabled(MemorySection.CHAT, before.chatMemoryEnabled)
             c.settings.setSectionMemoryEnabled(MemorySection.CODE, before.codeMemoryEnabled)
-            c.settings.setCrossSectionMemory(MemorySection.CHAT, before.chatRecallCodeMemory)
-            c.settings.setCrossSectionMemory(MemorySection.CODE, before.codeRecallChatMemory)
             db.close()
         }
     }
@@ -71,9 +67,9 @@ class MemoryReliabilityDeviceTest {
     }
 
     @Test fun entryLimitsApplyToManualAndAgentWritesAndUnlimitedEntriesRemainRecallable() = fixture { repo, db ->
-        val exact = requireNotNull(repo.add("x".repeat(600), MemoryCategory.FACT, MemoryScope.GLOBAL, null, MemorySection.CHAT))
+        val exact = requireNotNull(repo.add("x".repeat(600), MemoryCategory.FACT, MemoryScope.GLOBAL, null, MemorySection.SHARED))
         try {
-            repo.add("x".repeat(601), MemoryCategory.FACT, MemoryScope.GLOBAL, null, MemorySection.CHAT)
+            repo.add("x".repeat(601), MemoryCategory.FACT, MemoryScope.GLOBAL, null, MemorySection.SHARED)
             fail("The default limit must reject oversize entries")
         } catch (_: IllegalArgumentException) { }
         c.settings.setMemoryEntryMaxChars(1_200)
@@ -89,6 +85,7 @@ class MemoryReliabilityDeviceTest {
         assertEquals(text.trim(), long.text)
         val agent = repo.rememberResult("Agent detail. ".repeat(2_000), MemoryCategory.PROJECT, MemoryScope.PROJECT, "code").memory
         assertTrue(agent.text.length > 20_000)
+        assertEquals(MemoryScope.GLOBAL.name, agent.scope); assertEquals(MemorySection.SHARED.name, agent.section); assertNull(agent.projectId)
         val root = File(c.appContext.cacheDir, "memory-limit-${System.nanoTime()}").apply { mkdirs() }
         try {
             val recall = RecallTool(repo)
@@ -144,24 +141,25 @@ class MemoryReliabilityDeviceTest {
         } finally { root.deleteRecursively() }
     }
 
-    @Test fun repeatedConcurrentSavesReuseOneMemoryAndKeepSectionsSeparate() = fixture { repo, db ->
+    @Test fun repeatedConcurrentSavesReuseOneGlobalMemoryAcrossChatAndCode() = fixture { repo, db ->
         val writes = coroutineScope { (1..8).map { async(Dispatchers.Default) {
             repo.rememberResult("I prefer Kotlin.", MemoryCategory.PREFERENCE, MemoryScope.GLOBAL, "chat")
         } }.awaitAll() }
         assertEquals(1, writes.map { it.memory.id }.toSet().size)
         assertEquals(1, db.dao().allMemories().size)
         assertEquals(1, writes.count { it.action == MemoryRepository.Action.SAVED })
-        assertEquals("CHAT", writes.first().memory.section)
+        assertEquals(MemorySection.SHARED.name, writes.first().memory.section)
         val duplicate = repo.rememberResult("I prefer KOTLIN!", MemoryCategory.PREFERENCE, MemoryScope.GLOBAL, "chat")
         assertEquals(writes.first().memory.id, duplicate.memory.id)
         assertEquals(MemoryRepository.Action.UNCHANGED, duplicate.action)
         val code = repo.rememberResult("I prefer Kotlin.", MemoryCategory.PREFERENCE, MemoryScope.GLOBAL, "code")
-        assertEquals("CODE", code.memory.section)
-        assertNotEquals(duplicate.memory.id, code.memory.id)
-        assertEquals(2, db.dao().allMemories().size)
+        assertEquals(MemorySection.SHARED.name, code.memory.section)
+        assertEquals(duplicate.memory.id, code.memory.id)
+        assertEquals(MemoryRepository.Action.UNCHANGED, code.action)
+        assertEquals(1, db.dao().allMemories().size)
     }
 
-    @Test fun modelCanEditByIdButCannotOverwriteStaleOrForeignMemory() = fixture { repo, db ->
+    @Test fun modelCanEditGlobalMemoryByIdFromAnyModeButCannotOverwriteStaleText() = fixture { repo, db ->
         val original = requireNotNull(repo.remember("Prefer concise Kotlin examples for Android development", MemoryCategory.PREFERENCE, MemoryScope.GLOBAL, "chat"))
         repo.setPinned(original.id, true)
         val tool = RememberTool(repo)
@@ -187,31 +185,47 @@ class MemoryReliabilityDeviceTest {
                 fail("A similar fact needs explicit review instead of another automatic save")
             } catch (_: ToolFailure) { }
             assertEquals(1, db.dao().allMemories().size)
-            c.settings.setCrossSectionMemory(MemorySection.CODE, true)
-            try {
-                tool.execute(buildJsonObject { put("memory_id", current.id); put("previous_text", current.text); put("text", "Foreign change") },
-                    ToolContext(FileFs(root), sessionId = "code"))
-                fail("Cross-section lookup must not grant write access")
-            } catch (_: ToolFailure) { }
+            val fromCode = tool.execute(buildJsonObject { put("memory_id", current.id); put("previous_text", current.text); put("text", "Edited from Code") },
+                ToolContext(FileFs(root), sessionId = "code"))
+            assertTrue(fromCode.output.contains("[memory_action:updated]"))
+            val edited = requireNotNull(db.dao().memory(current.id))
+            assertEquals("Edited from Code", edited.text)
+            assertEquals(MemoryScope.GLOBAL.name, edited.scope); assertEquals(MemorySection.SHARED.name, edited.section); assertNull(edited.projectId)
+            assertEquals(1, db.dao().allMemories().size)
         } finally { root.deleteRecursively() }
     }
 
-    @Test fun automaticMemoryAndExplicitCrossLookupHonorSettingsProjectsAndPersonalization() = fixture { repo, db ->
+    @Test fun globalMemoryIsSharedAcrossModesAndWorkspacesAndHonorsModeSettingsAndPersonalization() = fixture { repo, db ->
         val chat = requireNotNull(repo.remember("Chat prefers short replies", MemoryCategory.PREFERENCE, MemoryScope.GLOBAL, "chat"))
         val code = requireNotNull(repo.remember("Code project uses Room", MemoryCategory.PROJECT, MemoryScope.PROJECT, "code"))
-        val foreign = requireNotNull(repo.remember("Other project uses Realm", MemoryCategory.PROJECT, MemoryScope.PROJECT, "elsewhere"))
+        val elsewhere = requireNotNull(repo.remember("Other project uses Realm", MemoryCategory.PROJECT, MemoryScope.PROJECT, "elsewhere"))
         val shared = requireNotNull(repo.add("Existing shared profile", MemoryCategory.PROFILE, MemoryScope.GLOBAL, null))
-        val prompt = repo.promptBlock("chat")!!
-        assertTrue(prompt.contains(chat.text)); assertTrue(prompt.contains(shared.text)); assertFalse(prompt.contains(code.text))
-        try { repo.search("", "chat", MemorySection.CODE); fail("Cross lookup starts disabled") } catch (_: IllegalStateException) { }
-        c.settings.setCrossSectionMemory(MemorySection.CHAT, true)
-        val recalled = repo.search("Room", "chat", MemorySection.CODE)
-        assertEquals(listOf(code.id), recalled.map { it.id })
-        assertFalse(repo.search("", "chat", MemorySection.CODE).any { it.id == foreign.id })
-        assertFalse(repo.promptBlock("chat")!!.contains(code.text))
+        // Requested scope and originating workspace never partition the store.
+        for (memory in listOf(chat, code, elsewhere, shared)) {
+            assertEquals(MemoryScope.GLOBAL.name, memory.scope)
+            assertEquals(MemorySection.SHARED.name, memory.section)
+            assertNull(memory.projectId)
+        }
+        // Automatic memory supplies the same global store in Chat, Code and another workspace.
+        for (session in listOf("chat", "code", "elsewhere")) {
+            val prompt = repo.promptBlock(session)!!
+            assertTrue(prompt.contains(chat.text)); assertTrue(prompt.contains(code.text))
+            assertTrue(prompt.contains(elsewhere.text)); assertTrue(prompt.contains(shared.text))
+        }
+        // Explicit lookup needs no cross-section opt-in, and the legacy section argument is ignored.
+        assertEquals(listOf(code.id), repo.search("Room", "chat", MemorySection.CODE).map { it.id })
+        assertEquals(listOf(elsewhere.id), repo.search("Realm", "chat").map { it.id })
+        assertEquals(setOf(chat.id, code.id, elsewhere.id, shared.id), repo.search("", "elsewhere").map { it.id }.toSet())
+        // Per-mode switches gate use in that mode only; they do not hide memories from the other mode.
         c.settings.setSectionMemoryEnabled(MemorySection.CODE, false)
         assertNull(repo.promptBlock("code")); assertNotNull(repo.promptBlock("chat"))
-        try { repo.search("", "chat", MemorySection.CODE); fail("Disabled target is inaccessible") } catch (_: IllegalStateException) { }
+        assertEquals(listOf(code.id), repo.search("Room", "chat", MemorySection.CODE).map { it.id })
+        try { repo.search("", "code"); fail("Code memory is disabled in Code") } catch (_: IllegalStateException) { }
+        c.settings.setSectionMemoryEnabled(MemorySection.CODE, true)
+        c.settings.setSectionMemoryEnabled(MemorySection.CHAT, false)
+        assertNull(repo.promptBlock("chat")); assertNotNull(repo.promptBlock("code"))
+        try { repo.search("", "chat"); fail("Chat memory is disabled in Chat") } catch (_: IllegalStateException) { }
+        c.settings.setSectionMemoryEnabled(MemorySection.CHAT, true)
         db.dao().setConversation("chat", ConversationConfig.encode(ConversationConfig(ConversationKind.CHAT, personalizationEnabled = false)))
         assertNull(repo.promptBlock("chat"))
         c.settings.setMemoryEnabled(false)
@@ -219,8 +233,8 @@ class MemoryReliabilityDeviceTest {
     }
 
     @Test fun organizedMemoryCanBeEditedByModelAndRestoringKeepsLaterEdits() = fixture { repo, db ->
-        repo.add("Name is Sam. " + "Keeps technical identifiers intact. ".repeat(10), MemoryCategory.PROFILE, MemoryScope.GLOBAL, null, MemorySection.CHAT)
-        repo.add("Prefers concise replies. " + "Uses clear paragraphs and lists. ".repeat(10), MemoryCategory.PREFERENCE, MemoryScope.GLOBAL, null, MemorySection.CHAT)
+        repo.add("Name is Sam. " + "Keeps technical identifiers intact. ".repeat(10), MemoryCategory.PROFILE, MemoryScope.GLOBAL, null, MemorySection.SHARED)
+        repo.add("Prefers concise replies. " + "Uses clear paragraphs and lists. ".repeat(10), MemoryCategory.PREFERENCE, MemoryScope.GLOBAL, null, MemorySection.SHARED)
         val plan = MemoryConsolidation.plans(db.dao().allMemories()).single()
         val digest = repo.consolidate(plan, plan.text)
         assertTrue(digest.text.length > 600)
@@ -247,8 +261,8 @@ class MemoryReliabilityDeviceTest {
     }
 
     @Test fun consolidationIsAtomicPreservesOriginalsAndCanBeRestored() = fixture { repo, db ->
-        val first = requireNotNull(repo.add("Name is Sam", MemoryCategory.PROFILE, MemoryScope.GLOBAL, null, MemorySection.CHAT))
-        val second = requireNotNull(repo.add("Prefers concise answers", MemoryCategory.PREFERENCE, MemoryScope.GLOBAL, null, MemorySection.CHAT))
+        val first = requireNotNull(repo.add("Name is Sam", MemoryCategory.PROFILE, MemoryScope.GLOBAL, null, MemorySection.SHARED))
+        val second = requireNotNull(repo.add("Prefers concise answers", MemoryCategory.PREFERENCE, MemoryScope.GLOBAL, null, MemorySection.SHARED))
         val plan = MemoryConsolidation.plans(db.dao().allMemories()).single()
         // Normal prompt use while reviewing does not invalidate the facts.
         repo.promptBlock("chat")

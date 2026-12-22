@@ -172,11 +172,15 @@ class AppSettingsToolsTest {
     }
 
     @Test fun moreOfTheAppIsReachableAndAnythingThatWidensWhatTheAgentDoesAsks() {
-        val reachable = listOf("summary_ratio", "resume_prompt", "chat_recall_code_memory", "code_recall_chat_memory", "canvas_in_chat",
+        val reachable = listOf("summary_ratio", "resume_prompt", "canvas_in_chat",
             "canvas_in_code", "local_model_agent_context", "live_speak_replies", "live_silence", "groq_whisper_model",
             "auto_continue_questions", "show_todo_list", "subagents_enabled")
         reachable.forEach { assertNotNull("$it is in the catalog", AgentSettingsCatalog[it]) }
-        listOf("auto_continue_questions", "resume_prompt", "chat_recall_code_memory", "code_recall_chat_memory", "local_model_agent_context").forEach {
+        // Memories are always global, so cross-section recall toggles no longer exist.
+        listOf("chat_recall_code_memory", "code_recall_chat_memory").forEach {
+            assertNull("$it is gone with global memories", AgentSettingsCatalog[it])
+        }
+        listOf("auto_continue_questions", "resume_prompt", "local_model_agent_context").forEach {
             assertTrue("$it asks first", AgentSettingsCatalog[it]!!.sensitive)
         }
     }

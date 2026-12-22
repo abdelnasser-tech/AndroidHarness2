@@ -122,10 +122,14 @@ object MemoryGlobalMigration {
                     .thenBy { it.createdAt }.thenBy { it.id }).first()
             val others = group.filter { it.id != canonical.id }
             deletes += others.map { it.id }
+            // Canonical keywords first so duplicates cannot push them past the cap;
+            // the rest in a stable order independent of DAO row order.
+            val keywordOrder = listOf(canonical) +
+                others.sortedWith(compareBy<MemoryEntity> { it.createdAt }.thenBy { it.id })
             merged[canonical.id] = canonical.copy(
                 enabled = group.any { it.enabled },
                 pinned = group.any { it.pinned },
-                keywords = MemoryKeywords.parse(group.joinToString(",") { it.keywords })
+                keywords = MemoryKeywords.parse(keywordOrder.joinToString(",") { it.keywords })
                     .take(MemoryKeywords.MAX_KEYWORDS).joinToString(", "),
                 triggerOnly = group.all { it.triggerOnly },
                 useCount = group.sumOf { it.useCount },

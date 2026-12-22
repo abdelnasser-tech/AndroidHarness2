@@ -104,48 +104,53 @@ class MemoryReliabilityUiDeviceTest {
         }
     }
 
-    @Test fun memorySettingsKeepChatCodeAndCrossLookupIndependent() = runBlocking {
+    @Test fun memorySettingsKeepChatAndCodeEnableIndependentOverOneGlobalStore() = runBlocking {
         val before = c.settings.settings.first()
         try {
             c.settings.setMemoryEnabled(true)
             c.settings.setSectionMemoryEnabled(MemorySection.CHAT, true)
             c.settings.setSectionMemoryEnabled(MemorySection.CODE, true)
-            c.settings.setCrossSectionMemory(MemorySection.CHAT, false)
-            c.settings.setCrossSectionMemory(MemorySection.CODE, false)
             ActivityScenario.launch(ChatListTestActivity::class.java).use { scenario ->
+                var scrollToBottom: (() -> Unit)? = null
                 scenario.onActivity { activity -> activity.setContent {
                     HarnessTheme(themeMode = ThemeMode.LIGHT, dynamicColor = false) {
                         val prefs by c.settings.settings.collectAsStateWithLifecycle(initialValue = before)
                         val work = rememberCoroutineScope()
+                        val scroll = rememberScrollState()
+                        scrollToBottom = { work.launch { scroll.scrollTo(scroll.maxValue) } }
                         Surface(Modifier.fillMaxSize().systemBarsPadding()) {
-                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                            Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
                                 MemoryOptionsSection(c, prefs, onEnabled = { value -> work.launch { c.settings.setMemoryEnabled(value) } }, onOpen = {}, showManage = false)
                             }
                         }
                     }
                 } }
-                click(context.getString(R.string.memory_chat_cross))
-                await { runBlocking { c.settings.settings.first().chatRecallCodeMemory } }
-                assertFalse(c.settings.settings.first().codeRecallChatMemory)
+                awaitText(context.getString(R.string.memory_chat_enabled))
+                awaitText(context.getString(R.string.memory_code_enabled))
+                await { scrollToBottom != null }
+                instrumentation.runOnMainSync { scrollToBottom?.invoke() }
+                awaitText(context.getString(R.string.memory_shared_explanation))
+                // Cross-lookup opt-ins are gone: the store is always global.
+                assertNull(find { it.text?.toString() == context.getString(R.string.memory_chat_cross) })
+                assertNull(find { it.text?.toString() == context.getString(R.string.memory_code_cross) })
                 click(context.getString(R.string.memory_code_enabled))
                 await { runBlocking { !c.settings.settings.first().codeMemoryEnabled } }
                 assertTrue(c.settings.settings.first().chatMemoryEnabled)
-                screenshot("memory-separate-settings")
+                screenshot("memory-global-settings")
                 click(context.getString(R.string.memory_chat_enabled))
                 await { runBlocking { !c.settings.settings.first().chatMemoryEnabled } }
+                assertFalse(c.settings.settings.first().codeMemoryEnabled)
             }
         } finally {
             c.settings.setMemoryEnabled(before.memoryEnabled)
             c.settings.setSectionMemoryEnabled(MemorySection.CHAT, before.chatMemoryEnabled)
             c.settings.setSectionMemoryEnabled(MemorySection.CODE, before.codeMemoryEnabled)
-            c.settings.setCrossSectionMemory(MemorySection.CHAT, before.chatRecallCodeMemory)
-            c.settings.setCrossSectionMemory(MemorySection.CODE, before.codeRecallChatMemory)
         }
     }
 
     @Test fun updatedReceiptUsesReadableSheetAndEditsPersistAtLargeFonts() = runBlocking {
         val original = requireNotNull(c.memory.add("Receipt fixture ${System.nanoTime()}: prefers accessible replies with useful spacing. " +
-            "Keep source paths and technical identifiers intact. ".repeat(5), MemoryCategory.PREFERENCE, MemoryScope.GLOBAL, null, MemorySection.CHAT))
+            "Keep source paths and technical identifiers intact. ".repeat(5), MemoryCategory.PREFERENCE, MemoryScope.GLOBAL, null, MemorySection.SHARED))
         val messages = listOf(ChatMessage(Role.ASSISTANT, toolCalls = listOf(ToolCallData("memory-fixture", "remember", "{}"))),
             ChatMessage(Role.TOOL, "Memory updated.\n[memory_id:${original.id}]\n[memory_action:updated]", toolCallId = "memory-fixture", toolName = "remember"))
         try {
@@ -179,9 +184,9 @@ class MemoryReliabilityUiDeviceTest {
                 assertTrue(input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Prefers readable replies with clear paragraphs")
                 }))
-                click(context.getString(R.string.memory_section_code))
                 click(context.getString(R.string.settings_memory_save))
-                await { runBlocking { c.memory.memories.first().any { it.id == original.id && it.section == "CODE" && it.text == "Prefers readable replies with clear paragraphs" } } }
+                await { runBlocking { c.memory.memories.first().any { it.id == original.id && it.section == MemorySection.SHARED.name &&
+                    it.scope == MemoryScope.GLOBAL.name && it.projectId == null && it.text == "Prefers readable replies with clear paragraphs" } } }
                 awaitText("Prefers readable replies with clear paragraphs")
                 screenshot("memory-updated-sheet-saved")
             }
@@ -189,14 +194,26 @@ class MemoryReliabilityUiDeviceTest {
     }
 
     @Test fun managerConsolidatesReviewedEntriesAndRestoresOriginals() = runBlocking {
+        val before = c.settings.settings.first()
         val ids = mutableListOf<String>()
-        val projectId = "memory-ui-${System.nanoTime()}"
-        val marker = "Memory cleanup fixture $projectId"
+        val marker = "Memory cleanup fixture ${System.nanoTime()}"
+        var sessionId: String? = null
         try {
-            repeat(12) { index ->
-                ids += requireNotNull(c.memory.add("$marker: fact $index remains available", MemoryCategory.entries[index % 5],
-                    MemoryScope.PROJECT, projectId, MemorySection.CODE)).id
+            c.settings.setMemoryEnabled(true)
+            c.settings.setSectionMemoryEnabled(MemorySection.CHAT, true)
+            c.memory.ensureGlobal()
+            val existingSizes = MemoryConsolidation.plans(c.memory.memories.first()).map { it.originals.size }.toSet()
+            val count = (12..40).first { it !in existingSizes }
+            val agent = ChatAgentProfile(name = "Memory cleanup fixture")
+            sessionId = c.startChatAgent(agent)
+            repeat(count) { index ->
+                ids += c.memory.rememberResult("$marker: fact $index remains available", MemoryCategory.entries[index % 5],
+                    MemoryScope.GLOBAL, sessionId, allowSimilar = true).memory.id
             }
+            assertTrue(c.memory.memories.first().filter { it.id in ids }.all {
+                it.agentId == agent.id && it.scope == MemoryScope.GLOBAL.name &&
+                    it.section == MemorySection.SHARED.name && it.projectId == null
+            })
             var scrollToBottom: (() -> Unit)? = null
             ActivityScenario.launch(ChatListTestActivity::class.java).use { scenario ->
                 scenario.onActivity { activity -> activity.setContent {
@@ -210,13 +227,13 @@ class MemoryReliabilityUiDeviceTest {
                     }
                 } }
                 awaitText(context.getString(R.string.settings_memory_manage))
-                click(context.getString(R.string.memory_section_code))
-                val group = context.getString(R.string.memory_consolidate_group, 12, context.getString(R.string.memory_section_code), context.getString(R.string.settings_memory_project))
+                val group = context.getString(R.string.memory_consolidate_group, count, context.getString(R.string.settings_memory_global))
                 click(group)
                 awaitText(context.getString(R.string.memory_review_digest))
                 val digest = requireNotNull(find { it.isEditable }).text.toString()
                 assertTrue(digest.contains("Profile:")); assertTrue(digest.contains("Preferences:"))
                 assertTrue(digest.contains("Decisions:")); assertTrue(digest.contains("Facts:"))
+                assertTrue(digest.contains(marker))
                 screenshot("memory-consolidation-review")
                 click(context.getString(R.string.settings_memory_save))
                 await { runBlocking { c.memory.memories.first().filter { it.id in ids }.all { it.consolidatedInto != null } } }
@@ -229,13 +246,15 @@ class MemoryReliabilityUiDeviceTest {
                 instrumentation.runOnMainSync { scrollToBottom?.invoke() }
                 click(context.getString(R.string.memory_restore_originals))
                 await { runBlocking { c.memory.memories.first().filter { it.id in ids }.all { it.consolidatedInto == null } } }
-                assertEquals(12, c.memory.memories.first().count { it.id in ids })
+                assertEquals(count, c.memory.memories.first().count { it.id in ids })
                 assertFalse(c.memory.memories.first().any { it.id == summaryId })
             }
         } finally {
             val saved = c.memory.memories.first()
             saved.filter { it.id in ids }.mapNotNull { it.consolidatedInto }.distinct().forEach { c.memory.restoreOriginals(it) }
             ids.forEach { c.memory.remove(it) }
+            sessionId?.let { id -> c.sessions.session(id)?.let { c.sessions.deleteSession(it) } }
+            c.settings.restorePortable(before)
         }
     }
 
