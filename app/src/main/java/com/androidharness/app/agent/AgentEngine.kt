@@ -2864,6 +2864,18 @@ class AgentEngine(
             // Clamp before persistence and before the working copy is
             // built from it, so both carry identical bytes next turn.
             result.copy(output = com.androidharness.app.data.clampForStorage(result.output))
+        }.let { result ->
+            // Fresh-result cap with lossless workspace spill, applied
+            // once before commit so DB and working bytes stay identical
+            // and the cached prefix never rewrites. Full text stays
+            // retrievable at the path named in the notice; a failed
+            // spill keeps the full output.
+            if (result.image != null) result else result.copy(
+                output = com.androidharness.app.tools.ToolOutputSpill.cap(call.name, result.output) { full ->
+                    val path = com.androidharness.app.tools.ToolOutputSpill.spillPath(call.id)
+                    runCatching { workspace.resolve(path).writeText(full); path }.getOrNull()
+                },
+            )
         }
         if (hooked && before?.denied == null) {
             val after = runConfig!!.fire(if (result.ok) com.androidharness.app.config.HookEvents.TOOL_AFTER else com.androidharness.app.config.HookEvents.TOOL_FAILED,
@@ -4233,6 +4245,7 @@ Rules:
         sb.append("- The harness context in this conversation states the current mode, workspace identities, device connections, runtime paths and package state; the newest version wins. Follow it instead of inferring access from a skill example or another chat.\n")
         sb.append("- For Android APK builds, load the android-build skill when available. General Linux readiness is not proof of a Java/D8/SDK installation; when the tools are missing, call android_sdk_install (one approval card) instead of installing packages one by one, and verify the actual compiler/build results.\n")
         sb.append("- After tool calls complete, either continue with more tool calls or give the user the actual outcome. Lead with the result, not process narration. Mention only meaningful progress.\n")
+        sb.append("- Interim text before tool calls only when it carries new substantive information. Never start a round with Continuing or restate the plan; silent tool rounds are fine. The final answer is never suppressed.\n")
         sb.append("- Ground every completion claim in tool results you actually received. Never say tests/builds/checks passed unless the corresponding tool call succeeded. If a check failed or was not run, say that plainly.\n")
         sb.append("- Keep simple asks simple. For coding work, the final answer should usually cover: what changed, what you verified, and anything still unresolved. Omit empty sections and routine implementation chatter.\n")
         sb.append("- The final answer leads with the task outcome, then findings, changes, verification, and the next user action. Task list status is at most one short trailing line, only when a blocked or deferred item needs the user. Never end with status only, list counts, or no state changed unless the user asked for status. Reconcile the task list silently; closing it is never the answer.\n")

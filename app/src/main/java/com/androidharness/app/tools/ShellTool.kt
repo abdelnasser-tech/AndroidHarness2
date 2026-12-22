@@ -26,7 +26,8 @@ class ShellTool(
         "access=\"root\" uses the direct root service, so both can be used in the same task. " +
         "If the active workspace is a picked folder (SAF), the command runs in the app's shell " +
         "workspace and a note is added. Returns the exit code plus captured stdout and stderr " +
-        "as separate sections; output written before a timeout is preserved."
+        "as separate sections; output written before a timeout is preserved. " +
+        "pipefail is on where the shell supports it, so a pipeline fails if any stage fails; set +o pipefail opts out."
     override val parametersSchema = Schema.obj(
         mapOf(
             "command" to Schema.string("The shell command to run."),
@@ -75,8 +76,9 @@ class ShellTool(
                 afterTar to listOfNotNull(npmNote, tarNote).joinToString("\n").ifBlank { null }
             }
 
-            val res = if (remote != null) remote.run(command, cwd.path, timeoutSec * 1000, MAX_OUTPUT_CHARS * 2)
-                else router.run(PluginBinPath.prefix(ctx, command), cwd, timeoutSec * 1000, MAX_OUTPUT_CHARS * 2)
+            val piped = ShellPipefail.wrap(command)
+            val res = if (remote != null) remote.run(piped, cwd.path, timeoutSec * 1000, MAX_OUTPUT_CHARS * 2)
+                else router.run(PluginBinPath.prefix(ctx, piped), cwd, timeoutSec * 1000, MAX_OUTPUT_CHARS * 2)
 
             val isSymlink = rawCommand.contains("ln ") && (rawCommand.contains("-s") || rawCommand.contains("--symbolic"))
             val hasSymlinkError = isSymlink && (res.exitCode != 0 || res.rawOutput.contains("Permission denied", true) || res.rawStderr.contains("Permission denied", true) || res.rawOutput.contains("Operation not permitted", true) || res.rawStderr.contains("Operation not permitted", true))
@@ -113,7 +115,7 @@ class ShellTool(
                 "${com.androidharness.app.data.env.HangGuard.idleLimitMs(timeoutSec * 1000L) / 1000}s " +
                 "(total timeout was ${timeoutSec}s); output below is what was written before the kill. " +
                 "Do not retry unchanged: add progress output, use one shorter bounded check, " +
-                "or run it with shell_background and check bg_list sparingly]\n")
+                "or run it with shell_background and wait once with bg_list wait_seconds]\n")
             else if (res.timedOut) sb.append(if (res.tier == ExecutionTier.TERMUX_SSH)
                 "[SSH channel closed after ${timeoutSec}s timeout; inspect Termux before retrying modifying commands]\n"
                 else "[killed after ${timeoutSec}s timeout; output below is what was written before the kill]\n")

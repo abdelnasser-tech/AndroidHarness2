@@ -339,11 +339,21 @@ class BgProcessStore(
         val f = File(entry.cwd, entry.logPath).takeIf { it.exists() }
             ?: File(entry.logPath).let { if (it.isAbsolute) it else File(detachedLogDir.parentFile, entry.logPath) }
         return if (f.exists()) {
-            val text = f.readText()
+            // Seek the last bytes instead of reading a multi-MB log whole
+            // on every poll. 4 bytes per char covers UTF-8 worst case;
+            // heartbeat filtering may shrink it further, never grow it.
+            val want = (chars.toLong() * 4 + 4096).coerceAtMost(f.length())
+            val text = java.io.RandomAccessFile(f, "r").use { raf ->
+                raf.seek(f.length() - want)
+                val buf = ByteArray(want.toInt())
+                raf.readFully(buf)
+                String(buf, Charsets.UTF_8)
+            }
             val filtered = text.lines()
                 .filterNot { isHeartbeatLine(it) }
                 .joinToString("\n")
-            if (filtered.length <= chars) filtered else "…\n" + filtered.takeLast(chars)
+            if (filtered.length <= chars && want >= f.length()) filtered
+            else "…\n" + filtered.takeLast(chars)
         } else ""
     }
 

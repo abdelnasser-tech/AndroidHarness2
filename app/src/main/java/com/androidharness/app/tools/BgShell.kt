@@ -20,8 +20,8 @@ class ShellBackgroundTool(
         "being minimized or even killed; otherwise it runs as an app child kept alive by the " +
         "foreground service. App-workspace development uses the app UID by default; access=\"shizuku\" explicitly selects the privileged shell. In Both mode other background commands use the privileged shell and " +
         "access=\"root\" uses the direct root service, which lasts only while that connection " +
-        "survives. Returns a process id; its output goes to a log file. " +
-        "Use bg_list to inspect and bg_kill to stop it."
+        "survives. Output goes to a log file. " +
+        "Returns immediately. If you need the result, call bg_list once with id and wait_seconds to block until it finishes; do not poll bg_list or sleep. bg_kill stops it. pipefail is on where the shell supports it."
     override val parametersSchema = Schema.obj(
         mapOf("command" to Schema.string("The shell command to run in the background."),
             "access" to Schema.string("auto (default), shizuku, or root. App-workspace development uses the app UID by default. Choose shizuku for Android system commands; this explicitly pins the privileged shell (Shizuku, Shevery or the app's built-in Wireless ADB) and never falls back to root or the app UID. In Both mode auto uses the privileged shell and root uses the direct root service. Root requires a verified backend and project permission.")),
@@ -38,7 +38,7 @@ class ShellBackgroundTool(
             if (remote != null) {
                 val deny = if (ctx.sandboxOff) null else ShellPolicy.denyReason(rawCommand, java.io.File(remote.root), java.io.File(remote.root))
                 if (deny != null) return@withContext ToolResult(false, deny)
-                return@withContext com.androidharness.app.workspace.SshJobs.start(remote, rawCommand)
+                return@withContext com.androidharness.app.workspace.SshJobs.start(remote, ShellPipefail.wrap(rawCommand))
             }
             val cwd = ctx.workspace.shellRoot
                 ?: throw ToolFailure(
@@ -57,7 +57,7 @@ class ShellBackgroundTool(
             val (command, npmNote) = NpmOnSharedStorage.prepare(rawCommand, cwd)
 
             try {
-                val started = store.start(PluginBinPath.prefix(ctx, command), cwd, ctx.sessionId)
+                val started = store.start(PluginBinPath.prefix(ctx, ShellPipefail.wrap(command)), cwd, ctx.sessionId)
                 val notes = StringBuilder()
                 npmNote?.let { notes.append(it).append('\n') }
                 if (started.entry.source == "ROOT") notes.append("[note: running via direct root; tied to this root service/app session]\n")
@@ -68,6 +68,7 @@ class ShellBackgroundTool(
                     true,
                     notes.toString() +
                         "Started background process ${started.entry.id}: ${command.take(80)}\n" +
+                        "Wait for it with one bg_list call: id=${started.entry.id}, wait_seconds up to 300. Do not poll.\n" +
                         "Log: ${started.entry.logPath}",
                 )
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -89,30 +90,69 @@ class BgListTool(
 ) : Tool {
     override val name = "bg_list"
     override val description =
-        "List background jobs owned by this chat by default. Use scope=workspace or scope=all to inspect earlier or other chats before starting another server. Includes working directories, ownership and previous-app-session labels."
-    override val parametersSchema = Schema.obj(mapOf("scope" to Schema.string("chat (default), workspace, or all. Older jobs without chat ownership are shown only in workspace/all.")))
+        "List background jobs owned by this chat by default. Use scope=workspace or scope=all to inspect earlier or other chats before starting another server. " +
+        "Pass id to inspect one job. Pass wait_seconds (up to 300) to block until the job (or every in-scope running job) finishes or the wait expires, then return its final status and log tail in this one call; use that instead of polling or sleeping. " +
+        "Includes working directories, ownership and previous-app-session labels."
+    override val parametersSchema = Schema.obj(mapOf(
+        "scope" to Schema.string("chat (default), workspace, or all. Older jobs without chat ownership are shown only in workspace/all."),
+        "id" to Schema.integer("Only this background process id."),
+        "wait_seconds" to Schema.integer("Block up to this many seconds (0-300, default 0) until the job finishes. Returns early on exit."),
+    ))
     override val isReadOnly = true
 
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult =
         withContext(Dispatchers.IO) {
+            val id = args["id"]?.jsonPrimitive?.intOrNull
+            val waitSeconds = (args["wait_seconds"]?.jsonPrimitive?.intOrNull ?: 0).coerceIn(0, 300)
             (ctx.workspace as? com.androidharness.app.workspace.SshFs)?.let {
-                return@withContext com.androidharness.app.workspace.SshJobs.list(it)
+                return@withContext com.androidharness.app.workspace.SshJobs.list(it, id, waitSeconds)
             }
             val scope = args["scope"]?.jsonPrimitive?.content ?: "chat"
             require(scope in setOf("chat", "workspace", "all")) { "scope must be chat, workspace or all" }
+            val startedWait = System.currentTimeMillis()
+            if (waitSeconds > 0) {
+                // One blocking wait instead of a poll per model round.
+                // Cancellable delay, no lock held: steer/stop still work.
+                val deadline = startedWait + waitSeconds * 1000L
+                while (System.currentTimeMillis() < deadline) {
+                    val running = store.listForDisplay().any { (entry, alive) ->
+                        alive && (if (id != null) entry.id == id
+                            else backgroundJobMatches(entry, scope, ctx))
+                    }
+                    if (!running) break
+                    kotlinx.coroutines.delay(minOf(2_000L, (deadline - System.currentTimeMillis()).coerceAtLeast(1L)))
+                }
+            }
             val all = store.listForDisplay()
-            val inScope = all.filter { (entry, _) -> backgroundJobMatches(entry, scope, ctx) }
+            val inScope = all.filter { (entry, _) ->
+                (id == null || entry.id == id) && backgroundJobMatches(entry, scope, ctx)
+            }
             // Jobs that finished before this app session started can't hold a port or be killed;
             // listing each with its log only crowds the answer. scope=all still shows them.
             val (stale, entries) = inScope.partition { (e, alive) ->
-                scope != "all" && !alive && e.termination != "unverified" && e.startedAt < store.bootAt
+                scope != "all" && id == null && !alive && e.termination != "unverified" && e.startedAt < store.bootAt
             }
-            val hidden = all.size - inScope.size
-            if (entries.isEmpty() && hidden == 0 && stale.isEmpty()) return@withContext ToolResult(true, "No tracked background jobs.")
+            val hidden = if (id != null) 0 else all.size - inScope.size
+            if (entries.isEmpty() && hidden == 0 && stale.isEmpty()) {
+                return@withContext ToolResult(true,
+                    if (id != null) "No background process with id $id in this scope."
+                    else "No tracked background jobs.")
+            }
             val sb = StringBuilder()
-            if (entries.isEmpty()) sb.append("No running or current jobs in this scope.\n")
-            if (stale.isNotEmpty()) sb.append("${stale.size} job(s) that finished in earlier app sessions are not shown; use scope=all to list them.\n")
-            if (hidden > 0) sb.append("$hidden job(s) outside this scope; use scope=workspace or scope=all to inspect possible port conflicts.\n")
+            if (waitSeconds > 0) {
+                val waited = (System.currentTimeMillis() - startedWait) / 1000
+                val stillRunning = entries.any { it.second }
+                sb.append("[waited ${waited}s; ")
+                    .append(if (stillRunning) "still running, wait again with bg_list wait_seconds instead of polling" else "finished")
+                    .append("]
+")
+            }
+            if (entries.isEmpty()) sb.append("No running or current jobs in this scope.
+")
+            if (stale.isNotEmpty()) sb.append("${stale.size} job(s) that finished in earlier app sessions are not shown; use scope=all to list them.
+")
+            if (hidden > 0) sb.append("$hidden job(s) outside this scope; use scope=workspace or scope=all to inspect possible port conflicts.
+")
             entries.forEach { (e, alive) ->
                 val uptime = ((e.finishedAt ?: System.currentTimeMillis()) - e.startedAt) / 1000
                 sb.append("[${e.id}] ")
@@ -121,15 +161,19 @@ class BgListTool(
                     .append(" (${uptime}s, via ").append(e.source.lowercase()).append(")")
                     .append(if (e.startedAt < store.bootAt) " [prev app session]" else "")
                     .append(" ")
-                    .append(e.command.take(100)).append('\n')
-                sb.append("  cwd: ").append(e.cwd).append('\n')
+                    .append(e.command.take(100)).append('
+')
+                sb.append("  cwd: ").append(e.cwd).append('
+')
                 sb.append("  owner: ").append(when {
                     e.ownerSessionId == null -> "unknown (legacy job)"
                     e.ownerSessionId == ctx.sessionId -> "this chat"
                     else -> "another chat (${e.ownerSessionId})"
-                }).append('\n')
+                }).append('
+')
                 val log = store.tail(e, 800)
-                if (log.isNotBlank()) sb.append(log.trimEnd()).append('\n')
+                if (log.isNotBlank()) sb.append(log.trimEnd()).append('
+')
             }
             ToolResult(true, sb.toString().trimEnd())
         }

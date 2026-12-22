@@ -29,7 +29,7 @@ import com.androidharness.app.tools.ToolSearchTool
 internal object DeferredTools {
     private val CODE_CORE = setOf(
         "list_dir", "read_file", "file_info", "write_file", "edit_file", "multi_edit", "apply_patch",
-        "search_files", "grep", "shell", "shell_background", "env_status", "todo_write", "ask_user", "task",
+        "search_files", "grep", "shell", "shell_background", "bg_list", "bg_kill", "env_status", "todo_write", "ask_user", "task",
         "web_search", "web_fetch", "remember", "recall", "visual_guide", "read_tool_output",
         // Conversation recall is core in Code too: the Code prompt tells
         // the model to use search_chats for past conversations, and when

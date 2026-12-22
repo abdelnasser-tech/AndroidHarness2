@@ -491,7 +491,7 @@ class FrozenSystemCache(
          * Bump on any change to the frozen system text or its section
          * structure so updates rebuild exactly once.
          */
-        const val TEMPLATE_VERSION = "2"
+        const val TEMPLATE_VERSION = "3"
 
         private const val FORMAT = "AH2F1"
         private const val LAST_USED_NAME = "last-used.txt"

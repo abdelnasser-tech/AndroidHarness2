@@ -31,7 +31,7 @@ class DeviceOwnerShellTool(private val manager: DhizukuManager, private val acce
         access.clearPhoneControl(DeviceBackend.DHIZUKU, command)?.let { return ToolResult(false, it) }
         val timeout = (args["timeout_seconds"]?.jsonPrimitive?.intOrNull ?: 30).coerceIn(1, 120)
         return try {
-            val result = manager.run(command, timeout * 1000L)
+            val result = manager.run(ShellPipefail.wrap(command), timeout * 1000L)
             access.recordOwnerExecution()
             ToolResult(result.exitCode == 0 && !result.timedOut, buildString {
                 appendLine("Dhizuku Device Owner app UID (not ADB/root).")

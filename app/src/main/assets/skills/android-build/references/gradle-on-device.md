@@ -42,7 +42,7 @@ The Android Gradle plugin downloads missing SDK pieces itself, but only after th
 
 - No `gradlew`: use the installed `gradle` command with the same flags. The wrapper downloads its distribution on first use, which is large.
 - Memory: read `grep MemTotal /proc/meminfo`. With 8 GB or more, `-Xmx2g` is fine. With 6 GB keep `-Xmx1536m`. Below 4 GB, warn the user that a Compose or Kotlin build may be killed and suggest route A.
-- Run it with `shell_background`, then watch with `bg_list` and read the output. The first build commonly takes many minutes because dependencies download. Tell the user to stay on Wi-Fi and keep the screen awake or the app in the foreground.
+- Run it with `shell_background`, then wait once with `bg_list` id + wait_seconds (up to 300, repeat the wait if still running) and read the output. Do not poll. The first build commonly takes many minutes because dependencies download. Tell the user to stay on Wi-Fi and keep the screen awake or the app in the foreground.
 - A different module or variant: change the task (`:feature:assembleRelease`). Keep every flag.
 
 ## Outputs

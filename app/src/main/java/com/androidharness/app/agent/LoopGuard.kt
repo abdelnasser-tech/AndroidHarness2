@@ -335,8 +335,8 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
                 "with tool_search query \"select:<name>\" first if it is deferred, " +
                 "or check env_status before claiming a capability is missing."
         LoopGuardReason.POLLING_STAGNATION, LoopGuardReason.SLEEP_POLLING ->
-            "Stop sleep-polling. Run long work with shell_background and check bg_list " +
-                "sparingly, use one bounded wait that prints progress, or report the " +
+            "Stop sleep-polling. Run long work with shell_background and wait once with " +
+                "bg_list wait_seconds (id optional), or report the " +
                 "current status and what is still running. Never force-stop the app " +
                 "being tested just to end a poll."
         LoopGuardReason.TIMEOUT_REPEAT ->
@@ -603,7 +603,11 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         val args = parseArgs(call.argumentsJson)
         val exactSig = call.name + ":" + canonicalArgs(call.argumentsJson, args)
         val command = stringArg(args, "command", "cmd", "script")
-        val polling = isPolling(call.name, command)
+        // A bg_list that blocks server-side is one wait, not polling:
+        // repeated long waits must not accumulate stagnation strikes.
+        val bgWait = call.name == "bg_list" &&
+            ((args["wait_seconds"] as? Number)?.toInt() ?: 0) >= 30
+        val polling = isPolling(call.name, command) && !bgWait
         val todoFp = if (call.name == "todo_write") todoFingerprint(args, call.argumentsJson) else null
         val mutationCandidate = isMutationCandidate(call.name, command, readOnlyNames) && sleepSecondsIn(command) == 0
         val ok = result?.ok

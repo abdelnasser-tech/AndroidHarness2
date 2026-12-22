@@ -413,6 +413,20 @@ class LoopGuardTest {
         )
     }
 
+    @Test fun bgListLongWaitIsNotPollingStagnation() {
+        val guard = LoopGuard()
+        for (roundNumber in 1..12) {
+            assertStage(
+                LoopGuardStage.NONE,
+                round(
+                    guard,
+                    call("bg_list", "{\"id\":7,\"wait_seconds\":120}"),
+                    ok("[waited 120s; still running] [7] running gradle build compiling module sources"),
+                ),
+            )
+        }
+    }
+
     @Test fun toolCallsAfterAnswerOnlyGoStraightToStop() {
         val guard = LoopGuard()
         repeat(3) { round(guard, read("notes.md"), ok(fileBody)) }

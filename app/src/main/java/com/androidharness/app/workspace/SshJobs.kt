@@ -16,13 +16,23 @@ object SshJobs {
         val r = fs.run(script, timeoutMs = 15_000, maxOutput = 4_000)
         return ToolResult(r.exitCode == 0, r.rawOutput + r.rawStderr + "\n" + r.note.orEmpty())
     }
-    suspend fun list(fs: SshFs): ToolResult {
-        val script = "for d in .harness/ssh-jobs/[0-9]*; do [ -d \"\$d\" ] || continue; " +
+    suspend fun list(fs: SshFs, id: Int? = null, waitSeconds: Int = 0): ToolResult {
+        // One remote channel: optionally wait for the exit file, then list.
+        // Bounded sleep remote-side, no model poll rounds.
+        val wait = if (waitSeconds > 0) {
+            val target = if (id != null) ".harness/ssh-jobs/$id/exit" else null
+            if (target != null)
+                "n=0; while [ ! -f ${sshQuote(target)} ] && [ \$n -lt $waitSeconds ]; do sleep 2; n=\$((n+2)); done; "
+            else
+                "n=0; while [ \$n -lt $waitSeconds ]; do r=0; for d in .harness/ssh-jobs/[0-9]*; do [ -d \"\$d\" ] && [ ! -f \"\$d/exit\" ] && r=1; done; [ \$r -eq 0 ] && break; sleep 2; n=\$((n+2)); done; "
+        } else ""
+        val glob = if (id != null) ".harness/ssh-jobs/$id" else ".harness/ssh-jobs/[0-9]*"
+        val script = wait + "for d in $glob; do [ -d \"\$d\" ] || continue; " +
             "printf '[%s] ' \"\${d##*/}\"; " +
             "if [ -f \"\$d/exit\" ]; then printf 'exited '; cat \"\$d/exit\"; " +
             "elif [ -f \"\$d/pid\" ] && kill -0 \"\$(cat \"\$d/pid\")\" 2>/dev/null; then echo running; " +
             "else echo 'unknown or stopped'; fi; tail -c 2000 \"\$d/output.log\" 2>/dev/null; printf '\\n'; done"
-        val r = fs.run(script, timeoutMs = 15_000, maxOutput = 16_000)
+        val r = fs.run(script, timeoutMs = (waitSeconds + 15) * 1000, maxOutput = 16_000)
         return ToolResult(r.exitCode == 0, (r.rawOutput + r.rawStderr).ifBlank { "No remote jobs." })
     }
     suspend fun stop(fs: SshFs, id: Int): ToolResult {
