@@ -361,18 +361,20 @@ class CacheUsageTest {
     @Test fun `healthy runs collapse to one summary line, problems never group`() {
         // On device Requests 75-79: healthy appends at 94.44-97.59
         // percent each rendered a full row. They collapse to one line.
-        fun append(cached: Long) =
-            row(300000, cached).copy(firstDiff = "append(+2)", cacheClass = "main")
-        val healthy = listOf(append(292770), append(292110), append(292680),
-            append(284190), append(283320))
+        fun append(input: Long, cached: Long) =
+            row(input, cached).copy(firstDiff = "append(+2)", cacheClass = "main")
+        // Cached counts rise with the growing prefix; only the percent
+        // dips when a large batch appends.
+        val healthy = listOf(append(300000, 292770), append(305000, 297000),
+            append(310000, 302500), append(320000, 303000), append(325000, 307000))
         val problem = row(300000, 290000).copy(firstDiff = "system", cacheClass = "main")
-        val rows = healthy + problem + append(295000)
+        val rows = healthy + problem + append(300000, 295000)
         val kinds = cacheProblemKindsByRow(rows)
         val groups = cacheRequestDisplayGroups(rows, kinds)
         assertEquals(listOf(0..4, 5..5, 6..6), groups)
         val label = cacheHealthyGroupLabel(rows, 0..4)
         assertTrue(label.startsWith("Requests 1-5 healthy append"))
-        assertTrue(label.contains("94.4-97.6%"))
+        assertTrue(label.contains("94.5-97.6%"))
         assertTrue(label.contains("tap to expand"))
         // A lone healthy request is one compact line too.
         val single = cacheHealthyGroupLabel(rows, 6..6)
@@ -381,9 +383,9 @@ class CacheUsageTest {
         // Auxiliary healthy rows do not merge into a main run, and a
         // non-append healthy run is not labeled append.
         val mixed = listOf(
-            append(290000),
+            append(300000, 290000),
             row(5000, 0).copy(cacheClass = "vision"),
-            row(100000, 50000).copy(firstDiff = "none", cacheClass = "main"),
+            row(300000, 295000).copy(firstDiff = "none", cacheClass = "main"),
         )
         val mixedGroups = cacheRequestDisplayGroups(mixed, cacheProblemKindsByRow(mixed))
         assertEquals(listOf(0..0, 1..1, 2..2), mixedGroups)
