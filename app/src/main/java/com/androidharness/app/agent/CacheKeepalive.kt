@@ -585,6 +585,7 @@ class CacheKeepaliveManager(
                 prefs.getInt("contextLimit", settings.maxContextTokens),
                 imageCapable,
                 systemHash = prefs.getString("systemSha256", null),
+                config = current,
             ) ?: return stop("exact prefix unavailable after process restart")
             val identity = current.type.name + "|" + current.baseUrl + "|" + current.model
             if (!keepalivePrefixMatches(

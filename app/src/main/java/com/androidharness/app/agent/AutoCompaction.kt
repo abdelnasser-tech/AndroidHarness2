@@ -159,14 +159,8 @@ internal object AutoCompaction {
     ): Boolean {
         if (!summary.validated().enabled) return false
         if (force) return true
-        val chars = working.sumOf { ContextEstimator.messageChars(it) } +
-            systemChars.coerceAtLeast(0) + HYGIENE_TOOL_CHARS_ALLOWANCE
-        val imageTokens = working.sumOf {
-            maxOf(it.images.size, it.imageData.size)
-        } * 1_024
-        val estimate = ContextEstimator.estimate(
-            chars, imageTokens, charsPerToken, anchor, anchorKey) +
-            HYGIENE_OVERHEAD_TOKENS_ALLOWANCE
+        val estimate = estimateBeforeHygiene(working, systemChars,
+            charsPerToken, anchor, anchorKey)
         val messageCount = working.drop(working.indexOfLast {
             it.role == com.androidharness.app.core.Role.SYSTEM &&
                 it.text.startsWith(AgentEngine.COMPACTION_PREFIX)
@@ -175,6 +169,26 @@ internal object AutoCompaction {
         }
         return decide(summary, estimate, contextLimit, outputTokens,
             messageCount, force, scale).needsCompaction
+    }
+
+    /**
+     * Rough pre-hygiene estimate: serialized chars plus system, a
+     * bounded tool-schema allowance, and 1,024 tokens per present
+     * image. Shared by the compaction-likelihood check and context
+     * image relief so both judge the same number.
+     */
+    fun estimateBeforeHygiene(
+        working: List<com.androidharness.app.core.ChatMessage>,
+        systemChars: Long,
+        charsPerToken: Double?,
+        anchor: ContextEstimator.Anchor?,
+        anchorKey: String,
+    ): Int {
+        val chars = working.sumOf { ContextEstimator.messageChars(it) } +
+            systemChars.coerceAtLeast(0) + HYGIENE_TOOL_CHARS_ALLOWANCE
+        val imageTokens = working.sumOf { ContextEstimator.presentImages(it) } * 1_024
+        return ContextEstimator.estimate(chars, imageTokens, charsPerToken, anchor, anchorKey) +
+            HYGIENE_OVERHEAD_TOKENS_ALLOWANCE
     }
 
     /** Tool-schema chars allowance before the round tool list exists. */

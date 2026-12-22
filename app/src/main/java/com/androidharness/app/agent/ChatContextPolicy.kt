@@ -139,6 +139,18 @@ internal object ContextEstimator {
      * compacted late and overflowed. Image bytes are not counted here;
      * they carry a bounded token allowance instead.
      */
+    /**
+     * Images actually riding in the request. An evicted image keeps
+     * its ref (stamped with the evicted length) but no bytes, so it
+     * must not keep costing the per-image allowance, or eviction
+     * could never relieve the estimate. Unresolved DB history has
+     * refs without stamps and counts them; resolved history counts
+     * the larger of present bytes and unstamped refs.
+     */
+    fun presentImages(message: com.androidharness.app.core.ChatMessage): Int =
+        maxOf(message.imageData.size,
+            message.images.count { it.evictedBase64Chars == null })
+
     fun messageChars(message: com.androidharness.app.core.ChatMessage): Long {
         var chars = message.text.length.toLong()
         for (call in message.toolCalls) {

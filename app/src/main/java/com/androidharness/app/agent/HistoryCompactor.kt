@@ -487,7 +487,7 @@ internal object HistoryCompactor {
                 warm.messages.sumOf { ContextEstimator.messageChars(it) } +
                 instruction.length
             val imageTokens = warm.messages.sumOf {
-                maxOf(it.images.size, it.imageData.size)
+                ContextEstimator.presentImages(it)
             } * 1_024
             val warmTokens = ContextEstimator.estimate(
                 warmChars, imageTokens, charsPerToken, null, "")

@@ -432,6 +432,7 @@ class AgentEngine(
         contextTokens: Int,
         imageCapable: Boolean = true,
         systemHash: String? = null,
+        config: ProviderConfig? = null,
     ): PersistedPrefix? {
         val system = if (systemHash != null) {
             frozenSystemCache.persistedByHash(sessionId, systemHash)
@@ -449,6 +450,11 @@ class AgentEngine(
             deferImageEviction = false,
             contextTokens = contextTokens,
             deferToolTruncation = false,
+            // Same pressure the first round applies, so reconstruction
+            // derives the identical image boundary.
+            imagePressure = config?.let {
+                ImagePressurePolicy.forRun(it, contextTokens)
+            } ?: ContextHygiene.ImagePressure.NONE,
         )
         return PersistedPrefix(system, tools, messages)
     }
@@ -622,16 +628,36 @@ class AgentEngine(
             // because compaction was about to fold those results anyway.
             // Hygiene then runs on the folded tail before the main
             // request, while that prefix is already cold by design.
+            val summary = summarySettings()
             val deferHygiene = iterations > 1 || AutoCompaction.likelyBeforeHygiene(
-                summarySettings(), working, systemPrompt.length.toLong(),
+                summary, working, systemPrompt.length.toLong(),
                 budget.limit, requestOptions.maxOutputTokens,
                 budget.recovery.forceCompaction, { budget.recovery.scaled(it) },
                 learnedRatios[TextFileWrites.modelKey(config.id, config.model)],
                 estimateAnchor, TextFileWrites.modelKey(config.id, config.model))
+            // Images evict only under real pressure. With summaries
+            // on, context pressure folds through compaction instead:
+            // evicting at the boundary first would re-bill the suffix
+            // and still leave the chat to compact. With summaries
+            // off, an estimate past the hard ceiling relieves oldest
+            // images enough to fit, one batch.
+            val relieveImages = if (summary.validated().enabled) 0 else {
+                val estimate = AutoCompaction.estimateBeforeHygiene(
+                    working, systemPrompt.length.toLong(),
+                    learnedRatios[TextFileWrites.modelKey(config.id, config.model)],
+                    estimateAnchor, TextFileWrites.modelKey(config.id, config.model))
+                val ceiling = ChatContextPolicy.compactAt(
+                    budget.limit, requestOptions.maxOutputTokens)
+                if (estimate <= ceiling) 0
+                else (estimate - ceiling + IMAGE_ESTIMATE_TOKENS - 1) /
+                    IMAGE_ESTIMATE_TOKENS
+            }
             val shrunk = ContextHygiene.shrinkToolResults(working,
                 deferImageEviction = deferHygiene,
                 contextTokens = maxContextTokens,
-                deferToolTruncation = deferHygiene)
+                deferToolTruncation = deferHygiene,
+                imagePressure = ImagePressurePolicy.forRun(
+                    config, budget.limit, relieveImages = relieveImages))
             val hygieneLabel = CachePrefixLogger.hygieneChangeLabel(working, shrunk)
             working.clear()
             working.addAll(shrunk)
@@ -2057,7 +2083,10 @@ class AgentEngine(
             val foldedShrunk = ContextHygiene.shrinkToolResults(working,
                 deferImageEviction = false,
                 contextTokens = contextTokens,
-                deferToolTruncation = false)
+                deferToolTruncation = false,
+                // Folded prefix is cold by design: soft heap pressure
+                // batches here once instead of at a later boundary.
+                imagePressure = ImagePressurePolicy.forRun(config, contextTokens))
             working.clear(); working.addAll(foldedShrunk)
             // Frozen system stays: compaction changes history, not system inputs.
             // getOrBuild rebuilds only when its key inputs actually change.
@@ -3823,7 +3852,7 @@ class AgentEngine(
                 compactThreshold, fixedOverheadTokens, summaryAllowance, deepen)
             val messageTokens = working.map { message ->
                 ContextEstimator.estimate(ContextEstimator.messageChars(message),
-                    maxOf(message.images.size, message.imageData.size) * IMAGE_ESTIMATE_TOKENS,
+                    ContextEstimator.presentImages(message) * IMAGE_ESTIMATE_TOKENS,
                     charsPerToken, null, "")
             }
             var keepCount = AutoCompaction.retainedCount(
@@ -3941,7 +3970,7 @@ class AgentEngine(
         val messagesChars = history.sumOf { ContextEstimator.messageChars(it) }
         // Bounded per-image allowance so image-heavy chats compact on time;
         // actual vision token cost varies by provider and resolution.
-        val imageTokens = history.sumOf { maxOf(it.images.size, it.imageData.size) } *
+        val imageTokens = history.sumOf { ContextEstimator.presentImages(it) } *
             IMAGE_ESTIMATE_TOKENS
         val toolsChars = tools.sumOf { it.wireChars.toLong() }
         val systemChars = systemPrompt.length.toLong()

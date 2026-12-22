@@ -91,6 +91,7 @@ class HarnessApp : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (::container.isInitialized && level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            com.androidharness.app.agent.ImageHeapPressure.signal()
             // Synchronous, cheap cache drops first: a long chat reopening
             // under pressure must not OOM before an IO coroutine runs.
             container.sessions.clearMessageCache()
@@ -101,6 +102,7 @@ class HarnessApp : Application() {
     }
     override fun onLowMemory() {
         super.onLowMemory()
+        com.androidharness.app.agent.ImageHeapPressure.signal()
         if (::container.isInitialized) {
             container.sessions.clearMessageCache()
             com.androidharness.app.ui.chat.RemoteContentLoader.clearMemoryCache()

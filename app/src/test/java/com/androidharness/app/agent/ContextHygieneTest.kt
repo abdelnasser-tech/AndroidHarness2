@@ -269,13 +269,17 @@ class ContextHygieneTest {
         val deferred = ContextHygiene.forModel(dumps, deferToolTruncation = true)
         assertEquals(0, deferred.count { it.text.contains("truncated") })
         assertEquals(5, ContextHygiene.forModel(deferred).count { it.text.contains("truncated") })
-        // Image eviction defers the same way through forModel.
-        val count = 2 + ContextHygiene.IMAGE_STEP
-        val images = (1..count).map { imgTool(it) } +
+        // Images never evict on schedule through forModel: soft
+        // pressure defers mid-turn and batches at the boundary, and
+        // no pressure keeps every image.
+        val images = (1..40).map { imgTool(it, base64Chars = 300_000) } +
             ChatMessage(role = Role.USER, text = "next thing")
-        assertEquals(count, ContextHygiene.forModel(images, deferImageEviction = true)
-            .sumOf { it.imageData.size })
-        assertEquals(2, ContextHygiene.forModel(images).sumOf { it.imageData.size })
+        val soft = ContextHygiene.ImagePressure(softMaxImageChars = 4_000_000)
+        assertEquals(40, ContextHygiene.forModel(images, deferImageEviction = true,
+            imagePressure = soft).sumOf { it.imageData.size })
+        assertTrue(ContextHygiene.forModel(images, imagePressure = soft)
+            .sumOf { it.imageData.size } < 40)
+        assertEquals(40, ContextHygiene.forModel(images).sumOf { it.imageData.size })
     }
 
     private fun imgTool(i: Int, base64Chars: Int = 8) = ChatMessage(
@@ -286,166 +290,118 @@ class ContextHygieneTest {
     )
 
     @Test
-    fun `evicts older images in one stepped batch beyond the quota`() {
-        // Quota 2 plus one full IMAGE_STEP batch: the batch is evicted.
-        val count = 2 + ContextHygiene.IMAGE_STEP
-        val out = ContextHygiene.shrinkToolResults((1..count).map { imgTool(it) }, maxImages = 2)
-        assertEquals(2, out.sumOf { it.imageData.size })
-        assertEquals(1, out[count - 2].imageData.size)
-        assertEquals(1, out[count - 1].imageData.size)
-        assertEquals("result 1", out[0].text)
-        // Below one full step beyond quota, nothing is evicted yet.
-        val below = ContextHygiene.shrinkToolResults((1..6).map { imgTool(it) }, maxImages = 2)
-        assertEquals(6, below.sumOf { it.imageData.size })
-    }
-
-    @Test
-    fun `prefix bytes stable across rounds until the next high water crossing`() {
-        // Eight stale dumps cross the high water mark and batch-truncate
-        // five. Appending one result per round must not rewrite earlier
-        // bytes until stale excess crosses the next span boundary.
-        var history = (1..(ContextHygiene.RECENT_FULL_TOOLS + 8)).map { dump(it) }
-        var previous = ContextHygiene.shrinkToolResults(history)
-        assertEquals(5, previous.count { it.text.contains("truncated") })
-        for (round in 1..4) {
-            history = history + dump(history.size + 1)
-            val out = ContextHygiene.shrinkToolResults(history)
-            assertEquals(
-                "round $round rewrote deep history",
-                previous.map { it.text },
-                out.dropLast(1).map { it.text },
-            )
-            previous = out
+    fun `no pressure keeps every older image indefinitely`() {
+        // Device shape that used to batch at the turn boundary and
+        // re-bill about 188k suffix tokens: 42 screenshots, no
+        // provider cap crossed, no heap signal. Nothing evicts, at
+        // the boundary or mid-turn, however many rounds append.
+        var history = (1..42).map { imgTool(it, base64Chars = 300_000) }
+        assertEquals(42, ContextHygiene.shrinkToolResults(history)
+            .sumOf { it.imageData.size })
+        for (round in 43..60) {
+            history = history + imgTool(round, base64Chars = 300_000)
+            assertEquals(round, ContextHygiene.shrinkToolResults(history,
+                deferImageEviction = round % 2 == 0).sumOf { it.imageData.size })
         }
-        // Crossing the next boundary truncates the next batch at once.
-        history = history + dump(history.size + 1)
-        val crossed = ContextHygiene.shrinkToolResults(history)
-        assertEquals(10, crossed.count { it.text.contains("truncated") })
     }
 
     @Test
-    fun `shrunk working copy and DB reload derive the same boundary`() {
-        val full = (1..(ContextHygiene.RECENT_FULL_TOOLS + 8)).map { dump(it) }
-        val working = ContextHygiene.shrinkToolResults(full)
-        // Two more rounds append to both copies; the working copy holds
-        // truncated text, the reload holds full text, and the marker
-        // lengths must make the boundaries agree byte for byte.
-        val appended = listOf(dump(100), dump(101))
-        val fromWorking = ContextHygiene.shrinkToolResults(working + appended)
-        val fromReload = ContextHygiene.shrinkToolResults(full + appended)
-        assertEquals(fromReload.map { it.text }, fromWorking.map { it.text })
+    fun `hard provider cap evicts oldest once even mid-turn`() {
+        // Meta-shaped cap: 50 images per request. 60 older images
+        // batch down to three quarters of the cap (38) oldest first,
+        // deferred or not, so the next appends do not evict one by
+        // one; the boundary is stable on append and on DB reload.
+        val pressure = ContextHygiene.ImagePressure(hardMaxImages = 50)
+        val history = (1..60).map { imgTool(it) }
+        val out = ContextHygiene.shrinkToolResults(history,
+            deferImageEviction = true, imagePressure = pressure)
+        assertEquals(38, out.sumOf { it.imageData.size })
+        assertEquals(List(22) { 0 } + List(38) { 1 }, out.map { it.imageData.size })
+        val appended = history + imgTool(61)
+        val fromWorking = ContextHygiene.shrinkToolResults(out + imgTool(61),
+            imagePressure = pressure)
+        val fromReload = ContextHygiene.shrinkToolResults(appended,
+            imagePressure = pressure)
+        assertEquals(fromReload.map { it.text to it.imageData.size },
+            fromWorking.map { it.text to it.imageData.size })
+        assertEquals(38, fromReload.sumOf { it.imageData.size })
     }
 
     @Test
-    fun `image eviction is stepped and prefix stable between boundaries`() {
-        val step = ContextHygiene.IMAGE_STEP
-        var history = (1..(2 + step)).map { imgTool(it) }
-        var previous = ContextHygiene.shrinkToolResults(history, maxImages = 2)
-        assertEquals(2, previous.sumOf { it.imageData.size })
-        history = history + imgTool(3 + step)
-        val out = ContextHygiene.shrinkToolResults(history, maxImages = 2)
-        assertEquals(previous.map { it.text to it.imageData }, out.dropLast(1).map { it.text to it.imageData })
-        assertEquals(3, out.sumOf { it.imageData.size })
-        for (i in 4 + step..2 + 2 * step) history = history + imgTool(i)
-        val crossed = ContextHygiene.shrinkToolResults(history, maxImages = 2)
-        assertEquals(2, crossed.sumOf { it.imageData.size })
-    }
-
-    @Test
-    fun `evicted working copy and DB reload derive the same image boundary`() {
-        val full = (1..(2 + ContextHygiene.IMAGE_STEP)).map { imgTool(it) }
-        val working = ContextHygiene.shrinkToolResults(full, maxImages = 2)
-        assertEquals(2, working.sumOf { it.imageData.size })
-        val appended = listOf(imgTool(100), imgTool(101))
-        val fromWorking = ContextHygiene.shrinkToolResults(working + appended, maxImages = 2)
-        val fromReload = ContextHygiene.shrinkToolResults(full + appended, maxImages = 2)
-        assertEquals(
-            fromReload.map { it.text to it.imageData.size },
-            fromWorking.map { it.text to it.imageData.size },
-        )
-    }
-
-    @Test
-    fun `older image bytes evict in one high low batch`() {
-        // Sixteen older images of 300k base64 chars: 4.8M total passes
-        // the 4M high water mark, so one batch evicts the oldest seven
-        // (2.1M removed, remainder in the low-to-high span), even
-        // though the count step alone would evict nothing yet.
+    fun `hard byte cap and relief evict oldest deterministically`() {
         val history = (1..16).map { imgTool(it, base64Chars = 300_000) }
-        val out = ContextHygiene.shrinkToolResults(history, maxImages = 2)
-        assertEquals(9, out.sumOf { it.imageData.size })
-        assertEquals(List(7) { 0 } + List(9) { 1 }, out.map { it.imageData.size })
-        // A small append below the next crossing rewrites nothing.
-        val appended = ContextHygiene.shrinkToolResults(history + imgTool(17, base64Chars = 1_000), maxImages = 2)
-        assertEquals(out.map { it.imageData.size }, appended.dropLast(1).map { it.imageData.size })
-        // The already-evicted working copy derives the same boundary.
-        val fromWorking = ContextHygiene.shrinkToolResults(out + imgTool(17, base64Chars = 1_000), maxImages = 2)
-        assertEquals(appended.map { it.imageData.size }, fromWorking.map { it.imageData.size })
-    }
-
-    @Test
-    fun `mid-turn deferral keeps images until the turn boundary`() {
-        // A full count batch is due, but a deferred mid-turn pass must
-        // not rewrite early history; the boundary pass evicts it.
-        val count = 2 + ContextHygiene.IMAGE_STEP
-        val history = (1..count).map { imgTool(it) }
-        val deferred = ContextHygiene.shrinkToolResults(history, maxImages = 2,
-            deferImageEviction = true)
-        assertEquals(count, deferred.sumOf { it.imageData.size })
-        val boundary = ContextHygiene.shrinkToolResults(deferred, maxImages = 2)
-        assertEquals(2, boundary.sumOf { it.imageData.size })
-        // Byte batches defer the same way.
-        val big = (1..16).map { imgTool(it, base64Chars = 300_000) }
-        assertEquals(16, ContextHygiene.shrinkToolResults(big, maxImages = 2,
-            deferImageEviction = true).sumOf { it.imageData.size })
-        // An explicit zero budget still evicts immediately, deferred or not.
+        // 4.8M chars against a 2M hard cap: batch to three
+        // quarters, evict oldest eleven, 1.5M left.
+        val capped = ContextHygiene.shrinkToolResults(history,
+            imagePressure = ContextHygiene.ImagePressure(hardMaxImageChars = 2_000_000))
+        assertEquals(List(11) { 0 } + List(5) { 1 }, capped.map { it.imageData.size })
+        // Context relief drops exactly the requested oldest count.
+        val relieved = ContextHygiene.shrinkToolResults(history,
+            imagePressure = ContextHygiene.ImagePressure(relieveImages = 5))
+        assertEquals(List(5) { 0 } + List(11) { 1 }, relieved.map { it.imageData.size })
+        // Explicit zero budget still evicts the older pool at once.
         assertEquals(0, ContextHygiene.shrinkToolResults(history, maxImages = 0,
             deferImageEviction = true).sumOf { it.imageData.size })
     }
 
     @Test
-    fun `mid-turn deferral still evicts past the hard ceiling`() {
-        // Four full count steps beyond quota: the deferred pass evicts
-        // the quantized batch so a long turn stays bounded.
-        val count = 2 + 4 * ContextHygiene.IMAGE_STEP
-        val history = (1..count).map { imgTool(it) }
-        val out = ContextHygiene.shrinkToolResults(history, maxImages = 2,
-            deferImageEviction = true)
-        assertEquals(2, out.sumOf { it.imageData.size })
-        // Past the byte hard ceiling the batch also runs mid-turn.
-        val big = (1..60).map { imgTool(it, base64Chars = 300_000) }
-        val bigOut = ContextHygiene.shrinkToolResults(big, maxImages = 2,
-            deferImageEviction = true)
-        assertTrue(bigOut.sumOf { it.imageData.size } < 60)
-        // Newest images are never the ones evicted.
-        assertEquals(1, bigOut.last().imageData.size)
-        assertEquals(1, bigOut[bigOut.size - 2].imageData.size)
+    fun `soft heap cap defers mid-turn and batches at boundary or fold`() {
+        val history = (1..42).map { imgTool(it, base64Chars = 300_000) }
+        val soft = ContextHygiene.ImagePressure(
+            softMaxImageChars = ImagePressurePolicy.SOFT_MAX_IMAGE_CHARS)
+        // 12.6M chars is under the 32M soft bound: nothing evicts.
+        assertEquals(42, ContextHygiene.shrinkToolResults(history,
+            imagePressure = soft).sumOf { it.imageData.size })
+        val tight = ContextHygiene.ImagePressure(softMaxImageChars = 4_000_000)
+        assertEquals(42, ContextHygiene.shrinkToolResults(history,
+            deferImageEviction = true, imagePressure = tight)
+            .sumOf { it.imageData.size })
+        val boundary = ContextHygiene.shrinkToolResults(history,
+            imagePressure = tight)
+        assertTrue(boundary.sumOf { it.imageData.size } < 42)
+        assertEquals(1, boundary.last().imageData.size)
     }
 
     @Test
-    fun `image marks scale with context and screenshot batches defer mid-turn`() {
-        // 1M window: 8M-char high mark, 4M low, 32M mid-turn ceiling.
-        assertEquals(8_000_000L, ContextHygiene.imageHighWaterChars(1_000_000))
-        assertEquals(4_000_000L, ContextHygiene.imageLowWaterChars(1_000_000))
-        assertEquals(32_000_000L, ContextHygiene.imageHardWaterChars(1_000_000))
-        // Unknown or small windows keep the legacy pair.
-        assertEquals(ContextHygiene.IMAGE_HIGH_WATER_CHARS,
-            ContextHygiene.imageHighWaterChars(0))
-        assertEquals(ContextHygiene.IMAGE_HIGH_WATER_CHARS,
-            ContextHygiene.imageHighWaterChars(128_000))
-        // Device shape: 40 older screenshots of 300k base64 chars
-        // (12M chars, past the old fixed 8M ceiling and two old count
-        // steps) must not evict mid-turn on a 1M window; each such
-        // batch cost 55-65k cached tokens on device.
-        val history = (1..42).map { imgTool(it, base64Chars = 300_000) }
-        val deferred = ContextHygiene.shrinkToolResults(history, maxImages = 2,
-            deferImageEviction = true, contextTokens = 1_000_000)
-        assertEquals(42, deferred.sumOf { it.imageData.size })
-        // The turn-boundary pass batches once, down toward the low mark.
-        val boundary = ContextHygiene.shrinkToolResults(deferred, maxImages = 2,
-            contextTokens = 1_000_000)
-        assertTrue(boundary.sumOf { it.imageData.size } < 42)
-        assertEquals(1, boundary.last().imageData.size)
+    fun `evicted images stop costing the estimate allowance`() {
+        val history = (1..10).map { imgTool(it) }
+        val out = ContextHygiene.shrinkToolResults(history,
+            imagePressure = ContextHygiene.ImagePressure(hardMaxImages = 4))
+        assertEquals(4, out.sumOf { ContextEstimator.presentImages(it) })
+        // Unresolved DB history still counts its unstamped refs.
+        val unresolved = history.map { it.copy(imageData = emptyList()) }
+        assertEquals(10, unresolved.sumOf { ContextEstimator.presentImages(it) })
+    }
+
+    @Test
+    fun `provider pressure caps match documented wire limits`() {
+        fun cfg(type: com.androidharness.app.llm.ProviderType, url: String) =
+            com.androidharness.app.llm.ProviderConfig("id", "n", type, url, "m")
+        val meta = ImagePressurePolicy.forRun(
+            cfg(com.androidharness.app.llm.ProviderType.OPENAI_COMPAT,
+                "https://api.meta.ai/v1"), 1_000_000, heapPressure = false)
+        assertEquals(50, meta.hardMaxImages)
+        val anthropic200k = ImagePressurePolicy.forRun(
+            cfg(com.androidharness.app.llm.ProviderType.ANTHROPIC,
+                "https://api.anthropic.com"), 200_000, heapPressure = false)
+        assertEquals(100, anthropic200k.hardMaxImages)
+        val anthropic1m = ImagePressurePolicy.forRun(
+            cfg(com.androidharness.app.llm.ProviderType.ANTHROPIC,
+                "https://api.anthropic.com"), 1_000_000, heapPressure = false)
+        assertEquals(600, anthropic1m.hardMaxImages)
+        val openai = ImagePressurePolicy.forRun(
+            cfg(com.androidharness.app.llm.ProviderType.OPENAI_RESPONSES,
+                "https://api.openai.com/v1"), 1_000_000, heapPressure = false)
+        assertEquals(1_500, openai.hardMaxImages)
+        val gemini = ImagePressurePolicy.forRun(
+            cfg(com.androidharness.app.llm.ProviderType.GEMINI,
+                "https://generativelanguage.googleapis.com/v1beta"),
+            1_000_000, heapPressure = false)
+        assertEquals(16_000_000L, gemini.hardMaxImageChars)
+        val heap = ImagePressurePolicy.forRun(
+            cfg(com.androidharness.app.llm.ProviderType.OPENAI_COMPAT,
+                "https://api.meta.ai/v1"), 1_000_000, heapPressure = true)
+        assertEquals(ImagePressurePolicy.HEAP_MAX_IMAGE_CHARS, heap.hardMaxImageChars)
     }
 
     @Test
@@ -463,9 +419,10 @@ class ContextHygieneTest {
         val history = (1..(ContextHygiene.RECENT_FULL_TOOLS + 8)).map { dump(it) }
         assertEquals("shrink",
             CachePrefixLogger.hygieneChangeLabel(history, ContextHygiene.shrinkToolResults(history)))
-        val images = (1..(2 + ContextHygiene.IMAGE_STEP)).map { imgTool(it) }
+        val images = (1..60).map { imgTool(it) }
         assertEquals("imageEvicted",
-            CachePrefixLogger.hygieneChangeLabel(images, ContextHygiene.shrinkToolResults(images, maxImages = 2)))
+            CachePrefixLogger.hygieneChangeLabel(images, ContextHygiene.shrinkToolResults(images,
+                imagePressure = ContextHygiene.ImagePressure(hardMaxImages = 50))))
         val calm = (1..3).map { dump(it, chars = 100) }
         assertEquals(null,
             CachePrefixLogger.hygieneChangeLabel(calm, ContextHygiene.shrinkToolResults(calm)))

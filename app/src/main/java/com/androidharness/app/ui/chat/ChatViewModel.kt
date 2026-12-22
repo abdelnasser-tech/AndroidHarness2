@@ -2824,6 +2824,7 @@ class ChatViewModel(
                     c.engine.persistedPrefix(
                         sid, current.conversation.isChat, modelHistory,
                         current.maxContextTokens, imageCapable,
+                        config = provider,
                     )?.let { persisted ->
                         com.androidharness.app.agent.HistoryCompactor.WarmPrefix(
                             persisted.systemPrompt, persisted.tools, persisted.messages,

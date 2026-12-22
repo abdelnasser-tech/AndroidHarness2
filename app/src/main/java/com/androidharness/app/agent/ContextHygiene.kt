@@ -16,12 +16,37 @@ object ContextHygiene {
     const val STALE_TOOL_CHARS = 4_000
 
     /**
-     * Maximum number of recent images to keep in model context across the
-     * older conversation. The newest user photo message and the newest
-     * tool batch are additionally retained in full, see the frozen
-     * exemption note in [shrinkToolResults].
+     * Recent shown pictures Chat re-attaches to a new user message.
+     * This is an attachment choice, not an eviction quota: images
+     * already in history are kept until real pressure (see
+     * [ImagePressure]), because evicting one rewrites the prefix from
+     * that image on and re-bills the whole suffix uncached, while a
+     * kept image mostly re-bills at the cached rate. On device one
+     * scheduled turn-boundary batch re-billed about 188k tokens.
      */
     const val MAX_CONTEXT_IMAGES = 2
+
+    /**
+     * Real pressure under which older images may evict, oldest first,
+     * in one deterministic batch. Hard caps apply even mid-turn: the
+     * provider would reject or degrade the request, or the heap is
+     * already signalling. Soft caps apply only at a turn boundary or
+     * on the folded tail after compaction, where the prefix is cold
+     * or about to be rewarmed anyway. No pressure, no eviction:
+     * count, bytes, and age alone never schedule a batch.
+     */
+    data class ImagePressure(
+        /** Provider image-count ceiling for the whole request, exempt images included. */
+        val hardMaxImages: Int = Int.MAX_VALUE,
+        /** Provider or heap ceiling on total image base64 chars in the request. */
+        val hardMaxImageChars: Long = Long.MAX_VALUE,
+        /** Heap-retention ceiling applied at boundaries only. */
+        val softMaxImageChars: Long = Long.MAX_VALUE,
+        /** Older images to drop for context relief when compaction cannot fold. */
+        val relieveImages: Int = 0,
+    ) {
+        companion object { val NONE = ImagePressure() }
+    }
 
     /**
      * Cache-prefix stability, high/low water. Truncation and image
@@ -76,61 +101,6 @@ object ContextHygiene {
      */
     const val STALE_HARD_WATER_MULTIPLE = 3L
 
-    /**
-     * Older images evict in whole batches of this many beyond the quota.
-     * Raised from 4, then 8, then 16: eviction rewrites the prefix from the
-     * evicted image on (device evidence: one mid-turn batch dropped
-     * cached tokens from 233,716 to 116,980), while a kept image mostly
-     * re-bills at the cached rate, and the byte high water mark below
-     * bounds the total either way.
-     */
-    const val IMAGE_STEP = 32
-
-    /** Older-image base64 chars: evict in one batch past this, down toward the low mark. */
-    const val IMAGE_HIGH_WATER_CHARS = 4_000_000L
-    const val IMAGE_LOW_WATER_CHARS = 2_000_000L
-
-    /**
-     * Context-scaled older-image byte marks, mirroring the stale-tool
-     * scaling. A kept image re-bills mostly at the cached rate (about
-     * 1-2k image tokens), while one eviction batch rewrites history
-     * from the evicted image on and re-bills the whole suffix behind
-     * it uncached: on device each mid-turn batch cost 55-65k cached
-     * tokens, more than keeping a whole step of images for dozens of
-     * rounds. So on a 1M-token window the high mark is 8M base64
-     * chars (roughly 20-40 screenshots) with a 4M-char batch span,
-     * floored at the legacy pair for small or unknown windows and
-     * capped so heap and context stay bounded on huge windows.
-     * Compaction normally folds a screenshot-heavy chat before the
-     * batch is due, and hygiene then runs on the folded tail.
-     */
-    fun imageHighWaterChars(contextTokens: Int): Long =
-        if (contextTokens <= 0) IMAGE_HIGH_WATER_CHARS
-        else (contextTokens.toLong() * 8).coerceIn(IMAGE_HIGH_WATER_CHARS, 16_000_000L)
-
-    fun imageLowWaterChars(contextTokens: Int): Long =
-        imageHighWaterChars(contextTokens) / 2
-
-    /**
-     * Mid-turn deferral ceiling, four times the scaled high mark
-     * (32M base64 chars at 1M context, about 32MB of Latin-1 string
-     * heap under the large heap). Eviction inside a turn rewrites
-     * early history and busts the warm prefix the turn is actively
-     * reusing, and screenshot batches entering the older pool every
-     * few rounds crossed the old fixed 8M ceiling repeatedly, so a
-     * deferred pass now evicts only past this ceiling or four full
-     * count steps beyond quota; the normal batch runs at the next
-     * turn boundary or on the folded tail after compaction.
-     */
-    fun imageHardWaterChars(contextTokens: Int): Long =
-        imageHighWaterChars(contextTokens) * 4
-
-    /** Legacy fixed ceiling, now the unknown-window hard mark. */
-    const val IMAGE_HARD_WATER_CHARS = 16_000_000L
-
-    /** Legacy name for the older-image byte cap, now the high water mark. */
-    const val MAX_OLDER_IMAGE_CHARS = IMAGE_HIGH_WATER_CHARS
-
     private val TRUNCATED_MARKER = Regex("""\[truncated (\d+) chars of tool output\.""")
 
     /**
@@ -165,14 +135,21 @@ object ContextHygiene {
         rawHistory: List<ChatMessage>,
         recentFull: Int = RECENT_FULL_TOOLS,
         maxChars: Int = STALE_TOOL_CHARS,
-        maxImages: Int = MAX_CONTEXT_IMAGES,
         /**
-         * True for rounds after the first in a turn: image eviction is
-         * deferred to the turn boundary unless the hard ceiling is
-         * passed, so a batch never rewrites early history mid-turn.
-         * An explicit zero budget still evicts immediately.
+         * Explicit older-image cap. The default keeps every older
+         * image; zero is the images-off budget and evicts the older
+         * pool immediately. Callers pass real pressure through
+         * [imagePressure] instead of a standing quota.
+         */
+        maxImages: Int = Int.MAX_VALUE,
+        /**
+         * True for rounds after the first in a turn: soft pressure
+         * defers to the turn boundary or compaction so a batch never
+         * rewrites early history mid-turn. Hard pressure and an
+         * explicit zero budget still evict immediately.
          */
         deferImageEviction: Boolean = false,
+        imagePressure: ImagePressure = ImagePressure.NONE,
         /** Model context window in tokens, 0 when unknown. Scales stale thresholds. */
         contextTokens: Int = 0,
         /**
@@ -265,40 +242,50 @@ object ContextHygiene {
         }
         val olderCount = pool.sumOf { it.count }
         val olderChars = pool.sumOf { it.chars }
-        val countExcess = (olderCount - maxImages).coerceAtLeast(0)
-        // An explicit zero budget (images off) evicts the older pool
-        // immediately, no stepping. The frozen exemption still holds:
-        // the newest batch and photo message are never shrunk here.
-        var evictImages = if (maxImages == 0) countExcess
-            else (countExcess / IMAGE_STEP) * IMAGE_STEP
-        val byteRemoval = batchRemoval(olderChars, imageHighWaterChars(contextTokens), imageLowWaterChars(contextTokens))
-        if (byteRemoval > 0 && maxImages > 0) {
-            // One batch down toward the low water mark, oldest first,
-            // but never below the quota: bytes alone do not evict the
-            // images the quota promises to keep.
+        // Exempt images ride in the same request, so provider and
+        // heap caps count them; only the older pool can evict.
+        val exemptCount = history.indices.filter { isExempt(it) }
+            .sumOf { history[it].imageData.size }
+        val exemptChars = history.indices.filter { isExempt(it) }
+            .sumOf { history[it].imageData.sumOf { d -> d.base64.length.toLong() } }
+        val totalCount = olderCount + exemptCount
+        val totalChars = olderChars + exemptChars
+        fun evictForByteCap(cap: Long): Int {
+            if (totalChars <= cap) return 0
+            // Batch headroom: evict down to three quarters of the
+            // cap, or every new screenshot past the cap would evict
+            // one oldest image and rewrite the suffix every round.
+            val target = cap / 4 * 3
             var removedChars = 0L
-            var byteEvict = 0
+            var count = 0
             outer@ for (entry in pool) {
                 val m = history[entry.index]
-                val lengths = m.images.take(entry.stamped).map { (it.evictedBase64Chars ?: 0).toLong() } +
+                val lengths = m.images.take(entry.stamped)
+                    .map { (it.evictedBase64Chars ?: 0).toLong() } +
                     m.imageData.map { it.base64.length.toLong() }
                 for (length in lengths) {
-                    if (removedChars >= byteRemoval) break@outer
+                    if (totalChars - removedChars <= target) break@outer
                     removedChars += length
-                    byteEvict++
+                    count++
                 }
             }
-            evictImages = maxOf(evictImages, minOf(byteEvict, countExcess))
+            return count
         }
-        if (deferImageEviction && maxImages > 0 &&
-            olderChars <= imageHardWaterChars(contextTokens) && countExcess < 4 * IMAGE_STEP) {
-            // Mid-turn: keep every older image this round. The batch
-            // runs at the next turn boundary instead of rewriting the
-            // prefix the current turn is reusing. Past the hard
-            // ceiling the quantized batch above still runs, so context
-            // stays bounded even in a very long turn.
-            evictImages = 0
+        var evictImages = (olderCount - maxImages).coerceAtLeast(0)
+        // Same headroom on the count cap: down to three quarters.
+        val countTarget = imagePressure.hardMaxImages -
+            (imagePressure.hardMaxImages / 4).coerceAtLeast(1)
+        evictImages = maxOf(evictImages,
+            if (totalCount > imagePressure.hardMaxImages) {
+                (totalCount - countTarget).coerceAtLeast(0)
+            } else 0,
+            evictForByteCap(imagePressure.hardMaxImageChars),
+            imagePressure.relieveImages.coerceAtLeast(0))
+        if (!deferImageEviction) {
+            evictImages = maxOf(evictImages,
+                evictForByteCap(imagePressure.softMaxImageChars))
         }
+        evictImages = evictImages.coerceAtMost(olderCount)
 
         // Distribute the eviction oldest first, stamping each evicted
         // ref with its base64 length for the next working-copy pass.
@@ -331,7 +318,7 @@ object ContextHygiene {
                     val stamped = stampEvicted(m, entry.stamped, evictHere)
                     val note = when {
                         evictHere == 0 -> ""
-                        keepTotal > 0 -> "Some attachments are omitted from this request's older-image budget. Saved image files were not deleted; request the image_id again if needed."
+                        keepTotal > 0 -> "Some attachments are omitted from this request under image pressure. Saved image files were not deleted; request the image_id again if needed."
                         else -> "This older attachment is omitted from the current request only. Its saved image file was not deleted; request image_id again before making visual claims."
                     }
                     imageContextState(stamped, keptSlice, "not_in_current_context", note)
@@ -452,6 +439,7 @@ object ContextHygiene {
         contextTokens: Int = 0,
         deferImageEviction: Boolean = false,
         deferToolTruncation: Boolean = false,
+        imagePressure: ImagePressure = ImagePressure.NONE,
     ): List<ChatMessage> {
         val lastSummary = history.indexOfLast {
             it.role == Role.SYSTEM && it.text.startsWith(AgentEngine.COMPACTION_PREFIX)
@@ -462,6 +450,7 @@ object ContextHygiene {
             deferImageEviction = deferImageEviction,
             contextTokens = contextTokens,
             deferToolTruncation = deferToolTruncation,
+            imagePressure = imagePressure,
         ).map(Steering::forModel)
     }
 

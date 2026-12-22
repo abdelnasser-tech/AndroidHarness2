@@ -164,7 +164,7 @@ data class ContextBreakdown(
                 // Images count with the same bounded allowance as the total
                 // estimate; refs and resolved bytes describe the same images,
                 // so the larger count wins instead of adding both.
-                val images = maxOf(message.images.size, message.imageData.size)
+                val images = ContextEstimator.presentImages(message)
                 if (images > 0) imageTokens[part] = (imageTokens[part] ?: 0) + images * IMAGE_ESTIMATE_TOKENS
             }
             return (chars.keys + imageTokens.keys).map { p ->
