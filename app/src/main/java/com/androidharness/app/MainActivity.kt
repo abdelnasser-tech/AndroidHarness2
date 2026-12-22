@@ -95,7 +95,9 @@ class MainActivity : AppCompatActivity() {
         // Open the chat a run-result notification points at, and catch the
         // MCP OAuth redirect when this activity is freshly created for it.
         handleSessionIntent(intent)
-        handleMcpOAuth(intent)
+        // Fresh create only: on a config-change recreate the same OAuth
+        // redirect intent must not be replayed.
+        if (savedInstanceState == null) handleMcpOAuth(intent)
         if (savedInstanceState == null) handleShareIntent(intent)
 
         setContent {
@@ -258,15 +260,20 @@ class MainActivity : AppCompatActivity() {
         container.dhizuku.refresh()
         promptShownThisResume = false
         if (isUnlocked && lastPausedTimestamp > 0L) {
-            val settings = runCatching {
-                kotlinx.coroutines.runBlocking { container.settings.settings.first() }
-            }.getOrNull()
-            if (settings != null && settings.biometricLockEnabled) {
-                val timeoutMillis = settings.biometricLockTimeoutMinutes * 60 * 1000L
-                val elapsed = System.currentTimeMillis() - lastPausedTimestamp
-                if (elapsed >= timeoutMillis) {
-                    isUnlocked = false
-                    promptBiometricUnlock()
+            // Async: never block the main thread in onResume waiting on
+            // the settings flow. Capture the pause time now so a later
+            // onPause cannot shrink the elapsed window, and re-check
+            // isUnlocked in case the lock state changed while reading.
+            val pausedAt = lastPausedTimestamp
+            lifecycleScope.launch {
+                val settings = runCatching { container.settings.settings.first() }.getOrNull()
+                if (settings != null && settings.biometricLockEnabled && isUnlocked) {
+                    val timeoutMillis = settings.biometricLockTimeoutMinutes * 60 * 1000L
+                    val elapsed = System.currentTimeMillis() - pausedAt
+                    if (elapsed >= timeoutMillis) {
+                        isUnlocked = false
+                        promptBiometricUnlock()
+                    }
                 }
             }
         }
@@ -291,6 +298,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleSessionIntent(intent)
         handleMcpOAuth(intent)
         handleShareIntent(intent)
