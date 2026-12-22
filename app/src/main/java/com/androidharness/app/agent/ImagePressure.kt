@@ -43,7 +43,7 @@ internal object ImagePressurePolicy {
     /** Soft heap bound at turn boundaries: 32M base64 chars, about 32MB. */
     const val SOFT_MAX_IMAGE_CHARS = 32_000_000L
 
-    /** Under a live heap signal, relieve to half the soft bound, even mid-turn. */
+    /** Under a live heap signal, relieve to half the soft bound at a boundary. */
     const val HEAP_MAX_IMAGE_CHARS = 16_000_000L
 
     fun forRun(
@@ -85,9 +85,9 @@ internal object ImagePressurePolicy {
         }
         return ContextHygiene.ImagePressure(
             hardMaxImages = maxImages,
-            // Provider char policy stays the hard cap; the heap signal
-            // is its own ceiling so restart replay can skip exactly
-            // the cold-start trim batch and nothing else.
+            // Char policy is boundary-only in ContextHygiene; the
+            // heap signal is its own ceiling so restart replay can
+            // skip exactly the cold-start trim batch.
             hardMaxImageChars = maxChars,
             softMaxImageChars = SOFT_MAX_IMAGE_CHARS,
             relieveImages = relieveImages,

@@ -63,6 +63,10 @@ internal object HistoryCompactor {
         val messages: List<ChatMessage>,
         val options: RequestOptions,
         val retainedAnchor: String? = null,
+        /** True when system, tools, options, and history are the exact last sent prefix. */
+        val exactReplay: Boolean = false,
+        /** Exact changed components still present in this replay, for diagnostics. */
+        val changedComponents: List<String> = emptyList(),
     )
 
     /**
@@ -95,7 +99,40 @@ internal object HistoryCompactor {
         // Allow the captured volatile tail (last message or two) to differ.
         if (common < captured.messages.size - 2) return null
         val delta = current.drop(common).filterNot { it.ephemeral }
-        return captured.copy(messages = captured.messages + delta)
+        return captured.copy(
+            messages = captured.messages + delta,
+            exactReplay = true,
+            changedComponents = emptyList(),
+        )
+    }
+
+    /**
+     * Replay the captured system, tools, and options with the current
+     * history when early history was rewritten after the capture.
+     * The shared head and routing key stay exact; only the rewritten
+     * history components remain in diagnostics. Rebuilding the
+     * current system here was the screenshot bug: a volatile change
+     * after the last main request changed system[0] and routed the
+     * 641k compaction to a cold backend.
+     */
+    fun replayCapturedIdentity(
+        captured: WarmPrefix?,
+        current: List<ChatMessage>,
+        prefixDiff: String?,
+    ): WarmPrefix? {
+        if (captured == null || captured.messages.isEmpty()) return null
+        val changed = com.androidharness.app.llm.CacheDiagnostics
+            .firstDiffComponents(prefixDiff)
+            .filter { component ->
+                component == "shrink" || component == "imageEvicted" ||
+                    component == "msgCount" || component.startsWith("msgCount(") ||
+                    (component.startsWith("msg[") && !component.contains("(tail)"))
+            }
+        return captured.copy(
+            messages = current,
+            exactReplay = changed.isEmpty(),
+            changedComponents = changed,
+        )
     }
 
     /** Which request shape one summary attempt actually sent. */

@@ -321,11 +321,19 @@ class ContextHygieneTest {
         val appended = history + imgTool(61)
         val fromWorking = ContextHygiene.shrinkToolResults(out + imgTool(61),
             imagePressure = pressure)
+        // Stamped images are not present pressure: one append after
+        // the batch uses headroom instead of sliding the boundary.
+        assertEquals(39, fromWorking.sumOf { it.imageData.size })
+        assertEquals(out.map { it.text to it.imageData.size },
+            fromWorking.dropLast(1).map { it.text to it.imageData.size })
+        // A DB reload with the persisted boundary replays the same
+        // working copy. Without replay it re-derives from 61 present.
         val fromReload = ContextHygiene.shrinkToolResults(appended,
-            imagePressure = pressure)
+            replayEvictedKeys = ContextHygiene.evictedImageKeys(out),
+            imagePressure = pressure.copy(restartReplay = true))
         assertEquals(fromReload.map { it.text to it.imageData.size },
             fromWorking.map { it.text to it.imageData.size })
-        assertEquals(38, fromReload.sumOf { it.imageData.size })
+        assertEquals(39, fromReload.sumOf { it.imageData.size })
     }
 
     @Test
@@ -457,11 +465,14 @@ class ContextHygieneTest {
             imagePressure = ContextHygiene.ImagePressure(
                 heapMaxImageChars = 6_000_000))
         assertTrue(rederived.sumOf { it.imageData.size } < 18)
-        // Next request (no restartReplay) the heap cap applies again.
+        // Next boundary request: present chars are under the heap
+        // cap, and stamped chars do not count, so no deeper slide.
         val next = ContextHygiene.shrinkToolResults(replayed,
             imagePressure = ContextHygiene.ImagePressure(
                 heapMaxImageChars = 6_000_000))
-        assertTrue(next.sumOf { it.imageData.size } < 18)
+        assertEquals(18, next.sumOf { it.imageData.size })
+        assertEquals(replayed.map { it.text to it.imageData.size },
+            next.map { it.text to it.imageData.size })
     }
 
     @Test
@@ -500,8 +511,117 @@ class ContextHygieneTest {
         assertEquals("imageEvicted",
             CachePrefixLogger.hygieneChangeLabel(images, ContextHygiene.shrinkToolResults(images,
                 imagePressure = ContextHygiene.ImagePressure(hardMaxImages = 50))))
+        val both = history + images
+        assertEquals("shrink+imageEvicted",
+            CachePrefixLogger.hygieneChangeLabel(both,
+                ContextHygiene.shrinkToolResults(both,
+                    imagePressure = ContextHygiene.ImagePressure(hardMaxImages = 50))))
         val calm = (1..3).map { dump(it, chars = 100) }
         assertEquals(null,
             CachePrefixLogger.hygieneChangeLabel(calm, ContextHygiene.shrinkToolResults(calm)))
+    }
+
+    @Test
+    fun `char and heap caps defer mid-turn while provider count cap batches once`() {
+        // Screenshot shape: under Meta's 50-image count cap, but over
+        // AH2 char and heap policy caps. Mid-turn must keep every
+        // image and the early prefix byte-stable; the boundary then
+        // batches once to three quarters of the tightest cap.
+        val history = (1..42).map { imgTool(it, base64Chars = 600_000) }
+        val pressure = ContextHygiene.ImagePressure(
+            hardMaxImages = 50,
+            hardMaxImageChars = 24_000_000,
+            heapMaxImageChars = 16_000_000,
+            softMaxImageChars = 32_000_000,
+        )
+        val midTurn = ContextHygiene.shrinkToolResults(history,
+            deferImageEviction = true, imagePressure = pressure)
+        assertEquals(42, midTurn.sumOf { it.imageData.size })
+        assertEquals(history.map { it.text }, midTurn.map { it.text })
+        val boundary = ContextHygiene.shrinkToolResults(history,
+            imagePressure = pressure)
+        assertEquals(20, boundary.sumOf { it.imageData.size })
+        assertEquals(List(22) { 0 } + List(20) { 1 },
+            boundary.map { it.imageData.size })
+        // Crossing the actual provider count cap still batches
+        // mid-turn, once, down to 38 of 50.
+        val overCount = (1..51).map { imgTool(it, base64Chars = 600_000) }
+        val capped = ContextHygiene.shrinkToolResults(overCount,
+            deferImageEviction = true, imagePressure = pressure)
+        assertEquals(38, capped.sumOf { it.imageData.size })
+    }
+
+    @Test
+    fun `count batch headroom is real across appends`() {
+        val pressure = ContextHygiene.ImagePressure(hardMaxImages = 50)
+        var working = ContextHygiene.shrinkToolResults(
+            (1..51).map { imgTool(it) },
+            deferImageEviction = true, imagePressure = pressure)
+        assertEquals(38, working.sumOf { it.imageData.size })
+        assertEquals(List(13) { 0 } + List(38) { 1 },
+            working.map { it.imageData.size })
+        for (next in 52..63) {
+            val before = working.map { it.text to it.imageData.size }
+            working = ContextHygiene.shrinkToolResults(
+                working + imgTool(next),
+                deferImageEviction = true, imagePressure = pressure)
+            assertEquals(before, working.dropLast(1)
+                .map { it.text to it.imageData.size })
+        }
+        assertEquals(50, working.sumOf { it.imageData.size })
+        val batched = ContextHygiene.shrinkToolResults(
+            working + imgTool(64),
+            deferImageEviction = true, imagePressure = pressure)
+        assertEquals(38, batched.sumOf { it.imageData.size })
+        assertEquals(List(26) { 0 } + List(38) { 1 },
+            batched.map { it.imageData.size })
+    }
+
+    @Test
+    fun `byte batch headroom and relief count present images only`() {
+        val pressure = ContextHygiene.ImagePressure(
+            hardMaxImageChars = 2_000_000)
+        var working = ContextHygiene.shrinkToolResults(
+            (1..16).map { imgTool(it, base64Chars = 300_000) },
+            imagePressure = pressure)
+        assertEquals(5, working.sumOf { it.imageData.size })
+        // Appends use the 500k headroom first. Present chars cross
+        // 2M only on the second append, then batch once to 1.5M.
+        working = ContextHygiene.shrinkToolResults(
+            working + imgTool(17, base64Chars = 300_000),
+            imagePressure = pressure)
+        assertEquals(6, working.sumOf { it.imageData.size })
+        working = ContextHygiene.shrinkToolResults(
+            working + imgTool(18, base64Chars = 300_000),
+            imagePressure = pressure)
+        assertEquals(5, working.sumOf { it.imageData.size })
+        // Relief is additional present evictions, not a total that
+        // already-stamped images can satisfy.
+        val relieved = ContextHygiene.shrinkToolResults(working,
+            imagePressure = ContextHygiene.ImagePressure(relieveImages = 2))
+        assertEquals(3, relieved.sumOf { it.imageData.size })
+    }
+
+    @Test
+    fun `stamped identity does not swap onto an earlier image`() {
+        val earlyPhoto = ChatMessage(
+            role = Role.USER, text = "early photo",
+            imageData = listOf(ImageData("image/png", "aaaaaaaa")),
+            images = listOf(ImageRef("early.png", "image/png")),
+        )
+        val stampedTools = ContextHygiene.shrinkToolResults(
+            (1..4).map { imgTool(it) },
+            imagePressure = ContextHygiene.ImagePressure(relieveImages = 2))
+        val newerPhoto = earlyPhoto.copy(
+            text = "newer photo",
+            images = listOf(ImageRef("newer.png", "image/png")),
+        )
+        val out = ContextHygiene.shrinkToolResults(
+            listOf(earlyPhoto) + stampedTools + newerPhoto)
+        assertEquals(1, out.first().imageData.size)
+        assertEquals(listOf(0, 0, 1, 1),
+            out.drop(1).dropLast(1).map { it.imageData.size })
+        assertEquals(ContextHygiene.evictedImageKeys(stampedTools),
+            ContextHygiene.evictedImageKeys(out.drop(1).dropLast(1)))
     }
 }

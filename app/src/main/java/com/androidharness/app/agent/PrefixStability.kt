@@ -50,8 +50,10 @@ data class PrefixSettings(
      * committed harness context, so they are excluded.
      */
     fun hashInput(): String =
+        // cavemanInstalled is file/plugin state and defers in
+        // FrozenSystemCache; intensity and wenyan are user settings.
         "$deferTools|$componentsOnDemand|" +
-            "$cavemanInstalled|${cavemanIntensity.name}|$cavemanWenyan"
+            "${cavemanIntensity.name}|$cavemanWenyan"
 
     companion object {
         fun from(settings: AppSettings): PrefixSettings = PrefixSettings(

@@ -86,23 +86,44 @@ internal fun compactionCacheLabel(
     path: HistoryCompactor.Path,
     coldReason: HistoryCompactor.ColdReason?,
     prefixDiff: String?,
+    exactReplay: Boolean = false,
+    changedComponents: List<String> = emptyList(),
 ): String = when (path) {
     HistoryCompactor.Path.WARM -> {
         val parts = com.androidharness.app.llm.CacheDiagnostics.firstDiffComponents(prefixDiff)
+        fun isMutation(component: String): Boolean =
+            component == "firstRequestPrefixChanged" ||
+                component == "firstRequestProviderSwitch" ||
+                component == "system" || component.startsWith("system[") ||
+                component.startsWith("systemCount(") ||
+                component == "tools" || component.startsWith("tools[") ||
+                component == "toolsAppend" || component.startsWith("toolsAppend(") ||
+                component == "shrink" || component == "imageEvicted" ||
+                component == "compaction" ||
+                component == "msgCount" || component.startsWith("msgCount(") ||
+                (component.startsWith("msg[") && !component.contains("(tail)"))
+        val exactChanged = changedComponents
+            .flatMap { com.androidharness.app.llm.CacheDiagnostics.firstDiffComponents(it) }
+            .distinct()
         val base = when {
+            exactReplay && exactChanged.isEmpty() -> "compactionWarm"
+            exactChanged.any(::isMutation) -> "compactionWarmPrefixChanged"
             parts.any { it == "firstRequestNoSnapshot" || it == "firstRequest" } ->
                 "compactionWarmNoSnapshot"
-            parts.any { it == "firstRequestPrefixChanged" || it == "firstRequestProviderSwitch" ||
-                it == "system" || it.startsWith("system[") || it.startsWith("systemCount(") ||
-                it == "tools" || it.startsWith("tools[") || it == "toolsAppend" || it.startsWith("toolsAppend(") ||
-                it == "shrink" || it == "imageEvicted" || it == "compaction" ||
-                it == "msgCount" || it.startsWith("msgCount(") ||
-                (it.startsWith("msg[") && !it.contains("(tail)")) } ->
-                "compactionWarmPrefixChanged"
+            parts.any(::isMutation) -> "compactionWarmPrefixChanged"
             else -> "compactionWarm"
         }
-        val suffix = parts.filter { it in setOf("params", "key") || it.startsWith("strip") }
-        if (suffix.isEmpty()) base else (listOf(base) + suffix).joinToString("+")
+        // Name the exact changed class instead of dropping it. When
+        // selection proved exact replay, current-prefix system or key
+        // changes are not in exactChanged, so the row cannot claim
+        // the replayed prefix changed.
+        val detail = (exactChanged + parts.filter { component ->
+            (!exactReplay && component in setOf("params", "key", "strip")) ||
+                (exactChanged.isEmpty() && !exactReplay && isMutation(component))
+        }).distinct()
+            .filterNot { it == "compaction" && base.startsWith("compactionWarm") }
+            .take(4)
+        if (detail.isEmpty()) base else (listOf(base) + detail).joinToString("+")
     }
     HistoryCompactor.Path.TRANSCRIPT -> when (coldReason) {
         HistoryCompactor.ColdReason.DIFFERENT_MODEL -> "compactionColdDifferentModel"
@@ -437,7 +458,14 @@ class AgentEngine(
         val system = if (systemHash != null) {
             frozenSystemCache.persistedByHash(sessionId, systemHash)
         } else {
-            frozenSystemCache.latestPersisted(sessionId, chat)
+            // Last sent bytes win over latest rebuilt bytes. A volatile
+            // change after the last main request can repoint last-used
+            // during prepareRun; the snapshot hash still names the
+            // system that warmed the provider cache.
+            CachePrefixLogger.persistedMain(sessionId)?.systemHash
+                ?.takeIf { it.isNotBlank() }
+                ?.let { frozenSystemCache.persistedByHashPrefix(sessionId, it) }
+                ?: frozenSystemCache.latestPersisted(sessionId, chat)
         } ?: return null
         val tools = toolSchemaSnapshots.persistedAttached(sessionId, chat) ?: return null
         val resolved = history.map { it.withImagesResolved() }
@@ -462,6 +490,55 @@ class AgentEngine(
             } ?: ContextHygiene.ImagePressure.NONE,
         )
         return PersistedPrefix(system, tools, messages)
+    }
+
+    /**
+     * Warm compaction prefix after restart or update, when no
+     * in-memory capture survives. System bytes are recovered by the
+     * last sent snapshot hash, tools from the append-only schema
+     * snapshot, and history is the current provider list so appended
+     * messages are summarized too. Provider identity must match the
+     * snapshot; replaying an old model's prefix to a new model would
+     * bill the whole history cold. Null means no exact head survived
+     * and the caller must choose the cheaper transcript path instead
+     * of replaying a rebuilt current prefix as if it were warm.
+     */
+    private suspend fun persistedWarmPrefix(
+        sessionId: String,
+        chat: Boolean,
+        config: ProviderConfig,
+        currentMessages: List<ChatMessage>,
+        currentTools: List<com.androidharness.app.llm.ToolSchema>,
+        options: RequestOptions,
+        prefixDiff: String?,
+    ): HistoryCompactor.WarmPrefix? {
+        val persisted = CachePrefixLogger.persistedMain(sessionId) ?: return null
+        val identity = config.type.name + "|" + config.baseUrl + "|" + config.model
+        if (persisted.identityHash.isNotBlank() &&
+            persisted.identityHash != CachePrefixLogger.identityHash(identity)) return null
+        val system = persisted.systemHash.takeIf { it.isNotBlank() }
+            ?.let { frozenSystemCache.persistedByHashPrefix(sessionId, it) }
+            ?: return null
+        val tools = toolSchemaSnapshots.persistedAttached(sessionId, chat)
+            ?: currentTools
+        val changed = com.androidharness.app.llm.CacheDiagnostics
+            .firstDiffComponents(prefixDiff)
+            .filter { component ->
+                component == "tools" || component.startsWith("tools[") ||
+                    component == "toolsAppend" || component.startsWith("toolsAppend(") ||
+                    component == "shrink" || component == "imageEvicted" ||
+                    component == "params" || component == "strip" ||
+                    component == "msgCount" || component.startsWith("msgCount(") ||
+                    (component.startsWith("msg[") && !component.contains("(tail)"))
+            }
+        return HistoryCompactor.WarmPrefix(
+            systemPrompt = system,
+            tools = tools,
+            messages = currentMessages,
+            options = options,
+            exactReplay = changed.isEmpty(),
+            changedComponents = changed,
+        )
     }
     private val memoryToolNames = com.androidharness.app.data.MemoryRepository.toolNames +
         setOf("memory_write", "memory_read", "memory_search")
@@ -1751,25 +1828,41 @@ class AgentEngine(
             estimateForMessages = { messages -> estimateContext(messages, requestSystemPrompt, tools,
                 withBreakdown = true, charsPerToken = learnedRatios[estimateKey],
                 anchor = null, anchorKey = estimateKey) },
-            compactCall = { threshold, firstAttempt, emitEvent -> compact(provider, config, apiKey, working, maxContextTokens,
-                sessionId, conversation.isChat, threshold, budget.recovery, projectConfig.functionalModels,
-                catalogContextFor = { cfg -> options.modelCatalogs[cfg.id]?.firstOrNull { it.id == cfg.model }?.contextTokens },
+            compactCall = { threshold, firstAttempt, emitEvent ->
                 // Warm replay on every attempt. After a first cut the
                 // captured prefix no longer matches the folded history,
                 // but it is still the exact prefix the provider cached,
                 // and the retained anchor tells the summary where the
                 // deeper tail begins. Dropping to a transcript for the
                 // second cut billed the whole history cold again.
-                warmPrefix = HistoryCompactor.extendCaptured(
-                    lastSentCapture?.takeIf { HistoryCompactor.sameWire(it.first, config) }?.second,
-                    workingForProvider,
-                ) ?: HistoryCompactor.WarmPrefix(
-                    requestSystemPrompt, tools, workingForProvider, requestOptions),
-                fixedOverheadTokens = estimate.systemTokens + estimate.toolsTokens,
-                deepen = deepenCut || !firstAttempt,
-                charsPerToken = learnedRatios[estimateKey] ?: ContextEstimator.DEFAULT_CHARS_PER_TOKEN,
-                prefixDiff = prefixDiff,
-                emit = emitEvent) },
+                //
+                // Selection order is exact capture, captured identity
+                // with current history, then persisted last-sent head
+                // after restart. Never replay the rebuilt current
+                // prefix as warm: when volatile inputs changed after
+                // the last main request, that changed system[0] and
+                // the routing key and billed a 641k compaction at
+                // 0.52% cached. No exact head means transcript, which
+                // at least omits the cold system and tools.
+                val captured = lastSentCapture
+                    ?.takeIf { HistoryCompactor.sameWire(it.first, config) }?.second
+                val warmPrefix = HistoryCompactor.extendCaptured(captured, workingForProvider)
+                    ?: HistoryCompactor.replayCapturedIdentity(
+                        captured, workingForProvider, prefixDiff)
+                    ?: persistedWarmPrefix(
+                        sessionId, conversation.isChat, config,
+                        workingForProvider, tools, requestOptions, prefixDiff)
+                compact(provider, config, apiKey, working, maxContextTokens,
+                    sessionId, conversation.isChat, threshold, budget.recovery,
+                    projectConfig.functionalModels,
+                    catalogContextFor = { cfg -> options.modelCatalogs[cfg.id]?.firstOrNull { it.id == cfg.model }?.contextTokens },
+                    warmPrefix = warmPrefix,
+                    fixedOverheadTokens = estimate.systemTokens + estimate.toolsTokens,
+                    deepen = deepenCut || !firstAttempt,
+                    charsPerToken = learnedRatios[estimateKey] ?: ContextEstimator.DEFAULT_CHARS_PER_TOKEN,
+                    prefixDiff = prefixDiff,
+                    emit = emitEvent)
+            },
             beforeCompact = {
                 if (hooksActive) {
                     hook(com.androidharness.app.config.HookEvents.COMPACT,
@@ -3968,7 +4061,9 @@ class AgentEngine(
                                     metaCacheRetention24h = settings.metaCacheRetention24h),
                                 event.inputTokens,
                                 firstDiff = compactionCacheLabel(
-                                    summaryPath, summaryColdReason, prefixDiff))))
+                                    summaryPath, summaryColdReason, prefixDiff,
+                                    exactReplay = warm?.exactReplay == true,
+                                    changedComponents = warm?.changedComponents.orEmpty()))))
                         else -> Unit
                     } })
                 emit(AgentEvent.Compacted(summary, keepCount,

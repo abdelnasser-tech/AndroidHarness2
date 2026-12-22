@@ -581,10 +581,20 @@ class HistoryCompactorTest {
             HistoryCompactor.Path.WARM, null, "firstRequestRestart"))
         assertEquals("compactionWarmNoSnapshot", compactionCacheLabel(
             HistoryCompactor.Path.WARM, null, "firstRequestNoSnapshot"))
-        assertEquals("compactionWarmPrefixChanged", compactionCacheLabel(
+        assertEquals("compactionWarmPrefixChanged+toolsAppend", compactionCacheLabel(
             HistoryCompactor.Path.WARM, null, "toolsAppend"))
-        assertEquals("compactionWarmPrefixChanged", compactionCacheLabel(
+        assertEquals("compactionWarmPrefixChanged+msg[5](TOOL)", compactionCacheLabel(
             HistoryCompactor.Path.WARM, null, "msg[5](TOOL)"))
+        // Exact replay does not claim the current prefix change, and
+        // a changed replay names the exact component.
+        assertEquals("compactionWarm", compactionCacheLabel(
+            HistoryCompactor.Path.WARM, null,
+            "firstRequestPrefixChanged+system[0]+key", exactReplay = true))
+        assertEquals("compactionWarmPrefixChanged+imageEvicted+msg[103](TOOL)",
+            compactionCacheLabel(
+                HistoryCompactor.Path.WARM, null,
+                "firstRequestPrefixChanged+system[0]+key",
+                changedComponents = listOf("imageEvicted", "msg[103](TOOL)")))
         assertEquals("compactionWarm", compactionCacheLabel(
             HistoryCompactor.Path.WARM, null, "msg[9](USER(tail))"))
         assertEquals("compactionColdDifferentModel", compactionCacheLabel(
@@ -612,9 +622,22 @@ class HistoryCompactorTest {
         val extended = HistoryCompactor.extendCaptured(captured, listOf(m1, m2, m3))
         assertEquals("sys-old", extended?.systemPrompt)
         assertEquals(listOf(m1, m2, tail, m3), extended?.messages)
-        // Early rewrite since capture: no extension, caller falls back.
+        assertEquals(true, extended?.exactReplay)
+        // Early rewrite since capture: no extension. Captured identity
+        // still replays the exact system, tools, and options with the
+        // current history, so a volatile system change after the last
+        // main request cannot change the routing key.
         val rewritten = ChatMessage(role = Role.USER, text = "changed")
-        assertNull(HistoryCompactor.extendCaptured(captured, listOf(rewritten, m2, m3)))
+        val current = listOf(rewritten, m2, m3)
+        assertNull(HistoryCompactor.extendCaptured(captured, current))
+        val identity = HistoryCompactor.replayCapturedIdentity(
+            captured, current,
+            "firstRequestPrefixChanged+system[0]+msg[0](USER)+key")
+        assertEquals("sys-old", identity?.systemPrompt)
+        assertEquals(current, identity?.messages)
+        assertEquals(captured.options, identity?.options)
+        assertEquals(listOf("msg[0](USER)"), identity?.changedComponents)
         assertNull(HistoryCompactor.extendCaptured(null, listOf(m1)))
+        assertNull(HistoryCompactor.replayCapturedIdentity(null, current, null))
     }
 }

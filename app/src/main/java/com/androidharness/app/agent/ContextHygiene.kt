@@ -28,25 +28,27 @@ object ContextHygiene {
 
     /**
      * Real pressure under which older images may evict, oldest first,
-     * in one deterministic batch. Hard caps apply even mid-turn: the
-     * provider would reject or degrade the request, or the heap is
-     * already signalling. Soft caps apply only at a turn boundary or
-     * on the folded tail after compaction, where the prefix is cold
-     * or about to be rewarmed anyway. No pressure, no eviction:
-     * count, bytes, and age alone never schedule a batch.
+     * in one deterministic batch. The provider image-count cap is the
+     * only cap that applies mid-turn, because the provider would
+     * reject that request. Base64-char and heap caps are AH2 policy,
+     * not provider limits, so they defer to a turn boundary or the
+     * folded tail after compaction instead of rewriting early history
+     * and re-billing the suffix during a screenshot-heavy turn. No
+     * pressure, no eviction: count, bytes, and age alone never
+     * schedule a batch below the provider count cap.
      */
     data class ImagePressure(
         /** Provider image-count ceiling for the whole request, exempt images included. */
         val hardMaxImages: Int = Int.MAX_VALUE,
-        /** Provider or heap ceiling on total image base64 chars in the request. */
+        /** AH2 policy ceiling on total image base64 chars; boundary only. */
         val hardMaxImageChars: Long = Long.MAX_VALUE,
         /** Heap-retention ceiling applied at boundaries only. */
         val softMaxImageChars: Long = Long.MAX_VALUE,
         /** Older images to drop for context relief when compaction cannot fold. */
         val relieveImages: Int = 0,
         /**
-         * Live heap-signal ceiling. Separate from the provider hard
-         * cap so a restart replay can skip it: reopening a long chat
+         * Live heap-signal ceiling, boundary only. Separate from the
+         * provider count cap so a restart replay can skip it: reopening a long chat
          * resolves every image into the heap and trips trim callbacks
          * on cold start, and letting that signal batch-evict on the
          * first request rewrites history the provider may still hold
@@ -160,10 +162,11 @@ object ContextHygiene {
          */
         maxImages: Int = Int.MAX_VALUE,
         /**
-         * True for rounds after the first in a turn: soft pressure
-         * defers to the turn boundary or compaction so a batch never
-         * rewrites early history mid-turn. Hard pressure and an
-         * explicit zero budget still evict immediately.
+         * True for rounds after the first in a turn: char, heap, and
+         * soft pressure defer to the turn boundary or compaction so a
+         * batch never rewrites early history mid-turn. The provider
+         * image-count cap and an explicit zero budget still evict
+         * immediately.
          */
         deferImageEviction: Boolean = false,
         imagePressure: ImagePressure = ImagePressure.NONE,
@@ -283,11 +286,20 @@ object ContextHygiene {
             }
         }
 
-        // Older-image pool: every non-exempt image, including ones an
-        // earlier batch already evicted from the working copy. Their
-        // ref stamps carry the evicted base64 lengths, so pool count
-        // and chars match a DB reload where the bytes resolve again.
-        data class Pool(val index: Int, val count: Int, val chars: Long, val stamped: Int)
+        // Older-image pool: present bytes can evict; already-stamped
+        // refs are identity to preserve, not present pressure. The
+        // old math counted stamped images toward every cap, so after
+        // one batch to 38 of Meta's 50 cap, each new screenshot made
+        // the total 52 and slid the boundary by one oldest image,
+        // rewriting early history every round. Trigger math below
+        // uses present images only, and distribution starts from the
+        // exact stamped set instead of a stamped count floor.
+        data class Pool(
+            val index: Int,
+            val presentCount: Int,
+            val presentChars: Long,
+            val stamped: Int,
+        )
         val pool = history.indices.mapNotNull { index ->
             if (isExempt(index)) return@mapNotNull null
             val m = history[index]
@@ -296,84 +308,87 @@ object ContextHygiene {
             // its stamps are stale.
             val missing = (m.images.size - m.imageData.size).coerceAtLeast(0)
             val stampedRefs = m.images.take(missing).filter { it.evictedBase64Chars != null }
-            val count = m.imageData.size + stampedRefs.size
-            if (count == 0) null else Pool(
+            if (m.imageData.isEmpty() && stampedRefs.isEmpty()) null else Pool(
                 index = index,
-                count = count,
-                chars = m.imageData.sumOf { it.base64.length.toLong() } +
-                    stampedRefs.sumOf { (it.evictedBase64Chars ?: 0).toLong() },
+                presentCount = m.imageData.size,
+                presentChars = m.imageData.sumOf { it.base64.length.toLong() },
                 stamped = stampedRefs.size,
             )
         }
-        val olderCount = pool.sumOf { it.count }
-        val olderChars = pool.sumOf { it.chars }
-        // Exempt images ride in the same request, so provider and
-        // heap caps count them; only the older pool can evict.
+        val olderPresentCount = pool.sumOf { it.presentCount }
+        val olderPresentChars = pool.sumOf { it.presentChars }
+        // Exempt images ride in the same request, so provider caps
+        // count them; only the older pool can evict.
         val exemptCount = history.indices.filter { isExempt(it) }
             .sumOf { history[it].imageData.size }
         val exemptChars = history.indices.filter { isExempt(it) }
             .sumOf { history[it].imageData.sumOf { d -> d.base64.length.toLong() } }
-        val totalCount = olderCount + exemptCount
-        val totalChars = olderChars + exemptChars
+        val totalPresentCount = olderPresentCount + exemptCount
+        val totalPresentChars = olderPresentChars + exemptChars
         fun evictForByteCap(cap: Long): Int {
-            if (totalChars <= cap) return 0
-            // Batch headroom: evict down to about three quarters of the
-            // cap, or every new screenshot past the cap would evict
-            // one oldest image and rewrite the suffix every round.
+            if (totalPresentChars <= cap) return 0
+            // Batch headroom: evict present images down to about
+            // three quarters of the cap. Appends then stay free until
+            // present chars cross the cap again.
             val target = cap / 4 * 3
             var removedChars = 0L
             var count = 0
             outer@ for (entry in pool) {
                 val m = history[entry.index]
-                val lengths = m.images.take(entry.stamped)
-                    .map { (it.evictedBase64Chars ?: 0).toLong() } +
-                    m.imageData.map { it.base64.length.toLong() }
-                for (length in lengths) {
-                    if (totalChars - removedChars <= target) break@outer
-                    removedChars += length
+                for (data in m.imageData) {
+                    if (totalPresentChars - removedChars <= target) break@outer
+                    removedChars += data.base64.length.toLong()
                     count++
                 }
             }
             return count
         }
-        var evictImages = (olderCount - maxImages).coerceAtLeast(0)
+        var additionalEvictions = (olderPresentCount - maxImages).coerceAtLeast(0)
         // Same headroom on the count cap: down to about three
-        // quarters (a 50 cap batches to 38).
+        // quarters (a 50 cap batches present images to 38).
         val countTarget = imagePressure.hardMaxImages -
             (imagePressure.hardMaxImages / 4).coerceAtLeast(1)
-        evictImages = maxOf(evictImages,
-            if (totalCount > imagePressure.hardMaxImages) {
-                (totalCount - countTarget).coerceAtLeast(0)
+        additionalEvictions = maxOf(additionalEvictions,
+            if (totalPresentCount > imagePressure.hardMaxImages) {
+                (totalPresentCount - countTarget).coerceAtLeast(0)
             } else 0,
-            evictForByteCap(imagePressure.hardMaxImageChars),
             imagePressure.relieveImages.coerceAtLeast(0))
-        if (!imagePressure.restartReplay) {
-            // Heap signal: immediate even mid-turn, but never on the
-            // restart replay request, where cold-start trim callbacks
-            // from resolving the history would otherwise batch-evict
-            // against a possibly warm provider prefix.
-            evictImages = maxOf(evictImages,
-                evictForByteCap(imagePressure.heapMaxImageChars))
-            if (!deferImageEviction) {
-                evictImages = maxOf(evictImages,
+        if (!deferImageEviction) {
+            // Char caps are policy, not provider rejection limits.
+            // Mid-turn they used to batch at msg[103] in a screenshot
+            // turn and re-bill the whole suffix, even with the image
+            // count under Meta's 50 cap. Defer them to the turn
+            // boundary or folded tail, where one batch to three
+            // quarters still bounds heap and payload.
+            additionalEvictions = maxOf(additionalEvictions,
+                evictForByteCap(imagePressure.hardMaxImageChars))
+            if (!imagePressure.restartReplay) {
+                // Heap and soft caps also stay off the restart replay
+                // request, where cold-start trim callbacks from
+                // resolving history would otherwise batch-evict
+                // against a possibly warm provider prefix.
+                additionalEvictions = maxOf(additionalEvictions,
+                    evictForByteCap(imagePressure.heapMaxImageChars),
                     evictForByteCap(imagePressure.softMaxImageChars))
             }
         }
-        // Already-evicted images stay evicted: stamps in the working
-        // copy (or replayed from the persisted boundary) are a floor,
-        // so caps relaxing between rounds cannot clear stamps and
-        // resurrect images on the next DB reload.
-        evictImages = maxOf(evictImages, pool.sumOf { it.stamped })
-        evictImages = evictImages.coerceAtMost(olderCount)
+        additionalEvictions = additionalEvictions.coerceAtMost(olderPresentCount)
 
-        // Distribute the eviction oldest first, stamping each evicted
-        // ref with its base64 length for the next working-copy pass.
+        // Preserve each already-stamped image exactly, then distribute
+        // only additional evictions oldest first across present data.
+        // A count floor could swap eviction onto an earlier image that
+        // just left exemption and resurrect a later stamped image.
         val evictByIndex = HashMap<Int, Int>()
-        var toEvict = evictImages
+        for (entry in pool) {
+            if (entry.stamped > 0) evictByIndex[entry.index] = entry.stamped
+        }
+        var toEvict = additionalEvictions
         for (entry in pool) {
             if (toEvict <= 0) break
-            val here = minOf(entry.count, toEvict)
-            evictByIndex[entry.index] = here
+            val here = minOf(entry.presentCount, toEvict)
+            if (here > 0) {
+                evictByIndex[entry.index] = (evictByIndex[entry.index] ?: 0) + here
+            }
             toEvict -= here
         }
         val poolByIndex = pool.associateBy { it.index }
@@ -391,13 +406,13 @@ object ContextHygiene {
                     imageContextState(m, emptyList(), "attachment_unavailable", "No image bytes are included in this request. Saved metadata is listed separately and is not visual evidence.")
                 } else {
                     val evictHere = evictByIndex[index] ?: 0
-                    val keepTotal = entry.count - evictHere
-                    val keepData = minOf(m.imageData.size, keepTotal)
+                    val keepData = (entry.presentCount - (evictHere - entry.stamped))
+                        .coerceIn(0, m.imageData.size)
                     val keptSlice = m.imageData.takeLast(keepData)
                     val stamped = stampEvicted(m, entry.stamped, evictHere)
                     val note = when {
                         evictHere == 0 -> ""
-                        keepTotal > 0 -> "Some attachments are omitted from this request under image pressure. Saved image files were not deleted; request the image_id again if needed."
+                        keepData > 0 -> "Some attachments are omitted from this request under image pressure. Saved image files were not deleted; request the image_id again if needed."
                         else -> "This older attachment is omitted from the current request only. Its saved image file was not deleted; request image_id again before making visual claims."
                     }
                     imageContextState(stamped, keptSlice, "not_in_current_context", note)

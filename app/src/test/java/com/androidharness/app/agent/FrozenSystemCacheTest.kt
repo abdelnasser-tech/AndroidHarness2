@@ -480,6 +480,10 @@ class FrozenSystemCacheTest {
             restarted.persistedByHash("s1", FrozenSystemCache.sha256("code system")))
         assertEquals(null,
             restarted.persistedByHash("s1", FrozenSystemCache.sha256("missing")))
+        // Snapshot hashes are truncated to 16 hex chars.
+        assertEquals("code system", restarted.persistedByHashPrefix(
+            "s1", FrozenSystemCache.sha256("code system").take(16)))
+        assertEquals(null, restarted.persistedByHashPrefix("s1", "not-hex"))
     }
 
     @Test
@@ -585,7 +589,11 @@ class FrozenSystemCacheTest {
         val restarted = FrozenSystemCache(dir)
         var builds = 0
         assertEquals("one", restarted.getOrBuild("s1",
-            inputs(bodiesHash = "h2", templateVersion = "2")) { builds++; "two" })
+            inputs(bodiesHash = "h2", templateVersion = "2")
+                .copy(projectConfigHash = "edited",
+                    skillCatalogHash = "changed",
+                    enabledSkillNames = listOf("new-skill"),
+                    cavemanInstalled = true)) { builds++; "two" })
         assertEquals(0, builds)
         // An app update that changes the prompt template rebuilds once.
         assertEquals("three", restarted.getOrBuild("s1",
@@ -597,4 +605,25 @@ class FrozenSystemCacheTest {
             inputs(bodiesHash = "h2", pinned = "x", templateVersion = "3")) { "four" })
     }
 
+
+    @Test
+    fun `persisted main identity survives memory reset`() {
+        val dir = Files.createTempDirectory("cache-prefix-main").toFile()
+        CachePrefixLogger.init(dir)
+        val session = "persisted-main-session"
+        CachePrefixLogger.clearSession(session)
+        val history = listOf(ChatMessage(Role.USER, "hi"))
+        CachePrefixLogger.record(session, "# Rules\nstable", emptyList(), history,
+            identity = "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1")
+        val before = CachePrefixLogger.persistedMain(session)
+        assertEquals(
+            CachePrefixLogger.identityHash(
+                "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1"),
+            before?.identityHash)
+        assertEquals(16, before?.systemHash?.length)
+        CachePrefixLogger.resetMemoryForTest()
+        CachePrefixLogger.init(dir)
+        assertEquals(before, CachePrefixLogger.persistedMain(session))
+        CachePrefixLogger.clearSession(session)
+    }
 }

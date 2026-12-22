@@ -341,6 +341,39 @@ object CachePrefixLogger {
     fun lastFirstDiff(sessionId: String, kind: String = "main"): String? =
         lastDiffs[slotKey(sessionId, kind)]
 
+    /** Hash-only identity of the last main request actually sent. */
+    data class PersistedMain(
+        val systemHash: String,
+        val identityHash: String,
+        val requestHashes: CacheDiagnostics.RequestHashes,
+        val messageHashes: List<String>,
+        val toolHashes: List<String>,
+    )
+
+    /**
+     * Last main snapshot for warm compaction reconstruction. The
+     * in-memory slot wins in this process; after restart or update
+     * the persisted row is the only proof of which frozen system
+     * bytes and provider identity warmed the provider cache.
+     */
+    fun persistedMain(sessionId: String): PersistedMain? {
+        val key = slotKey(sessionId, "main")
+        val snapshot = synchronized(slots) {
+            slots.entries.firstOrNull { it.key == key }?.value?.current
+        } ?: loadPersisted(hash(sessionId)) ?: return null
+        return PersistedMain(
+            systemHash = snapshot.systemHash,
+            identityHash = snapshot.identityHash,
+            requestHashes = snapshot.requestHashes,
+            messageHashes = snapshot.messageHashes,
+            toolHashes = snapshot.toolHashes,
+        )
+    }
+
+    /** Hash of a provider identity string, matching snapshot storage. */
+    fun identityHash(identity: String): String =
+        if (identity.isBlank()) "" else hash(canonicalIdentity(identity))
+
     /**
      * Evicted-image keys to replay when this process has sent nothing
      * for the session yet but a persisted main snapshot survived:
@@ -635,21 +668,27 @@ object CachePrefixLogger {
      * Change label for a ContextHygiene stepped batch, from the working
      * list before and after shrinkToolResults. Null when the batch did
      * not rewrite early history, so the caller passes no label and the
-     * diff stays append or none. Tool truncation wins over image
-     * eviction when one batch does both; either explains the rewrite.
+     * diff stays append or none. Tool truncation and image eviction
+     * are both named when one batch does both.
      * Batch sizes are ContextHygiene's business, not this label's.
      */
     fun hygieneChangeLabel(before: List<ChatMessage>, after: List<ChatMessage>): String? {
         if (before.size != after.size) return null
+        var shrink = false
         var imageEvicted = false
         for (i in before.indices) {
             val old = before[i]
             val new = after[i]
             if (old.ephemeral || new.ephemeral) continue
-            if (old.role == Role.TOOL && new.text.length < old.text.length) return "shrink"
+            if (old.role == Role.TOOL && new.text.length < old.text.length) shrink = true
             if (new.imageData.size < old.imageData.size) imageEvicted = true
         }
-        return if (imageEvicted) "imageEvicted" else null
+        // Naming only shrink hid the image batch when it was the
+        // first divergence in the same pass.
+        return listOfNotNull(
+            if (shrink) "shrink" else null,
+            if (imageEvicted) "imageEvicted" else null,
+        ).joinToString("+").ifEmpty { null }
     }
 
     internal fun snapshot(

@@ -28,10 +28,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import com.androidharness.app.data.db.UsageEventEntity
 import com.androidharness.app.llm.CacheDiagnostics
 import com.androidharness.app.llm.ModelsDev
@@ -295,9 +298,13 @@ private fun componentPhrase(
         component == "firstRequestNoSnapshot" || component == "firstRequest" ->
             "First request since app restart or snapshot reset, cold cache possible"
         component == "system" ->
-            "System prefix changed (skills, settings, agent or worldbook)"
+            "System prefix changed (skills, settings, agent or worldbook)" +
+                if ("compaction" in components)
+                    ", an avoidable change on top of the folded-history cold start" else ""
         component.startsWith("system[") ->
-            "System prefix changed at $component (skills, settings, agent or worldbook)"
+            "System prefix changed at $component (skills, settings, agent or worldbook)" +
+                if ("compaction" in components)
+                    ", an avoidable change on top of the folded-history cold start" else ""
         component.startsWith("systemCount(") ->
             "System section count changed ($from->$to; skills, settings, agent or worldbook)"
         component == "tools" ->
@@ -309,7 +316,8 @@ private fun componentPhrase(
         component.startsWith("toolsAppend(") ->
             "Tools were appended to the tool list ($from->$to), which sits before the history, so cached history after it was discarded"
         component == "compaction" ->
-            "History was compacted into a summary, so the folded prefix is cold by design"
+            "History was compacted into a summary, so the folded prefix is an " +
+                "unavoidable cold start until it is sent once"
         component == "shrink" ->
             "Older tool results were shrunk in a stepped hygiene batch, rewriting early history"
         component == "imageEvicted" ->
@@ -344,7 +352,10 @@ private fun componentPhrase(
                 "temperature, output limit, summary, routing or retention)"
         component == "key" ->
             "Cache routing key changed since the previous request, so it may have " +
-                "routed to a backend without the warm prefix"
+                "routed to a backend without the warm prefix" +
+                if ("compaction" in components)
+                    ", an avoidable routing change on top of the folded-history cold start"
+                else ""
         component == "strip" ->
             if (suppressStrip) null
             else "Cache-field strip level changed since the previous request, so " +
@@ -539,6 +550,57 @@ internal fun cacheProblemSummary(rows: List<UsageEventEntity>): String? {
         kinds.joinToString(", ") + ". Full detail on those rows only."
 }
 
+
+/**
+ * Plain text for one-tap copy of every problem request, in recorded
+ * order, with the same full detail and explanation the problem rows
+ * show. Healthy rows are omitted entirely. Null when there are no
+ * problem requests, so the copy action can stay disabled with a clear
+ * empty state instead of copying a header with nothing under it.
+ * Diagnostics only: counts, classes, kinds, and explanations, never
+ * prompt or message contents.
+ */
+internal fun problemCacheCopyText(
+    rows: List<UsageEventEntity>,
+    costLabel: String? = null,
+    savingsLabel: String? = null,
+): String? {
+    val kindsByRow = cacheProblemKindsByRow(rows)
+    val problems = rows.indices.filter { kindsByRow[it].isNotEmpty() }
+    if (problems.isEmpty()) return null
+    val summary = cacheUsageSummary(rows)
+    val models = rows.map { it.model }.filter { it.isNotBlank() }.distinct()
+    return buildString {
+        appendLine("AH2 problem cache requests")
+        appendLine(
+            "Headline: ${summary.label} · ${cacheTokenCount(summary.cached)} of " +
+                "${cacheTokenCount(summary.input)} headline input tokens cached · " +
+                "problems on ${problems.size} of ${rows.size} requests. Healthy requests omitted.")
+        if (models.isNotEmpty()) appendLine("Model: ${models.joinToString(", ")}")
+        costLabel?.takeIf { it.isNotBlank() }?.let { appendLine("Input cost this turn: $it") }
+        savingsLabel?.takeIf { it.isNotBlank() }?.let { appendLine("Cache savings this turn: $it") }
+        for (index in problems) {
+            val row = rows[index]
+            val kinds = kindsByRow[index]
+            appendLine()
+            append("Request ${index + 1}")
+            cacheClassLabel(row)?.let { append(" · $it") }
+            appendLine()
+            appendLine("Problems: " + kinds.joinToString(", ") { CACHE_PROBLEM_LABELS[it] ?: it })
+            appendLine(cacheRequestDetailLine(row)
+                ?: "Cache usage was not reported or was invalid for this request.")
+            cacheMissReason(row, force = true)?.let { appendLine(it) }
+            if ("drop" in kinds) appendLine(
+                "Cached tokens fell versus the previous main request by more than " +
+                    "cache-block rounding allows, which points at provider expiry, " +
+                    "eviction, or cold routing beyond the recorded diff.")
+            if ("unreported" in kinds) appendLine(
+                "Cache usage was not reported or was invalid for this request, so " +
+                    "no hit rate is shown instead of fake zeros.")
+        }
+    }.trimEnd()
+}
+
 /**
  * Compact healthy-row numbers: denominator, percent, uncached/write
  * split and appended count in one line, no explanation paragraph.
@@ -718,6 +780,8 @@ private fun cacheMoney(cost: Double): String = when {
 @Composable
 internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = false, speed: TurnSpeed? = null) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var copiedProblemCache by remember(rows) { mutableStateOf(false) }
     val speedLabel = turnPerformanceLabel(null, speed?.copy(firstTokenMs = null))
     if (rows.isEmpty() && speedLabel.isBlank()) return
     var expanded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
@@ -863,6 +927,42 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
                     val hasProblems = problemKinds.any { it.isNotEmpty() }
                     cacheProblemSummary(rows)?.let { problemSummary ->
                         Text(problemSummary, style = MaterialTheme.typography.labelSmall, color = scheme.error)
+                    }
+                    // One tap copies every problem request in full.
+                    // It sits above the request rows, inside the
+                    // expanded panel scroll area, so it is reachable
+                    // without scrolling past healthy groups and never
+                    // hides under the system bars. Disabled with a
+                    // clear empty label when nothing went wrong.
+                    OutlinedButton(
+                        onClick = {
+                            problemCacheCopyText(
+                                rows,
+                                costLabel = total?.let { "est. ${cacheMoney(it)}" },
+                                savingsLabel = savings?.takeIf { it > 0 }
+                                    ?.let { "est. ${cacheMoney(it)}" },
+                            )?.let { text ->
+                                clipboard.setText(AnnotatedString(text))
+                                copiedProblemCache = true
+                            }
+                        },
+                        enabled = hasProblems,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            if (copiedProblemCache && hasProblems) Icons.Filled.Check
+                            else Icons.Filled.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            when {
+                                !hasProblems -> "Copy problem cache text (none)"
+                                copiedProblemCache -> "Copied problem cache text"
+                                else -> "Copy problem cache text"
+                            },
+                        )
                     }
                     if (summary.unknown > 0) Text(uiContext.getString(R.string.ui_requests_did_not_report_cache_usage_excluded, (summary.unknown).toString()),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)

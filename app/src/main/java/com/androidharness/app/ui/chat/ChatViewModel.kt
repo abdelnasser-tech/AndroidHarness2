@@ -2814,7 +2814,8 @@ class ChatViewModel(
                         .filterNot { it.role == Role.SYSTEM }
                     com.androidharness.app.agent.HistoryCompactor.WarmPrefix(
                         side.systemPrompt, side.tools, side.messages + delta, side.options,
-                        retainedAnchor = retainedAnchor)
+                        retainedAnchor = retainedAnchor,
+                        exactReplay = true)
                 }
                 val warm = capturedWarm ?: if (!sameWire) null else {
                     val modelHistory = com.androidharness.app.agent.RunRecovery
@@ -2889,10 +2890,9 @@ class ChatViewModel(
                                         metaCacheRetention24h = functionalSettings.metaCacheRetention24h),
                                     event.inputTokens,
                                     firstDiff = com.androidharness.app.agent.compactionCacheLabel(
-                                        summaryPath, summaryColdReason,
-                                        if (capturedWarm == null && warm != null) {
-                                            "firstRequestNoSnapshot"
-                                        } else null)))
+                                        summaryPath, summaryColdReason, null,
+                                        exactReplay = warm?.exactReplay == true,
+                                        changedComponents = warm?.changedComponents.orEmpty())))
                         }
                         // Keep the snapshot unchanged until its summary is committed.
                         is com.androidharness.app.llm.StreamEvent.ProviderChanged -> {

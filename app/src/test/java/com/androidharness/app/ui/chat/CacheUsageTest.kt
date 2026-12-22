@@ -221,6 +221,13 @@ class CacheUsageTest {
             row(300000, 4084).copy(firstDiff = diff, cacheClass = cls, downgradeLevel = downgrade)
         val composite = cacheMissReason(low("system[1]+tools[2]+msg[3](USER)+key"))!!
         assertTrue(composite.contains("System prefix changed at system[1]"))
+        val folded = cacheMissReason(low(
+            "firstRequestPrefixChanged+compaction+system[0]+msg[0](SYSTEM)+key"))!!
+        assertTrue(folded.contains("unavoidable cold start"))
+        assertTrue(folded.contains(
+            "avoidable change on top of the folded-history cold start"))
+        assertTrue(folded.contains(
+            "avoidable routing change on top of the folded-history cold start"))
         assertTrue(composite.contains("tool set changed at tools[2]"))
         assertTrue(composite.contains("history changed at msg[3](USER)"))
         assertTrue(composite.contains("cache routing key changed"))
@@ -618,5 +625,49 @@ class CacheUsageTest {
         assertTrue(byRow[0].isEmpty())
         assertTrue(byRow[1].isEmpty())
         assertEquals(listOf("drop"), byRow[2])
+    }
+
+    @Test fun `copy problem cache text includes problems only in order with full detail`() {
+        val rows = listOf(
+            row(641721, 3316, model = "muse-ember-1.1").copy(
+                firstDiff = "compactionWarmPrefixChanged+key", cacheClass = "compaction"),
+            row(317043, 13044, model = "muse-ember-1.1").copy(
+                firstDiff = "firstRequestRestart+system[0]+msg[0](SYSTEM)+key",
+                cacheClass = "main"),
+            row(330000, 320000, model = "muse-ember-1.1").copy(
+                firstDiff = "append(+2)", cacheClass = "main"),
+            row(344350, 78580, model = "muse-ember-1.1").copy(
+                firstDiff = "imageEvicted+msg[103](TOOL)+msgCount(283->285)",
+                cacheClass = "main"),
+        )
+        val text = problemCacheCopyText(rows, costLabel = "est. $0.0501",
+            savingsLabel = "est. $1.1529")!!
+        assertTrue(text.startsWith("AH2 problem cache requests"))
+        assertTrue(text.contains("problems on 3 of 4 requests"))
+        assertTrue(text.contains("Model: muse-ember-1.1"))
+        assertTrue(text.contains("Input cost this turn: est. $0.0501"))
+        assertTrue(text.contains("Cache savings this turn: est. $1.1529"))
+        assertTrue(text.indexOf("Request 1 · Compaction") <
+            text.indexOf("Request 2"))
+        assertTrue(text.indexOf("Request 2") < text.indexOf("Request 4"))
+        assertFalse(text.contains("Request 3"))
+        assertFalse(text.contains("healthy append"))
+        assertTrue(text.contains("3,316 of 641,721 input tokens cached (0.52% this request)"))
+        assertTrue(text.contains("638,405 not cached: 638,405 uncached, 0 cache write"))
+        assertTrue(text.contains("13,044 of 317,043 input tokens cached (4.11% this request)"))
+        assertTrue(text.contains("78,580 of 344,350 input tokens cached (22.82% this request)"))
+        assertTrue(text.contains("Problems: compaction"))
+        assertTrue(text.contains("eviction/hygiene shrink"))
+        assertTrue(text.contains("Cache routing key changed"))
+        assertTrue(text.contains("History changed at msg[103](TOOL)"))
+    }
+
+    @Test fun `copy problem cache text is null when no problems`() {
+        val rows = listOf(
+            row(100000, 99000).copy(firstDiff = "append(+1)", cacheClass = "main"),
+            row(110000, 108000).copy(firstDiff = "append(+2)", cacheClass = "main"),
+        )
+        assertNull(problemCacheCopyText(rows))
+        assertNull(problemCacheCopyText(emptyList()))
     }
 }

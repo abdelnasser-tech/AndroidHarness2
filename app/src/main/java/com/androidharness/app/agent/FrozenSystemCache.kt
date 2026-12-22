@@ -99,7 +99,8 @@ class FrozenSystemCache(
 
     // Last inputs/text actually served per session this process. A change
     // confined to volatile inputs (file bodies, worldbook system text,
-    // skill catalog) is deferred: serving the pinned bytes keeps the
+    // skill catalog, project config, enabled skills, caveman install)
+    // is deferred: serving pinned bytes keeps the
     // provider prefix and routing key stable mid-session, and the new
     // content still reaches the model through tail/harness-context
     // appends or the next process/session. Intentional inputs (settings,
@@ -109,12 +110,34 @@ class FrozenSystemCache(
             size > maxSessions
     }
 
+    private fun blankVolatile(inputs: SystemKeyInputs): SystemKeyInputs =
+        inputs.copy(
+            bodiesHash = "",
+            worldBookSystemHash = "",
+            skillCatalogHash = "",
+            // Project config is file-backed prompt and policy data.
+            // Editing it while a chat is warm used to rebuild
+            // system[0] and the Meta routing key on the next request.
+            // Defer it like other file bodies; a new session picks it
+            // up, and execution policy still reads current config.
+            projectConfigHash = "",
+            // Plugin and skill updates can move the enabled list or
+            // caveman-installed flag while a chat is warm. Defer those
+            // file-backed changes to a new session; execution gates
+            // still read current state.
+            enabledSkillNames = emptyList(),
+            cavemanInstalled = false,
+        )
+
     private fun volatileOnlyChange(a: SystemKeyInputs, b: SystemKeyInputs): Boolean =
-        a.copy(bodiesHash = "", worldBookSystemHash = "", skillCatalogHash = "") ==
-            b.copy(bodiesHash = "", worldBookSystemHash = "", skillCatalogHash = "")
+        blankVolatile(a) == blankVolatile(b)
 
     /** Key with volatile inputs blanked: equality means deferral applies. */
-    private fun nonVolatileKey(inputs: SystemKeyInputs): String = buildKey(
+    private fun nonVolatileKey(inputs: SystemKeyInputs): String =
+        buildKey(blankVolatile(inputs))
+
+    /** Pre-4.1-62 non-volatile key, accepted once after update. */
+    private fun legacyNonVolatileKey(inputs: SystemKeyInputs): String = buildKey(
         inputs.copy(bodiesHash = "", worldBookSystemHash = "", skillCatalogHash = ""))
 
     // Access-ordered so the eldest session is the least recently used.
@@ -164,7 +187,8 @@ class FrozenSystemCache(
                     // intentional and template changes still rebuild.
                     ?: readLastUsed(sessionDir(dir, sessionId))
                         ?.takeIf { it.kind == inputs.isChat &&
-                            it.nonVolatileKey == nonVolatileKey(inputs) }
+                            (it.nonVolatileKey == nonVolatileKey(inputs) ||
+                                it.nonVolatileKey == legacyNonVolatileKey(inputs)) }
                         ?.let { readDisk(sessionId, it.key) }
             }
             if (fromDisk != null && generationCurrent(sessionId, expectedGeneration)) {
@@ -246,6 +270,29 @@ class FrozenSystemCache(
             entryFiles(sessionDir(root, sessionId))
                 .firstNotNullOfOrNull { file ->
                     readDiskFile(file)?.takeIf { sha256(it) == hash }
+                }
+        }
+    }
+
+    /**
+     * Persisted system prompt whose SHA-256 starts with [hashPrefix].
+     * Cache snapshots store a 16-hex system hash; warm compaction
+     * uses it to recover the exact last sent frozen bytes even after
+     * prepareRun rebuilt and repointed last-used for the current run.
+     */
+    suspend fun persistedByHashPrefix(sessionId: String, hashPrefix: String): String? {
+        if (!hashPrefix.matches(Regex("[0-9a-f]{16,64}"))) return null
+        synchronized(lock) {
+            entries[sessionId]?.values?.firstOrNull { sha256(it).startsWith(hashPrefix) }
+                ?.let { return it }
+            pinned[sessionId]?.second?.takeIf { sha256(it).startsWith(hashPrefix) }
+                ?.let { return it }
+        }
+        val root = dir ?: return null
+        return withContext(Dispatchers.IO) {
+            entryFiles(sessionDir(root, sessionId))
+                .firstNotNullOfOrNull { file ->
+                    readDiskFile(file)?.takeIf { sha256(it).startsWith(hashPrefix) }
                 }
         }
     }
