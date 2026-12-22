@@ -160,6 +160,43 @@ class CacheWireCanonicalTest {
     }
 
     @Test
+    fun `warm compaction keeps main routing key and 24h retention on both meta wires`() {
+        val mainOptions = RequestOptions(
+            cacheKey = "sess-1", cacheClass = "main",
+            thinking = com.androidharness.app.agent.ThinkingLevel.MAX,
+            metaReasoningSummary = com.androidharness.app.data.MetaReasoningSummary.DETAILED,
+            metaCacheRetention24h = true,
+        )
+        val warmOptions = com.androidharness.app.agent.HistoryCompactor.warmOptions(mainOptions)
+        assertEquals("compaction", warmOptions.cacheClass)
+        assertEquals("main", warmOptions.cacheRoutingClass)
+        assertTrue(warmOptions.metaCacheRetention24h)
+
+        val chatConfig = ProviderConfig(
+            "p", "P", ProviderType.OPENAI_COMPAT, "https://api.meta.ai/v1", "muse-ember-1.1",
+        )
+        val chat = OpenAiCompatProvider(client, json)
+        val mainChat = chat.buildRequestBody(chatConfig, system, messages, tools, mainOptions)
+        val warmChat = chat.buildRequestBody(chatConfig, system, messages, tools, warmOptions)
+        assertEquals(mainChat["prompt_cache_key"], warmChat["prompt_cache_key"])
+        assertEquals("24h", warmChat["prompt_cache_retention"]!!.jsonPrimitive.content)
+        assertEquals(mainChat["safety_identifier"], warmChat["safety_identifier"])
+
+        val responsesConfig = ProviderConfig(
+            "p", "P", ProviderType.OPENAI_RESPONSES, "https://api.meta.ai/v1", "muse-ember-1.1",
+        )
+        val responses = OpenAiResponsesProvider(client, json)
+        val mainResponses = responses.buildRequestBody(
+            responsesConfig, system, messages, tools, mainOptions)
+        val warmResponses = responses.buildRequestBody(
+            responsesConfig, system, messages, tools, warmOptions)
+        assertEquals(mainResponses["prompt_cache_key"], warmResponses["prompt_cache_key"])
+        assertEquals("24h", warmResponses["prompt_cache_retention"]!!.jsonPrimitive.content)
+        assertEquals("detailed",
+            warmResponses["reasoning"]!!.jsonObject["summary"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun `anthropic cold one-off writes no breakpoints and tail merge keeps shape`() {
         val provider = AnthropicProvider(client, json)
         val config = ProviderConfig(

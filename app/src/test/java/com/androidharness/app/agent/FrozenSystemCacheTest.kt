@@ -19,8 +19,9 @@ class FrozenSystemCacheTest {
         pinned: String = "",
         settingsHash: String = "a",
         conversationHash: String = "b",
+        isChat: Boolean = false,
     ) = SystemKeyInputs(
-        isChat = false,
+        isChat = isChat,
         cavemanInstalled = false, cavemanIntensity = "OFF", cavemanWenyan = false,
         pinnedInstructions = pinned, enabledSkillNames = listOf("b", "a"),
         skillCatalogHash = "c", projectConfigHash = "d", repoMapEnabled = true,
@@ -201,6 +202,24 @@ class FrozenSystemCacheTest {
     }
 
     @Test
+    fun `compaction label survives restart with no persisted snapshot`() {
+        val session = "supersede-restart-session"
+        CachePrefixLogger.clearSession(session)
+        val history = listOf(ChatMessage(Role.USER, "hi"), ChatMessage(Role.ASSISTANT, "hello"),
+            ChatMessage(Role.USER, "more"))
+        // First record of the process: no baseline and no persisted
+        // snapshot. Compaction folds before the main request sends.
+        assertEquals("firstRequestNoSnapshot", CachePrefixLogger.record(
+            session, "# Rules\nstable", emptyList(), history, identity = "id1"))
+        val compacted = listOf(ChatMessage(Role.SYSTEM, "summary"),
+            ChatMessage(Role.USER, "more"))
+        assertEquals("compaction", CachePrefixLogger.record(session, "# Rules\nstable",
+            emptyList(), compacted, identity = "id1",
+            changeLabel = "compaction", supersede = true))
+        CachePrefixLogger.clearSession(session)
+    }
+
+    @Test
     fun `change labels explain rewrites but never override append`() {
         val session = "label-session"
         CachePrefixLogger.clearSession(session)
@@ -293,6 +312,24 @@ class FrozenSystemCacheTest {
         assertEquals(exact, restarted.getOrBuild("s1", inputs()) { builds++; "rebuilt" })
         assertEquals(3, builds)
         assertEquals(3, restarted.diskEntryCount())
+    }
+
+    @Test
+    fun `latest persisted entry reconstructs after restart and respects kind`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-system-test").toFile()
+        val first = FrozenSystemCache(dir)
+        first.getOrBuild("s1", inputs()) { "code system" }
+        first.getOrBuild("s1", inputs(pinned = "be terse")) { "code system v2" }
+
+        // Process death: reconstruction reads the last-used entry, not
+        // whichever file happens to be newest, and refuses the wrong kind.
+        val restarted = FrozenSystemCache(dir)
+        assertEquals("code system v2", restarted.latestPersisted("s1", isChat = false))
+        assertEquals(null, restarted.latestPersisted("s1", isChat = true))
+        assertEquals("code system",
+            restarted.persistedByHash("s1", FrozenSystemCache.sha256("code system")))
+        assertEquals(null,
+            restarted.persistedByHash("s1", FrozenSystemCache.sha256("missing")))
     }
 
     @Test

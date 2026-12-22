@@ -118,7 +118,9 @@ class FrozenSystemCache(
         synchronized(lock) { entries[sessionId]?.get(key)?.let { return it } }
 
         if (dir != null) {
-            val fromDisk = withContext(Dispatchers.IO) { readDisk(sessionId, key) }
+            val fromDisk = withContext(Dispatchers.IO) {
+                readDisk(sessionId, key)?.also { writeLastUsed(sessionId, key, inputs.isChat) }
+            }
             if (fromDisk != null && generationCurrent(sessionId, expectedGeneration)) {
                 synchronized(lock) {
                     val byKey = entries.getOrPut(sessionId) { LinkedHashMap() }
@@ -144,9 +146,60 @@ class FrozenSystemCache(
             text
         } ?: return text
         if (winner === text && dir != null) {
-            withContext(Dispatchers.IO) { writeDisk(sessionId, key, text, expectedGeneration) }
+            withContext(Dispatchers.IO) {
+                writeDisk(sessionId, key, text, expectedGeneration)
+                if (generationCurrent(sessionId, expectedGeneration)) {
+                    writeLastUsed(sessionId, key, inputs.isChat)
+                }
+            }
         }
         return winner
+    }
+
+    /**
+     * Most recently used persisted system prompt for [sessionId], or null
+     * when none survived. Used to reconstruct a warm compaction or
+     * keepalive prefix after process death, when the in-memory side
+     * context is gone but the frozen bytes are on disk. When the
+     * last-used record names the other kind (chat vs code), returns null
+     * instead of replaying the wrong system prompt. Legacy entries with
+     * no last-used record fall back to the newest entry by mtime.
+     */
+    suspend fun latestPersisted(sessionId: String, isChat: Boolean): String? {
+        val root = dir ?: return synchronized(lock) {
+            entries[sessionId]?.values?.lastOrNull()
+        }
+        return withContext(Dispatchers.IO) {
+            val session = sessionDir(root, sessionId)
+            val lastUsed = readLastUsed(session)
+            if (lastUsed != null) {
+                if (lastUsed.second != isChat) return@withContext null
+                readDisk(sessionId, lastUsed.first)?.let { return@withContext it }
+                // Last-used entry evicted by bounds; fall through to the
+                // newest surviving entry instead of giving up.
+            }
+            entryFiles(session).maxByOrNull { it.lastModified() }
+                ?.let { readDiskFile(it) }
+        }
+    }
+
+    /**
+     * Persisted system prompt whose SHA-256 is [hash], or null. Keepalive
+     * records the hash at schedule time and verifies reconstruction
+     * against it before pinging, so a rebuilt or wrong-kind prompt stops
+     * the ping instead of billing a cold call.
+     */
+    suspend fun persistedByHash(sessionId: String, hash: String): String? {
+        synchronized(lock) {
+            entries[sessionId]?.values?.firstOrNull { sha256(it) == hash }?.let { return it }
+        }
+        val root = dir ?: return null
+        return withContext(Dispatchers.IO) {
+            entryFiles(sessionDir(root, sessionId))
+                .firstNotNullOfOrNull { file ->
+                    readDiskFile(file)?.takeIf { sha256(it) == hash }
+                }
+        }
     }
 
     private fun generationCurrentLocked(sessionId: String, expected: Pair<Long, Long>): Boolean =
@@ -197,7 +250,10 @@ class FrozenSystemCache(
      */
     private fun readDisk(sessionId: String, key: String): String? {
         val root = dir ?: return null
-        val file = entryFile(root, sessionId, key)
+        return readDiskFile(entryFile(root, sessionId, key))
+    }
+
+    private fun readDiskFile(file: File): String? {
         return runCatching {
             if (!file.isFile) return null
             if (file.length() > maxEntryBytes + HEADER_SLACK_BYTES) {
@@ -222,6 +278,39 @@ class FrozenSystemCache(
             file.setLastModified(System.currentTimeMillis())
             String(payload, Charsets.UTF_8)
         }.getOrNull()
+    }
+
+    /** Last-used entry key and kind, so reconstruction never guesses. */
+    private fun readLastUsed(session: File): Pair<String, Boolean>? = runCatching {
+        val parts = File(session, LAST_USED_NAME).readText(Charsets.US_ASCII).trim().split(' ')
+        if (parts.size != 2 || !parts[0].matches(Regex("[0-9a-f]{64}"))) return null
+        parts[0] to when (parts[1]) {
+            "chat" -> true
+            "code" -> false
+            else -> return null
+        }
+    }.getOrNull()
+
+    private fun writeLastUsed(sessionId: String, key: String, isChat: Boolean) {
+        val root = dir ?: return
+        runCatching {
+            val session = sessionDir(root, sessionId)
+            // Oversized entries stay memory-only; never point last-used
+            // at a file that does not exist.
+            if (!entryFile(root, sessionId, key).isFile) return
+            session.mkdirs()
+            val target = File(session, LAST_USED_NAME)
+            val tmp = File(session, "$LAST_USED_NAME.tmp-${System.nanoTime()}")
+            try {
+                tmp.writeText("$key ${if (isChat) "chat" else "code"}\n", Charsets.US_ASCII)
+                if (!tmp.renameTo(target)) {
+                    target.delete()
+                    tmp.renameTo(target)
+                }
+            } finally {
+                tmp.delete()
+            }
+        }
     }
 
     private fun writeDisk(
@@ -315,6 +404,7 @@ class FrozenSystemCache(
         const val MAX_TOTAL_BYTES = 32L * 1024 * 1024
 
         private const val FORMAT = "AH2F1"
+        private const val LAST_USED_NAME = "last-used.txt"
         private const val HEADER_SLACK_BYTES = 128
         private val SESSION_DIR_NAME = Regex("[0-9a-f]{64}")
         private val ENTRY_NAME = Regex("[0-9a-f]{64}\\.frozen")

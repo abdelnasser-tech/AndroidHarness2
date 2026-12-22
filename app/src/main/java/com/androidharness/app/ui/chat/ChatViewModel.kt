@@ -2781,22 +2781,28 @@ class ChatViewModel(
                 val older = com.androidharness.app.agent.RunRecovery.context(
                     snapshot.history.dropLast(retained), controls)
                 check(older.isNotEmpty()) { "There are too few messages to compact yet." }
-                // Warm replay from the captured main request when it is
-                // this chat, this exact model and wire, and no MEMORY
-                // generation override applies. Messages committed after
-                // that request (usually the final answer) ride after the
-                // captured prefix; a captured id no longer in the chat
-                // means the history was edited since, so it is stale.
+                // Warm replay whenever the summary model is the main
+                // model on the same endpoint and wire. MEMORY generation
+                // overrides apply to the warm options. The captured main
+                // request wins when it survives; after a restart or app
+                // update the exact prefix is reconstructed from the
+                // frozen-system and tool-schema disk snapshots plus DB
+                // history instead of falling back to a cold transcript.
+                // Messages committed after the captured request (usually
+                // the final answer) ride after it; a captured id no
+                // longer in the chat means the history was edited since.
                 val thinkingOverride = resolvedMemory?.takeIf {
                     it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.thinking
                 val maxSummaryTokens = resolvedMemory?.takeIf {
                     it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.maxTokens
-                val warm = c.runManager.sideContext(sid)?.takeIf { side ->
-                    side.warm &&
-                        com.androidharness.app.agent.HistoryCompactor.sameWire(provider, memoryProvider) &&
+                val sameWire = com.androidharness.app.agent.HistoryCompactor
+                    .sameWire(provider, memoryProvider)
+                val retainedAnchor = snapshot.history
+                    .getOrNull(snapshot.history.size - retained)
+                    ?.let { com.androidharness.app.agent.HistoryCompactor.retainedAnchor(it) }
+                val capturedWarm = c.runManager.sideContext(sid)?.takeIf { side ->
+                    side.warm && sameWire &&
                         com.androidharness.app.agent.HistoryCompactor.sameWire(side.config, provider) &&
-                        thinkingOverride == null && resolvedMemory?.temperature == null &&
-                        maxSummaryTokens == null &&
                         side.messages.mapNotNull { it.id }.all { it in snapshot.messageIds }
                 }?.let { side ->
                     val capturedIds = side.messages.mapNotNull { it.id }.toSet()
@@ -2806,9 +2812,46 @@ class ChatViewModel(
                         .filterNot { it.role == Role.SYSTEM }
                     com.androidharness.app.agent.HistoryCompactor.WarmPrefix(
                         side.systemPrompt, side.tools, side.messages + delta, side.options,
-                        retainedAnchor = snapshot.history.getOrNull(snapshot.history.size - retained)
-                            ?.let { com.androidharness.app.agent.HistoryCompactor.retainedAnchor(it) })
+                        retainedAnchor = retainedAnchor)
                 }
+                val warm = capturedWarm ?: if (!sameWire) null else {
+                    val modelHistory = com.androidharness.app.agent.RunRecovery
+                        .context(snapshot.history, controls)
+                    val imageCapable = current.catalogs[provider.id]
+                        ?.firstOrNull { it.id == provider.model }?.imageInput
+                        ?: com.androidharness.app.llm.visionCapable(provider.model)
+                    c.engine.persistedPrefix(
+                        sid, current.conversation.isChat, modelHistory,
+                        current.maxContextTokens, imageCapable,
+                    )?.let { persisted ->
+                        com.androidharness.app.agent.HistoryCompactor.WarmPrefix(
+                            persisted.systemPrompt, persisted.tools, persisted.messages,
+                            com.androidharness.app.llm.RequestOptions(
+                                maxOutputTokens = current.maxOutputTokens,
+                                thinking = current.thinkingLevel,
+                                cacheKey = sid,
+                                cacheClass = "main",
+                                metaReasoningSummary = functionalSettings.metaReasoningSummary,
+                                metaCacheRetention24h = functionalSettings.metaCacheRetention24h,
+                                modelCatalogs = current.catalogs,
+                                customReasoning = current.reasoningConfigs,
+                                customThinkingLevels = current.customThinkingLevels,
+                            ),
+                            retainedAnchor = retainedAnchor)
+                    }
+                }
+                val coldReason = if (!sameWire) {
+                    com.androidharness.app.agent.HistoryCompactor.ColdReason.DIFFERENT_MODEL
+                } else {
+                    com.androidharness.app.agent.HistoryCompactor.ColdReason.NO_PREFIX
+                }
+                var summaryPath = if (warm != null) {
+                    com.androidharness.app.agent.HistoryCompactor.Path.WARM
+                } else {
+                    com.androidharness.app.agent.HistoryCompactor.Path.TRANSCRIPT
+                }
+                var summaryColdReason: com.androidharness.app.agent.HistoryCompactor.ColdReason? =
+                    if (warm != null) null else coldReason
                 val summary = kotlinx.coroutines.withContext(routing) { com.androidharness.app.agent.HistoryCompactor.summarize(
                     c.routedProvider(), memoryProvider, key,
                     older,
@@ -2819,6 +2862,11 @@ class ChatViewModel(
                     metaCacheRetention24h = functionalSettings.metaCacheRetention24h,
                     maxSummaryTokens = maxSummaryTokens,
                     warm = warm,
+                    coldReason = coldReason,
+                    path = { path, reason ->
+                        summaryPath = path
+                        summaryColdReason = reason
+                    },
                     progress = { note -> if (sessionId == sid) _state.update { it.copy(compactionNote = note) } },
                     event = { event, cfg -> when (event) {
                         is com.androidharness.app.llm.StreamEvent.Usage -> {
@@ -2828,8 +2876,20 @@ class ChatViewModel(
                                 event.cachedInputTokens.toLong(), event.cacheWriteTokens.toLong(),
                                 cacheReported = event.cacheReported, cachePrices = com.androidharness.app.llm.ModelsDev.exactCachePrices(cfg.baseUrl, cfg.model),
                                 diagnostics = com.androidharness.app.agent.cacheDiagnosticsFor(cfg,
-                                    com.androidharness.app.llm.RequestOptions(cacheClass = "compaction"), event.inputTokens,
-                                    firstDiff = "compaction"))
+                                    com.androidharness.app.llm.RequestOptions(
+                                        cacheClass = "compaction",
+                                        cacheRoutingClass = if (summaryPath ==
+                                            com.androidharness.app.agent.HistoryCompactor.Path.WARM) {
+                                            warm?.options?.let { it.cacheRoutingClass ?: it.cacheClass }
+                                        } else null,
+                                        cacheStrip = warm?.options?.cacheStrip ?: 0,
+                                        metaCacheRetention24h = functionalSettings.metaCacheRetention24h),
+                                    event.inputTokens,
+                                    firstDiff = com.androidharness.app.agent.compactionCacheLabel(
+                                        summaryPath, summaryColdReason,
+                                        if (capturedWarm == null && warm != null) {
+                                            "firstRequestNoSnapshot"
+                                        } else null)))
                         }
                         // Keep the snapshot unchanged until its summary is committed.
                         is com.androidharness.app.llm.StreamEvent.ProviderChanged -> {

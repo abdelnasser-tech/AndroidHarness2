@@ -73,10 +73,40 @@ internal fun cacheDiagnosticsFor(
         downgradeLevel = maxOf(
             options.cacheStrip,
             if (com.androidharness.app.llm.PromptCachePolicy.isMeta(config.baseUrl))
-                com.androidharness.app.llm.PromptCachePolicy.downgradeLevel(config.model, api) else 0,
+                com.androidharness.app.llm.PromptCachePolicy.downgradeLevel(
+                    config.model, api, config.baseUrl) else 0,
         ),
         attemptKind = com.androidharness.app.llm.CacheDiagnostics.attemptKind(options.debugAttempt),
     ).sanitized()
+}
+
+/**
+ * Persisted firstDiff label for one compaction summary request. Warm
+ * labels distinguish a proven-stable prefix from one that changed while
+ * away or could not be proven because no snapshot survived. Cold labels
+ * state the exact reason warm replay was impossible.
+ */
+internal fun compactionCacheLabel(
+    path: HistoryCompactor.Path,
+    coldReason: HistoryCompactor.ColdReason?,
+    prefixDiff: String?,
+): String = when (path) {
+    HistoryCompactor.Path.WARM -> when (prefixDiff) {
+        "firstRequestNoSnapshot", "firstRequest" -> "compactionWarmNoSnapshot"
+        "firstRequestPrefixChanged", "firstRequestProviderSwitch",
+        "system", "tools", "toolsAppend", "shrink", "imageEvicted", "msgCount" ->
+            "compactionWarmPrefixChanged"
+        else -> if (prefixDiff?.startsWith("msg[") == true &&
+            !prefixDiff.contains("(tail)")) "compactionWarmPrefixChanged"
+        else "compactionWarm"
+    }
+    HistoryCompactor.Path.TRANSCRIPT -> when (coldReason) {
+        HistoryCompactor.ColdReason.DIFFERENT_MODEL -> "compactionColdDifferentModel"
+        HistoryCompactor.ColdReason.TOO_LARGE -> "compactionColdTooLarge"
+        HistoryCompactor.ColdReason.WARM_FAILED -> "compactionColdWarmFailed"
+        HistoryCompactor.ColdReason.COMPRESSION -> "compactionColdCompression"
+        HistoryCompactor.ColdReason.NO_PREFIX, null -> "compactionColdNoPrefix"
+    }
 }
 
 /** ACT executes tools; PLAN only allows inspection and must end with a plan. */
@@ -365,6 +395,53 @@ class AgentEngine(
         CachePrefixLogger.clearSession(sessionId)
         sessionSkillLoads.keys.removeIf { it.startsWith("$sessionId|") }
     }
+
+    /** Exact prefix pieces reconstructed from disk snapshots and DB history. */
+    data class PersistedPrefix(
+        val systemPrompt: String,
+        val tools: List<com.androidharness.app.llm.ToolSchema>,
+        val messages: List<ChatMessage>,
+    )
+
+    /**
+     * Rebuilds the last main prefix after process death or app update,
+     * when the in-memory side context is gone. The frozen system bytes
+     * and attached tool schemas come from their disk snapshots, never a
+     * rebuild, and [history] is the model-facing DB slice transformed
+     * the way prepareRun transforms it: images resolved, chat image
+     * context attached or workspace notes annotated, then the same
+     * turn-boundary hygiene batch. Null when either snapshot did not
+     * survive; callers then label the cold reason instead of guessing.
+     * [systemHash], when given, must match the persisted system bytes
+     * exactly (keepalive records it at schedule time).
+     */
+    suspend fun persistedPrefix(
+        sessionId: String,
+        chat: Boolean,
+        history: List<ChatMessage>,
+        contextTokens: Int,
+        imageCapable: Boolean = true,
+        systemHash: String? = null,
+    ): PersistedPrefix? {
+        val system = if (systemHash != null) {
+            frozenSystemCache.persistedByHash(sessionId, systemHash)
+        } else {
+            frozenSystemCache.latestPersisted(sessionId, chat)
+        } ?: return null
+        val tools = toolSchemaSnapshots.persistedAttached(sessionId, chat) ?: return null
+        val resolved = history.map { it.withImagesResolved() }
+            .let { if (chat) it else ImageWorkspaceNotes.annotate(it, modelSeesImages = imageCapable) }
+        val attached = if (chat && imageCapable) {
+            ChatImageContext.attach(resolved, resolve = imageStore::resolve, load = imageStore::remoteImage)
+        } else resolved
+        val messages = ContextHygiene.shrinkToolResults(
+            attached,
+            deferImageEviction = false,
+            contextTokens = contextTokens,
+            deferToolTruncation = false,
+        )
+        return PersistedPrefix(system, tools, messages)
+    }
     private val memoryToolNames = com.androidharness.app.data.MemoryRepository.toolNames +
         setOf("memory_write", "memory_read", "memory_search")
 
@@ -521,11 +598,24 @@ class AgentEngine(
             if (iterations > 1) takeSteering()
             // Image eviction only at the turn boundary (first round);
             // mid-turn it would rewrite early history and bust the warm
-            // prefix, so later rounds defer past a hard ceiling.
+            // prefix, so later rounds defer past a hard ceiling. The
+            // first round also defers when auto-compaction is likely to
+            // fold this history: a hygiene batch there rewrites early
+            // messages before the warm summary can replay them, turning
+            // a 350k-token cache hit into a head-only hit for no gain,
+            // because compaction was about to fold those results anyway.
+            // Hygiene then runs on the folded tail before the main
+            // request, while that prefix is already cold by design.
+            val deferHygiene = iterations > 1 || AutoCompaction.likelyBeforeHygiene(
+                summarySettings(), working, systemPrompt.length.toLong(),
+                budget.limit, requestOptions.maxOutputTokens,
+                budget.recovery.forceCompaction, { budget.recovery.scaled(it) },
+                learnedRatios[TextFileWrites.modelKey(config.id, config.model)],
+                estimateAnchor, TextFileWrites.modelKey(config.id, config.model))
             val shrunk = ContextHygiene.shrinkToolResults(working,
-                deferImageEviction = iterations > 1,
+                deferImageEviction = deferHygiene,
                 contextTokens = maxContextTokens,
-                deferToolTruncation = iterations > 1)
+                deferToolTruncation = deferHygiene)
             val hygieneLabel = CachePrefixLogger.hygieneChangeLabel(working, shrunk)
             working.clear()
             working.addAll(shrunk)
@@ -594,7 +684,7 @@ class AgentEngine(
             fun providerMessages(): List<ChatMessage> =
                 providerMessages(working, worldBookPlan.ephemeral, volatileTailMessage, history.size)
             var workingForProvider: List<ChatMessage> = providerMessages()
-            CachePrefixLogger.record(sessionId, requestSystemPrompt, tools, workingForProvider,
+            val prefixDiff = CachePrefixLogger.record(sessionId, requestSystemPrompt, tools, workingForProvider,
                 identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
                 changeLabel = hygieneLabel)
             runContext.stopRequested.get()?.let { reason ->
@@ -606,7 +696,8 @@ class AgentEngine(
                 workingForProvider, requestSystemPrompt, tools, learnedRatios, estimateAnchor,
                 config, summarySettings, budget, requestOptions, localChat, agentContextEnabled,
                 conversation, ::providerMessages, provider, apiKey, maxContextTokens, sessionId,
-                projectConfig, options, compactionsThisRun, hooksActive, ::hook, runContext, earlyNotices) { emit(it) }
+                projectConfig, options, compactionsThisRun, hooksActive, ::hook, runContext, earlyNotices,
+                prefixDiff) { emit(it) }
             roundsSinceCompaction = compactionStep.roundsSinceCompaction
             val estimate = compactionStep.estimate
             workingForProvider = compactionStep.messages; config = compactionStep.config
@@ -1504,6 +1595,7 @@ class AgentEngine(
         hook: suspend (String, kotlinx.serialization.json.JsonObject) -> com.androidharness.app.config.HookResult,
         runContext: com.androidharness.app.config.ConfigRunContext,
         earlyNotices: MutableList<String>,
+        prefixDiff: String?,
         emit: suspend (AgentEvent) -> Unit,
     ): CompactionStep {
         var roundsSinceCompaction = roundsSinceCompactionIn
@@ -1534,19 +1626,25 @@ class AgentEngine(
         val deepenCut = compactionsThisRun > 0 || budget.recovery.forceCompaction
         val compactOutcome = maybeAutoCompact(decision, !localChat || agentContextEnabled,
             conversation.isChat, working, providerMessages, requestSystemPrompt, tools, sessionId, config,
+            maxContextTokens,
             estimateForMessages = { messages -> estimateContext(messages, requestSystemPrompt, tools,
                 withBreakdown = true, charsPerToken = learnedRatios[estimateKey],
                 anchor = null, anchorKey = estimateKey) },
             compactCall = { threshold, firstAttempt, emitEvent -> compact(provider, config, apiKey, working, maxContextTokens,
                 sessionId, conversation.isChat, threshold, budget.recovery, projectConfig.functionalModels,
                 catalogContextFor = { cfg -> options.modelCatalogs[cfg.id]?.firstOrNull { it.id == cfg.model }?.contextTokens },
-                // Warm replay only on the first attempt: after a cut
-                // the captured prefix no longer matches the history.
-                warmPrefix = if (firstAttempt) HistoryCompactor.WarmPrefix(
-                    requestSystemPrompt, tools, workingForProvider, requestOptions) else null,
+                // Warm replay on every attempt. After a first cut the
+                // captured prefix no longer matches the folded history,
+                // but it is still the exact prefix the provider cached,
+                // and the retained anchor tells the summary where the
+                // deeper tail begins. Dropping to a transcript for the
+                // second cut billed the whole history cold again.
+                warmPrefix = HistoryCompactor.WarmPrefix(
+                    requestSystemPrompt, tools, workingForProvider, requestOptions),
                 fixedOverheadTokens = estimate.systemTokens + estimate.toolsTokens,
                 deepen = deepenCut || !firstAttempt,
                 charsPerToken = learnedRatios[estimateKey] ?: ContextEstimator.DEFAULT_CHARS_PER_TOKEN,
+                prefixDiff = prefixDiff,
                 emit = emitEvent) },
             beforeCompact = {
                 if (hooksActive) {
@@ -1848,6 +1946,7 @@ class AgentEngine(
         working: MutableList<ChatMessage>, providerMessages: () -> List<ChatMessage>,
         requestSystemPrompt: String, tools: List<com.androidharness.app.llm.ToolSchema>, sessionId: String,
         configIn: com.androidharness.app.llm.ProviderConfig,
+        contextTokens: Int,
         estimateForMessages: (List<ChatMessage>) -> ContextEstimate,
         compactCall: suspend (Int, Boolean, suspend (AgentEvent) -> Unit) -> List<ChatMessage>?,
         beforeCompact: suspend () -> Unit, emit: suspend (AgentEvent) -> Unit): CompactOutcome {
@@ -1869,6 +1968,15 @@ class AgentEngine(
                 emit(event)
             } ?: return CompactOutcome(true, messages, config, compacted = attempt > 0)
             working.clear(); working.addAll(compacted)
+            // Hygiene deferred for the warm summary runs now, on the
+            // folded tail, while this prefix is already cold by design.
+            // Leaving it to the next turn boundary would rewrite the
+            // folded prefix the main request is about to warm.
+            val foldedShrunk = ContextHygiene.shrinkToolResults(working,
+                deferImageEviction = false,
+                contextTokens = contextTokens,
+                deferToolTruncation = false)
+            working.clear(); working.addAll(foldedShrunk)
             // Frozen system stays: compaction changes history, not system inputs.
             // getOrBuild rebuilds only when its key inputs actually change.
             messages = providerMessages()
@@ -3567,14 +3675,16 @@ class AgentEngine(
         harnessFunctional: com.androidharness.app.data.FunctionalModelsConfig =
             com.androidharness.app.data.FunctionalModelsConfig(),
         catalogContextFor: (ProviderConfig) -> Long? = { null },
-        /** Exact main prefix for a warm summary; used only when the summary
-         * model is the main model on the same wire with no MEMORY override. */
+        /** Exact main prefix for a warm summary; used whenever the summary
+         * model is the main model on the same endpoint and wire. */
         warmPrefix: HistoryCompactor.WarmPrefix? = null,
         /** System plus tool tokens resent every round; out of the retained budget. */
         fixedOverheadTokens: Int = 0,
         /** Repeat or overflow cut: retain a much smaller tail. */
         deepen: Boolean = false,
         charsPerToken: Double = ContextEstimator.DEFAULT_CHARS_PER_TOKEN,
+        /** Prefix diff of the current main request, for the compaction row label. */
+        prefixDiff: String? = null,
         emit: suspend (AgentEvent) -> Unit,
     ): List<ChatMessage>? {
         if (overflow.forceCompaction) {
@@ -3631,16 +3741,25 @@ class AgentEngine(
                     else "This chat is too large for the selected model. Run /compact or choose a model with a larger context."))
                 null
             } else {
-                // Warm replay needs the identical model, provider and wire,
-                // and no MEMORY generation override to honor instead of the
-                // main request parameters. A different MEMORY model takes
-                // the transcript path sized to its own window.
-                val warm = warmPrefix?.takeIf {
-                    HistoryCompactor.sameWire(config, memoryConfig) &&
-                        thinkingOverride == null && resolvedMemory?.temperature == null &&
-                        maxSummaryTokens == null
-                }?.copy(retainedAnchor = working.getOrNull(working.size - keepCount)
-                    ?.let { HistoryCompactor.retainedAnchor(it) })
+                // Warm replay whenever the summary model is the main
+                // model on the same endpoint and wire. MEMORY generation
+                // overrides apply to the warm options; they no longer
+                // force a guaranteed-cold transcript. A different MEMORY
+                // model takes the transcript path sized to its own
+                // window, and the usage row says so.
+                val sameWire = HistoryCompactor.sameWire(config, memoryConfig)
+                val warm = warmPrefix?.takeIf { sameWire }
+                    ?.copy(retainedAnchor = working.getOrNull(working.size - keepCount)
+                        ?.let { HistoryCompactor.retainedAnchor(it) })
+                val coldReason = when {
+                    !sameWire -> HistoryCompactor.ColdReason.DIFFERENT_MODEL
+                    warm == null -> HistoryCompactor.ColdReason.NO_PREFIX
+                    else -> HistoryCompactor.ColdReason.NO_PREFIX
+                }
+                var summaryPath = if (warm != null) HistoryCompactor.Path.WARM
+                    else HistoryCompactor.Path.TRANSCRIPT
+                var summaryColdReason: HistoryCompactor.ColdReason? =
+                    if (warm != null) null else coldReason
                 val summary = HistoryCompactor.summarize(memoryProvider, memoryConfig, memoryKey, older, summaryContextTokens, sessionId,
                     metaReasoningSummary = settings.metaReasoningSummary,
                     thinkingOverride = thinkingOverride,
@@ -3649,7 +3768,12 @@ class AgentEngine(
                     stallTimeoutMs = stallSettingMs(),
                     metaCacheRetention24h = settings.metaCacheRetention24h,
                     warm = warm,
-                    charsPerToken = if (HistoryCompactor.sameWire(config, memoryConfig)) charsPerToken else 3.0,
+                    coldReason = coldReason,
+                    path = { path, reason ->
+                        summaryPath = path
+                        summaryColdReason = reason
+                    },
+                    charsPerToken = if (sameWire) charsPerToken else 3.0,
                     progress = { emit(AgentEvent.Compacting(it)) },
                     event = { event, cfg -> when (event) {
                         is StreamEvent.ProviderChanged -> emit(AgentEvent.ProviderChanged(event.config, event.reason, event.persistSelection))
@@ -3659,9 +3783,13 @@ class AgentEngine(
                             providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(cfg.baseUrl),
                             diagnostics = cacheDiagnosticsFor(cfg,
                                 RequestOptions(cacheClass = "compaction",
-                                    cacheRoutingClass = warm?.options?.let { it.cacheRoutingClass ?: it.cacheClass }),
+                                    cacheRoutingClass = if (summaryPath == HistoryCompactor.Path.WARM)
+                                        warm?.options?.let { it.cacheRoutingClass ?: it.cacheClass } else null,
+                                    cacheStrip = warm?.options?.cacheStrip ?: 0,
+                                    metaCacheRetention24h = settings.metaCacheRetention24h),
                                 event.inputTokens,
-                                firstDiff = "compaction")))
+                                firstDiff = compactionCacheLabel(
+                                    summaryPath, summaryColdReason, prefixDiff))))
                         else -> Unit
                     } })
                 emit(AgentEvent.Compacted(summary, keepCount))

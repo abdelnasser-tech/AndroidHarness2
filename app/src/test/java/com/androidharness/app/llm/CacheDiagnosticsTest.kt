@@ -27,6 +27,9 @@ class CacheDiagnosticsTest {
         assertEquals("append", CacheDiagnostics.sanitizeFirstDiff("append"))
         assertEquals("toolsAppend", CacheDiagnostics.sanitizeFirstDiff("toolsAppend"))
         assertEquals("compaction", CacheDiagnostics.sanitizeFirstDiff("compaction"))
+        for (label in CacheDiagnostics.COMPACTION_LABELS) {
+            assertEquals(label, CacheDiagnostics.sanitizeFirstDiff(label))
+        }
         assertEquals("shrink", CacheDiagnostics.sanitizeFirstDiff("shrink"))
         assertEquals("imageEvicted", CacheDiagnostics.sanitizeFirstDiff("imageEvicted"))
         assertNull(CacheDiagnostics.sanitizeFirstDiff("user typed a secret here"))

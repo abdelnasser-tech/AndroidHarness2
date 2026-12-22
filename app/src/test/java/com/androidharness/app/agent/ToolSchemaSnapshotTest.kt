@@ -59,10 +59,18 @@ class ToolSchemaSnapshotTest {
 
         // Process death: a new store over the same dir reuses exact
         // schemas and order even if candidates arrive reordered.
-        val restarted = resolve(ToolSchemaSnapshotStore(dir), candidates = base.reversed())
+        val restartedStore = ToolSchemaSnapshotStore(dir)
+        val restarted = resolve(restartedStore, candidates = base.reversed())
         assertEquals(first.attached, restarted.attached)
         assertEquals(first.deferred, restarted.deferred)
         assertEquals(first.index, restarted.index)
+        // Reconstruction reads the attached list without merging.
+        assertEquals(first.attached, runBlocking {
+            ToolSchemaSnapshotStore(dir).persistedAttached("s1", chat = false)
+        })
+        assertEquals(null, runBlocking {
+            ToolSchemaSnapshotStore(dir).persistedAttached("s1", chat = true)
+        })
     }
 
     @Test

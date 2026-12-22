@@ -136,6 +136,54 @@ internal object AutoCompaction {
     const val MESSAGE_COUNT_TOKEN_FLOOR_PERCENT = 90
 
     /**
+     * Whether auto-compaction is likely to fire this round, estimated
+     * before turn-boundary hygiene runs. Hygiene rewrites early history;
+     * when compaction is about to fold that history anyway, the batch
+     * only destroys the warm prefix the summary could have replayed, so
+     * the caller defers hygiene and lets compaction fold the exact prior
+     * bytes. Tool schemas are not built yet at that point, so a bounded
+     * overhead allowance stands in for them; overestimating only defers
+     * one hygiene batch to the next turn boundary.
+     */
+    fun likelyBeforeHygiene(
+        summary: SummarySettings,
+        working: List<com.androidharness.app.core.ChatMessage>,
+        systemChars: Long,
+        contextLimit: Int,
+        outputTokens: Int,
+        force: Boolean,
+        scale: (Int) -> Int,
+        charsPerToken: Double?,
+        anchor: ContextEstimator.Anchor?,
+        anchorKey: String,
+    ): Boolean {
+        if (!summary.validated().enabled) return false
+        if (force) return true
+        val chars = working.sumOf { ContextEstimator.messageChars(it) } +
+            systemChars.coerceAtLeast(0) + HYGIENE_TOOL_CHARS_ALLOWANCE
+        val imageTokens = working.sumOf {
+            maxOf(it.images.size, it.imageData.size)
+        } * 1_024
+        val estimate = ContextEstimator.estimate(
+            chars, imageTokens, charsPerToken, anchor, anchorKey) +
+            HYGIENE_OVERHEAD_TOKENS_ALLOWANCE
+        val messageCount = working.drop(working.indexOfLast {
+            it.role == com.androidharness.app.core.Role.SYSTEM &&
+                it.text.startsWith(AgentEngine.COMPACTION_PREFIX)
+        } + 1).count {
+            !it.ephemeral && it.role != com.androidharness.app.core.Role.SYSTEM
+        }
+        return decide(summary, estimate, contextLimit, outputTokens,
+            messageCount, force, scale).needsCompaction
+    }
+
+    /** Tool-schema chars allowance before the round tool list exists. */
+    const val HYGIENE_TOOL_CHARS_ALLOWANCE = 120_000L
+
+    /** Fixed overhead allowance on top of the serialized estimate. */
+    const val HYGIENE_OVERHEAD_TOKENS_ALLOWANCE = 30_000
+
+    /**
      * Token budget for the verbatim tail kept after a summary. The post
      * compaction request should land near half the trigger, so the chat
      * has real growth room before the next compaction instead of folding

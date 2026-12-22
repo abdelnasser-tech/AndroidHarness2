@@ -100,8 +100,9 @@ internal fun cacheClassLabel(row: UsageEventEntity): String? {
  * is not reusable until it fills. That is not idle eviction, and the label
  * must not claim it is; only a restart row points at eviction or routing.
  * Auxiliary rows
- * are explained as their own prefix class, never as a main-prefix failure,
- * even when no firstDiff was recorded for them.
+ * are explained as their own prefix class, except compaction: a warm
+ * compaction replays the main prefix, so its label states warm or the
+ * exact cold reason.
  */
 internal fun cacheMissReason(row: UsageEventEntity): String? {
     if (!validCacheUsage(row)) return null
@@ -128,15 +129,50 @@ internal fun cacheMissReason(row: UsageEventEntity): String? {
         else -> null
     }
     val label = cacheClassLabel(row) ?: return base
-    // A compaction request summarizes older history under its own class;
-    // zero cached tokens there is expected, not a main-prefix miss.
+    // Compaction truth comes from the recorded warm/cold label. A warm
+    // summary replays the exact main prefix under main routing, so a low
+    // hit there is a real prefix miss, not a separate class working as
+    // designed. A cold summary states why warm replay was impossible.
     if (row.cacheClass == "compaction") {
-        return if (row.cachedTokens == 0L) {
-            "Compaction request with no cached tokens: it summarizes older history " +
-                "under its own cache class, so this does not mean the main prefix missed"
-        } else {
-            "Compaction request: it summarizes older history under its own cache " +
-                "class, separate from the main prefix"
+        val downgrade = when {
+            row.downgradeLevel >= 2 ->
+                " Cache routing key and retention were stripped by a recorded provider downgrade."
+            row.downgradeLevel >= 1 ->
+                " The 24h retention field was stripped by a recorded provider downgrade."
+            else -> ""
+        }
+        return when (diff) {
+            "compactionWarm" ->
+                "Warm compaction replayed the exact main prefix and routed with the main " +
+                    "cache class, but the provider served only the head. Likely idle " +
+                    "eviction or cold routing.$downgrade"
+            "compactionWarmNoSnapshot" ->
+                "Warm compaction replayed the reconstructed main prefix and routed with " +
+                    "the main cache class, but the provider served only the head. No " +
+                    "persisted prefix snapshot survived to prove the prefix was unchanged, " +
+                    "so it may have changed while away, or the cache evicted.$downgrade"
+            "compactionWarmPrefixChanged" ->
+                "Warm compaction replayed the current main prefix, but that prefix had " +
+                    "already changed since the last request, so only the shared head " +
+                    "could hit.$downgrade"
+            "compactionColdDifferentModel" ->
+                "Cold compaction: the summary model differs from the main model, so it " +
+                    "summarized from a transcript instead of replaying the main prefix.$downgrade"
+            "compactionColdNoPrefix" ->
+                "Cold compaction: no exact main prefix was available to replay, so it " +
+                    "summarized from a transcript.$downgrade"
+            "compactionColdTooLarge" ->
+                "Cold compaction: the main prefix was too large for the summary window, " +
+                    "so it summarized from a transcript.$downgrade"
+            "compactionColdWarmFailed" ->
+                "Cold compaction: the warm summary attempt could not be used, so it fell " +
+                    "back to a transcript summary.$downgrade"
+            "compactionColdCompression" ->
+                "Cold compaction compression pass over an oversized summary, separate " +
+                    "from the main prefix.$downgrade"
+            else ->
+                "Compaction request: this row predates warm/cold recording, so whether " +
+                    "it replayed the main prefix is unknown.$downgrade"
         }
     }
     if (row.cacheClass == "keepalive" && base != null) return "Keepalive ping: $base"

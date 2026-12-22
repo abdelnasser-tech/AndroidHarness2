@@ -173,11 +173,21 @@ class CacheUsageTest {
         assertEquals("Vision", cacheClassLabel(row(1, 0).copy(cacheClass = "vision")))
         assertNull(cacheClassLabel(row(1, 0).copy(cacheClass = "main")))
         assertNull(cacheClassLabel(row(1, 0)))
-        // Zero-cache compaction is explained, not a main failure, even
-        // with no recorded firstDiff.
-        val zeroCompaction = cacheMissReason(row(5000, 0).copy(cacheClass = "compaction"))!!
-        assertTrue(zeroCompaction.contains("no cached tokens"))
-        assertTrue(zeroCompaction.contains("does not mean the main prefix missed"))
+        // Warm compaction is a main-prefix replay, never explained away
+        // as its own class. Cold compaction states the exact reason.
+        val warm = cacheMissReason(row(350000, 19060).copy(
+            cacheClass = "compaction", firstDiff = "compactionWarmNoSnapshot"))!!
+        assertTrue(warm.contains("Warm compaction replayed"))
+        assertTrue(warm.contains("No persisted prefix snapshot"))
+        assertFalse(warm.contains("own cache class"))
+        val cold = cacheMissReason(row(5000, 0).copy(
+            cacheClass = "compaction", firstDiff = "compactionColdDifferentModel"))!!
+        assertTrue(cold.contains("summary model differs"))
+        val legacy = cacheMissReason(row(5000, 0).copy(cacheClass = "compaction"))!!
+        assertTrue(legacy.contains("predates warm/cold recording"))
+        val stripped = cacheMissReason(row(350000, 19060).copy(
+            cacheClass = "compaction", firstDiff = "compactionWarm", downgradeLevel = 1))!!
+        assertTrue(stripped.contains("retention field was stripped"))
         val sub = cacheMissReason(row(5000, 10).copy(cacheClass = "subagent", firstDiff = "system"))!!
         assertTrue(sub.startsWith("Subagent request:"))
         val vis = cacheMissReason(row(5000, 0).copy(cacheClass = "vision"))!!

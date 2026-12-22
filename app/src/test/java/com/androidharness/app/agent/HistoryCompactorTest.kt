@@ -414,10 +414,12 @@ class HistoryCompactorTest {
                 return flowOf(StreamEvent.TextDelta("warm summary"), StreamEvent.Done("stop"))
             }
         }
+        val paths = mutableListOf<Pair<HistoryCompactor.Path, HistoryCompactor.ColdReason?>>()
         val result = HistoryCompactor.summarize(p, config, "key", mainMessages.dropLast(1),
             262_144, "sid",
             warm = HistoryCompactor.WarmPrefix("frozen system", tools, mainMessages, mainOptions,
-                retainedAnchor = HistoryCompactor.retainedAnchor(mainMessages.last())))
+                retainedAnchor = HistoryCompactor.retainedAnchor(mainMessages.last())),
+            path = { path, reason -> paths += path to reason })
         assertEquals("warm summary", result)
         assertEquals("frozen system", seenSystem)
         assertEquals(tools, seenTools)
@@ -436,6 +438,33 @@ class HistoryCompactorTest {
         assertEquals(0.7, seenOptions?.temperature)
         assertEquals("sid", seenOptions?.cacheKey)
         assertEquals(false, seenOptions?.forceThinkingOff)
+        assertEquals(listOf(HistoryCompactor.Path.WARM to null), paths)
+    }
+
+    @Test fun `memory generation overrides apply to warm replay instead of forcing transcript`() = runBlocking {
+        var seenOptions: RequestOptions? = null
+        var seenTools: List<ToolSchema> = emptyList()
+        val p = object : LlmProvider {
+            override fun streamChat(config: ProviderConfig, apiKey: String, systemPrompt: String,
+                messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions): Flow<StreamEvent> {
+                seenOptions = options; seenTools = tools
+                return flowOf(StreamEvent.TextDelta("warm summary"), StreamEvent.Done("stop"))
+            }
+        }
+        val messages = listOf(ChatMessage(role = Role.USER, text = "goal"))
+        val tools = listOf(ToolSchema("shell", "Run", kotlinx.serialization.json.buildJsonObject { }))
+        val result = HistoryCompactor.summarize(p, config, "key", messages, 262_144, "sid",
+            thinkingOverride = ThinkingLevel.LOW, temperature = 0.1, maxSummaryTokens = 2_048,
+            warm = HistoryCompactor.WarmPrefix("system", tools, messages,
+                RequestOptions(maxOutputTokens = 32_768, thinking = ThinkingLevel.MAX,
+                    cacheClass = "main", temperature = 0.7, metaCacheRetention24h = true)))
+        assertEquals("warm summary", result)
+        assertEquals(tools, seenTools)
+        assertEquals(ThinkingLevel.LOW, seenOptions?.thinking)
+        assertEquals(0.1, seenOptions?.temperature)
+        assertEquals(2_048, seenOptions?.maxOutputTokens)
+        assertEquals("main", seenOptions?.cacheRoutingClass)
+        assertEquals(true, seenOptions?.metaCacheRetention24h)
     }
 
     @Test fun `warm tool calls are rejected and fall back to the transcript`() = runBlocking {
@@ -450,12 +479,33 @@ class HistoryCompactorTest {
             }
         }
         val messages = listOf(ChatMessage(role = Role.USER, text = "goal"))
+        val paths = mutableListOf<Pair<HistoryCompactor.Path, HistoryCompactor.ColdReason?>>()
         val result = HistoryCompactor.summarize(p, config, "key", messages, 262_144, "sid",
             warm = HistoryCompactor.WarmPrefix("system",
                 listOf(ToolSchema("shell", "Run", kotlinx.serialization.json.buildJsonObject { })),
-                messages, RequestOptions(cacheClass = "main")))
+                messages, RequestOptions(cacheClass = "main")),
+            path = { path, reason -> paths += path to reason })
         assertEquals("transcript summary", result)
         assertEquals(2, calls)
+        assertEquals(listOf(
+            HistoryCompactor.Path.WARM to null,
+            HistoryCompactor.Path.TRANSCRIPT to HistoryCompactor.ColdReason.WARM_FAILED,
+        ), paths)
+    }
+
+    @Test fun `warm prefix too large reports cold reason instead of silent transcript`() = runBlocking {
+        val paths = mutableListOf<Pair<HistoryCompactor.Path, HistoryCompactor.ColdReason?>>()
+        val messages = listOf(ChatMessage(role = Role.USER, text = "x".repeat(20_000)))
+        val result = HistoryCompactor.summarize(
+            provider { flowOf(StreamEvent.TextDelta("transcript summary"), StreamEvent.Done("stop")) },
+            config, "key", messages, 4_096, "sid",
+            warm = HistoryCompactor.WarmPrefix("system", emptyList(), messages,
+                RequestOptions(cacheClass = "main")),
+            path = { path, reason -> paths += path to reason })
+        assertEquals("transcript summary", result)
+        assertEquals(listOf(
+            HistoryCompactor.Path.TRANSCRIPT to HistoryCompactor.ColdReason.TOO_LARGE,
+        ), paths)
     }
 
     @Test fun `warm overflow falls back to chunked transcript`() = runBlocking {
@@ -488,9 +538,37 @@ class HistoryCompactorTest {
         assertTrue(HistoryCompactor.chunkChars(1_000_000, 16_384, 3.0) > 1_000_000)
         assertTrue(HistoryCompactor.chunkChars(32_000, 4_000, 3.0) in 60_000..80_000)
         assertTrue(HistoryCompactor.sameWire(config, config.copy()))
+        // A duplicate saved connection to the same endpoint and model
+        // shares the cache scope; provider id alone must not force cold.
+        assertTrue(HistoryCompactor.sameWire(config, config.copy(id = "duplicate")))
+        assertTrue(HistoryCompactor.sameWire(
+            config.copy(baseUrl = "https://api.meta.ai/v1"),
+            config.copy(id = "duplicate", baseUrl = "HTTPS://API.META.AI:443/v1/")))
         assertFalse(HistoryCompactor.sameWire(config, config.copy(model = "other")))
         assertFalse(HistoryCompactor.sameWire(config, config.copy(type = ProviderType.ANTHROPIC)))
         assertFalse(HistoryCompactor.sameWire(config, config.copy(baseUrl = "https://api.example.com/v1")))
+        // Headers can select a different account or gateway scope.
+        assertFalse(HistoryCompactor.sameWire(config, config.copy(
+            headers = listOf(ProviderHeader("x-project", "other")))))
+    }
+
+    @Test fun `compaction cache label states warm truth and cold reason`() {
+        assertEquals("compactionWarm", compactionCacheLabel(
+            HistoryCompactor.Path.WARM, null, "firstRequestRestart"))
+        assertEquals("compactionWarmNoSnapshot", compactionCacheLabel(
+            HistoryCompactor.Path.WARM, null, "firstRequestNoSnapshot"))
+        assertEquals("compactionWarmPrefixChanged", compactionCacheLabel(
+            HistoryCompactor.Path.WARM, null, "toolsAppend"))
+        assertEquals("compactionWarmPrefixChanged", compactionCacheLabel(
+            HistoryCompactor.Path.WARM, null, "msg[5](TOOL)"))
+        assertEquals("compactionWarm", compactionCacheLabel(
+            HistoryCompactor.Path.WARM, null, "msg[9](USER(tail))"))
+        assertEquals("compactionColdDifferentModel", compactionCacheLabel(
+            HistoryCompactor.Path.TRANSCRIPT,
+            HistoryCompactor.ColdReason.DIFFERENT_MODEL, null))
+        assertEquals("compactionColdWarmFailed", compactionCacheLabel(
+            HistoryCompactor.Path.TRANSCRIPT,
+            HistoryCompactor.ColdReason.WARM_FAILED, null))
     }
 
     @Test fun `capped summary keeps head and tail`() {

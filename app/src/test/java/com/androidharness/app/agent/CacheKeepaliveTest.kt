@@ -203,6 +203,47 @@ class CacheKeepaliveTest {
     }
 
     @Test
+    fun `prefix record verifies reconstruction after restart and rejects rewrites`() {
+        val tools = listOf(ToolSchema("shell", "Run", Json.parseToJsonElement("{}").jsonObject))
+        val messages = listOf(
+            ChatMessage(Role.USER, "goal", id = "u1"),
+            ChatMessage(Role.ASSISTANT, "working", id = "a1"),
+        )
+        val side = SideContext(
+            sessionId = "s", turnId = "t", config = config(), apiKey = "key",
+            systemPrompt = "frozen system", tools = tools, messages = messages,
+            options = RequestOptions(cacheClass = "main", thinking = ThinkingLevel.MAX,
+                metaReasoningSummary = MetaReasoningSummary.DETAILED,
+                metaCacheRetention24h = true),
+            registry = com.androidharness.app.tools.ToolRegistry(emptyList()),
+            workspace = com.androidharness.app.workspace.FileFs(java.io.File(".")),
+            sandboxOff = false, permissionMode = PermissionMode.CONFIRM_RISKY,
+            runContext = null,
+        )
+        val record = keepalivePrefixRecord(side, chat = false)
+        val identity = "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1"
+        // Final answer appended after capture still matches.
+        assertTrue(keepalivePrefixMatches(record, "frozen system", tools,
+            messages + ChatMessage(Role.ASSISTANT, "final", id = "a2"), identity))
+        // Rebuilt system, changed tools, or rewritten history stop.
+        assertFalse(keepalivePrefixMatches(record, "rebuilt system", tools, messages, identity))
+        assertFalse(keepalivePrefixMatches(record, "frozen system", emptyList(), messages, identity))
+        assertFalse(keepalivePrefixMatches(record, "frozen system", tools,
+            listOf(messages[0].copy(text = "edited"), messages[1]), identity))
+
+        val options = reconstructedKeepaliveOptions(
+            sessionId = "s", maxOutputTokens = 32_768, thinking = ThinkingLevel.MAX,
+            metaReasoningSummary = MetaReasoningSummary.DETAILED,
+            cacheClass = "main", cacheRoutingClass = "main",
+            temperature = null, forceThinkingOff = false, cacheStrip = 0)
+        val ping = cacheKeepaliveOptions(options, keySlot = 0)
+        assertEquals("keepalive", ping.cacheClass)
+        assertEquals("main", ping.cacheRoutingClass)
+        assertTrue(ping.metaCacheRetention24h)
+        assertEquals(MetaReasoningSummary.DETAILED, ping.metaReasoningSummary)
+    }
+
+    @Test
     fun `meta responses summary setting is detailed by default and selectable`() {
         val provider = OpenAiResponsesProvider(OkHttpClient(), ProviderFactory.json)
         val meta = config(type = ProviderType.OPENAI_RESPONSES)

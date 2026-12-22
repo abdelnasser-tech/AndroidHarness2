@@ -180,6 +180,82 @@ internal fun cacheKeepaliveOptions(
     debugKeySlot = keySlot,
 )
 
+/**
+ * Hash-only identity of the exact prefix a keepalive ping must replay.
+ * Recorded at schedule time so a worker that runs after process death or
+ * an app update can reconstruct the prefix from the frozen-system and
+ * tool-schema disk snapshots plus DB history, then verify it byte for
+ * byte by hash before pinging. No prompt text persists here.
+ */
+internal data class KeepalivePrefixRecord(
+    val systemHash: String,
+    val toolsHash: String,
+    val messageHashes: List<String>,
+    val chat: Boolean,
+)
+
+internal fun keepalivePrefixRecord(
+    side: SideContext,
+    chat: Boolean,
+): KeepalivePrefixRecord {
+    val snapshot = CachePrefixLogger.snapshot(
+        side.systemPrompt, side.tools, side.messages,
+        side.config.type.name + "|" + side.config.baseUrl + "|" + side.config.model,
+    )
+    return KeepalivePrefixRecord(
+        systemHash = snapshot.systemHash,
+        toolsHash = snapshot.toolsHash,
+        messageHashes = snapshot.messageHashes,
+        chat = chat,
+    )
+}
+
+/**
+ * True when [candidate] is the recorded prefix, allowing messages
+ * committed after capture (the final answer) to append after it. Any
+ * early difference, a rebuilt system prompt, a changed tool list, or a
+ * hygiene rewrite stops the ping instead of billing a cold call.
+ */
+internal fun keepalivePrefixMatches(
+    record: KeepalivePrefixRecord,
+    systemPrompt: String,
+    tools: List<com.androidharness.app.llm.ToolSchema>,
+    messages: List<ChatMessage>,
+    identity: String,
+): Boolean {
+    val candidate = CachePrefixLogger.snapshot(systemPrompt, tools, messages, identity)
+    return candidate.systemHash == record.systemHash &&
+        candidate.toolsHash == record.toolsHash &&
+        candidate.messageHashes.size >= record.messageHashes.size &&
+        candidate.messageHashes.subList(0, record.messageHashes.size) == record.messageHashes
+}
+
+/** Captured generation options rebuilt from the schedule-time record. */
+internal fun reconstructedKeepaliveOptions(
+    sessionId: String,
+    maxOutputTokens: Int,
+    thinking: ThinkingLevel,
+    metaReasoningSummary: com.androidharness.app.data.MetaReasoningSummary,
+    cacheClass: String,
+    cacheRoutingClass: String,
+    temperature: Double?,
+    forceThinkingOff: Boolean,
+    cacheStrip: Int,
+    modelCatalogs: Map<String, List<com.androidharness.app.llm.ModelEntry>> = emptyMap(),
+): RequestOptions = RequestOptions(
+    maxOutputTokens = maxOutputTokens,
+    thinking = thinking,
+    cacheKey = sessionId,
+    cacheClass = cacheClass,
+    cacheRoutingClass = cacheRoutingClass,
+    metaReasoningSummary = metaReasoningSummary,
+    cacheStrip = cacheStrip.coerceIn(0, 3),
+    metaCacheRetention24h = true,
+    modelCatalogs = modelCatalogs,
+    forceThinkingOff = forceThinkingOff,
+    temperature = temperature,
+)
+
 /** The recorded identity of the key a keepalive ping must reuse. Never the key value. */
 internal data class KeepaliveKeyIdentity(val keyId: String, val slot: Int)
 
@@ -262,10 +338,14 @@ data class CacheKeepaliveStatus(
 }
 
 /**
- * One-chat Meta cache keepalive. The exact request prefix lives only in
- * SideContexts memory. Persisted state contains ids, counts, times, and cost,
- * never prompt text or credentials. If Android kills the process, the worker
- * stops instead of reconstructing a different prefix and billing a cold call.
+ * One-chat Meta cache keepalive. The exact request prefix lives in
+ * SideContexts memory while the process survives. Persisted state
+ * contains ids, counts, times, cost, and hash-only prefix identity,
+ * never prompt text or credentials. If Android kills the process or the
+ * app updates before the ping, the worker reconstructs the prefix from
+ * the frozen-system and tool-schema disk snapshots plus DB history and
+ * verifies it against the recorded hashes; any mismatch stops instead
+ * of billing a cold call.
  */
 class CacheKeepaliveManager(
     private val context: Context,
@@ -343,6 +423,23 @@ class CacheKeepaliveManager(
         }
         val now = System.currentTimeMillis()
         val generation = UUID.randomUUID().toString()
+        // Hash-only prefix identity plus the generation options a
+        // post-restart worker needs to reconstruct and verify the exact
+        // prefix. Custom reasoning maps are not persisted; a capture
+        // carrying them records exactOptions=false and the worker stops
+        // after process death instead of approximating the request.
+        val chat = com.androidharness.app.data.ConversationConfig
+            .decode(container.sessions.session(sessionId)?.conversationJson).isChat
+        val prefixRecord = keepalivePrefixRecord(side, chat)
+        val capturedUserIds = side.messages
+            .filter { it.role == Role.USER }.mapNotNull { it.id }
+        // Bounded persisted record: a huge history keeps in-memory
+        // keepalive, but post-restart reconstruction is marked
+        // unavailable instead of writing an unbounded hash list.
+        val reconstructable = prefixRecord.messageHashes.size <= 2_000 &&
+            capturedUserIds.size <= 2_000 &&
+            side.options.customReasoning.isEmpty() &&
+            side.options.customThinkingLevels.isEmpty()
         prefs.edit()
             .putString("generation", generation)
             .putString("providerId", config.id)
@@ -355,7 +452,23 @@ class CacheKeepaliveManager(
             .putInt("maxOutputTokens", side.options.maxOutputTokens)
             .putString("thinking", side.options.thinking.name)
             .putString("metaReasoningSummary", side.options.metaReasoningSummary.name)
+            .putString("cacheClass", side.options.cacheClass)
             .putString("cacheRoutingClass", side.options.cacheRoutingClass ?: side.options.cacheClass)
+            .putBoolean("hasTemperature", side.options.temperature != null)
+            .putFloat("temperature", side.options.temperature?.toFloat() ?: 0f)
+            .putBoolean("forceThinkingOff", side.options.forceThinkingOff)
+            .putInt("cacheStrip", side.options.cacheStrip)
+            .putBoolean("exactOptions", reconstructable)
+            .putBoolean("chat", prefixRecord.chat)
+            .putString("systemHash", prefixRecord.systemHash)
+            .putString("systemSha256", FrozenSystemCache.sha256(side.systemPrompt))
+            .putString("toolsHash", prefixRecord.toolsHash)
+            .putString("messageHashes",
+                if (reconstructable) prefixRecord.messageHashes.joinToString(",") else "")
+            .putString("capturedUserIds",
+                if (capturedUserIds.size <= 2_000) capturedUserIds.joinToString(",") else "")
+            .putInt("contextLimit", settings.maxContextTokens)
+            .putLong("capturedAt", side.capturedAt)
             .putLong("lastMainAt", now)
             .putLong("startedAt", now)
             .putInt("contextTokens", inputTokens)
@@ -397,35 +510,124 @@ class CacheKeepaliveManager(
         if (!settings.metaCacheRetention24h) return stop("24h retention is off")
         if (container.runManager.isRunning(sessionId)) return stop("chat became active")
 
-        val side = container.runManager.sideContext(sessionId)
-            ?: return stop("exact prefix unavailable after process restart")
         val providerId = prefs.getString("providerId", null)
         val current = container.providers.providers.first().firstOrNull { it.id == providerId }
             ?: return stop("provider was removed")
-        if (current.id != side.config.id || current.model != side.config.model ||
-            current.baseUrl != side.config.baseUrl || current.type != side.config.type ||
-            current.headers != side.config.headers ||
-            status.model != current.model ||
+        if (status.model != current.model ||
             prefs.getString("baseUrl", null) != current.baseUrl ||
             prefs.getString("protocol", null) != current.type.name
         ) return stop("provider or model changed")
-        // The captured request in memory must still be the one recorded at
-        // schedule time. A replaced side context (a newer main turn) would
-        // replay different generation params than the reserve was priced on.
-        if (prefs.getInt("maxOutputTokens", -1) != side.options.maxOutputTokens ||
-            prefs.getString("thinking", null) != side.options.thinking.name ||
-            prefs.getString("metaReasoningSummary", null) != side.options.metaReasoningSummary.name ||
-            prefs.getString("cacheRoutingClass", null) !=
-                (side.options.cacheRoutingClass ?: side.options.cacheClass)
-        ) return stop("captured generation params changed")
-        if (!CacheKeepalivePolicy.eligible(current, prefs.getInt("contextTokens", 0), side.options.maxOutputTokens)) {
+        val persisted = container.sessions.messages(sessionId)
+        val capturedAt = prefs.getLong("capturedAt", prefs.getLong("lastMainAt", 0L))
+        val afterCapture = persisted.filter { it.createdAt >= capturedAt }
+        val capturedUserIds = prefs.getString("capturedUserIds", null)
+            ?.split(",")?.filter { it.isNotBlank() }?.toSet().orEmpty()
+        if (afterCapture.any { it.role == Role.USER && it.id !in capturedUserIds }) {
+            return stop("new user turn arrived")
+        }
+
+        // Exact prefix from memory when the process survived, otherwise
+        // reconstructed from disk snapshots and DB history and verified
+        // against the schedule-time hashes. An app update or process
+        // kill before the first ping no longer silently forfeits
+        // keepalive for the whole idle period.
+        val side = container.runManager.sideContext(sessionId)
+        val systemPrompt: String
+        val tools: List<com.androidharness.app.llm.ToolSchema>
+        val capturedOptions: RequestOptions
+        val starterApiKey: String
+        val messages: List<ChatMessage>
+        if (side != null) {
+            if (current.id != side.config.id || current.model != side.config.model ||
+                current.baseUrl != side.config.baseUrl || current.type != side.config.type ||
+                current.headers != side.config.headers
+            ) return stop("provider or model changed")
+            // The captured request in memory must still be the one recorded at
+            // schedule time. A replaced side context (a newer main turn) would
+            // replay different generation params than the reserve was priced on.
+            if (prefs.getInt("maxOutputTokens", -1) != side.options.maxOutputTokens ||
+                prefs.getString("thinking", null) != side.options.thinking.name ||
+                prefs.getString("metaReasoningSummary", null) != side.options.metaReasoningSummary.name ||
+                prefs.getString("cacheRoutingClass", null) !=
+                    (side.options.cacheRoutingClass ?: side.options.cacheClass)
+            ) return stop("captured generation params changed")
+            systemPrompt = side.systemPrompt
+            tools = side.tools
+            capturedOptions = side.options
+            starterApiKey = side.apiKey
+            messages = cacheKeepaliveMessages(
+                side.messages,
+                afterCapture.filter { it.role == Role.ASSISTANT || it.role == Role.TOOL },
+            )
+        } else {
+            val record = KeepalivePrefixRecord(
+                systemHash = prefs.getString("systemHash", null)
+                    ?: return stop("exact prefix unavailable after process restart"),
+                toolsHash = prefs.getString("toolsHash", null)
+                    ?: return stop("exact prefix unavailable after process restart"),
+                messageHashes = prefs.getString("messageHashes", null)
+                    ?.split(",")?.filter { it.isNotBlank() }
+                    ?: return stop("exact prefix unavailable after process restart"),
+                chat = prefs.getBoolean("chat", false),
+            )
+            if (!prefs.getBoolean("exactOptions", false)) {
+                return stop("exact prefix unavailable after process restart")
+            }
+            val history = with(container.sessions) {
+                container.sessions.historyFor(sessionId).second.withoutSubagentTurns()
+            }
+            val catalogs = container.providers.catalogs.first()
+            val imageCapable = catalogs[current.id]
+                ?.firstOrNull { it.id == current.model }?.imageInput
+                ?: com.androidharness.app.llm.visionCapable(current.model)
+            val candidate = container.engine.persistedPrefix(
+                sessionId, record.chat, history,
+                prefs.getInt("contextLimit", settings.maxContextTokens),
+                imageCapable,
+                systemHash = prefs.getString("systemSha256", null),
+            ) ?: return stop("exact prefix unavailable after process restart")
+            val identity = current.type.name + "|" + current.baseUrl + "|" + current.model
+            if (!keepalivePrefixMatches(
+                    record, candidate.systemPrompt, candidate.tools,
+                    candidate.messages, identity)) {
+                return stop("exact prefix unavailable after process restart")
+            }
+            systemPrompt = candidate.systemPrompt
+            tools = candidate.tools
+            capturedOptions = reconstructedKeepaliveOptions(
+                sessionId = sessionId,
+                maxOutputTokens = prefs.getInt("maxOutputTokens", 32_768),
+                thinking = runCatching {
+                    ThinkingLevel.valueOf(prefs.getString("thinking", null) ?: "OFF")
+                }.getOrDefault(ThinkingLevel.OFF),
+                metaReasoningSummary = runCatching {
+                    com.androidharness.app.data.MetaReasoningSummary.valueOf(
+                        prefs.getString("metaReasoningSummary", null) ?: "DETAILED")
+                }.getOrDefault(com.androidharness.app.data.MetaReasoningSummary.DETAILED),
+                cacheClass = prefs.getString("cacheClass", null) ?: "main",
+                cacheRoutingClass = prefs.getString("cacheRoutingClass", null) ?: "main",
+                temperature = if (prefs.getBoolean("hasTemperature", false)) {
+                    prefs.getFloat("temperature", 0f).toDouble()
+                } else null,
+                forceThinkingOff = prefs.getBoolean("forceThinkingOff", false),
+                cacheStrip = prefs.getInt("cacheStrip", 0),
+                modelCatalogs = catalogs,
+            )
+            starterApiKey = ""
+            messages = SideQuestion.closePendingCalls(candidate.messages) + ChatMessage(
+                role = Role.USER,
+                text = "Cache keepalive. Reply OK. Do not call tools.",
+                ephemeral = true,
+            )
+        }
+        if (!CacheKeepalivePolicy.eligible(current, prefs.getInt("contextTokens", 0), capturedOptions.maxOutputTokens)) {
             return stop("model or context no longer eligible")
         }
 
         val economics = CacheKeepalivePolicy.economics(
             current.model,
             prefs.getInt("contextTokens", 0),
-            side.options.maxOutputTokens,
+            capturedOptions.maxOutputTokens,
         ) ?: return stop("unknown or uneconomical price")
         val startedAt = prefs.getLong("startedAt", System.currentTimeMillis())
         if (!CacheKeepalivePolicy.shouldContinue(
@@ -441,13 +643,6 @@ class CacheKeepaliveManager(
             )
         ) return stop("ping, duration, or cost cap reached")
 
-        val persisted = container.sessions.messages(sessionId)
-        val afterCapture = persisted.filter { it.createdAt >= side.capturedAt }
-        if (afterCapture.any { it.role == Role.USER }) return stop("new user turn arrived")
-        val messages = cacheKeepaliveMessages(
-            side.messages,
-            afterCapture.filter { it.role == Role.ASSISTANT || it.role == Role.TOOL },
-        )
         // Reuse the recorded key identity, never the first enabled key: a
         // different key may sit in a different cache scope than the main
         // turn warmed, and pinging on it would bill a cold call. A missing
@@ -455,7 +650,7 @@ class CacheKeepaliveManager(
         val (apiKey, keySlot) = keepaliveKeyForReuse(
             container.providers.apiKeys(current.id),
             prefs.getString("keyId", null),
-            side.apiKey,
+            starterApiKey,
             prefs.getString("keyHash", null),
         ) ?: return stop("recorded provider key unavailable or changed")
         // Exact model + api + baseUrl registry entry, maxed with the
@@ -468,7 +663,7 @@ class CacheKeepaliveManager(
             if (current.type == ProviderType.OPENAI_RESPONSES) "responses" else "chat",
             current.baseUrl,
         )
-        val options = cacheKeepaliveOptions(side.options, keySlot, registryStrip)
+        val options = cacheKeepaliveOptions(capturedOptions, keySlot, registryStrip)
 
         val lastActivityAt = maxOf(status.lastPingAt, prefs.getLong("lastMainAt", startedAt))
         val idleGapMinutes = ((System.currentTimeMillis() - lastActivityAt).coerceAtLeast(0L) / 60_000L).toInt()
@@ -477,7 +672,7 @@ class CacheKeepaliveManager(
         // prefix without overwriting the main session snapshot, its
         // persisted copy, or the main last firstDiff.
         val firstDiff = CachePrefixLogger.record(
-            sessionId, side.systemPrompt, side.tools, messages,
+            sessionId, systemPrompt, tools, messages,
             identity = current.type.name + "|" + current.baseUrl + "|" + current.model,
             kind = "keepalive",
         )
@@ -489,9 +684,9 @@ class CacheKeepaliveManager(
             ProviderFactory.create(current.type).streamChat(
                 current,
                 apiKey,
-                side.systemPrompt,
+                systemPrompt,
                 messages,
-                side.tools,
+                tools,
                 options,
             ).collect { event ->
                 when (event) {

@@ -238,6 +238,12 @@ object CachePrefixLogger {
                     // caller expected a rewrite that did not happen.
                     if (label != null && raw != "none" && raw != "append") label else raw
                 }
+                // A known rewrite (compaction fold, hygiene batch) is
+                // still the truth when no snapshot survived the restart.
+                // Reporting firstRequestNoSnapshot for the first main
+                // request after compaction hid the fold behind a generic
+                // restart label.
+                label != null -> label
                 else -> firstRequestLabel(firstBaseline, current, messages)
             }
             requestNumber to rawDiff

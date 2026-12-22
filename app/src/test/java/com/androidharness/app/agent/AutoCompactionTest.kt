@@ -170,6 +170,26 @@ class AutoCompactionTest {
         assertEquals(750_000, d2.retainBasisTokens)
     }
 
+    @Test fun `hygiene defers only when compaction is likely to fold`() {
+        val settings = SummarySettings(enabled = true, tokenThreshold = 0.75f)
+        fun likely(chars: Int, enabled: Boolean = true, force: Boolean = false) =
+            AutoCompaction.likelyBeforeHygiene(
+                settings.copy(enabled = enabled),
+                listOf(com.androidharness.app.core.ChatMessage(
+                    com.androidharness.app.core.Role.USER, "x".repeat(chars))),
+                systemChars = 40_000, contextLimit = 1_000_000,
+                outputTokens = 32_768, force = force, scale = { it },
+                charsPerToken = 3.0, anchor = null, anchorKey = "k")
+        // Small history: hygiene batch may run at the turn boundary.
+        assertFalse(likely(10_000))
+        // Near the 750k trigger: defer hygiene so the warm summary
+        // replays the exact prior prefix instead of a rewritten one.
+        assertTrue(likely(2_100_000))
+        // Summary off never defers; overflow force always does.
+        assertFalse(likely(2_100_000, enabled = false))
+        assertTrue(likely(10_000, force = true))
+    }
+
     @Test fun `truncate at or after the boundary keeps the summary`() {
         assertTrue(AutoCompaction.keepSummaryOnTruncate(1_000, 1_000))
         assertTrue(AutoCompaction.keepSummaryOnTruncate(1_000, 2_000))

@@ -48,15 +48,25 @@ data class CacheDiagnostics(
 
         /**
          * Caller-supplied explanations for a known early-history rewrite.
-         * "compaction" also labels the compaction request's own usage row,
-         * whose summarization prompt is a different prefix class by design.
+         * "compaction" labels the first main request after a fold. The
+         * compaction request's own row carries one of [COMPACTION_LABELS],
+         * because a warm summary replays the main prefix and a cold one
+         * must say why it could not.
          */
         val CHANGE_LABELS = setOf("compaction", "shrink", "imageEvicted")
+
+        /** Warm/cold truth for a compaction summary request row. */
+        val COMPACTION_LABELS = setOf(
+            "compactionWarm", "compactionWarmNoSnapshot",
+            "compactionWarmPrefixChanged", "compactionColdDifferentModel",
+            "compactionColdNoPrefix", "compactionColdTooLarge",
+            "compactionColdWarmFailed", "compactionColdCompression",
+        )
 
         /** Diff labels that describe a stable or knowingly rewritten prefix. */
         val DIFF_LABELS = setOf(
             "none", "tools", "toolsAppend", "append", "msgCount",
-        ) + CHANGE_LABELS
+        ) + CHANGE_LABELS + COMPACTION_LABELS
 
         private val MSG_DIFF = Regex("""msg\[(\d{1,6})]\((USER|ASSISTANT|SYSTEM|TOOL)(\(tail\))?\)""")
         private val MSG_COUNT = Regex("""msgCount\(\d{1,6}->\d{1,6}\)""")

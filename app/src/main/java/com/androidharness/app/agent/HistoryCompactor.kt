@@ -65,10 +65,36 @@ internal object HistoryCompactor {
         val retainedAnchor: String? = null,
     )
 
-    /** True when [summary] is the same provider, endpoint, wire and model as [main]. */
+    /**
+     * True when [summary] can replay the main prefix: same model, wire,
+     * canonical endpoint, and headers. Provider id is deliberately not
+     * part of the test. Two saved connections to the same endpoint and
+     * model share the provider cache scope, and treating a duplicate
+     * connection as a different model forced a guaranteed-cold transcript
+     * summary. Headers stay in the test because they can select a team,
+     * project, or gateway account with a different cache scope.
+     */
     fun sameWire(main: ProviderConfig, summary: ProviderConfig): Boolean =
-        main.id == summary.id && main.model == summary.model && main.type == summary.type &&
-            main.baseUrl.trim().trimEnd('/') == summary.baseUrl.trim().trimEnd('/')
+        main.model == summary.model && main.type == summary.type &&
+            canonicalEndpoint(main.baseUrl) == canonicalEndpoint(summary.baseUrl) &&
+            main.headers == summary.headers
+
+    /** Which request shape one summary attempt actually sent. */
+    enum class Path { WARM, TRANSCRIPT }
+
+    /**
+     * Why a summary request could not replay the main prefix. Bounded
+     * labels only; callers persist the matching firstDiff label and the
+     * usage footer states the reason instead of calling every compaction
+     * a separate cache class.
+     */
+    enum class ColdReason {
+        DIFFERENT_MODEL,
+        NO_PREFIX,
+        TOO_LARGE,
+        WARM_FAILED,
+        COMPRESSION,
+    }
 
     /**
      * Options for a warm summary, following the SideQuestions warm pattern:
@@ -111,6 +137,7 @@ internal object HistoryCompactor {
         val tools: List<ToolSchema>,
         val options: RequestOptions,
         val warm: Boolean,
+        val coldReason: ColdReason? = null,
     )
 
     /** The trailing instruction appended after the replayed main prefix. */
@@ -199,11 +226,21 @@ internal object HistoryCompactor {
             com.androidharness.app.data.MetaReasoningSummary.DETAILED,
         /**
          * Exact main prefix to replay when the summary model is the main
-         * model on the same wire and no MEMORY generation override applies.
-         * Null, or a warm attempt that fails recoverably, uses the
-         * transcript path.
+         * model on the same wire. MEMORY generation overrides are applied
+         * to the warm options instead of disqualifying warm replay. Null,
+         * or a warm attempt that fails recoverably, uses the transcript
+         * path and reports why through [path].
          */
         warm: WarmPrefix? = null,
+        /** Why [warm] is absent, when the caller knows. */
+        coldReason: ColdReason = ColdReason.NO_PREFIX,
+        /**
+         * Called before each logical summary request is sent, so usage
+         * diagnostics label the request that actually went out. A warm
+         * attempt that falls back reports WARM first, then TRANSCRIPT
+         * with WARM_FAILED; it is never silently relabeled.
+         */
+        path: suspend (Path, ColdReason?) -> Unit = { _, _ -> },
         /** Learned chars per token for the summary model; sizes transcript chunks. */
         charsPerToken: Double = 3.0,
     ): String = withContext(Dispatchers.IO) {
@@ -235,7 +272,11 @@ internal object HistoryCompactor {
             attempts++
         }
 
-        fun transcriptRequest(input: String): SummaryRequest = SummaryRequest(
+        var transcriptColdReason = coldReason
+        fun transcriptRequest(
+            input: String,
+            reason: ColdReason = transcriptColdReason,
+        ): SummaryRequest = SummaryRequest(
             systemPrompt = transcriptPrompt(targetChars),
             messages = listOf(ChatMessage(role = Role.USER, text = input)),
             tools = emptyList(),
@@ -246,6 +287,7 @@ internal object HistoryCompactor {
                 temperature = temperature, metaCacheRetention24h = metaCacheRetention24h,
                 metaReasoningSummary = metaReasoningSummary),
             warm = false,
+            coldReason = reason,
         )
 
         suspend fun request(req: SummaryRequest, merging: Boolean, compressing: Boolean = false): String {
@@ -257,6 +299,7 @@ internal object HistoryCompactor {
                     "History was kept. Choose a larger-context or auxiliary compaction model and retry /compact."
             }
             val part = ++parts
+            path(if (req.warm) Path.WARM else Path.TRANSCRIPT, req.coldReason)
             progress(if (merging) "Combining summaries · part $part" else "Summarizing chat · part $part")
             val text = StringBuilder()
             var finishReason: String? = null
@@ -378,7 +421,8 @@ internal object HistoryCompactor {
                         transcriptRequest(
                             "Compress this summary to under $targetChars characters, preserving " +
                                 "goals, decisions, constraints, exact paths, outcomes, errors " +
-                                "and next steps:\n\n" + summary.take(chunkChars(maxContextTokens, outputTokens, charsPerToken))),
+                                "and next steps:\n\n" + summary.take(chunkChars(maxContextTokens, outputTokens, charsPerToken)),
+                            ColdReason.COMPRESSION),
                         merging = true, compressing = true)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
@@ -396,26 +440,53 @@ internal object HistoryCompactor {
         // Warm attempt first when the caller proved the summary model is
         // the main model: one request, almost fully cache-served. The size
         // guard keeps an already-overflowing history on the transcript
-        // path, where chunking can actually shrink the request.
+        // path, where chunking can actually shrink the request. The guard
+        // reserves only the summary reply it needs, not the main turn's
+        // full output cap: reserving 8,192 tokens sent prefixes that fit
+        // with a smaller summary budget to the guaranteed-cold transcript.
         if (warm != null && warm.messages.isNotEmpty()) {
+            val instruction = warmInstruction(targetChars, warm.retainedAnchor)
             val warmChars = warm.systemPrompt.length.toLong() +
                 warm.tools.sumOf { it.wireChars.toLong() } +
-                warm.messages.sumOf { ContextEstimator.messageChars(it) }
-            val warmTokens = ContextEstimator.estimate(warmChars, 0, charsPerToken, null, "")
-            val reserve = minOf(warm.options.maxOutputTokens, 8_192).coerceAtLeast(1_024)
+                warm.messages.sumOf { ContextEstimator.messageChars(it) } +
+                instruction.length
+            val imageTokens = warm.messages.sumOf {
+                maxOf(it.images.size, it.imageData.size)
+            } * 1_024
+            val warmTokens = ContextEstimator.estimate(
+                warmChars, imageTokens, charsPerToken, null, "")
+            val desiredOutput = maxSummaryTokens?.coerceAtLeast(256)
+                ?: warm.options.maxOutputTokens
+            val reserve = minOf(desiredOutput, outputTokens, 4_096).coerceAtLeast(256)
             if (warmTokens + reserve < maxContextTokens) {
+                val fittedOutput = minOf(
+                    desiredOutput,
+                    (maxContextTokens - warmTokens - 256).coerceAtLeast(256),
+                )
                 val warmRequest = SummaryRequest(
                     systemPrompt = warm.systemPrompt,
                     messages = SideQuestion.closePendingCalls(warm.messages) + ChatMessage(
                         role = Role.USER,
-                        text = warmInstruction(targetChars, warm.retainedAnchor),
+                        text = instruction,
                     ),
                     tools = warm.tools,
                     options = warmOptions(warm.options).copy(
                         cacheKey = warm.options.cacheKey ?: sessionId,
                         // Retention is preserved from the main turn, and a
-                        // sensitive-chat setting still wins over it.
+                        // sensitive-chat setting still wins over it. With
+                        // retention on, routing pinned to main is what
+                        // makes the provider send prompt_cache_retention
+                        // 24h on this request exactly as on the main turn.
                         metaCacheRetention24h = warm.options.metaCacheRetention24h && metaCacheRetention24h,
+                        // MEMORY generation overrides apply to the warm
+                        // request. They used to disqualify warm replay
+                        // entirely, which billed the whole history cold
+                        // for a temperature or output-cap preference.
+                        thinking = thinkingOverride ?: warm.options.thinking,
+                        temperature = temperature ?: warm.options.temperature,
+                        maxOutputTokens = fittedOutput,
+                        forceThinkingOff = thinkingOverride?.let { it == ThinkingLevel.OFF }
+                            ?: warm.options.forceThinkingOff,
                     ),
                     warm = true,
                 )
@@ -430,8 +501,12 @@ internal object HistoryCompactor {
                     if (recoverable !is SummaryToolCalls && recoverable !is SummaryCutByBudget &&
                         recoverable !is SummaryEmpty && recoverable !is SummaryContentFiltered &&
                         recoverable !is SummaryOverflow) throw recoverable
-                    progress("Summarizing chat from transcript")
+                    transcriptColdReason = ColdReason.WARM_FAILED
+                    progress("Warm summary could not be used, summarizing chat from transcript")
                 }
+            } else {
+                transcriptColdReason = ColdReason.TOO_LARGE
+                progress("Main prefix is too large for a warm summary, summarizing chat from transcript")
             }
         }
 

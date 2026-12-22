@@ -118,6 +118,22 @@ class ToolSchemaSnapshotStore(
         }
     }
 
+    /**
+     * Exact attached schemas persisted for [sessionId], or null when no
+     * snapshot survived. Reconstruction after process death (manual
+     * compaction, keepalive) replays these bytes instead of rebuilding a
+     * tool list that would discard the cached history behind it. Never
+     * merges or mutates the snapshot.
+     */
+    suspend fun persistedAttached(sessionId: String, chat: Boolean): List<ToolSchema>? =
+        withContext(Dispatchers.IO) {
+            synchronized(lock) {
+                val key = memoryKey(sessionId, chat)
+                val state = memory[key] ?: loadDisk(sessionId, chat)?.also { memory[key] = it }
+                state?.takeIf { it.persistable }?.attached
+            }
+        }
+
     /** Session deletion only. Drops both kinds, memory and disk. */
     fun invalidate(sessionId: String) {
         // File deletion under the same lock resolve holds, so a resolve
