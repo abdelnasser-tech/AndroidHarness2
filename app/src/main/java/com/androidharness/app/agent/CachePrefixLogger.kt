@@ -91,6 +91,8 @@ object CachePrefixLogger {
         val current: Snapshot,
         val previous: Snapshot?,
         val firstBaseline: Snapshot?,
+        /** First-request wrapper of this process, preserved across supersede. */
+        val firstLabel: String? = null,
     )
 
     private val slots: MutableMap<String, Slot> = Collections.synchronizedMap(
@@ -258,6 +260,7 @@ object CachePrefixLogger {
         internal val firstBaseline: Snapshot?,
         internal val supersede: Boolean,
         internal val isMain: Boolean,
+        internal val firstLabel: String? = null,
         internal val logLine: (Int) -> String?,
     ) {
         /** Alias for [label], named for the usage-row field it fills. */
@@ -357,20 +360,29 @@ object CachePrefixLogger {
                 // and it now sits beside the firstRequest wrapper and
                 // any diff against the persisted snapshot instead of
                 // hiding either behind a generic restart label.
-                val first = firstRequestLabel(firstBaseline, current, messages)
-                val components = CacheDiagnostics.firstDiffComponents(first)
-                val wrapper = components.firstOrNull()
+                val computed = firstRequestLabel(firstBaseline, current, messages)
+                val components = CacheDiagnostics.firstDiffComponents(computed)
+                // Superseding the first record re-describes that same
+                // request: compaction may have removed every assistant
+                // message, so recomputing would rename a restart with
+                // prior history a new chat. Keep the original wrapper,
+                // keep the underlying diff against the persisted base.
+                val wrapper = if (supersede) slot?.firstLabel ?: components.firstOrNull()
+                    else components.firstOrNull()
                 val underlying = components.drop(1)
                 if (label != null && (wrapper == "firstRequestNoSnapshot" ||
                         wrapper == "firstRequestNewChat" ||
                         underlying.any(::isLabelWorthy))) {
                     composeLabel(wrapper, label, underlying)
                 } else {
-                    first
+                    composeLabel(wrapper, null, underlying)
                 }
             }
         }
         val sanitized = CacheDiagnostics.sanitizeFirstDiff(rawDiff) ?: rawDiff
+        val pendingFirstLabel = slot?.firstLabel
+            ?: CacheDiagnostics.firstDiffComponents(sanitized).firstOrNull()
+                ?.takeIf { it in CacheDiagnostics.FIRST_REQUEST_LABELS }
         // Capture the debug line's inputs now; the request number is
         // only known at commit, and the caller's message list may move.
         val logLine: (Int) -> String? = if (!enabled()) {
@@ -414,6 +426,7 @@ object CachePrefixLogger {
             firstBaseline = firstBaseline,
             supersede = supersede && slot != null && !isKeepalive,
             isMain = key == slotKey(sessionId, "main"),
+            firstLabel = pendingFirstLabel,
             logLine = logLine,
         )
     }
@@ -435,7 +448,7 @@ object CachePrefixLogger {
         synchronized(slots) {
             if (pending.committed) return pending.label
             pending.committed = true
-            slots[pending.key] = Slot(pending.current, pending.previous, pending.firstBaseline)
+            slots[pending.key] = Slot(pending.current, pending.previous, pending.firstBaseline, pending.firstLabel)
             requestNumber = if (pending.supersede) {
                 requestCounts[pending.key] ?: 1
             } else {

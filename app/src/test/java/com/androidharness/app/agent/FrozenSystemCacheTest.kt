@@ -559,8 +559,11 @@ class FrozenSystemCacheTest {
         assertEquals("one", cache.getOrBuild("s1", inputs(bodiesHash = "h1")) { "rebuilt" })
         assertTrue(cache.copySession("s1", "s2"))
         val restarted = FrozenSystemCache(dir)
-        assertEquals("one", restarted.getOrBuild("s2", inputs(bodiesHash = "h1")) { "rebuilt" })
+        // Copy clones the last-used record too: h2 was built last.
         assertEquals("two", restarted.latestPersisted("s2", isChat = false))
+        assertEquals("one", restarted.getOrBuild("s2", inputs(bodiesHash = "h1")) { "rebuilt" })
+        // Using h1 makes it the most recently used entry.
+        assertEquals("one", restarted.latestPersisted("s2", isChat = false))
     }
 
 }

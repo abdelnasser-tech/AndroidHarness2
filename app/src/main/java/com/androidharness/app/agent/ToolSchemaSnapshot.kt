@@ -120,9 +120,13 @@ class ToolSchemaSnapshotStore(
     ): Result = withContext(Dispatchers.IO) {
         synchronized(lock) {
             val key = memoryKey(sessionId, chat)
-            val existing = memory[key] ?: loadDisk(sessionId, chat)?.also { memory[key] = it }
-            if (existing != null && existing.persistable && key !in lastPersisted) {
-                lastPersisted[key] = checksum(existing)
+            val fromDisk = if (key in memory) null else loadDisk(sessionId, chat)
+            val existing = memory[key] ?: fromDisk?.also { memory[key] = it }
+            // Only a state actually read from disk counts as persisted.
+            // A memory state whose persist failed must stay dirty so an
+            // identical resolve retries instead of marking it saved.
+            if (fromDisk != null && fromDisk.persistable && key !in lastPersisted) {
+                lastPersisted[key] = checksum(fromDisk)
             }
             val merged = merge(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools, catalogComplete)
             memory[key] = merged

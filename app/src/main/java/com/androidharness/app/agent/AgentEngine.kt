@@ -94,9 +94,9 @@ internal fun compactionCacheLabel(
                 "compactionWarmNoSnapshot"
             parts.any { it == "firstRequestPrefixChanged" || it == "firstRequestProviderSwitch" ||
                 it == "system" || it.startsWith("system[") || it.startsWith("systemCount(") ||
-                it == "tools" || it.startsWith("tools[") || it.startsWith("toolsAppend(") ||
+                it == "tools" || it.startsWith("tools[") || it == "toolsAppend" || it.startsWith("toolsAppend(") ||
                 it == "shrink" || it == "imageEvicted" || it == "compaction" ||
-                it.startsWith("msgCount(") ||
+                it == "msgCount" || it.startsWith("msgCount(") ||
                 (it.startsWith("msg[") && !it.contains("(tail)")) } ->
                 "compactionWarmPrefixChanged"
             else -> "compactionWarm"

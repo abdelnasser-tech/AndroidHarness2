@@ -10,7 +10,7 @@ class CacheDiagnosticsTest {
     @Test
     fun `system firstDiff collapses heading so no prompt text persists`() {
         assertEquals("system", CacheDiagnostics.sanitizeFirstDiff("system§Saved memory"))
-        assertEquals("system", CacheDiagnostics.sanitizeFirstDiff("system§(section-count 3->4)"))
+        assertEquals("systemCount(3->4)", CacheDiagnostics.sanitizeFirstDiff("system§(section-count 3->4)"))
     }
 
     @Test

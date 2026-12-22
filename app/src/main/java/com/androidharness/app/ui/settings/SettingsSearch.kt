@@ -69,6 +69,9 @@ internal object SettingsSearch {
         val allowed = if (term.length >= 8) 2 else 1
         var best = 0.0
         for (word in field.words) {
+            // A different first letter is a different word, not a typo:
+            // "glass" must not fuzzy-match "classical" via "class".
+            if (word.firstOrNull() != term.firstOrNull()) continue
             if (word.length + allowed < term.length) continue
             val whole = if (kotlin.math.abs(word.length - term.length) <= allowed) distance(term, word) else Int.MAX_VALUE
             if (whole <= allowed) best = maxOf(best, 0.5 - 0.1 * whole)
