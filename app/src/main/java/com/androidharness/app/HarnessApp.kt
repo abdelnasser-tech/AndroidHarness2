@@ -22,6 +22,8 @@ import com.androidharness.app.llm.ProviderFactory
 import com.androidharness.app.llm.effectiveApiKey
 import com.androidharness.app.tools.ToolRegistry
 import com.androidharness.app.workspace.WorkspaceManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
@@ -31,8 +33,20 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
+/**
+ * Last-resort handler for fire-and-forget IO work: a background failure
+ * (disk, network, environment repair) must be logged, never crash the
+ * process. Cancellation is not a failure and stays silent.
+ */
+private val unmanagedIoExceptionHandler = CoroutineExceptionHandler { _, e ->
+    if (e !is CancellationException) {
+        android.util.Log.e("HarnessApp", "unmanaged IO coroutine failed", e)
+    }
+}
+
 class HarnessApp : Application() {
-    private val memoryScope = kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val memoryScope = kotlinx.coroutines.CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + unmanagedIoExceptionHandler)
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         com.androidharness.app.local.GpuDeliveryFactory.attach(this)
@@ -113,6 +127,10 @@ class HarnessApp : Application() {
 }
 
 class AppContainer(val appContext: Context) {
+    /** Shared scope for unmanaged IO work, guarded by [unmanagedIoExceptionHandler]. */
+    private val ioScope = kotlinx.coroutines.CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + unmanagedIoExceptionHandler)
+
     /** Deep-link channel: run-result notifications deliver a session id here. */
     val pendingSessionId = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
     val pendingSubagentChat = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, String>?>(null)
@@ -158,14 +176,14 @@ class AppContainer(val appContext: Context) {
         val debugCapture = com.androidharness.app.llm.debug.DebugCapture
         // The file-based archive is gone; drop its leftover so no old log lingers.
         runCatching { java.io.File(appContext.filesDir, "provider-debug-traces.enc").delete() }
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
+        ioScope.launch {
             settings.settings.collect { value ->
                 debugCapture.enabled = value.debugConsoleEnabled
                 debugCapture.captureBodies = value.debugConsoleBodies
                 debugPersist = value.debugConsolePersist && value.debugConsoleEnabled
             }
         }
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
+        ioScope.launch {
             // A live stream republishes every half second; debounce the write so a
             // running answer does not hit SQLite on every event.
             var pending: kotlinx.coroutines.Job? = null
@@ -174,8 +192,13 @@ class AppContainer(val appContext: Context) {
                 pending?.cancel()
                 pending = launch {
                     kotlinx.coroutines.delay(800)
-                    debugLog.save(traces)
-                    debugLog.prune()
+                    runCatching {
+                        debugLog.save(traces)
+                        debugLog.prune()
+                    }.onFailure {
+                        if (it is CancellationException) throw it
+                        android.util.Log.e("HarnessApp", "debug log persist failed", it)
+                    }
                 }
             }
         }
@@ -202,6 +225,7 @@ class AppContainer(val appContext: Context) {
     val configuration = com.androidharness.app.config.HarnessConfigRepository(appContext, keys, pluginManager, configurationRevision)
     val pluginHooks = com.androidharness.app.config.PluginHooks(appContext) { linuxEnv.shellProcessBuilder(it) }
     private val lastForegroundPluginCheck = java.util.concurrent.atomic.AtomicLong(0)
+    private val managedUpdatesInFlight = AtomicBoolean(false)
 
     /** Resume trigger for automatic updates, throttled so activity churn cannot hammer sources. */
     fun onForeground() {
@@ -210,9 +234,12 @@ class AppContainer(val appContext: Context) {
         managedComponentUpdates()
         val now = System.currentTimeMillis()
         val policy = com.androidharness.app.plugins.PluginAutoUpdatePolicy
-        if (!policy.foregroundDue(lastForegroundPluginCheck.get(), now)) return
-        if (!lastForegroundPluginCheck.compareAndSet(lastForegroundPluginCheck.get(), now)) return
-        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        // Read once: the due check and the CAS must agree on the same
+        // previous value, or a racing foreground call can slip through.
+        val lastCheck = lastForegroundPluginCheck.get()
+        if (!policy.foregroundDue(lastCheck, now)) return
+        if (!lastForegroundPluginCheck.compareAndSet(lastCheck, now)) return
+        ioScope.launch {
             runCatching { pluginManager.autoUpdate(every = policy.FOREGROUND_INTERVAL_MS) }.getOrNull()
                 ?.failures?.takeIf { it.isNotEmpty() }
                 ?.let { com.androidharness.app.plugins.PluginAutoUpdateWorker.notifyFailure(appContext, it) }
@@ -237,21 +264,27 @@ class AppContainer(val appContext: Context) {
      * bundled with the app and the exact hash downloads on demand).
      */
     private fun managedComponentUpdates() {
-        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            val prefs = appContext.getSharedPreferences("managed_updates", android.content.Context.MODE_PRIVATE)
-            val now = System.currentTimeMillis()
-            if (codeGraph.state.value.version != null && !codeGraph.state.value.busy &&
-                now - prefs.getLong("codeGraphCheck", 0) >= 6 * 60 * 60 * 1000L) {
-                prefs.edit().putLong("codeGraphCheck", now).apply()
-                runCatching { codeGraph.checkForUpdates() }
-            }
-            val jadxVersion = runCatching { jadx.refresh().version }.getOrNull()
-            if (jadxVersion != null && jadxVersion != com.androidharness.app.data.env.JadxProvision.VERSION &&
-                runManager.runningSessionIds.value.isEmpty() &&
-                runManager.subagents.runs.value.none { it.status.active } &&
-                now - prefs.getLong("jadxConverge", 0) >= 6 * 60 * 60 * 1000L) {
-                prefs.edit().putLong("jadxConverge", now).apply()
-                runCatching { jadx.installOrUpdate() }
+        // Foreground churn can call this repeatedly; one pass at a time.
+        if (!managedUpdatesInFlight.compareAndSet(false, true)) return
+        ioScope.launch {
+            try {
+                val prefs = appContext.getSharedPreferences("managed_updates", android.content.Context.MODE_PRIVATE)
+                val now = System.currentTimeMillis()
+                if (codeGraph.state.value.version != null && !codeGraph.state.value.busy &&
+                    now - prefs.getLong("codeGraphCheck", 0) >= 6 * 60 * 60 * 1000L) {
+                    prefs.edit().putLong("codeGraphCheck", now).apply()
+                    runCatching { codeGraph.checkForUpdates() }
+                }
+                val jadxVersion = runCatching { jadx.refresh().version }.getOrNull()
+                if (jadxVersion != null && jadxVersion != com.androidharness.app.data.env.JadxProvision.VERSION &&
+                    runManager.runningSessionIds.value.isEmpty() &&
+                    runManager.subagents.runs.value.none { it.status.active } &&
+                    now - prefs.getLong("jadxConverge", 0) >= 6 * 60 * 60 * 1000L) {
+                    prefs.edit().putLong("jadxConverge", now).apply()
+                    runCatching { jadx.installOrUpdate() }
+                }
+            } finally {
+                managedUpdatesInFlight.set(false)
             }
         }
     }
@@ -259,7 +292,7 @@ class AppContainer(val appContext: Context) {
     init {
         // Plugins with automatic updates are checked shortly after start, away from the first screen's work.
         // The periodic worker covers long-running installs; failures notify either way.
-        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        ioScope.launch {
             kotlinx.coroutines.delay(30_000)
             runCatching { pluginManager.autoUpdate() }.getOrNull()
                 ?.failures?.takeIf { it.isNotEmpty() }
@@ -363,7 +396,8 @@ class AppContainer(val appContext: Context) {
     val codeGraph = com.androidharness.app.data.env.CodeGraphManager(linuxEnv, shellRouter)
     val jadx = com.androidharness.app.data.env.JadxManager(linuxEnv)
     val jadxMcpEnabled = AtomicBoolean(false)
-    private val deployScope = kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val deployScope = kotlinx.coroutines.CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + unmanagedIoExceptionHandler)
 
     init {
         // Package-set changes must invalidate the deployed-copy cache, or the
@@ -378,7 +412,10 @@ class AppContainer(val appContext: Context) {
             ) {
                 deployScope.launch {
                     runCatching { linuxEnv.ensureShellDeploy(shizuku) }
-                        .onFailure { android.util.Log.e("HarnessApp", "background shell-tier deploy failed", it) }
+                        .onFailure {
+                            if (it is CancellationException) throw it
+                            android.util.Log.e("HarnessApp", "background shell-tier deploy failed", it)
+                        }
                 }
             }
         }
@@ -716,7 +753,7 @@ class AppContainer(val appContext: Context) {
         // models.dev thinking-capability catalog: serve the cached copy
         // synchronously, then refresh in the background (daily cadence).
         com.androidharness.app.llm.ModelsDev.load(appContext)
-        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        ioScope.launch {
             combine(settings.settings, providers.providers) { saved, available -> saved to available.map { it.id }.toSet() }
                 .collect { (saved, availableIds) ->
                     val selected = listOf(saved.activeProviderId, saved.planningProviderId, saved.executionProviderId, saved.subagentProviderId, saved.assistantProviderId)
@@ -725,32 +762,42 @@ class AppContainer(val appContext: Context) {
                     }
                 }
         }
-        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        ioScope.launch {
             // Chats that held several workspaces before projects existed each move into a project of their own.
             runCatching { workspace.adoptUnfiledChats() }
         }
-        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        ioScope.launch {
             // Learned wire per Harness model (chat vs anthropic vs responses),
             // persisted by the first-request probe; mirrored into memory so
             // every request path reads it synchronously.
             providers.harnessWires.collect { com.androidharness.app.llm.HarnessProvider.pins = it }
         }
-        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        ioScope.launch {
             // Restore routes before fetching; failed refreshes leave the cache intact.
             providers.providers.first()
-            when (val result = com.androidharness.app.llm.ModelCatalog.listModels(
-                com.androidharness.app.llm.HarnessProvider.config,
-                com.androidharness.app.llm.HarnessProvider.KEYLESS,
-            )) {
+            val result = runCatching {
+                com.androidharness.app.llm.ModelCatalog.listModels(
+                    com.androidharness.app.llm.HarnessProvider.config,
+                    com.androidharness.app.llm.HarnessProvider.KEYLESS,
+                )
+            }.onFailure {
+                if (it is CancellationException) throw it
+                android.util.Log.e("HarnessApp", "model catalog refresh failed", it)
+            }.getOrNull()
+            when (result) {
                 is com.androidharness.app.llm.ModelCatalog.Result.Models ->
                     providers.saveCatalog(com.androidharness.app.llm.HarnessProvider.ID, result.models)
-                is com.androidharness.app.llm.ModelCatalog.Result.Failed -> Unit
+                is com.androidharness.app.llm.ModelCatalog.Result.Failed, null -> Unit
             }
         }
-        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            com.androidharness.app.llm.ModelsDev.refresh(appContext)
+        ioScope.launch {
+            runCatching { com.androidharness.app.llm.ModelsDev.refresh(appContext) }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    android.util.Log.e("HarnessApp", "models.dev refresh failed", it)
+                }
         }
-        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        ioScope.launch {
             settings.settings.collect {
                 disabledSkills.set(it.disabledSkills)
                 cavemanSettings.set(it)
@@ -765,7 +812,7 @@ class AppContainer(val appContext: Context) {
                 disabledSearchProviders.set(it.disabledSearchProviders)
             }
         }
-        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        ioScope.launch {
             workspace.current.collect { fs ->
                 projectSkillsDir = fs.shellRoot?.resolve(".harness/skills")
             }
@@ -773,15 +820,20 @@ class AppContainer(val appContext: Context) {
         // Regenerate the linker shims the moment the environment is ready: an
         // older format (broken argv[0] for coreutils applets) must not survive
         // an app update, and the header check makes this a no-op when current.
-        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        ioScope.launch {
             linuxEnv.state.collect {
-                if (it is com.androidharness.app.data.env.EnvState.Ready) linuxEnv.ensureShims()
+                if (it is com.androidharness.app.data.env.EnvState.Ready) {
+                    // runCatching per emission: one failure must not kill
+                    // the collector, the next Ready state retries.
+                    runCatching { linuxEnv.ensureShims() }
+                        .onFailure { e -> android.util.Log.e("HarnessApp", "ensureShims failed", e) }
+                }
             }
         }
         // Eagerly deploy the shell-user toolchain copy the moment both the
         // Linux environment and Shizuku are ready, so every tier works from
         // the first command (foreground shell, background spawn, terminal).
-        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        ioScope.launch {
             // include serviceState so a retry fires once the user service binds
             combine(linuxEnv.state, shizuku.state, shizuku.serviceState) { e, s, v -> Triple(e, s, v) }
                 .collect { (e, s, v) ->
@@ -789,7 +841,11 @@ class AppContainer(val appContext: Context) {
                         s == com.androidharness.app.data.env.ShizukuState.GRANTED &&
                         v.isReady
                     ) {
-                        linuxEnv.ensureShellDeploy(shizuku)
+                        runCatching { linuxEnv.ensureShellDeploy(shizuku) }
+                            .onFailure {
+                                if (it is CancellationException) throw it
+                                android.util.Log.e("HarnessApp", "shell deploy failed", it)
+                            }
                     }
                 }
         }
@@ -798,8 +854,12 @@ class AppContainer(val appContext: Context) {
         // that were interrupted and reinstall packages whose binaries
         // vanished. Silent when the prefix is already healthy; network
         // failures never demote a Ready environment (retried next launch).
-        kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            val repaired = linuxEnv.repairIfNeeded()
+        ioScope.launch {
+            val repaired = runCatching { linuxEnv.repairIfNeeded() }
+                .onFailure {
+                    if (it is CancellationException) throw it
+                    android.util.Log.e("HarnessApp", "environment repair failed", it)
+                }.getOrNull()
             // A repair changes prefix content (reinstalled pip, rewritten
             // shebangs) without necessarily changing the package-set hash, and
             // StateFlow conflates the unchanged Ready state so the deploy
@@ -809,7 +869,11 @@ class AppContainer(val appContext: Context) {
                 shizuku.state.value == com.androidharness.app.data.env.ShizukuState.GRANTED &&
                 shizuku.serviceState.value.isReady
             ) {
-                linuxEnv.ensureShellDeploy(shizuku)
+                runCatching { linuxEnv.ensureShellDeploy(shizuku) }
+                    .onFailure {
+                        if (it is CancellationException) throw it
+                        android.util.Log.e("HarnessApp", "shell deploy after repair failed", it)
+                    }
             }
         }
     }
