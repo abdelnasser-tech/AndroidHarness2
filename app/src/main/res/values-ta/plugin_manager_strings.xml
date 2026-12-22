@@ -171,4 +171,6 @@
     <string name="pm_tool_install">"நிறுவு"</string>
     <string name="pm_tool_reinstall">"மீண்டும் நிறுவு"</string>
     <string name="pm_tool_installing">"%1$s நிறுவப்படுகிறது"</string>
+    <string name="pm_updating">செருகுநிரல்கள் புதுப்பிக்கப்படுகின்றன…</string>
+    <string name="pm_update_running">மற்றொரு செருகுநிரல் புதுப்பிப்பு ஏற்கனவே இயங்குகிறது. அது முடிந்ததும் இது மீண்டும் முயற்சிக்கும்.</string>
 </resources>

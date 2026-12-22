@@ -1003,11 +1003,20 @@ private fun CodeIntelligenceSection(
                 ThinLinearProgress(modifier = Modifier.fillMaxWidth())
                 Text(jadxState.action ?: "Working", style = MaterialTheme.typography.bodySmall)
             }
-            jadxState.message?.takeLast(1_200)?.let { message ->
+            // Derived from live state, never stored text: the install
+            // result used to keep saying "Enable it" with the toggle on.
+            if (!jadxState.busy) Text(
+                com.androidharness.app.data.env.JadxProvision.statusText(
+                    jadxState.version, settings.jadxMcpEnabled, jadxState.running,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (jadxState.failed) jadxState.message?.takeLast(1_200)?.let { message ->
                 Text(
                     message,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (jadxState.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.error,
                 )
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -177,4 +177,6 @@
     <string name="pm_tool_install">Установить</string>
     <string name="pm_tool_reinstall">Установить снова</string>
     <string name="pm_tool_installing">Установка %1$s</string>
+    <string name="pm_updating">Обновление плагинов…</string>
+    <string name="pm_update_running">Другое обновление плагина уже выполняется. Это повторится, когда оно завершится.</string>
 </resources>

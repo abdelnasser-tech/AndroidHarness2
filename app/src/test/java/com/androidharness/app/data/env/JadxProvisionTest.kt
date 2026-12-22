@@ -36,6 +36,20 @@ class JadxProvisionTest {
     }
 
     @Test
+    fun `status text follows the toggle, never a stored enable prompt`() {
+        assertTrue(JadxProvision.statusText("0.9.0", enabled = true, running = false)
+            .startsWith("Enabled. JADX tools are available for the next Code run"))
+        assertTrue(JadxProvision.statusText("0.9.0", enabled = true, running = true)
+            .contains("server is running"))
+        assertFalse(JadxProvision.statusText("0.9.0", enabled = true, running = false)
+            .contains("Enable it"))
+        assertTrue(JadxProvision.statusText("0.9.0", enabled = false, running = false)
+            .contains("Enable it to expose"))
+        assertTrue(JadxProvision.statusText(null, enabled = true, running = false)
+            .startsWith("Not installed"))
+    }
+
+    @Test
     fun `load path confined to workspace download or app storage`() {
         val workspace = Files.createTempDirectory("jadx-ws").toFile()
         val prefix = Files.createTempDirectory("jadx-prefix").toFile()

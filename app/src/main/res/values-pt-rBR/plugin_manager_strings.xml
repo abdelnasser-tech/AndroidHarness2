@@ -171,4 +171,6 @@
     <string name="pm_tool_install">Instalar</string>
     <string name="pm_tool_reinstall">Instalar novamente</string>
     <string name="pm_tool_installing">Instalando %1$s</string>
+    <string name="pm_updating">Atualizando plugins…</string>
+    <string name="pm_update_running">Outra atualização de plugin já está em execução. Esta tentará novamente quando ela terminar.</string>
 </resources>

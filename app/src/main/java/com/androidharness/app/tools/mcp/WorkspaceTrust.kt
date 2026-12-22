@@ -98,6 +98,37 @@ object WorkspaceTrust {
         return out
     }
 
+    /**
+     * Display grouping for Configuration: a plugin whose only executable
+     * surface is its MCP server (no hooks, language servers or bin folder
+     * of its own, so its detail is blank) appeared twice, once as the
+     * server and once as the plugin, both badged with the same health.
+     * Those two rows merge into one; the toggle sets both approvals, so
+     * nothing is approved or declined behind the user's back. A plugin
+     * with hooks or other surface keeps its own row.
+     */
+    fun displayGroups(prompts: List<TrustPrompt>): List<List<TrustPrompt>> {
+        val mergedPluginKeys = mutableSetOf<String>()
+        val groups = mutableListOf<List<TrustPrompt>>()
+        for (prompt in prompts) {
+            if (prompt.item.key in mergedPluginKeys) continue
+            if (prompt.item.kind == TrustItemKind.SERVER) {
+                val plugin = prompts.firstOrNull {
+                    it.item.kind == TrustItemKind.PLUGIN && it.item.detail.isBlank() &&
+                        (prompt.item.detail.startsWith("Plugin ${it.item.name} ·") ||
+                            prompt.item.detail == "Plugin ${it.item.name}")
+                }
+                if (plugin != null) {
+                    mergedPluginKeys += plugin.item.key
+                    groups += listOf(prompt, plugin)
+                    continue
+                }
+            }
+            groups += listOf(prompt)
+        }
+        return groups
+    }
+
     fun state(item: TrustItem, record: WorkspaceTrustRecord): TrustItemState = when (record.mode) {
         WorkspaceTrustMode.TRUST_ALL -> TrustItemState.APPROVED
         WorkspaceTrustMode.BLOCK_ALL -> TrustItemState.BLOCKED

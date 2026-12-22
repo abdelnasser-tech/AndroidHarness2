@@ -29,7 +29,10 @@ class PluginDownloads(
     private val allowLocalHttp: Boolean = false,
 ) {
     private val client = client.newBuilder().followSslRedirects(false)
-        .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS).readTimeout(30, java.util.concurrent.TimeUnit.SECONDS).build()
+        .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS).readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        // A slow-drip source resets the read timeout forever; the whole
+        // call is bounded so an update pass cannot hang on it.
+        .callTimeout(10, java.util.concurrent.TimeUnit.MINUTES).build()
 
     private fun checked(url: String): HttpUrl = url.toHttpUrl().also {
         require(it.scheme == "https" || allowLocalHttp && it.host == "127.0.0.1") { "Plugin downloads require HTTPS." }

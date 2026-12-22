@@ -168,4 +168,6 @@
     <string name="pm_tool_install">インストール</string>
     <string name="pm_tool_reinstall">再インストール</string>
     <string name="pm_tool_installing">%1$s をインストール中</string>
+    <string name="pm_updating">プラグインを更新中…</string>
+    <string name="pm_update_running">別のプラグイン更新が既に実行中です。終了したら再試行します。</string>
 </resources>

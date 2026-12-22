@@ -85,6 +85,11 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
     var registryBroken by remember { mutableStateOf(false) }
     var resetRegistry by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    // Automatic and update-all passes run apart from busy: they used to
+    // set busy while waiting unbounded on the auto-update lock, greying
+    // every switch and button on the screen with no label or cancel.
+    var updating by remember { mutableStateOf(false) }
+    var updateJob by remember { mutableStateOf<Job?>(null) }
     var preparingOrigin by remember { mutableStateOf<PluginOrigin?>(null) }
     var preparingInput by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf<PluginProgress?>(null) }
@@ -159,20 +164,33 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
     var promptAttempted by remember { mutableStateOf<Set<String>>(emptySet()) }
     var promptJob by remember { mutableStateOf<Job?>(null) }
     val promptIds = remember(installed, updates) { PluginAutoUpdatePolicy.promptUpdateIds(installed, updates.keys) }
-    LaunchedEffect(promptIds, busy) {
+    var promptRetryTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(promptIds, busy, updating, promptRetryTick) {
         // The pass runs in the composition scope, not in this effect: the
         // effect is keyed on busy, and setting busy inside the effect used
         // to cancel the effect (and the update) at its first suspension,
         // with promptAttempted already holding the ids so it never retried.
-        if (busy || promptJob?.isActive == true) return@LaunchedEffect
+        // It sets updating, not busy, so the screen stays usable while it
+        // runs and the progress row names it with a cancel.
+        if (busy || updating || promptJob?.isActive == true) return@LaunchedEffect
         val fresh = promptIds - promptAttempted
         if (fresh.isEmpty()) return@LaunchedEffect
         promptAttempted = promptAttempted + fresh
         promptJob = scope.launch {
-            busy = true; error = null
+            updating = true; error = null
             try {
                 val result = manager.autoUpdate(force = true, onlyIds = fresh, waitForLock = true)
-                if (result.skippedBusy) promptAttempted = promptAttempted - fresh
+                if (result.skippedBusy) {
+                    // A background pass holds the lock past the bounded
+                    // wait. Say so, and retry once it has had time to end
+                    // instead of leaving the badge with no explanation.
+                    notice = container.appContext.getString(R.string.pm_update_running)
+                    launch {
+                        delay(90_000)
+                        promptAttempted = promptAttempted - fresh
+                        promptRetryTick++
+                    }
+                }
                 if (result.updated.isNotEmpty())
                     notice = container.appContext.getString(R.string.pm_auto_updated, result.updated.joinToString(", "))
                 if (result.failures.isNotEmpty())
@@ -187,7 +205,7 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                 promptAttempted = promptAttempted - fresh
                 throw e
             } catch (e: Exception) { error = e.message ?: failed }
-            finally { busy = false; promptJob = null }
+            finally { updating = false; promptJob = null }
         }
     }
     // Installed plugins from a catalog are checked for updates as soon as the manager opens.
@@ -263,7 +281,7 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                     }
                 }
             }
-            if ((loading && tab == 0) || (busy && prepared == null && !preparingInput && (tab != 1 || preparingOrigin == null))) item {
+            if ((loading && tab == 0) || updating || (busy && prepared == null && !preparingInput && (tab != 1 || preparingOrigin == null))) item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val status = progress?.packages
                     if (status != null && status.packages.isNotEmpty())
@@ -283,7 +301,9 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                         status?.currentPackage?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         if (p.bytes > 0) Text("${p.bytes / 1024} KiB${p.total?.let { " / ${it / 1024} KiB" }.orEmpty()}", style = MaterialTheme.typography.bodySmall)
                     }
+                    if (updating && progress == null) Text(stringResource(R.string.pm_updating), style = MaterialTheme.typography.labelLarge)
                     if (operation != null) TextButton(onClick = { operation?.cancel() }) { Text(stringResource(android.R.string.cancel)) }
+                    else if (updating) TextButton(onClick = { promptJob?.cancel(); updateJob?.cancel() }) { Text(stringResource(android.R.string.cancel)) }
                 }
             }
             error?.let { message -> item { PluginMessage(message, true) } }
@@ -302,10 +322,12 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                 // Explicit update-all: skips the check interval but still respects
                                 // each plugin's own automatic-update toggle.
                                 FilledTonalButton(onClick = {
-                                    scope.launch {
-                                        busy = true; error = null; notice = null
+                                    updateJob = scope.launch {
+                                        updating = true; error = null; notice = null
                                         try {
                                             val result = manager.autoUpdate(force = true, waitForLock = true)
+                                            if (result.skippedBusy)
+                                                notice = container.appContext.getString(R.string.pm_update_running)
                                             if (result.updated.isNotEmpty())
                                                 notice = container.appContext.getString(R.string.pm_auto_updated, result.updated.joinToString(", "))
                                             if (result.failures.isNotEmpty())
@@ -315,9 +337,9 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                             search()
                                         } catch (e: CancellationException) { throw e }
                                         catch (e: Exception) { error = e.message ?: failed }
-                                        finally { busy = false }
+                                        finally { updating = false; updateJob = null }
                                     }
-                                }, enabled = !busy) { Text(stringResource(R.string.pm_update)) }
+                                }, enabled = !busy && !updating) { Text(stringResource(R.string.pm_update)) }
                             }
                         }
                     }
@@ -360,7 +382,16 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                     catch (e: CancellationException) { throw e }
                                     catch (e: Exception) { error = e.message }
                                     finally { busy = false }
-                                } }, enabled = !busy, modifier = Modifier.semantics { contentDescription = label })
+                                } }, enabled = !busy, colors = SwitchDefaults.colors(
+                                        checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                        checkedIconColor = MaterialTheme.colorScheme.primary,
+                                        checkedBorderColor = MaterialTheme.colorScheme.primary,
+                                        disabledCheckedTrackColor = MaterialTheme.colorScheme.primary,
+                                        disabledCheckedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                        disabledCheckedIconColor = MaterialTheme.colorScheme.primary,
+                                        disabledCheckedBorderColor = MaterialTheme.colorScheme.primary,
+                                    ), modifier = Modifier.semantics { contentDescription = label })
                             }
                             updates[record.id]?.let { listing ->
                                 StatPill(Icons.Rounded.NewReleases, stringResource(R.string.pm_update_available) +
@@ -389,7 +420,16 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                         catch (e: CancellationException) { throw e }
                                         catch (e: Exception) { error = e.message }
                                         finally { busy = false }
-                                    } }, enabled = !busy)
+                                    } }, enabled = !busy, colors = SwitchDefaults.colors(
+                                        checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                        checkedIconColor = MaterialTheme.colorScheme.primary,
+                                        checkedBorderColor = MaterialTheme.colorScheme.primary,
+                                        disabledCheckedTrackColor = MaterialTheme.colorScheme.primary,
+                                        disabledCheckedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                        disabledCheckedIconColor = MaterialTheme.colorScheme.primary,
+                                        disabledCheckedBorderColor = MaterialTheme.colorScheme.primary,
+                                    ))
                                 }
                             }
                             if (record.origin.kind in setOf("npm", "github", "git")) {
@@ -399,7 +439,16 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                         try { withContext(Dispatchers.IO) { manager.store.setAutoUpdate(record.id, on) } }
                                         catch (e: CancellationException) { throw e }
                                         catch (e: Exception) { error = e.message }
-                                    } }, enabled = !busy)
+                                    } }, enabled = !busy, colors = SwitchDefaults.colors(
+                                        checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                        checkedIconColor = MaterialTheme.colorScheme.primary,
+                                        checkedBorderColor = MaterialTheme.colorScheme.primary,
+                                        disabledCheckedTrackColor = MaterialTheme.colorScheme.primary,
+                                        disabledCheckedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                                        disabledCheckedIconColor = MaterialTheme.colorScheme.primary,
+                                        disabledCheckedBorderColor = MaterialTheme.colorScheme.primary,
+                                    ))
                                 }
                             }
                             if (record.lastUpdateError.isNotBlank()) {
@@ -432,9 +481,9 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                     // an exact-version install pin that can
                                     // only ever return the same release.
                                     val updateOrigin = PluginAutoUpdatePolicy.updateOrigin(record.origin)
-                                    if (record.id in updates) FilledTonalButton(onClick = { prepare(updateOrigin, record) }, enabled = !busy) {
+                                    if (record.id in updates) FilledTonalButton(onClick = { prepare(updateOrigin, record) }, enabled = !busy && !updating) {
                                         Icon(Icons.Rounded.Upgrade, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.pm_update))
-                                    } else TextButton(onClick = { prepare(updateOrigin, record) }, enabled = !busy) { Text(stringResource(R.string.pm_update)) }
+                                    } else TextButton(onClick = { prepare(updateOrigin, record) }, enabled = !busy && !updating) { Text(stringResource(R.string.pm_update)) }
                                 }
                                 IconButton(onClick = { deleting = record }, enabled = !busy) {
                                     Icon(Icons.Rounded.DeleteOutline, stringResource(R.string.pm_uninstall_named, record.name))

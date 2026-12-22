@@ -168,4 +168,6 @@
     <string name="pm_tool_install">"Cài đặt"</string>
     <string name="pm_tool_reinstall">"Cài đặt lại"</string>
     <string name="pm_tool_installing">"Đang cài đặt %1$s"</string>
+    <string name="pm_updating">Đang cập nhật plugin…</string>
+    <string name="pm_update_running">Một bản cập nhật plugin khác đang chạy. Bản này sẽ thử lại khi bản kia kết thúc.</string>
 </resources>

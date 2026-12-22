@@ -171,4 +171,6 @@
     <string name="pm_tool_install">"Yükle"</string>
     <string name="pm_tool_reinstall">"Yeniden yükle"</string>
     <string name="pm_tool_installing">"%1$s yükleniyor"</string>
+    <string name="pm_updating">Eklentiler güncelleniyor…</string>
+    <string name="pm_update_running">Başka bir eklenti güncellemesi zaten çalışıyor. Bittiğinde bu yeniden denenecek.</string>
 </resources>

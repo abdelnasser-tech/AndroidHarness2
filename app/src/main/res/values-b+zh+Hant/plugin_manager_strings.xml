@@ -168,4 +168,6 @@
     <string name="pm_tool_install">"安裝"</string>
     <string name="pm_tool_reinstall">"重新安裝"</string>
     <string name="pm_tool_installing">"正在安裝 %1$s"</string>
+    <string name="pm_updating">正在更新外掛…</string>
+    <string name="pm_update_running">另一個外掛更新正在執行。完成後會重試這一個。</string>
 </resources>

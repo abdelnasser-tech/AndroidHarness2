@@ -183,4 +183,6 @@
     <string name="pm_tool_install">تثبيت</string>
     <string name="pm_tool_reinstall">إعادة التثبيت</string>
     <string name="pm_tool_installing">جارٍ تثبيت %1$s</string>
+    <string name="pm_updating">جارٍ تحديث الإضافات…</string>
+    <string name="pm_update_running">يوجد تحديث آخر للإضافات قيد التشغيل. ستتم إعادة المحاولة عند انتهائه.</string>
 </resources>

@@ -171,4 +171,6 @@
     <string name="pm_tool_install">ස්ථාපනය කරන්න</string>
     <string name="pm_tool_reinstall">නැවත ස්ථාපනය කරන්න</string>
     <string name="pm_tool_installing">%1$s ස්ථාපනය වෙමින්</string>
+    <string name="pm_updating">ප්ලගිනයන් යාවත්කාලීන වෙමින්…</string>
+    <string name="pm_update_running">තවත් ප්ලගින යාවත්කාලීනයක් දැනටමත් ක්‍රියාත්මකයි. එය අවසන් වූ පසු මෙය නැවත උත්සාහ කරයි.</string>
 </resources>

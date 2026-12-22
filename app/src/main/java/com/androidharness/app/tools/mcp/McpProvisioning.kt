@@ -88,6 +88,30 @@ object McpProvisioning {
                     "and reinstall the plugin if this message persists."
             }
         }
+        if ("fatal:" in lower || "exit code 128" in lower) {
+            val fatal = Regex("(?i)fatal:\\s*([^|\\n]+)").find(text)?.groupValues?.get(1)?.trim()
+            val reason = when {
+                fatal == null -> null
+                "dubious ownership" in fatal.lowercase() ->
+                    "git refused the download folder because it is owned by a different user. " +
+                        "Clear the npm cache in Settings, Terminal and environment, then retry."
+                "authentication failed" in fatal.lowercase() || "could not read username" in fatal.lowercase() ->
+                    "git could not sign in to download this server. The repository may be private, " +
+                        "or the saved GitHub sign-in no longer works; sign in again in Settings, then retry."
+                "could not resolve host" in fatal.lowercase() || "failed to connect" in fatal.lowercase() ->
+                    "git could not reach the download host. Check the connection, then retry."
+                "permission denied" in fatal.lowercase() ->
+                    "git could not write its download cache ($fatal). " +
+                        "Clear the npm cache in Settings, Terminal and environment, then retry."
+                "remote helper" in fatal.lowercase() ->
+                    "the Linux environment's git is incomplete ($fatal). " +
+                        "Reinstall or update it in Settings, Terminal and environment, then retry."
+                else -> "git could not download this server: $fatal"
+            }
+            if (reason != null) return reason.take(500)
+            return "git could not download this server (exit code 128) and gave no reason. " +
+                "Update the Linux environment in Settings, Terminal and environment, then retry."
+        }
         if ("eallowremote" in lower) {
             return "npm refused to download this server from a URL. " +
                 "URL downloads are not allowed automatically; reinstall the plugin from its " +

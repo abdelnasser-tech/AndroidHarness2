@@ -168,4 +168,6 @@
     <string name="pm_tool_install">安装</string>
     <string name="pm_tool_reinstall">重新安装</string>
     <string name="pm_tool_installing">正在安装 %1$s</string>
+    <string name="pm_updating">正在更新插件…</string>
+    <string name="pm_update_running">另一个插件更新正在运行。完成后会重试这一个。</string>
 </resources>

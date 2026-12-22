@@ -168,4 +168,6 @@
     <string name="pm_tool_install">"ติดตั้ง"</string>
     <string name="pm_tool_reinstall">"ติดตั้งอีกครั้ง"</string>
     <string name="pm_tool_installing">"กำลังติดตั้ง %1$s"</string>
+    <string name="pm_updating">กำลังอัปเดตปลั๊กอิน…</string>
+    <string name="pm_update_running">การอัปเดตปลั๊กอินอื่นกำลังทำงานอยู่ จะลองอีกครั้งเมื่อเสร็จ</string>
 </resources>

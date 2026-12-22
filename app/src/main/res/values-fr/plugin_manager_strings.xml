@@ -174,4 +174,6 @@
     <string name="pm_tool_install">"Installer"</string>
     <string name="pm_tool_reinstall">"Réinstaller"</string>
     <string name="pm_tool_installing">"Installation de %1$s"</string>
+    <string name="pm_updating">Mise à jour des plugins…</string>
+    <string name="pm_update_running">Une autre mise à jour de plugin est déjà en cours. Celle-ci réessaiera quand elle se terminera.</string>
 </resources>

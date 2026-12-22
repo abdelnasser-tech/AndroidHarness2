@@ -78,8 +78,15 @@ internal class StdioTransport(
         val exit = process?.takeIf { !it.isAlive }?.let { runCatching { it.exitValue() }.getOrNull() }
         val parts = mutableListOf<String>()
         if (exit != null) parts += "exit code $exit"
-        if (lines.isNotEmpty()) parts += lines.joinToString(" | ")
-        return parts.joinToString(": ").takeIf { it.isNotBlank() }?.take(600)
+        // npm buries the one fatal line under a dozen error and log
+        // pointer lines; surface the cause first, then the tail.
+        val causes = lines.filter {
+            it.contains("fatal:", true) || it.contains("EALLOWGIT", true) ||
+                it.contains("error code", true)
+        }
+        val shown = (causes + lines.takeLast(4)).distinct()
+        if (shown.isNotEmpty()) parts += shown.joinToString(" | ")
+        return parts.joinToString(": ").takeIf { it.isNotBlank() }?.take(900)
     }
 
     override suspend fun start(cwd: File, timeoutMs: Long) {
@@ -101,7 +108,7 @@ internal class StdioTransport(
                         val clean = line.trim()
                         if (clean.isNotEmpty()) synchronized(stderrTail) {
                             stderrTail.addLast(clean.take(300))
-                            while (stderrTail.size > 6) stderrTail.removeFirst()
+                            while (stderrTail.size > 24) stderrTail.removeFirst()
                         }
                     }
                 }

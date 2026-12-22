@@ -171,4 +171,6 @@
     <string name="pm_tool_install">"ইনস্টল করুন"</string>
     <string name="pm_tool_reinstall">"আবার ইনস্টল করুন"</string>
     <string name="pm_tool_installing">"%1$s ইনস্টল হচ্ছে"</string>
+    <string name="pm_updating">প্লাগইন আপডেট হচ্ছে…</string>
+    <string name="pm_update_running">অন্য একটি প্লাগইন আপডেট ইতিমধ্যে চলছে। সেটি শেষ হলে এটি আবার চেষ্টা করবে।</string>
 </resources>

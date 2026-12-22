@@ -69,6 +69,18 @@ internal object JadxProvision {
         |exec "${'$'}JAVA_HOME/bin/java" "${'$'}@"
         |""".trimMargin()
 
+    /**
+     * The status line under the toggle, derived from the live state every
+     * render. The old install-result message said "Enable it" forever, even
+     * with the toggle on, because it was stored text, not state.
+     */
+    fun statusText(version: String?, enabled: Boolean, running: Boolean): String = when {
+        version == null -> "Not installed. Install it, then enable to expose JADX tools in Code chats."
+        enabled && running -> "Enabled. The JADX server is running; its tools are available in Code chats."
+        enabled -> "Enabled. JADX tools are available for the next Code run; the server starts on demand."
+        else -> "APK Analysis $version installed. Enable it to expose JADX tools in Code chats."
+    }
+
     fun capOutput(text: String): String =
         if (text.length <= MAX_OUTPUT_CHARS) text
         else text.take(MAX_OUTPUT_CHARS) + "\n[output truncated at $MAX_OUTPUT_CHARS chars]"
@@ -88,6 +100,7 @@ internal object JadxProvision {
 
 data class JadxState(
     val version: String? = null,
+    val running: Boolean = false,
     val busy: Boolean = false,
     val action: String? = null,
     val message: String? = null,
@@ -122,7 +135,7 @@ class JadxManager(private val linuxEnv: LinuxEnvironmentManager) {
         else mcp.tools(workspace) { enabled() && isAvailable(workspace) }
 
     suspend fun refresh(): JadxState {
-        val next = _state.value.copy(version = installedVersion())
+        val next = _state.value.copy(version = installedVersion(), running = mcp.isRunning())
         _state.value = next
         return next
     }
@@ -157,7 +170,7 @@ class JadxManager(private val linuxEnv: LinuxEnvironmentManager) {
         }
         linuxEnv.ensureShims(force = true)
         linuxEnv.invalidateExternalToolDeploy()
-        "APK Analysis ${JadxProvision.VERSION} installed. Enable it to expose JADX tools in Code chats."
+        "APK Analysis ${JadxProvision.VERSION} installed."
     }
 
     suspend fun uninstall(): JadxState = busy("Removing APK Analysis") {
@@ -175,12 +188,12 @@ class JadxManager(private val linuxEnv: LinuxEnvironmentManager) {
         _state.value = _state.value.copy(busy = true, action = action, message = null, failed = false)
         return try {
             val message = mcp.paused { block() }
-            JadxState(version = installedVersion(), message = message).also { _state.value = it }
+            JadxState(version = installedVersion(), running = mcp.isRunning(), message = message).also { _state.value = it }
         } catch (e: kotlinx.coroutines.CancellationException) {
             _state.value = _state.value.copy(busy = false, action = null)
             throw e
         } catch (e: Exception) {
-            JadxState(version = installedVersion(), message = e.message ?: "APK Analysis failed.", failed = true)
+            JadxState(version = installedVersion(), running = mcp.isRunning(), message = e.message ?: "APK Analysis failed.", failed = true)
                 .also { _state.value = it }
         }
     }
@@ -228,6 +241,8 @@ internal class JadxMcp(private val linuxEnv: LinuxEnvironmentManager) {
         connection = null
         root = null
     }
+
+    fun isRunning(): Boolean = connection?.isAlive == true
 
     suspend fun shutdown() = mutex.withLock {
         idleJob?.cancel()

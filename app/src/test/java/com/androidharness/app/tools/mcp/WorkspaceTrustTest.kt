@@ -103,4 +103,25 @@ class WorkspaceTrustTest {
         assertNotEquals(WorkspaceTrust.fingerprint(items()), WorkspaceTrust.fingerprint(items(changed)))
         assertEquals(WorkspaceTrust.fingerprint(items()), WorkspaceTrust.fingerprint(items(config.copy(trustPayload = "docs"))))
     }
+
+    @Test
+    fun `plugin whose only surface is its server merges into the server row`() {
+        val server = TrustPrompt(
+            TrustItem("server:episodic", TrustItemKind.SERVER, "episodic-memory", "h1",
+                "Plugin episodic-memory \u00b7 npx -y episodic-memory"),
+            TrustItemState.APPROVED,
+        )
+        val plugin = TrustPrompt(
+            TrustItem("plugin:episodic-memory", TrustItemKind.PLUGIN, "episodic-memory", "h2", ""),
+            TrustItemState.APPROVED,
+        )
+        val hooked = TrustPrompt(
+            TrustItem("plugin:lint", TrustItemKind.PLUGIN, "lint", "h3", "tool.before"),
+            TrustItemState.APPROVED,
+        )
+        val groups = WorkspaceTrust.displayGroups(listOf(server, plugin, hooked))
+        assertEquals(2, groups.size)
+        assertEquals(listOf("server:episodic", "plugin:episodic-memory"), groups[0].map { it.item.key })
+        assertEquals(listOf("plugin:lint"), groups[1].map { it.item.key })
+    }
 }

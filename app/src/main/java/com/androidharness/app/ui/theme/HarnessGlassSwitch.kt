@@ -43,8 +43,20 @@ internal fun HarnessGlassSwitch(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var drag by remember { mutableFloatStateOf(0f) }
     val position by animateDpAsState(if (checked) 26.dp else 2.dp, defaultSpatialSpec(), label = "glass switch thumb")
-    val track = if (checked) colors.checkedTrackColor else colors.uncheckedTrackColor
-    val thumb = if (checked) colors.checkedThumbColor else colors.uncheckedThumbColor
+    // Disabled colours are honoured, and a checked switch is never faded:
+    // grey-with-a-check reads as off while the row says on.
+    val track = when {
+        checked && enabled -> colors.checkedTrackColor
+        checked -> colors.disabledCheckedTrackColor
+        enabled -> colors.uncheckedTrackColor
+        else -> colors.disabledUncheckedTrackColor
+    }
+    val thumb = when {
+        checked && enabled -> colors.checkedThumbColor
+        checked -> colors.disabledCheckedThumbColor
+        enabled -> colors.uncheckedThumbColor
+        else -> colors.disabledUncheckedThumbColor
+    }
     val behavior = if (onCheckedChange == null) Modifier else Modifier
         .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
         .draggable(rememberDraggableState { drag += if (rtl) -it else it }, Orientation.Horizontal,
@@ -54,7 +66,7 @@ internal fun HarnessGlassSwitch(
                 drag = 0f
             })
     Box(modifier.minimumInteractiveComponentSize().then(behavior), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(52.dp, 32.dp).alpha(if (enabled) 1f else .38f).harnessGlass(track, CircleShape)) {
+        Box(Modifier.size(52.dp, 32.dp).alpha(if (enabled || checked) 1f else .38f).harnessGlass(track, CircleShape)) {
             val offset = (position + with(density) { drag.toDp() }).coerceIn(2.dp, 26.dp)
             Box(Modifier.offset(x = offset, y = 4.dp).size(24.dp).harnessGlass(thumb, CircleShape)
                 .background(thumb.copy(alpha = .42f), CircleShape), contentAlignment = Alignment.Center) {

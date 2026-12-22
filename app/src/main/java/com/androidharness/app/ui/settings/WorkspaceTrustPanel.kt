@@ -17,6 +17,7 @@ import com.androidharness.app.tools.mcp.TrustItemHealth
 import com.androidharness.app.tools.mcp.TrustItemKind
 import com.androidharness.app.tools.mcp.TrustItemState
 import com.androidharness.app.tools.mcp.TrustPrompt
+import com.androidharness.app.tools.mcp.WorkspaceTrust
 import com.androidharness.app.tools.mcp.WorkspaceTrustMode
 import com.androidharness.app.ui.common.OutlinedButton
 import com.androidharness.app.ui.common.TextButton
@@ -89,12 +90,18 @@ internal fun WorkspaceTrustPanel(
             val asking = mode == WorkspaceTrustMode.ASK_CHANGES || mode == WorkspaceTrustMode.ASK_NEW
             Text(stringResource(if (asking) R.string.trust_items_hint else R.string.trust_items_mode_note),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            items.forEach { prompt ->
-                val allowed = prompt.state == TrustItemState.APPROVED
+            // A plugin whose only surface is its server merges into that
+            // server's row; the toggle sets both approvals.
+            WorkspaceTrust.displayGroups(items).forEach { group ->
+                val prompt = group.first()
+                val allowed = group.all { it.state == TrustItemState.APPROVED }
+                val groupHealth = group.firstNotNullOfOrNull { health[it.item.key] }
                 Column(Modifier.fillMaxWidth()) {
                     Row(
                         Modifier.fillMaxWidth()
-                            .toggleable(value = allowed, enabled = enabled && asking, role = Role.Switch) { onItem(prompt.item.key, it) }
+                            .toggleable(value = allowed, enabled = enabled && asking, role = Role.Switch) { on ->
+                                group.forEach { onItem(it.item.key, on) }
+                            }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -102,11 +109,11 @@ internal fun WorkspaceTrustPanel(
                             Text(prompt.item.name, style = MaterialTheme.typography.titleSmall)
                             Row(verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(trustItemSummary(prompt), style = MaterialTheme.typography.labelMedium,
+                                Text(trustItemSummary(prompt) + if (group.size > 1) " + " + stringResource(R.string.trust_kind_plugin) else "", style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (allowed) androidx.compose.ui.text.font.FontWeight.SemiBold else null,
                                     color = if (allowed || prompt.state == TrustItemState.NEW || prompt.state == TrustItemState.CHANGED)
                                         MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                                health[prompt.item.key]?.let { itemHealth ->
+                                groupHealth?.let { itemHealth ->
                                     Surface(shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
                                         color = if (itemHealth.kind == TrustHealthKind.UNSUPPORTED)
                                             MaterialTheme.colorScheme.errorContainer
@@ -125,7 +132,7 @@ internal fun WorkspaceTrustPanel(
                             if (prompt.item.detail.isNotBlank()) Text(prompt.item.detail, style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 3,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            health[prompt.item.key]?.let { itemHealth ->
+                            groupHealth?.let { itemHealth ->
                                 Text(itemHealth.reason, style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error, maxLines = 6,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)

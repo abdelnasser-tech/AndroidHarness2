@@ -171,4 +171,6 @@
     <string name="pm_tool_install">"I-install"</string>
     <string name="pm_tool_reinstall">"I-install muli"</string>
     <string name="pm_tool_installing">"Ini-install ang %1$s"</string>
+    <string name="pm_updating">Ina-update ang mga plugin…</string>
+    <string name="pm_update_running">May tumatakbo nang ibang update ng plugin. Susubukan ulit ito kapag natapos iyon.</string>
 </resources>

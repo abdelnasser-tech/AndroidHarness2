@@ -96,4 +96,16 @@ class McpProvisioningTest {
         assertEquals("The server could not start.", McpProvisioning.humanError("  "))
         assertEquals("The server could not start.", McpProvisioning.humanError(null))
     }
+
+    @Test fun `git exit 128 keeps the fatal cause, not the bare code`() {
+        val raw = "MCP server 'x' disconnected: exit code 128: " +
+            "fatal: could not create work tree dir '/cache/_cacache/tmp/git-clone1': Permission denied | " +
+            "npm error code 128 | npm error A complete log of this run can be found in: /x-debug-0.log"
+        val human = McpProvisioning.humanError(raw)
+        assertTrue(human, human.contains("could not write its download cache"))
+        assertFalse(human, human.contains("debug-0.log"))
+        val bare = McpProvisioning.humanError("disconnected: exit code 128")
+        assertTrue(bare, bare.contains("gave no reason"))
+        assertTrue(bare, bare.contains("Terminal and environment"))
+    }
 }

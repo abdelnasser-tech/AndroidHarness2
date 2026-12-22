@@ -168,4 +168,6 @@
     <string name="pm_tool_install">Pasang</string>
     <string name="pm_tool_reinstall">Pasang lagi</string>
     <string name="pm_tool_installing">Memasang %1$s</string>
+    <string name="pm_updating">Memperbarui plugin…</string>
+    <string name="pm_update_running">Pembaruan plugin lain sudah berjalan. Pembaruan ini akan dicoba lagi setelah selesai.</string>
 </resources>

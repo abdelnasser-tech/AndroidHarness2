@@ -171,4 +171,6 @@
     <string name="pm_tool_install">نصب</string>
     <string name="pm_tool_reinstall">نصب دوباره</string>
     <string name="pm_tool_installing">در حال نصب %1$s</string>
+    <string name="pm_updating">در حال به‌روزرسانی افزونه‌ها…</string>
+    <string name="pm_update_running">به‌روزرسانی دیگری از افزونه در حال اجراست. پس از پایان آن، این مورد دوباره تلاش می‌شود.</string>
 </resources>

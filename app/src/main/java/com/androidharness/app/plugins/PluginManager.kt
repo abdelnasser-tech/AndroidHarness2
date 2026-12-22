@@ -86,6 +86,13 @@ class PluginManager(
 
     private val autoUpdateMutex = kotlinx.coroutines.sync.Mutex()
 
+    companion object {
+        /** How long a foreground pass waits for a background pass before giving up instead of freezing the UI. */
+        const val AUTO_UPDATE_LOCK_WAIT_MS = 90_000L
+        /** One plugin's whole resolve, download and install; past this it is a recorded failure, not a hang. */
+        const val AUTO_UPDATE_PLUGIN_TIMEOUT_MS = 10 * 60_000L
+    }
+
     /**
      * Updates every plugin whose own automatic-update toggle is on, global and
      * project alike, enabled or not, at most once per [every] unless [force]
@@ -103,8 +110,14 @@ class PluginManager(
         onlyIds: Set<String>? = null,
         waitForLock: Boolean = false,
     ): PluginAutoUpdateResult {
-        if (waitForLock) autoUpdateMutex.lock()
-        else if (!autoUpdateMutex.tryLock()) return PluginAutoUpdateResult(skippedBusy = true)
+        // Bounded wait: a background pass stuck on a slow source used to
+        // hold this lock while the Plugins screen waited with every
+        // control greyed out and no way to cancel. Giving up reports
+        // skippedBusy, which the screen now says out loud.
+        val locked = if (waitForLock) {
+            withTimeoutOrNull(AUTO_UPDATE_LOCK_WAIT_MS) { autoUpdateMutex.lock(); true } ?: false
+        } else autoUpdateMutex.tryLock()
+        if (!locked) return PluginAutoUpdateResult(skippedBusy = true)
         try {
             val now = System.currentTimeMillis()
             val due = PluginAutoUpdatePolicy.due(
@@ -116,6 +129,7 @@ class PluginManager(
             for (record in due) {
                 var completed = false
                 try {
+                  withTimeout(AUTO_UPDATE_PLUGIN_TIMEOUT_MS) {
                     // An exact-version install pin resolves to itself
                     // forever; track the moving target instead.
                     val updateOrigin = PluginAutoUpdatePolicy.updateOrigin(record.origin)
@@ -146,6 +160,18 @@ class PluginManager(
                         withContext(Dispatchers.IO) { runCatching { store.markCurrent(record.id, latest.revision) } }
                     }
                     completed = true
+                  }
+                } catch (e: TimeoutCancellationException) {
+                    // A parent cancel also lands here; only a timeout of
+                    // this plugin alone becomes a recorded failure.
+                    if (!currentCoroutineContext().isActive) throw e
+                    val message = "Update timed out after ${AUTO_UPDATE_PLUGIN_TIMEOUT_MS / 60_000} minutes. " +
+                        "The installed version still works; retry from Plugins."
+                    failures += record.name to message
+                    completed = true
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { store.setUpdateFailure(record.id, message) }
+                    }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
                     val message = e.message ?: "Update failed."
