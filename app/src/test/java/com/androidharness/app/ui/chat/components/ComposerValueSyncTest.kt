@@ -139,18 +139,20 @@ class ComposerValueSyncTest {
         assertFalse(sync.onCallerValue(value(expanded, cursor = 0)))
     }
 
-    @Test fun `clipboard shortcut text replaces composing word`() {
-        val next = replacedComposerValue(
-            value("Osm", composition = TextRange(0, 3)),
-            "Create a USMLE Step 1 illustration.",
-        )
-        assertEquals("Create a USMLE Step 1 illustration.", next.text)
-        assertEquals(next.text.length, next.selection.start)
-        val mid = replacedComposerValue(
-            TextFieldValue("hi Osm there", TextRange(6), TextRange(3, 6)),
-            "expanded",
-        )
-        assertEquals("hi expanded there", mid.text)
+    @Test fun `no rich content receiver under yandex so shortcut phrase is offered`() {
+        // The receiver advertises */* acceptance; Yandex then fills the
+        // suggestion strip with rich-content chips and never offers its
+        // saved-clip shortcut phrase. Plain editor under Yandex only.
+        assertFalse(composerContentReceiverEnabled(yandexIme = true))
+        assertTrue(composerContentReceiverEnabled(yandexIme = false))
+    }
+
+    @Test fun `expanded editor does not echo composition only changes`() {
+        val base = value("uyi", composition = TextRange(0, 3))
+        assertFalse(editorValueChanged(base, value("uyi")))
+        assertFalse(editorValueChanged(base, value("uyi", composition = TextRange(0, 3))))
+        assertTrue(editorValueChanged(base, value("uyi ")))
+        assertTrue(editorValueChanged(base, value("uyi", cursor = 1)))
     }
 
     @Test fun `yandex ime detection is package scoped`() {

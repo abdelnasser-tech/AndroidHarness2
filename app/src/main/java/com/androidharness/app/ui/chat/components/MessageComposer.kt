@@ -82,6 +82,7 @@ import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
 import android.provider.Settings
 import androidx.compose.foundation.content.hasMediaType
+import androidx.compose.foundation.content.ReceiveContentListener
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -248,13 +249,18 @@ internal fun MessageComposer(
     val haptics = LocalHapticFeedback.current
     var focused by remember { mutableStateOf(false) }
     var editorExpanded by remember { mutableStateOf(false) }
-    // Rich-content (image) advertisement is withheld from Yandex Keyboard:
-    // on device its strip showed an Image chip where next-word suggestions
-    // belong (#127). Plausible mechanism, not proven: advertising image
-    // content may make Yandex offer rich content instead of suggestions.
-    // Tradeoff is narrow: image paste from the Yandex keyboard itself is
-    // off, the attach button still works, other keyboards are unchanged.
-    // Re-read on focus change so switching keyboards takes effect.
+    // No rich-content receiver at all under Yandex Keyboard. Its saved-clip
+    // shortcuts are suggestion-strip items: typing the shortcut should offer
+    // the phrase in the strip, and tapping it commits plain text. A
+    // contentReceiver advertises that this field accepts any content type
+    // (Compose passes */* with no pre-filtering), and on device Yandex then
+    // put an Image chip in the strip where suggestions belong (#127) and
+    // never offered the shortcut phrase, while dictionary suggestions still
+    // showed. Presenting a plain text editor, like other chat apps, lets
+    // Yandex offer and commit the clip as text. Tradeoff is narrow: image
+    // paste from the Yandex keyboard itself is off, the attach button still
+    // works, other keyboards are unchanged. Re-read on focus change so
+    // switching keyboards takes effect.
     val currentImeId = remember(focused) {
         runCatching {
             Settings.Secure.getString(uiContext.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
@@ -318,6 +324,27 @@ internal fun MessageComposer(
                 // would fight the keyboard for its own composing region.
                 if (sync.onFieldValue(next)) latestOnValueChange(next)
             }
+    }
+
+    // One stable receiver identity for the life of the field. A fresh
+    // listener lambda on every recomposition churns the modifier node while
+    // the IME session is live; the refs below keep it reading current values
+    // without changing identity. Not attached at all under Yandex (above).
+    val latestRichContentEnabled by rememberUpdatedState(richContentEnabled)
+    val latestOnPasteImages by rememberUpdatedState(onPasteImages)
+    val receiveContentListener = remember {
+        ReceiveContentListener { content ->
+            when {
+                !latestRichContentEnabled -> content
+                !content.hasMediaType(MediaType.Image) -> content
+                else -> {
+                    val uris = mutableListOf<android.net.Uri>()
+                    val rest = content.consume { item -> item.uri?.also { uris += it } != null }
+                    if (uris.isNotEmpty()) latestOnPasteImages?.invoke(uris)
+                    rest
+                }
+            }
+        }
     }
 
     val isGroq = voiceEngine != AppSettings.VOICE_ENGINE_INBUILT
@@ -487,46 +514,13 @@ internal fun MessageComposer(
                             .onFocusChanged { focused = it.isFocused }
                             // Images from the keyboard (Gboard clipboard, stickers) or a long-press Paste
                             // become attachments; any text in the same clip still pastes as text.
-                            // Always receive content. Withholding the receiver from
-                            // Yandex also withheld the clipboard channel its saved
-                            // shortcut clips insert through, so expansions silently
-                            // did nothing while dictionary suggestions worked. For
-                            // Yandex, consume text clips and insert them replacing
-                            // the composing shortcut word; images are left alone.
-                            .contentReceiver { content ->
-                                when {
-                                    yandexIme -> {
-                                        var inserted = false
-                                        val rest = content.consume { item ->
-                                            val clipText = item.text?.toString()
-                                                ?: runCatching { item.coerceToText(uiContext)?.toString() }.getOrNull()
-                                            if (clipText.isNullOrEmpty()) false else {
-                                                val current = TextFieldValue(
-                                                    fieldState.text.toString(),
-                                                    fieldState.selection,
-                                                    fieldState.composition,
-                                                )
-                                                val next = replacedComposerValue(current, clipText)
-                                                fieldState.edit {
-                                                    replace(0, length, next.text)
-                                                    selection = next.selection
-                                                }
-                                                inserted = true
-                                                true
-                                            }
-                                        }
-                                        if (inserted) rest else content
-                                    }
-                                    !richContentEnabled -> content
-                                    !content.hasMediaType(MediaType.Image) -> content
-                                    else -> {
-                                        val uris = mutableListOf<android.net.Uri>()
-                                        val rest = content.consume { item -> item.uri?.also { uris += it } != null }
-                                        if (uris.isNotEmpty()) onPasteImages?.invoke(uris)
-                                        rest
-                                    }
-                                }
-                            }
+                            // Under Yandex there is deliberately no receiver: see the
+                            // plain-editor note where yandexIme is computed.
+                            .then(
+                                if (composerContentReceiverEnabled(yandexIme)) {
+                                    Modifier.contentReceiver(receiveContentListener)
+                                } else Modifier
+                            )
                             .onPreviewKeyEvent { event ->
                                 if (desktopInput && !event.isCtrlPressed && event.key == Key.Tab) {
                                     if (event.type == KeyEventType.KeyDown) focusManager.moveFocus(
@@ -889,8 +883,18 @@ private fun ExpandedComposerEditor(
     val editorState = rememberTextFieldState(value.text, value.selection)
     val latestOnValueChange by rememberUpdatedState(onValueChange)
     LaunchedEffect(editorState) {
+        // Composition-only changes stay with the IME, exactly as in the main
+        // composer: echoing them to the caller makes the main field treat
+        // them as external edits and push its buffer back, fighting the
+        // keyboard for its composing region while a shortcut is typed.
+        var lastSent = value
         snapshotFlow { TextFieldValue(editorState.text.toString(), editorState.selection, editorState.composition) }
-            .collect { next -> latestOnValueChange(next) }
+            .collect { next ->
+                if (editorValueChanged(lastSent, next)) {
+                    lastSent = next
+                    latestOnValueChange(next)
+                }
+            }
     }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -1772,6 +1776,19 @@ internal fun isYandexIme(imeId: String?): Boolean =
     imeId?.substringBefore('/')?.contains("yandex", ignoreCase = true) == true
 
 /**
+ * Whether the composer attaches its rich-content receiver. Never under
+ * Yandex: the receiver advertises */* content acceptance, Yandex answers
+ * with rich-content chips in the suggestion strip instead of its saved-clip
+ * shortcut phrase, and the shortcut is never offered. A plain editor gets
+ * the phrase offered in the strip and committed as plain text.
+ */
+internal fun composerContentReceiverEnabled(yandexIme: Boolean): Boolean = !yandexIme
+
+/** True when an expanded-editor value carries a text or selection change. */
+internal fun editorValueChanged(previous: TextFieldValue, next: TextFieldValue): Boolean =
+    previous.text != next.text || previous.selection != next.selection
+
+/**
  * Tells apart the three kinds of value the composer sync can see, so an IME
  * commit is never overwritten by a stale caller value (#127).
  *
@@ -1791,18 +1808,6 @@ internal fun isYandexIme(imeId: String?): Boolean =
  * [lastSent] marks echoes of our own edits so they are never pushed back in.
  * Composition is deliberately not compared: it belongs to the IME.
  */
-/**
- * Value after inserting [insert] over the composing region (the shortcut
- * word Yandex is expanding) or, without composition, over the selection.
- */
-internal fun replacedComposerValue(current: TextFieldValue, insert: String): TextFieldValue {
-    val range = current.composition ?: current.selection
-    val start = range.start.coerceIn(0, current.text.length)
-    val end = range.end.coerceIn(start, current.text.length)
-    val text = current.text.replaceRange(start, end, insert)
-    return TextFieldValue(text, TextRange(start + insert.length))
-}
-
 internal class ComposerValueSync(initial: TextFieldValue) {
     private var lastSeenCaller: TextFieldValue = initial
     private var lastSent: TextFieldValue = initial
