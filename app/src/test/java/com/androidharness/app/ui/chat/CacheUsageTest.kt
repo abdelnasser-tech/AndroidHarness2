@@ -483,7 +483,7 @@ class CacheUsageTest {
             firstDiff = "firstRequestRestart+system[1]", cacheClass = "main")
         assertEquals(listOf("system"), cacheProblemKinds(systemChange))
         val systemReason = cacheMissReason(systemChange, force = true)!!
-        assertTrue(systemReason.contains("System prefix changed"))
+        assertTrue(systemReason.contains("system prefix changed at system[1]"))
         assertFalse(systemReason.contains("idle eviction"))
         val routingChange = row(399008, 394484).copy(
             firstDiff = "firstRequestProviderSwitch+key", cacheClass = "main")
