@@ -2773,7 +2773,8 @@ class ChatViewModel(
                 val messageTokens = snapshot.history.map { message ->
                     com.androidharness.app.agent.ContextEstimator.estimate(
                         com.androidharness.app.agent.ContextEstimator.messageChars(message),
-                        maxOf(message.images.size, message.imageData.size) * 1_024, 4.0, null, "")
+                        com.androidharness.app.agent.ContextEstimator
+                            .presentImages(message) * 1_024, 4.0, null, "")
                 }
                 var retained = com.androidharness.app.agent.AutoCompaction.retainedCount(
                     messageTokens, snapshot.history.map { it.role }, retainedBudget)

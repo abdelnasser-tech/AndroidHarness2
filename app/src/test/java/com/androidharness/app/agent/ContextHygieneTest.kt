@@ -367,7 +367,12 @@ class ContextHygieneTest {
         val history = (1..10).map { imgTool(it) }
         val out = ContextHygiene.shrinkToolResults(history,
             imagePressure = ContextHygiene.ImagePressure(hardMaxImages = 4))
-        assertEquals(4, out.sumOf { ContextEstimator.presentImages(it) })
+        // Crossing the cap batches down to three quarters of it (3),
+        // and only those surviving images cost the allowance: the
+        // seven evicted stamped refs cost nothing.
+        assertEquals(3, out.sumOf { it.imageData.size })
+        assertEquals(out.sumOf { it.imageData.size },
+            out.sumOf { ContextEstimator.presentImages(it) })
         // Unresolved DB history still counts its unstamped refs.
         val unresolved = history.map { it.copy(imageData = emptyList()) }
         assertEquals(10, unresolved.sumOf { ContextEstimator.presentImages(it) })
