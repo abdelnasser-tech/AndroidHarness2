@@ -408,7 +408,11 @@ internal fun cacheProblemKinds(row: UsageEventEntity, previousMainCached: Long? 
             else -> kinds += "history"
         }
     }
-    if (row.cachedTokens <= 0 && "firstRequestNewChat" !in components) kinds += "cold"
+    // Auxiliary classes run under their own prefix, so a cold aux row
+    // (vision, subagent) is expected; cold is a problem on main rows
+    // and on compaction, which replays the main prefix when warm.
+    if (row.cachedTokens <= 0 && "firstRequestNewChat" !in components &&
+        (isMainCacheRow(row) || row.cacheClass == "compaction")) kinds += "cold"
     // Append-only cached tokens should not fall versus the previous main
     // request; allow cache-block rounding at the tail (the larger of
     // 2,048 tokens or 1 percent of the previous cached count) before
