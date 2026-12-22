@@ -361,7 +361,7 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
         ensureGlobal()
         if (!isEnabled(sessionId)) return null
         val viewer = viewer(sessionId)
-        val available = dao.activeMemories(null).filter { viewer.sees(it) }
+        val available = dao.activeMemories().filter { viewer.sees(it) }
         val block = MemoryPrompt.build(available, maxChars = maxChars, query = query)
         if (block.text.isBlank()) return null
         onUsed(block.supplied)
@@ -759,7 +759,7 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
         check(isEnabled(sessionId)) { "Memory is off for this conversation." }
         ensureGlobal()
         val viewer = viewer(sessionId)
-        val entry = dao.activeMemories(null).firstOrNull { it.id == id && viewer.sees(it) }
+        val entry = dao.activeMemories().firstOrNull { it.id == id && viewer.sees(it) }
             ?: error("This memory is not available here. Recall current memories first.")
         dao.markMemoriesUsed(listOf(entry.id), System.currentTimeMillis())
         return entry
@@ -770,7 +770,7 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
         check(isEnabled(sessionId)) { "Memory is off for this conversation." }
         ensureGlobal()
         val viewer = viewer(sessionId)
-        val active = dao.activeMemories(null).filter { viewer.sees(it) }
+        val active = dao.activeMemories().filter { viewer.sees(it) }
         val inFolder = folder?.takeIf { it.isNotBlank() }?.let { name ->
             val builtIn = MemoryFolders.builtIn(name)
             active.filter { if (builtIn != null) it.folder == null && it.category == builtIn.name else MemoryFolders.same(it.folder, name) }
