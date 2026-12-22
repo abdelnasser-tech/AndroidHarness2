@@ -59,7 +59,7 @@ internal fun ChatMemoryReceipt(messages: List<ChatMessage>, container: AppContai
                         Column(Modifier.fillMaxWidth().clickable(enabled = !busy && !saving) { editing = memory; error = null }
                             .padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                Text(stringResource(com.androidharness.app.R.string.settings_memory_global)), modifier = Modifier.weight(1f),
+                                Text(stringResource(com.androidharness.app.R.string.settings_memory_global), modifier = Modifier.weight(1f),
                                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                                 TextButton(enabled = !busy && !saving, onClick = { editing = memory; error = null }) {
                                     Text(stringResource(R.string.settings_memory_edit_title))

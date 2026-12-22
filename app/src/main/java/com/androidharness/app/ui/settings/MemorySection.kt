@@ -263,7 +263,6 @@ internal fun MemoryManagerSection(container: AppContainer) {
                 onApply = { text, mode -> container.memory.importMass(text, mode) },
                 onChanged = { selected = emptySet() },
             )
-            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 FilterChip(selected = statusFilter == MemoryStatusFilter.ALL,
                     onClick = { statusFilter = MemoryStatusFilter.ALL },
@@ -726,7 +725,6 @@ internal fun MemoryEditDialog(
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
                 Text(stringResource(R.string.memory_folder_label), style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MemoryCategory.entries.forEach { option ->
@@ -768,7 +766,6 @@ internal fun MemoryEditDialog(
                     }
                     Switch(checked = triggerOnly && hasTriggers, enabled = enabled && hasTriggers, onCheckedChange = null)
                 }
-            }
             }
         },
         confirmButton = {
