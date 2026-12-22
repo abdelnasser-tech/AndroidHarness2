@@ -1365,7 +1365,7 @@ class AgentEngine(
         val dynamicEphemeral = worldBookPlan.ephemeral.filter { injection ->
             injection.entryIds.any { worldBookPlan.reasons[it] != "always" }
         }
-        val worldBookTail = listOf(worldBookPlan.tail) + dynamicEphemeral.map { it.text }
+        val worldBookTail = (listOf(worldBookPlan.tail) + dynamicEphemeral.map { it.text })
             .filter { it.isNotBlank() }.joinToString("\n\n")
         val worldBookPlanStable = worldBookPlan.copy(
             ephemeral = worldBookPlan.ephemeral - dynamicEphemeral.toSet())
