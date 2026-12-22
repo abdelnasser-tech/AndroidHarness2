@@ -6,6 +6,7 @@ import com.androidharness.app.core.Role
 import com.androidharness.app.llm.CacheDiagnostics
 import com.androidharness.app.llm.ToolSchema
 import java.io.File
+import java.security.MessageDigest
 import java.util.Collections
 
 /**
@@ -55,6 +56,9 @@ object CachePrefixLogger {
 
     const val TAG = "CachePrefix"
 
+    /** Per-session snapshot files kept on disk, newest first. */
+    internal const val MAX_PERSISTED_SESSIONS = 256
+
     internal data class Snapshot(
         val sections: List<Pair<String, String>>,
         val toolsHash: String,
@@ -97,7 +101,7 @@ object CachePrefixLogger {
 
     private val slots: MutableMap<String, Slot> = Collections.synchronizedMap(
         object : LinkedHashMap<String, Slot>(16, 0.75f, true) {
-            override fun removeEldestEntry(eldest: Map.Entry<String, Slot>) = size > 64
+            override fun removeEldestEntry(eldest: Map.Entry<String, Slot>) = size > 128
         },
     )
     private val requestCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
@@ -107,23 +111,54 @@ object CachePrefixLogger {
     // the first request of a known chat is not mislabeled a brand-new
     // session. Section headings and message text never persist, only
     // truncated hashes. Keepalive snapshots never persist.
+    //
+    // One file per session under cache-prefix-snapshots/, not one shared
+    // TSV: the old single file capped at 32 sessions in memory, so any
+    // chat outside the 32 most recent main sessions (subagents and side
+    // chats count) lost its snapshot and its first request after an
+    // update read firstRequestNoSnapshot, hiding whether the prefix had
+    // changed while away. Per-session files bound at 256 on disk, load
+    // on demand, and a commit rewrites only its own session's row with
+    // fsync, so a kill mid-write cannot take other sessions with it.
     private val persisted: MutableMap<String, Snapshot> = Collections.synchronizedMap(
         object : LinkedHashMap<String, Snapshot>(16, 0.75f, true) {
-            override fun removeEldestEntry(eldest: Map.Entry<String, Snapshot>) = size > 32
+            override fun removeEldestEntry(eldest: Map.Entry<String, Snapshot>) = size > 128
         },
     )
-    @Volatile private var storeFile: File? = null
+    /** Session hashes already checked on disk this process; avoids a stat per round. */
+    private val diskChecked = Collections.synchronizedSet(mutableSetOf<String>())
+    @Volatile private var storeDir: File? = null
 
-    fun init(context: android.content.Context) {
-        val file = File(context.filesDir, "cache-prefix-snapshots.tsv")
-        storeFile = file
+    fun init(context: android.content.Context) = init(context.filesDir)
+
+    internal fun init(filesDir: File) {
+        val dir = File(filesDir, "cache-prefix-snapshots")
+        storeDir = dir
+        // Migrate the legacy shared TSV once: split it into per-session
+        // files, then delete it so a cleared session cannot resurrect
+        // from the stale copy on the next start.
+        val legacy = File(filesDir, "cache-prefix-snapshots.tsv")
         runCatching {
-            if (!file.exists()) return
-            file.readLines().take(64).forEach { line ->
-                val (sessionHash, snapshot) = decodePersisted(line) ?: return@forEach
+            if (!legacy.exists()) return
+            val rows = legacy.readLines().takeLast(MAX_PERSISTED_SESSIONS)
+                .mapNotNull { decodePersisted(it) }
+            rows.forEach { (sessionHash, snapshot) ->
                 persisted[sessionHash] = snapshot
+                diskChecked += sessionHash
+                writePersisted(sessionHash, snapshot)
             }
+            if (rows.isNotEmpty() || legacy.length() == 0L) legacy.delete()
         }
+    }
+
+    /** Test-only: drop every in-memory slot so the next prepare reloads from disk. */
+    internal fun resetMemoryForTest() {
+        synchronized(slots) { slots.clear() }
+        requestCounts.clear()
+        lastDiffs.clear()
+        synchronized(persisted) { persisted.clear() }
+        diskChecked.clear()
+        storeDir = null
     }
 
     /**
@@ -178,17 +213,53 @@ object CachePrefixLogger {
         )
     }
 
-    private fun persist() {
-        val file = storeFile ?: return
+    private fun persistedFile(sessionHash: String): File? =
+        storeDir?.let { File(it, "$sessionHash.tsv") }
+
+    /** Persisted snapshot for [sessionHash], from memory or its disk file. */
+    private fun loadPersisted(sessionHash: String): Snapshot? {
+        synchronized(persisted) {
+            persisted.entries.firstOrNull { it.key == sessionHash }?.let { return it.value }
+        }
+        if (!diskChecked.add(sessionHash)) return null
+        val file = persistedFile(sessionHash) ?: return null
+        val snapshot = runCatching {
+            if (!file.exists()) return null
+            decodePersisted(file.readLines().firstOrNull() ?: return null)
+                ?.takeIf { it.first == sessionHash }?.second
+        }.getOrNull() ?: return null
+        persisted[sessionHash] = snapshot
+        return snapshot
+    }
+
+    /**
+     * Writes one session's snapshot atomically with fsync before rename,
+     * so an update install or process kill cannot leave a torn or
+     * missing row for a prefix that was actually sent. Prunes the
+     * directory to the newest [MAX_PERSISTED_SESSIONS] files, never the
+     * one just written.
+     */
+    private fun writePersisted(sessionHash: String, snap: Snapshot) {
+        val dir = storeDir ?: return
         runCatching {
-            val text = synchronized(persisted) {
-                persisted.entries.joinToString("\n") { (sessionHash, snap) ->
-                    encodePersisted(sessionHash, snap)
-                }
+            dir.mkdirs()
+            val target = File(dir, "$sessionHash.tsv")
+            val tmp = File(dir, "$sessionHash.tsv.tmp")
+            java.io.FileOutputStream(tmp).use { out ->
+                out.write(encodePersisted(sessionHash, snap).toByteArray(Charsets.UTF_8))
+                out.fd.sync()
             }
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            tmp.writeText(text)
-            tmp.renameTo(file)
+            if (!tmp.renameTo(target)) {
+                target.delete()
+                check(tmp.renameTo(target)) { "cache prefix snapshot rename failed" }
+            }
+            val files = dir.listFiles { f -> f.name.endsWith(".tsv") }?.toList().orEmpty()
+            if (files.size > MAX_PERSISTED_SESSIONS) {
+                files.filter { it != target }
+                    .sortedBy { it.lastModified() }
+                    .take(files.size - MAX_PERSISTED_SESSIONS)
+                    .forEach { it.delete() }
+            }
         }
     }
 
@@ -303,16 +374,18 @@ object CachePrefixLogger {
         val isKeepalive = key.endsWith("\u0000keepalive")
         val current = snapshot(systemPrompt, tools, messages, identity, hashes)
         val sessionHash = hash(sessionId)
+        // Load this session's persisted snapshot on demand, outside the
+        // slot lock: after a restart or update it is the only proof of
+        // what prefix was last sent, and it must be found even when the
+        // session was not among the most recent in memory.
+        val persistedSnapshot = loadPersisted(sessionHash)
         // Iterate instead of get(): the access-ordered maps would
         // otherwise reorder on a read, and prepare must not mutate.
-        val (slot, mainSlot, persistedSnapshot) = synchronized(slots) {
+        val (slot, mainSlot) = synchronized(slots) {
             val own = slots.entries.firstOrNull { it.key == key }?.value
             val main = slots.entries
                 .firstOrNull { it.key == slotKey(sessionId, "main") }?.value
-            val persistedSnap = synchronized(persisted) {
-                persisted.entries.firstOrNull { it.key == sessionHash }?.value
-            }
-            Triple(own, main, persistedSnap)
+            own to main
         }
         val baseline: Snapshot?
         val firstBaseline: Snapshot?
@@ -456,9 +529,12 @@ object CachePrefixLogger {
             }
             lastDiffs[pending.key] = pending.label
             persistMain = pending.isMain
-            if (persistMain) persisted[pending.sessionHash] = pending.current
+            if (persistMain) {
+                persisted[pending.sessionHash] = pending.current
+                diskChecked += pending.sessionHash
+            }
         }
-        if (persistMain) persist()
+        if (persistMain) writePersisted(pending.sessionHash, pending.current)
         pending.logLine(requestNumber)?.let { Log.d(TAG, it) }
         return pending.label
     }
@@ -494,8 +570,10 @@ object CachePrefixLogger {
         synchronized(slots) { slots.keys.removeIf { it.startsWith(sessionId + "\u0000") } }
         requestCounts.keys.removeIf { it.startsWith(sessionId + "\u0000") }
         lastDiffs.keys.removeIf { it.startsWith(sessionId + "\u0000") }
-        persisted.remove(hash(sessionId))
-        persist()
+        val sessionHash = hash(sessionId)
+        persisted.remove(sessionHash)
+        diskChecked.remove(sessionHash)
+        runCatching { persistedFile(sessionHash)?.delete() }
     }
 
     /**
@@ -553,7 +631,16 @@ object CachePrefixLogger {
      * contribute mime, base64 length, and a hash of the data, so an
      * evicted or swapped image diffs even when the text is unchanged.
      */
-    private fun messageHash(m: ChatMessage): String = hash(buildString {
+    private fun messageHash(m: ChatMessage): String {
+        // Incremental digest over the same length-prefixed field bytes the
+        // old buildString produced, without copying every message text,
+        // tool argument, and image into a second giant string per request.
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun field(value: String?) {
+            digest.update("${value?.length ?: -1}:".toByteArray(Charsets.UTF_8))
+            if (value != null) digest.updateUtf8(value)
+            digest.update(';'.code.toByte())
+        }
         field(m.role.name)
         field(m.ephemeral.toString())
         field(m.text)
@@ -578,12 +665,24 @@ object CachePrefixLogger {
             field(data.base64.length.toString())
             field(hash(data.base64))
         }
-    })
+        return digest.digest().joinToString("") { "%02x".format(it) }.take(16)
+    }
 
     private fun StringBuilder.field(value: String?) {
         append(value?.length ?: -1).append(':')
         if (value != null) append(value)
         append(';')
+    }
+
+    /** Feeds [value] as UTF-8 in chunks, never splitting a surrogate pair. */
+    private fun MessageDigest.updateUtf8(value: String) {
+        var start = 0
+        while (start < value.length) {
+            var end = minOf(start + 8192, value.length)
+            if (end < value.length && value[end - 1].isHighSurrogate()) end--
+            update(value.substring(start, end).toByteArray(Charsets.UTF_8))
+            start = end
+        }
     }
 
     /**
@@ -784,7 +883,11 @@ object CachePrefixLogger {
             com.androidharness.app.llm.canonicalEndpoint(parts[1]) + "|" + parts[2]
     }
 
-    private fun hash(text: String): String = FrozenSystemCache.sha256(text).take(16)
+    private fun hash(text: String): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.updateUtf8(text)
+        return digest.digest().joinToString("") { "%02x".format(it) }.take(16)
+    }
 
     private fun splitSections(system: String): List<Pair<String, String>> {
         val matches = Regex("^# .+", RegexOption.MULTILINE).findAll(system).toList()

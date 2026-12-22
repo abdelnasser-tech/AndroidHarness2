@@ -273,6 +273,24 @@ class HistoryCompactorTest {
         assertEquals(2, calls)
     }
 
+    @Test fun `summary inside accepted ceiling skips the compression pass`() = runBlocking {
+        var calls = 0
+        // 32k context: target 4,000, accepted 6,000. A 5,500-char summary
+        // overshot the old 5,000 trigger and paid a second cold pass even
+        // though it was already acceptable capped.
+        val result = compact(provider {
+            calls++
+            flowOf(StreamEvent.TextDelta("s".repeat(5_500)), StreamEvent.Done("stop"))
+        }, history = listOf(ChatMessage(role = Role.USER, text = "small history")))
+        assertEquals(5_500, result.length)
+        assertEquals(1, calls)
+        assertEquals(HistoryCompactor.acceptedSummaryChars(32_000),
+            HistoryCompactor.compressionTriggerChars(32_000))
+        // The prompt asks under target so routine overshoot stays accepted.
+        assertEquals(3_000, HistoryCompactor.summaryPromptChars(32_000))
+        assertEquals(12_000, HistoryCompactor.summaryPromptChars(1_000_000))
+    }
+
     @Test fun `summary still large after compression is accepted capped, not failed`() = runBlocking {
         var calls = 0
         val result = compact(provider {

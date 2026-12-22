@@ -423,7 +423,11 @@ class FrozenSystemCache(
     }
 
     companion object {
-        const val MAX_SESSIONS = 32
+        // 128, not 32: subagents and side chats each hold a session, and
+        // evicting a live chat's frozen bytes forces a rebuild that can
+        // diverge from the prefix the provider cached. Total bytes stay
+        // capped below, so the session bound is not the storage bound.
+        const val MAX_SESSIONS = 128
         const val MAX_ENTRIES_PER_SESSION = 8
         const val MAX_ENTRY_BYTES = 2L * 1024 * 1024
         const val MAX_TOTAL_BYTES = 32L * 1024 * 1024

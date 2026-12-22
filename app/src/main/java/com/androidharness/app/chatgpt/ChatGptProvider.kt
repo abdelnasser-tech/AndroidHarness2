@@ -8,8 +8,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.serialization.json.*
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
 class ChatGptProvider(
@@ -75,7 +73,7 @@ class ChatGptProvider(
                 // Never send an account token to an editable provider URL.
                 val request = Request.Builder().url(ChatGptProtocol.RESOURCE + "/responses")
                     .header("Authorization", "Bearer $access")
-                    .post(requestBody.toString().toRequestBody("application/json; charset=utf-8".toMediaType())).build()
+                    .post(requestBody.toStreamingRequestBody()).build()
                 try { ProviderFactory.sseJson(request, com.androidharness.app.llm.ProviderNetwork.client(client, config.id)).collect { element ->
                     if (completed || failed) return@collect
                     received = true

@@ -20,11 +20,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.TreeMap
 
 /** Anthropic /v1/messages streaming with tool_use / tool_result blocks. */
@@ -46,7 +44,7 @@ class AnthropicProvider(
         val request = buildRequest(
             config,
             apiKey,
-            body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()),
+            body.toStreamingRequestBody(),
             options.copy(cacheKey = PromptCachePolicy.effectiveSessionKey(options, systemPrompt, config.model)),
         )
 

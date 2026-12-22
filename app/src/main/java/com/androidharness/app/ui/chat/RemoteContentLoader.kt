@@ -41,7 +41,7 @@ internal data class RemoteImageFetch(
 internal object RemoteContentLoader {
     private const val MAX_IMAGE_BYTES = 8 * 1024 * 1024
     private const val MAX_IMAGE_EDGE = 1600
-    private const val MEMORY_CACHE_BYTES = 24 * 1024 * 1024
+    private const val MEMORY_CACHE_BYTES = 12 * 1024 * 1024
     private const val DISK_CACHE_BYTES = 32L * 1024 * 1024
     private const val MAX_PREVIEW_BYTES = 512 * 1024L
     private const val PREVIEW_TTL_MS = 24 * 60 * 60 * 1000L
@@ -59,6 +59,12 @@ internal object RemoteContentLoader {
     private val memory = object : LruCache<String, Bitmap>(MEMORY_CACHE_BYTES) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
+    /** Drops decoded bitmaps and previews under memory pressure. */
+    fun clearMemoryCache() {
+        memory.evictAll()
+        previews.clear()
+    }
+
     private data class CachedPreview(val value: LinkPreview, val at: Long)
     private val previews = ConcurrentHashMap<String, CachedPreview>()
 

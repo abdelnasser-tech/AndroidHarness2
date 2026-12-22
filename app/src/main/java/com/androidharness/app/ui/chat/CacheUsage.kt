@@ -164,20 +164,29 @@ private fun compactionMissReason(row: UsageEventEntity, components: List<String>
         else -> ""
     }
     val warmCold = components.firstOrNull { it in CacheDiagnostics.COMPACTION_LABELS }
+    // Zero cached is not "only the head": nothing hit, so the prefix
+    // diverged at or near the start, the routing key or parameters
+    // moved it to a cold backend, or the whole entry had evicted. A
+    // nonzero head hit is the shared system and tools surviving.
+    val served = if (row.cachedTokens <= 0) {
+        "the provider served nothing from cache, so the prefix diverged at or " +
+            "near the start, routing moved it to a cold backend, or the entry " +
+            "had fully evicted"
+    } else {
+        "the provider served only the shared head"
+    }
     val headline = when (warmCold) {
         "compactionWarm" ->
             "Warm compaction replayed the exact main prefix and routed with the main " +
-                "cache class, but the provider served only the head. Likely idle " +
-                "eviction or cold routing.$downgrade"
+                "cache class, but $served. Likely idle eviction or cold routing.$downgrade"
         "compactionWarmNoSnapshot" ->
-            "Warm compaction replayed the reconstructed main prefix and routed with " +
-                "the main cache class, but the provider served only the head. No " +
-                "persisted prefix snapshot survived to prove the prefix was unchanged, " +
-                "so it may have changed while away, or the cache evicted.$downgrade"
+            "Warm compaction replayed the main prefix and routed with the main " +
+                "cache class, but $served. No persisted prefix snapshot survived " +
+                "to prove the prefix was unchanged since the last request, so it " +
+                "may have changed while away, or the cache evicted.$downgrade"
         "compactionWarmPrefixChanged" ->
             "Warm compaction replayed the current main prefix, but that prefix had " +
-                "already changed since the last request, so only the shared head " +
-                "could hit.$downgrade"
+                "already changed since the last request, so $served.$downgrade"
         "compactionColdDifferentModel" ->
             "Cold compaction: the summary model differs from the main model, so it " +
                 "summarized from a transcript instead of replaying the main prefix.$downgrade"

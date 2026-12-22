@@ -566,7 +566,7 @@ private data class ToolCardDetails(val name: String, val raw: String, val argume
  * Bounded by bytes so a long browsing session cannot hold every screenshot.
  */
 internal object ToolImageMemory {
-    private val bitmaps = object : android.util.LruCache<String, Bitmap>(24 * 1024 * 1024) {
+    private val bitmaps = object : android.util.LruCache<String, Bitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
     private val ratios = java.util.concurrent.ConcurrentHashMap<String, Float>()
@@ -580,4 +580,7 @@ internal object ToolImageMemory {
         if (width > 0 && height > 0) ratios[name] = height.toFloat() / width
     }
     fun ratio(name: String): Float? = ratios[name]
+
+    /** Drops decoded screenshots under memory pressure; ratios stay, they are tiny. */
+    fun clear() = bitmaps.evictAll()
 }

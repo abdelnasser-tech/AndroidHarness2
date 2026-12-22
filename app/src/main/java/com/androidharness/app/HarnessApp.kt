@@ -91,12 +91,22 @@ class HarnessApp : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (::container.isInitialized && level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            // Synchronous, cheap cache drops first: a long chat reopening
+            // under pressure must not OOM before an IO coroutine runs.
+            container.sessions.clearMessageCache()
+            com.androidharness.app.ui.chat.RemoteContentLoader.clearMemoryCache()
+            com.androidharness.app.ui.chat.components.ToolImageMemory.clear()
             memoryScope.launch { container.localModels.releaseCachedModel() }
         }
     }
     override fun onLowMemory() {
         super.onLowMemory()
-        if (::container.isInitialized) memoryScope.launch { container.localModels.releaseCachedModel() }
+        if (::container.isInitialized) {
+            container.sessions.clearMessageCache()
+            com.androidharness.app.ui.chat.RemoteContentLoader.clearMemoryCache()
+            com.androidharness.app.ui.chat.components.ToolImageMemory.clear()
+            memoryScope.launch { container.localModels.releaseCachedModel() }
+        }
     }
 }
 

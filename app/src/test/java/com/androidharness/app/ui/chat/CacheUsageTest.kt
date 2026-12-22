@@ -179,7 +179,15 @@ class CacheUsageTest {
             cacheClass = "compaction", firstDiff = "compactionWarmNoSnapshot"))!!
         assertTrue(warm.contains("Warm compaction replayed"))
         assertTrue(warm.contains("No persisted prefix snapshot"))
+        assertTrue(warm.contains("only the shared head"))
         assertFalse(warm.contains("own cache class"))
+        // Zero cached is not a head hit: nothing served, so the wording
+        // must say divergence at the start, cold routing, or full eviction.
+        val zero = cacheMissReason(row(350000, 0).copy(
+            cacheClass = "compaction", firstDiff = "compactionWarmNoSnapshot"))!!
+        assertTrue(zero.contains("served nothing from cache"))
+        assertFalse(zero.contains("only the shared head"))
+        assertFalse(zero.contains("reconstructed"))
         val cold = cacheMissReason(row(5000, 0).copy(
             cacheClass = "compaction", firstDiff = "compactionColdDifferentModel"))!!
         assertTrue(cold.contains("summary model differs"))

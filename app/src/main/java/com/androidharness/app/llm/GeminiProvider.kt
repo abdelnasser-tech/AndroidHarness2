@@ -18,10 +18,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 
 /** Gemini streamGenerateContent with function calling.
  *
@@ -62,7 +60,7 @@ class GeminiProvider(
         val request = Request.Builder()
             .url(url)
             .header("x-goog-api-key", apiKey)
-            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .post(body.toStreamingRequestBody())
             .apply { ProviderHeaders.apply(this, config, options.debugAttempt, options.debugKeySlot, options.debugGroup, options.cacheKey) }
             .build()
 

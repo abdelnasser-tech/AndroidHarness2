@@ -400,7 +400,10 @@ class ToolSchemaSnapshotStore(
 
     companion object {
         const val FORMAT_VERSION = 1
-        const val MAX_SESSIONS = 64
+        // 128 sessions: evicting a live chat's attached schemas forces a
+        // rebuild from live candidates, rewriting the tool list before
+        // the history. Total bytes stay capped below.
+        const val MAX_SESSIONS = 128
         const val MAX_TOOLS = 1024
         const val MAX_FILE_BYTES = 4L * 1024 * 1024
         const val MAX_TOTAL_BYTES = 32L * 1024 * 1024

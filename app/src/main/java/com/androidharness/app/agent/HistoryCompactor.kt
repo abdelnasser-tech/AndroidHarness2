@@ -174,8 +174,23 @@ internal object HistoryCompactor {
     /** Accepted ceiling after the compression pass; close to the target, never a hard failure. */
     fun acceptedSummaryChars(maxContextTokens: Int): Int = summaryTargetChars(maxContextTokens) * 3 / 2
 
-    /** Above this a summary gets one compression pass. */
-    fun compressionTriggerChars(maxContextTokens: Int): Int = summaryTargetChars(maxContextTokens) * 5 / 4
+    /**
+     * Above this a summary gets one compression pass. The trigger is the
+     * accepted ceiling itself, not 5/4 of target: a summary between the
+     * two was already acceptable capped, yet still paid a second cold
+     * compression request to shrink it toward target. Only a summary
+     * too large to accept as-is earns the extra pass.
+     */
+    fun compressionTriggerChars(maxContextTokens: Int): Int = acceptedSummaryChars(maxContextTokens)
+
+    /**
+     * Length the prompt asks for: three quarters of target. Models
+     * overshoot a stated character budget routinely, and asking for the
+     * full target made the overshoot land past the compression trigger,
+     * buying a second cold pass. Asking under target keeps the usual
+     * overshoot inside what is accepted without compression.
+     */
+    fun summaryPromptChars(maxContextTokens: Int): Int = summaryTargetChars(maxContextTokens) * 3 / 4
 
     /**
      * Transcript chars per summary request, scaled to the summary model
@@ -244,7 +259,7 @@ internal object HistoryCompactor {
         /** Learned chars per token for the summary model; sizes transcript chunks. */
         charsPerToken: Double = 3.0,
     ): String = withContext(Dispatchers.IO) {
-        val targetChars = summaryTargetChars(maxContextTokens)
+        val targetChars = summaryPromptChars(maxContextTokens)
         val acceptedChars = acceptedSummaryChars(maxContextTokens)
         val hardSummaryChars = acceptedChars * 3
         val outputTokens = minOf(maxSummaryTokens ?: MAX_SUMMARY_TOKENS, MAX_SUMMARY_TOKENS, maxContextTokens / 8)

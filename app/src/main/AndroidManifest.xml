@@ -84,6 +84,7 @@
 
     <application
         android:name=".HarnessApp"
+        android:largeHeap="true"
         android:requestLegacyExternalStorage="true"
         android:allowBackup="true"
         android:fullBackupContent="@xml/backup_rules"

@@ -37,6 +37,7 @@ data class MessageHit(
 )
 
 internal const val MAX_PERSISTED_FIELD_CHARS = 250_000
+internal const val MAX_MESSAGE_CACHE_CHARS = 8_000_000
 
 /** Greeting the agent posts as the first message when Chat continues in Code. */
 internal const val CONTINUED_IN_CODE_PREFIX = "Continuing in Code."
@@ -97,8 +98,18 @@ class SessionRepository(
      * tool-call JSON of the ENTIRE session (O(n) per commit, O(n²) per run).
      * Bounded across open chats so browsing old history cannot retain it all.
      */
-    private val messageCache = object : LinkedHashMap<String, Pair<String, ChatMessage>>(128, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, ChatMessage>>?): Boolean = size > 512
+    private class CachedMessage(val toolCallsJson: String, val generationJson: String,
+        val message: ChatMessage, val weightChars: Int)
+    // Bounded by retained characters, not entry count: 512 entries of
+    // near-250k-char tool results would retain over 100M chars and OOM a
+    // 256MB heap on reopening a long chat. 8M chars is about 16MB.
+    private val messageCache = LinkedHashMap<String, CachedMessage>(128, 0.75f, true)
+    private var messageCacheChars = 0L
+
+    /** Drops decoded messages under memory pressure; rows re-decode on demand. */
+    fun clearMessageCache() = synchronized(messageCache) {
+        messageCache.clear()
+        messageCacheChars = 0
     }
 
     val sessions: Flow<List<SessionEntity>> = db.dao().sessionsFlow()
@@ -109,7 +120,14 @@ class SessionRepository(
             synchronized(messageCache) { if (messageCache.size > list.size) {
                 val liveIds = HashSet<String>(list.size * 2)
                 list.forEach { liveIds += it.id }
-                messageCache.keys.retainAll(liveIds)
+                val iterator = messageCache.entries.iterator()
+                while (iterator.hasNext()) {
+                    val entry = iterator.next()
+                    if (entry.key !in liveIds) {
+                        messageCacheChars -= entry.value.weightChars
+                        iterator.remove()
+                    }
+                }
             } }
             decoded
         }
@@ -119,7 +137,10 @@ class SessionRepository(
     /** UI pages keep their lower boundary while new messages arrive. Model history stays complete. */
     suspend fun messageWindowStart(sessionId: String, before: MessagePosition? = null): MessagePosition {
         val dao = db.dao()
-        val candidate = if (before == null) dao.recentMessagePosition(sessionId, 79)
+        // Initial window is 40 rows: reopening a long chat must not decode
+        // 80 potentially huge tool results before the first frame. Paging
+        // older still loads 80 at a time, on explicit scroll.
+        val candidate = if (before == null) dao.recentMessagePosition(sessionId, 39)
             else dao.olderMessagePosition(sessionId, before.createdAt, before.rowId, 79)
         return completeTurnStart(sessionId, candidate)
     }
@@ -990,8 +1011,23 @@ class SessionRepository(
     }
 
     private fun MessageEntity.toChatMessageCached(): ChatMessage = synchronized(messageCache) {
-        messageCache[id]?.takeIf { it.first == toolCallsJson + generationJson }?.second
-            ?: toChatMessage().also { messageCache[id] = (toolCallsJson + generationJson) to it }
+        messageCache[id]?.takeIf { it.toolCallsJson == toolCallsJson && it.generationJson == generationJson }?.message
+            ?: toChatMessage().also { decoded ->
+                val weight = text.length + thinking.length + toolCallsJson.length + generationJson.length +
+                    imagesJson.length + (artifactJson?.length ?: 0)
+                messageCache.remove(id)?.let { messageCacheChars -= it.weightChars }
+                if (weight <= MAX_MESSAGE_CACHE_CHARS) {
+                    messageCache[id] = CachedMessage(toolCallsJson, generationJson, decoded, weight)
+                    messageCacheChars += weight
+                    val iterator = messageCache.entries.iterator()
+                    while ((messageCacheChars > MAX_MESSAGE_CACHE_CHARS || messageCache.size > 512) && iterator.hasNext()) {
+                        val eldest = iterator.next()
+                        if (eldest.key == id) break
+                        messageCacheChars -= eldest.value.weightChars
+                        iterator.remove()
+                    }
+                }
+            }
     }
 
     private fun MessageEntity.toChatMessage(): ChatMessage = ChatMessage(
