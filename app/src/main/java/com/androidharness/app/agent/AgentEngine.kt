@@ -1523,6 +1523,7 @@ class AgentEngine(
             worldBookSystemHash = FrozenSystemCache.sha256(
                 worldBookPlan.frozenPrepend + "\u0000" + worldBookPlan.frozenAppend),
             bodiesHash = bodiesHash,
+            templateVersion = FrozenSystemCache.TEMPLATE_VERSION,
         )
         return frozenSystemCache.getOrBuild(sessionId, inputs) {
             val base = if (conversation.isChat) chatSystemPrompt(sessionId, searchDepth, conversation,

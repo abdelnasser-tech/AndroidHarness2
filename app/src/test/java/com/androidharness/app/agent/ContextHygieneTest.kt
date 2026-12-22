@@ -405,21 +405,47 @@ class ContextHygieneTest {
 
     @Test
     fun `mid-turn deferral still evicts past the hard ceiling`() {
-        // Two full count steps beyond quota: the deferred pass evicts
+        // Four full count steps beyond quota: the deferred pass evicts
         // the quantized batch so a long turn stays bounded.
-        val count = 2 + 2 * ContextHygiene.IMAGE_STEP
+        val count = 2 + 4 * ContextHygiene.IMAGE_STEP
         val history = (1..count).map { imgTool(it) }
         val out = ContextHygiene.shrinkToolResults(history, maxImages = 2,
             deferImageEviction = true)
         assertEquals(2, out.sumOf { it.imageData.size })
         // Past the byte hard ceiling the batch also runs mid-turn.
-        val big = (1..30).map { imgTool(it, base64Chars = 300_000) }
+        val big = (1..60).map { imgTool(it, base64Chars = 300_000) }
         val bigOut = ContextHygiene.shrinkToolResults(big, maxImages = 2,
             deferImageEviction = true)
-        assertTrue(bigOut.sumOf { it.imageData.size } < 30)
+        assertTrue(bigOut.sumOf { it.imageData.size } < 60)
         // Newest images are never the ones evicted.
         assertEquals(1, bigOut.last().imageData.size)
         assertEquals(1, bigOut[bigOut.size - 2].imageData.size)
+    }
+
+    @Test
+    fun `image marks scale with context and screenshot batches defer mid-turn`() {
+        // 1M window: 8M-char high mark, 4M low, 32M mid-turn ceiling.
+        assertEquals(8_000_000L, ContextHygiene.imageHighWaterChars(1_000_000))
+        assertEquals(4_000_000L, ContextHygiene.imageLowWaterChars(1_000_000))
+        assertEquals(32_000_000L, ContextHygiene.imageHardWaterChars(1_000_000))
+        // Unknown or small windows keep the legacy pair.
+        assertEquals(ContextHygiene.IMAGE_HIGH_WATER_CHARS,
+            ContextHygiene.imageHighWaterChars(0))
+        assertEquals(ContextHygiene.IMAGE_HIGH_WATER_CHARS,
+            ContextHygiene.imageHighWaterChars(128_000))
+        // Device shape: 40 older screenshots of 300k base64 chars
+        // (12M chars, past the old fixed 8M ceiling and two old count
+        // steps) must not evict mid-turn on a 1M window; each such
+        // batch cost 55-65k cached tokens on device.
+        val history = (1..42).map { imgTool(it, base64Chars = 300_000) }
+        val deferred = ContextHygiene.shrinkToolResults(history, maxImages = 2,
+            deferImageEviction = true, contextTokens = 1_000_000)
+        assertEquals(42, deferred.sumOf { it.imageData.size })
+        // The turn-boundary pass batches once, down toward the low mark.
+        val boundary = ContextHygiene.shrinkToolResults(deferred, maxImages = 2,
+            contextTokens = 1_000_000)
+        assertTrue(boundary.sumOf { it.imageData.size } < 42)
+        assertEquals(1, boundary.last().imageData.size)
     }
 
     @Test

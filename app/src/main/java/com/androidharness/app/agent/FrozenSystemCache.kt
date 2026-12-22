@@ -48,6 +48,13 @@ data class SystemKeyInputs(
     val worldBookSystemHash: String = "",
     /** Hash of exact inserted bodies (AGENTS/memory/repo/skills/routing). */
     val bodiesHash: String = "",
+    /**
+     * Version of the prompt-building code itself. Bump whenever the
+     * frozen system text template changes, so an app update rebuilds
+     * once instead of the persisted volatile deferral below serving
+     * the previous build's bytes forever.
+     */
+    val templateVersion: String = "",
 )
 
 /**
@@ -106,6 +113,10 @@ class FrozenSystemCache(
         a.copy(bodiesHash = "", worldBookSystemHash = "", skillCatalogHash = "") ==
             b.copy(bodiesHash = "", worldBookSystemHash = "", skillCatalogHash = "")
 
+    /** Key with volatile inputs blanked: equality means deferral applies. */
+    private fun nonVolatileKey(inputs: SystemKeyInputs): String = buildKey(
+        inputs.copy(bodiesHash = "", worldBookSystemHash = "", skillCatalogHash = ""))
+
     // Access-ordered so the eldest session is the least recently used.
     private val entries = object : LinkedHashMap<String, LinkedHashMap<String, String>>(16, 0.75f, true) {
         override fun removeEldestEntry(
@@ -141,7 +152,20 @@ class FrozenSystemCache(
 
         if (dir != null) {
             val fromDisk = withContext(Dispatchers.IO) {
-                readDisk(sessionId, key)?.also { writeLastUsed(sessionId, key, inputs.isChat) }
+                readDisk(sessionId, key)?.also { writeLastUsed(sessionId, key, inputs) }
+                    // Restart deferral: the pinned map is memory-only, so
+                    // without this a volatile-only change while away
+                    // (repo map transiently empty, guide skill not yet
+                    // loaded, AGENTS edited) rebuilt the head on the
+                    // first request after restart, dropping a whole
+                    // system section (6->5 on device) and re-billing a
+                    // 350k-token prefix. When the last-used entry's
+                    // non-volatile key matches, serve its exact bytes;
+                    // intentional and template changes still rebuild.
+                    ?: readLastUsed(sessionDir(dir, sessionId))
+                        ?.takeIf { it.kind == inputs.isChat &&
+                            it.nonVolatileKey == nonVolatileKey(inputs) }
+                        ?.let { readDisk(sessionId, it.key) }
             }
             if (fromDisk != null && generationCurrent(sessionId, expectedGeneration)) {
                 synchronized(lock) {
@@ -172,7 +196,7 @@ class FrozenSystemCache(
             withContext(Dispatchers.IO) {
                 writeDisk(sessionId, key, text, expectedGeneration)
                 if (generationCurrent(sessionId, expectedGeneration)) {
-                    writeLastUsed(sessionId, key, inputs.isChat)
+                    writeLastUsed(sessionId, key, inputs)
                 }
             }
         }
@@ -197,8 +221,8 @@ class FrozenSystemCache(
             val session = sessionDir(root, sessionId)
             val lastUsed = readLastUsed(session)
             if (lastUsed != null) {
-                if (lastUsed.second != isChat) return@withContext null
-                readDisk(sessionId, lastUsed.first)?.let { return@withContext it }
+                if (lastUsed.kind != isChat) return@withContext null
+                readDisk(sessionId, lastUsed.key)?.let { return@withContext it }
                 // Last-used entry evicted by bounds; fall through to the
                 // newest surviving entry instead of giving up.
             }
@@ -329,18 +353,23 @@ class FrozenSystemCache(
         }.getOrNull()
     }
 
-    /** Last-used entry key and kind, so reconstruction never guesses. */
-    private fun readLastUsed(session: File): Pair<String, Boolean>? = runCatching {
+    private data class LastUsed(val key: String, val kind: Boolean, val nonVolatileKey: String?)
+
+    /** Last-used entry key, kind, and non-volatile key (v2 records). */
+    private fun readLastUsed(session: File): LastUsed? = runCatching {
         val parts = File(session, LAST_USED_NAME).readText(Charsets.US_ASCII).trim().split(' ')
-        if (parts.size != 2 || !parts[0].matches(Regex("[0-9a-f]{64}"))) return null
-        parts[0] to when (parts[1]) {
+        if (parts.size !in 2..3 || !parts[0].matches(Regex("[0-9a-f]{64}"))) return null
+        val kind = when (parts[1]) {
             "chat" -> true
             "code" -> false
             else -> return null
         }
+        val nonVolatile = parts.getOrNull(2)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+        if (parts.size == 3 && nonVolatile == null) return null
+        LastUsed(parts[0], kind, nonVolatile)
     }.getOrNull()
 
-    private fun writeLastUsed(sessionId: String, key: String, isChat: Boolean) {
+    private fun writeLastUsed(sessionId: String, key: String, inputs: SystemKeyInputs) {
         val root = dir ?: return
         runCatching {
             val session = sessionDir(root, sessionId)
@@ -351,7 +380,8 @@ class FrozenSystemCache(
             val target = File(session, LAST_USED_NAME)
             val tmp = File(session, "$LAST_USED_NAME.tmp-${System.nanoTime()}")
             try {
-                tmp.writeText("$key ${if (isChat) "chat" else "code"}\n", Charsets.US_ASCII)
+                tmp.writeText("$key ${if (inputs.isChat) "chat" else "code"} ${nonVolatileKey(inputs)}\n",
+                    Charsets.US_ASCII)
                 if (!tmp.renameTo(target)) {
                     target.delete()
                     tmp.renameTo(target)
@@ -456,6 +486,13 @@ class FrozenSystemCache(
         const val MAX_ENTRY_BYTES = 2L * 1024 * 1024
         const val MAX_TOTAL_BYTES = 32L * 1024 * 1024
 
+        /**
+         * Frozen prompt template version, passed in SystemKeyInputs.
+         * Bump on any change to the frozen system text or its section
+         * structure so updates rebuild exactly once.
+         */
+        const val TEMPLATE_VERSION = "2"
+
         private const val FORMAT = "AH2F1"
         private const val LAST_USED_NAME = "last-used.txt"
         private const val HEADER_SLACK_BYTES = 128
@@ -477,7 +514,7 @@ class FrozenSystemCache(
                 inputs.workspaceDisplayPath, inputs.searchDepth, inputs.imageFrequency,
                 inputs.conversationHash, inputs.settingsHash,
                 inputs.agentContextEnabled.toString(), inputs.worldBookSystemHash,
-                inputs.bodiesHash,
+                inputs.bodiesHash, inputs.templateVersion,
             )
             return sha256(fields.joinToString("") { "${it.length}:${it};" })
         }

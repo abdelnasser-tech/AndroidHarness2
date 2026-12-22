@@ -78,26 +78,55 @@ object ContextHygiene {
 
     /**
      * Older images evict in whole batches of this many beyond the quota.
-     * Raised from 4, then 8: eviction rewrites the prefix from the
+     * Raised from 4, then 8, then 16: eviction rewrites the prefix from the
      * evicted image on (device evidence: one mid-turn batch dropped
      * cached tokens from 233,716 to 116,980), while a kept image mostly
      * re-bills at the cached rate, and the byte high water mark below
      * bounds the total either way.
      */
-    const val IMAGE_STEP = 16
+    const val IMAGE_STEP = 32
 
     /** Older-image base64 chars: evict in one batch past this, down toward the low mark. */
     const val IMAGE_HIGH_WATER_CHARS = 4_000_000L
     const val IMAGE_LOW_WATER_CHARS = 2_000_000L
 
     /**
-     * Mid-turn deferral ceiling. Eviction inside a turn rewrites early
-     * history and busts the warm prefix the turn is actively reusing,
-     * so a deferred pass only evicts past this hard ceiling (or two
-     * full count steps beyond quota); the normal batch then runs at
-     * the next turn boundary, where the prefix changes anyway.
+     * Context-scaled older-image byte marks, mirroring the stale-tool
+     * scaling. A kept image re-bills mostly at the cached rate (about
+     * 1-2k image tokens), while one eviction batch rewrites history
+     * from the evicted image on and re-bills the whole suffix behind
+     * it uncached: on device each mid-turn batch cost 55-65k cached
+     * tokens, more than keeping a whole step of images for dozens of
+     * rounds. So on a 1M-token window the high mark is 8M base64
+     * chars (roughly 20-40 screenshots) with a 4M-char batch span,
+     * floored at the legacy pair for small or unknown windows and
+     * capped so heap and context stay bounded on huge windows.
+     * Compaction normally folds a screenshot-heavy chat before the
+     * batch is due, and hygiene then runs on the folded tail.
      */
-    const val IMAGE_HARD_WATER_CHARS = 8_000_000L
+    fun imageHighWaterChars(contextTokens: Int): Long =
+        if (contextTokens <= 0) IMAGE_HIGH_WATER_CHARS
+        else (contextTokens.toLong() * 8).coerceIn(IMAGE_HIGH_WATER_CHARS, 16_000_000L)
+
+    fun imageLowWaterChars(contextTokens: Int): Long =
+        imageHighWaterChars(contextTokens) / 2
+
+    /**
+     * Mid-turn deferral ceiling, four times the scaled high mark
+     * (32M base64 chars at 1M context, about 32MB of Latin-1 string
+     * heap under the large heap). Eviction inside a turn rewrites
+     * early history and busts the warm prefix the turn is actively
+     * reusing, and screenshot batches entering the older pool every
+     * few rounds crossed the old fixed 8M ceiling repeatedly, so a
+     * deferred pass now evicts only past this ceiling or four full
+     * count steps beyond quota; the normal batch runs at the next
+     * turn boundary or on the folded tail after compaction.
+     */
+    fun imageHardWaterChars(contextTokens: Int): Long =
+        imageHighWaterChars(contextTokens) * 4
+
+    /** Legacy fixed ceiling, now the unknown-window hard mark. */
+    const val IMAGE_HARD_WATER_CHARS = 16_000_000L
 
     /** Legacy name for the older-image byte cap, now the high water mark. */
     const val MAX_OLDER_IMAGE_CHARS = IMAGE_HIGH_WATER_CHARS
@@ -242,7 +271,7 @@ object ContextHygiene {
         // the newest batch and photo message are never shrunk here.
         var evictImages = if (maxImages == 0) countExcess
             else (countExcess / IMAGE_STEP) * IMAGE_STEP
-        val byteRemoval = batchRemoval(olderChars, IMAGE_HIGH_WATER_CHARS, IMAGE_LOW_WATER_CHARS)
+        val byteRemoval = batchRemoval(olderChars, imageHighWaterChars(contextTokens), imageLowWaterChars(contextTokens))
         if (byteRemoval > 0 && maxImages > 0) {
             // One batch down toward the low water mark, oldest first,
             // but never below the quota: bytes alone do not evict the
@@ -262,7 +291,7 @@ object ContextHygiene {
             evictImages = maxOf(evictImages, minOf(byteEvict, countExcess))
         }
         if (deferImageEviction && maxImages > 0 &&
-            olderChars <= IMAGE_HARD_WATER_CHARS && countExcess < 2 * IMAGE_STEP) {
+            olderChars <= imageHardWaterChars(contextTokens) && countExcess < 4 * IMAGE_STEP) {
             // Mid-turn: keep every older image this round. The batch
             // runs at the next turn boundary instead of rewriting the
             // prefix the current turn is reusing. Past the hard

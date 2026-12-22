@@ -23,6 +23,7 @@ class FrozenSystemCacheTest {
         settingsHash: String = "a",
         conversationHash: String = "b",
         isChat: Boolean = false,
+        templateVersion: String = "",
     ) = SystemKeyInputs(
         isChat = isChat,
         cavemanInstalled = false, cavemanIntensity = "OFF", cavemanWenyan = false,
@@ -32,6 +33,7 @@ class FrozenSystemCacheTest {
         imageFrequency = "DEFAULT", conversationHash = conversationHash,
         settingsHash = settingsHash, agentContextEnabled = true,
         bodiesHash = bodiesHash,
+        templateVersion = templateVersion,
     )
 
     @Test
@@ -568,6 +570,31 @@ class FrozenSystemCacheTest {
         assertEquals("one", restarted.getOrBuild("s2", inputs(bodiesHash = "h1")) { "rebuilt" })
         // Using h1 makes it the most recently used entry.
         assertEquals("one", restarted.latestPersisted("s2", isChat = false))
+    }
+
+    @Test
+    fun `volatile change while away defers across restart, template change rebuilds`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-restart-defer").toFile()
+        val first = FrozenSystemCache(dir)
+        assertEquals("one", first.getOrBuild("s1",
+            inputs(bodiesHash = "h1", templateVersion = "2")) { "one" })
+        // Process death, then a volatile-only change (repo map empty,
+        // guide not loaded, AGENTS edited): the persisted non-volatile
+        // key matches, so the exact last-used bytes serve instead of
+        // rebuilding the head and dropping a system section.
+        val restarted = FrozenSystemCache(dir)
+        var builds = 0
+        assertEquals("one", restarted.getOrBuild("s1",
+            inputs(bodiesHash = "h2", templateVersion = "2")) { builds++; "two" })
+        assertEquals(0, builds)
+        // An app update that changes the prompt template rebuilds once.
+        assertEquals("three", restarted.getOrBuild("s1",
+            inputs(bodiesHash = "h2", templateVersion = "3")) { builds++; "three" })
+        assertEquals(1, builds)
+        // An intentional input change also rebuilds after restart.
+        val restartedAgain = FrozenSystemCache(dir)
+        assertEquals("four", restartedAgain.getOrBuild("s1",
+            inputs(bodiesHash = "h2", pinned = "x", templateVersion = "3")) { "four" })
     }
 
 }

@@ -63,8 +63,8 @@ android {
         applicationId = "com.androidharness.app2"
         minSdk = 26
         targetSdk = 36
-        versionCode = 89
-        versionName = "4.1-49"
+        versionCode = 90
+        versionName = "4.1-50"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         buildConfigField("boolean", "PLAY_DISTRIBUTION", (distributionChannel == "play").toString())
         // arm64-v8a only per user decision Dec 19, 2026 (Galaxy S25
