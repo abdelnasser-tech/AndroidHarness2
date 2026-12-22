@@ -44,6 +44,23 @@ object ContextHygiene {
         val softMaxImageChars: Long = Long.MAX_VALUE,
         /** Older images to drop for context relief when compaction cannot fold. */
         val relieveImages: Int = 0,
+        /**
+         * Live heap-signal ceiling. Separate from the provider hard
+         * cap so a restart replay can skip it: reopening a long chat
+         * resolves every image into the heap and trips trim callbacks
+         * on cold start, and letting that signal batch-evict on the
+         * first request rewrites history the provider may still hold
+         * cached. The signal still applies from the next request on.
+         */
+        val heapMaxImageChars: Long = Long.MAX_VALUE,
+        /**
+         * First request after process restart, replaying the persisted
+         * eviction boundary: soft and heap caps do not fire, so the
+         * request is the last-sent prefix plus appends. Provider hard
+         * caps, an explicit zero budget, and context relief still
+         * enforce, because the provider would reject the request.
+         */
+        val restartReplay: Boolean = false,
     ) {
         companion object { val NONE = ImagePressure() }
     }
@@ -150,6 +167,18 @@ object ContextHygiene {
          */
         deferImageEviction: Boolean = false,
         imagePressure: ImagePressure = ImagePressure.NONE,
+        /**
+         * Hashed keys ([evictedImageKeys]) of images the last sent
+         * request had already evicted, persisted beside the prefix
+         * snapshot. Stamps are working-copy only and a DB reload
+         * resolves every image again, so without replay the boundary
+         * is re-derived from whatever caps happen to apply on cold
+         * start: a heap signal evicts deeper, no signal resurrects
+         * evicted images, and either rewrites early history on the
+         * restart request. Replay re-stamps exactly that set first;
+         * hard caps may still batch further, oldest first.
+         */
+        replayEvictedKeys: Set<String> = emptySet(),
         /** Model context window in tokens, 0 when unknown. Scales stale thresholds. */
         contextTokens: Int = 0,
         /**
@@ -163,9 +192,45 @@ object ContextHygiene {
         // the storage cap is clamped in the DB, so clamp it here too,
         // before its first send, instead of letting the reload differ
         // from what the model already saw. Idempotent on DB text.
-        val history = rawHistory.map { message ->
+        val clamped = rawHistory.map { message ->
             if (message.role != Role.TOOL) message
             else message.copy(text = com.androidharness.app.data.clampForStorage(message.text))
+        }
+        // Replay the persisted eviction boundary before any cap math:
+        // drop the resolved bytes of exactly the refs the last sent
+        // request had evicted and stamp them with their lengths, so
+        // the pool totals below match the working copy that sent it.
+        // Only aligned messages replay (every ref resolved, data in
+        // ref order); a message with unresolved refs falls back to
+        // cap re-derivation rather than guessing the alignment.
+        val history = if (replayEvictedKeys.isEmpty()) clamped else {
+            val occurrences = HashMap<String, Int>()
+            clamped.map { message ->
+                if (message.ephemeral || message.images.isEmpty()) return@map message
+                val forced = message.images.indices.filter { refIndex ->
+                    val ref = message.images[refIndex]
+                    val base = evictionKeyBase(ref)
+                    val occurrence = occurrences.getOrDefault(base, 0)
+                    occurrences[base] = occurrence + 1
+                    evictionKey(ref, occurrence) in replayEvictedKeys
+                }
+                // Eviction is oldest first, so a replayed set is a
+                // prefix of a message's refs; anything else is not a
+                // boundary this code produced and is left to the caps.
+                if (forced.isEmpty() || forced != message.images.indices.take(forced.size) ||
+                    message.imageData.size != message.images.size) message
+                else message.copy(
+                    images = message.images.mapIndexed { refIndex, ref ->
+                        if (refIndex in forced) ref.copy(
+                            evictedBase64Chars =
+                                message.imageData[refIndex].base64.length)
+                        else ref
+                    },
+                    imageData = message.imageData.filterIndexed { index, _ ->
+                        index !in forced
+                    },
+                )
+            }
         }
         // Frozen exemption, fixed by identity at write time rather than
         // by position: the newest user message that carries photos and
@@ -282,10 +347,23 @@ object ContextHygiene {
             } else 0,
             evictForByteCap(imagePressure.hardMaxImageChars),
             imagePressure.relieveImages.coerceAtLeast(0))
-        if (!deferImageEviction) {
+        if (!imagePressure.restartReplay) {
+            // Heap signal: immediate even mid-turn, but never on the
+            // restart replay request, where cold-start trim callbacks
+            // from resolving the history would otherwise batch-evict
+            // against a possibly warm provider prefix.
             evictImages = maxOf(evictImages,
-                evictForByteCap(imagePressure.softMaxImageChars))
+                evictForByteCap(imagePressure.heapMaxImageChars))
+            if (!deferImageEviction) {
+                evictImages = maxOf(evictImages,
+                    evictForByteCap(imagePressure.softMaxImageChars))
+            }
         }
+        // Already-evicted images stay evicted: stamps in the working
+        // copy (or replayed from the persisted boundary) are a floor,
+        // so caps relaxing between rounds cannot clear stamps and
+        // resurrect images on the next DB reload.
+        evictImages = maxOf(evictImages, pool.sumOf { it.stamped })
         evictImages = evictImages.coerceAtMost(olderCount)
 
         // Distribute the eviction oldest first, stamping each evicted
@@ -331,6 +409,42 @@ object ContextHygiene {
             if (i !in truncatedIndices || m.text.length <= maxChars) m
             else m.copy(text = truncate(m.text, maxChars, m.toolCallId))
         }
+    }
+
+    private fun evictionKeyBase(ref: com.androidharness.app.core.ImageRef): String =
+        (ref.imageId ?: "") + "\u0000" + ref.name
+
+    /**
+     * Hashed identity of one image occurrence in stable history, for
+     * persisting the eviction boundary beside the hash-only prefix
+     * snapshot. Occurrence disambiguates the same image attached
+     * twice; appends never renumber earlier occurrences. Hash only:
+     * image names and ids never persist in the snapshot store.
+     */
+    internal fun evictionKey(
+        ref: com.androidharness.app.core.ImageRef,
+        occurrence: Int,
+    ): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest((evictionKeyBase(ref) + "\u0000" + occurrence)
+                .toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }.take(16)
+    }
+
+    /** Keys of every stamped (evicted) ref in [messages], in stable order. */
+    internal fun evictedImageKeys(messages: List<ChatMessage>): Set<String> {
+        val occurrences = HashMap<String, Int>()
+        val keys = LinkedHashSet<String>()
+        for (message in messages) {
+            if (message.ephemeral) continue
+            for (ref in message.images) {
+                val base = evictionKeyBase(ref)
+                val occurrence = occurrences.getOrDefault(base, 0)
+                occurrences[base] = occurrence + 1
+                if (ref.evictedBase64Chars != null) keys += evictionKey(ref, occurrence)
+            }
+        }
+        return keys
     }
 
     /** Drop eviction stamps once the bytes are present again. */

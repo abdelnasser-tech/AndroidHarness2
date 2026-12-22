@@ -51,6 +51,7 @@ internal object ImagePressurePolicy {
         contextTokens: Int,
         heapPressure: Boolean = ImageHeapPressure.active(),
         relieveImages: Int = 0,
+        restartReplay: Boolean = false,
     ): ContextHygiene.ImagePressure {
         val host = config.baseUrl.trim().toHttpUrlOrNull()?.host.orEmpty()
         // Documented count caps (vendor docs, Dec 22, 2026): Meta
@@ -84,11 +85,16 @@ internal object ImagePressurePolicy {
         }
         return ContextHygiene.ImagePressure(
             hardMaxImages = maxImages,
-            hardMaxImageChars = if (heapPressure) {
-                minOf(maxChars, HEAP_MAX_IMAGE_CHARS)
-            } else maxChars,
+            // Provider char policy stays the hard cap; the heap signal
+            // is its own ceiling so restart replay can skip exactly
+            // the cold-start trim batch and nothing else.
+            hardMaxImageChars = maxChars,
             softMaxImageChars = SOFT_MAX_IMAGE_CHARS,
             relieveImages = relieveImages,
+            heapMaxImageChars = if (heapPressure) {
+                minOf(maxChars, HEAP_MAX_IMAGE_CHARS)
+            } else Long.MAX_VALUE,
+            restartReplay = restartReplay,
         )
     }
 }

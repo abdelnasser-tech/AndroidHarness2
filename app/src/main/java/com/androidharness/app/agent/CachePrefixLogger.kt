@@ -78,6 +78,14 @@ object CachePrefixLogger {
          */
         val requestHashes: CacheDiagnostics.RequestHashes =
             CacheDiagnostics.RequestHashes(),
+        /**
+         * Hashed keys of images this request had already evicted
+         * (ContextHygiene.evictedImageKeys). Persisted in a sidecar
+         * file beside the snapshot row so the first request after a
+         * restart replays the exact eviction boundary instead of
+         * re-deriving it from cold-start caps. Empty for legacy rows.
+         */
+        val evictedImageKeys: List<String> = emptyList(),
     ) {
         val paramsHash: String get() = requestHashes.paramsHash
         val keyHash: String get() = requestHashes.keyHash
@@ -216,6 +224,10 @@ object CachePrefixLogger {
     private fun persistedFile(sessionHash: String): File? =
         storeDir?.let { File(it, "$sessionHash.tsv") }
 
+    /** Evicted-image key sidecar; separate file so the TSV row format is unchanged. */
+    private fun evictedFile(sessionHash: String): File? =
+        storeDir?.let { File(it, "$sessionHash.evict") }
+
     /** Persisted snapshot for [sessionHash], from memory or its disk file. */
     private fun loadPersisted(sessionHash: String): Snapshot? {
         synchronized(persisted) {
@@ -228,8 +240,16 @@ object CachePrefixLogger {
             decodePersisted(file.readLines().firstOrNull() ?: return null)
                 ?.takeIf { it.first == sessionHash }?.second
         }.getOrNull() ?: return null
-        persisted[sessionHash] = snapshot
-        return snapshot
+        // Bounded hex keys only; a torn or foreign sidecar reads as
+        // no replay set, never as raw names.
+        val evicted = runCatching {
+            evictedFile(sessionHash)?.takeIf { it.exists() }?.readLines()
+                .orEmpty().filter { it.matches(Regex("[0-9a-f]{16}")) }
+                .take(2000)
+        }.getOrDefault(emptyList())
+        val withEvicted = snapshot.copy(evictedImageKeys = evicted)
+        persisted[sessionHash] = withEvicted
+        return withEvicted
     }
 
     /**
@@ -253,12 +273,30 @@ object CachePrefixLogger {
                 target.delete()
                 check(tmp.renameTo(target)) { "cache prefix snapshot rename failed" }
             }
+            // Eviction-boundary sidecar, same atomic write. Written
+            // after the snapshot row: a kill between the two leaves
+            // the previous boundary, which replays a prefix at most
+            // one request older, never a torn set.
+            val evictTarget = File(dir, "$sessionHash.evict")
+            val evictTmp = File(dir, "$sessionHash.evict.tmp")
+            java.io.FileOutputStream(evictTmp).use { out ->
+                out.write(snap.evictedImageKeys.joinToString("\n")
+                    .toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            if (!evictTmp.renameTo(evictTarget)) {
+                evictTarget.delete()
+                evictTmp.renameTo(evictTarget)
+            }
             val files = dir.listFiles { f -> f.name.endsWith(".tsv") }?.toList().orEmpty()
             if (files.size > MAX_PERSISTED_SESSIONS) {
                 files.filter { it != target }
                     .sortedBy { it.lastModified() }
                     .take(files.size - MAX_PERSISTED_SESSIONS)
-                    .forEach { it.delete() }
+                    .forEach {
+                        it.delete()
+                        File(dir, it.name.removeSuffix(".tsv") + ".evict").delete()
+                    }
             }
         }
     }
@@ -302,6 +340,22 @@ object CachePrefixLogger {
     /** Sanitized firstDiff label of the session's latest request of [kind]. */
     fun lastFirstDiff(sessionId: String, kind: String = "main"): String? =
         lastDiffs[slotKey(sessionId, kind)]
+
+    /**
+     * Evicted-image keys to replay when this process has sent nothing
+     * for the session yet but a persisted main snapshot survived:
+     * the restart first request. Null when a main request already
+     * sent this process (boundary lives in the working copy stamps)
+     * or no snapshot survived (nothing to replay, caps re-derive).
+     * An empty set is a real answer: restart, nothing was evicted.
+     */
+    fun restartEvictedImageKeys(sessionId: String): Set<String>? {
+        val key = slotKey(sessionId, "main")
+        synchronized(slots) {
+            if (slots.entries.any { it.key == key }) return null
+        }
+        return loadPersisted(hash(sessionId))?.evictedImageKeys?.toSet()
+    }
 
     private fun slotKey(sessionId: String, kind: String): String {
         // main, code, and chat are one session prefix in three modes;
@@ -574,6 +628,7 @@ object CachePrefixLogger {
         persisted.remove(sessionHash)
         diskChecked.remove(sessionHash)
         runCatching { persistedFile(sessionHash)?.delete() }
+        runCatching { evictedFile(sessionHash)?.delete() }
     }
 
     /**
@@ -620,6 +675,7 @@ object CachePrefixLogger {
             // Bounded hex only: a caller that handed over a raw key or
             // session id by mistake stores unknown, never the raw value.
             requestHashes = hashes.sanitized(),
+            evictedImageKeys = ContextHygiene.evictedImageKeys(messages).toList(),
         )
     }
 

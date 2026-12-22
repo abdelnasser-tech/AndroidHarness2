@@ -43,6 +43,36 @@ class CachePrefixLoggerTest {
         }
     }
 
+    @Test fun `evicted image keys persist for restart replay only`() {
+        val dir = Files.createTempDirectory("cache-prefix-evict").toFile()
+        try {
+            CachePrefixLogger.resetMemoryForTest()
+            CachePrefixLogger.init(dir)
+            val stamped = ChatMessage(Role.TOOL, "shot", toolCallId = "c1",
+                images = listOf(com.androidharness.app.core.ImageRef(
+                    "shot.png", "image/png", evictedBase64Chars = 300_000)))
+            val kept = ChatMessage(Role.TOOL, "shot2", toolCallId = "c2",
+                imageData = listOf(com.androidharness.app.core.ImageData(
+                    "image/png", "abc")),
+                images = listOf(com.androidharness.app.core.ImageRef(
+                    "kept.png", "image/png")))
+            CachePrefixLogger.record("session-evict", "sys", emptyList(),
+                listOf(stamped, kept), identity = "id1")
+            // Same process: boundary lives in working-copy stamps.
+            assertEquals(null, CachePrefixLogger.restartEvictedImageKeys("session-evict"))
+            CachePrefixLogger.resetMemoryForTest()
+            CachePrefixLogger.init(dir)
+            val keys = CachePrefixLogger.restartEvictedImageKeys("session-evict")
+            assertEquals(ContextHygiene.evictedImageKeys(listOf(stamped, kept)), keys)
+            assertEquals(1, keys?.size)
+            // Unknown session: nothing to replay.
+            assertEquals(null, CachePrefixLogger.restartEvictedImageKeys("nope"))
+        } finally {
+            CachePrefixLogger.resetMemoryForTest()
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun `legacy shared tsv migrates to per session files`() {
         val dir = Files.createTempDirectory("cache-prefix-legacy").toFile()
         try {

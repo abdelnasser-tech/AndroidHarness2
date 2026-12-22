@@ -445,15 +445,20 @@ class AgentEngine(
         val attached = if (chat && imageCapable) {
             ChatImageContext.attach(resolved, resolve = imageStore::resolve, load = imageStore::remoteImage)
         } else resolved
+        // Same replay the first round applies after a restart, so
+        // reconstruction derives the identical image boundary: the
+        // persisted evicted set re-stamps, soft/heap caps stay off,
+        // provider hard caps still enforce.
+        val replayEvicted = CachePrefixLogger.restartEvictedImageKeys(sessionId)
         val messages = ContextHygiene.shrinkToolResults(
             attached,
             deferImageEviction = false,
             contextTokens = contextTokens,
             deferToolTruncation = false,
-            // Same pressure the first round applies, so reconstruction
-            // derives the identical image boundary.
+            replayEvictedKeys = replayEvicted.orEmpty(),
             imagePressure = config?.let {
-                ImagePressurePolicy.forRun(it, contextTokens)
+                ImagePressurePolicy.forRun(it, contextTokens,
+                    restartReplay = replayEvicted != null)
             } ?: ContextHygiene.ImagePressure.NONE,
         )
         return PersistedPrefix(system, tools, messages)
@@ -652,12 +657,21 @@ class AgentEngine(
                 else (estimate - ceiling + IMAGE_ESTIMATE_TOKENS - 1) /
                     IMAGE_ESTIMATE_TOKENS
             }
+            // Restart first request: replay the persisted eviction
+            // boundary and skip soft/heap caps, so cold-start trim
+            // signals from resolving the history cannot batch-evict
+            // (or resurrect evicted images) against the prefix the
+            // provider may still hold. Hard provider caps enforce.
+            val replayEvicted = if (iterations == 1)
+                CachePrefixLogger.restartEvictedImageKeys(sessionId) else null
             val shrunk = ContextHygiene.shrinkToolResults(working,
                 deferImageEviction = deferHygiene,
                 contextTokens = maxContextTokens,
                 deferToolTruncation = deferHygiene,
+                replayEvictedKeys = replayEvicted.orEmpty(),
                 imagePressure = ImagePressurePolicy.forRun(
-                    config, budget.limit, relieveImages = relieveImages))
+                    config, budget.limit, relieveImages = relieveImages,
+                    restartReplay = replayEvicted != null))
             val hygieneLabel = CachePrefixLogger.hygieneChangeLabel(working, shrunk)
             working.clear()
             working.addAll(shrunk)

@@ -421,7 +421,64 @@ class ContextHygieneTest {
         val heap = ImagePressurePolicy.forRun(
             cfg(com.androidharness.app.llm.ProviderType.OPENAI_COMPAT,
                 "https://api.meta.ai/v1"), 1_000_000, heapPressure = true)
-        assertEquals(ImagePressurePolicy.HEAP_MAX_IMAGE_CHARS, heap.hardMaxImageChars)
+        // Heap signal is its own ceiling; the provider hard cap stays
+        // 24M so restart replay can skip exactly the heap batch.
+        assertEquals(ImagePressurePolicy.HEAP_MAX_IMAGE_CHARS, heap.heapMaxImageChars)
+        assertEquals(24_000_000L, heap.hardMaxImageChars)
+    }
+
+    @Test
+    fun `restart replay keeps the persisted boundary and skips soft and heap caps`() {
+        // Last sent request evicted the oldest fifteen under a heap batch.
+        val history = (1..30).map { imgTool(it, base64Chars = 300_000) }
+        val sent = ContextHygiene.shrinkToolResults(history,
+            imagePressure = ContextHygiene.ImagePressure(
+                heapMaxImageChars = 6_000_000))
+        assertEquals(15, sent.sumOf { it.imageData.size })
+        val keys = ContextHygiene.evictedImageKeys(sent)
+        assertEquals(15, keys.size)
+        // Restart: DB reload resolves every image again and cold-start
+        // trim trips the heap signal, plus three appends. Replay must
+        // reproduce the sent boundary exactly, no deeper batch, no
+        // resurrection, even though soft and heap caps are crossed.
+        val reloaded = history + (31..33).map { imgTool(it, base64Chars = 300_000) }
+        val replayed = ContextHygiene.shrinkToolResults(reloaded,
+            replayEvictedKeys = keys,
+            imagePressure = ContextHygiene.ImagePressure(
+                softMaxImageChars = 4_000_000,
+                heapMaxImageChars = 6_000_000,
+                restartReplay = true))
+        assertEquals(sent.map { it.text to it.imageData.size },
+            replayed.dropLast(3).map { it.text to it.imageData.size })
+        assertEquals(18, replayed.sumOf { it.imageData.size })
+        // Without replay the same caps batch deeper on the restart
+        // request, rewriting history at the old boundary.
+        val rederived = ContextHygiene.shrinkToolResults(reloaded,
+            imagePressure = ContextHygiene.ImagePressure(
+                heapMaxImageChars = 6_000_000))
+        assertTrue(rederived.sumOf { it.imageData.size } < 18)
+        // Next request (no restartReplay) the heap cap applies again.
+        val next = ContextHygiene.shrinkToolResults(replayed,
+            imagePressure = ContextHygiene.ImagePressure(
+                heapMaxImageChars = 6_000_000))
+        assertTrue(next.sumOf { it.imageData.size } < 18)
+    }
+
+    @Test
+    fun `restart replay still enforces the hard provider cap`() {
+        // Meta-shaped 50 cap: appends since the last sent request
+        // pushed the total to 60, so replay batches once to 38 even
+        // though soft and heap caps are skipped.
+        val history = (1..60).map { imgTool(it) }
+        val out = ContextHygiene.shrinkToolResults(history,
+            replayEvictedKeys = ContextHygiene.evictedImageKeys(
+                ContextHygiene.shrinkToolResults((1..50).map { imgTool(it) },
+                    imagePressure = ContextHygiene.ImagePressure(
+                        relieveImages = 10))),
+            imagePressure = ContextHygiene.ImagePressure(
+                hardMaxImages = 50, restartReplay = true))
+        assertEquals(38, out.sumOf { it.imageData.size })
+        assertEquals(List(22) { 0 } + List(38) { 1 }, out.map { it.imageData.size })
     }
 
     @Test
