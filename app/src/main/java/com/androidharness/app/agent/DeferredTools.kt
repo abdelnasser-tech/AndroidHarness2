@@ -31,6 +31,11 @@ internal object DeferredTools {
         "list_dir", "read_file", "file_info", "write_file", "edit_file", "multi_edit", "apply_patch",
         "search_files", "grep", "shell", "shell_background", "env_status", "todo_write", "ask_user", "task",
         "web_search", "web_fetch", "remember", "recall", "visual_guide", "read_tool_output",
+        // Conversation recall is core in Code too: the Code prompt tells
+        // the model to use search_chats for past conversations, and when
+        // it was deferred behind a large catalog the model guessed
+        // wrong-tool names and never invoked it (Dec 22, 2026).
+        "search_chats", "recent_chats", "read_chat_snippet",
     )
     private val CHAT_CORE = setOf(
         "web_search", "web_fetch", "browser_read", "view_chat_image", "zoom_chat_image", "view_image_ocr",

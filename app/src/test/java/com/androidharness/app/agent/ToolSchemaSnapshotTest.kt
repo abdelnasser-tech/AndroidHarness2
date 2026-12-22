@@ -410,6 +410,21 @@ class ToolSchemaSnapshotTest {
     }
 
     @Test
+    fun `recall tools run direct in a session snapshotted before they were core`() {
+        val store = ToolSchemaSnapshotStore(tempDir())
+        val first = resolve(store)
+        // Recall appears after the snapshot froze, so it joins the
+        // deferred index; a direct call still runs instead of failing
+        // load-first discovery, while other deferred tools stay gated.
+        val grown = resolve(store, candidates = base + schema("search_chats") + schema("recent_chats"))
+        assertEquals(names(first.attached), names(grown.attached))
+        assertTrue("search_chats" in names(grown.deferred))
+        assertFalse("search_chats" in grown.blockedTools)
+        assertFalse("recent_chats" in grown.blockedTools)
+        assertTrue("git_log" in grown.blockedTools)
+    }
+
+    @Test
     fun `copy session clones exact attached for fork`() {
         val dir = tempDir()
         val store = ToolSchemaSnapshotStore(dir)

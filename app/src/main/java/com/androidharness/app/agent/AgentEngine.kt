@@ -1034,6 +1034,10 @@ class AgentEngine(
             if (!conversation.isChat && !textWrites && calls.isEmpty() && bufferKey !in replySettings.bufferedToolCallModels)
                 markSilentWrite(bufferKey, text, thinking, failure, tools)
 
+            // Guessed tool names (chat_search for search_chats) resolve to
+            // the exact available tool before commit and execution, so
+            // history teaches the right name and discovery cannot loop.
+            calls = normalizeToolAliases(calls, roundRegistry, blockedTools)
             // Held text comes back to the reader; a file block no call used stays visible
             // as a plain block, so nothing the model wrote is lost.
             fileBlocks?.drainInto(text)?.let { (removed, shown) ->
@@ -2175,6 +2179,26 @@ class AgentEngine(
     ): List<ChatMessage> =
         com.androidharness.app.data.WorldBook.insertEphemeral(working, ephemeral, tail, anchorSize)
 
+    /**
+     * Resolve guessed tool names to exact available names. Bounded by
+     * the round registry plus blocked (deferred/stub) names, so an alias
+     * never widens access; a blocked target still gets its load-first
+     * refusal under the exact name.
+     */
+    private fun normalizeToolAliases(
+        calls: MutableList<ToolCallData>,
+        registry: ToolRegistry,
+        blockedTools: Map<String, String>,
+    ): MutableList<ToolCallData> {
+        if (calls.none { registry.get(it.name) == null && it.name !in blockedTools }) return calls
+        val available = registry.names() + blockedTools.keys
+        return calls.mapTo(mutableListOf()) { call ->
+            if (registry.get(call.name) != null || call.name in blockedTools) call
+            else com.androidharness.app.tools.ToolNameAliases.resolve(call.name, available)
+                ?.let { call.copy(name = it) } ?: call
+        }
+    }
+
     private fun loopTail(stage: LoopGuardStage, note: String): String =
         if (note.isBlank()) "" else "\n\n# Loop guard\n" + note +
             if (stage == LoopGuardStage.ANSWER_ONLY)
@@ -2480,7 +2504,8 @@ class AgentEngine(
         allows: (com.androidharness.app.tools.Tool) -> Boolean,
         refusal: (String) -> String,
     ): ToolResult {
-        val scoped = context.registry.get(call.name) ?: return ToolResult(false, "Unknown tool: ${call.name}")
+        val scoped = context.registry.get(call.name) ?: return ToolResult(false,
+            com.androidharness.app.tools.ToolNameAliases.unknownMessage(call.name, context.registry.names()))
         if (!allows(scoped)) return ToolResult(false, refusal(call.name))
         // Chat research tools count against the main turn's source budget; side reads use the unscoped ones.
         val tool = if (call.name == "web_search" || call.name == "web_fetch") registry.get(call.name) ?: scoped else scoped
@@ -2872,7 +2897,8 @@ class AgentEngine(
         hookAllow: Boolean = false,
     ): ToolResult {
         val tool = registry.get(call.name)
-            ?: return ToolResult(false, "Unknown tool: ${call.name}")
+            ?: return ToolResult(false,
+                com.androidharness.app.tools.ToolNameAliases.unknownMessage(call.name, registry.names()))
         val runConfig = kotlin.coroutines.coroutineContext[com.androidharness.app.config.ConfigRunContext]
         val hooked = runConfig?.hooks != null && runConfig.config.plugins.isNotEmpty()
         if (runConfig?.denies(tool) == true) return ToolResult(false, "${call.name} is disabled by this Code agent's tool rules.")

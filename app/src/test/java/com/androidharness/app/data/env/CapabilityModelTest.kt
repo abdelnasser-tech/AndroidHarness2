@@ -50,6 +50,17 @@ class CapabilityModelTest {
         assertTrue(text.contains("native deps have no Android build"))
     }
 
+    @Test fun conversationRecallNamedWithExactToolsAndUnlock() {
+        val on = snapshot().render()
+        assertTrue(on.contains("search_chats (chat history search)"))
+        assertTrue(on.contains("available in Chat and Code"))
+        assertFalse(on.contains("Search other chats:"))
+        val off = snapshot().copy(chatRecallEnabled = false).render()
+        assertTrue(off.contains("Conversation recall: off for this session"))
+        assertTrue(off.contains("Search other chats:"))
+        assertTrue(off.contains("enables personalization"))
+    }
+
     @Test fun renderDerivesFromSnapshotSoStaleStateCannotPersist() {
         val before = snapshot(rootReady = false).render()
         val after = snapshot(rootReady = true).render()

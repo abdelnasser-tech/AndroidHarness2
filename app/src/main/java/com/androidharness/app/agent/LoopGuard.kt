@@ -41,6 +41,7 @@ enum class LoopGuardReason {
     SLEEP_POLLING,
     TIMEOUT_REPEAT,
     NO_PROGRESS_ROUNDS,
+    TOOL_DISCOVERY,
     ANSWER_ONLY_IGNORED,
 }
 
@@ -121,6 +122,8 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         val progressResult: Boolean,
         val sleepSeconds: Int = 0,
         val timedOut: Boolean = false,
+        /** Exact tool a discovery/schema error named, if any. */
+        val discoveryHint: String? = null,
     )
 
     private data class TextEntry(val fingerprint: String, val tokens: Set<String>)
@@ -132,6 +135,8 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
     private var stage = LoopGuardStage.NONE
     private var lastReason = LoopGuardReason.NONE
     private var errorRoundsInEpoch = 0
+    private var discoveryRoundsInEpoch = 0
+    private var discoverySteeredInEpoch = false
     private var pollStagnantRounds = 0
     private var lastTodoFp: String? = null
     private var lastPollNumberSig: String? = null
@@ -155,6 +160,8 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             stage = LoopGuardStage.NONE
             lastReason = LoopGuardReason.NONE
             errorRoundsInEpoch = 0
+            discoveryRoundsInEpoch = 0
+            discoverySteeredInEpoch = false
             pollStagnantRounds = 0
             lastTodoFp = null
             lastPollNumberSig = null
@@ -262,6 +269,8 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             epochThinking.clear()
             if (hardProgress) cycleHistory.clear()
             errorRoundsInEpoch = if (infos.any { it.errorFp != null }) 1 else 0
+            discoveryRoundsInEpoch = if (infos.any { it.discoveryHint != null }) 1 else 0
+            if (infos.none { it.discoveryHint != null }) discoverySteeredInEpoch = false
             pollStagnantRounds = if (infos.isNotEmpty() && infos.all { it.polling }) 1 else 0
             consecutiveTodoOnlyRounds = if (infos.isNotEmpty() && infos.all { it.name == "todo_write" }) 1 else 0
             appendRound(infos, text, thinking)
@@ -272,6 +281,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         consecutiveTodoOnlyRounds = if (infos.isNotEmpty() && infos.all { it.name == "todo_write" })
             consecutiveTodoOnlyRounds + 1 else 0
         if (infos.any { it.errorFp != null }) errorRoundsInEpoch += 1
+        if (infos.any { it.discoveryHint != null }) discoveryRoundsInEpoch += 1
         when {
             infos.isNotEmpty() && infos.all { it.polling } && infos.all { it.ok == true } ->
                 pollStagnantRounds += 1
@@ -280,6 +290,15 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
 
         val signal = detect(infos, text, thinking)
             ?: return LoopGuardVerdict(LoopGuardStage.NONE, LoopGuardReason.NONE, "", epoch, strikes)
+        if (signal.reason == LoopGuardReason.TOOL_DISCOVERY) {
+            // Discovery/schema errors steer once with the exact tool name
+            // and never escalate: a corrected different call must always
+            // be allowed to run. No strike is consumed.
+            discoverySteeredInEpoch = true
+            stage = LoopGuardStage.STEER
+            lastReason = signal.reason
+            return verdict(LoopGuardStage.STEER, signal.reason, signal.detail)
+        }
         strikes += 1
         stage = when (strikes) {
             1 -> LoopGuardStage.STEER
@@ -311,6 +330,10 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         LoopGuardReason.ERROR_THRASHING ->
             "Do not retry the same failing approach. Read the error, fix its cause, " +
                 "or answer and name the blocker."
+        LoopGuardReason.TOOL_DISCOVERY ->
+            "Stop guessing tool names. Call the exact tool named above, loading it " +
+                "with tool_search query \"select:<name>\" first if it is deferred, " +
+                "or check env_status before claiming a capability is missing."
         LoopGuardReason.POLLING_STAGNATION, LoopGuardReason.SLEEP_POLLING ->
             "Stop sleep-polling. Run long work with shell_background and check bg_list " +
                 "sparingly, use one bounded wait that prints progress, or report the " +
@@ -403,6 +426,20 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             LoopGuardReason.NO_PROGRESS_ROUNDS,
             "$roundsSinceHardProgress tool rounds passed with no distinct change or todo update",
         )
+        // Repeated tool-discovery/schema failures steer once with the
+        // exact name the errors named. They are excluded from error
+        // thrashing below, so guessing wrong names can never escalate
+        // to answer-only and block the corrected call.
+        if (!discoverySteeredInEpoch && discoveryRoundsInEpoch >= DISCOVERY_STEER_ROUNDS &&
+            infos.any { it.discoveryHint != null }) {
+            val exact = infos.firstNotNullOfOrNull { it.discoveryHint }
+                ?: epochCalls.lastOrNull { it.discoveryHint != null }?.discoveryHint
+            return Signal(
+                LoopGuardReason.TOOL_DISCOVERY,
+                "Tool discovery failed $discoveryRoundsInEpoch rounds" +
+                    (exact?.let { "; the exact tool is $it" } ?: ""),
+            )
+        }
         // Error thrashing first: same normalized error, or error round
         // after error round with no progress in between.
         val currentErrorFps = infos.mapNotNull { it.errorFp }.toSet()
@@ -576,8 +613,16 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             normalizedResult.length >= MIN_RESULT_CHARS &&
             call.name != "todo_write"
         val resultFp = if (substantive) fingerprint(normalizedResult!!) else null
-        val errorFp = if (result != null && !result.ok && normalizedResult != null &&
-            normalizedResult.length >= MIN_ERROR_CHARS
+        // Wrong-tool, load-first, and schema errors are discovery, not
+        // thrashing: they carry the correction in the result, and
+        // counting them toward answer-only blocked the corrected call
+        // on device. Exact repeats of one call still count as repeats.
+        val discoveryHint = if (result != null && !result.ok &&
+            DISCOVERY_MARKERS.any { it in result.output }
+        ) DISCOVERY_HINT.find(result.output)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }
+            ?: call.name else null
+        val errorFp = if (discoveryHint == null && result != null && !result.ok &&
+            normalizedResult != null && normalizedResult.length >= MIN_ERROR_CHARS
         ) fingerprint(normalizedResult) else null
 
         val newResult = ok == true && resultFp != null && resultFp !in seenResultFps
@@ -618,6 +663,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             progressResult = newResult || pollNumbersMoved,
             sleepSeconds = sleepSecondsIn(command),
             timedOut = result != null && !result.ok && TIMEOUT_MARKER.containsMatchIn(result.output),
+            discoveryHint = discoveryHint,
         )
     }
 
@@ -1222,6 +1268,16 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         private const val MIN_TEXT_TOKENS = 8
         private const val MIN_SENTENCE_CHARS = 30
         private const val SENTENCE_REPEAT_THRESHOLD = 4
+        private const val DISCOVERY_STEER_ROUNDS = 3
+        private val DISCOVERY_MARKERS = listOf(
+            "Unknown tool:", "Not a deferred tool:",
+            "is a deferred tool and has not been loaded",
+            "Missing required argument:", "Invalid tool arguments:",
+            "received empty arguments", "is unavailable in this session right now",
+        )
+        private val DISCOVERY_HINT = Regex(
+            "Did you mean ([a-z0-9_]+)|select:([a-z0-9_]+)|That is ([a-z0-9_]+),",
+        )
 
         private val SHELL_TOOLS = setOf("shell", "shell_background", "device_owner_shell")
         private val READ_VERBS = setOf("cat", "head", "tail", "less", "more")

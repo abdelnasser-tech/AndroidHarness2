@@ -244,7 +244,14 @@ class ToolSchemaSnapshotStore(
                 // schema into history. Guessing a call without loading is
                 // refused with the load instruction, so the schema the
                 // model acts on is always the exact snapshot schema.
-                deferring && name !in searchLoaded -> blocked[name] = loadFirstMessage(name)
+                // Conversation recall is the exception: it is core in
+                // Chat and Code now, but sessions snapshotted before that
+                // keep it in the deferred index with a frozen attached
+                // list. The prompt instructs direct use and the tools are
+                // read-only with simple arguments, so a direct call runs
+                // instead of failing discovery in those sessions.
+                deferring && name !in searchLoaded && name !in DIRECT_CALL_RECALL ->
+                    blocked[name] = loadFirstMessage(name)
             }
         }
         return Result(
@@ -400,6 +407,9 @@ class ToolSchemaSnapshotStore(
 
     companion object {
         const val FORMAT_VERSION = 1
+
+        /** Recall tools a direct call may run without a prior tool_search load. */
+        private val DIRECT_CALL_RECALL = setOf("search_chats", "recent_chats", "read_chat_snippet")
         // 128 sessions: evicting a live chat's attached schemas forces a
         // rebuild from live candidates, rewriting the tool list before
         // the history. Total bytes stay capped below.

@@ -41,6 +41,8 @@ data class CapabilitySnapshot(
     val deferTools: Boolean = true,
     val summaryEnabled: Boolean = true,
     val appUid: Int? = null,
+    /** Conversation recall (search_chats trio) offered in this session. */
+    val chatRecallEnabled: Boolean = true,
 ) {
     data class McpLine(val name: String, val state: String, val tools: Int = 0, val error: String? = null)
 
@@ -95,6 +97,11 @@ data class CapabilitySnapshot(
             .append(". Memory (global store): ").append(if (memoryEnabled) "on" else "off")
             .append(". Worldbook: ").append(if (worldBookEnabled) "on" else "off")
             .append(". Skills available: ").append(skillsCount).append(" (skill_view loads one).\n")
+        append("- Conversation recall: ").append(if (chatRecallEnabled)
+            "search_chats (chat history search), recent_chats, and read_chat_snippet are available in Chat and Code; " +
+                "call them by those exact names, loading with tool_search first only if the deferred index lists them. " +
+                "Cross-mode results follow the history settings"
+        else "off for this session").append(".\n")
         append("- Deferred tools: ").append(if (deferTools)
             "on; a tool named in the deferred index is not absent, load its schema with tool_search then call it by exact name"
         else "off; the full catalog attaches").append(".\n")
@@ -128,5 +135,6 @@ data class CapabilitySnapshot(
         if (!memoryEnabled) add("Use long-term memory: memory is off in settings. Unlock: user enables it, or use workspace notes.")
         if (!worldBookEnabled) add("Use worldbook entries: worldbook is off in settings. Unlock: user enables it.")
         if (!summaryEnabled) add("Auto-compact long chats: summary is off, so context fills until the provider limit. Unlock: user enables Conversation Summary.")
+        if (!chatRecallEnabled) add("Search other chats: conversation recall is off for this session (personalization/history settings). Unlock: user enables personalization for this chat; do not guess alternate tool names.")
     }
 }

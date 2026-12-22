@@ -32,10 +32,30 @@ class ToolSearchTool(
         val limit = (args["max_results"]?.jsonPrimitive?.intOrNull ?: DEFAULT_RESULTS).coerceIn(1, MAX_RESULTS)
         val matches = if (query.startsWith("select:", ignoreCase = true)) {
             val wanted = query.substringAfter(':').split(',').map { it.trim() }.filter { it.isNotEmpty() }
-            val missing = wanted.filter { w -> deferred.none { it.name == w } }
-            if (missing.isNotEmpty() && missing.size == wanted.size) throw ToolFailure(
-                "Not a deferred tool: ${missing.joinToString()}. It may already be attached; otherwise use a name from the Deferred tools list.")
-            deferred.filter { it.name in wanted }
+            // Guessed names resolve to the exact deferred tool when one
+            // exists (chat_search -> search_chats); an alias whose target
+            // is not deferred is already attached or unavailable, and the
+            // error says which exact name to call instead of guessing.
+            val deferredNames = deferred.mapTo(HashSet()) { it.name }
+            val resolved = wanted.map { ToolNameAliases.resolve(it, deferredNames) ?: it }
+            val missing = resolved.filter { w -> deferred.none { it.name == w } }
+            if (missing.isNotEmpty() && missing.size == wanted.size) {
+                val aliasTarget = wanted.firstNotNullOfOrNull { ToolNameAliases.target(it) }
+                throw ToolFailure(when {
+                    aliasTarget != null ->
+                        "Not a deferred tool: ${wanted.joinToString()}. That is $aliasTarget, " +
+                            "which is already attached or unavailable in this session; " +
+                            "call $aliasTarget by that exact name if it is in your tool list."
+                    else -> {
+                        val near = ToolNameAliases.suggestions(wanted.first(), deferredNames)
+                        "Not a deferred tool: ${missing.joinToString()}." +
+                            if (near.isEmpty()) " Use a name from the Deferred tools list."
+                            else " Did you mean ${near.joinToString(", ")}? " +
+                                "Load it with query \"select:${near.first()}\"."
+                    }
+                })
+            }
+            deferred.filter { it.name in resolved }
         } else search(query).take(limit)
         if (matches.isEmpty()) return ToolResult(true, "No deferred tool matches \"$query\". Deferred tools: ${deferred.joinToString { it.name }}.")
         return ToolResult(true, buildString {
@@ -55,21 +75,64 @@ class ToolSearchTool(
         }.trimEnd())
     }
 
-    /** Name matches rank above description matches; every term must appear somewhere. */
+    /**
+     * Name matches rank above description matches. Terms expand through
+     * synonyms and stemming, and at least half must match: requiring
+     * every term made "chat history" miss search_chats entirely (its
+     * description had no "history"), and the model then guessed tool
+     * names instead of loading the right one.
+     */
     private fun search(query: String): List<ToolSchema> {
-        val terms = query.lowercase().split(Regex("[\\s,]+")).filter { it.length > 1 }
+        val terms = query.lowercase().split(Regex("[\\s,_\\-]+")).filter { it.length > 1 }
         if (terms.isEmpty()) return emptyList()
+        // A query that is itself a guessed tool name loads its target.
+        ToolNameAliases.resolve(query, deferred.mapTo(HashSet()) { it.name })
+            ?.let { exact -> return deferred.filter { it.name == exact } }
+        val needed = (terms.size + 1) / 2
         return deferred.mapNotNull { schema ->
-            val name = schema.name.lowercase()
+            val nameTokens = schema.name.lowercase().split('_').map(::stem).toSet()
             val text = schema.description.lowercase()
-            if (terms.any { it !in name && it !in text }) return@mapNotNull null
-            schema to terms.sumOf { (if (it in name) 3 else 0) + (if (it in text) 1 else 0) }
-        }.sortedByDescending { it.second }.map { it.first }
+            var matched = 0
+            var score = 0
+            for (term in terms) {
+                val variants = (SYNONYMS[term].orEmpty() + term).map(::stem).toSet()
+                val inName = variants.any { it in nameTokens }
+                val inText = variants.any { it in text }
+                if (inName || inText) matched++
+                score += (if (inName) 3 else 0) + (if (inText) 1 else 0)
+                // Exact term beats a synonym-only match, so "chat
+                // history" ranks search_chats above recent_chats.
+                if (stem(term) in nameTokens) score += 2
+                if (stem(term) in text) score += 1
+            }
+            if (matched < needed || score == 0) null else schema to score
+        }.sortedWith(compareByDescending<Pair<ToolSchema, Int>> { it.second }.thenBy { it.first.name })
+            .map { it.first }
+    }
+
+    private fun stem(token: String): String = when {
+        token.length > 3 && token.endsWith("ies") -> token.dropLast(3) + "y"
+        token.length > 2 && token.endsWith("s") && !token.endsWith("ss") -> token.dropLast(1)
+        else -> token
     }
 
     companion object {
         const val NAME = "tool_search"
         private const val LOADED_PREFIX = "Loaded tools: "
+        /** Query words models use for capabilities whose tool names differ. */
+        private val SYNONYMS: Map<String, List<String>> = mapOf(
+            "history" to listOf("chat", "conversation", "earlier", "previous"),
+            "conversation" to listOf("chat"),
+            "conversations" to listOf("chat"),
+            "past" to listOf("earlier", "previous", "chat"),
+            "previous" to listOf("earlier", "chat"),
+            "recall" to listOf("search", "chat", "memory"),
+            "find" to listOf("search"),
+            "lookup" to listOf("search"),
+            "messages" to listOf("chat", "message"),
+            "capabilities" to listOf("env", "status"),
+            "capability" to listOf("env", "status"),
+        )
         private const val DEFAULT_RESULTS = 5
         private const val MAX_RESULTS = 10
         private const val DESCRIPTION = "Load deferred tools so you can call them. The system prompt lists deferred tools by name; their " +

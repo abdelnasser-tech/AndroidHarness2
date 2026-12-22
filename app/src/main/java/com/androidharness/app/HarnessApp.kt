@@ -542,6 +542,9 @@ class AppContainer(val appContext: Context) {
             deferTools = app.deferTools,
             summaryEnabled = app.summaryEnabled,
             appUid = android.os.Process.myUid(),
+            chatRecallEnabled = sessionId?.let { sessions.session(it) }
+                ?.let { com.androidharness.app.data.ConversationConfig.decode(it.conversationJson).personalizationEnabled }
+                ?: true,
         )
     }
 

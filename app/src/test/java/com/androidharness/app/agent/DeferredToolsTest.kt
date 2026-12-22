@@ -157,6 +157,43 @@ class DeferredToolsTest {
         assertTrue("tool_search" in splits.last().attached.map { it.name })
     }
 
+    @Test fun `code keeps conversation recall attached like chat`() {
+        val tools = listOf("shell", "search_chats", "recent_chats", "read_chat_snippet", "github_api")
+            .map { name ->
+                if (name == "github_api") schema(name, "Does $name things. " + "x".repeat(130_000))
+                else schema(name)
+            }
+        val split = DeferredTools.split(tools, emptyList(), chat = false)
+        assertEquals(
+            listOf("read_chat_snippet", "recent_chats", "search_chats", "shell", "tool_search"),
+            split.attached.map { it.name },
+        )
+        assertEquals(listOf("github_api"), split.deferred.map { it.name })
+    }
+
+    @Test fun `tool_search finds chat recall by natural queries and guessed names`() = runBlocking {
+        val deferred = listOf(
+            schema("search_chats", "Search the user's other AndroidHarness chats for relevant messages. " +
+                "This is the chat history search tool. Use it when the user refers to an earlier conversation."),
+            schema("recent_chats", "List the user's most recent AndroidHarness chats and Code sessions."),
+            schema("git_log", "Show commit history."),
+            schema("alarm_set", "Set an alarm in the Clock app."),
+        )
+        val tool = ToolSearchTool(deferred)
+        val ctx = ToolContext(com.androidharness.app.workspace.FileFs(java.io.File(".")))
+        for (query in listOf("chat search", "search chats", "chat history", "history",
+            "past conversations", "select:chat_search", "select:search_history")) {
+            val found = tool.execute(buildJsonObject { put("query", query) }, ctx)
+            assertEquals(query, "search_chats", ToolSearchTool.loadedNames(found.output).firstOrNull())
+        }
+        // An alias whose target is not deferred names the exact tool.
+        val attached = ToolSearchTool(listOf(schema("git_log", "Show commit history.")))
+        val wrong = runCatching {
+            attached.execute(buildJsonObject { put("query", "select:chat_search") }, ctx)
+        }.exceptionOrNull()
+        assertTrue(wrong?.message.orEmpty().contains("search_chats"))
+    }
+
     @Test fun `a catalog past the preload count defers even when schemas are tiny`() {
         val many = listOf(schema("read_file"), schema("shell")) +
             (1..DeferredTools.PRELOAD_MAX_TOOLS + 1).map { schema("mcp__tool_$it") }

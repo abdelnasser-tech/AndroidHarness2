@@ -224,6 +224,38 @@ class LoopGuardTest {
         assertEquals(LoopGuardReason.ERROR_THRASHING, verdict.reason)
     }
 
+    @Test fun discoveryErrorsSteerOnceWithExactNameAndNeverBlockCorrection() {
+        val guard = LoopGuard()
+        // Wrong-tool guesses: discovery errors, not error thrashing.
+        // Four error rounds would previously escalate toward
+        // answer-only and block the corrected call.
+        val guesses = listOf("chat_search", "history_search", "search_history", "find_chat")
+        val verdicts = guesses.map { guess ->
+            round(
+                guard,
+                call(guess, "{\"query\":\"obtainium reboot\"}"),
+                err("Unknown tool: $guess. Did you mean search_chats? " +
+                    "Call search_chats by that exact name."),
+            )
+        }
+        verdicts.forEach { verdict ->
+            assertTrue(verdict.stage != LoopGuardStage.ANSWER_ONLY)
+            assertTrue(verdict.stage != LoopGuardStage.STOP)
+            assertEquals(0, verdict.strikes)
+        }
+        val steer = verdicts[2]
+        assertStage(LoopGuardStage.STEER, steer)
+        assertEquals(LoopGuardReason.TOOL_DISCOVERY, steer.reason)
+        assertTrue(steer.note.contains("search_chats"))
+        // The corrected different call runs and makes progress.
+        val corrected = round(
+            guard,
+            call("search_chats", "{\"query\":\"obtainium reboot\"}"),
+            ok("[search_chats results] 1. \"My phone first\" excerpt about the reboot."),
+        )
+        assertStage(LoopGuardStage.NONE, corrected)
+    }
+
     @Test fun assistantTextRepetition() {
         val guard = LoopGuard()
         val text = "I will inspect the configuration file and then check the parser output carefully."

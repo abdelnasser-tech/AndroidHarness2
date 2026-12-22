@@ -58,6 +58,9 @@ class ToolRegistry(private val tools: List<Tool>) {
     private val byName = tools.associateBy { it.name }
 
     fun get(name: String): Tool? = byName[name]
+
+    /** Exact names this registry can run; alias resolution is bounded by it. */
+    fun names(): Set<String> = byName.keys
     fun filter(predicate: (Tool) -> Boolean): ToolRegistry = ToolRegistry(byName.values.filter(predicate))
 
     fun restrictedTo(names: Set<String>?): ToolRegistry =
