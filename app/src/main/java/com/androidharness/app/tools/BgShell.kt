@@ -144,15 +144,11 @@ class BgListTool(
                 val stillRunning = entries.any { it.second }
                 sb.append("[waited ${waited}s; ")
                     .append(if (stillRunning) "still running, wait again with bg_list wait_seconds instead of polling" else "finished")
-                    .append("]
-")
+                    .append("]\n")
             }
-            if (entries.isEmpty()) sb.append("No running or current jobs in this scope.
-")
-            if (stale.isNotEmpty()) sb.append("${stale.size} job(s) that finished in earlier app sessions are not shown; use scope=all to list them.
-")
-            if (hidden > 0) sb.append("$hidden job(s) outside this scope; use scope=workspace or scope=all to inspect possible port conflicts.
-")
+            if (entries.isEmpty()) sb.append("No running or current jobs in this scope.\n")
+            if (stale.isNotEmpty()) sb.append("${stale.size} job(s) that finished in earlier app sessions are not shown; use scope=all to list them.\n")
+            if (hidden > 0) sb.append("$hidden job(s) outside this scope; use scope=workspace or scope=all to inspect possible port conflicts.\n")
             entries.forEach { (e, alive) ->
                 val uptime = ((e.finishedAt ?: System.currentTimeMillis()) - e.startedAt) / 1000
                 sb.append("[${e.id}] ")
@@ -161,19 +157,15 @@ class BgListTool(
                     .append(" (${uptime}s, via ").append(e.source.lowercase()).append(")")
                     .append(if (e.startedAt < store.bootAt) " [prev app session]" else "")
                     .append(" ")
-                    .append(e.command.take(100)).append('
-')
-                sb.append("  cwd: ").append(e.cwd).append('
-')
+                    .append(e.command.take(100)).append('\n')
+                sb.append("  cwd: ").append(e.cwd).append('\n')
                 sb.append("  owner: ").append(when {
                     e.ownerSessionId == null -> "unknown (legacy job)"
                     e.ownerSessionId == ctx.sessionId -> "this chat"
                     else -> "another chat (${e.ownerSessionId})"
-                }).append('
-')
+                }).append('\n')
                 val log = store.tail(e, 800)
-                if (log.isNotBlank()) sb.append(log.trimEnd()).append('
-')
+                if (log.isNotBlank()) sb.append(log.trimEnd()).append('\n')
             }
             ToolResult(true, sb.toString().trimEnd())
         }
