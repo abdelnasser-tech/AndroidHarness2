@@ -106,6 +106,14 @@ internal fun cacheClassLabel(row: UsageEventEntity): String? {
  * compaction replays the main prefix, so its label states warm or the
  * exact cold reason.
  */
+/**
+ * Cache explanations are sentences in the panel, so each one ends with a
+ * period. Component phrases are joined with semicolons and carry no
+ * period of their own; this adds the terminal one exactly once.
+ */
+internal fun cacheExplanationWithPeriod(text: String): String =
+    if (text.endsWith(".")) text else "$text."
+
 internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): String? {
     if (!validCacheUsage(row)) return null
     if (!force && row.cachedTokens * 100 >= row.inputTokens * 90) return null
@@ -119,7 +127,9 @@ internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): Str
     // That wording is reserved for a low or cold hit (and, in the panel,
     // the separate cached-token drop note).
     val highHit = row.cachedTokens * 100 >= row.inputTokens * 90
-    if (row.cacheClass == "compaction") return compactionMissReason(row, components, highHit)
+    if (row.cacheClass == "compaction") {
+        return cacheExplanationWithPeriod(compactionMissReason(row, components, highHit))
+    }
     // Main rows carry the recorded strip level as its own reason, even
     // when the diff itself is stable, append-only, or unrecorded: a
     // stripped routing key or retention field is a cold-routing cause
@@ -138,11 +148,16 @@ internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): Str
                 "nothing from cache, so the entry had expired or evicted, routing " +
                 "moved to a cold backend, or the prefix diverged before recording."
         }
-        return withStrip
+        return withStrip?.let(::cacheExplanationWithPeriod)
     }
-    if (row.cacheClass == "keepalive" && withStrip != null) return "Keepalive ping: $withStrip"
+    if (row.cacheClass == "keepalive" && withStrip != null) {
+        return cacheExplanationWithPeriod("Keepalive ping: $withStrip")
+    }
     val own = "$label request under its own cache class, separate from the main prefix"
-    return if (withStrip == null) own else "$label request: ${withStrip.replaceFirstChar { it.lowercase() }}"
+    return cacheExplanationWithPeriod(
+        if (withStrip == null) own
+        else "$label request: ${withStrip.replaceFirstChar { it.lowercase() }}"
+    )
 }
 
 /** Recorded provider downgrade on a main row, by strip level. */

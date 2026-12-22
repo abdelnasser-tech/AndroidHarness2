@@ -10,8 +10,10 @@ import org.junit.Test
 /**
  * Regression tests for #127: Yandex suggestions vanished between words and
  * clipboard shortcut commits were lost because a stale caller value, seen
- * during a recomposition between an IME commit and the snapshotFlow
- * delivery, was pushed back into the field and cleared its composing region.
+ * during a recomposition between an IME commit and the caller mirror,
+ * was pushed back into the field and cleared its composing region. The
+ * composer fields run on the legacy value/onValueChange path the Edit
+ * message field uses, where Yandex shortcuts work on device.
  */
 class ComposerValueSyncTest {
     private fun value(text: String, cursor: Int = text.length, composition: TextRange? = null) =
@@ -139,12 +141,32 @@ class ComposerValueSyncTest {
         assertFalse(sync.onCallerValue(value(expanded, cursor = 0)))
     }
 
-    @Test fun `no rich content receiver under yandex so shortcut phrase is offered`() {
-        // The receiver advertises */* acceptance; Yandex then fills the
-        // suggestion strip with rich-content chips and never offers its
-        // saved-clip shortcut phrase. Plain editor under Yandex only.
-        assertFalse(composerContentReceiverEnabled(yandexIme = true))
-        assertTrue(composerContentReceiverEnabled(yandexIme = false))
+    @Test fun `no rich content acceptance under yandex so shortcut phrase is offered`() {
+        // Advertising any-content acceptance makes Yandex fill the
+        // suggestion strip with rich-content chips and never offer its
+        // saved-clip shortcut phrase. Plain editor under Yandex only,
+        // and no acceptance promised when the caller takes no images.
+        assertFalse(composerRichContentEnabled(yandexIme = true, pasteImagesAvailable = true))
+        assertTrue(composerRichContentEnabled(yandexIme = false, pasteImagesAvailable = true))
+        assertFalse(composerRichContentEnabled(yandexIme = false, pasteImagesAvailable = false))
+        assertFalse(composerRichContentEnabled(yandexIme = true, pasteImagesAvailable = false))
+    }
+
+    @Test fun `keyboard committed images attach only with rich acceptance on`() {
+        // Gboard/Samsung committed images become attachments on the
+        // legacy field through the commitContent wrapper. Under Yandex
+        // rich acceptance is off and nothing is consumed, so the plain
+        // session is untouched. Non-image content falls through.
+        assertTrue(composerAcceptsCommittedContent("image/png", richContentEnabled = true))
+        assertTrue(composerAcceptsCommittedContent("image/gif", richContentEnabled = true))
+        assertTrue(composerAcceptsCommittedContent("image/*", richContentEnabled = true))
+        assertFalse(composerAcceptsCommittedContent("image/png", richContentEnabled = false))
+        assertFalse(composerAcceptsCommittedContent("text/plain", richContentEnabled = true))
+        assertFalse(composerAcceptsCommittedContent("video/mp4", richContentEnabled = true))
+        assertFalse(composerAcceptsCommittedContent(null, richContentEnabled = true))
+        assertTrue(isComposerImageMime("image/webp"))
+        assertFalse(isComposerImageMime("text/plain"))
+        assertFalse(isComposerImageMime(null))
     }
 
     @Test fun `expanded editor does not echo composition only changes`() {
@@ -172,8 +194,8 @@ class YandexPlainEditorTest {
         assertTrue(isYandexIme("ru.yandex.androidkeyboard/.YandexIME"))
         assertFalse(isYandexIme("com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"))
         assertFalse(isYandexIme(null))
-        assertFalse(composerContentReceiverEnabled(yandexIme = true))
-        assertTrue(composerContentReceiverEnabled(yandexIme = false))
+        assertFalse(composerRichContentEnabled(yandexIme = true, pasteImagesAvailable = true))
+        assertTrue(composerRichContentEnabled(yandexIme = false, pasteImagesAvailable = true))
     }
 
     @Test fun `plain input type clears suggestion suppressors and keeps multiline`() {

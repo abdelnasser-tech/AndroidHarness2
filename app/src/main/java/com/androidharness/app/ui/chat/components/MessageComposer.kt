@@ -77,25 +77,35 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.content.MediaType
-import androidx.compose.foundation.content.consume
-import androidx.compose.foundation.content.contentReceiver
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContextWrapper
+import android.net.Uri
+import android.os.Bundle
 import android.provider.Settings
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
-import androidx.compose.foundation.content.hasMediaType
-import androidx.compose.foundation.content.ReceiveContentListener
-import androidx.compose.foundation.text.input.TextFieldDecorator
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Fullscreen
@@ -260,21 +270,21 @@ internal fun MessageComposer(
     val haptics = LocalHapticFeedback.current
     var focused by remember { mutableStateOf(false) }
     var editorExpanded by remember { mutableStateOf(false) }
-    // No rich-content receiver at all under Yandex Keyboard. Its saved-clip
+    // No rich-content acceptance at all under Yandex Keyboard. Its saved-clip
     // shortcuts are suggestion-strip items: typing the shortcut should offer
-    // the phrase in the strip, and tapping it commits plain text. A
-    // contentReceiver advertises that this field accepts any content type
-    // (Compose passes */* with no pre-filtering), and on device Yandex then
-    // put an Image chip in the strip where suggestions belong (#127) and
-    // never offered the shortcut phrase, while dictionary suggestions still
-    // showed. Presenting a plain text editor, like other chat apps, lets
-    // Yandex offer and commit the clip as text. Tradeoff is narrow: image
-    // paste from the Yandex keyboard itself is off, the attach button still
-    // works, other keyboards are unchanged. Re-read on focus change so
-    // switching keyboards takes effect.
+    // the phrase in the strip, and tapping it commits plain text. Advertising
+    // that this field accepts any content type, with no pre-filtering,
+    // made Yandex put an Image chip in the strip where suggestions belong
+    // (#127) and never offer the shortcut phrase, while dictionary
+    // suggestions still showed. Presenting a plain text editor, like other
+    // chat apps, lets Yandex offer and commit the clip as text. Tradeoff is
+    // narrow: image paste from the Yandex keyboard itself is off, the attach
+    // button still works, other keyboards keep image paste through the
+    // commitContent wrapper below. Re-read on focus change so switching
+    // keyboards takes effect.
     // Live IME id, not remember(focused): switching keyboards while the
     // composer stays focused (globe key, IME picker) never changes focused,
-    // so a focus-keyed read stayed stale and the receiver stayed attached
+    // so a focus-keyed read stayed stale and rich acceptance stayed on
     // for the whole Yandex session, which is how 4.1-53 could still fail.
     // A content observer on the secure setting catches in-place switches;
     // focus gain re-reads too, in case the setting changed while away.
@@ -294,10 +304,10 @@ internal fun MessageComposer(
     }
     val yandexIme = isYandexIme(currentImeId)
     // If the IME flips to or from Yandex mid-session, the running session
-    // still carries the old EditorInfo (including any */* contentMimeTypes
-    // the receiver advertised). Restart input so the new keyboard rebuilds
-    // it from the current modifier chain. Only on an actual flip while
-    // focused, never on first composition or per keystroke.
+    // still carries the old EditorInfo (including any rich contentMimeTypes
+    // rich acceptance advertised). Restart input so the new keyboard rebuilds
+    // it. Only on an actual flip while focused, never on first composition
+    // or per keystroke.
     val composerView = LocalView.current
     var lastYandexIme by remember { mutableStateOf(yandexIme) }
     LaunchedEffect(yandexIme, focused) {
@@ -310,13 +320,24 @@ internal fun MessageComposer(
         }
         lastYandexIme = yandexIme
     }
-    // Belt and braces at the EditorInfo itself: whatever the modifier chain
-    // stood at when the session started, a Yandex session gets a plain text
-    // editor (no rich-content MIME types, suggestions and autocorrect on,
-    // no personalized-learning or force-ASCII flags). Other keyboards pass
-    // through untouched, so Gboard/Samsung image paste keeps working.
-    val plainTextInterceptor = remember(uiContext) { yandexPlainTextInterceptor(uiContext) }
-    val richContentEnabled = onPasteImages != null && !yandexIme
+    val richContentEnabled = composerRichContentEnabled(yandexIme, onPasteImages != null)
+    val latestRichContentEnabled = rememberUpdatedState(richContentEnabled)
+    val latestOnPasteImages = rememberUpdatedState(onPasteImages)
+    // Belt and braces at the EditorInfo itself: whatever stood when the
+    // session started, a Yandex session gets a plain text editor (no
+    // rich-content MIME types, suggestions and autocorrect on, no
+    // personalized-learning or force-ASCII flags). Other keyboards get the
+    // same any-content rich advertisement the old receiver made,
+    // with committed images routed to attachments by the wrapper in
+    // composerTextInputInterceptor, so Gboard/Samsung image paste keeps
+    // working on the legacy field, which cannot be a content receiver.
+    val plainTextInterceptor = remember(uiContext) {
+        composerTextInputInterceptor(
+            uiContext,
+            richContentEnabled = { latestRichContentEnabled.value },
+            onPasteImages = { latestOnPasteImages.value },
+        )
+    }
     var inputLineCount by remember { mutableIntStateOf(1) }
     // A draft that wraps moves above the buttons, so a narrow phone keeps more than two
     // words per line. It moves back only once the text clearly fits beside them again.
@@ -324,14 +345,22 @@ internal fun MessageComposer(
     var besideButtonsWidth by remember { mutableFloatStateOf(0f) }
     val inputAlignment = if (inputLineCount > 1) Alignment.Bottom else Alignment.CenterVertically
 
-    // The field keeps its own TextFieldState (the only kind that can receive pasted
-    // images), mirrored to the caller's TextFieldValue in both directions.
-    val fieldState = rememberTextFieldState(value.text, value.selection)
+    // Legacy value/onValueChange field, the same TextFieldValue path the
+    // Edit message field uses. On device Yandex saved-clip shortcuts work
+    // there and return empty in the TextFieldState session even with an
+    // identical EditorInfo, gates, and prefix, so the composer and the
+    // expanded editor both run on this path. The field keeps a local
+    // TextFieldValue mirrored to the caller's in both directions through
+    // ComposerValueSync, exactly as the state-based field was mirrored:
+    // composition-only changes update the local value the IME sees and
+    // stay out of the caller, text and selection flow out, and only a
+    // genuine external caller edit is pushed back in.
+    var fieldValue by remember { mutableStateOf(value) }
     // The improve button waits until typing pauses and hides again on the next keystroke,
     // so it never pops up under the thumb mid-sentence. Its slot stays, so text never reflows.
     // Paused means the text still matches what it was when the last pause ended, so the
     // very first keystroke hides the button in the same frame instead of after a flash.
-    val liveText = fieldState.text.toString()
+    val liveText = fieldValue.text
     var settledText by remember { mutableStateOf(liveText) }
     LaunchedEffect(liveText) {
         kotlinx.coroutines.delay(IMPROVE_BUTTON_PAUSE_MS)
@@ -351,49 +380,43 @@ internal fun MessageComposer(
         // Only a value the caller set itself (clear after send, voice, slash pick) is
         // pushed in. A stale caller value seen during a recomposition that lands
         // between an IME commit (suggestion, space, clipboard shortcut) and the
-        // snapshotFlow delivery must never be mistaken for an external edit:
-        // replacing the whole buffer there would destroy the composing region
-        // (a plausible mechanism for the Yandex suggestion loss in #127, not a
-        // proven root cause). ComposerValueSync tells stale, echo, and external apart.
-        if (sync.onCallerValue(value)) {
-            val fieldText = fieldState.text.toString()
-            if (fieldText != value.text || fieldState.selection != value.selection) {
-                fieldState.edit {
-                    if (fieldText != value.text) replace(0, length, value.text)
-                    selection = TextRange(value.selection.start.coerceIn(0, length), value.selection.end.coerceIn(0, length))
-                }
-            }
-        }
+        // caller mirror must never be mistaken for an external edit: replacing
+        // the whole buffer there would destroy the composing region.
+        // ComposerValueSync tells stale, echo, and external apart.
+        if (sync.onCallerValue(value)) fieldValue = value
     }
-    LaunchedEffect(fieldState) {
-        snapshotFlow { TextFieldValue(fieldState.text.toString(), fieldState.selection, fieldState.composition) }
-            .collect { next ->
-                // Composition-only changes stay with the IME; the caller only
-                // needs text and selection, and echoing composition back in
-                // would fight the keyboard for its own composing region.
-                if (sync.onFieldValue(next)) latestOnValueChange(next)
-            }
+    val onFieldValueChange: (TextFieldValue) -> Unit = { next ->
+        // The local value always takes the field's value verbatim, composing
+        // region included, so the legacy field and the IME agree on the
+        // buffer. Composition-only changes stay with the IME; the caller
+        // only needs text and selection, and echoing composition back in
+        // would fight the keyboard for its own composing region.
+        fieldValue = next
+        if (sync.onFieldValue(next)) latestOnValueChange(next)
     }
 
-    // One stable receiver identity for the life of the field. A fresh
-    // listener lambda on every recomposition churns the modifier node while
-    // the IME session is live; the refs below keep it reading current values
-    // without changing identity. Not attached at all under Yandex (above).
-    val latestRichContentEnabled by rememberUpdatedState(richContentEnabled)
-    val latestOnPasteImages by rememberUpdatedState(onPasteImages)
-    val receiveContentListener = remember {
-        ReceiveContentListener { content ->
-            when {
-                !latestRichContentEnabled -> content
-                !content.hasMediaType(MediaType.Image) -> content
-                else -> {
-                    val uris = mutableListOf<android.net.Uri>()
-                    val rest = content.consume { item -> item.uri?.also { uris += it } != null }
-                    if (uris.isNotEmpty()) latestOnPasteImages?.invoke(uris)
-                    rest
-                }
-            }
-        }
+    // Image paste the legacy field cannot take through a content receiver,
+    // preserved on the platform paths: keyboard-committed images through
+    // the interceptor wrapper above, long-press clipboard paste through a
+    // text toolbar that also routes clipboard images to attachments, and
+    // dragged images through a drop target. All three are gated off under
+    // Yandex, where paste stays plain text. Stable identities for the life
+    // of the field; the state refs keep them reading current values.
+    val defaultTextToolbar = LocalTextToolbar.current
+    val composerTextToolbar = remember(defaultTextToolbar, uiContext) {
+        composerPasteTextToolbar(
+            defaultTextToolbar,
+            uiContext,
+            richContentEnabled = { latestRichContentEnabled.value },
+            onPasteImages = { latestOnPasteImages.value },
+        )
+    }
+    val imageDropTarget = remember(uiContext) {
+        composerImageDropTarget(
+            uiContext,
+            richContentEnabled = { latestRichContentEnabled.value },
+            onPasteImages = { latestOnPasteImages.value },
+        )
     }
 
     val isGroq = voiceEngine != AppSettings.VOICE_ENGINE_INBUILT
@@ -554,22 +577,27 @@ internal fun MessageComposer(
                     var measuredLineHeight by remember(density, inputTextStyle) { mutableStateOf<Dp?>(null) }
                     val lineHeight = measuredLineHeight ?: with(density) { inputTextStyle.lineHeight.toDp() }
                     val visibleLines = ((heightLimit - inputPadding * 2) / lineHeight).toInt().coerceIn(1, 6)
-                    BasicTextField(
-                        state = fieldState,
+                    CompositionLocalProvider(LocalTextToolbar provides composerTextToolbar) {
+                    LegacyComposerTextField(
+                        value = fieldValue,
+                        onValueChange = onFieldValueChange,
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(max = lineHeight * visibleLines + inputPadding * 2)
                             .then(inputFocus?.let { Modifier.focusRequester(it) } ?: Modifier)
                             .semantics { contentDescription = uiContext.getString(R.string.ui_message_input) }
                             .onFocusChanged { focused = it.isFocused }
-                            // Images from the keyboard (Gboard clipboard, stickers) or a long-press Paste
-                            // become attachments; any text in the same clip still pastes as text.
-                            // Under Yandex there is deliberately no receiver: see the
-                            // plain-editor note where yandexIme is computed.
-                            .then(
-                                if (composerContentReceiverEnabled(yandexIme)) {
-                                    Modifier.contentReceiver(receiveContentListener)
-                                } else Modifier
+                            // Dragged images become attachments. Keyboard-committed
+                            // and long-press pasted images take the interceptor and
+                            // toolbar paths above; any text in the same clip still
+                            // pastes as text. Under Yandex all rich paths are gated
+                            // off: see the plain-editor note where yandexIme is computed.
+                            .dragAndDropTarget(
+                                shouldStartDragAndDrop = { event ->
+                                    latestRichContentEnabled.value &&
+                                        event.mimeTypes().any(::isComposerImageMime)
+                                },
+                                target = imageDropTarget,
                             )
                             .onPreviewKeyEvent { event ->
                                 if (desktopInput && !event.isCtrlPressed && event.key == Key.Tab) {
@@ -582,18 +610,16 @@ internal fun MessageComposer(
                                 } else false
                             },
                         textStyle = inputTextStyle,
-                        onTextLayout = { getResult ->
-                            getResult()?.let { result ->
-                                inputLineCount = result.lineCount
-                                if (!stacked) besideButtonsWidth = result.size.width.toFloat()
-                                stacked = !desktop && if (!stacked) result.lineCount > 1 else
-                                    !(result.lineCount == 1 && result.getLineRight(0) < besideButtonsWidth * 0.85f)
-                                if (result.lineCount > 0) measuredLineHeight =
-                                    (result.getLineBottom(0) - result.getLineTop(0)).toDp()
-                            }
+                        onTextLayout = { result ->
+                            inputLineCount = result.lineCount
+                            if (!stacked) besideButtonsWidth = result.size.width.toFloat()
+                            stacked = !desktop && if (!stacked) result.lineCount > 1 else
+                                !(result.lineCount == 1 && result.getLineRight(0) < besideButtonsWidth * 0.85f)
+                            if (result.lineCount > 0) measuredLineHeight =
+                                with(density) { (result.getLineBottom(0) - result.getLineTop(0)).toDp() }
                         },
-                        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = visibleLines),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        minLines = 1,
+                        maxLines = visibleLines,
                         // Explicit Text + autoCorrect as belt-and-suspenders
                         // hardening for IME suggestion strips (#127). The edit
                         // field works without these, so they are not the fix.
@@ -603,7 +629,7 @@ internal fun MessageComposer(
                             keyboardType = KeyboardType.Text,
                             imeAction = ImeAction.Default,
                         ),
-                        decorator = TextFieldDecorator { innerTextField ->
+                        decorationBox = { innerTextField ->
                             // Placeholder, glyphs and cursor share one padded viewport.
                             // BasicTextField owns scrolling, selection and IME composition.
                             Box(
@@ -612,7 +638,7 @@ internal fun MessageComposer(
                                     .padding(vertical = inputPadding),
                                 contentAlignment = Alignment.CenterStart,
                             ) {
-                                if (fieldState.text.isEmpty()) Text(
+                                if (fieldValue.text.isEmpty()) Text(
                                     text = when {
                                         isInbuiltListening -> uiContext.getString(R.string.ui_listening)
                                         !attachedSkill.isNullOrBlank() -> uiContext.getString(R.string.ui_add_a_note_or_send)
@@ -629,6 +655,7 @@ internal fun MessageComposer(
                             }
                         },
                     )
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -874,6 +901,8 @@ internal fun MessageComposer(
             sendAllowed = sendAllowed,
             attachments = attachments,
             onValueChange = latestOnValueChange,
+            yandexIme = yandexIme,
+            onPasteImages = onPasteImages,
             onSend = {
                 editorExpanded = false
                 onSend()
@@ -915,6 +944,40 @@ internal fun MessageComposer(
 }
 
 /**
+ * The legacy value/onValueChange BasicTextField both composer fields run
+ * on, the same TextFieldValue path the Edit message field uses. The
+ * TextFieldState overload is deprecated in the other direction, so this
+ * call carries the deprecation suppression in one place. Cursor color
+ * follows the theme primary, as both fields had it.
+ */
+@Suppress("DEPRECATION")
+@Composable
+private fun LegacyComposerTextField(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    modifier: Modifier = Modifier,
+    textStyle: TextStyle,
+    keyboardOptions: KeyboardOptions,
+    minLines: Int = 1,
+    maxLines: Int = Int.MAX_VALUE,
+    onTextLayout: (TextLayoutResult) -> Unit = {},
+    decorationBox: @Composable (@Composable () -> Unit) -> Unit = { innerTextField -> innerTextField() },
+) {
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        textStyle = textStyle,
+        keyboardOptions = keyboardOptions,
+        minLines = minLines,
+        maxLines = maxLines,
+        onTextLayout = onTextLayout,
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        decorationBox = decorationBox,
+    )
+}
+
+/**
  * Fullscreen editor for a long draft. It edits through the same caller value
  * as the composer, so draft, cursor, selection, attachments, and queue state
  * are the composer's own and survive collapse untouched.
@@ -928,31 +991,60 @@ private fun ExpandedComposerEditor(
     sendAllowed: Boolean,
     attachments: @Composable () -> Unit,
     onValueChange: (TextFieldValue) -> Unit,
+    yandexIme: Boolean,
+    onPasteImages: ((List<Uri>) -> Unit)?,
     onSend: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
-    val editorState = rememberTextFieldState(value.text, value.selection)
+    // Same legacy value/onValueChange path as the main composer, with a
+    // local value the IME sees verbatim. Composition-only changes stay
+    // with the IME, exactly as in the main composer: echoing them to the
+    // caller makes the main field treat them as external edits and push
+    // its buffer back, fighting the keyboard for its composing region
+    // while a shortcut is typed.
+    var editorValue by remember { mutableStateOf(value) }
+    var lastSent by remember { mutableStateOf(value) }
     val latestOnValueChange by rememberUpdatedState(onValueChange)
-    LaunchedEffect(editorState) {
-        // Composition-only changes stay with the IME, exactly as in the main
-        // composer: echoing them to the caller makes the main field treat
-        // them as external edits and push its buffer back, fighting the
-        // keyboard for its composing region while a shortcut is typed.
-        var lastSent = value
-        snapshotFlow { TextFieldValue(editorState.text.toString(), editorState.selection, editorState.composition) }
-            .collect { next ->
-                if (editorValueChanged(lastSent, next)) {
-                    lastSent = next
-                    latestOnValueChange(next)
-                }
-            }
+    val richContentEnabled = composerRichContentEnabled(yandexIme, onPasteImages != null)
+    val latestRichContentEnabled = rememberUpdatedState(richContentEnabled)
+    val latestOnPasteImages = rememberUpdatedState(onPasteImages)
+    val defaultTextToolbar = LocalTextToolbar.current
+    val editorTextToolbar = remember(defaultTextToolbar, uiContext) {
+        composerPasteTextToolbar(
+            defaultTextToolbar,
+            uiContext,
+            richContentEnabled = { latestRichContentEnabled.value },
+            onPasteImages = { latestOnPasteImages.value },
+        )
+    }
+    val imageDropTarget = remember(uiContext) {
+        composerImageDropTarget(
+            uiContext,
+            richContentEnabled = { latestRichContentEnabled.value },
+            onPasteImages = { latestOnPasteImages.value },
+        )
     }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
         keyboard?.show()
+    }
+    // A keyboard flip while the editor is open rebuilds the session, so a
+    // switch to Yandex drops rich acceptance and a switch away restores
+    // image paste, exactly as in the main composer.
+    val editorView = LocalView.current
+    var lastYandexIme by remember { mutableStateOf(yandexIme) }
+    LaunchedEffect(yandexIme) {
+        if (yandexIme != lastYandexIme) {
+            runCatching {
+                val imm = uiContext.getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+                    as? InputMethodManager
+                imm?.restartInput(editorView)
+            }
+        }
+        lastYandexIme = yandexIme
     }
     Dialog(
         onDismissRequest = onDismiss,
@@ -1002,19 +1094,39 @@ private fun ExpandedComposerEditor(
                 }
                 attachments()
                 InterceptPlatformTextInput(
-                    interceptor = remember(uiContext) { yandexPlainTextInterceptor(uiContext) },
+                    interceptor = remember(uiContext) {
+                        composerTextInputInterceptor(
+                            uiContext,
+                            richContentEnabled = { latestRichContentEnabled.value },
+                            onPasteImages = { latestOnPasteImages.value },
+                        )
+                    },
                 ) {
-                BasicTextField(
-                    state = editorState,
+                CompositionLocalProvider(LocalTextToolbar provides editorTextToolbar) {
+                LegacyComposerTextField(
+                    value = editorValue,
+                    onValueChange = { next ->
+                        editorValue = next
+                        if (editorValueChanged(lastSent, next)) {
+                            lastSent = next
+                            latestOnValueChange(next)
+                        }
+                    },
                     modifier = Modifier.fillMaxSize()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                         .focusRequester(focusRequester)
                         .semantics { contentDescription = uiContext.getString(R.string.ui_message_input) }
+                        .dragAndDropTarget(
+                            shouldStartDragAndDrop = { event ->
+                                latestRichContentEnabled.value &&
+                                    event.mimeTypes().any(::isComposerImageMime)
+                            },
+                            target = imageDropTarget,
+                        )
                         .testTag("composer-expanded-editor"),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                         color = MaterialTheme.colorScheme.onSurface,
                     ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                         autoCorrectEnabled = true,
@@ -1022,6 +1134,7 @@ private fun ExpandedComposerEditor(
                         imeAction = ImeAction.Default,
                     ),
                 )
+                }
                 }
             }
         }
@@ -1832,13 +1945,29 @@ internal fun isYandexIme(imeId: String?): Boolean =
     imeId?.substringBefore('/')?.contains("yandex", ignoreCase = true) == true
 
 /**
- * Whether the composer attaches its rich-content receiver. Never under
- * Yandex: the receiver advertises any-content acceptance, Yandex answers
- * with rich-content chips in the suggestion strip instead of its saved-clip
- * shortcut phrase, and the shortcut is never offered. A plain editor gets
- * the phrase offered in the strip and committed as plain text.
+ * Whether the composer accepts rich content (keyboard-committed, pasted,
+ * or dragged images) at all. Never under Yandex: advertising any-content
+ * acceptance makes Yandex answer with rich-content chips in the suggestion
+ * strip instead of its saved-clip shortcut phrase, and the shortcut is
+ * never offered. A plain editor gets the phrase offered in the strip and
+ * committed as plain text. Also off when the caller takes no pasted
+ * images, so no keyboard is promised acceptance nobody handles.
  */
-internal fun composerContentReceiverEnabled(yandexIme: Boolean): Boolean = !yandexIme
+internal fun composerRichContentEnabled(yandexIme: Boolean, pasteImagesAvailable: Boolean): Boolean =
+    pasteImagesAvailable && !yandexIme
+
+/** True for an image MIME type, wildcard included. */
+internal fun isComposerImageMime(mimeType: String?): Boolean =
+    mimeType != null && mimeType.startsWith("image/")
+
+/**
+ * Whether a keyboard-committed content item becomes an attachment: rich
+ * acceptance on, and the committed item is an image. Anything else falls
+ * through to the field's own connection, exactly as the old content
+ * receiver returned non-image content unconsumed.
+ */
+internal fun composerAcceptsCommittedContent(mimeType: String?, richContentEnabled: Boolean): Boolean =
+    richContentEnabled && mimeType != null && mimeType.startsWith("image/")
 
 /** Current default IME id, or null when unreadable. Read fresh at session start. */
 internal fun readDefaultImeId(context: android.content.Context): String? =
@@ -1874,9 +2003,9 @@ internal fun yandexPlainImeOptions(imeOptions: Int): Int =
 /** Mutates [info] into a plain text editor when [yandexIme]; no-op otherwise. */
 internal fun sanitizeEditorInfoForYandex(info: EditorInfo, yandexIme: Boolean) {
     if (!yandexIme) return
-    // No rich-content acceptance: this is the field the contentReceiver
-    // advertised as */*, and Yandex answered with strip chips instead of
-    // offering the saved-clip shortcut phrase.
+    // No rich-content acceptance: advertising any-content acceptance made
+    // Yandex answer with strip chips instead of offering the saved-clip
+    // shortcut phrase.
     info.contentMimeTypes = null
     info.inputType = yandexPlainTextInputType(info.inputType)
     info.imeOptions = yandexPlainImeOptions(info.imeOptions)
@@ -1888,23 +2017,181 @@ internal fun sanitizeEditorInfoForYandex(info: EditorInfo, yandexIme: Boolean) {
  * Session-start interceptor: reads the default IME fresh when the input
  * connection is created, so a keyboard switch that raced focus or
  * recomposition cannot leave Yandex with the previous keyboard's
- * EditorInfo. Non-Yandex sessions are byte-identical to before.
+ * EditorInfo, or another keyboard with Yandex's plain one.
+ *
+ * A Yandex session is a plain text editor and its connection passes
+ * through unwrapped, so shortcuts commit as plain text. Any other
+ * keyboard with rich acceptance on gets the any-content advertisement
+ * the old content receiver made, and its connection is wrapped so a
+ * keyboard-committed image (Gboard clipboard or sticker, Samsung image)
+ * becomes an attachment. The legacy field cannot be a content receiver,
+ * so this platform Commit Content path is what preserves keyboard image
+ * paste on it. Non-image committed content falls through to the field's
+ * own connection unconsumed, as the old receiver returned it.
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-internal fun yandexPlainTextInterceptor(
+internal fun composerTextInputInterceptor(
     context: android.content.Context,
+    richContentEnabled: () -> Boolean,
+    onPasteImages: () -> ((List<Uri>) -> Unit)?,
 ): PlatformTextInputInterceptor = PlatformTextInputInterceptor { request, nextHandler ->
     val appContext = context.applicationContext
     nextHandler.startInputMethod(
         PlatformTextInputMethodRequest { outAttributes ->
-            request.createInputConnection(outAttributes).also {
-                sanitizeEditorInfoForYandex(
-                    outAttributes,
-                    isYandexIme(readDefaultImeId(appContext)),
-                )
+            val connection = request.createInputConnection(outAttributes)
+            val yandex = isYandexIme(readDefaultImeId(appContext))
+            sanitizeEditorInfoForYandex(outAttributes, yandex)
+            if (yandex || !richContentEnabled() || onPasteImages() == null) {
+                connection
+            } else {
+                outAttributes.contentMimeTypes = arrayOf("*/*")
+                composerCommitContentConnection(connection, richContentEnabled, onPasteImages)
             }
         },
     )
+}
+
+/** Wraps [connection] so committed images route to attachments. */
+internal fun composerCommitContentConnection(
+    connection: InputConnection,
+    richContentEnabled: () -> Boolean,
+    onPasteImages: () -> ((List<Uri>) -> Unit)?,
+): InputConnection = object : InputConnectionWrapper(connection, true) {
+    override fun commitContent(info: InputContentInfo, flags: Int, opts: Bundle?): Boolean {
+        val mimeType = info.description?.takeIf { it.mimeTypeCount > 0 }?.getMimeType(0)
+        val pasteImages = onPasteImages()
+        if (pasteImages == null ||
+            !composerAcceptsCommittedContent(mimeType, richContentEnabled())
+        ) {
+            return super.commitContent(info, flags, opts)
+        }
+        if (flags and InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION != 0) {
+            // The attachment import copies the image asynchronously, so
+            // the grant is requested and deliberately not released here:
+            // releasing on return could revoke read access before the
+            // copy lands. The temporary grant dies with the session.
+            val granted = runCatching { info.requestPermission() }.isSuccess
+            if (!granted) return false
+        }
+        val uri = info.contentUri
+        Handler(Looper.getMainLooper()).post { pasteImages(listOf(uri)) }
+        return true
+    }
+}
+
+/** Image URIs in a clip, empty when the clip carries no image. */
+internal fun clipDataImageUris(clip: ClipData?): List<Uri> {
+    if (clip == null || clip.description?.hasMimeType("image/*") != true) return emptyList()
+    return (0 until clip.itemCount).mapNotNull { clip.getItemAt(it)?.uri }
+}
+
+/** Image URIs currently on the clipboard, empty when none. */
+internal fun clipboardImageUris(context: android.content.Context): List<Uri> {
+    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+        as? ClipboardManager ?: return emptyList()
+    return runCatching { clipDataImageUris(clipboard.primaryClip) }.getOrDefault(emptyList())
+}
+
+/**
+ * The platform text toolbar with one change: Paste also routes clipboard
+ * images to attachments, which the legacy field's own paste cannot do.
+ * Text in the same clip still pastes as text through the field's own
+ * paste callback, copy, cut, select all, and autofill delegate untouched,
+ * and with rich acceptance off (Yandex) paste is the field's own plain
+ * text paste exactly. An image-only clip gets a Paste item even when the
+ * field offered none because the clip holds no text.
+ */
+internal fun composerPasteTextToolbar(
+    default: TextToolbar,
+    context: android.content.Context,
+    richContentEnabled: () -> Boolean,
+    onPasteImages: () -> ((List<Uri>) -> Unit)?,
+): TextToolbar = object : TextToolbar {
+    override val status: TextToolbarStatus get() = default.status
+
+    override fun hide() = default.hide()
+
+    private fun wrapPaste(onPasteRequested: (() -> Unit)?): (() -> Unit)? {
+        val pasteImages = onPasteImages()
+        if (!richContentEnabled() || pasteImages == null) return onPasteRequested
+        if (onPasteRequested == null && clipboardImageUris(context).isEmpty()) return null
+        return {
+            val uris = if (richContentEnabled()) clipboardImageUris(context) else emptyList()
+            if (uris.isNotEmpty()) onPasteImages()?.invoke(uris)
+            onPasteRequested?.invoke()
+        }
+    }
+
+    override fun showMenu(
+        rect: Rect,
+        onCopyRequested: (() -> Unit)?,
+        onPasteRequested: (() -> Unit)?,
+        onCutRequested: (() -> Unit)?,
+        onSelectAllRequested: (() -> Unit)?,
+        onAutofillRequested: (() -> Unit)?,
+    ) {
+        default.showMenu(
+            rect,
+            onCopyRequested,
+            wrapPaste(onPasteRequested),
+            onCutRequested,
+            onSelectAllRequested,
+            onAutofillRequested,
+        )
+    }
+
+    @Deprecated("Use the showMenu overload with onAutofillRequested")
+    override fun showMenu(
+        rect: Rect,
+        onCopyRequested: (() -> Unit)?,
+        onPasteRequested: (() -> Unit)?,
+        onCutRequested: (() -> Unit)?,
+        onSelectAllRequested: (() -> Unit)?,
+    ) {
+        @Suppress("DEPRECATION")
+        default.showMenu(
+            rect,
+            onCopyRequested,
+            wrapPaste(onPasteRequested),
+            onCutRequested,
+            onSelectAllRequested,
+        )
+    }
+}
+
+/**
+ * Drop target for images dragged onto the composer, the drag-and-drop
+ * half of what the old content receiver took. Text drags are not
+ * accepted here and keep the field's own handling. Gated off under
+ * Yandex like every rich path.
+ */
+internal fun composerImageDropTarget(
+    context: android.content.Context,
+    richContentEnabled: () -> Boolean,
+    onPasteImages: () -> ((List<Uri>) -> Unit)?,
+): DragAndDropTarget = object : DragAndDropTarget {
+    override fun onDrop(event: DragAndDropEvent): Boolean {
+        val pasteImages = onPasteImages()
+        if (!richContentEnabled() || pasteImages == null) return false
+        val androidEvent = event.toAndroidDragEvent()
+        // Cross-app dragged URIs need the drag permission; the import
+        // copies asynchronously, so it is not released on return.
+        runCatching { context.findActivity()?.requestDragAndDropPermissions(androidEvent) }
+        val uris = clipDataImageUris(androidEvent.clipData)
+        if (uris.isEmpty()) return false
+        pasteImages(uris)
+        return true
+    }
+}
+
+/** The activity behind a context, through any wrappers, or null. */
+internal fun android.content.Context.findActivity(): Activity? {
+    var current: android.content.Context? = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return current as? Activity
 }
 
 /** True when an expanded-editor value carries a text or selection change. */
@@ -1915,12 +2202,12 @@ internal fun editorValueChanged(previous: TextFieldValue, next: TextFieldValue):
  * Tells apart the three kinds of value the composer sync can see, so an IME
  * commit is never overwritten by a stale caller value (#127).
  *
- * The field owns its [androidx.compose.foundation.text.input.TextFieldState];
- * the caller holds a mirrored [TextFieldValue]. Edits flow out through
- * snapshotFlow, which delivers asynchronously, while SideEffect runs on every
+ * The field owns a local [TextFieldValue] on the legacy
+ * value/onValueChange path; the caller holds a mirrored one. Edits flow
+ * out through onValueChange, while SideEffect runs on every
  * recomposition, including animation frames. Between an IME commit (tapping a
  * suggestion, pressing space, inserting a Yandex clipboard shortcut) and the
- * snapshotFlow delivery, a recomposition still sees the old caller value.
+ * caller mirror landing, a recomposition can still see the old caller value.
  * Comparing that stale value against the newest field value looks exactly like
  * a caller-set edit, and pushing it back replaces the whole buffer, clearing
  * the composing region the keyboard owns. Yandex then drops next-word
@@ -1974,7 +2261,7 @@ internal class ComposerValueSync(initial: TextFieldValue) {
     }
 
     /**
-     * A field value observed from snapshotFlow. Returns true when it carries a
+     * A field value observed from onValueChange. Returns true when it carries a
      * text or selection change the caller has not seen yet. Composition-only
      * changes and the echo of an external edit return false.
      */

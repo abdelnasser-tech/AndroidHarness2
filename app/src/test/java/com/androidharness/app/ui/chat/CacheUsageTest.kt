@@ -546,6 +546,60 @@ class CacheUsageTest {
         assertTrue(cacheMissReason(coldNoDiff, force = true)!!.contains("Cold cache"))
     }
 
+    @Test fun `every cache explanation ends with a period`() {
+        // On device a problem explanation ended "...rounding at the
+        // tail" with no period. Every explanation sentence in the
+        // panel carries its terminal period, exactly once.
+        val diffs = listOf(
+            "none", "append", "append(+3)", "msg[9](USER(tail))", "system", "system[1]",
+            "systemCount(2->3)", "tools", "tools[2]", "toolsAppend", "toolsAppend(4->7)",
+            "compaction", "shrink", "imageEvicted", "msgCount", "msgCount(521->524)",
+            "msg[509](TOOL)", "params", "key", "strip", "firstRequestNewChat",
+            "firstRequestRestart", "firstRequestRestart+append(+4)",
+            "firstRequestProviderSwitch", "firstRequestPrefixChanged",
+            "firstRequestPrefixChanged+system[1]", "firstRequestNoSnapshot",
+            "firstRequest", "system[1]+tools[2]+msg[3](USER)+key",
+        )
+        diffs.forEach { diff ->
+            val low = row(300000, 4084).copy(firstDiff = diff, cacheClass = "main")
+            val reason = cacheMissReason(low, force = true)!!
+            assertTrue("$diff: $reason", reason.endsWith("."))
+            assertFalse("$diff: $reason", reason.endsWith(".."))
+            val high = row(399008, 394484).copy(firstDiff = diff, cacheClass = "main")
+            val highReason = cacheMissReason(high, force = true)!!
+            assertTrue("$diff high: $highReason", highReason.endsWith("."))
+            assertFalse("$diff high: $highReason", highReason.endsWith(".."))
+        }
+        // Strip sentence, auxiliary classes, keepalive, and compaction
+        // warm and cold explanations too.
+        val cases = listOf(
+            row(300000, 4084).copy(firstDiff = "none", cacheClass = "main", downgradeLevel = 2),
+            row(300000, 4084).copy(firstDiff = null, cacheClass = "main", downgradeLevel = 1),
+            row(300000, 0).copy(cacheClass = "main"),
+            row(5000, 0).copy(cacheClass = "vision"),
+            row(5000, 10).copy(cacheClass = "subagent", firstDiff = "system"),
+            row(300000, 4084).copy(firstDiff = "none", cacheClass = "keepalive"),
+            row(350000, 19060).copy(cacheClass = "compaction", firstDiff = "compactionWarm"),
+            row(350000, 0).copy(cacheClass = "compaction", firstDiff = "compactionWarmNoSnapshot"),
+            row(5000, 0).copy(cacheClass = "compaction", firstDiff = "compactionColdDifferentModel"),
+            row(5000, 0).copy(cacheClass = "compaction"),
+            row(350000, 19060).copy(
+                cacheClass = "compaction", firstDiff = "compactionWarm+system[1]"),
+        )
+        cases.forEach { case ->
+            val reason = cacheMissReason(case, force = true)!!
+            assertTrue(reason, reason.endsWith("."))
+            assertFalse(reason, reason.endsWith(".."))
+        }
+        // The problem summary sentence too. Healthy compact and group
+        // lines are number summaries, not sentences, and stay as they are.
+        val summary = cacheProblemSummary(listOf(
+            row(100000, 10000).copy(firstDiff = "imageEvicted", cacheClass = "main")))!!
+        assertTrue(summary.endsWith("."))
+        assertEquals("Already done.", cacheExplanationWithPeriod("Already done."))
+        assertEquals("No period yet.", cacheExplanationWithPeriod("No period yet"))
+    }
+
     @Test fun `cached drop beyond rounding allowance is a problem, within is not`() {
         val prev = 200000L
         fun appendRow(cached: Long) =
