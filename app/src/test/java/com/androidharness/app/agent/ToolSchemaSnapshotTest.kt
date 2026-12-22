@@ -50,7 +50,12 @@ class ToolSchemaSnapshotTest {
         assertEquals(listOf("read_file", "shell", "tool_search"), names(first.attached))
         assertEquals(listOf("git_diff", "git_log", "github_api"), names(first.deferred))
         assertTrue(first.deferralActive)
-        assertTrue(first.blockedTools.isEmpty())
+        // Deferred tools are gated until tool_search loads them.
+        assertEquals(
+            setOf("git_diff", "git_log", "github_api"),
+            first.blockedTools.keys,
+        )
+        assertTrue(first.blockedTools.values.all { it.contains("tool_search") })
 
         // Process death: a new store over the same dir reuses exact
         // schemas and order even if candidates arrive reordered.
@@ -136,8 +141,9 @@ class ToolSchemaSnapshotTest {
         assertEquals(names(first.attached), names(grown.attached))
         // New tools append index lines; earlier index bytes are a prefix.
         assertTrue(grown.index.startsWith(first.index))
-        assertTrue(grown.index.contains("- ask_user: Does ask_user things."))
-        assertTrue(grown.index.trimEnd().endsWith("- alarm_set: Does alarm_set things."))
+        assertTrue(grown.index.contains("- alarm_set: Does alarm_set things."))
+        // Newly appearing tools append as one name-sorted batch.
+        assertTrue(grown.index.trimEnd().endsWith("- ask_user: Does ask_user things."))
         assertEquals(
             listOf("git_diff", "git_log", "github_api", "alarm_set", "ask_user"),
             names(grown.deferred),
@@ -297,8 +303,11 @@ class ToolSchemaSnapshotTest {
             candidates = base + schema("git_log", "Duplicate description."),
             loaded = listOf("git_log"), searchLoaded = listOf("git_log"),
         )
-        assertEquals("Does git_log things. More detail.",
-            result.attached.first { it.name == "git_log" }.description)
+        // git_log is deferred, never attached; the first candidate's
+        // exact schema wins over the later duplicate.
+        assertFalse("git_log" in names(result.attached))
+        assertTrue(result.deferred.first { it.name == "git_log" }.description
+            .startsWith("Does git_log things. More detail."))
     }
 
     @Test
