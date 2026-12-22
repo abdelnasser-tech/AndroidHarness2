@@ -115,6 +115,8 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         val resultFp: String?,
         val errorFp: String?,
         val polling: Boolean,
+        /** Blocking bg_list wait: exempt from stagnation, never a poll strike. */
+        val bgWait: Boolean = false,
         val todoFp: String?,
         val mutationCandidate: Boolean,
         val distinctMutation: Boolean,
@@ -271,7 +273,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             errorRoundsInEpoch = if (infos.any { it.errorFp != null }) 1 else 0
             discoveryRoundsInEpoch = if (infos.any { it.discoveryHint != null }) 1 else 0
             if (infos.none { it.discoveryHint != null }) discoverySteeredInEpoch = false
-            pollStagnantRounds = if (infos.isNotEmpty() && infos.all { it.polling }) 1 else 0
+            pollStagnantRounds = if (infos.isNotEmpty() && infos.all { it.polling && !it.bgWait }) 1 else 0
             consecutiveTodoOnlyRounds = if (infos.isNotEmpty() && infos.all { it.name == "todo_write" }) 1 else 0
             appendRound(infos, text, thinking)
             return LoopGuardVerdict(LoopGuardStage.NONE, LoopGuardReason.NONE, "", epoch, strikes)
@@ -283,7 +285,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         if (infos.any { it.errorFp != null }) errorRoundsInEpoch += 1
         if (infos.any { it.discoveryHint != null }) discoveryRoundsInEpoch += 1
         when {
-            infos.isNotEmpty() && infos.all { it.polling } && infos.all { it.ok == true } ->
+            infos.isNotEmpty() && infos.all { it.polling && !it.bgWait } && infos.all { it.ok == true } ->
                 pollStagnantRounds += 1
             infos.any { !it.polling } -> pollStagnantRounds = 0
         }
@@ -607,7 +609,9 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         // repeated long waits must not accumulate stagnation strikes.
         val bgWait = call.name == "bg_list" &&
             ((args["wait_seconds"] as? Number)?.toInt() ?: 0) >= 30
-        val polling = isPolling(call.name, command) && !bgWait
+        // Polling classification exempts exact/result stagnation; the
+        // bgWait flag separately keeps waits out of poll strikes.
+        val polling = isPolling(call.name, command)
         val todoFp = if (call.name == "todo_write") todoFingerprint(args, call.argumentsJson) else null
         val mutationCandidate = isMutationCandidate(call.name, command, readOnlyNames) && sleepSecondsIn(command) == 0
         val ok = result?.ok
@@ -660,6 +664,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             resultFp = resultFp,
             errorFp = errorFp,
             polling = polling,
+            bgWait = bgWait,
             todoFp = todoFp,
             mutationCandidate = mutationCandidate,
             distinctMutation = distinctMutation,
