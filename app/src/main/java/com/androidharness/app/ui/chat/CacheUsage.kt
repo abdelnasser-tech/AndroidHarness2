@@ -474,6 +474,59 @@ internal fun cacheRequestCompactLine(row: UsageEventEntity): String? {
     return base + " · appended +$appended"
 }
 
+/**
+ * Display grouping for the expanded panel: consecutive healthy rows of
+ * the same class collapse into one summary line (per-request numbers
+ * behind a tap), because a long healthy turn otherwise repeats a bar,
+ * a cached count, and a compact line for every fine request. Problem
+ * rows are never grouped; each keeps its full detail and explanation.
+ */
+internal fun cacheRequestDisplayGroups(
+    rows: List<UsageEventEntity>,
+    problemKinds: List<List<String>>,
+): List<IntRange> {
+    val groups = mutableListOf<IntRange>()
+    var i = 0
+    while (i < rows.size) {
+        if (problemKinds.getOrElse(i) { emptyList() }.isNotEmpty()) {
+            groups += i..i
+            i++
+            continue
+        }
+        val label = cacheClassLabel(rows[i])
+        var end = i
+        while (end + 1 < rows.size &&
+            problemKinds.getOrElse(end + 1) { emptyList() }.isEmpty() &&
+            cacheClassLabel(rows[end + 1]) == label
+        ) end++
+        groups += i..end
+        i = end + 1
+    }
+    return groups
+}
+
+/** One-line summary for a collapsed healthy group, percent range only. */
+internal fun cacheHealthyGroupLabel(rows: List<UsageEventEntity>, range: IntRange): String {
+    val group = range.map { rows[it] }
+    val percents = group.filter(::validCacheUsage)
+        .map { it.cachedTokens * 100.0 / it.inputTokens }
+    val percentLabel = when {
+        percents.isEmpty() -> "unavailable"
+        percents.min() == percents.max() ->
+            String.format(Locale.US, "%.1f%%", percents.min())
+        else -> String.format(Locale.US, "%.1f-%.1f%%", percents.min(), percents.max())
+    }
+    val allAppend = group.all { row ->
+        CacheDiagnostics.firstDiffComponents(row.firstDiff)
+            .any { it == "append" || it.startsWith("append(+") }
+    }
+    val classLabel = cacheClassLabel(group.first())?.let { "$it " } ?: ""
+    val subject = if (range.first == range.last) "Request ${range.first + 1}"
+        else "Requests ${range.first + 1}-${range.last + 1}"
+    return "$subject $classLabel" + (if (allAppend) "healthy append" else "healthy") +
+        " · $percentLabel · tap to expand"
+}
+
 /** Last headline request percent, or null when that row did not report usage. */
 internal fun lastCacheRequestDetail(rows: List<UsageEventEntity>): CacheRequestDetail? =
     headlineCacheRows(rows).lastOrNull()?.let(::cacheRequestDetail)
@@ -735,7 +788,15 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
                             "vision and other auxiliary requests are labeled below and " +
                             "counted in cost, not in the headline hit rate.",
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                    rows.forEachIndexed { i, r -> CacheRequestRow(i, r, successColor, problemKinds[i]) }
+                    // Healthy runs collapse to one summary line each;
+                    // problem rows always render in full.
+                    cacheRequestDisplayGroups(rows, problemKinds).forEach { range ->
+                        if (problemKinds[range.first].isNotEmpty()) {
+                            CacheRequestRow(range.first, rows[range.first], successColor, problemKinds[range.first])
+                        } else {
+                            CacheHealthyGroupRow(rows, range, successColor)
+                        }
+                    }
                 }
             }
         }
@@ -760,6 +821,49 @@ private fun CacheRing(progress: () -> Float, color: androidx.compose.ui.graphics
         }
         Icon(if (hit) Icons.Filled.Check else Icons.Filled.Close, null,
             Modifier.size(11.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }, tint = color)
+    }
+}
+
+/**
+ * Collapsed healthy run: one summary line with the percent range.
+ * Tapping expands to the individual compact rows; tapping again
+ * collapses. Problem rows never pass through here.
+ */
+@Composable
+private fun CacheHealthyGroupRow(
+    rows: List<UsageEventEntity>,
+    range: IntRange,
+    success: androidx.compose.ui.graphics.Color,
+) {
+    val scheme = MaterialTheme.colorScheme
+    var expanded by androidx.compose.runtime.saveable.rememberSaveable(range.first) {
+        mutableStateOf(false)
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(scheme.surfaceContainer)
+                .clickable { expanded = !expanded }
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                cacheHealthyGroupLabel(rows, range),
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                if (expanded) Icons.Filled.ExpandLess else Icons.Default.ExpandMore,
+                if (expanded) "Collapse healthy requests" else "Expand healthy requests",
+                Modifier.size(16.dp),
+                tint = scheme.onSurfaceVariant,
+            )
+        }
+        if (expanded) {
+            range.forEach { i -> CacheRequestRow(i, rows[i], success, emptyList()) }
+        }
     }
 }
 
