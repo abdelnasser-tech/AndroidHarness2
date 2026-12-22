@@ -1777,7 +1777,7 @@ internal fun isYandexIme(imeId: String?): Boolean =
 
 /**
  * Whether the composer attaches its rich-content receiver. Never under
- * Yandex: the receiver advertises */* content acceptance, Yandex answers
+ * Yandex: the receiver advertises any-content acceptance, Yandex answers
  * with rich-content chips in the suggestion strip instead of its saved-clip
  * shortcut phrase, and the shortcut is never offered. A plain editor gets
  * the phrase offered in the strip and committed as plain text.
