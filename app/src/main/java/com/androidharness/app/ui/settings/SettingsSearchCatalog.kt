@@ -231,7 +231,7 @@ internal val settingsControlEntries: List<SettingsSearchEntry> = listOfNotNull(
     control(SettingsPage.AGENT, R.string.stream_writes_title, R.string.stream_writes_desc,
         "stream file writes as text large files live stall nvidia buffered"),
     control(SettingsPage.AGENT, R.string.defer_tools_title, R.string.defer_tools_desc,
-        "defer tools deferred tool loading load tools when needed on demand tool_search tool search schemas tokens context prompt size freeze catalog"),
+        "defer tools deferred tool loading load tools when needed on demand tool_search tool search schemas tokens context prompt size freeze frozen cache preload catalog"),
     control(SettingsPage.AGENT, R.string.components_on_demand_title, R.string.components_on_demand_desc,
         "components on demand load answer layouts when needed rich components visual_guide layouts catalog tokens context prompt size"),
     SettingsSearchEntry(

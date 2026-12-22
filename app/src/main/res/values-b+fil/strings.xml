@@ -1021,7 +1021,7 @@
     <string name="auto_compact_invalid">"Maglagay ng ratio mula 0.1 hanggang 0.95, o porsiyento gaya ng 75%."</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1159,8 +1159,8 @@
     <string name="stall_timeout_save_resume">"I-save at ituloy"</string>
     <string name="stream_writes_title">"I-stream ang pagsulat ng file bilang teksto"</string>
     <string name="stream_writes_desc">"Ang ilang server, kabilang ang ilang NVIDIA na modelo, ay nagpapadala ng pagsulat ng file kapag tapos na ito. Sa mga modelong iyon, isinusulat ng agent ang file sa loob ng sagot nito para makita mo itong isinusulat."</string>
-    <string name="defer_tools_title">"I-load ang mga tool kapag kailangan"</string>
-    <string name="defer_tools_desc">"Ipadala lang ang mga pangunahing tool sa bawat mensahe at ilista ang iba ayon sa pangalan. Ilo-load ng AI ang isang tool sa unang beses na kailangan nito, kaya nakakatipid ito ng ilang libong token bawat mensahe. I-off ito kung paulit-ulit na sinasabi ng isang modelo na hindi nito magagawa ang isang bagay na dapat ay kaya nito."</string>
+    <string name="defer_tools_title">"I-defer ang mga tool"</string>
+    <string name="defer_tools_desc">"Pinananatiling nakapirmi ang listahan ng tool ng bawat chat para manatiling mainit ang prompt cache. Buong ikinakabit ang maliliit na catalog. Sa malalaking catalog, ikinakabit ang pangunahing mga tool at inililista ang iba ayon sa pangalan; nilo-load ng AI ang detalye ng tool gamit ang tool_search kapag kailangan, nang hindi muling isinusulat ang naunang history. I-off ito kung paulit-ulit na sinasabi ng modelo na hindi nito magagawa ang dapat ay kaya nito."</string>
     <string name="components_on_demand_title">"I-load ang mga layout ng sagot kapag kailangan"</string>
     <string name="components_on_demand_desc">"Huwag isama sa bawat mensahe ang detalye ng mga bihirang layout ng sagot, gaya ng mga chart, gallery at profile card. Titingnan ito ng AI sa unang beses na gagamitin nito."</string>
     <string name="stream_writes_detected">"Mga modelong natukoy hanggang ngayon: %1$d"</string>
@@ -1403,7 +1403,7 @@
     <string name="meta_cache_retention_on">Naka-on: hinihiling sa Meta na panatilihin ang naka-cache na estado ng prompt nang hanggang 24 na oras. Mas mura pagkatapos ng mga panahong walang aktibidad.</string>
     <string name="meta_cache_retention_off">Naka-off: walang ipinapadalang kahilingan sa pagpapanatili nang 24h. Gamitin para sa mga sensitibong chat; nalalapat pa rin ang caching sa memorya.</string>
     <string name="worldbook_title">Aklat ng Mundo</string>
-    <string name="worldbook_desc">Naglalagay ng mga entry na tumutugma sa keyword mula sa .harness/skills/worldbook/entries.json sa nagbabagong dulo ng konteksto, hanggang 8,000 character. Huwag mag-imbak ng mga lihim sa mga entry.</string>
+    <string name="worldbook_desc">Naglalagay ng mga entry na tumutugma sa keyword mula sa .harness/skills/worldbook/entries.json nang hindi muling isinusulat ang naka-cache na prefix, hanggang 8,000 character. Huwag mag-imbak ng mga lihim sa mga entry.</string>
     <string name="worldbook_status">%1$d entry sa %2$d grupo</string>
     <string name="worldbook_missing">Walang file ng mga entry sa kasalukuyang workspace.</string>
     <string name="worldbook_error">Hindi mabasa ang file ng mga entry: %1$s</string>

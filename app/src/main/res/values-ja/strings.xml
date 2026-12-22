@@ -1020,7 +1020,7 @@
     <string name="auto_compact_invalid">0.1 から 0.95 の比率、または 75% のようなパーセントを入力してください。</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1155,8 +1155,8 @@
     <string name="stall_timeout_save_resume">"保存して再開"</string>
     <string name="stream_writes_title">"ファイル書き込みをテキストとして流す"</string>
     <string name="stream_writes_desc">"一部のサーバー（複数の NVIDIA モデルを含む）は、ファイル書き込みが完了してからでないと送信しません。そのようなモデルでは、エージェントが応答内にファイルを書くので、書かれていく様子を見られます。"</string>
-    <string name="defer_tools_title">"必要なときにツールを読み込む"</string>
-    <string name="defer_tools_desc">"各メッセージでは主要なツールだけを送り、それ以外は名前だけを一覧にします。AI は初めて必要になったときにツールを読み込むので、1 メッセージあたり数千トークンを節約できます。モデルが本来できるはずのことを「できない」と言い続ける場合はオフにしてください。"</string>
+    <string name="defer_tools_title">"ツールを後回しにする"</string>
+    <string name="defer_tools_desc">"各チャットのツール一覧を固定し、プロンプトキャッシュを温かいまま保ちます。小さいカタログは全体を添付します。大きいカタログでは主要なツールだけを添付し、それ以外は名前だけを一覧にします。AI は必要なときに tool_search でツールの詳細を読み込み、過去の履歴は書き換えません。モデルが本来できるはずのことを「できない」と言い続ける場合はオフにしてください。"</string>
     <string name="components_on_demand_title">"必要なときに回答レイアウトを読み込む"</string>
     <string name="components_on_demand_desc">"グラフ、ギャラリー、プロフィールカードなど、あまり使わない回答レイアウトの詳細を毎回のメッセージに含めません。AI は初めて使うときにそのレイアウトを調べます。"</string>
     <string name="stream_writes_detected">"これまでに検出されたモデル: %1$d"</string>
@@ -1390,7 +1390,7 @@
     <string name="meta_cache_retention_on">オン: Metaに、キャッシュされたプロンプトの状態を最大24時間保持するよう要求します。アイドル期間の後でも安くなります。</string>
     <string name="meta_cache_retention_off">オフ: 24h保持リクエストは送信されません。機密性の高いチャットに使用してください。メモリ内キャッシュは引き続き適用されます。</string>
     <string name="worldbook_title">ワールドブック</string>
-    <string name="worldbook_desc">.harness/skills/worldbook/entries.json からキーワードに一致するエントリを、変化するコンテキストの末尾に最大 8,000 文字まで注入します。エントリに秘密情報を保存しないでください。</string>
+    <string name="worldbook_desc">.harness/skills/worldbook/entries.json からキーワードに一致するエントリを、キャッシュされた接頭辞を書き換えずに最大 8,000 文字まで注入します。エントリに秘密情報を保存しないでください。</string>
     <string name="worldbook_status">%1$d 件のエントリ、%2$d グループ</string>
     <string name="worldbook_missing">現在のワークスペースにエントリファイルがありません。</string>
     <string name="worldbook_error">エントリファイルを読み取れませんでした: %1$s</string>

@@ -1021,7 +1021,7 @@
     <string name="auto_compact_invalid">نسبتی از 0.1 تا 0.95 وارد کنید، یا درصدی مثل 75%.</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1159,8 +1159,8 @@
     <string name="stall_timeout_save_resume">"ذخیره و ادامه"</string>
     <string name="stream_writes_title">"نوشتن فایل را به‌صورت متن جریان بده"</string>
     <string name="stream_writes_desc">"برخی سرورها، از جمله چند مدل NVIDIA، فراخوان نوشتن فایل را فقط پس از پایان آن می‌فرستند. برای این مدل‌ها عامل فایل را داخل پاسخ می‌نویسد تا نوشته شدنش را ببینید."</string>
-    <string name="defer_tools_title">"بارگذاری ابزارها هنگام نیاز"</string>
-    <string name="defer_tools_desc">"با هر پیام فقط ابزارهای اصلی را بفرست و بقیه را فقط با نام فهرست کن. هوش مصنوعی هر ابزار را اولین باری که لازمش دارد بارگذاری می‌کند و این کار در هر پیام چند هزار توکن صرفه‌جویی می‌کند. اگر مدلی مدام می‌گوید کاری را نمی‌تواند انجام دهد که باید بتواند، این گزینه را خاموش کن."</string>
+    <string name="defer_tools_title">"به تعویق انداختن ابزارها"</string>
+    <string name="defer_tools_desc">"فهرست ابزارهای هر گفتگو را ثابت نگه می‌دارد تا حافظه پنهان پرامپت گرم بماند. کاتالوگ‌های کوچک کامل پیوست می‌شوند. در کاتالوگ‌های بزرگ ابزارهای اصلی پیوست و بقیه فقط با نام فهرست می‌شوند؛ هوش مصنوعی هنگام نیاز جزئیات ابزار را با tool_search بارگذاری می‌کند، بدون بازنویسی تاریخچه قبلی. اگر مدلی مدام می‌گوید کاری را نمی‌تواند انجام دهد که باید بتواند، این گزینه را خاموش کن."</string>
     <string name="components_on_demand_title">"بارگذاری چیدمان‌های پاسخ هنگام نیاز"</string>
     <string name="components_on_demand_desc">"جزئیات چیدمان‌های کم‌کاربردتر پاسخ، مثل نمودارها، گالری‌ها و کارت‌های نمایه، با هر پیام فرستاده نمی‌شود. هوش مصنوعی اولین باری که از یک چیدمان استفاده می‌کند آن را جست‌وجو می‌کند."</string>
     <string name="stream_writes_detected">"مدل‌های شناسایی‌شده تاکنون: %1$d"</string>
@@ -1403,7 +1403,7 @@
     <string name="meta_cache_retention_on">روشن: از Meta خواسته می‌شود وضعیت اعلان ذخیره‌شده در حافظه پنهان را تا 24 ساعت نگه دارد. پس از وقفه‌های بی‌کاری ارزان‌تر است.</string>
     <string name="meta_cache_retention_off">خاموش: هیچ درخواست نگهداری 24h ارسال نمی‌شود. برای گفتگوهای حساس استفاده کنید؛ حافظه پنهان درون حافظه همچنان اعمال می‌شود.</string>
     <string name="worldbook_title">کتاب جهان</string>
-    <string name="worldbook_desc">ورودی‌های منطبق با کلیدواژه از .harness/skills/worldbook/entries.json را به بخش پایانی متغیر زمینه تزریق می‌کند، با سقف 8,000 نویسه. اسرار را در ورودی‌ها ذخیره نکنید.</string>
+    <string name="worldbook_desc">ورودی‌های منطبق با کلیدواژه از .harness/skills/worldbook/entries.json را بدون بازنویسی پیشوند ذخیره‌شده در حافظه پنهان تزریق می‌کند، با سقف 8,000 نویسه. اسرار را در ورودی‌ها ذخیره نکنید.</string>
     <string name="worldbook_status">%1$d ورودی در %2$d گروه</string>
     <string name="worldbook_missing">هیچ فایل ورودی‌ای در فضای کاری فعلی وجود ندارد.</string>
     <string name="worldbook_error">خواندن فایل ورودی‌ها ممکن نشد: %1$s</string>

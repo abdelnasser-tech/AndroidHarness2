@@ -1021,7 +1021,7 @@
     <string name="auto_compact_invalid">"0.1 முதல் 0.95 வரையிலான விகிதத்தை, அல்லது 75% போன்ற சதவீதத்தை உள்ளிடவும்."</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1159,8 +1159,8 @@
     <string name="stall_timeout_save_resume">"சேமித்து தொடர்"</string>
     <string name="stream_writes_title">"கோப்பு எழுதுதல்களை உரையாக ஸ்ட்ரீம் செய்"</string>
     <string name="stream_writes_desc">"சில சேவையகங்கள், பல NVIDIA மாடல்கள் உட்பட, கோப்பு எழுதுதல் முடிந்த பிறகே அதை அனுப்புகின்றன. அந்த மாடல்களுக்கு முகவர் கோப்பைத் தன் பதிலுக்குள் எழுதும், அதனால் அது எழுதப்படுவதைப் பார்க்கலாம்."</string>
-    <string name="defer_tools_title">"தேவைப்படும்போது கருவிகளை ஏற்று"</string>
-    <string name="defer_tools_desc">"ஒவ்வொரு செய்தியுடனும் முக்கியக் கருவிகளை மட்டும் அனுப்பி, மற்றவற்றைப் பெயரால் மட்டும் பட்டியலிடு. AI ஒரு கருவி முதல் முறை தேவைப்படும்போது அதை ஏற்றும், இதனால் ஒவ்வொரு செய்திக்கும் பல ஆயிரம் டோக்கன்கள் மிச்சமாகும். செய்ய முடிய வேண்டிய ஒன்றைச் செய்ய முடியாது என்று ஒரு மாடல் தொடர்ந்து சொன்னால் இதை முடக்கவும்."</string>
+    <string name="defer_tools_title">"கருவிகளை ஒத்திவை"</string>
+    <string name="defer_tools_desc">"ஒவ்வொரு அரட்டையின் கருவிப் பட்டியலையும் நிலையாக வைத்து, ப்ராம்ப்ட் கேச் சூடாக இருக்கச் செய்கிறது. சிறிய பட்டியல்கள் முழுமையாக இணைக்கப்படும். பெரிய பட்டியல்களில் முக்கியக் கருவிகள் இணைக்கப்பட்டு, மற்றவை பெயரால் மட்டும் பட்டியலிடப்படும்; AI தேவைப்படும்போது tool_search மூலம் கருவியின் விவரங்களை ஏற்றும், முந்தைய வரலாற்றை மீண்டும் எழுதாமல். செய்ய முடிய வேண்டிய ஒன்றைச் செய்ய முடியாது என்று ஒரு மாடல் தொடர்ந்து சொன்னால் இதை முடக்கவும்."</string>
     <string name="components_on_demand_title">"தேவைப்படும்போது பதில் அமைப்புகளை ஏற்று"</string>
     <string name="components_on_demand_desc">"வரைபடங்கள், கேலரிகள், சுயவிவர அட்டைகள் போன்ற அரிதாகப் பயன்படும் பதில் அமைப்புகளின் விவரங்களை ஒவ்வொரு செய்தியிலும் சேர்க்காதே. AI ஒரு அமைப்பை முதல் முறை பயன்படுத்தும்போது அதைப் பார்த்துக்கொள்ளும்."</string>
     <string name="stream_writes_detected">"இதுவரை கண்டறியப்பட்ட மாடல்கள்: %1$d"</string>
@@ -1403,7 +1403,7 @@
     <string name="meta_cache_retention_on">இயக்கத்தில்: கேச் செய்யப்பட்ட ப்ராம்ப்ட் நிலையை 24 மணி நேரம் வரை வைத்திருக்க Meta கேட்கப்படுகிறது. செயலற்ற இடைவெளிகளுக்குப் பிறகு மலிவானது.</string>
     <string name="meta_cache_retention_off">முடக்கத்தில்: 24h தக்கவைப்பு கோரிக்கை எதுவும் அனுப்பப்படாது. உணர்திறன் மிக்க உரையாடல்களுக்குப் பயன்படுத்தவும்; நினைவகத்தில் கேச் செய்வது தொடர்ந்து பொருந்தும்.</string>
     <string name="worldbook_title">உலகப் புத்தகம்</string>
-    <string name="worldbook_desc">.harness/skills/worldbook/entries.json இலிருந்து முக்கியச்சொல்லுடன் பொருந்தும் உள்ளீடுகளை, 8,000 எழுத்துகளுக்கு வரம்பிட்டு, மாறும் சூழலின் இறுதிப் பகுதியில் செலுத்துகிறது. உள்ளீடுகளில் ரகசியங்களைச் சேமிக்காதீர்கள்.</string>
+    <string name="worldbook_desc">.harness/skills/worldbook/entries.json இலிருந்து முக்கியச்சொல்லுடன் பொருந்தும் உள்ளீடுகளை, 8,000 எழுத்துகளுக்கு வரம்பிட்டு, கேச் செய்யப்பட்ட முன்னொட்டை மீண்டும் எழுதாமல் செலுத்துகிறது. உள்ளீடுகளில் ரகசியங்களைச் சேமிக்காதீர்கள்.</string>
     <string name="worldbook_status">%1$d உள்ளீடுகள், %2$d குழுக்கள்</string>
     <string name="worldbook_missing">தற்போதைய பணியிடத்தில் உள்ளீட்டுக் கோப்பு இல்லை.</string>
     <string name="worldbook_error">உள்ளீட்டுக் கோப்பைப் படிக்க முடியவில்லை: %1$s</string>

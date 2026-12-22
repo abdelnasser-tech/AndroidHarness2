@@ -1020,7 +1020,7 @@
     <string name="auto_compact_invalid">Nhập tỷ lệ từ 0.1 đến 0.95, hoặc phần trăm như 75%.</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1155,8 +1155,8 @@
     <string name="stall_timeout_save_resume">"Lưu và tiếp tục"</string>
     <string name="stream_writes_title">"Truyền ghi tệp dưới dạng văn bản"</string>
     <string name="stream_writes_desc">"Một số máy chủ, gồm vài mô hình NVIDIA, chỉ gửi thao tác ghi tệp khi đã hoàn tất. Với các mô hình đó, tác nhân viết tệp vào câu trả lời để bạn xem nó được viết ra."</string>
-    <string name="defer_tools_title">"Tải công cụ khi cần"</string>
-    <string name="defer_tools_desc">"Chỉ gửi các công cụ chính kèm mỗi tin nhắn và liệt kê phần còn lại theo tên. AI tải một công cụ vào lần đầu cần đến, nhờ đó tiết kiệm vài nghìn token mỗi tin nhắn. Hãy tắt tùy chọn này nếu một mô hình cứ nói rằng nó không làm được việc lẽ ra nó làm được."</string>
+    <string name="defer_tools_title">"Hoãn công cụ"</string>
+    <string name="defer_tools_desc">"Giữ cố định danh sách công cụ của mỗi cuộc trò chuyện để bộ nhớ đệm prompt luôn ấm. Danh mục nhỏ được đính kèm đầy đủ. Với danh mục lớn, các công cụ chính được đính kèm và phần còn lại chỉ liệt kê theo tên; AI tải chi tiết công cụ bằng tool_search khi cần, mà không viết lại lịch sử trước đó. Hãy tắt tùy chọn này nếu một mô hình cứ nói rằng nó không làm được việc lẽ ra nó làm được."</string>
     <string name="components_on_demand_title">"Tải bố cục câu trả lời khi cần"</string>
     <string name="components_on_demand_desc">"Không gửi kèm mỗi tin nhắn chi tiết của các bố cục câu trả lời ít dùng, như biểu đồ, thư viện ảnh và thẻ hồ sơ. AI sẽ tra cứu bố cục vào lần đầu sử dụng."</string>
     <string name="stream_writes_detected">"Số mô hình đã phát hiện: %1$d"</string>
@@ -1390,7 +1390,7 @@
     <string name="meta_cache_retention_on">Bật: Meta được yêu cầu giữ trạng thái prompt đã lưu trong bộ nhớ đệm tối đa 24 giờ. Rẻ hơn sau thời gian không hoạt động.</string>
     <string name="meta_cache_retention_off">Tắt: không gửi yêu cầu giữ trong 24h. Dùng cho các cuộc trò chuyện nhạy cảm; bộ nhớ đệm trong bộ nhớ vẫn áp dụng.</string>
     <string name="worldbook_title">Sách thế giới</string>
-    <string name="worldbook_desc">Chèn các mục khớp từ khóa từ .harness/skills/worldbook/entries.json vào phần cuối biến động của ngữ cảnh, giới hạn ở 8,000 ký tự. Không lưu bí mật trong các mục.</string>
+    <string name="worldbook_desc">Chèn các mục khớp từ khóa từ .harness/skills/worldbook/entries.json mà không viết lại tiền tố đã lưu trong bộ nhớ đệm, giới hạn ở 8,000 ký tự. Không lưu bí mật trong các mục.</string>
     <string name="worldbook_status">%1$d mục trong %2$d nhóm</string>
     <string name="worldbook_missing">Không có tệp mục trong không gian làm việc hiện tại.</string>
     <string name="worldbook_error">Không thể đọc tệp mục: %1$s</string>

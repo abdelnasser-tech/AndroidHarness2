@@ -1021,7 +1021,7 @@
     <string name="auto_compact_invalid">"0.1 से 0.95 तक का अनुपात दर्ज करें, या 75% जैसा प्रतिशत दर्ज करें।"</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1159,8 +1159,8 @@
     <string name="stall_timeout_save_resume">"सहेजें और फिर शुरू करें"</string>
     <string name="stream_writes_title">"फ़ाइल लेखन टेक्स्ट के रूप में स्ट्रीम करें"</string>
     <string name="stream_writes_desc">"कुछ सर्वर, जिनमें कई NVIDIA मॉडल शामिल हैं, फ़ाइल लेखन तभी भेजते हैं जब वह पूरा हो जाता है। उन मॉडलों के लिए एजेंट फ़ाइल को अपने उत्तर में लिखता है, जिससे आप उसे लिखते हुए देख सकते हैं।"</string>
-    <string name="defer_tools_title">"ज़रूरत पड़ने पर टूल लोड करें"</string>
-    <string name="defer_tools_desc">"हर संदेश के साथ सिर्फ़ मुख्य टूल भेजें और बाकी को नाम से सूची में रखें। AI किसी टूल को पहली बार ज़रूरत पड़ने पर लोड करता है, जिससे हर संदेश में कई हज़ार टोकन बचते हैं। अगर कोई मॉडल बार-बार कहे कि वह ऐसा काम नहीं कर सकता जो उसे कर पाना चाहिए, तो इसे बंद करें।"</string>
+    <string name="defer_tools_title">"टूल स्थगित करें"</string>
+    <string name="defer_tools_desc">"हर चैट की टूल सूची स्थिर रखता है ताकि प्रॉम्प्ट कैश गर्म रहे। छोटे कैटलॉग पूरी तरह जुड़ते हैं। बड़े कैटलॉग में मुख्य टूल जुड़ते हैं और बाकी नाम से सूचीबद्ध रहते हैं; AI ज़रूरत पर tool_search से टूल का विवरण लोड करता है, पिछला इतिहास फिर से लिखे बिना। अगर कोई मॉडल बार-बार कहे कि वह ऐसा काम नहीं कर सकता जो उसे कर पाना चाहिए, तो इसे बंद करें।"</string>
     <string name="components_on_demand_title">"ज़रूरत पड़ने पर उत्तर लेआउट लोड करें"</string>
     <string name="components_on_demand_desc">"चार्ट, गैलरी और प्रोफ़ाइल कार्ड जैसे कम इस्तेमाल होने वाले उत्तर लेआउट का विवरण हर संदेश में न भेजें। AI किसी लेआउट को पहली बार इस्तेमाल करते समय उसे देख लेता है।"</string>
     <string name="stream_writes_detected">"अब तक पहचाने गए मॉडल: %1$d"</string>
@@ -1403,7 +1403,7 @@
     <string name="meta_cache_retention_on">चालू: Meta से कैश की गई प्रॉम्प्ट स्थिति को 24 घंटे तक रखने के लिए कहा जाता है। निष्क्रिय अंतराल के बाद सस्ता पड़ता है।</string>
     <string name="meta_cache_retention_off">बंद: कोई 24h प्रतिधारण अनुरोध नहीं भेजा जाता। संवेदनशील चैट के लिए उपयोग करें; मेमोरी में कैशिंग फिर भी लागू रहती है।</string>
     <string name="worldbook_title">विश्व पुस्तक</string>
-    <string name="worldbook_desc">.harness/skills/worldbook/entries.json से कीवर्ड से मेल खाने वाली प्रविष्टियों को संदर्भ के परिवर्तनशील अंतिम भाग में डालता है, जिसकी सीमा 8,000 वर्ण है। प्रविष्टियों में रहस्य संग्रहीत न करें।</string>
+    <string name="worldbook_desc">.harness/skills/worldbook/entries.json से कीवर्ड से मेल खाने वाली प्रविष्टियों को कैश किए गए प्रीफ़िक्स को फिर से लिखे बिना डालता है, जिसकी सीमा 8,000 वर्ण है। प्रविष्टियों में रहस्य संग्रहीत न करें।</string>
     <string name="worldbook_status">%1$d प्रविष्टियाँ, %2$d समूहों में</string>
     <string name="worldbook_missing">वर्तमान कार्यक्षेत्र में कोई प्रविष्टि फ़ाइल नहीं है।</string>
     <string name="worldbook_error">प्रविष्टि फ़ाइल पढ़ी नहीं जा सकी: %1$s</string>

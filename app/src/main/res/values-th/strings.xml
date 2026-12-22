@@ -1020,7 +1020,7 @@
     <string name="auto_compact_invalid">ป้อนอัตราส่วนตั้งแต่ 0.1 ถึง 0.95 หรือเปอร์เซ็นต์เช่น 75%</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1155,8 +1155,8 @@
     <string name="stall_timeout_save_resume">"บันทึกและทำต่อ"</string>
     <string name="stream_writes_title">"สตรีมการเขียนไฟล์เป็นข้อความ"</string>
     <string name="stream_writes_desc">"เซิร์ฟเวอร์บางแห่ง รวมถึงโมเดล NVIDIA หลายตัว จะส่งการเขียนไฟล์ก็ต่อเมื่อเสร็จแล้ว สำหรับโมเดลเหล่านั้น เอเจนต์จะเขียนไฟล์ลงในคำตอบ เพื่อให้คุณดูการเขียนได้"</string>
-    <string name="defer_tools_title">"โหลดเครื่องมือเมื่อจำเป็น"</string>
-    <string name="defer_tools_desc">"ส่งเฉพาะเครื่องมือหลักไปกับทุกข้อความ และระบุเครื่องมืออื่นแค่ชื่อ AI จะโหลดเครื่องมือเมื่อต้องใช้ครั้งแรก ช่วยประหยัดหลายพันโทเค็นต่อข้อความ ปิดตัวเลือกนี้หากโมเดลบอกซ้ำๆ ว่าทำบางอย่างไม่ได้ทั้งที่ควรทำได้"</string>
+    <string name="defer_tools_title">"เลื่อนเครื่องมือ"</string>
+    <string name="defer_tools_desc">"คงรายการเครื่องมือของแต่ละแชทให้คงที่ เพื่อให้แคชของพรอมป์ยังอุ่นอยู่ แค็ตตาล็อกขนาดเล็กจะแนบทั้งหมด ในแค็ตตาล็อกขนาดใหญ่จะแนบเครื่องมือหลักและระบุเครื่องมืออื่นแค่ชื่อ AI จะโหลดรายละเอียดของเครื่องมือด้วย tool_search เมื่อจำเป็น โดยไม่เขียนประวัติก่อนหน้าใหม่ ปิดตัวเลือกนี้หากโมเดลบอกซ้ำๆ ว่าทำบางอย่างไม่ได้ทั้งที่ควรทำได้"</string>
     <string name="components_on_demand_title">"โหลดรูปแบบคำตอบเมื่อจำเป็น"</string>
     <string name="components_on_demand_desc">"ไม่ใส่รายละเอียดของรูปแบบคำตอบที่ใช้ไม่บ่อย เช่น แผนภูมิ แกลเลอรี และการ์ดโปรไฟล์ ไว้ในทุกข้อความ AI จะเปิดดูรูปแบบนั้นเมื่อใช้ครั้งแรก"</string>
     <string name="stream_writes_detected">"โมเดลที่ตรวจพบจนถึงตอนนี้: %1$d"</string>
@@ -1390,7 +1390,7 @@
     <string name="meta_cache_retention_on">เปิด: ขอให้ Meta เก็บสถานะพรอมต์ที่แคชไว้ได้นานถึง 24 ชั่วโมง ค่าใช้จ่ายจะถูกลงหลังช่วงที่ไม่ได้ใช้งาน</string>
     <string name="meta_cache_retention_off">ปิด: ไม่ส่งคำขอเก็บไว้ 24h ใช้สำหรับแชตที่ละเอียดอ่อน การแคชในหน่วยความจำยังคงใช้อยู่</string>
     <string name="worldbook_title">หนังสือโลก</string>
-    <string name="worldbook_desc">แทรกรายการที่ตรงกับคำหลักจาก .harness/skills/worldbook/entries.json ลงในส่วนท้ายของบริบทที่เปลี่ยนแปลงได้ โดยจำกัดที่ 8,000 อักขระ อย่าเก็บความลับไว้ในรายการ</string>
+    <string name="worldbook_desc">แทรกรายการที่ตรงกับคำหลักจาก .harness/skills/worldbook/entries.json โดยไม่เขียนคำนำหน้าที่แคชไว้ใหม่ โดยจำกัดที่ 8,000 อักขระ อย่าเก็บความลับไว้ในรายการ</string>
     <string name="worldbook_status">%1$d รายการใน %2$d กลุ่ม</string>
     <string name="worldbook_missing">ไม่มีไฟล์รายการในพื้นที่ทำงานปัจจุบัน</string>
     <string name="worldbook_error">ไม่สามารถอ่านไฟล์รายการได้: %1$s</string>

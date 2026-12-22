@@ -1021,7 +1021,7 @@
     <string name="auto_compact_invalid">0.1 ile 0.95 arasında bir oran veya 75% gibi bir yüzde girin.</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1159,8 +1159,8 @@
     <string name="stall_timeout_save_resume">"Kaydet ve devam et"</string>
     <string name="stream_writes_title">"Dosya yazımlarını metin olarak akıt"</string>
     <string name="stream_writes_desc">"Bazı sunucular, birkaç NVIDIA modeli dahil, dosya yazımını ancak tamamlandığında gönderir. Bu modellerde ajan dosyayı yanıtının içine yazar, böylece yazılışını izleyebilirsin."</string>
-    <string name="defer_tools_title">"Araçları gerektiğinde yükle"</string>
-    <string name="defer_tools_desc">"Her mesajla yalnızca ana araçları gönder, diğerlerini sadece adıyla listele. Yapay zekâ bir aracı ilk kez gerektiğinde yükler, bu da mesaj başına birkaç bin token tasarruf sağlar. Bir model yapabilmesi gereken bir şeyi yapamadığını söyleyip duruyorsa bunu kapat."</string>
+    <string name="defer_tools_title">"Araçları ertele"</string>
+    <string name="defer_tools_desc">"Her sohbetin araç listesini sabit tutarak prompt önbelleğinin sıcak kalmasını sağlar. Küçük kataloglar tamamen eklenir. Büyük kataloglarda ana araçlar eklenir, diğerleri yalnızca adıyla listelenir; yapay zekâ gerektiğinde bir aracın ayrıntılarını tool_search ile yükler, önceki geçmişi yeniden yazmadan. Bir model yapabilmesi gereken bir şeyi yapamadığını söyleyip duruyorsa bunu kapat."</string>
     <string name="components_on_demand_title">"Yanıt düzenlerini gerektiğinde yükle"</string>
     <string name="components_on_demand_desc">"Grafik, galeri ve profil kartı gibi daha az kullanılan yanıt düzenlerinin ayrıntıları her mesajla gönderilmez. Yapay zekâ bir düzeni ilk kez kullanırken ona bakar."</string>
     <string name="stream_writes_detected">"Şu ana dek algılanan modeller: %1$d"</string>
@@ -1403,7 +1403,7 @@
     <string name="meta_cache_retention_on">Açık: Meta\'dan önbelleğe alınmış prompt durumunu 24 saate kadar saklaması istenir. Boşta kalma aralıklarından sonra daha ucuzdur.</string>
     <string name="meta_cache_retention_off">Kapalı: 24h saklama isteği gönderilmez. Hassas sohbetler için kullanın; bellekte önbelleğe alma yine de uygulanır.</string>
     <string name="worldbook_title">Dünya Kitabı</string>
-    <string name="worldbook_desc">.harness/skills/worldbook/entries.json dosyasındaki anahtar kelimeyle eşleşen girdileri, 8,000 karakterle sınırlı olarak bağlamın değişken sonuna ekler. Girdilerde gizli bilgi saklamayın.</string>
+    <string name="worldbook_desc">.harness/skills/worldbook/entries.json dosyasındaki anahtar kelimeyle eşleşen girdileri, 8,000 karakterle sınırlı olarak önbelleğe alınmış öneki yeniden yazmadan ekler. Girdilerde gizli bilgi saklamayın.</string>
     <string name="worldbook_status">%1$d girdi, %2$d grup</string>
     <string name="worldbook_missing">Geçerli çalışma alanında girdi dosyası yok.</string>
     <string name="worldbook_error">Girdi dosyası okunamadı: %1$s</string>

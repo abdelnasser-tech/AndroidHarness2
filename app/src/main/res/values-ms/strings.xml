@@ -1020,7 +1020,7 @@
     <string name="auto_compact_invalid">Masukkan nisbah dari 0.1 hingga 0.95, atau peratus seperti 75%.</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1155,8 +1155,8 @@
     <string name="stall_timeout_save_resume">"Simpan dan sambung"</string>
     <string name="stream_writes_title">"Strim tulisan fail sebagai teks"</string>
     <string name="stream_writes_desc">"Sesetengah pelayan, termasuk beberapa model NVIDIA, hanya menghantar tulisan fail selepas ia siap. Untuk model itu, ejen menulis fail ke dalam balasan supaya anda boleh melihatnya ditulis."</string>
-    <string name="defer_tools_title">"Muatkan alat apabila diperlukan"</string>
-    <string name="defer_tools_desc">"Hantar alat utama sahaja dengan setiap mesej dan senaraikan selebihnya mengikut nama. AI memuatkan alat kali pertama ia memerlukannya, jadi beberapa ribu token dijimatkan bagi setiap mesej. Matikan ini jika model terus berkata ia tidak boleh melakukan sesuatu yang sepatutnya boleh."</string>
+    <string name="defer_tools_title">"Tangguhkan alat"</string>
+    <string name="defer_tools_desc">"Mengekalkan senarai alat setiap sembang tetap supaya cache prompt kekal panas. Katalog kecil dilampirkan sepenuhnya. Dalam katalog besar, alat utama dilampirkan dan selebihnya disenaraikan mengikut nama; AI memuatkan butiran alat dengan tool_search apabila diperlukan, tanpa menulis semula sejarah sebelumnya. Matikan ini jika model terus berkata ia tidak boleh melakukan sesuatu yang sepatutnya boleh."</string>
     <string name="components_on_demand_title">"Muatkan susun atur jawapan apabila diperlukan"</string>
     <string name="components_on_demand_desc">"Butiran susun atur jawapan yang jarang digunakan, seperti carta, galeri dan kad profil, tidak dihantar dengan setiap mesej. AI menyemaknya kali pertama ia menggunakan susun atur itu."</string>
     <string name="stream_writes_detected">"Model dikesan setakat ini: %1$d"</string>
@@ -1390,7 +1390,7 @@
     <string name="meta_cache_retention_on">Hidup: Meta diminta menyimpan keadaan prompt yang dicache sehingga 24 jam. Lebih murah selepas tempoh tidak aktif.</string>
     <string name="meta_cache_retention_off">Mati: tiada permintaan pengekalan 24h dihantar. Gunakan untuk sembang sensitif; cache dalam memori masih terpakai.</string>
     <string name="worldbook_title">Buku Dunia</string>
-    <string name="worldbook_desc">Menyuntik entri yang sepadan dengan kata kunci daripada .harness/skills/worldbook/entries.json ke bahagian akhir konteks yang berubah, dihadkan kepada 8,000 aksara. Jangan simpan rahsia dalam entri.</string>
+    <string name="worldbook_desc">Menyuntik entri yang sepadan dengan kata kunci daripada .harness/skills/worldbook/entries.json tanpa menulis semula awalan yang dicache, dihadkan kepada 8,000 aksara. Jangan simpan rahsia dalam entri.</string>
     <string name="worldbook_status">%1$d entri dalam %2$d kumpulan</string>
     <string name="worldbook_missing">Tiada fail entri dalam ruang kerja semasa.</string>
     <string name="worldbook_error">Tidak dapat membaca fail entri: %1$s</string>

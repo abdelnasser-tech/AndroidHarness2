@@ -1025,7 +1025,7 @@
     <string name="auto_compact_invalid">أدخل نسبة من 0.1 إلى 0.95، أو نسبة مئوية مثل 75%.</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1175,8 +1175,8 @@
     <string name="stall_timeout_save_resume">"احفظ واستأنف"</string>
     <string name="stream_writes_title">"بث كتابة الملفات كنص"</string>
     <string name="stream_writes_desc">"بعض الخوادم، ومنها عدة نماذج NVIDIA، لا ترسل استدعاء كتابة الملف إلا بعد اكتماله. مع تلك النماذج يكتب الوكيل الملف داخل رده لترى كيف يُكتب."</string>
-    <string name="defer_tools_title">"تحميل الأدوات عند الحاجة"</string>
-    <string name="defer_tools_desc">"أرسل الأدوات الأساسية فقط مع كل رسالة واذكر البقية بأسمائها. يحمّل الذكاء الاصطناعي الأداة عندما يحتاجها أول مرة، وهذا يوفر عدة آلاف من الرموز في كل رسالة. أوقف هذا الخيار إذا ظل نموذج يقول إنه لا يستطيع فعل شيء يُفترض أن يستطيعه."</string>
+    <string name="defer_tools_title">"تأجيل الأدوات"</string>
+    <string name="defer_tools_desc">"يحافظ على قائمة أدوات كل محادثة ثابتة حتى تبقى ذاكرة التخزين المؤقت للمطالبة دافئة. تُرفق الكتالوجات الصغيرة كاملة. في الكتالوجات الكبيرة تُرفق الأدوات الأساسية وتُذكر البقية بالاسم؛ يحمّل الذكاء الاصطناعي تفاصيل أداة عبر tool_search عند الحاجة، دون إعادة كتابة التاريخ السابق. أوقف هذا الخيار إذا ظل نموذج يقول إنه لا يستطيع فعل شيء يُفترض أن يستطيعه."</string>
     <string name="components_on_demand_title">"تحميل تخطيطات الإجابة عند الحاجة"</string>
     <string name="components_on_demand_desc">"أبقِ تفاصيل تخطيطات الإجابة الأقل استخدامًا، مثل المخططات والمعارض وبطاقات الملفات الشخصية، خارج كل رسالة. يبحث الذكاء الاصطناعي عن التخطيط أول مرة يستخدمه."</string>
     <string name="stream_writes_detected">"النماذج المكتشفة حتى الآن: %1$d"</string>
@@ -1455,7 +1455,7 @@
     <string name="meta_cache_retention_on">قيد التشغيل: يُطلب من Meta الاحتفاظ بحالة المطالبة المخزنة مؤقتاً لمدة تصل إلى 24 ساعة. أرخص بعد فترات الخمول.</string>
     <string name="meta_cache_retention_off">إيقاف: لا يُرسل أي طلب احتفاظ لمدة 24h. استخدمه للمحادثات الحساسة؛ ويظل التخزين المؤقت في الذاكرة مطبقاً.</string>
     <string name="worldbook_title">كتاب العالم</string>
-    <string name="worldbook_desc">حقن الإدخالات المطابقة للكلمات المفتاحية من .harness/skills/worldbook/entries.json في ذيل السياق المتغير، بحد أقصى 8,000 حرف. لا تخزن الأسرار في الإدخالات.</string>
+    <string name="worldbook_desc">حقن الإدخالات المطابقة للكلمات المفتاحية من .harness/skills/worldbook/entries.json دون إعادة كتابة البادئة المخزنة مؤقتًا، بحد أقصى 8,000 حرف. لا تخزن الأسرار في الإدخالات.</string>
     <string name="worldbook_status">%1$d إدخال في %2$d مجموعة</string>
     <string name="worldbook_missing">لا يوجد ملف إدخالات في مساحة العمل الحالية.</string>
     <string name="worldbook_error">تعذر قراءة ملف الإدخالات: %1$s</string>

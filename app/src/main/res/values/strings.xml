@@ -502,7 +502,7 @@
     <string name="meta_cache_retention_on">On: Meta is asked to keep cached prompt state up to 24 hours. Cheaper after idle gaps.</string>
     <string name="meta_cache_retention_off">Off: no 24h retention request is sent. Use for sensitive chats; in-memory caching still applies.</string>
     <string name="worldbook_title">Worldbook</string>
-    <string name="worldbook_desc">Inject keyword-matched entries from .harness/skills/worldbook/entries.json into the volatile context tail, capped at 8,000 characters. Do not store secrets in entries.</string>
+    <string name="worldbook_desc">Inject keyword-matched entries from .harness/skills/worldbook/entries.json without rewriting the cached prefix, capped at 8,000 characters. Do not store secrets in entries.</string>
     <string name="worldbook_status">%1$d entries in %2$d groups</string>
     <string name="worldbook_missing">No entries file found. Searched:</string>
     <string name="worldbook_error">Could not read the entries file: %1$s</string>
@@ -1261,7 +1261,7 @@
     <string name="auto_compact_invalid">Enter a ratio from 0.1 to 0.95, or a percent like 75%.</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Share of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1462,8 +1462,8 @@
     <string name="stall_timeout_save_resume">Save and resume</string>
     <string name="stream_writes_title">Stream file writes as text</string>
     <string name="stream_writes_desc">Some servers, including several NVIDIA models, only send a file write once it is finished. For those models the agent writes the file into its reply instead, so you can watch it being written.</string>
-    <string name="defer_tools_title">Load tools when needed</string>
-    <string name="defer_tools_desc">Send only the main tools with each message and list the rest by name. The AI loads a tool the first time it needs it, which saves several thousand tokens per message. Turn this off if a model keeps saying it cannot do something it should.</string>
+    <string name="defer_tools_title">Defer tools</string>
+    <string name="defer_tools_desc">Keeps each chat\'s tool list fixed so the prompt cache stays warm. Small catalogs attach in full. Large catalogs attach the main tools and list the rest by name; the AI loads a tool\'s details with tool_search when needed, without rewriting earlier history. Turn this off if a model keeps saying it cannot do something it should.</string>
     <string name="components_on_demand_title">Load answer layouts when needed</string>
     <string name="components_on_demand_desc">Keep the details of rarer answer layouts, like charts, galleries and profile cards, out of every message. The AI looks one up the first time it uses it.</string>
     <string name="stream_writes_detected">Models detected so far: %1$d</string>

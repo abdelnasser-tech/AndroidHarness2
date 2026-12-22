@@ -1020,7 +1020,7 @@
     <string name="auto_compact_invalid">"0.1부터 0.95까지의 비율이나 75% 같은 백분율을 입력하세요."</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1155,8 +1155,8 @@
     <string name="stall_timeout_save_resume">"저장하고 재개"</string>
     <string name="stream_writes_title">"파일 쓰기를 텍스트로 스트리밍"</string>
     <string name="stream_writes_desc">"일부 서버(여러 NVIDIA 모델 포함)는 파일 쓰기가 끝난 뒤에야 전송합니다. 그런 모델에서는 에이전트가 파일을 응답 안에 작성하므로 작성되는 모습을 볼 수 있습니다."</string>
-    <string name="defer_tools_title">"필요할 때 도구 불러오기"</string>
-    <string name="defer_tools_desc">"메시지마다 주요 도구만 보내고 나머지는 이름만 나열합니다. AI는 도구가 처음 필요할 때 불러오므로 메시지당 수천 토큰을 아낄 수 있습니다. 모델이 할 수 있어야 하는 일을 계속 못 한다고 하면 이 옵션을 끄세요."</string>
+    <string name="defer_tools_title">"도구 연기"</string>
+    <string name="defer_tools_desc">"각 채팅의 도구 목록을 고정해 프롬프트 캐시가 따뜻하게 유지되도록 합니다. 작은 카탈로그는 전체를 첨부합니다. 큰 카탈로그에서는 주요 도구만 첨부하고 나머지는 이름만 나열합니다. AI는 필요할 때 tool_search로 도구 세부 정보를 불러오며, 이전 기록은 다시 쓰지 않습니다. 모델이 할 수 있어야 하는 일을 계속 못 한다고 하면 이 옵션을 끄세요."</string>
     <string name="components_on_demand_title">"필요할 때 답변 레이아웃 불러오기"</string>
     <string name="components_on_demand_desc">"차트, 갤러리, 프로필 카드처럼 잘 쓰지 않는 답변 레이아웃의 세부 내용을 매 메시지에 넣지 않습니다. AI는 레이아웃을 처음 사용할 때 찾아봅니다."</string>
     <string name="stream_writes_detected">"지금까지 감지된 모델: %1$d개"</string>
@@ -1390,7 +1390,7 @@
     <string name="meta_cache_retention_on">켜짐: Meta에 캐시된 프롬프트 상태를 최대 24시간 유지하도록 요청합니다. 유휴 시간이 지난 뒤에도 더 저렴합니다.</string>
     <string name="meta_cache_retention_off">꺼짐: 24h 유지 요청이 전송되지 않습니다. 민감한 채팅에 사용하세요. 메모리 내 캐싱은 계속 적용됩니다.</string>
     <string name="worldbook_title">월드북</string>
-    <string name="worldbook_desc">.harness/skills/worldbook/entries.json에서 키워드가 일치하는 항목을 변동성 컨텍스트의 끝에 최대 8,000자까지 주입합니다. 항목에 비밀을 저장하지 마세요.</string>
+    <string name="worldbook_desc">.harness/skills/worldbook/entries.json에서 키워드가 일치하는 항목을 캐시된 접두사를 다시 쓰지 않고 최대 8,000자까지 주입합니다. 항목에 비밀을 저장하지 마세요.</string>
     <string name="worldbook_status">%1$d개 항목, %2$d개 그룹</string>
     <string name="worldbook_missing">현재 작업 공간에 항목 파일이 없습니다.</string>
     <string name="worldbook_error">항목 파일을 읽을 수 없습니다: %1$s</string>

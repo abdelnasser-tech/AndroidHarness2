@@ -278,7 +278,7 @@ internal object AgentSettingsCatalog {
             "Master switch for saved memories.", keywords = "remember recall memories",
             read = { it.memoryEnabled.toString() }, write = { r, v -> r.setMemoryEnabled(bool(v)) }),
         AgentSetting("worldbook", R.string.worldbook_title, SettingsPage.WORLDBOOK, SettingKind.Toggle,
-            "Inject keyword-matched worldbook entries into the volatile context tail, capped at 8,000 characters.",
+            "Inject keyword-matched worldbook entries without rewriting the cached prefix, capped at 8,000 characters.",
             keywords = "worldbook keyword lore entries character groups", sensitive = true,
             read = { it.worldBookEnabled.toString() }, write = { r, v -> r.setWorldBookEnabled(bool(v)) }),
         AgentSetting("chat_memory", R.string.memory_chat_enabled, SettingsPage.MEMORY, SettingKind.Toggle,
@@ -317,8 +317,8 @@ internal object AgentSettingsCatalog {
             "Context cap in tokens before older messages are compacted.", R.string.settings_anchor_max_context, "context window tokens compact",
             read = { it.maxContextTokens.toString() }, write = { r, v -> r.setMaxContextTokens(v.toDouble().toInt()) }),
         AgentSetting("summary_enabled", R.string.summary_settings_enable, SettingsPage.AGENT, SettingKind.Toggle,
-            "Conversation summary for Chat and Code. When on, the summary ratio or the message count since the last " +
-                "compaction summary can trigger compaction, whichever comes first.",
+            "Conversation summary for Chat and Code. When on, compaction triggers at the summary ratio, or by message " +
+                "count since the last compaction summary once context use reaches 90 percent of that limit.",
             R.string.summary_settings_enable, "summary summarize compaction compact context enable automatic autocompact ratio message count",
             read = { it.summaryEnabled.toString() }, write = { r, v -> r.setSummaryEnabled(bool(v)) }),
         AgentSetting("summary_ratio", R.string.summary_settings_token_threshold, SettingsPage.AGENT,
@@ -366,7 +366,7 @@ internal object AgentSettingsCatalog {
             read = { it.streamFileWritesAsText.toString() }, write = { r, v -> r.setStreamFileWritesAsText(bool(v)) }),
         AgentSetting("defer_tools", R.string.defer_tools_title, SettingsPage.AGENT, SettingKind.Toggle,
             "Freeze each chat tool list for prompt-cache stability: a feasible catalog attaches in full, a large one lists the rest by name and the model loads schemas with tool_search when it needs them.",
-            R.string.defer_tools_title, "defer tools load on demand tool search tokens context prompt size",
+            R.string.defer_tools_title, "defer tools deferred load on demand tool search schemas cache frozen preload tokens context prompt size",
             read = { it.deferTools.toString() }, write = { r, v -> r.setDeferTools(bool(v)) }),
         AgentSetting("components_on_demand", R.string.components_on_demand_title, SettingsPage.AGENT, SettingKind.Toggle,
             "Keep the JSON shapes of rarer rich answer components out of every prompt; the model reads them with visual_guide when it first uses one.",

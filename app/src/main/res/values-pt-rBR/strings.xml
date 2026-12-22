@@ -1031,7 +1031,7 @@
     <string name="auto_compact_invalid">Digite uma proporção de 0.1 a 0.95, ou uma porcentagem como 75%.</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1159,8 +1159,8 @@
     <string name="stall_timeout_save_resume">"Salvar e retomar"</string>
     <string name="stream_writes_title">"Transmitir gravações de arquivo como texto"</string>
     <string name="stream_writes_desc">"Alguns servidores, incluindo vários modelos NVIDIA, só enviam uma gravação de arquivo quando ela termina. Nesses modelos o agente escreve o arquivo dentro da resposta para você ver enquanto é escrito."</string>
-    <string name="defer_tools_title">"Carregar ferramentas quando necessário"</string>
-    <string name="defer_tools_desc">"Envie só as ferramentas principais em cada mensagem e liste as outras pelo nome. A IA carrega uma ferramenta na primeira vez que precisa dela, o que economiza vários milhares de tokens por mensagem. Desative se um modelo continuar dizendo que não consegue fazer algo que deveria conseguir."</string>
+    <string name="defer_tools_title">"Adiar ferramentas"</string>
+    <string name="defer_tools_desc">"Mantém fixa a lista de ferramentas de cada conversa para o cache do prompt continuar quente. Catálogos pequenos são anexados por completo. Em catálogos grandes, as ferramentas principais são anexadas e as outras são listadas pelo nome; a IA carrega os detalhes de uma ferramenta com tool_search quando precisa, sem reescrever o histórico anterior. Desative se um modelo continuar dizendo que não consegue fazer algo que deveria conseguir."</string>
     <string name="components_on_demand_title">"Carregar layouts de resposta quando necessário"</string>
     <string name="components_on_demand_desc">"Os detalhes de layouts de resposta menos usados, como gráficos, galerias e cartões de perfil, ficam fora de cada mensagem. A IA consulta um layout na primeira vez que o usa."</string>
     <string name="stream_writes_detected">"Modelos detectados até agora: %1$d"</string>
@@ -1403,7 +1403,7 @@
     <string name="meta_cache_retention_on">Ativado: pede-se à Meta que mantenha o estado do prompt em cache por até 24 horas. Mais barato após períodos de inatividade.</string>
     <string name="meta_cache_retention_off">Desativado: nenhuma solicitação de retenção de 24h é enviada. Use para conversas sensíveis; o cache em memória continua valendo.</string>
     <string name="worldbook_title">Livro do Mundo</string>
-    <string name="worldbook_desc">Injeta entradas correspondentes a palavras-chave de .harness/skills/worldbook/entries.json na parte volátil final do contexto, com limite de 8,000 caracteres. Não armazene segredos nas entradas.</string>
+    <string name="worldbook_desc">Injeta entradas correspondentes a palavras-chave de .harness/skills/worldbook/entries.json sem reescrever o prefixo em cache, com limite de 8,000 caracteres. Não armazene segredos nas entradas.</string>
     <string name="worldbook_status">%1$d entradas em %2$d grupos</string>
     <string name="worldbook_missing">Nenhum arquivo de entradas no espaço de trabalho atual.</string>
     <string name="worldbook_error">Não foi possível ler o arquivo de entradas: %1$s</string>

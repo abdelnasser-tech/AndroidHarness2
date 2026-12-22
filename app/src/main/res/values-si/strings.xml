@@ -1021,7 +1021,7 @@
     <string name="auto_compact_invalid">0.1 සිට 0.95 දක්වා අනුපාතයක්, නැතහොත් 75% වැනි ප්‍රතිශතයක් ඇතුළත් කරන්න.</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1159,8 +1159,8 @@
     <string name="stall_timeout_save_resume">"සුරකින්න සහ කරගෙන යන්න"</string>
     <string name="stream_writes_title">"ගොනු ලිවීම් පෙළ ලෙස ප්‍රවාහ කරන්න"</string>
     <string name="stream_writes_desc">"සමහර සේවාදායක, NVIDIA ආකෘති කිහිපයක් ඇතුළුව, ගොනු ලිවීමක් අවසන් වූ පසුව පමණක් යවයි. එම ආකෘති සඳහා නියෝජිතයා ගොනුව පිළිතුර තුළම ලියයි, එවිට එය ලියැවෙන ආකාරය ඔබට දැකිය හැක."</string>
-    <string name="defer_tools_title">"අවශ්‍ය විට මෙවලම් පූරණය කරන්න"</string>
-    <string name="defer_tools_desc">"සෑම පණිවිඩයක් සමඟම ප්‍රධාන මෙවලම් පමණක් යවා අනෙක්වා නමින් පමණක් ලැයිස්තුගත කරන්න. AI එක මෙවලමක් මුල් වරට අවශ්‍ය වූ විට එය පූරණය කරයි, එමගින් පණිවිඩයකට ටෝකන දහස් ගණනක් ඉතිරි වේ. ආකෘතියක් තමාට කළ හැකි විය යුතු දෙයක් කළ නොහැකි බව දිගටම කියයි නම් මෙය අක්‍රිය කරන්න."</string>
+    <string name="defer_tools_title">"මෙවලම් කල් දමන්න"</string>
+    <string name="defer_tools_desc">"සෑම කතාබහකම මෙවලම් ලැයිස්තුව ස්ථාවරව තබා ප්‍රොම්ප්ට් හැඹිලිය උණුසුම්ව තබයි. කුඩා නාමාවලි සම්පූර්ණයෙන්ම අමුණයි. විශාල නාමාවලිවල ප්‍රධාන මෙවලම් අමුණා අනෙක්වා නමින් පමණක් ලැයිස්තුගත කරයි; AI එක අවශ්‍ය විට tool_search මගින් මෙවලමක විස්තර පූරණය කරයි, පෙර ඉතිහාසය නැවත නොලියා. ආකෘතියක් තමාට කළ හැකි විය යුතු දෙයක් කළ නොහැකි බව දිගටම කියයි නම් මෙය අක්‍රිය කරන්න."</string>
     <string name="components_on_demand_title">"අවශ්‍ය විට පිළිතුරු පිරිසැලසුම් පූරණය කරන්න"</string>
     <string name="components_on_demand_desc">"ප්‍රස්ථාර, ගැලරි සහ පැතිකඩ කාඩ්පත් වැනි අඩුවෙන් භාවිත වන පිළිතුරු පිරිසැලසුම්වල විස්තර සෑම පණිවිඩයක් සමඟම නොයවන්න. AI එක පිරිසැලසුමක් මුල් වරට භාවිත කරන විට එය සොයා බලයි."</string>
     <string name="stream_writes_detected">"මේ වනතුරු හඳුනාගත් ආකෘති: %1$d"</string>
@@ -1403,7 +1403,7 @@
     <string name="meta_cache_retention_on">ක්‍රියාත්මකයි: හැඹිලිගත කළ විමසුම් තත්ත්වය පැය 24 ක් දක්වා තබා ගන්නා ලෙස Meta වෙත ඉල්ලනු ලැබේ. අක්‍රිය කාලයෙන් පසු ලාභදායී වේ.</string>
     <string name="meta_cache_retention_off">අක්‍රියයි: 24h රඳවා තැබීමේ ඉල්ලීමක් යවනු නොලැබේ. සංවේදී කතාබස් සඳහා භාවිතා කරන්න; මතකයේ හැඹිලිගත කිරීම තවමත් අදාළ වේ.</string>
     <string name="worldbook_title">ලෝක පොත</string>
-    <string name="worldbook_desc">.harness/skills/worldbook/entries.json වෙතින් මූල පදවලට ගැලපෙන ඇතුළත් කිරීම්, අක්ෂර 8,000 කට සීමා කර, වෙනස් වන සන්දර්භයේ අවසානයට ඇතුළත් කරයි. ඇතුළත් කිරීම්වල රහස් ගබඩා නොකරන්න.</string>
+    <string name="worldbook_desc">.harness/skills/worldbook/entries.json වෙතින් මූල පදවලට ගැලපෙන ඇතුළත් කිරීම්, අක්ෂර 8,000 කට සීමා කර, හැඹිලිගත උපසර්ගය නැවත නොලියා ඇතුළත් කරයි. ඇතුළත් කිරීම්වල රහස් ගබඩා නොකරන්න.</string>
     <string name="worldbook_status">ඇතුළත් කිරීම් %1$d ක්, කණ්ඩායම් %2$d ක</string>
     <string name="worldbook_missing">වත්මන් වැඩබිමේ ඇතුළත් කිරීම් ගොනුවක් නැත.</string>
     <string name="worldbook_error">ඇතුළත් කිරීම් ගොනුව කියවිය නොහැක: %1$s</string>

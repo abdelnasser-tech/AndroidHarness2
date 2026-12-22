@@ -1059,7 +1059,7 @@
     <string name="auto_compact_invalid">请输入 0.1 到 0.95 的比例，或像 75% 这样的百分比。</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1194,8 +1194,8 @@
     <string name="stall_timeout_save_resume">保存并恢复</string>
     <string name="stream_writes_title">将文件写入以文本流式显示</string>
     <string name="stream_writes_desc">有些服务器（包括多个 NVIDIA 模型）只在整个文件写入完成后才发送。对这些模型，智能体会把文件写进回复里，这样你可以看到它逐步写出。</string>
-    <string name="defer_tools_title">需要时再加载工具</string>
-    <string name="defer_tools_desc">每条消息只发送主要工具，其余只列出名称。AI 第一次需要某个工具时才加载它，每条消息可节省几千个 token。如果某个模型一直说它做不到本该能做的事，请关闭此选项。</string>
+    <string name="defer_tools_title">延后加载工具</string>
+    <string name="defer_tools_desc">固定每个对话的工具列表，让提示缓存保持温热。小型目录会完整附上。大型目录只附上主要工具，其余只列出名称；AI 需要时会用 tool_search 加载工具详情，不会改写之前的历史。如果某个模型一直说它做不到本该能做的事，请关闭此选项。</string>
     <string name="components_on_demand_title">需要时再加载回答版式</string>
     <string name="components_on_demand_desc">图表、图库和个人资料卡等不常用回答版式的细节不会随每条消息发送。AI 第一次使用某个版式时才会查阅。</string>
     <string name="stream_writes_detected">目前已检测到的模型：%1$d 个</string>
@@ -1426,7 +1426,7 @@
     <string name="meta_cache_retention_on">开启：请求 Meta 将缓存的提示状态保留长达 24 小时。闲置一段时间后费用更低。</string>
     <string name="meta_cache_retention_off">关闭：不发送 24h 保留请求。适用于敏感对话；内存缓存仍然适用。</string>
     <string name="worldbook_title">世界书</string>
-    <string name="worldbook_desc">将 .harness/skills/worldbook/entries.json 中与关键词匹配的条目注入到易变的上下文尾部，上限为 8,000 个字符。请勿在条目中存储机密信息。</string>
+    <string name="worldbook_desc">将 .harness/skills/worldbook/entries.json 中与关键词匹配的条目注入，且不改写已缓存的前缀，上限为 8,000 个字符。请勿在条目中存储机密信息。</string>
     <string name="worldbook_status">%1$d 个条目，位于 %2$d 个分组中</string>
     <string name="worldbook_missing">当前工作区中没有条目文件。</string>
     <string name="worldbook_error">无法读取条目文件：%1$s</string>

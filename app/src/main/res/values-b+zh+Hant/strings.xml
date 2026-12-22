@@ -1020,7 +1020,7 @@
     <string name="auto_compact_invalid">"請輸入 0.1 到 0.95 的比例，或像 75% 這樣的百分比。"</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1155,8 +1155,8 @@
     <string name="stall_timeout_save_resume">"儲存並繼續"</string>
     <string name="stream_writes_title">"將檔案寫入以文字串流顯示"</string>
     <string name="stream_writes_desc">"有些伺服器（包括多個 NVIDIA 模型）只會在整個檔案寫入完成後才傳送。對這些模型，代理會把檔案寫進回覆裡，讓你能看到它逐步寫出。"</string>
-    <string name="defer_tools_title">"需要時才載入工具"</string>
-    <string name="defer_tools_desc">"每則訊息只傳送主要工具，其餘只列出名稱。AI 第一次需要某個工具時才會載入，每則訊息可省下數千個 token。如果某個模型一直說它做不到應該能做的事，請關閉此選項。"</string>
+    <string name="defer_tools_title">"延後工具載入"</string>
+    <string name="defer_tools_desc">"固定每個對話的工具清單，讓提示快取保持溫熱。小型目錄會完整附上。大型目錄只附上主要工具，其餘只列出名稱；AI 需要時會用 tool_search 載入工具細節，不會改寫先前的歷史。如果模型一直說它做不到應該能做的事，請關閉此選項。"</string>
     <string name="components_on_demand_title">"需要時才載入回覆版面"</string>
     <string name="components_on_demand_desc">"圖表、圖庫和個人資料卡等較少用的回覆版面，細節不會隨每則訊息傳送。AI 第一次使用某個版面時才會查詢。"</string>
     <string name="stream_writes_detected">"目前已偵測到的模型：%1$d 個"</string>
@@ -1390,7 +1390,7 @@
     <string name="meta_cache_retention_on">開啟：要求 Meta 將快取的提示狀態保留長達 24 小時。閒置一段時間後費用更低。</string>
     <string name="meta_cache_retention_off">關閉：不傳送 24h 保留要求。適用於敏感對話；記憶體快取仍然適用。</string>
     <string name="worldbook_title">世界書</string>
-    <string name="worldbook_desc">將 .harness/skills/worldbook/entries.json 中與關鍵字相符的條目注入到易變的上下文尾部，上限為 8,000 個字元。請勿在條目中儲存機密資訊。</string>
+    <string name="worldbook_desc">將 .harness/skills/worldbook/entries.json 中與關鍵字相符的條目注入，且不改寫已快取的前綴，上限為 8,000 個字元。請勿在條目中儲存機密資訊。</string>
     <string name="worldbook_status">%1$d 個條目，位於 %2$d 個群組中</string>
     <string name="worldbook_missing">目前工作區中沒有條目檔案。</string>
     <string name="worldbook_error">無法讀取條目檔案：%1$s</string>

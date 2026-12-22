@@ -1021,7 +1021,7 @@
     <string name="auto_compact_invalid">Introduce una proporción de 0.1 a 0.95, o un porcentaje como 75%.</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Summary ratio, or messages since the last compaction summary, whichever comes first. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
@@ -1159,8 +1159,8 @@
     <string name="stall_timeout_save_resume">"Guardar y reanudar"</string>
     <string name="stream_writes_title">"Transmitir escrituras de archivos como texto"</string>
     <string name="stream_writes_desc">"Algunos servidores, incluidos varios modelos NVIDIA, solo envían una escritura de archivo cuando ya ha terminado. Con esos modelos el agente escribe el archivo dentro de su respuesta para que puedas ver cómo se escribe."</string>
-    <string name="defer_tools_title">"Cargar herramientas cuando hagan falta"</string>
-    <string name="defer_tools_desc">"Envía solo las herramientas principales con cada mensaje y menciona el resto por su nombre. La IA carga una herramienta la primera vez que la necesita, lo que ahorra varios miles de tokens por mensaje. Desactívalo si un modelo repite que no puede hacer algo que debería poder hacer."</string>
+    <string name="defer_tools_title">"Aplazar herramientas"</string>
+    <string name="defer_tools_desc">"Mantiene fija la lista de herramientas de cada chat para que la caché del prompt siga caliente. Los catálogos pequeños se adjuntan completos. En los grandes se adjuntan las herramientas principales y el resto se lista por nombre; la IA carga los detalles de una herramienta con tool_search cuando los necesita, sin reescribir el historial anterior. Desactívalo si un modelo repite que no puede hacer algo que debería poder hacer."</string>
     <string name="components_on_demand_title">"Cargar diseños de respuesta cuando hagan falta"</string>
     <string name="components_on_demand_desc">"No incluyas en cada mensaje los detalles de los diseños de respuesta menos comunes, como gráficos, galerías y tarjetas de perfil. La IA consulta un diseño la primera vez que lo usa."</string>
     <string name="stream_writes_detected">"Modelos detectados hasta ahora: %1$d"</string>
@@ -1403,7 +1403,7 @@
     <string name="meta_cache_retention_on">Activado: se pide a Meta que conserve el estado del prompt en caché hasta 24 horas. Más económico tras periodos de inactividad.</string>
     <string name="meta_cache_retention_off">Desactivado: no se envía ninguna solicitud de retención de 24h. Úsalo para chats sensibles; la caché en memoria sigue aplicándose.</string>
     <string name="worldbook_title">Libro del mundo</string>
-    <string name="worldbook_desc">Inyecta entradas que coinciden con palabras clave desde .harness/skills/worldbook/entries.json en la parte final volátil del contexto, con un límite de 8,000 caracteres. No almacenes secretos en las entradas.</string>
+    <string name="worldbook_desc">Inyecta entradas que coinciden con palabras clave desde .harness/skills/worldbook/entries.json sin reescribir el prefijo en caché, con un límite de 8,000 caracteres. No almacenes secretos en las entradas.</string>
     <string name="worldbook_status">%1$d entradas en %2$d grupos</string>
     <string name="worldbook_missing">No hay archivo de entradas en el espacio de trabajo actual.</string>
     <string name="worldbook_error">No se pudo leer el archivo de entradas: %1$s</string>
