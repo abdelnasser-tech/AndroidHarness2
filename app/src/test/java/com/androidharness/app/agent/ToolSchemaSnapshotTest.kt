@@ -89,7 +89,7 @@ class ToolSchemaSnapshotTest {
     fun `loaded tool never attaches and unavailable stays gated forever`() {
         val dir = tempDir()
         val store = ToolSchemaSnapshotStore(dir)
-        resolve(store)
+        val first = resolve(store)
         val loadedResult = resolve(
             store, loaded = listOf("git_log"), searchLoaded = listOf("git_log"),
         )
