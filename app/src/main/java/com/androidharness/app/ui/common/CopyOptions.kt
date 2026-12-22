@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.R
@@ -132,9 +133,16 @@ internal fun CopyMessageSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
+        // Bound the sheet to the window and let the preview flex, so the
+        // counts and Share / Copy / Share file buttons stay pinned and
+        // visible instead of being pushed off the bottom on tall content
+        // or large fonts (on device, Whole turn XML at 973,071 chars hid
+        // the buttons below the truncated-preview note).
+        val maxSheetHeight = (LocalConfiguration.current.screenHeightDp * 0.92f).dp
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = maxSheetHeight)
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -160,8 +168,9 @@ internal fun CopyMessageSheet(
                     )
                 }
             }
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 listOf(
                     CopyText.Format.PLAIN to R.string.copy_format_plain,
@@ -175,7 +184,7 @@ internal fun CopyMessageSheet(
                     )
                 }
             }
-            SelectionContainer {
+            SelectionContainer(modifier = Modifier.weight(1f, fill = false)) {
                 Text(
                     exact.ifBlank { context.getString(R.string.copy_nothing) },
                     style = MaterialTheme.typography.bodyMedium,
