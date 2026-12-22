@@ -222,7 +222,7 @@ class CacheUsageTest {
         assertFalse(restartAppend.contains("prefix unchanged"))
         val prefixChanged = cacheMissReason(low("firstRequestPrefixChanged+systemCount(2->3)"))!!
         assertTrue(prefixChanged.contains("since app restart"))
-        assertTrue(prefixChanged.contains("system section count changed (2->3)"))
+        assertTrue(prefixChanged.contains("system section count changed (2->3;"))
         val compaction = cacheMissReason(low("compaction+msg[0](SYSTEM)+msgCount(3->2)"))!!
         assertTrue(compaction.contains("compacted into a summary"))
         assertTrue(compaction.contains("history got shorter (3->2"))
