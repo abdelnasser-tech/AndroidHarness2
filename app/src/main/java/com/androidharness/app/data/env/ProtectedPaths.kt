@@ -40,15 +40,15 @@ object ProtectedPaths {
     /** True when a shell [command] references any protected path. */
     fun references(command: String?, ownPackage: String = OWN_PACKAGE): Boolean {
         if (command.isNullOrBlank()) return false
-        val command = command.replace("/proc/1/root/data/", "/data/")
-        if (appData.findAll(command).any { it.groupValues[1] != ownPackage }) return true
+        var cmd = command.replace("/proc/1/root/data/", "/data/")
+        if (appData.findAll(cmd).any { it.groupValues[1] != ownPackage }) return true
         // Own private data is app-readable; do not let a system-dir prefix
         // (for example /data/misc/profiles) re-flag it.
-        val command = appData.replace(command) { if (it.groupValues[1] == ownPackage) "/own" else it.value }
+        cmd = appData.replace(cmd) { if (it.groupValues[1] == ownPackage) "/own" else it.value }
         // Bare per-app roots: ls /data/data, cd /data/user/0 && ...
-        if (Regex("""/data/(?:data|user(?:_de)?(?:/\d+)?)(?=[\s"';&|)]|$)""").containsMatchIn(command)) return true
+        if (Regex("""/data/(?:data|user(?:_de)?(?:/\d+)?)(?=[\s"';&|)]|$)""").containsMatchIn(cmd)) return true
         return systemDirs.any { dir ->
-            Regex(Regex.escape(dir) + """(?=[/\s"';&|)]|$)""").containsMatchIn(command)
+            Regex(Regex.escape(dir) + """(?=[/\s"';&|)]|$)""").containsMatchIn(cmd)
         }
     }
 }
