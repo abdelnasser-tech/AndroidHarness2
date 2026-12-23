@@ -333,6 +333,10 @@ data class AppSettings(
     val cavemanInstalled: Boolean = false,
     /** Optional APK Analysis JADX MCP. Off by default, explicit opt-in. */
     val jadxMcpEnabled: Boolean = false,
+    /** Auto-update an already-installed CodeGraph when a newer release lands. */
+    val codeGraphAutoUpdate: Boolean = true,
+    /** Auto-update an already-installed JADX MCP when a newer release lands. */
+    val jadxAutoUpdate: Boolean = true,
     val cavemanIntensity: com.androidharness.app.caveman.CavemanIntensity = com.androidharness.app.caveman.CavemanIntensity.OFF,
     val cavemanWenyan: Boolean = false,
     /**
@@ -604,6 +608,8 @@ class SettingsRepository(private val context: Context) {
         val LOCAL_MODEL_EXPERIMENTAL = booleanPreferencesKey("local_model_experimental")
         val CAVEMAN_INSTALLED = booleanPreferencesKey("caveman_installed")
         val JADX_MCP_ENABLED = booleanPreferencesKey("jadx_mcp_enabled")
+        val CODEGRAPH_AUTO_UPDATE = booleanPreferencesKey("codegraph_auto_update")
+        val JADX_AUTO_UPDATE = booleanPreferencesKey("jadx_auto_update")
         val CAVEMAN_INTENSITY = stringPreferencesKey("caveman_intensity")
         val CAVEMAN_WENYAN = booleanPreferencesKey("caveman_wenyan")
         val SUMMARY_ENABLED = booleanPreferencesKey("summary_enabled")
@@ -805,6 +811,8 @@ class SettingsRepository(private val context: Context) {
             localModelExperimental = prefs[Keys.LOCAL_MODEL_EXPERIMENTAL] ?: false,
             cavemanInstalled = prefs[Keys.CAVEMAN_INSTALLED] ?: false,
             jadxMcpEnabled = prefs[Keys.JADX_MCP_ENABLED] ?: false,
+            codeGraphAutoUpdate = prefs[Keys.CODEGRAPH_AUTO_UPDATE] ?: true,
+            jadxAutoUpdate = prefs[Keys.JADX_AUTO_UPDATE] ?: true,
             cavemanIntensity = prefs[Keys.CAVEMAN_INTENSITY]?.let {
                 runCatching { com.androidharness.app.caveman.CavemanIntensity.valueOf(it) }.getOrNull()
             } ?: com.androidharness.app.caveman.CavemanIntensity.OFF,
@@ -958,6 +966,8 @@ class SettingsRepository(private val context: Context) {
             p[Keys.LOCAL_MODEL_EXPERIMENTAL] = s.localModelExperimental
             p[Keys.CAVEMAN_INSTALLED] = s.cavemanInstalled
             p[Keys.JADX_MCP_ENABLED] = s.jadxMcpEnabled
+            p[Keys.CODEGRAPH_AUTO_UPDATE] = s.codeGraphAutoUpdate
+            p[Keys.JADX_AUTO_UPDATE] = s.jadxAutoUpdate
             p[Keys.CAVEMAN_INTENSITY] = s.cavemanIntensity.name
             p[Keys.CAVEMAN_WENYAN] = s.cavemanWenyan
             p[Keys.SUMMARY_ENABLED] = s.summaryEnabled
@@ -1794,6 +1804,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setJadxMcpEnabled(enabled: Boolean) {
         context.settingsStore.edit { it[Keys.JADX_MCP_ENABLED] = enabled }
+    }
+
+    suspend fun setCodeGraphAutoUpdate(enabled: Boolean) {
+        context.settingsStore.edit { it[Keys.CODEGRAPH_AUTO_UPDATE] = enabled }
+    }
+
+    suspend fun setJadxAutoUpdate(enabled: Boolean) {
+        context.settingsStore.edit { it[Keys.JADX_AUTO_UPDATE] = enabled }
     }
 
     suspend fun setCavemanInstalled(installed: Boolean) {
