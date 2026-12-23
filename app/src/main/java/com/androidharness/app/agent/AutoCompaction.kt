@@ -198,14 +198,31 @@ internal object AutoCompaction {
     const val HYGIENE_OVERHEAD_TOKENS_ALLOWANCE = 30_000
 
     /**
-     * Token budget for the verbatim tail kept after a summary. The post
-     * compaction request should land near half the trigger, so the chat
-     * has real growth room before the next compaction instead of folding
-     * again a few rounds later. Fixed overhead (system prompt and tool
-     * schemas, resent every round) and the summary allowance come out of
-     * that target first; what is left is the tail. [deepen] halves the
-     * tail for a repeat or overflow compaction, where the first cut
-     * plainly did not leave enough room.
+     * Hard cap on the verbatim tail, whatever the window. Everything
+     * after the inserted summary is a cold prefix on the first
+     * post-fold request — the tail bytes existed before, but at a
+     * different offset behind different preceding bytes, so the
+     * provider cache cannot serve them. Device evidence: a fold at a
+     * 750K trigger retained toward half the trigger and kept 297
+     * messages / a ~353K-token prefix; the first post-fold request
+     * hit 3.76% cache with 340,279 uncached tokens. Half-the-trigger
+     * sizing optimizes fold frequency and ignores that cold cost,
+     * which scales with the window. 64K tokens of verbatim tail is
+     * still an order of magnitude more than the summary itself, and
+     * the smaller post-fold total leaves more growth room before the
+     * next fold, not less. Smaller windows are unaffected: half the
+     * trigger minus overhead is already below the cap there.
+     */
+    const val MAX_RETAINED_TAIL_TOKENS = 64_000
+
+    /**
+     * Token budget for the verbatim tail kept after a summary: half
+     * the trigger, minus fixed overhead (system prompt and tool
+     * schemas, resent every round) and the summary allowance, capped
+     * at [MAX_RETAINED_TAIL_TOKENS] because the retained tail is paid
+     * cold once per fold. [deepen] halves the tail for a repeat or
+     * overflow compaction, where the first cut plainly did not leave
+     * enough room.
      */
     fun retainedBudgetTokens(
         threshold: Int,
@@ -216,7 +233,7 @@ internal object AutoCompaction {
         val postTarget = threshold.coerceAtLeast(1) / 2
         val budget = postTarget - fixedOverheadTokens.coerceAtLeast(0) -
             summaryAllowanceTokens.coerceAtLeast(0)
-        val capped = budget.coerceIn(0, threshold.coerceAtLeast(1) / 2)
+        val capped = budget.coerceIn(0, MAX_RETAINED_TAIL_TOKENS)
         return if (deepen) capped / 2 else capped
     }
 
@@ -227,7 +244,11 @@ internal object AutoCompaction {
      * tool result keeps less. At least the last message always stays,
      * something must remain to summarize, and the tail never starts with
      * a tool result whose call was folded into the summary: the boundary
-     * moves back to include that call instead.
+     * moves back to include that call instead. Pair integrity wins
+     * over the budget, so that inclusion (and a single last message
+     * larger than the whole budget, kept verbatim rather than
+     * truncated) can exceed [budgetTokens]; the caller's post-fold
+     * estimate then decides on a deeper cut or an explicit error.
      */
     fun retainedCount(
         messageTokens: List<Int>,

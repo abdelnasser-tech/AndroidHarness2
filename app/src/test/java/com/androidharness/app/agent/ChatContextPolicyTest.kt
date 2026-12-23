@@ -100,4 +100,35 @@ class ChatContextPolicyTest {
         assertTrue(ContextEstimator.messageChars(withState) >
             ContextEstimator.messageChars(plain) + 12_000)
     }
+
+    @Test fun `message chars count wire framing and tool identity`() {
+        // A tail of a few hundred short messages undercounted by
+        // thousands of tokens when framing was invisible.
+        val short = com.androidharness.app.core.ChatMessage(
+            role = com.androidharness.app.core.Role.USER, text = "ok")
+        assertEquals(ContextEstimator.MESSAGE_FRAMING_CHARS + 2,
+            ContextEstimator.messageChars(short))
+        val result = com.androidharness.app.core.ChatMessage(
+            role = com.androidharness.app.core.Role.TOOL, text = "done",
+            toolName = "shell", toolCallId = "call_123")
+        assertEquals(ContextEstimator.MESSAGE_FRAMING_CHARS + 4 + 5 + 8,
+            ContextEstimator.messageChars(result))
+    }
+
+    @Test fun `ratio from estimate recovers the learned ratio`() {
+        // 250K serialized chars charged 100K tokens plus meta and
+        // image allowances: the ratio is 2.5, not the hardcoded 4.0
+        // manual compaction used to size its retained tail.
+        assertEquals(2.5, ContextEstimator.ratioFromEstimate(
+            serializedChars = 250_000, totalTokens = 100_000 + 256 + 2_048,
+            metaTokens = 256, imageTokens = 2_048), 0.001)
+        // No usable basis falls back to the default.
+        assertEquals(ContextEstimator.DEFAULT_CHARS_PER_TOKEN,
+            ContextEstimator.ratioFromEstimate(0, 100_000, 256, 0), 0.001)
+        assertEquals(ContextEstimator.DEFAULT_CHARS_PER_TOKEN,
+            ContextEstimator.ratioFromEstimate(250_000, 256, 256, 0), 0.001)
+        // Wild ratios clamp to the sanitized range.
+        assertEquals(ContextEstimator.MAX_CHARS_PER_TOKEN,
+            ContextEstimator.ratioFromEstimate(10_000_000, 1_000, 0, 0), 0.001)
+    }
 }

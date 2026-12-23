@@ -4476,10 +4476,11 @@ class AgentEngine(
                 it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.thinking
             val maxSummaryTokens = resolvedMemory?.takeIf {
                 it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.maxTokens
-            // Retained tail filled by tokens: the post-compaction request
-            // targets half the trigger after fixed overhead and the
-            // summary allowance, so growth room is real and a second
-            // compaction a few rounds later is unlikely.
+            // Retained tail filled by tokens, capped at
+            // AutoCompaction.MAX_RETAINED_TAIL_TOKENS: the tail is a
+            // cold prefix on the first post-fold request, so retaining
+            // toward half a large trigger billed hundreds of thousands
+            // of uncached tokens per fold.
             val summaryAllowance = (HistoryCompactor.acceptedSummaryChars(summaryContextTokens) /
                 ContextEstimator.sanitized(charsPerToken)).toInt()
             val retainedBudget = AutoCompaction.retainedBudgetTokens(

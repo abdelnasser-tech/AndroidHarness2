@@ -2759,10 +2759,10 @@ class ChatViewModel(
                     functionalSettings.learnedContextLimits[
                         com.androidharness.app.agent.TextFileWrites.modelKey(memoryProvider.id, memoryProvider.model)])
                 // Manual compaction retains a verbatim tail like the
-                // automatic path, filled by tokens against half the
-                // trigger after fixed overhead and the summary allowance,
-                // instead of folding the whole chat including the latest
-                // exchange. Manual /compact is explicit, so the automatic
+                // automatic path, filled by tokens under the same
+                // retained-tail cap, instead of folding the whole chat
+                // including the latest exchange. Manual /compact is
+                // explicit, so the automatic
                 // message-count token floor does not apply to it.
                 val controls = c.runManager.controls.flow(sid).value
                 val ratio = controls.autoCompactRatio ?: current.summaryTokenThreshold
@@ -2771,15 +2771,23 @@ class ChatViewModel(
                 val threshold = com.androidharness.app.agent.AutoCompaction.threshold(
                     ratio, thresholdBase, current.maxOutputTokens)
                 val fixedOverhead = current.estimate?.let { it.systemTokens + it.toolsTokens } ?: 0
-                val summaryAllowance = com.androidharness.app.agent.HistoryCompactor
-                    .acceptedSummaryChars(summaryContextTokens) / 4
+                // Size the tail at the ratio the anchored estimate
+                // implies, not a hardcoded 4.0: on code-heavy history
+                // the learned ratio is nearer 2.5, and 4.0 retained
+                // roughly 1.6x the token budget verbatim.
+                val charsPerToken = current.estimate?.let {
+                    com.androidharness.app.agent.ContextEstimator.ratioFromEstimate(
+                        it.serializedChars, it.total, it.metaTokens, it.imageTokens)
+                } ?: com.androidharness.app.agent.ContextEstimator.DEFAULT_CHARS_PER_TOKEN
+                val summaryAllowance = (com.androidharness.app.agent.HistoryCompactor
+                    .acceptedSummaryChars(summaryContextTokens) / charsPerToken).toInt()
                 val retainedBudget = com.androidharness.app.agent.AutoCompaction.retainedBudgetTokens(
                     threshold, fixedOverhead, summaryAllowance)
                 val messageTokens = snapshot.history.map { message ->
                     com.androidharness.app.agent.ContextEstimator.estimate(
                         com.androidharness.app.agent.ContextEstimator.messageChars(message),
                         com.androidharness.app.agent.ContextEstimator
-                            .presentImages(message) * 1_024, 4.0, null, "")
+                            .presentImages(message) * 1_024, charsPerToken, null, "")
                 }
                 var retained = com.androidharness.app.agent.AutoCompaction.retainedCount(
                     messageTokens, snapshot.history.map { it.role }, retainedBudget)
