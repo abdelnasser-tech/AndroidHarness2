@@ -798,7 +798,7 @@ object CachePrefixLogger {
 
     /**
      * Every changed element between two snapshots as allowlisted
-     * components, capped at five. An empty list means no known change:
+     * components, capped at six. An empty list means no known change:
      * callers that need a label render it as "none", and wrappers keep
      * it beside their own component. Params, key, and strip compare
      * only when both sides carry a hash, so a legacy snapshot or a
@@ -933,7 +933,7 @@ object CachePrefixLogger {
     private fun isLabelWorthy(component: String): Boolean = isPrefixMutation(component)
 
     /**
-     * Wrapper plus change label plus underlying diff, capped at five
+     * Wrapper plus change label plus underlying diff, capped at six
      * components. Secondary counts and params drop first; the wrapper,
      * the change label, and the earliest prefix mutation always stay.
      */

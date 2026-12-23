@@ -92,7 +92,7 @@ class CacheDiagnosticsTest {
     }
 
     @Test
-    fun `composite labels keep wrapper and underlying diff capped at five`() {
+    fun `composite labels keep wrapper and underlying diff capped at six`() {
         assertEquals("compaction+msg[0](SYSTEM)+msgCount(3->2)",
             CacheDiagnostics.sanitizeFirstDiff("compaction+msg[0](SYSTEM)+msgCount(3->2)"))
         // The '+' inside append(+n) is not a separator.
@@ -102,8 +102,8 @@ class CacheDiagnosticsTest {
             CacheDiagnostics.firstDiffComponents("firstRequestRestart+append(+2)+params"))
         assertEquals(listOf("msg[3](USER(tail))", "key"),
             CacheDiagnostics.firstDiffComponents("msg[3](USER(tail))+key"))
-        // At most five components, in order, duplicates dropped.
-        assertEquals("system[1]+tools[2]+msg[3](USER)+key+strip",
+        // At most six components, in order, duplicates dropped.
+        assertEquals("system[1]+tools[2]+msg[3](USER)+key+strip+params",
             CacheDiagnostics.sanitizeFirstDiff(
                 "system[1]+tools[2]+msg[3](USER)+key+strip+params+system[1]"))
         // A raw or heading component drops out; its truthful neighbors stay.

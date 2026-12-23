@@ -253,7 +253,7 @@ class FrozenSystemCacheTest {
     }
 
     @Test
-    fun `composite diff names every changed element capped at five`() {
+    fun `composite diff names every changed element capped at six`() {
         val a = ToolSchema("a_tool", "a", buildJsonObject { })
         val b = ToolSchema("b_tool", "b", buildJsonObject { })
         val hashes = CacheDiagnostics.RequestHashes(
@@ -283,15 +283,15 @@ class FrozenSystemCacheTest {
         assertEquals("append(+1)+params+key+strip",
             CachePrefixLogger.firstDiff(prev, rekeyed, appended))
 
-        // Everything at once caps at five: wrapper-free here, so the
-        // earliest prefix mutations plus key and strip stay, and the
-        // secondary counts and params drop.
+        // Everything at once caps at six: wrapper-free here, so the
+        // earliest prefix mutations plus params, key, and strip stay, and the
+        // secondary counts drop.
         val everything = CachePrefixLogger.snapshot(
             "# A\nchanged\n# B\ntwo\n# C\nthree", listOf(b),
             listOf(ChatMessage(Role.USER, "hi edited")),
             hashes = CacheDiagnostics.RequestHashes(
                 "d".repeat(16), "e".repeat(16), "f".repeat(16)))
-        assertEquals("system[0]+tools[0]+msg[0](USER)+key+strip",
+        assertEquals("system[0]+tools[0]+msg[0](USER)+params+key+strip",
             CachePrefixLogger.firstDiff(prev, everything,
                 listOf(ChatMessage(Role.USER, "hi edited"))))
     }

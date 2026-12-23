@@ -177,7 +177,7 @@ data class CacheDiagnostics(
 
         /**
          * Reduces a CachePrefixLogger firstDiff to a storage-safe label.
-         * Composite labels join up to five allowlisted components with
+         * Composite labels join up to six allowlisted components with
          * '+', for example "compaction+msg[0](SYSTEM)+msgCount(3->2)" or
          * "firstRequestRestart+append(+2)". The legacy system form embeds
          * a prompt heading ("system§Saved memory"), so it collapses to
