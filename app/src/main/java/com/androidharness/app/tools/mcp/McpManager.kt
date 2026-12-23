@@ -195,6 +195,13 @@ class McpManager(
         val createdAtMs: Long = System.currentTimeMillis(),
     )
     @Volatile private var pendingAuth: PendingAuth? = null
+
+    /** Identity-guarded clear: an old flow finishing/failing must never
+     *  null a newer flow's pendingAuth. All pendingAuth writes go through
+     *  synchronized(this@McpManager); this is the only clear path. */
+    private fun clearPendingAuth(expected: PendingAuth) {
+        synchronized(this@McpManager) { if (pendingAuth === expected) pendingAuth = null }
+    }
     private val oauthMutexes = HashMap<String, Mutex>()
 
     private fun loadServers(): List<McpServerConfig> {
@@ -1094,7 +1101,9 @@ class McpManager(
             val registered = McpOAuth.registerClient(httpClient, ctx)
             val state = McpOAuth.createState()
             val verifier = McpOAuth.createVerifier()
-            pendingAuth = PendingAuth(name, state, verifier, registered)
+            synchronized(this@McpManager) {
+                pendingAuth = PendingAuth(name, state, verifier, registered)
+            }
             McpOAuth.authorizationUrl(registered, state, McpOAuth.codeChallenge(verifier))
         }
     }
@@ -1115,31 +1124,35 @@ class McpManager(
             // redirect cannot exchange the same code twice. A state
             // mismatch does not consume it (a guessed redirect must not
             // kill the real flow), and the flow expires after 10 minutes.
+            var stateMatched = false
             val pending = synchronized(this@McpManager) {
                 val current = pendingAuth
                 if (current != null && stateParam != null &&
                     java.security.MessageDigest.isEqual(
                         stateParam.toByteArray(Charsets.UTF_8),
                         current.state.toByteArray(Charsets.UTF_8),
-                    )) pendingAuth = null
+                    )) {
+                    pendingAuth = null
+                    stateMatched = true
+                }
                 current
             } ?: return@withContext Result.failure(IllegalStateException(
                 "No MCP authentication is in progress.",
             ))
             if (System.currentTimeMillis() - pending.createdAtMs > 10 * 60_000L) {
-                synchronized(this@McpManager) { if (pendingAuth === pending) pendingAuth = null }
+                clearPendingAuth(pending)
                 return@withContext Result.failure(IllegalStateException(
                     "The authentication attempt expired. Start over with Authenticate.",
                 ))
             }
-            if (stateParam != pending.state) {
+            if (!stateMatched) {
                 return@withContext Result.failure(IllegalStateException(
                     "The authentication response did not match this app (state mismatch). " +
                         "Start over with Authenticate.",
                 ))
             }
             if (error != null) {
-                pendingAuth = null
+                clearPendingAuth(pending)
                 return@withContext Result.failure(IllegalStateException(
                     "The provider returned an error (${error.take(64)}). " +
                         "Start over with Authenticate.",
@@ -1156,14 +1169,14 @@ class McpManager(
                     pending.serverName,
                     McpOAuthState(pending.context, tokens.accessToken, tokens.refreshToken, tokens.expiresAtMs),
                 )
-                pendingAuth = null
+                clearPendingAuth(pending)
                 // Reconnect eagerly so the UI reflects success without a run.
                 _servers.value.firstOrNull { it.name == pending.serverName }?.let { config ->
                     disconnect(config.name)
                     connectionFor(config, context.filesDir)
                 }
                 pending.serverName
-            }.onFailure { pendingAuth = null }
+            }.onFailure { clearPendingAuth(pending) }
         }
 
     /**
