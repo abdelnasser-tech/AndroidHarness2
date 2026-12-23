@@ -76,6 +76,20 @@ internal object RetryPolicy {
         RegexOption.IGNORE_CASE,
     )
 
+    /**
+     * Faults scoped to the API key/account, not the connection: another saved
+     * key may succeed where this one was rejected or limited. Retries after
+     * these must NOT pin the rejected key (pinning exists to protect the
+     * prompt cache on transient network drops, where the key is innocent).
+     * Mirrors RotatingKeyProvider's within-attempt failover set.
+     */
+    fun keyScopedFault(code: Int?, errorCode: String?): Boolean =
+        code in setOf(401, 402, 403, 429) ||
+            errorCode?.lowercase() in setOf(
+                "rate_limit_exceeded", "rate_limit_error", "insufficient_quota",
+                "quota_exceeded", "resource_exhausted", "credit_balance_too_low",
+            )
+
     /** HTTP codes worth another attempt: request timeout, rate limit, server errors. */
     fun isRetryableCode(code: Int): Boolean =
         code == 408 || code == 429 || code in 500..599
