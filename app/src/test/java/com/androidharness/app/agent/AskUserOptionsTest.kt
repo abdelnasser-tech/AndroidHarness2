@@ -278,6 +278,75 @@ class AskUserOptionsTest {
             exactChoice + "\n\nAlso I changed three other files; here is the full report."))
     }
 
+    // Second device case (2026-12-23 12:40): bounded choice after a
+    // report paragraph again stayed a text list on the shipped build.
+    private val secondChoice =
+        "Before I make any further change, which option should I take?\n\n" +
+            "1. Leave the current owner-only rules unchanged and you retest fmhy, " +
+            "retrogametalk, and WeebCentral in Quetta plus one Wotaku-listed site " +
+            "in AnimeTail (recommended)\n" +
+            "2. Remove IP-address drops entirely, keeping only hosts, wire-format DNS, " +
+            "prefs, and command-line layers. This guarantees no shared-IP breakage, " +
+            "but Quetta may load blocked sites again through its built-in resolver.\n" +
+            "3. Also block owner UDP 443 while locked to close the QUIC path. " +
+            "This can slow or break HTTP/3 sites until they fall back to TCP.\n\n" +
+            "Reply with a number, the option text, or your own answer."
+
+    @Test fun secondDec23ChoiceCardsAfterReportParagraph() {
+        val text = "...happened. They do not prove what the browser displayed.\n\n" +
+            secondChoice
+        val parsed = BoundedChoiceGuard.parse(text)
+        assertTrue(parsed != null)
+        assertEquals(3, parsed!!.options.size)
+        assertEquals(
+            "Before I make any further change, which option should I take?",
+            parsed.question,
+        )
+        assertTrue(parsed.options[0].recommended)
+        assertEquals(false, parsed.options[1].recommended)
+        assertEquals(false, parsed.options[2].recommended)
+        assertTrue(parsed.options[0].description!!.contains("WeebCentral"))
+        assertTrue(parsed.options[1].description!!.contains("shared-IP breakage"))
+        assertTrue(parsed.options[2].description!!.contains("QUIC path"))
+        assertTrue(parsed.preamble.contains("do not prove what the browser displayed"))
+    }
+
+    @Test fun secondChoiceCardsAfterLongerReportWithFenceQuoteAndSteps() {
+        val text = "Verified the owner-only rules on device:\n" +
+            "1. Loaded the current rule set\n" +
+            "2. Retested the blocked hosts\n" +
+            "```\n$ iptables -S OUTPUT | head\n1. not an option\n```\n" +
+            "> earlier note: keep the locks as they are\n\n" +
+            "The checks passed and the block page happened. " +
+            "They do not prove what the browser displayed.\n\n" +
+            secondChoice
+        val parsed = BoundedChoiceGuard.parse(text)
+        assertTrue(parsed != null)
+        assertEquals(3, parsed!!.options.size)
+        assertTrue(parsed.options[0].recommended)
+        assertTrue(parsed.preamble.contains("Verified the owner-only rules"))
+        assertTrue(parsed.preamble.contains("```"))
+        assertTrue(parsed.preamble.contains("> earlier note"))
+    }
+
+    @Test fun choiceCardsBesideTodoAndReadOnlyCallsOnly() {
+        // No calls, final todo_write, and read-only calls cannot enact
+        // an option, so the posed question is still pending.
+        assertTrue(BoundedChoiceGuard.eligibleBesideCalls(emptyList()))
+        assertTrue(BoundedChoiceGuard.eligibleBesideCalls(
+            listOf("todo_write" to false)))
+        assertTrue(BoundedChoiceGuard.eligibleBesideCalls(
+            listOf("read_file" to true, "todo_write" to false)))
+        // A mutating or unknown call means the model is already
+        // acting; narration beside it never cards.
+        assertEquals(false, BoundedChoiceGuard.eligibleBesideCalls(
+            listOf("shell" to false)))
+        assertEquals(false, BoundedChoiceGuard.eligibleBesideCalls(
+            listOf("read_file" to true, "edit_file" to false)))
+        assertEquals(false, BoundedChoiceGuard.eligibleBesideCalls(
+            listOf("invented_tool" to false)))
+    }
+
     @Test fun statusRecapListWithoutChooseCueIsNotGuarded() {
         assertEquals(null, BoundedChoiceGuard.parse(
             "Completed:\n1. Backup verified on device\n2. Questions carded in chat\n3. Cache identity recorded"))
