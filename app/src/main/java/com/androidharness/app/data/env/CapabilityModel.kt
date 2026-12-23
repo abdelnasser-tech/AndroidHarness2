@@ -59,6 +59,10 @@ data class CapabilitySnapshot(
     val runInBackground: Boolean = true,
     val cacheKeepalive: String? = null,
     val sshWorkspace: Boolean = false,
+    /** Per-component update status; empty when the caller did not gather it. */
+    val managedComponents: List<ManagedComponentLine> = emptyList(),
+    /** Clock for relative ages in [managedComponents]; injected for tests. */
+    val nowMs: Long = 0,
 ) {
     data class McpLine(val name: String, val state: String, val tools: Int = 0, val error: String? = null)
 
@@ -150,6 +154,12 @@ data class CapabilitySnapshot(
             .append(". GPU runtime: ").append(gpuPhase ?: "unknown")
             .append(". Local models installed: ").append(localModelsInstalled)
             .append(", loaded: ").append(localModelLoaded ?: "none").append(".\n")
+        if (managedComponents.isNotEmpty()) {
+            append("- Managed components and how each updates (automatic means an existing install updates itself under its toggle/policy, never a first install and never during a run; manual means only the user starts it, do not promise it will update itself):\n")
+            managedComponents.forEach { line ->
+                append("  - ").append(line.render(nowMs)).append('\n')
+            }
+        }
         append("- Settings: ").append(if (settingsTools) "app_settings_find/app_settings_change can search and change agent settings" else "settings tools unavailable in this run")
             .append(". Memory (global store): ").append(if (memoryEnabled) "on" else "off")
             .append(". Worldbook: ").append(if (worldBookEnabled) "on" else "off")

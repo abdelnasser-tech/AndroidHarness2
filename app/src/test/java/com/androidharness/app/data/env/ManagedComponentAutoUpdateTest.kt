@@ -39,6 +39,25 @@ class ManagedComponentAutoUpdateTest {
         assertTrue(due(lastAttemptMs = 0))
     }
 
+    @Test
+    fun `converge needs a stale install and respects busy runs and throttle`() {
+        fun converge(
+            stale: Boolean = true, busy: Boolean = false,
+            runsActive: Boolean = false, lastAttemptMs: Long = 0,
+        ) = ManagedComponentAutoUpdate.convergeDue(
+            staleInstallPresent = stale, busy = busy, runsActive = runsActive,
+            lastAttemptMs = lastAttemptMs, nowMs = now,
+        )
+        assertTrue(converge())
+        // No orphaned prior install: never a first install, a deleted
+        // runtime stays deleted.
+        assertFalse(converge(stale = false))
+        assertFalse(converge(busy = true))
+        assertFalse(converge(runsActive = true))
+        assertFalse(converge(lastAttemptMs = now - ManagedComponentAutoUpdate.INTERVAL_MS + 1))
+        assertTrue(converge(lastAttemptMs = now - ManagedComponentAutoUpdate.INTERVAL_MS))
+    }
+
     private fun due(
         installed: Boolean = true,
         autoUpdateEnabled: Boolean = true,
