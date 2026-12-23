@@ -245,9 +245,14 @@ data class CacheDiagnostics(
             "same|changed|unknown|append\\(\\+\\d{1,6}\\)|sent|notSent|" +
                 "-?\\d{1,9}|\\d{1,3}\\.\\d|\\d{1,3}\\.\\d{4}|" +
                 "[a-z][a-zA-Z0-9]{0,47}|\\d{1,9}->\\d{1,9}|" +
-                "\\d{1,6}:[a-zA-Z]{1,32}:chars[\\d?]{1,9}->[\\d?]{1,9}:count\\d{1,6}->\\d{1,6}|" +
-                "[a-z][a-zA-Z0-9_-]{0,63}(,[a-z][a-zA-Z0-9_-]{0,63}){0,7}"
+                "\\d{1,6}:[a-zA-Z]{1,32}:chars[\\d?]{1,9}->[\\d?]{1,9}:count\\d{1,6}->\\d{1,6}"
         )
+        // Tool names may carry hyphens and underscores and arrive as a
+        // bounded comma list. That shape is allowed for the pending-fold
+        // names field only, never for key or routing identity fields,
+        // where a hyphenated value could be a secret or a session id.
+        private val TOOL_NAMES_VALUE = Regex(
+            "[a-z][a-zA-Z0-9_-]{0,63}(,[a-z][a-zA-Z0-9_-]{0,63}){0,7}")
 
         /**
          * Identity detail is diagnostic proof, not free text. Only named
@@ -259,7 +264,9 @@ data class CacheDiagnostics(
             val fields = raw.split(';').mapNotNull { part ->
                 val name = part.substringBefore('=', "").trim()
                 val value = part.substringAfter('=', "").trim()
-                if (name in IDENTITY_FIELDS && IDENTITY_VALUE.matches(value)) "$name=$value" else null
+                val valueOk = IDENTITY_VALUE.matches(value) ||
+                    (name == "toolSchemaPendingFoldNames" && TOOL_NAMES_VALUE.matches(value))
+                if (name in IDENTITY_FIELDS && valueOk) "$name=$value" else null
             }.distinctBy { it.substringBefore('=') }
             return fields.takeIf { it.isNotEmpty() }?.joinToString(";")?.take(1200)
         }
