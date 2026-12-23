@@ -158,21 +158,21 @@ internal fun DailyBackupSection(container: AppContainer) {
             }
             if (folderGrantFailed) {
                 Text(
-                    stringResource(R.string.daily_backup_folder_grant_failed),
+                    "Could not keep access to that folder. Choose it again and allow access.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
             }
             if (settings.repairNeeded) {
                 Text(
-                    stringResource(R.string.daily_backup_repair_needed),
+                    "Backup destination needs repair. Android denied access, or the folder grant is stale. Choose the folder again to grant access, or use Downloads, then retry.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
             }
             settings.safetyCopyName?.let { safety ->
                 Text(
-                    stringResource(R.string.daily_backup_safety_copy, safety),
+                    "Safety copy kept inside the app: $safety. It is not in the backup destination yet.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -280,10 +280,10 @@ internal fun DailyBackupSection(container: AppContainer) {
                     // the error under the field explains why.
                     if (commitKeep()) { if (settings.notify) requestNotificationsIfNeeded(); container.dailyBackup.backupNow() }
                 }) {
-                    Text(stringResource(
-                        if (settings.repairNeeded) R.string.daily_backup_retry_now
-                        else R.string.daily_backup_now,
-                    ))
+                    Text(
+                        if (settings.repairNeeded) "Retry now"
+                        else stringResource(R.string.daily_backup_now),
+                    )
                 }
                 OutlinedButton(onClick = {
                     val diagnostics = DailyBackupDiagnostics.build(
@@ -296,9 +296,9 @@ internal fun DailyBackupSection(container: AppContainer) {
                         android.content.ClipData.newPlainText("Daily backup diagnostics", diagnostics),
                     )
                     android.widget.Toast.makeText(
-                        context, R.string.daily_backup_diagnostics_copied, android.widget.Toast.LENGTH_SHORT,
+                        context, "Backup diagnostics copied", android.widget.Toast.LENGTH_SHORT,
                     ).show()
-                }) { Text(stringResource(R.string.daily_backup_copy_diagnostics)) }
+                }) { Text("Copy diagnostics") }
             }
             if (settings.lastSuccessAt > 0) {
                 Text(
@@ -311,26 +311,20 @@ internal fun DailyBackupSection(container: AppContainer) {
             }
             settings.lastFileName?.let { file ->
                 Text(
-                    stringResource(
-                        R.string.daily_backup_last_file, file,
-                        BackupNotificationContentBuilder.formatSize(settings.lastSizeBytes),
-                    ),
+                    "Last file: $file (${BackupNotificationContentBuilder.formatSize(settings.lastSizeBytes)})",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
             settings.lastDestination?.let { destination ->
                 Text(
-                    stringResource(R.string.daily_backup_last_destination, destination),
+                    "Destination: $destination",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
             if (settings.enabled) {
                 Text(
-                    stringResource(
-                        R.string.daily_backup_next_run,
-                        DateFormat.getDateTimeInstance()
-                            .format(Date(DailyBackupSchedule.nextMidnightMillis())),
-                    ),
+                    "Next run: about " + DateFormat.getDateTimeInstance()
+                        .format(Date(DailyBackupSchedule.nextMidnightMillis())),
                     style = MaterialTheme.typography.bodySmall,
                 )
             }

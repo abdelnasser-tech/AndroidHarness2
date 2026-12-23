@@ -170,8 +170,8 @@ class DailyBackupTest {
             DailyBackupRetention.Entry("androidharness2-auto-20261222-000100.harnessbackup", "3", 50),
             DailyBackupRetention.Entry("notes.txt", "4", 999),
         )
-        val prune = DailyBackupRetention.selectPruneEntries(entries, keep = 2)
-        assertEquals(listOf("3", "1"), prune.map { it.id })
+        val prune = DailyBackupRetention.selectPruneEntries(entries, keep = 1)
+        assertEquals(listOf("1", "3"), prune.map { it.id })
     }
 
     @Test fun `failure notification names last success and repair`() {

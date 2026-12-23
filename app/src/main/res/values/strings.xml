@@ -1518,15 +1518,6 @@
     <string name="mass_backup_note">A backup of the current store is saved before applying. Bundles contain no credentials.</string>
     <string name="mass_exported">Export saved</string>
     <string name="mass_paste_hint">Paste bundle JSON</string>
-    <string name="daily_backup_repair_needed">Backup destination needs repair. Android denied access, or the folder grant is stale. Choose the folder again to grant access, or use Downloads, then retry.</string>
-    <string name="daily_backup_safety_copy">Safety copy kept inside the app: %1$s. It is not in the backup destination yet.</string>
-    <string name="daily_backup_retry_now">Retry now</string>
-    <string name="daily_backup_copy_diagnostics">Copy diagnostics</string>
-    <string name="daily_backup_diagnostics_copied">Backup diagnostics copied</string>
-    <string name="daily_backup_last_file">Last file: %1$s (%2$s)</string>
-    <string name="daily_backup_last_destination">Destination: %1$s</string>
-    <string name="daily_backup_next_run">Next run: about %1$s</string>
-    <string name="daily_backup_folder_grant_failed">Could not keep access to that folder. Choose it again and allow access.</string>
     <string name="daily_backup_keep_error">Enter a number from 1 to 365.</string>
     <string name="restore_everything_settings">Settings included</string>
     <string name="restore_everything_skills">Skills: %1$d</string>
