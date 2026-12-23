@@ -585,6 +585,67 @@ class ContextHygieneTest {
     }
 
     @Test
+    fun `consecutive screenshot turns do not evict on every request one`() {
+        // Device pattern: boundary advanced msg[112] to msg[118] on
+        // consecutive turns. Policy caps crossed the whole time, but
+        // they are fold-only now. Hard count batches once to half,
+        // then several screenshot turns append with no eviction.
+        val pressure = ContextHygiene.ImagePressure(
+            hardMaxImages = 50,
+            hardMaxImageChars = 96_000_000,
+            policyMaxImageChars = 24_000_000,
+            heapMaxImageChars = 16_000_000,
+            softMaxImageChars = 32_000_000,
+        )
+        var working = (1..42).map { imgTool(it, base64Chars = 600_000) }
+        var next = 43
+        repeat(2) {
+            val (out, report) = ContextHygiene.shrinkToolResultsWithReport(
+                working, imagePressure = pressure)
+            assertEquals(null, report.trigger)
+            assertEquals(working.sumOf { it.imageData.size },
+                out.sumOf { it.imageData.size })
+            working = out + (next until next + 3).map {
+                imgTool(it, base64Chars = 600_000)
+            }
+            next += 3
+        }
+        // Present count is now 48. One more screenshot turn crosses
+        // the provider cap and batches once to 25.
+        working += (next until next + 3).map {
+            imgTool(it, base64Chars = 600_000)
+        }
+        next += 3
+        val (batched, batchReport) =
+            ContextHygiene.shrinkToolResultsWithReport(
+                working, imagePressure = pressure)
+        assertEquals("count", batchReport.trigger)
+        assertEquals(25, batched.sumOf { it.imageData.size })
+        working = batched
+        // Restart replay from a fully resolved DB copy reproduces the
+        // same boundary, and following screenshot turns do not evict.
+        val resolved = (1 until next).map {
+            imgTool(it, base64Chars = 600_000)
+        }
+        working = ContextHygiene.shrinkToolResults(resolved,
+            replayEvictedKeys = ContextHygiene.evictedImageKeys(working),
+            imagePressure = pressure.copy(restartReplay = true))
+        assertEquals(25, working.sumOf { it.imageData.size })
+        repeat(4) {
+            val (out, report) = ContextHygiene.shrinkToolResultsWithReport(
+                working, imagePressure = pressure)
+            assertEquals(null, report.trigger)
+            assertEquals(working.map { it.text to it.imageData.size },
+                out.map { it.text to it.imageData.size })
+            working = out + (next until next + 3).map {
+                imgTool(it, base64Chars = 600_000)
+            }
+            next += 3
+        }
+        assertEquals(37, working.sumOf { it.imageData.size })
+    }
+
+    @Test
     fun `count batch headroom is real across appends`() {
         val pressure = ContextHygiene.ImagePressure(hardMaxImages = 50)
         var working = ContextHygiene.shrinkToolResults(

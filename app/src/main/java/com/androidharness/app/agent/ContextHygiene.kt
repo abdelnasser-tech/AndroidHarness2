@@ -262,7 +262,7 @@ object ContextHygiene {
         val history = if (replayEvictedKeys.isEmpty()) clamped else {
             val occurrences = HashMap<String, Int>()
             clamped.mapIndexed { messageIndex, message ->
-                if (message.ephemeral || message.images.isEmpty()) return@map message
+                if (message.ephemeral || message.images.isEmpty()) return@mapIndexed message
                 val forced = message.images.indices.filter { refIndex ->
                     val ref = message.images[refIndex]
                     val base = evictionKeyBase(ref)
