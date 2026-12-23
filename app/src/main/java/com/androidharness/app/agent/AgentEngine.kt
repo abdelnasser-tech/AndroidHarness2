@@ -324,6 +324,8 @@ sealed interface AgentEvent {
         val reason: String,
         val stall: StallRetryInfo? = null,
         val networkKind: NetworkFailureKind = NetworkFailureKind.NONE,
+        /** Key/account-scoped rejection or limit: retry must fail over, not pin. */
+        val keyScopedFault: Boolean = false,
     ) : AgentEvent
     data class EstimatedContext(val estimate: ContextEstimate) : AgentEvent
     data class Compacting(val reason: String) : AgentEvent
@@ -746,6 +748,10 @@ class AgentEngine(
             }
             if (messages.isNotEmpty()) {
                 pendingTailNotes += LatestInputGuard.envelope(messages.last().text, turnId)
+                // A mid-run user message may report an external fix; an
+                // identical retry after it is legitimate, not a loop.
+                deterministicFailures.invalidate()
+                toolCallCache.invalidate()
             }
             return messages.isNotEmpty()
         }
@@ -1225,14 +1231,16 @@ class AgentEngine(
                 handleEvent = streamEventHandler,
                 retryReason = { f -> f.take(200) },
                 emitEvent = { retry ->
-                    if (retry.stall != null) {
-                        stallInfoForUsage = retry.stall
-                        networkKindForUsage = retry.networkKind
-                        attemptOptions = requestOptions.copy(
-                            pinnedKeyId = attemptKeyId,
-                            disableKeyFailover = true,
-                        )
-                    } else if (retry.networkKind != NetworkFailureKind.NONE) {
+                    // Pin the serving key only when the key is innocent
+                    // (stall / transport drop): the exact retry then reads
+                    // the same account-scoped prompt cache. A key-scoped
+                    // rejection or limit (401/403/429/quota) must fail over
+                    // to another saved key instead of re-hitting the
+                    // rejected one with failover disabled.
+                    if (retry.keyScopedFault) {
+                        attemptOptions = requestOptions
+                    } else if (retry.stall != null || retry.networkKind != NetworkFailureKind.NONE) {
+                        if (retry.stall != null) stallInfoForUsage = retry.stall
                         networkKindForUsage = retry.networkKind
                         attemptOptions = requestOptions.copy(
                             pinnedKeyId = attemptKeyId,
@@ -2556,7 +2564,7 @@ class AgentEngine(
         for (call in calls) {
             val result = results.getValue(call.id)
             working += toolMessage(call, result).withImagesResolved().let { if (visionAvailable) it else it.withImageText() }
-            emit(AgentEvent.ToolFinished(call.id, result))
+            // ToolFinished already emitted at execution completion.
         }
         var turnFoundImage = turnFoundImageIn; var imageReminders = imageRemindersIn
         if (calls.any { results[it.id]?.output?.hasImageCandidate() == true }) turnFoundImage = true
@@ -2802,6 +2810,7 @@ class AgentEngine(
                     toolName = first.name, isError = true,
                 )))
                 results[first.id] = result
+                emit(AgentEvent.ToolFinished(first.id, result))
                 publishResults()
                 continue
             }
@@ -2832,6 +2841,7 @@ class AgentEngine(
                                 subagentRuns = subagentRuns,
                             )
                             android.util.Log.d("HarnessSpawn", "task ${call.id} END ${System.currentTimeMillis()}")
+                            serialEmit(AgentEvent.ToolFinished(call.id, result))
                             call.id to result
                         }
                     }.awaitAll().forEach { (id, result) -> results[id] = result }
@@ -2848,11 +2858,16 @@ class AgentEngine(
                 coroutineScope {
                     group.map { call ->
                         async {
-                            call.id to executeWithFailureGuard(
+                            val result = executeWithFailureGuard(
                                 call, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
                                 sessionId, turnId, mode, requestOptions, config, apiKey,
                                 roundRegistry, resolveSubagentModel, serialEmit,
                             )
+                            // Finished at execution completion, not batch
+                            // commit: a fast local tool must not linger as
+                            // a stale quiet tool while siblings still run.
+                            serialEmit(AgentEvent.ToolFinished(call.id, result))
+                            call.id to result
                         }
                     }.awaitAll().forEach { (id, result) -> results[id] = result }
                 }
@@ -2860,11 +2875,13 @@ class AgentEngine(
             } else {
                 ordinaryIndex++
                 emit(AgentEvent.ToolStarted(first))
-                results[first.id] = executeWithFailureGuard(
+                val result = executeWithFailureGuard(
                     first, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
                     sessionId, turnId, mode, requestOptions, config, apiKey,
                     roundRegistry, resolveSubagentModel, emit,
                 )
+                results[first.id] = result
+                emit(AgentEvent.ToolFinished(first.id, result))
                 publishResults()
             }
         }
@@ -2976,9 +2993,10 @@ class AgentEngine(
                     },
                     retryReason = { it.take(200) },
                     emitEvent = { retry ->
-                        if (retry.stall != null || retry.networkKind != NetworkFailureKind.NONE) {
-                            asideOptions = context.options.copy(pinnedKeyId = asideKeyId, disableKeyFailover = true)
-                        }
+                        asideOptions = if (retry.keyScopedFault) context.options
+                            else if (retry.stall != null || retry.networkKind != NetworkFailureKind.NONE)
+                                context.options.copy(pinnedKeyId = asideKeyId, disableKeyFailover = true)
+                            else asideOptions
                         send(SideEvent.Retrying(retry.attempt, retry.reason, retry.stall, retry.networkKind))
                     },
                     stallTimeoutMs = asideStallWindow,
@@ -4349,9 +4367,10 @@ class AgentEngine(
                 },
                 retryReason = { f -> "subagent: ${f.take(160)}" },
                 emitEvent = { retry ->
-                    if (retry.stall != null || retry.networkKind != NetworkFailureKind.NONE) {
-                        subAttemptOptions = subOptions.copy(pinnedKeyId = subKeyId, disableKeyFailover = true)
-                    }
+                    subAttemptOptions = if (retry.keyScopedFault) subOptions
+                        else if (retry.stall != null || retry.networkKind != NetworkFailureKind.NONE)
+                            subOptions.copy(pinnedKeyId = subKeyId, disableKeyFailover = true)
+                        else subAttemptOptions
                     emitEvent(retry)
                 },
                 stallTimeoutMs = subStallWindow,
@@ -5029,7 +5048,15 @@ Rules:
     }
 
     companion object {
-        private val PARALLEL_READ_EXCLUSIONS = setOf("ask_user", "browser_wait_for", "create_artifact", "subagent_wait", "subagent_stop")
+        // Read-only by declaration but not parallel-safe: codegraph_sync writes
+        // the index its sibling reads query, lsp mutates shared language-server
+        // session state (open/version), offer_code_handoff mutates UI offer
+        // state. Audited shared counters are synchronized (SearchSourceBudget,
+        // TurnToolCallCache, DeterministicToolFailureLoop, sessionSkillLoads).
+        internal val PARALLEL_READ_EXCLUSIONS = setOf(
+            "ask_user", "browser_wait_for", "create_artifact", "subagent_wait", "subagent_stop",
+            "codegraph_sync", "lsp", "offer_code_handoff",
+        )
 
         /** Everything that starts or controls a subagent. The Sub-Agent switch removes all of it. */
         val SUBAGENT_TOOLS = setOf("task", "subagent_status", "subagent_wait", "subagent_stop")

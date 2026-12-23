@@ -262,6 +262,7 @@ internal class SseLegacyTransport(
             .connectTimeout(minOf(timeoutMs, 10_000), TimeUnit.MILLISECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .callTimeout(0, TimeUnit.MILLISECONDS)
+            .pingInterval(com.androidharness.app.llm.ProviderFactory.STREAM_PING_INTERVAL_SECONDS, TimeUnit.SECONDS)
             .build()
             .newCall(request)
         call = getCall

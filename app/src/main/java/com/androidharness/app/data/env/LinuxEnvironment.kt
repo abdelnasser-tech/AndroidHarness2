@@ -1019,7 +1019,7 @@ class LinuxEnvironmentManager(
             put("TERMUX_APP__DATA_DIR", context.applicationInfo.dataDir)
             put("TERMUX_APP__LEGACY_DATA_DIR", "/data/data/${context.packageName}")
         }
-        put("TERM", "xterm-256color")
+        putAll(NON_INTERACTIVE_ENV)
         put("LANG", "C.UTF-8")
         // The bundled (Termux-built) git warns "templates not found" on every
         // init because it looks under its old build prefix. Point it at the
@@ -1374,7 +1374,7 @@ class LinuxEnvironmentManager(
             put("LD_PRELOAD", "$tmpPrefix/lib/libtermux-exec-ld-preload.so")
         }
         put("TERMUX__PREFIX", tmpPrefix)
-        put("TERM", "xterm-256color")
+        putAll(NON_INTERACTIVE_ENV)
         put("LANG", "C.UTF-8")
         // Same templates fix as the app-side env, for the /data/local/tmp copy.
         // The app uid CANNOT stat inside the deployed prefix (it is chmod 700),
@@ -1672,7 +1672,8 @@ class LinuxEnvironmentManager(
                         "HARNESS_TMP_BIN" to "$prefix/bin",
                     )).map { "${it.key}=${it.value}" }.toTypedArray()
             PrivilegedShellPlan.Route.BARE_SH ->
-                arrayOf("/system/bin/sh", "-c", command) to null
+                arrayOf("/system/bin/sh", "-c", command) to
+                    NON_INTERACTIVE_ENV.map { "${it.key}=${it.value}" }.toTypedArray()
         }
 
     /** bash if installed, else null (callers fall back to toybox sh). */
@@ -1697,6 +1698,7 @@ class LinuxEnvironmentManager(
             return builder.apply { environment().putAll(processEnv()) }
         }
         return ProcessBuilder(if (command != null) listOf("sh", "-c", command) else listOf("sh"))
+            .apply { environment().putAll(NON_INTERACTIVE_ENV) }
     }
 
     /**
@@ -1765,7 +1767,9 @@ class LinuxEnvironmentManager(
         } else {
             listOf("sh", "-c", command)
         }
-        return ProcessBuilder(toyboxCmd).directory(cwd).start() to ShellTier.TOYBOX
+        return ProcessBuilder(toyboxCmd).directory(cwd)
+            .apply { environment().putAll(NON_INTERACTIVE_ENV) }
+            .start() to ShellTier.TOYBOX
     }
 
     enum class ShellTier { LINUX, TOYBOX }
@@ -2002,6 +2006,23 @@ class LinuxEnvironmentManager(
 
     companion object {
         private const val TAG = "LinuxEnvironment"
+
+        /**
+         * Non-interactive shell environment. Closed stdin is not enough:
+         * git, ssh, pagers, and editors open /dev/tty directly and hang
+         * waiting for a person who will never come. These variables make
+         * every prompt fail fast instead. Applied to both process envs
+         * (app and privileged tiers); the interactive terminal overrides
+         * TERM/COLORTERM for itself. Env only: never enters prompt/history.
+         */
+        val NON_INTERACTIVE_ENV: Map<String, String> = mapOf(
+            "GIT_TERMINAL_PROMPT" to "0",
+            "GIT_PAGER" to "cat",
+            "PAGER" to "cat",
+            "TERM" to "dumb",
+            "GIT_SSH_COMMAND" to "ssh -o BatchMode=yes -o ConnectTimeout=15",
+            "DEBIAN_FRONTEND" to "noninteractive",
+        )
 
         /** How often the deployed shell-tier copy is re-verified against the staging hash. */
         private const val DEPLOY_REVERIFY_INTERVAL_MS = 5 * 60 * 1000L

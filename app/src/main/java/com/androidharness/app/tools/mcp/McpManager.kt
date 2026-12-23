@@ -61,6 +61,14 @@ class McpManager(
      */
     val configTampered: StateFlow<Boolean> = _configTampered
 
+    private val _configIntegrityDegraded = MutableStateFlow(false)
+    /**
+     * True when AndroidKeyStore was unavailable so mcp-servers.json could
+     * not be integrity-verified (accepted unverified, never silently:
+     * Settings/Troubleshooting surface it as an MCP issue).
+     */
+    val configIntegrityDegraded: StateFlow<Boolean> = _configIntegrityDegraded
+
     private val _servers = MutableStateFlow<List<McpServerConfig>>(loadServers())
     val servers: StateFlow<List<McpServerConfig>> = _servers
 
@@ -184,6 +192,7 @@ class McpManager(
         val state: String,
         val verifier: String,
         val context: McpOAuthContext,
+        val createdAtMs: Long = System.currentTimeMillis(),
     )
     @Volatile private var pendingAuth: PendingAuth? = null
     private val oauthMutexes = HashMap<String, Mutex>()
@@ -197,17 +206,21 @@ class McpManager(
         // refuse the contents loudly instead of spawning whatever it now defines.
         val expected = computeConfigHmac(text.toByteArray())
         val stored = runCatching { configHmacFile().readText().trim() }.getOrNull()
-        if (expected != null && stored != null && stored != expected) {
-            runCatching {
-                storeFile.delete()
-                configHmacFile().delete()
+        // The sidecar has existed since this fork's first commit, so an
+        // existing config with a missing sidecar is tampering (modify the
+        // JSON, delete the .hmac, get re-signed), never a legacy bootstrap.
+        // Bootstrap happens only when persist() creates a brand-new config.
+        when (McpConfigIntegrity.decide(stored, expected)) {
+            McpConfigIntegrity.Decision.TAMPERED -> {
+                runCatching {
+                    storeFile.delete()
+                    configHmacFile().delete()
+                }
+                _configTampered.value = true
+                return emptyList()
             }
-            _configTampered.value = true
-            return emptyList()
-        }
-        if (expected != null && stored == null) {
-            // First launch after this change existed: adopt the current file.
-            runCatching { configHmacFile().writeText(expected) }
+            McpConfigIntegrity.Decision.DEGRADED -> _configIntegrityDegraded.value = true
+            McpConfigIntegrity.Decision.VERIFIED -> Unit
         }
         return parsed ?: emptyList()
     }
@@ -221,8 +234,12 @@ class McpManager(
                     val tmp = File(storeFile.parentFile, storeFile.name + ".tmp")
                     tmp.writeText(json.encodeToString(list))
                     tmp.renameTo(storeFile)
-                    computeConfigHmac(storeFile.readBytes())?.let {
-                        configHmacFile().writeText(it)
+                    val signature = computeConfigHmac(storeFile.readBytes())
+                    if (signature != null) {
+                        configHmacFile().writeText(signature)
+                        _configIntegrityDegraded.value = false
+                    } else {
+                        _configIntegrityDegraded.value = true
                     }
                 }
             }
@@ -1083,19 +1100,48 @@ class McpManager(
     }
 
     /**
-     * Consumes the browser redirect (androidharness://mcp/oauth?code=…&state=…):
+     * Consumes the browser redirect (androidharness2://mcp/oauth?code=…&state=…):
      * verifies state, exchanges the code with PKCE, stores the tokens, and
      * reconnects so the status flips to connected. Returns the server name.
      */
-    suspend fun completeAuthentication(stateParam: String?, code: String?): Result<String> =
+    suspend fun completeAuthentication(
+        stateParam: String?,
+        code: String?,
+        error: String? = null,
+    ): Result<String> =
         withContext(Dispatchers.IO) {
-            val pending = pendingAuth
-                ?: return@withContext Result.failure(IllegalStateException(
-                    "No MCP authentication is in progress.",
+            // Single-use: atomically consume the pending flow on a state
+            // match, before the code exchange, so a replayed or concurrent
+            // redirect cannot exchange the same code twice. A state
+            // mismatch does not consume it (a guessed redirect must not
+            // kill the real flow), and the flow expires after 10 minutes.
+            val pending = synchronized(this@McpManager) {
+                val current = pendingAuth
+                if (current != null && stateParam != null &&
+                    java.security.MessageDigest.isEqual(
+                        stateParam.toByteArray(Charsets.UTF_8),
+                        current.state.toByteArray(Charsets.UTF_8),
+                    )) pendingAuth = null
+                current
+            } ?: return@withContext Result.failure(IllegalStateException(
+                "No MCP authentication is in progress.",
+            ))
+            if (System.currentTimeMillis() - pending.createdAtMs > 10 * 60_000L) {
+                synchronized(this@McpManager) { if (pendingAuth === pending) pendingAuth = null }
+                return@withContext Result.failure(IllegalStateException(
+                    "The authentication attempt expired. Start over with Authenticate.",
                 ))
+            }
             if (stateParam != pending.state) {
                 return@withContext Result.failure(IllegalStateException(
                     "The authentication response did not match this app (state mismatch). " +
+                        "Start over with Authenticate.",
+                ))
+            }
+            if (error != null) {
+                pendingAuth = null
+                return@withContext Result.failure(IllegalStateException(
+                    "The provider returned an error (${error.take(64)}). " +
                         "Start over with Authenticate.",
                 ))
             }

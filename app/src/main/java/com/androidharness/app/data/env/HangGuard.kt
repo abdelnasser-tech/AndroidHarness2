@@ -34,6 +34,23 @@ object HangGuard {
         return pgrp to (utime + stime)
     }
 
+    /** True when any non-zombie process remains in group [pid]. */
+    fun groupHasLive(pid: Int, procRoot: File = File("/proc")): Boolean {
+        val entries = procRoot.listFiles() ?: return false
+        for (entry in entries) {
+            if (!entry.name.all { it.isDigit() }) continue
+            val line = runCatching { File(entry, "stat").readText() }.getOrNull() ?: continue
+            val close = line.lastIndexOf(')')
+            if (close < 0) continue
+            val fields = line.substring(close + 1).trim().split(Regex("\\s+"))
+            if (fields.size < 3) continue
+            // fields[0] is state (Z = zombie: dead, awaiting reap, not live),
+            // fields[2] is the process group.
+            if (fields[2].toIntOrNull() == pid && fields[0] != "Z") return true
+        }
+        return false
+    }
+
     /** Total CPU ticks of every process in group [pid], or null if unreadable. */
     fun groupCpuTicks(pid: Int, procRoot: File = File("/proc")): Long? {
         val entries = procRoot.listFiles() ?: return null
@@ -65,7 +82,12 @@ class HangWatchdog(
     private val startedAt = nowMs()
     private val lastOutputAt = AtomicLong(startedAt)
     private val outputChars = AtomicLong(0)
+    private val novelOutputChars = AtomicLong(0)
+    private val noveltyLock = Any()
+    private val recentLineHashes = LinkedHashSet<Int>()
+    private val partialLines = HashMap<Int, StringBuilder>()
     private var lastProgressAt = startedAt
+    private var outputAtProgress = 0L
     private var cpuAtProgress: Long? = null
     private var cpuAtStart: Long? = null
     private var lastCpuTicks: Long? = null
@@ -76,16 +98,69 @@ class HangWatchdog(
     companion object {
         /** About half a second of CPU time at the usual 100 ticks/s. */
         const val MIN_CPU_PROGRESS_TICKS = 50L
+
+        /**
+         * Output chars that must accumulate since the last progress mark
+         * before output alone resets the idle window. A sleep/poll loop
+         * printing one short line every 30s (42 chars on device) trickled
+         * forever under any-output-resets: 512 chars takes it ~6 minutes,
+         * past the 3m idle window, so it is killed as waiting, not working.
+         * Real progress output (build logs, test runs) clears 512 quickly,
+         * and CPU advance still proves silent work independently.
+         */
+        const val MIN_OUTPUT_PROGRESS_CHARS = 512L
+
+        /** Repeated lines remembered for novelty; bounded, eldest evicted. */
+        const val RECENT_LINE_WINDOW = 128
     }
 
     fun onOutput(chars: Int = 1) {
-        if (chars > 0) outputChars.addAndGet(chars.toLong())
+        if (chars > 0) {
+            outputChars.addAndGet(chars.toLong())
+            novelOutputChars.addAndGet(chars.toLong())
+        }
         lastOutputAt.set(nowMs())
+    }
+
+    /**
+     * Output with content: only novel lines count toward the meaningful-
+     * output bar. A poll loop reprinting the identical status line every
+     * 30s accumulates chars but proves nothing new is happening; hashing
+     * recent completed lines (bounded window) keeps repeats from resetting
+     * the idle window even once they pass 512 chars in aggregate. Lines
+     * split on LF or CR (spinner/progress frames); a partial line counts
+     * when it completes. [stream] separates stdout/stderr partials.
+     */
+    fun onOutputText(text: String, stream: Int = 0) {
+        if (text.isEmpty()) return
+        outputChars.addAndGet(text.length.toLong())
+        lastOutputAt.set(nowMs())
+        synchronized(noveltyLock) {
+            val partial = partialLines.getOrPut(stream) { StringBuilder() }
+            var novel = 0L
+            for (ch in text) {
+                if (ch == '\n' || ch == '\r') {
+                    val line = partial.toString()
+                    partial.setLength(0)
+                    if (line.isBlank()) continue
+                    val hash = line.take(512).hashCode()
+                    if (recentLineHashes.add(hash)) {
+                        novel += line.length + 1
+                        if (recentLineHashes.size > RECENT_LINE_WINDOW) {
+                            recentLineHashes.remove(recentLineHashes.first())
+                        }
+                    }
+                } else if (partial.length < 4096) {
+                    partial.append(ch)
+                }
+            }
+            if (novel > 0) novelOutputChars.addAndGet(novel)
+        }
     }
 
     fun lastOutputAtMs(): Long = lastOutputAt.get()
     fun outputChars(): Long = outputChars.get()
-    fun lastProgressAtMs(): Long = maxOf(lastProgressAt, lastOutputAt.get())
+    fun lastProgressAtMs(): Long = lastProgressAt
     /** When CPU last advanced by a meaningful amount, or null if never proven. */
     fun lastCpuProgressAtMs(): Long? = lastCpuProgressAt
     /** True once a CPU sample succeeded; false means CPU state is unknown, not flat. */
@@ -101,7 +176,10 @@ class HangWatchdog(
     /** True when the command has made no progress for the whole idle window. */
     fun hung(): Boolean {
         val now = nowMs()
-        if (lastOutputAt.get() > lastProgressAt) lastProgressAt = lastOutputAt.get()
+        if (novelOutputChars.get() - outputAtProgress >= MIN_OUTPUT_PROGRESS_CHARS) {
+            outputAtProgress = novelOutputChars.get()
+            lastProgressAt = maxOf(lastProgressAt, lastOutputAt.get())
+        }
         val ticks = pid()?.takeIf { it > 0 }?.let(cpuTicks)
         if (ticks != null) {
             lastCpuTicks = ticks
@@ -114,10 +192,48 @@ class HangWatchdog(
                 // sleep/poll loop wakes briefly and burns a tick or two;
                 // that must not reset the watchdog forever.
                 cpuAtProgress = ticks
+                outputAtProgress = novelOutputChars.get()
                 lastProgressAt = now
                 lastCpuProgressAt = now
             }
         }
         return now - lastProgressAt >= idleLimitMs
+    }
+}
+
+/**
+ * SIGTERM-then-SIGKILL escalation for a shell process group. SIGKILL-first
+ * denies trap/cleanup handlers and can leave device state (network rules,
+ * mounts, locks) half-applied; TERM with a bounded grace lets well-behaved
+ * commands exit cleanly, and anything still live after the grace gets the
+ * full KILL sequence. Polls liveness so a TERM-responsive command returns
+ * in milliseconds, keeping cancel responsive; the grace only elapses for
+ * a process that ignores TERM.
+ */
+object KillEscalation {
+    const val DEFAULT_GRACE_MS = 2_000L
+
+    /**
+     * Runs [signalAll] with SIGTERM, waits up to [graceMs] for [alive] to
+     * go false, then runs [signalAll] with SIGKILL if anything remains.
+     * Returns true when the KILL phase was needed.
+     */
+    fun terminate(
+        graceMs: Long = DEFAULT_GRACE_MS,
+        signalAll: (Int) -> Unit,
+        alive: () -> Boolean,
+        nowMs: () -> Long = System::currentTimeMillis,
+        sleepMs: (Long) -> Unit = { Thread.sleep(it) },
+    ): Boolean {
+        if (!alive()) return false
+        signalAll(android.system.OsConstants.SIGTERM)
+        val deadline = nowMs() + graceMs
+        while (nowMs() < deadline) {
+            if (!alive()) return false
+            sleepMs(minOf(50L, (deadline - nowMs()).coerceAtLeast(1L)))
+        }
+        if (!alive()) return false
+        signalAll(android.system.OsConstants.SIGKILL)
+        return true
     }
 }

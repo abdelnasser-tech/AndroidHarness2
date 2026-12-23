@@ -1,6 +1,7 @@
 package com.androidharness.app.agent
 
 import android.content.Context
+import com.androidharness.app.AgentRunStatus
 import com.androidharness.app.AgentService
 import com.androidharness.app.PendingPrompt
 import com.androidharness.app.RuntimeNotifier
@@ -299,7 +300,7 @@ class RunManager(
         onRelease = { runCatching { AgentService.releaseKeepalive(context) } },
         onActiveChanged = { active ->
             RuntimeNotifier.setActive(active)
-            if (!active) RuntimeNotifier.update(RuntimeNotifier.IDLE_STATUS)
+            if (!active) RuntimeNotifier.update(AgentRunStatus.Idle)
         },
     )
 
@@ -323,7 +324,7 @@ class RunManager(
                     handleEvent(run.sessionId, event, run.turnId)
                 }
                 is AgentEvent.ProviderUsed -> controls.update(run.sessionId) { it.copy(usedProviderIds = it.usedProviderIds + event.providerId) }
-                is AgentEvent.SubagentStep -> if (mainRunningSessionIds.value.isEmpty()) RuntimeNotifier.update("${run.name}: ${event.line.take(120)}")
+                is AgentEvent.SubagentStep -> if (mainRunningSessionIds.value.isEmpty()) RuntimeNotifier.update(AgentRunStatus.FreeForm("${run.name}: ${event.line.take(120)}"))
                 else -> Unit
             }
         },
@@ -482,7 +483,7 @@ class RunManager(
             }
             else -> Unit
         }
-        actionText(live.value)?.let { RuntimeNotifier.update(it) }
+        actionStatus(live.value)?.let { RuntimeNotifier.update(it) }
     }
 
     /**
@@ -541,21 +542,24 @@ class RunManager(
     }
 
     /** What the run notification should say right now. */
-    fun actionText(s: LiveRunState): String? = when {
-        s.activity != null && s.running -> s.activity.compactLine(System.currentTimeMillis())
-        s.pendingQuestion != null -> "Waiting for your answer"
-        s.pendingApproval != null -> "Waiting for your approval"
-        s.installingEnvironment != null -> "Installing Linux environment"
-        s.pendingEnvironment != null -> "Linux environment needs your attention"
-        s.retryStatus != null -> s.retryStatus
-        s.runningCalls.isNotEmpty() -> s.currentToolAction ?: describeToolCall(s.runningCalls.last())
-        s.codeDrafts.values.any { it.stage == CodeDraftStage.GENERATING } -> "Generating code…"
-        s.streamingThinking != null && s.streamingText.isNullOrEmpty() -> "Thinking…"
-        s.streamingText != null -> "Writing response…"
-        s.currentToolAction != null -> s.currentToolAction
-        s.running -> "Working…"
+    /** Typed status for the live notification; see [AgentRunStatus]. */
+    fun actionStatus(s: LiveRunState): AgentRunStatus? = when {
+        s.activity != null && s.running -> AgentRunStatus.FreeForm(s.activity.compactLine(System.currentTimeMillis()))
+        s.pendingQuestion != null -> AgentRunStatus.WaitingAnswer
+        s.pendingApproval != null -> AgentRunStatus.WaitingApproval
+        s.installingEnvironment != null -> AgentRunStatus.InstallingEnvironment
+        s.pendingEnvironment != null -> AgentRunStatus.EnvironmentAttention
+        s.retryStatus != null -> AgentRunStatus.Retrying(s.retryStatus)
+        s.runningCalls.isNotEmpty() -> AgentRunStatus.FreeForm(s.currentToolAction ?: describeToolCall(s.runningCalls.last()))
+        s.codeDrafts.values.any { it.stage == CodeDraftStage.GENERATING } -> AgentRunStatus.GeneratingCode
+        s.streamingThinking != null && s.streamingText.isNullOrEmpty() -> AgentRunStatus.Thinking
+        s.streamingText != null -> AgentRunStatus.WritingResponse
+        s.currentToolAction != null -> AgentRunStatus.FreeForm(s.currentToolAction)
+        s.running -> AgentRunStatus.Working
         else -> null
     }
+
+    fun actionText(s: LiveRunState): String? = actionStatus(s)?.displayText
 
     // ------------------------------------------------------------------
     // Run lifecycle
@@ -823,7 +827,7 @@ class RunManager(
         mainRunningSessionIds.update { it + sid }
         runningSessionIds.update { it + sid }
         acquireKeepalive()
-        RuntimeNotifier.update("Working…")
+        RuntimeNotifier.update(AgentRunStatus.Working)
 
         val history = with(sessions) {
             RunRecovery.context(historyFor(sid).second.withoutSubagentTurns(), record)
@@ -1484,7 +1488,7 @@ class RunManager(
             is AgentEvent.EstimatedContext -> live.update { it.copy(estimate = event.estimate) }
             is AgentEvent.Compacting -> {
                 if (!compactionSnapshots.containsKey(sessionId)) compactionSnapshots[sessionId] = sessions.compactionSnapshot(sessionId)
-                RuntimeNotifier.update(event.reason)
+                RuntimeNotifier.update(AgentRunStatus.FreeForm(event.reason))
                 live.update { it.copy(compactionNote = event.reason) }
                 updateActivity(sessionId) { activity, now ->
                     activity.withPhase(now, RunPhaseKind.COMPACTING, "Compacting context", "compaction progress",
@@ -1563,7 +1567,7 @@ class RunManager(
                 }
             }
         }
-        actionText(live.value)?.let { RuntimeNotifier.update(it) }
+        actionStatus(live.value)?.let { RuntimeNotifier.update(it) }
     }
 
     // ------------------------------------------------------------------

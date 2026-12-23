@@ -77,6 +77,23 @@ data class ProviderConfig(
 internal fun canonicalBaseUrl(baseUrl: String): String = baseUrl.trim().trimEnd('/')
 
 /**
+ * Anthropic Messages endpoint for any base spelling. Meta canonicalizes
+ * through [MetaCacheOrigin.messagesUrl]; every other base has a trailing
+ * "/v1" (or a full "/v1/messages") stripped before the path is appended,
+ * so a saved "https://api.anthropic.com/v1" or gateway ".../anthropic/v1"
+ * base can never produce /v1/v1/messages. Callers must use this instead
+ * of concatenating "/v1/messages" themselves.
+ */
+internal fun anthropicMessagesUrl(baseUrl: String): String =
+    MetaCacheOrigin.messagesUrl(baseUrl)
+        ?: (canonicalBaseUrl(baseUrl).removeSuffix("/v1/messages").removeSuffix("/v1") + "/v1/messages")
+
+/** Anthropic model-list endpoint; same base-spelling rules as [anthropicMessagesUrl]. */
+internal fun anthropicModelsUrl(baseUrl: String): String =
+    MetaCacheOrigin.messagesModelsUrl(baseUrl)
+        ?: (canonicalBaseUrl(baseUrl).removeSuffix("/v1/models").removeSuffix("/v1") + "/v1/models")
+
+/**
  * Endpoint spelling for identity hashes and routing registries: scheme
  * and host lowercased, default port removed, trailing slashes removed,
  * path case preserved. Equivalent spellings of one endpoint
@@ -389,7 +406,13 @@ interface LlmProvider {
 object ProviderFactory {
     val json: Json = Json { ignoreUnknownKeys = true }
 
-    private val client = OkHttpClient.Builder()
+    /** HTTP/2 ping cadence for streaming clients: a dead NAT/firewall
+     *  mapping otherwise looks like a silent-but-open socket until the
+     *  stall guard fires minutes later; pings surface it in ~2 intervals. */
+    internal const val STREAM_PING_INTERVAL_SECONDS = 25L
+
+    internal val client = OkHttpClient.Builder()
+        .pingInterval(STREAM_PING_INTERVAL_SECONDS, TimeUnit.SECONDS)
         // Network interceptor, not application interceptor: only here does the
         // request already carry Host, Content-Length, Content-Type, User-Agent and
         // Accept-Encoding, which is exactly where compatibility bugs live.

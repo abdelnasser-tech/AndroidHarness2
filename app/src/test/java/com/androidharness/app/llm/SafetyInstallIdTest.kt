@@ -45,6 +45,24 @@ class SafetyInstallIdTest {
         assertEquals(PromptCachePolicy.safetyIdentifierFor(secret), PromptCachePolicy.safetyIdentifier)
     }
 
+    @Test fun `keystore failure fallback is per-process random, never a constant or empty hash`() {
+        PromptCachePolicy.clearSafetySecretForTest()
+        // installSafetySecret never ran (keystore threw at startup, the
+        // runCatching in AppContainer swallowed it): the identifier sent
+        // must not be derivable from a constant every install shares.
+        val fallback = PromptCachePolicy.safetyIdentifier
+        assertEquals(32, fallback.length)
+        assertFalse(fallback == PromptCachePolicy.safetyIdentifierFor(""))
+        assertFalse(fallback == PromptCachePolicy.safetyIdentifierFor("androidharness2"))
+        assertFalse(fallback == PromptCachePolicy.safetyIdentifierFor("fallback"))
+        // Stable within the process so sticky routing does not churn.
+        assertEquals(fallback, PromptCachePolicy.safetyIdentifier)
+        // A blank late install does not replace it with an empty hash.
+        PromptCachePolicy.installSafetySecret(null)
+        PromptCachePolicy.installSafetySecret("")
+        assertEquals(fallback, PromptCachePolicy.safetyIdentifier)
+    }
+
     @Test fun `secret validation rejects malformed stored values`() {
         assertFalse(PromptCachePolicy.isValidSafetyInstallSecret(null))
         assertFalse(PromptCachePolicy.isValidSafetyInstallSecret(""))

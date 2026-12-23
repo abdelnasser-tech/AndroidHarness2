@@ -383,6 +383,17 @@ class BrowserController(
         activeWebViewRef?.get()?.let { return@withContext it }
         headlessWebView?.let { return@withContext it }
 
+        // Whole-document draw is needed only here: screenshot() draws the
+        // page into a viewport-sized bitmap translated by the DOM scroll
+        // offset, which renders blank off-viewport without it. Enabling
+        // it in Application.onCreate taxed every artifact/preview
+        // WebView in the process; enable it once, before this WebView
+        // exists. It is a process-global Chromium flag and cannot be
+        // turned back off, so the first browser use pays it for the
+        // process lifetime — still strictly later and rarer than startup.
+        if (wholeDocumentDrawEnabled.compareAndSet(false, true)) {
+            runCatching { WebView.enableSlowWholeDocumentDraw() }
+        }
         val wv = WebView(appContext).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
@@ -1491,6 +1502,7 @@ class BrowserController(
     }
 
     companion object {
+        private val wholeDocumentDrawEnabled = java.util.concurrent.atomic.AtomicBoolean(false)
         // Hidden WebViews do not advance smooth scroll animations reliably.
         // Keep page behavior intact while visible; normalize only hidden tool actions.
         private val HIDDEN_SCROLL_SCRIPT = """

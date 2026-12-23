@@ -27,10 +27,10 @@ class NetworkSecurityConfigTest {
     }
 
     @Test
-    fun userInstalledCertificatesAreTrustedAndCleartextStaysAllowed() {
+    fun userInstalledCertificatesAreTrustedAndCleartextIsRestricted() {
         val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(config)
         val base = doc.getElementsByTagName("base-config").item(0) as Element
-        assertEquals("true", base.getAttribute("cleartextTrafficPermitted"))
+        assertEquals("false", base.getAttribute("cleartextTrafficPermitted"))
 
         val certificates = doc.getElementsByTagName("certificates")
         val anchors = (0 until certificates.length)

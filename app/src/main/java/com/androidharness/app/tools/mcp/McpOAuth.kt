@@ -5,6 +5,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -132,20 +136,25 @@ object McpOAuth {
         )
     }
 
+    /**
+     * RFC 7591 registration payload, serialized structurally: scopes come
+     * from the server's discovery document, so interpolating them into a
+     * JSON string would let a crafted scope inject arbitrary fields.
+     */
+    internal fun registrationBody(scopes: String?): String = buildJsonObject {
+        put("client_name", "AndroidHarness")
+        put("redirect_uris", buildJsonArray { add(REDIRECT_URI) })
+        put("grant_types", buildJsonArray { add("authorization_code"); add("refresh_token") })
+        put("response_types", buildJsonArray { add("code") })
+        put("token_endpoint_auth_method", "none")
+        scopes?.let { put("scope", it) }
+    }.toString()
+
     /** Dynamic Client Registration (RFC 7591); fills clientId/clientSecret in place. */
     suspend fun registerClient(client: OkHttpClient, ctx: McpOAuthContext): McpOAuthContext =
         withContext(Dispatchers.IO) {
             val endpoint = ctx.registrationEndpoint ?: return@withContext ctx
-            val body = buildString {
-                append('{')
-                append("\"client_name\":\"AndroidHarness\",")
-                append("\"redirect_uris\":[\"$REDIRECT_URI\"],")
-                append("\"grant_types\":[\"authorization_code\",\"refresh_token\"],")
-                append("\"response_types\":[\"code\"],")
-                append("\"token_endpoint_auth_method\":\"none\"")
-                ctx.scopes?.let { append(",\"scope\":\"$it\"") }
-                append('}')
-            }
+            val body = registrationBody(ctx.scopes)
             val request = Request.Builder()
                 .url(endpoint)
                 .post(body.toRequestBody("application/json".toMediaTypeOrNull()))
@@ -187,6 +196,46 @@ object McpOAuth {
         base64UrlNoPadding(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray()))
 
     fun createState(): String = createVerifier()
+
+    /** A validated browser redirect: exactly one of [code]/[error] is set. */
+    data class Redirect(val code: String?, val state: String, val error: String?)
+
+    /**
+     * Strictly parses the redirect URI. The custom scheme is claimable by
+     * any app, so accept only the exact registered shape
+     * (androidharness2://mcp/oauth, no userinfo/port/fragment) carrying a
+     * single state plus a single code or error and nothing else; anything
+     * unexpected is rejected before state comparison or token exchange.
+     * State itself is verified against the pending flow by the caller.
+     */
+    fun parseRedirect(uri: String): Redirect? {
+        val parsed = runCatching { java.net.URI(uri) }.getOrNull() ?: return null
+        if (parsed.scheme != "androidharness2" || parsed.host != "mcp" ||
+            parsed.path != "/oauth" || parsed.userInfo != null ||
+            parsed.port != -1 || parsed.fragment != null
+        ) return null
+        val params = linkedMapOf<String, String>()
+        val query = parsed.rawQuery ?: return null
+        for (pair in query.split('&')) {
+            if (pair.isEmpty()) return null
+            val eq = pair.indexOf('=')
+            if (eq <= 0) return null
+            val key = runCatching {
+                java.net.URLDecoder.decode(pair.substring(0, eq), "UTF-8")
+            }.getOrNull() ?: return null
+            val value = runCatching {
+                java.net.URLDecoder.decode(pair.substring(eq + 1), "UTF-8")
+            }.getOrNull() ?: return null
+            if (key !in setOf("code", "state", "error") || params.put(key, value) != null) {
+                return null
+            }
+        }
+        val state = params["state"]?.takeIf { it.isNotBlank() } ?: return null
+        val code = params["code"]?.takeIf { it.isNotBlank() }
+        val error = params["error"]?.takeIf { it.isNotBlank() }
+        if ((code == null) == (error == null)) return null
+        return Redirect(code, state, error)
+    }
 
     fun authorizationUrl(ctx: McpOAuthContext, state: String, codeChallenge: String): String {
         val params = linkedMapOf(

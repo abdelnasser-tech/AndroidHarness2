@@ -87,24 +87,57 @@ internal object MetaCacheOrigin {
     }
 
     /**
+     * One row of the Meta model-warning table. [exactIds] match the whole
+     * normalized model ID; [idContains] matches a substring. A rule with
+     * [expiresAtMs] self-removes after that instant, so a dated warning
+     * cannot nag forever once it is stale history; null never expires
+     * (a standing pricing trap). The table is in-code on purpose: no
+     * remote fetch, so warnings work offline and can never move the
+     * cache prefix or a request.
+     */
+    internal data class ModelWarningRule(
+        val exactIds: Set<String> = emptySet(),
+        val idContains: String? = null,
+        val message: String,
+        val expiresAtMs: Long? = null,
+    ) {
+        fun matches(normalizedId: String, nowMs: Long): Boolean =
+            (expiresAtMs == null || nowMs < expiresAtMs) &&
+                (normalizedId in exactIds ||
+                    (idContains != null && normalizedId.contains(idContains)))
+    }
+
+    // Contributor IDs were removed 2026-12-16; the warning matters most
+    // right after removal and self-removes 2027-03-16 (90 days later),
+    // when no catalog or saved config should still carry one.
+    internal val MODEL_WARNING_RULES = listOf(
+        ModelWarningRule(
+            exactIds = setOf("muse-ember-1.0"),
+            message = "muse-ember-1.0 bills long-context rates on the full request " +
+                "above 200k input tokens. muse-ember-1.1 has no " +
+                "long-context premium and is cheaper at large context.",
+        ),
+        ModelWarningRule(
+            idContains = "contributor",
+            message = "Contributor model IDs were removed from the Meta Model API " +
+                "on Dec 16, 2026 and requests to them fail. Use the " +
+                "standard model ID or muse-ember-1.1.",
+            expiresAtMs = 1_805_155_200_000L, // 2027-03-16T00:00:00Z
+        ),
+    )
+
+    /**
      * Warning for manually entered Meta model IDs with known money traps.
      * Only applies on the exact Meta origin; the same string on another
      * provider is that provider's business.
      */
-    fun modelWarning(baseUrl: String, model: String): String? {
+    fun modelWarning(baseUrl: String, model: String): String? =
+        modelWarning(baseUrl, model, System.currentTimeMillis())
+
+    internal fun modelWarning(baseUrl: String, model: String, nowMs: Long): String? {
         if (!isMeta(baseUrl) && !isMetaMessages(baseUrl)) return null
         val id = model.trim().lowercase()
-        return when {
-            id == "muse-ember-1.0" ->
-                "muse-ember-1.0 bills long-context rates on the full request " +
-                    "above 200k input tokens. muse-ember-1.1 has no " +
-                    "long-context premium and is cheaper at large context."
-            id.contains("contributor") ->
-                "Contributor model IDs were removed from the Meta Model API " +
-                    "on Dec 16, 2026 and requests to them fail. Use the " +
-                    "standard model ID or muse-ember-1.1."
-            else -> null
-        }
+        return MODEL_WARNING_RULES.firstOrNull { it.matches(id, nowMs) }?.message
     }
 
     /**

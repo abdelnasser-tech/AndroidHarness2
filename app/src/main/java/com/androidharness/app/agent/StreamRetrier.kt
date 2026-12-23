@@ -406,7 +406,8 @@ internal object StreamRetrier {
                 else -> retryReason(if (freeRate) failure.orEmpty().lineSequence().first() else failure)
             }
             // The free-limit notice also says "Try again in N seconds"; the status line already counts down.
-            emitEvent(AgentEvent.Retrying(attempt, delayMs, reason, stallInfo, networkKind))
+            emitEvent(AgentEvent.Retrying(attempt, delayMs, reason, stallInfo, networkKind,
+                keyScopedFault = RetryPolicy.keyScopedFault(failureCode, failureKind)))
             sleep(delayMs)
         }
     }

@@ -61,6 +61,7 @@ internal fun TroubleshootingSection(container: AppContainer, onOpen: (SettingsPa
     val servers by container.mcp.servers.collectAsStateWithLifecycle()
     val tools by container.mcp.statuses.collectAsStateWithLifecycle()
     val tampered by container.mcp.configTampered.collectAsStateWithLifecycle()
+    val integrityDegraded by container.mcp.configIntegrityDegraded.collectAsStateWithLifecycle()
     val provider = providers.firstOrNull { it.id == settings.activeProviderId }
     var catalog by remember(provider) { mutableStateOf(CatalogCheck.NOT_CHECKED) }
     var folder by remember(project) { mutableStateOf(DiagnosticState.NOT_CHECKED) }
@@ -111,7 +112,7 @@ internal fun TroubleshootingSection(container: AppContainer, onOpen: (SettingsPa
         service.isReady, service == UserServiceState.BINDING, service == UserServiceState.BIND_FAILED)
     val enabledServers = servers.filter { it.enabled }
     val mcpState = when {
-        tampered -> DiagnosticState.ISSUE
+        tampered || integrityDegraded -> DiagnosticState.ISSUE
         enabledServers.isEmpty() -> DiagnosticState.OFF
         enabledServers.any { tools[it.name]?.state in setOf("failed", "auth") } -> DiagnosticState.ISSUE
         enabledServers.any { tools[it.name]?.state == "connecting" } -> DiagnosticState.CHECKING
@@ -207,7 +208,7 @@ internal fun TroubleshootingSection(container: AppContainer, onOpen: (SettingsPa
     }) { TextButton(onClick = { onOpen(SettingsPage.WORKSPACE) }) { Text(stringResource(R.string.settings_troubleshooting_manage_connections)) } }
     DiagnosticCard(uiContext.getString(R.string.ui_connected_tools_optional), mcpState, when (mcpState) {
         DiagnosticState.READY -> uiContext.getString(R.string.ui_all_enabled_servers_are_connected_tool_execution, (enabledServers.size).toString())
-        DiagnosticState.ISSUE -> if (tampered) uiContext.getString(R.string.ui_server_configuration_failed_its_integrity_check_review) else uiContext.getString(R.string.ui_a_server_needs_sign_in_reconnection_or)
+        DiagnosticState.ISSUE -> if (tampered || integrityDegraded) uiContext.getString(R.string.ui_server_configuration_failed_its_integrity_check_review) else uiContext.getString(R.string.ui_a_server_needs_sign_in_reconnection_or)
         DiagnosticState.OFF -> uiContext.getString(R.string.ui_no_enabled_mcp_servers)
         DiagnosticState.CHECKING -> uiContext.getString(R.string.ui_a_server_is_connecting)
         else -> uiContext.getString(R.string.ui_some_enabled_servers_have_not_connected_yet)

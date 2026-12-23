@@ -51,6 +51,10 @@ class OpenAiResponsesProviderTest {
 
         assertEquals("gpt-5.6", body["model"]!!.jsonPrimitive.content)
         assertEquals(false, body["store"]!!.jsonPrimitive.content.toBoolean())
+        // Stateless by construction: full history resent, no server-side
+        // continuation handle ever sent, so store:false cannot conflict
+        // with an endpoint expecting stateful continuation.
+        assertNull(body["previous_response_id"])
         assertEquals("You are helpful.", body["instructions"]!!.jsonPrimitive.content)
         // Static family table: gpt-5 → effort "high".
         assertEquals("high", body["reasoning"]!!.jsonObject["effort"]!!.jsonPrimitive.content)

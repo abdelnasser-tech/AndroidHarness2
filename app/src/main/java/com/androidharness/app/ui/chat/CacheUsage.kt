@@ -425,18 +425,27 @@ private fun appendPhrase(added: String?, row: UsageEventEntity?): String {
 /**
  * Tail-adjacent history divergence beside append growth at a high
  * hit: the first differing message sits within the recent tail of
- * the previous history (the last [TAIL_ADJACENT_MESSAGES] sent
- * messages, where tool results finalize and image-delivery state
- * reconciles) and the count grew. On device msg[312](TOOL) of
- * 319->322 at 96.53% hit (371,060 of 384,386 cached, 13,326
- * uncached) headlined "history change" even though the divergence
- * was 7 messages from the tail and the uncached share is the
- * suffix from there plus the appended batch, not a deep prefix
- * rewrite. Returns (index, previousCount, currentCount) when the
- * components prove that shape, null otherwise. A deep mutation, a
- * shrinking count, or a low hit never qualifies.
+ * the previous history (where tool results finalize and
+ * image-delivery state reconciles) and the count grew. On device
+ * msg[312](TOOL) of 319->322 at 96.53% hit (371,060 of 384,386
+ * cached, 13,326 uncached) headlined "history change" even though
+ * the divergence was 7 messages from the tail and the uncached
+ * share is the suffix from there plus the appended batch, not a
+ * deep prefix rewrite. A fixed message-count window alone is
+ * brittle: msg[341](TOOL) of 350->354 at 98.6% hit (431,220 of
+ * 437,348 cached, 6,128 uncached = 1.4% of input) is the same
+ * bounded suffix mechanics one message past a last-8 window. The
+ * bound is therefore the re-billed share, not the count alone:
+ * within the last [TAIL_ADJACENT_MESSAGES] at a 90%+ hit, or
+ * within [TAIL_ADJACENT_MESSAGES_WIDE] at a 95%+ hit with the
+ * whole uncached share at most 2% of input. Returns (index,
+ * previousCount, currentCount) when the components prove that
+ * shape, null otherwise. A deep mutation, a shrinking count, a
+ * low hit, or a wide divergence with a material uncached share
+ * never qualifies.
  */
 private const val TAIL_ADJACENT_MESSAGES = 8
+private const val TAIL_ADJACENT_MESSAGES_WIDE = 16
 
 private fun tailAdjacentHistory(
     components: List<String>,
@@ -454,7 +463,12 @@ private fun tailAdjacentHistory(
     val to = counts.groupValues[2].toInt()
     if (to <= from) return null
     val distance = from - index
-    if (distance !in 1..TAIL_ADJACENT_MESSAGES) return null
+    val uncached = row.inputTokens - row.cachedTokens
+    val bounded = distance in 1..TAIL_ADJACENT_MESSAGES ||
+        (distance in 1..TAIL_ADJACENT_MESSAGES_WIDE &&
+            row.cachedTokens * 100 >= row.inputTokens * 95 &&
+            uncached * 50 <= row.inputTokens)
+    if (!bounded) return null
     return Triple(index, from, to)
 }
 
@@ -551,9 +565,15 @@ private fun componentPhrase(
             } else {
                 "Provider, protocol or model changed since the last request, cold cache expected"
             }
-        component == "firstRequestPrefixChanged" ->
-            if (components.size > 1) "First request since app restart"
-            else "First request since app restart and the prefix changed while away"
+        component == "firstRequestPrefixChanged" -> when {
+            // Proven bounded tail mechanics at a high hit: the restart
+            // plainly did not cold-miss, say the prefix survived.
+            highHit && tailAdjacentHistory(components, row) != null ->
+                "First request since app restart; the cached prefix survived " +
+                    "the restart, only the recent tail re-billed"
+            components.size > 1 -> "First request since app restart"
+            else -> "First request since app restart and the prefix changed while away"
+        }
         component == "firstRequestNoSnapshot" || component == "firstRequest" ->
             "First request since app restart or snapshot reset; no snapshot " +
                 "proves the prefix unchanged, so the cause is unknown"
@@ -826,8 +846,18 @@ internal fun cacheProblemKinds(
             component == "strip" -> kinds += "strip"
             // Warm restart or provider switch: not a problem by itself.
             // Any other problem component beside it still adds its kind.
+            // A prefix-changed restart label whose only recorded
+            // divergence is proven tail-adjacent mechanics at a high
+            // hit is the same warm restart (on device msg[341](TOOL)
+            // of 350->354 at 98.6% headlined restart/provider switch
+            // even though the prefix plainly survived); a deep or
+            // material change beside it still adds its own kind, and
+            // prefix-changed/no-snapshot without that proof keep the
+            // restart kind.
             warmRestart && (component == "firstRequestRestart" ||
-                component == "firstRequestProviderSwitch") -> Unit
+                component == "firstRequestProviderSwitch" ||
+                (component == "firstRequestPrefixChanged" &&
+                    tailAdjacentHistory(components, row) != null)) -> Unit
             // A fold recorded beside a restart label is the recorded
             // local change; the restart kind would double-count it
             // and invite restart/expiry blame for the cold rebuild.

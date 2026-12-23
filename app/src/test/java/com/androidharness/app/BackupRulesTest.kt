@@ -27,6 +27,7 @@ class BackupRulesTest {
 
     private val required = setOf(
         "sharedpref" to "api_keys.xml",
+        "sharedpref" to "api_keys_v2.xml",
         "sharedpref" to "wireless_adb.xml",
         "sharedpref" to "remembered_grants.xml",
         "sharedpref" to "nine_router.xml",
@@ -42,6 +43,12 @@ class BackupRulesTest {
         "file" to "provider-debug-traces.enc",
         "file" to "cache-prefix-snapshots",
         "file" to "workspace-file-history",
+        "file" to "config-bindings.json",
+        "file" to "config",
+        "file" to "mass-backups",
+        "file" to "github-projects",
+        "file" to "shared-tools",
+        "file" to "package-cache",
     )
 
     @Test

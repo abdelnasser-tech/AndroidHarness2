@@ -13,7 +13,8 @@ import java.util.concurrent.TimeUnit
 class ChatGptProvider(
     private val token: suspend (String, Boolean) -> String,
     private val client: OkHttpClient = OkHttpClient.Builder().connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(90, TimeUnit.SECONDS).callTimeout(10, TimeUnit.MINUTES).followRedirects(false).build(),
+        .readTimeout(90, TimeUnit.SECONDS).callTimeout(10, TimeUnit.MINUTES)
+        .pingInterval(ProviderFactory.STREAM_PING_INTERVAL_SECONDS, TimeUnit.SECONDS).followRedirects(false).build(),
     private val modelEntry: (String, String) -> ModelEntry? = { _, _ -> null },
 ) : LlmProvider {
     /** Diagnostic type only, never credentials, request bodies or exception messages. */

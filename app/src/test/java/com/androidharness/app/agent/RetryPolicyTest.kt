@@ -10,6 +10,26 @@ import java.io.IOException
 class RetryPolicyTest {
 
     @Test
+    fun `key scoped faults fail over instead of pinning`() {
+        for (code in listOf(401, 402, 403, 429)) assertTrue("$code", RetryPolicy.keyScopedFault(code, null))
+        assertTrue(RetryPolicy.keyScopedFault(null, "insufficient_quota"))
+        assertTrue(RetryPolicy.keyScopedFault(400, "Rate_Limit_Exceeded"))
+        // Transient network/server faults keep the pin for cache locality.
+        for (code in listOf(408, 500, 502, 503)) assertFalse("$code", RetryPolicy.keyScopedFault(code, null))
+        assertFalse(RetryPolicy.keyScopedFault(null, null))
+        assertFalse(RetryPolicy.keyScopedFault(null, "overloaded_error"))
+    }
+
+    @Test
+    fun `parallel read exclusions cover shared state writers`() {
+        val excluded = AgentEngine.PARALLEL_READ_EXCLUSIONS
+        for (name in listOf("codegraph_sync", "lsp", "offer_code_handoff", "ask_user"))
+            assertTrue(name, name in excluded)
+        for (name in listOf("read_file", "grep", "web_search", "skill_view"))
+            assertFalse(name, name in excluded)
+    }
+
+    @Test
     fun `http retryable codes`() {
         assertTrue(RetryPolicy.isRetryableCode(408))
         assertTrue(RetryPolicy.isRetryableCode(429))

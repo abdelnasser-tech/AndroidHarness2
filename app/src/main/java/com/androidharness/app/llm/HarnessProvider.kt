@@ -207,6 +207,7 @@ object HarnessProvider {
         .connectTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(ProviderFactory.STREAM_PING_INTERVAL_SECONDS, TimeUnit.SECONDS)
         .addInterceptor { chain -> chain.proceed(anonymous(chain.request())) }
         .build()
 
@@ -215,6 +216,7 @@ object HarnessProvider {
         .connectTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(ProviderFactory.STREAM_PING_INTERVAL_SECONDS, TimeUnit.SECONDS)
         .build()
 
     /** Anonymous community upstreams: our sentinel bearer must never ride out. */
@@ -222,6 +224,7 @@ object HarnessProvider {
         .connectTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(ProviderFactory.STREAM_PING_INTERVAL_SECONDS, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             chain.proceed(chain.request().newBuilder().removeHeader("Authorization").build())
         }
