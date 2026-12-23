@@ -336,7 +336,7 @@ private fun componentPhrase(
             highHit ->
                 "First request since app restart, prefix unchanged"
             components.size > 1 && "none" !in components ->
-                "First request since app restart; provider expiry or cold routing is possible, and the identity proof below names any changed component"
+                "First request since app restart; provider-side expiry or routing is possible, and the identity proof below names any changed component"
             else ->
                 "First request since app restart with an append-only prefix; if the identity proof is all same, the miss was provider-side expiry or routing, otherwise the changed component is named there"
         }

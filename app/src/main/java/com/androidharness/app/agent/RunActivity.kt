@@ -691,6 +691,7 @@ data class RunActivity(
         fun sanitizeError(raw: String?): String? {
             if (raw.isNullOrBlank()) return null
             var text = raw.replace(Regex("https?://[^\\s]+"), "[url]")
+            text = text.replace(Regex("(?:/[A-Za-z0-9._-]+)+"), "[path]")
             text = text.replace(Regex("(?i)(authorization|api[_-]?key|bearer|token|secret|password)\\s*[:=]\\s*[^\\s,;]+"), "$1=[redacted]")
             text = text.replace(Regex("\\b[A-Za-z0-9_-]{32,}\\b"), "[redacted]")
             return text.replace(Regex("\\s+"), " ").trim().take(240).ifBlank { null }
@@ -738,6 +739,8 @@ data class RunActivity(
             }
             val text = message.orEmpty().lowercase(Locale.US)
             return when {
+                "blocked by guard" in text || "domain blocked" in text || "intentionally blocked" in text ||
+                    "blocked by policy" in text -> NetworkFailureKind.INTENTIONAL_BLOCK
                 "unknownhost" in text || "unable to resolve host" in text || "no address associated" in text ||
                     "name or service not known" in text || "temporary failure in name resolution" in text ||
                     "dns" in text && ("fail" in text || "resolution" in text || "resolve" in text) -> NetworkFailureKind.DNS
@@ -795,7 +798,7 @@ data class RunActivity(
                     ToolRunMetadata(
                         route = "background job wait",
                         timeoutMs = waitMs.takeIf { it > 0 },
-                        quietThresholdMs = if (waitMs > 0) waitMs + 15_000 else 60_000,
+                        quietThresholdMs = if (waitMs > 0) waitMs + 5_000 else 60_000,
                         expectedWaitUntil = if (waitMs > 0) now + waitMs else null,
                         backgroundState = if (waitMs > 0) "waiting up to ${formatDuration(waitMs)}" else "checking background jobs",
                     )

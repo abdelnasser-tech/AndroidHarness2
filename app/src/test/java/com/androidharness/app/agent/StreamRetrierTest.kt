@@ -321,7 +321,7 @@ class StreamRetrierTest {
         )
         assertEquals(null, result)
         assertEquals(1, retries.size)
-        assertEquals("Stream stalled - no data received for 0s (timed out)", retries[0].reason)
+        assertEquals("Stream stalled (first-token) for 0s. Retrying once with the exact same request.", retries[0].reason)
     }
 
     @Test
@@ -550,6 +550,6 @@ class StreamRetrierTest {
         assertEquals(3, builds)
         assertEquals(listOf(5_000L, 15_000L), waits)
         assertTrue(retries.all { it.networkKind == NetworkFailureKind.DNS })
-        assertTrue(retries.all { it.reason.contains("Local DNS/network likely broken") })
+        assertTrue(retries.all { it.reason.contains("Local DNS lookup failed") })
     }
 }

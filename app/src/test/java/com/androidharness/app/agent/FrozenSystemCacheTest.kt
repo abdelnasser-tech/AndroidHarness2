@@ -368,7 +368,7 @@ class FrozenSystemCacheTest {
         val snap = CachePrefixLogger.snapshot(
             "# Rules\nstable", emptyList(), history, identity = "id1", hashes = hashes)
         val line = CachePrefixLogger.encodePersisted("0123456789abcdef", snap)
-        assertEquals(8, line.split("\t").size)
+        assertEquals(10, line.split("\t").size)
         val (sessionHash, decoded) = CachePrefixLogger.decodePersisted(line)!!
         assertEquals("0123456789abcdef", sessionHash)
         assertEquals(hashes, decoded.requestHashes)

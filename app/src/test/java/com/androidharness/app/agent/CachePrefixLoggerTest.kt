@@ -221,7 +221,8 @@ class CachePrefixLoggerTest {
             val decoded = CachePrefixLogger.decodePersisted(legacy)!!.second
             val detail = CachePrefixLogger.identityDetail(decoded, current, now = 61_000L)!!
             assertTrue("$columns $detail", detail.contains("history=unknown"))
-            assertTrue("$columns $detail", detail.contains("headers=unknown"))
+            if (columns < 9) assertTrue("$columns $detail", detail.contains("headers=unknown"))
+            else assertTrue("$columns $detail", detail.contains("headers=same"))
             assertTrue("$columns $detail", detail.contains("keyIdentity=unknown"))
             if (columns < 9) {
                 assertTrue("$columns $detail", detail.contains("wire=unknown"))

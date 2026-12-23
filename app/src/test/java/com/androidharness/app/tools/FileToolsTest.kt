@@ -378,7 +378,7 @@ class FileToolsTest {
         val binBytes = ByteArray(4096) { idx -> if (idx % 10 == 0) 0.toByte() else (idx % 256).toByte() }
         file("random.bin").writeBytes(binBytes)
         val msg = runExpectingFailure(ReadFileTool(), "path" to "random.bin")
-        assertTrue(msg, msg.contains("binary"))
+        assertTrue(msg, msg.contains("Binary file, not text"))
     }
 
     @Test

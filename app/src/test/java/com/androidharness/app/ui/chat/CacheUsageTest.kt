@@ -208,7 +208,8 @@ class CacheUsageTest {
         fun low(diff: String) = row(300000, 4084).copy(firstDiff = diff, cacheClass = "main")
         val append = cacheMissReason(low("append"))!!
         assertTrue(append.contains("Only new messages were appended"))
-        assertTrue(append.contains("new output and tool results"))
+        assertTrue(append.contains("part of the old prefix also missed"))
+        assertFalse(append.contains("uncached share is that new"))
         assertFalse(append.contains("idle eviction"))
         assertFalse(append.contains("History changed"))
         assertTrue(cacheMissReason(low("toolsAppend"))!!.contains("appended to the tool list"))
@@ -260,7 +261,8 @@ class CacheUsageTest {
             row(300000, 4084).copy(firstDiff = diff, cacheClass = cls, downgradeLevel = downgrade)
         // Stable prefix plus a recorded downgrade: both truths show.
         val stable = cacheMissReason(low("none", downgrade = 2))!!
-        assertTrue(stable.contains("cache-block rounding"))
+        assertTrue(stable.contains("part of the old prefix also missed"))
+        assertFalse(stable.contains("uncached share is the new tail"))
         assertTrue(stable.contains("Cache routing key and cache-lifetime (retention) field were stripped"))
         assertTrue(stable.contains("strip level 2"))
         // No diff recorded at all: the strip still explains the miss.

@@ -200,7 +200,7 @@ class RotatingKeyProviderTest {
             val events = rotating.streamChat(config, "ignored", "", emptyList(), emptyList(), RequestOptions()).toList()
             assertEquals(if (prefix.isEmpty()) 2 else 1, calls)
             assertEquals(prefix.isNotEmpty(), events.any { it is StreamEvent.Failure })
-            if (prefix.isNotEmpty()) assertEquals(prefix.single(), events.first())
+            if (prefix.isNotEmpty()) assertEquals(prefix.single(), events.first { it !is StreamEvent.KeySelected })
         }
     }
 
