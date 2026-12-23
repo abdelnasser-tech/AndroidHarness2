@@ -26,12 +26,20 @@ internal object SelfAwarenessGuard {
         var selfUsed = false
         var nextStepUsed = false
         var imageBlocked = false
+        var memoryChecked = false
+        var incidentUsed = false
     }
 
     fun finalReprompt(text: String, state: TurnState, availableTools: Set<String>): String? {
         if (!state.selfUsed && unsupportedLimit(text, state.envChecked, state.alternateRouteUsed)) {
             state.selfUsed = true
             return reprompt()
+        }
+        if (!state.incidentUsed) {
+            incidentFinalIssue(text, state.memoryChecked)?.let {
+                state.incidentUsed = true
+                return it
+            }
         }
         if (!state.nextStepUsed) {
             pendingSafeNextStep(text, availableTools)?.let {
@@ -94,6 +102,7 @@ internal object SelfAwarenessGuard {
         state: TurnState,
     ) {
         if (calls.any { it.name == "env_status" }) state.envChecked = true
+        if (calls.any { it.name in memoryTools }) state.memoryChecked = true
         if (calls.any { it.name in evidenceTools }) state.alternateRouteUsed = true
         if (calls.any {
                 it.name in evidenceTools && !isUiAutomation(it.name, it.argumentsJson)
@@ -101,13 +110,69 @@ internal object SelfAwarenessGuard {
     }
 
 
+    val memoryTools = setOf("recall", "search_agent_knowledge", "remember")
+
+    /**
+     * Incident final checks from the Dec 23, 2026 disparity comparison:
+     * same-boot evidence labeling, action-ladder closure, and
+     * memory-first routing. Returns a reprompt or null.
+     */
+    fun incidentFinalIssue(finalText: String, memoryChecked: Boolean): String? {
+        val text = finalText.lowercase()
+        val incident = listOf("freeze", "reboot", "panic", "anr", "tombstone", "kernel")
+            .any { it in text }
+        // Same-boot: cause claimed across two distinct incident dates
+        // without same-boot evidence or an unproven label.
+        val dates = Regex("""\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d{1,2}\b""")
+            .findAll(text).map { it.value }.distinct().count()
+        val causeClaim = listOf("caused by", "root cause", "the cause was", "because of the")
+            .any { it in text }
+        val labeled = listOf("same boot", "same-boot", "unproven", "inferred", "separate incident")
+            .any { it in text }
+        if (incident && dates >= 2 && causeClaim && !labeled) {
+            return "\n\nYour previous draft transfers evidence across incidents. Do not send it. " +
+                "Separate incidents by date and boot: a prior boot's blocked stack never proves a later " +
+                "panic without same-boot evidence. Relabel VERIFIED, INFERRED, and UNPROVEN, and name " +
+                "which boot each piece of evidence came from."
+        }
+        // Action ladder: prepared but undeployed, approval unnamed.
+        val preparedOnly = listOf(
+            "script is prepared", "prepared script", "ready to deploy",
+            "next step needs approval", "needs your approval to run",
+            "waiting for approval to run",
+        ).any { it in text }
+        val approvalClass = listOf(
+            "install", "update", "reboot", "destructive", "battery exemption",
+            "settings change", "per-app battery",
+        ).any { it in text }
+        if (preparedOnly && !approvalClass) {
+            return "\n\nYour previous draft ends at a prepared but undeployed step. Do not send it. " +
+                "Action ladder: if a safe reversible mitigation exists, deploy it now with backup, " +
+                "rollback, and live verification, without waiting for a second confirmation. Ask only " +
+                "for install, update, reboot, settings, per-app battery, destructive, or reboot-class " +
+                "actions, naming the exact approval gate and risk."
+        }
+        // Memory first: incident findings presented with no memory search.
+        val findings = listOf("verified", "root cause", "checked", "evidence shows")
+            .any { it in text }
+        val memoryCited = listOf("memory", "worldbook", "mistake log", "prior incident", "none matched")
+            .any { it in text }
+        if (incident && findings && !memoryChecked && !memoryCited) {
+            return "\n\nYour previous draft presents incident findings without incident memory. " +
+                "Do not send it yet. Search memories and worldbook first for prior incidents, the " +
+                "mistake log, protected daemons or processes, and known device quirks, then cite what " +
+                "matched or that none did, before shell conclusions."
+        }
+        return null
+    }
+
     /** Tools whose use this turn counts as capability or direct-route evidence. */
     val evidenceTools = setOf(
         "env_status", "doctor", "tool_search", "shell", "shell_background",
         "device_owner_shell", "read_file", "list_files", "search_files", "grep",
         "copy_protected_file", "read_logcat", "read_screen", "zoom_chat_image",
         "view_chat_image", "browser_read", "web_fetch", "http_request",
-        "app_settings_find", "skills_list", "skill_view",
+        "app_settings_find", "skills_list", "skill_view", "recall", "search_agent_knowledge",
     )
 
     private val limitPatterns = listOf(

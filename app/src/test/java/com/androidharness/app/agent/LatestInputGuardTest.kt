@@ -33,4 +33,14 @@ class LatestInputGuardTest {
         assertTrue(envelope.contains("background reference only"))
         assertTrue(envelope.contains("intent=problem"))
     }
+
+    @Test fun freezeEnvelopeRoutesMemoryFirstPlaybookAndActionLadder() {
+        val env = LatestInputGuard.envelope("Phone froze and rebooted again, fix it", "t1")
+        assertTrue(env.contains("Incident memory first"))
+        assertTrue(env.contains("mistake log"))
+        assertTrue(env.contains("module.prop"))
+        assertTrue(env.contains("same-boot"))
+        assertTrue(env.contains("Action ladder"))
+        assertTrue(env.contains("/data/local/tmp"))
+    }
 }

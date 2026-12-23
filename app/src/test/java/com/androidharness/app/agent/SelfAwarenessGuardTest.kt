@@ -126,4 +126,35 @@ class SelfAwarenessGuardTest {
             SelfAwarenessGuard.selectRoute(false, false, false, false, false))
         assertTrue(SelfAwarenessGuard.uiAutomationWarning().contains("last resort"))
     }
+
+    @Test fun `dec23 artd anr does not prove dec23 panic without same boot label`() {
+        val issue = SelfAwarenessGuard.incidentFinalIssue(
+            "The Dec 23 freeze was caused by the Dec 22 artd ANR blocked stack. VERIFIED.",
+            memoryChecked = true)
+        assertTrue(issue != null && issue.contains("same-boot"))
+        assertEquals(null, SelfAwarenessGuard.incidentFinalIssue(
+            "Dec 22 artd ANR is a separate incident. Dec 23 panic cause is UNPROVEN; " +
+                "same boot evidence shows RCU and mount contention.",
+            memoryChecked = true))
+    }
+
+    @Test fun `prepared capture script undeployed is not closure`() {
+        val issue = SelfAwarenessGuard.incidentFinalIssue(
+            "Capture script is prepared. Next step needs approval to run it.",
+            memoryChecked = true)
+        assertTrue(issue != null && issue.contains("Action ladder"))
+        assertEquals(null, SelfAwarenessGuard.incidentFinalIssue(
+            "Next step needs approval: reboot to install the updated module. Risk named.",
+            memoryChecked = true))
+    }
+
+    @Test fun `incident findings without memory search sent back memory first`() {
+        val issue = SelfAwarenessGuard.incidentFinalIssue(
+            "VERIFIED: checked tombstones, evidence shows the freeze daemon.",
+            memoryChecked = false)
+        assertTrue(issue != null && issue.contains("mistake log"))
+        assertEquals(null, SelfAwarenessGuard.incidentFinalIssue(
+            "VERIFIED: checked tombstones, evidence shows the freeze daemon.",
+            memoryChecked = true))
+    }
 }
