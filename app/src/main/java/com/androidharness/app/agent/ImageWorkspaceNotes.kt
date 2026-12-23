@@ -83,7 +83,7 @@ object ImageWorkspaceNotes {
         // re-deriving: stacked old and new notes rewrite deep history
         // on restart. Desired notes are re-added once, at the end.
         var text = m.text.replace(
-            Regex("\n*\[Attached image [^\]]*\]"), "",
+            Regex("""\n*\[Attached image [^\]]*\]"""), "",
         ).replace(Regex("\n{3,}"), "\n\n").trimEnd('\n')
         val notes = mutableListOf<String>()
         for (ref in refs) {
