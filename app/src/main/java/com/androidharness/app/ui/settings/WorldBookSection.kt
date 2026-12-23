@@ -403,7 +403,8 @@ internal fun WorldBookPage(container: AppContainer, settings: AppSettings) {
             importing = false
             try {
                 val imported = WorldBook.parse(text)
-                save(if (replace) imported else WorldBook.merge(book, imported))
+                save(if (replace) WorldBook.migrateNames(imported)
+                    else WorldBook.merge(book, imported))
             } catch (e: Exception) { error = e.message?.take(200) }
         })
     }

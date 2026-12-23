@@ -39,6 +39,8 @@ object WorldBook {
         val name: String,
         val description: String = "",
         val parentId: String? = null,
+        /** Unknown authored fields, preserved verbatim on serialize. */
+        val extra: Map<String, JsonElement> = emptyMap(),
     )
 
     enum class InjectionTarget { SYSTEM, USER, ASSISTANT }
@@ -319,11 +321,17 @@ object WorldBook {
      *   a long (25+ normalized characters) prefix of the content: the
      *   title names the entry, the content says the thing.
      *
-     * This gates saving through the manager only. [parse], [merge] and
-     * [upsertEntry]/[upsertGroup] deliberately do not call it, so entries
-     * already stored or imported with doctrine-length titles keep loading
-     * and matching; they just cannot be re-saved from the editor until
-     * renamed to a real name.
+     * This gates saving through the manager: a human typing a doctrine
+     * title gets the error and fixes it themselves. Programmatic paths
+     * never hard-fail on it — [migrateNames] renames stored entries and
+     * groups whose names fail (run by [load], which saves the migrated
+     * book back once), and [upsertEntry]/[upsertGroup] (hence [merge],
+     * i.e. import) generate a real name for a bad one instead of
+     * rejecting the entry. [parse] alone stays faithful to the file, so
+     * a preview shows what was authored; the rename happens when the
+     * book is loaded for use or merged in. The original title is kept
+     * in the entry's non-injected `original_title` extra field (groups:
+     * `original_name`), so the migration is reversible by hand.
      */
     fun nameProblems(raw: String, content: String? = null): List<String> {
         val name = raw.trim()
@@ -423,6 +431,299 @@ object WorldBook {
 
     private val CATASTROPHIC_REGEX = Regex("\\([^)]*[+*][^)]*\\)[+*]")
 
+    /** Extra-field key holding a migrated entry's pre-migration title. */
+    const val ORIGINAL_TITLE_KEY = "original_title"
+
+    /** Extra-field key holding a migrated group's pre-migration name. */
+    const val ORIGINAL_NAME_KEY = "original_name"
+
+    /**
+     * Deterministically derive a real name (see [nameProblems]) from a
+     * bad [raw] title, falling back to [content]'s opening line and then
+     * to [fallback]. A [raw] that already is a real name is returned
+     * as-is. Cleaning, in order: first line only; markdown/quote edges
+     * stripped; leading labels ("IMPORTANT:", "ALWAYS ACTIVE -") and
+     * trailing markers ("... ALWAYS ACTIVE") dropped; parenthetical
+     * asides and date stamps removed (a short parenthetical like
+     * "(API)" keeps its words); the name is cut at the first
+     * " - "/" — "/" | " separator, at a colon whose tail is a sentence,
+     * or at the first sentence end; shouting words are title-cased
+     * (known acronyms stay, but at most two all-caps words survive, so
+     * the result never trips the shouting rule); at most
+     * [MAX_NAME_WORDS] words / [MAX_NAME_CHARS] characters, dropping
+     * trailing words — which also shrinks a title that merely copies
+     * the content opening below the copy threshold. The result always
+     * passes [nameProblems] for [content] and never equals a name in
+     * [taken] (case-insensitive): collisions get a " 2", " 3", ...
+     * suffix within the same limits. Same input, same output, always —
+     * a renamed entry injects under a stable heading.
+     *
+     * Example: "REPO-FIRST CODING DOCTRINE - ALWAYS ACTIVE
+     * (2026-11-11, user order: close the di" becomes "Repo-First
+     * Coding Doctrine" — or "Repo-First Coding" when the content itself
+     * opens with that doctrine line, because the longer form would
+     * still copy the content opening.
+     */
+    fun generateRealName(
+        raw: String,
+        content: String? = null,
+        taken: Set<String> = emptySet(),
+        fallback: String = "Worldbook Entry",
+    ): String {
+        val takenLower = taken.map { it.trim().lowercase(Locale.ROOT) }.toSet()
+        val trimmed = raw.trim()
+        if (trimmed.isNotEmpty() && nameProblems(trimmed, content).isEmpty()) {
+            return uniquifyName(trimmed, content, takenLower)
+        }
+        val sources = mutableListOf<String>()
+        if (trimmed.isNotEmpty()) sources += trimmed
+        content?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }
+            ?.let { sources += it }
+        for (source in sources) {
+            val candidate = cleanNameCandidate(source, content) ?: continue
+            return uniquifyName(candidate, content, takenLower)
+        }
+        return uniquifyName(fallback, content, takenLower)
+    }
+
+    /** [base] itself, or [base] with a numeric suffix, unique and valid. */
+    private fun uniquifyName(base: String, content: String?, takenLower: Set<String>): String {
+        if (base.lowercase(Locale.ROOT) !in takenLower &&
+            nameProblems(base, content).isEmpty()
+        ) {
+            return base
+        }
+        for (number in 2..9_999) {
+            val suffix = " $number"
+            val words = base.split(Regex("\\s+")).filter { it.isNotEmpty() }.toMutableList()
+            while (words.size > 1 &&
+                (words.size >= MAX_NAME_WORDS ||
+                    words.joinToString(" ").length + suffix.length > MAX_NAME_CHARS)
+            ) {
+                words.removeAt(words.lastIndex)
+            }
+            var stem = words.joinToString(" ")
+            if (stem.length + suffix.length > MAX_NAME_CHARS) {
+                stem = stem.take(MAX_NAME_CHARS - suffix.length).trimEnd()
+            }
+            val candidate = stem + suffix
+            if (candidate.lowercase(Locale.ROOT) !in takenLower &&
+                nameProblems(candidate, content).isEmpty()
+            ) {
+                return candidate
+            }
+        }
+        return base
+    }
+
+    /** One cleaned candidate from [source], or null when nothing usable. */
+    private fun cleanNameCandidate(source: String, content: String?): String? {
+        var text = source.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: return null
+        val truncated = text.endsWith("…") || text.endsWith("...")
+        text = text.removeSuffix("…").removeSuffix("...").trim()
+        text = text.trimStart('#', '>', '-', '*', '=', ' ', '\t')
+            .trim('"', '“', '”', '\'', '‘', '’', ' ')
+        // Leading labels are instructions about the entry, not its name.
+        while (true) {
+            val label = LEADING_NAME_LABEL.find(text) ?: break
+            if (label.range.first != 0) break
+            text = text.substring(label.range.last + 1).trim()
+        }
+        // Same for a bare leading activation phrase: "Always active
+        // user order close the distance ..." names the closing, not
+        // the activation.
+        while (true) {
+            val words = text.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val phrase = TRAILING_NAME_MARKERS.firstOrNull { marker ->
+                words.size > marker.size + 1 &&
+                    words.take(marker.size).map { it.lowercase(Locale.ROOT) } == marker
+            } ?: listOf("user", "order").takeIf { marker ->
+                words.size > marker.size + 1 &&
+                    words.take(marker.size).map { it.lowercase(Locale.ROOT) } == marker
+            } ?: break
+            text = words.drop(phrase.size).joinToString(" ")
+        }
+        // Parenthetical asides (3+ words, or carrying a date) are
+        // metadata; a short one keeps its words without the parens.
+        text = Regex("""\(([^()]*)\)""").replace(text) { match ->
+            val inner = match.groupValues[1].trim()
+            val aside = inner.split(Regex("\\s+")).count { it.isNotEmpty() } >= 3 ||
+                Regex("""\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{2,4}""").containsMatchIn(inner)
+            if (aside) " " else " $inner "
+        }
+        // A truncated title's unclosed "(" starts an aside that never ends.
+        text = text.substringBefore('(').replace(")", " ")
+        text = text.replace(Regex("""\b\d{4}-\d{2}-\d{2}\b"""), " ")
+            .replace(Regex("""\b\d{1,2}/\d{1,2}/\d{2,4}\b"""), " ")
+        text = cutNameTail(text)
+        var words = text.split(Regex("\\s+"))
+            .map { it.trim('.', ',', ';', ':', '!', '?', '"', '“', '”', '\'', '‘', '’',
+                '(', ')', '[', ']', '{', '}', '<', '>', '|', '/', '\\', '*', '_', '`', '~', '-') }
+            .filter { word ->
+                word.isNotEmpty() && word.any { it.isLetterOrDigit() } &&
+                    !(word.length == 4 && word.all { it.isDigit() } &&
+                        (word.startsWith("19") || word.startsWith("20")))
+            }
+        // Trailing activation markers: "... ALWAYS ACTIVE".
+        while (words.isNotEmpty()) {
+            val marker = TRAILING_NAME_MARKERS.firstOrNull { phrase ->
+                words.size > phrase.size &&
+                    words.takeLast(phrase.size).map { it.lowercase(Locale.ROOT) } == phrase
+            } ?: break
+            words = words.dropLast(marker.size)
+        }
+        if (truncated && words.size > 2) words = words.dropLast(1)
+        if (words.isEmpty()) return null
+        if (words.size == 1 && words.single().length > MAX_NAME_CHARS) return null
+        words = words.take(MAX_NAME_WORDS)
+        var shoutedKept = 0
+        words = words.map { word ->
+            val display = displayNameWord(word, keepAcronym = shoutedKept < 2)
+            val letters = display.filter { it.isLetter() }
+            if (letters.length >= 3 && letters.all { it.isUpperCase() }) shoutedKept++
+            display
+        }
+        // Shrink until valid: length, and the content-copy rule (a
+        // shorter name that merely starts the first sentence is a name).
+        while (words.isNotEmpty()) {
+            val joined = words.joinToString(" ")
+            // Capitalize a plain lowercase opening ("the dragon ..." ->
+            // "The dragon ..."); mixed-case brands keep their shape.
+            val candidate = if (words.first().none { it.isUpperCase() }) {
+                joined.replaceFirstChar { it.titlecase(Locale.ROOT) }
+            } else {
+                joined
+            }
+            if (candidate.length <= MAX_NAME_CHARS &&
+                nameProblems(candidate, content).isEmpty()
+            ) {
+                return candidate
+            }
+            if (words.size == 1) return null
+            words = words.dropLast(1)
+        }
+        return null
+    }
+
+    /**
+     * Cut an instruction tail: "NAME - ALWAYS ACTIVE ..." keeps the
+     * name segment; a colon or sentence end cuts only when what
+     * follows reads as a sentence, so "Chapter 3: The Dragon" and
+     * "Dr. Who" keep their shape.
+     */
+    private fun cutNameTail(text: String): String {
+        for (separator in listOf(" — ", " – ", " - ", " | ")) {
+            val index = text.indexOf(separator)
+            if (index > 0) return text.substring(0, index)
+        }
+        val colon = text.indexOf(": ")
+        if (colon > 0) {
+            val left = text.substring(0, colon)
+            val rightWords = text.substring(colon + 2)
+                .split(Regex("\\s+")).count { it.isNotEmpty() }
+            if (left.split(Regex("\\s+")).count { it.isNotEmpty() } >= 2 && rightWords >= 3) {
+                return left
+            }
+        }
+        val sentence = text.indexOf(". ")
+        if (sentence > 0) {
+            val left = text.substring(0, sentence)
+            if (left.split(Regex("\\s+")).count { it.isNotEmpty() } >= 2) return left
+        }
+        return text
+    }
+
+    /** Title-case a shouting word; known acronyms and mixed case stay. */
+    private fun displayNameWord(word: String, keepAcronym: Boolean): String {
+        val letters = word.filter { it.isLetter() }
+        if (letters.isEmpty() || !letters.all { it.isUpperCase() }) return word
+        if (keepAcronym && word.uppercase(Locale.ROOT) in NAME_ACRONYMS) return word
+        return word.split('-').joinToString("-") { part ->
+            part.lowercase(Locale.ROOT).replaceFirstChar { it.titlecase(Locale.ROOT) }
+        }
+    }
+
+    private val LEADING_NAME_LABEL = Regex(
+        """(?i)^(important|note|warning|always active|always on|mandatory|required|""" +
+            """user order|instruction|instructions)\s*[:\-—–]\s*""",
+    )
+
+    private val TRAILING_NAME_MARKERS = listOf(
+        listOf("always", "active"),
+        listOf("always", "on"),
+        listOf("mandatory"),
+    )
+
+    private val NAME_ACRONYMS = setOf(
+        "AI", "API", "APK", "AH2", "CPU", "CSS", "GPU", "HTML", "ID", "JADX",
+        "JSON", "LLM", "MCP", "NASA", "PDF", "SDK", "SQL", "SSH", "UI", "URL",
+        "XML",
+    )
+
+    /**
+     * Rename every entry/group whose name fails [nameProblems] to a
+     * generated real name, preserving everything else exactly: content,
+     * keywords, ids, enabled, priority, injection placement, list
+     * order, and timestamps (a migration is not an author edit).
+     * Already-valid names are never touched. The original name is kept
+     * in the non-injected [ORIGINAL_TITLE_KEY]/[ORIGINAL_NAME_KEY]
+     * extra field (first original wins), so the rename is reversible
+     * by hand and survives serialize/parse. Deterministic and
+     * idempotent: migrating a migrated book returns it unchanged, and
+     * generated names are unique within their kind. Only the injected
+     * heading line changes (title, and group path for a renamed
+     * group); matched content and order do not.
+     */
+    fun migrateNames(book: Book): Book {
+        var changed = false
+        val groupTaken = book.groups
+            .filter { nameProblems(it.name).isEmpty() }
+            .map { it.name.trim().lowercase(Locale.ROOT) }.toMutableSet()
+        val groups = book.groups.map { group ->
+            if (nameProblems(group.name).isEmpty()) {
+                group
+            } else {
+                changed = true
+                val name = generateRealName(
+                    group.name, group.description.ifBlank { null },
+                    groupTaken, fallback = "Worldbook Group",
+                )
+                groupTaken += name.lowercase(Locale.ROOT)
+                group.copy(
+                    name = name,
+                    extra = withOriginalName(group.extra, ORIGINAL_NAME_KEY, group.name),
+                )
+            }
+        }
+        val entryTaken = book.entries
+            .filter { nameProblems(it.title, it.content).isEmpty() }
+            .map { it.title.trim().lowercase(Locale.ROOT) }.toMutableSet()
+        val entries = book.entries.map { entry ->
+            if (nameProblems(entry.title, entry.content).isEmpty()) {
+                entry
+            } else {
+                changed = true
+                val title = generateRealName(entry.title, entry.content, entryTaken)
+                entryTaken += title.lowercase(Locale.ROOT)
+                entry.copy(
+                    title = title,
+                    extra = withOriginalName(entry.extra, ORIGINAL_TITLE_KEY, entry.title),
+                )
+            }
+        }
+        if (!changed) return book
+        return withGroupPaths(book.copy(groups = groups, entries = entries))
+    }
+
+    /** [extra] plus the pre-migration name, unless one is already kept. */
+    private fun withOriginalName(
+        extra: Map<String, JsonElement>,
+        key: String,
+        original: String,
+    ): Map<String, JsonElement> =
+        if (original.isBlank() || key in extra) extra
+        else extra + (key to JsonPrimitive(original))
+
     /** Where a loaded store came from, shown in Settings so the path is never a guess. */
     enum class Source { WORKSPACE, APP_WORKSPACE, GLOBAL_SKILLS, SHARED_FOLDER, LEGACY_SHARED_FOLDER }
 
@@ -485,23 +786,48 @@ object WorldBook {
             ) { candidate.file.readText() }
         }
         var firstEmpty: LoadResult.Loaded? = null
+        var firstEmptySave: Pair<File, Book>? = null
         var result: LoadResult? = null
+        var resultSave: Pair<File, Book>? = null
         for (candidate in candidates) {
             if (candidate.length > MAX_FILE_BYTES) {
                 result = LoadResult.Failed("entries.json is larger than 4 MB")
                 break
             }
             val text = candidate.readText()
-            val book = if (text.isBlank()) Book() else parse(text)
+            val parsed = if (text.isBlank()) Book() else parse(text)
+            // Doctrine-length titles from before the real-name rule are
+            // renamed on load; the migrated book is saved back once
+            // (below, only for the store actually chosen, with the
+            // usual timestamped backup), so later loads are no-ops.
+            val book = migrateNames(parsed)
+            val saveBack = if (book != parsed) {
+                candidate.file?.let { it to book }
+            } else {
+                null
+            }
             val loaded = LoadResult.Loaded(
                 book, candidate.source, candidate.displayPath, candidate.file,
             )
             if (book.entries.isNotEmpty()) {
                 result = loaded
+                resultSave = saveBack
                 break
             }
-            if (firstEmpty == null) firstEmpty = loaded
+            if (firstEmpty == null) {
+                firstEmpty = loaded
+                firstEmptySave = saveBack
+            }
         }
+        val chosenSave = when {
+            result is LoadResult.Loaded -> resultSave
+            result == null -> firstEmptySave
+            else -> null
+        }
+        // Best effort: a read-only or SAF store (no real file) still
+        // loads migrated in memory, deterministically, and persists on
+        // the next manager save instead.
+        chosenSave?.let { (file, book) -> runCatching { saveAtomic(file, book) } }
         result ?: firstEmpty ?: LoadResult.Missing(
             (listOf(workspacePath) + fallbacks.map { it.file.absolutePath }).distinct())
     } catch (e: Exception) {
@@ -548,6 +874,7 @@ object WorldBook {
                 name = name,
                 description = obj.string("description").orEmpty(),
                 parentId = obj.string("parent_id") ?: obj.string("parentId"),
+                extra = obj.filterKeys { it !in KNOWN_GROUP_KEYS },
             )
             (obj["entries"] as? JsonArray).orEmpty().forEach { entry ->
                 (entry as? JsonObject)?.let { rawEntries += it to id }
@@ -788,6 +1115,7 @@ object WorldBook {
             })
             put("groups", JsonArray(groups.map { g ->
                 kotlinx.serialization.json.buildJsonObject {
+                    g.extra.forEach { (key, value) -> put(key, value) }
                     put("id", JsonPrimitive(g.id)); put("name", JsonPrimitive(g.name))
                     put("description", JsonPrimitive(g.description))
                     g.parentId?.let { put("parent_id", JsonPrimitive(it)) }
@@ -801,7 +1129,8 @@ object WorldBook {
         return Json { prettyPrint = true }.encodeToString(JsonObject.serializer(), root) + "\n"
     }
 
-    private fun withPaths(book: Book): Book {
+    /** Recompute entry group paths from group names, preserving order. */
+    private fun withGroupPaths(book: Book): Book {
         val byId = book.groups.associateBy { it.id }
         fun path(id: String): String {
             val names = mutableListOf<String>(); val seen = mutableSetOf<String>()
@@ -809,16 +1138,37 @@ object WorldBook {
             while (cur != null && seen.add(cur.id)) { names += cur.name; cur = cur.parentId?.let(byId::get) }
             return names.asReversed().joinToString(" / ").ifBlank { id }
         }
-        return book.copy(entries = book.entries.map { it.copy(groupPath = path(it.groupId)) }
-            .sortedWith(entryOrder))
+        return book.copy(entries = book.entries.map { it.copy(groupPath = path(it.groupId)) })
     }
 
-    /** Insert or replace an entry by id, stamping created/updated metadata. */
+    private fun withPaths(book: Book): Book = withGroupPaths(book).let {
+        it.copy(entries = it.entries.sortedWith(entryOrder))
+    }
+
+    /**
+     * Insert or replace an entry by id, stamping created/updated
+     * metadata. A title that is not a real name (imported or
+     * agent-created entries bypass the manager's validation) is
+     * renamed to a generated one, original kept in
+     * [ORIGINAL_TITLE_KEY]; a valid title is stored exactly as given.
+     */
     fun upsertEntry(book: Book, entry: Entry, now: String = Instant.now().toString()): Book {
         val existing = book.entries.firstOrNull { it.id == entry.id }
-        val stamped = entry.copy(
+        val named = if (nameProblems(entry.title, entry.content).isEmpty()) {
+            entry
+        } else {
+            entry.copy(
+                title = generateRealName(
+                    entry.title, entry.content,
+                    book.entries.filter { it.id != entry.id }
+                        .map { it.title.trim().lowercase(Locale.ROOT) }.toSet(),
+                ),
+                extra = withOriginalName(entry.extra, ORIGINAL_TITLE_KEY, entry.title),
+            )
+        }
+        val stamped = named.copy(
             createdAt = existing?.createdAt?.takeIf { it.isNotBlank() }
-                ?: entry.createdAt.takeIf { it.isNotBlank() } ?: now,
+                ?: named.createdAt.takeIf { it.isNotBlank() } ?: now,
             updatedAt = now,
         )
         val groups = if (book.groups.any { it.id == stamped.groupId }) book.groups
@@ -831,9 +1181,23 @@ object WorldBook {
         entries = book.entries.filterNot { it.id == entryId }
             .map { it.copy(related = it.related - entryId) }))
 
+    /** Insert or replace a group; a non-real name is generated, as in [upsertEntry]. */
     fun upsertGroup(book: Book, group: Group): Book {
         require(group.parentId != group.id) { "A group cannot be its own parent" }
-        return withPaths(book.copy(groups = book.groups.filterNot { it.id == group.id } + group))
+        val named = if (nameProblems(group.name).isEmpty()) {
+            group
+        } else {
+            group.copy(
+                name = generateRealName(
+                    group.name, group.description.ifBlank { null },
+                    book.groups.filter { it.id != group.id }
+                        .map { it.name.trim().lowercase(Locale.ROOT) }.toSet(),
+                    fallback = "Worldbook Group",
+                ),
+                extra = withOriginalName(group.extra, ORIGINAL_NAME_KEY, group.name),
+            )
+        }
+        return withPaths(book.copy(groups = book.groups.filterNot { it.id == group.id } + named))
     }
 
     /** Delete a group; its entries move to Ungrouped, child groups become top level. */
@@ -1390,6 +1754,10 @@ object WorldBook {
         "injection_target", "injectionTarget", "injectTarget", "inject_target", "target",
         "injection_position", "injectionPosition", "injectPosition", "inject_position",
         "position", "injection_depth", "insertionDepth", "insertion_depth", "depth",
+    )
+
+    private val KNOWN_GROUP_KEYS = setOf(
+        "id", "name", "description", "parent_id", "parentId", "entries",
     )
 
     private fun parseTarget(raw: String?): InjectionTarget = when (raw?.trim()?.lowercase(Locale.ROOT)) {
