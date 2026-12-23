@@ -12,7 +12,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -109,11 +108,20 @@ internal fun UserBubble(
                 color = granular.userBubble ?: scheme.surfaceContainerHigh,
                 contentColor = granular.userBubbleText ?: scheme.onSurface,
                 shape = bubbleShape,
-                modifier = Modifier.widthIn(max = bubbleMaxWidth).let { m ->
+                // Long-press is observed in the Initial pass over the whole
+                // bubble, not via combinedClickable: that detector runs in
+                // the Main pass, where the list's scroll detector and any
+                // child gesture can win depending on where the finger
+                // lands, so holding a long bubble opened the dialog at
+                // some positions and did nothing at others (device video,
+                // 4.1-75). The observer consumes nothing until the timeout
+                // passes inside touch slop; clickable keeps ripple/press.
+                modifier = Modifier.widthIn(max = bubbleMaxWidth)
+                    .messageLongPress(onLongPress).let { m ->
                     if (onLongPress != null) {
                         m.expressivePressFeedback(press).clip(bubbleShape)
-                            .combinedClickable(interactionSource = press, indication = ripple(color = scheme.primary),
-                                onClick = {}, onLongClick = onLongPress)
+                            .clickable(interactionSource = press, indication = ripple(color = scheme.primary),
+                                onClick = {})
                     } else m
                 },
             ) {
@@ -373,7 +381,7 @@ internal fun RewindButton(
  * long press and selection never starts, so holding an assistant
  * message did nothing at all.
  */
-private fun Modifier.messageLongPress(onLongPress: (() -> Unit)?): Modifier =
+internal fun Modifier.messageLongPress(onLongPress: (() -> Unit)?): Modifier =
     if (onLongPress == null) this else this.then(
         Modifier.pointerInput(onLongPress) {
             // awaitEachGesture, not awaitPointerEventScope: the latter is a
