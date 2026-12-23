@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Background-process stop escalates SIGTERM -> grace -> SIGKILL**: explicit bg_kill was the last SIGKILL-first path — the privileged service killed group, children, log-fd holders and leader with SIGKILL, and the app tier did the same plus destroyForcibly, denying trap/cleanup handlers and risking half-applied device state from a routine stop. Both tiers now use the shared KillEscalation: SIGTERM to group/children/fd holders/leader, bounded 2s grace (zombie leaders do not burn it), SIGKILL only survivors; TERM-responsive jobs stop in milliseconds. Recorded exit status is now the real one (local Process or the monitor exit file) instead of an assumed 137, so a clean TERM stop reads 143 and an unrecorded privileged stop reads unknown. Shell auto-backgrounding on foreground timeout was spiked and deliberately not half-implemented: docs/shell-auto-background-design.md records why there is no clean seam (tiers own and kill the process, privileged exec is a synchronous string RPC, output is in-memory) and the spawn-to-log design, approval and cache implications for when it is scheduled. No new or renamed settings; no prompt, tool, schema, or cache-prefix change.
+
 ## 4.1-73 (versionCode 113) (AndroidHarness2)
 
 ### Fixed
