@@ -792,33 +792,8 @@ class AgentEngine(
                 else (estimate - ceiling + IMAGE_ESTIMATE_TOKENS - 1) /
                     IMAGE_ESTIMATE_TOKENS
             }
-            // Restart first request: replay the persisted eviction
-            // boundary and skip soft/heap caps, so cold-start trim
-            // signals from resolving the history cannot batch-evict
-            // (or resurrect evicted images) against the prefix the
-            // provider may still hold. Hard provider caps enforce.
-            val replayEvicted = if (iterations == 1)
-                CachePrefixLogger.restartEvictedImageKeys(sessionId) else null
-            val (shrunk, imageEvictionReport) =
-                ContextHygiene.shrinkToolResultsWithReport(working,
-                deferImageEviction = deferHygiene,
-                contextTokens = maxContextTokens,
-                deferToolTruncation = deferHygiene,
-                replayEvictedKeys = replayEvicted.orEmpty(),
-                imagePressure = ImagePressurePolicy.forRun(
-                    config, budget.limit, relieveImages = relieveImages,
-                    restartReplay = replayEvicted != null,
-                    compactionFoldAvailable = deferHygiene && iterations == 1))
-            val hygieneLabel = listOfNotNull(
-                CachePrefixLogger.hygieneChangeLabel(working, shrunk)
-                    ?.split("+")?.firstOrNull { it == "shrink" },
-                imageEvictionReport.labelComponent()
-                    ?: CachePrefixLogger.hygieneChangeLabel(working, shrunk)
-                        ?.split("+")?.firstOrNull { it == "imageEvicted" },
-            ).joinToString("+").ifEmpty { null }
-            working.clear()
-            working.addAll(shrunk)
-
+            val hygieneLabel = applyRoundHygiene(working, deferHygiene, maxContextTokens,
+                iterations, sessionId, config, budget.limit, relieveImages)
             // Read once per round, so a mid-run mode switch applies here;
             // Full access additionally lifts every sandbox layer for the
             // tools this round executes.
@@ -2591,6 +2566,45 @@ class AgentEngine(
             emit(AgentEvent.ToolFinished(pendingCall.id, result))
         }
     }
+    }
+
+    private fun applyRoundHygiene(
+        working: MutableList<ChatMessage>,
+        deferHygiene: Boolean,
+        maxContextTokens: Int,
+        iterations: Int,
+        sessionId: String,
+        config: ProviderConfig,
+        budgetLimit: Int,
+        relieveImages: Int,
+    ): String? {
+    // Restart first request: replay the persisted eviction
+    // boundary and skip soft/heap caps, so cold-start trim
+    // signals from resolving the history cannot batch-evict
+    // (or resurrect evicted images) against the prefix the
+    // provider may still hold. Hard provider caps enforce.
+    val replayEvicted = if (iterations == 1)
+        CachePrefixLogger.restartEvictedImageKeys(sessionId) else null
+    val (shrunk, imageEvictionReport) =
+        ContextHygiene.shrinkToolResultsWithReport(working,
+        deferImageEviction = deferHygiene,
+        contextTokens = maxContextTokens,
+        deferToolTruncation = deferHygiene,
+        replayEvictedKeys = replayEvicted.orEmpty(),
+        imagePressure = ImagePressurePolicy.forRun(
+            config, budgetLimit, relieveImages = relieveImages,
+            restartReplay = replayEvicted != null,
+            compactionFoldAvailable = deferHygiene && iterations == 1))
+    val label = listOfNotNull(
+        CachePrefixLogger.hygieneChangeLabel(working, shrunk)
+            ?.split("+")?.firstOrNull { it == "shrink" },
+        imageEvictionReport.labelComponent()
+            ?: CachePrefixLogger.hygieneChangeLabel(working, shrunk)
+                ?.split("+")?.firstOrNull { it == "imageEvicted" },
+    ).joinToString("+").ifEmpty { null }
+    working.clear()
+    working.addAll(shrunk)
+        return label
     }
 
     private fun toolMessage(call: ToolCallData, result: ToolResult) = ChatMessage(
