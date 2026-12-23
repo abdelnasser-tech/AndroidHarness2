@@ -8,10 +8,10 @@ class RememberedGrantsTest {
     @Test fun revocationUpdatesEngineSet() {
         val store = RememberedGrants()
         val keys = store.start("chat", "/workspace")
-        store.remember("chat", "shell#git status")
-        assertTrue(ShellPolicy.isGranted("shell", "git status", keys))
+        store.remember("chat", "shell#ls -la")
+        assertTrue(ShellPolicy.isGranted("shell", "ls -la", keys))
         store.revoke(store.grants.value.single())
-        assertFalse(ShellPolicy.isGranted("shell", "git status", keys))
+        assertFalse(ShellPolicy.isGranted("shell", "ls -la", keys))
         assertTrue(store.grants.value.isEmpty())
     }
 
@@ -55,12 +55,12 @@ class RememberedGrantsTest {
         val disk = MemoryStore()
         val first = RememberedGrants(disk)
         first.start("a", "/a")
-        assertTrue(first.remember("a", "shell#git status"))
+        assertTrue(first.remember("a", "shell#ls -la"))
         first.finish("a")
         // A fresh process reads the same saved approvals.
         val second = RememberedGrants(disk)
         val keys = second.start("b", "/a")
-        assertTrue(ShellPolicy.isGranted("shell", "git status", keys))
+        assertTrue(ShellPolicy.isGranted("shell", "ls -la", keys))
         assertTrue(second.grants.value.single().saved)
         assertTrue(second.start("c", "/elsewhere").isEmpty())
     }
@@ -88,7 +88,7 @@ class RememberedGrantsTest {
         val a = store.start("a", "/a")
         val b = store.start("b", "/b")
         store.remember("a", "write_file")
-        store.remember("a", "shell#npm test")
+        store.remember("a", "shell#ls -la")
         store.remember("b", "write_file")
         store.revokeAll("/a")
         assertTrue(a.isEmpty())
@@ -115,10 +115,19 @@ class RememberedGrantsTest {
 
     @Test fun policyKeepsBoundedCommandsAndRefusesOpenEndedOnes() {
         assertTrue(GrantPolicy.canSave("write_file"))
-        assertTrue(GrantPolicy.canSave("shell#git status"))
-        assertTrue(GrantPolicy.canSave("shell_background#npm run"))
-        assertTrue(GrantPolicy.canSave("workspace:p1:shell#./gradlew test"))
+        assertTrue(GrantPolicy.canSave("shell#ls -la"))
+        assertTrue(GrantPolicy.canSave("shell_background#ls -la"))
+        assertTrue(GrantPolicy.canSave("workspace:p1:shell#ls -la"))
         assertTrue(GrantPolicy.canSave("mcp__docs__search"))
+        // Open-ended commands and exact-call network keys never persist.
+        assertFalse(GrantPolicy.canSave("shell#git status"))
+        assertFalse(GrantPolicy.canSave("shell#npm run build"))
+        assertFalse(GrantPolicy.canSave("shell#./gradlew test"))
+        assertFalse(GrantPolicy.canSave("shell#ls -la; rm -rf x"))
+        assertFalse(GrantPolicy.canSave("http_request"))
+        assertFalse(GrantPolicy.canSave("http_request#once:abc123"))
+        assertFalse(GrantPolicy.canSave("web_fetch"))
+        assertFalse(GrantPolicy.canSave("browser_read"))
         assertFalse(GrantPolicy.canSave("shell#python3 -c"))
         assertFalse(GrantPolicy.canSave("shell#/bin/sh -c"))
         assertFalse(GrantPolicy.canSave("shell#rm -rf"))
@@ -128,7 +137,7 @@ class RememberedGrantsTest {
         assertFalse(GrantPolicy.canSave("git_push"))
         assertFalse(GrantPolicy.canSave("github_create_pull_request"))
         assertFalse(GrantPolicy.canSave("android_sdk_install"))
-        assertFalse(GrantPolicy.canSave("config:abc:shell#git status"))
+        assertFalse(GrantPolicy.canSave("config:abc:shell#ls -la"))
         assertFalse(GrantPolicy.canSave("app_settings:call-1"))
     }
 }
