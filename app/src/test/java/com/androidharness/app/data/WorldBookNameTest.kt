@@ -6,9 +6,9 @@ import org.junit.Test
 
 /**
  * Entries (and groups) must have real names: a short human label, not the
- * doctrine pasted into the title. Stored/imported entries with old-style
- * titles are grandfathered — they load and match, they just cannot be
- * re-saved from the editor until renamed.
+ * doctrine pasted into the title. The manager blocks a human saving a
+ * doctrine title; stored/imported ones are renamed deterministically by
+ * migration instead (WorldBookNameMigrationTest).
  */
 class WorldBookNameTest {
     private fun entry(title: String, content: String = "Guards the gate and hoards gold.") =
@@ -122,23 +122,22 @@ class WorldBookNameTest {
         assertTrue(WorldBook.validateGroup(WorldBook.Group("core", "")).isNotEmpty())
     }
 
-    @Test fun storedDoctrineTitlesStillLoadMatchAndMerge() {
+    @Test fun storedDoctrineTitlesParseFaithfullyAndMergeRenames() {
         val doctrine = "REPO-FIRST CODING DOCTRINE - ALWAYS ACTIVE " +
             "(2026-11-11, user order: close the distance)"
         val parsed = WorldBook.parse(
             """{"entries":[{"id":"doctrine","title":"$doctrine","keywords":["code"],
                "content":"$doctrine. Use for every build."}]}""",
         )
+        // Parse stays faithful to the file and the entry still matches.
         assertEquals(doctrine, parsed.entries.single().title)
-        // Grandfathered: still matches and injects.
         val match = WorldBook.match(parsed, "write some code")
         assertEquals(listOf("doctrine"), match.entries.map { it.id })
-        // Import/merge does not reject it either.
+        // Import/merge renames it to a generated real name instead of
+        // rejecting it; the original title is preserved in extra.
         val merged = WorldBook.merge(WorldBook.Book(), parsed)
-        assertEquals(doctrine, merged.entries.single().title)
-        // Only re-saving through the manager is blocked, until renamed.
-        assertTrue(WorldBook.validateEntry(merged.entries.single()).isNotEmpty())
-        assertEquals(emptyList<String>(), WorldBook.validateEntry(
-            merged.entries.single().copy(title = "Repo-First Coding")))
+        assertEquals("Repo-First Coding", merged.entries.single().title)
+        assertEquals(emptyList<String>(), WorldBook.validateEntry(merged.entries.single()))
+        assertTrue(WorldBook.serialize(merged).contains(doctrine))
     }
 }
