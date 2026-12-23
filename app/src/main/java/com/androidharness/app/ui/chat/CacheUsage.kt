@@ -423,6 +423,42 @@ private fun appendPhrase(added: String?, row: UsageEventEntity?): String {
 }
 
 /**
+ * Tail-adjacent history divergence beside append growth at a high
+ * hit: the first differing message sits within the recent tail of
+ * the previous history (the last [TAIL_ADJACENT_MESSAGES] sent
+ * messages, where tool results finalize and image-delivery state
+ * reconciles) and the count grew. On device msg[312](TOOL) of
+ * 319->322 at 96.53% hit (371,060 of 384,386 cached, 13,326
+ * uncached) headlined "history change" even though the divergence
+ * was 7 messages from the tail and the uncached share is the
+ * suffix from there plus the appended batch, not a deep prefix
+ * rewrite. Returns (index, previousCount, currentCount) when the
+ * components prove that shape, null otherwise. A deep mutation, a
+ * shrinking count, or a low hit never qualifies.
+ */
+private const val TAIL_ADJACENT_MESSAGES = 8
+
+private fun tailAdjacentHistory(
+    components: List<String>,
+    row: UsageEventEntity?,
+): Triple<Int, Int, Int>? {
+    if (row == null || row.cachedTokens * 100 < row.inputTokens * 90) return null
+    val index = components.firstNotNullOfOrNull { component ->
+        Regex("""msg\[(\d+)]\([A-Z]+\)""").matchEntire(component)
+            ?.groupValues?.get(1)?.toIntOrNull()
+    } ?: return null
+    val counts = components.firstNotNullOfOrNull { component ->
+        Regex("""msgCount\((\d+)->(\d+)\)""").matchEntire(component)
+    } ?: return null
+    val from = counts.groupValues[1].toInt()
+    val to = counts.groupValues[2].toInt()
+    if (to <= from) return null
+    val distance = from - index
+    if (distance !in 1..TAIL_ADJACENT_MESSAGES) return null
+    return Triple(index, from, to)
+}
+
+/**
  * A msg[N](SYSTEM) change is a history system message (the fold
  * summary head, harness context, a notice), not the system prompt:
  * the prompt is the separate system component / identity field, and
@@ -436,6 +472,19 @@ private fun msgChangePhrase(
     components: List<String>,
     row: UsageEventEntity?,
 ): String {
+    tailAdjacentHistory(components, row)?.let { (index, from, to) ->
+        if (component == "msg[$index](TOOL)" || component.startsWith("msg[$index]")) {
+            val uncached = row?.let { it.inputTokens - it.cachedTokens }
+            val arithmetic = uncached?.let {
+                "; ${cacheTokenCount(it)} uncached is that suffix plus " +
+                    "the appended batch, not a deep prefix rewrite"
+            }.orEmpty()
+            return "History changed at $component, ${from - index} messages " +
+                "from the previous tail ($from->$to): a tail-adjacent " +
+                history finalization beside appended messages, so " +
+                "only the suffix from there re-billed$arithmetic"
+        }
+    }
     if (!component.endsWith("(SYSTEM)")) return "History changed at $component"
     if ("compaction" !in components) {
         return "History changed at $component (a history system message, " +
@@ -545,7 +594,8 @@ private fun componentPhrase(
             from != null && to != null && to.toInt() < from.toInt() ->
                 "History got shorter ($from->$to; compaction, shrink or edit)"
             from != null && to != null && to.toInt() > from.toInt() ->
-                "History message count changed ($from->$to)"
+                if (tailAdjacentHistory(components, row) != null) null
+                else "History message count changed ($from->$to)"
             else -> null
         }
         component == "none" -> when {
@@ -806,7 +856,13 @@ internal fun cacheProblemKinds(
             // a history change with no fold recorded always flags.
             component.startsWith("msg[") || component == "msgCount" ||
                 component.startsWith("msgCount(") ->
-                if (!foldExplainsHistory(component, components)) kinds += "history"
+                // Fold-shaped beside a compaction, and tail-adjacent
+                // beside append growth at a high hit, are expected
+                // mechanics with bounded suffix cost, not headline
+                // problems; the row detail still names them. Deep,
+                // shrinking, or low-hit history changes still flag.
+                if (!foldExplainsHistory(component, components) &&
+                    tailAdjacentHistory(components, row) == null) kinds += "history"
             // Unknown component: name it as unknown, never invent a
             // history change. responsesDedupe is a known no-op repair.
             component.startsWith("responsesDedupe") -> Unit

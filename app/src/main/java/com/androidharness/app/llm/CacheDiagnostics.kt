@@ -252,7 +252,7 @@ data class CacheDiagnostics(
             "keepaliveIntervalMin", "keepaliveFullHitStreak",
             "keepaliveOverdueMin", "keepaliveLastMainAgeMin", "tailEffect",
             "stallKind", "stallMs", "stallRetry", "stallIdentity", "networkKind",
-            "responsesDedupe", "msgMutation", "requestClass",
+            "responsesDedupe", "msgMutation", "msgTailDistance", "requestClass",
             "prefixFloorChars", "divergenceClass", "keySlot",
             "toolSchemaPendingFold", "toolSchemaPendingFoldNames",
         )

@@ -779,6 +779,33 @@ class CacheUsageTest {
             .contains("expected cold rebuild"))
     }
 
+    @Test fun `tail adjacent tool change at high hit is not a headline problem`() {
+        // Device row Dec 23: 371,060 of 384,386 cached (96.53%),
+        // history changed at msg[312](TOOL), count 319->322. The
+        // divergence is 7 messages from the previous tail beside
+        // append growth; 13,326 uncached is that suffix plus the
+        // appended batch, not a deep prefix rewrite.
+        val device = row(384386, 371060).copy(
+            cacheClass = "main", firstDiff = "msg[312](TOOL)+msgCount(319->322)")
+        assertTrue(cacheProblemKinds(device).isEmpty())
+        assertNull(problemCacheCopyText(listOf(device)))
+        val reason = cacheMissReason(device, force = true)!!
+        assertTrue(reason, reason.contains("msg[312](TOOL), 7 messages from the previous tail (319->322)"))
+        assertTrue(reason, reason.contains("13,326 uncached is that suffix plus the appended batch"))
+        assertFalse(reason, reason.contains("History message count changed"))
+        // Deep mutation, shrinking count, and low hit still flag.
+        assertEquals(listOf("history"), cacheProblemKinds(row(384386, 371060).copy(
+            cacheClass = "main", firstDiff = "msg[100](TOOL)+msgCount(319->322)")))
+        assertEquals(listOf("history"), cacheProblemKinds(row(384386, 371060).copy(
+            cacheClass = "main", firstDiff = "msg[312](TOOL)+msgCount(322->319)")))
+        assertEquals(listOf("history"), cacheProblemKinds(row(384386, 100000).copy(
+            cacheClass = "main", firstDiff = "msg[312](TOOL)+msgCount(319->322)")))
+        // A real problem beside the tail-adjacent change still counts.
+        assertEquals(listOf("system"), cacheProblemKinds(row(384386, 371060).copy(
+            cacheClass = "main",
+            firstDiff = "system[1]+msg[312](TOOL)+msgCount(319->322)")))
+    }
+
     @Test fun `drop explained by recorded local change is not provider blame`() {
         val prev = 300000L
         // System/tools/routing/provider changes explain the fall; the
