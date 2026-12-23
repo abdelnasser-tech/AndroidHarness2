@@ -521,6 +521,8 @@
     <string name="ui_edit_message">"செய்தியைத் திருத்தவும்"</string>
     <string name="ui_retry_this_message">"இந்த செய்தியை மீண்டும் முயற்சிக்கவா?"</string>
     <string name="ui_edit_this_message">"இந்த செய்தியை திருத்தவா?"</string>
+    <string name="ui_delete_this_message">"Delete this message?"</string>
+    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"இந்தச் செய்திக்குப் பின் உள்ள அனைத்தும் நீக்கப்படும், மேலும் ஏதேனும் கோப்பு மாற்றங்கள் செய்யப்படும் "</string>
     <string name="ui_after_it_will_be_undone_files_are">"அது செயல்தவிர்க்கப்படும்: கோப்புகள் எப்படி இருந்தனவோ அப்படியே மீட்டெடுக்கப்படும் "</string>
     <string name="ui_point_the_message_is_then_resent_once">"புள்ளி. செய்தி ஒருமுறை மீண்டும் அனுப்பப்படும். இதை செயல்தவிர்க்க முடியாது."</string>

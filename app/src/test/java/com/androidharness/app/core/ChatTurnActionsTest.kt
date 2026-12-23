@@ -33,4 +33,17 @@ class ChatTurnActionsTest {
         assertNotEquals(ChatTurnActions.answerVersionKey("prefix", "Question"), ChatTurnActions.answerVersionKey("other-prefix", "Question"))
         assertNotEquals(ChatTurnActions.answerVersionKey(null, "Question"), ChatTurnActions.answerVersionKey(null, "Edited question"))
     }
+
+    @Test fun deleteFromPlanTruncatesFromUserMessageOnward() {
+        val messages = listOf(user("t1"), assistant("t1"), user("t2"), assistant("t2"))
+        assertEquals(2 to 2, ChatTurnActions.deleteFromPlan(messages, "u-t2"))
+        assertEquals(0 to 4, ChatTurnActions.deleteFromPlan(messages, "u-t1"))
+    }
+
+    @Test fun deleteFromPlanRejectsAssistantMissingAndNull() {
+        val messages = listOf(user("t1"), assistant("t1"))
+        assertNull(ChatTurnActions.deleteFromPlan(messages, "a-t1"))
+        assertNull(ChatTurnActions.deleteFromPlan(messages, "missing"))
+        assertNull(ChatTurnActions.deleteFromPlan(messages, null))
+    }
 }

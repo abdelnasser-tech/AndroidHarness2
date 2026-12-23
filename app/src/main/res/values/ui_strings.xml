@@ -523,6 +523,8 @@
     <string name="ui_edit_message">"Edit message"</string>
     <string name="ui_retry_this_message">"Retry this message?"</string>
     <string name="ui_edit_this_message">"Edit this message?"</string>
+    <string name="ui_delete_this_message">"Delete this message?"</string>
+    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"Everything after this message will be deleted, and any file changes made "</string>
     <string name="ui_after_it_will_be_undone_files_are">"after it will be undone: files are restored to how they were at that "</string>
     <string name="ui_point_the_message_is_then_resent_once">"point. The message is then resent once. This cannot be undone."</string>

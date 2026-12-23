@@ -519,6 +519,8 @@
     <string name="ui_edit_message">"编辑消息"</string>
     <string name="ui_retry_this_message">"重试此消息？"</string>
     <string name="ui_edit_this_message">"编辑此消息？"</string>
+    <string name="ui_delete_this_message">"Delete this message?"</string>
+    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"此消息之后的所有内容将被删除，其后的文件更改也会撤销："</string>
     <string name="ui_after_it_will_be_undone_files_are">"文件将恢复到当时的状态。"</string>
     <string name="ui_point_the_message_is_then_resent_once">"随后该消息会重新发送一次。此操作无法撤销。"</string>
