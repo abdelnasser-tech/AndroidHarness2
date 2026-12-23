@@ -109,7 +109,7 @@ internal fun UserBubble(
                 contentColor = granular.userBubbleText ?: scheme.onSurface,
                 shape = bubbleShape,
                 // Long-press is observed in the Initial pass over the whole
-                // bubble, not via combinedClickable: that detector runs in
+                // bubble, not via combined-clickable: that detector runs in
                 // the Main pass, where the list's scroll detector and any
                 // child gesture can win depending on where the finger
                 // lands, so holding a long bubble opened the dialog at
