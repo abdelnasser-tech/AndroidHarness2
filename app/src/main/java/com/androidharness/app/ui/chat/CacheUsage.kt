@@ -481,7 +481,7 @@ private fun msgChangePhrase(
             }.orEmpty()
             return "History changed at $component, ${from - index} messages " +
                 "from the previous tail ($from->$to): a tail-adjacent " +
-                history finalization beside appended messages, so " +
+                "history finalization beside appended messages, so " +
                 "only the suffix from there re-billed$arithmetic"
         }
     }
