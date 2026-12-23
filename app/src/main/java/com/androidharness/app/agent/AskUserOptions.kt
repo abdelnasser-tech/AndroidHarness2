@@ -158,7 +158,23 @@ internal object AskUserOptions {
  * chat, so converting the draft cannot rewrite the frozen tool prefix.
  */
 internal object BoundedChoiceGuard {
-    data class Parsed(val question: String, val options: List<AskUserOption>, val multiSelect: Boolean)
+    /**
+     * [preamble] is report text before the choice section. It is kept as
+     * the assistant text beside the card, never discarded with the list.
+     */
+    data class Parsed(
+        val question: String,
+        val options: List<AskUserOption>,
+        val multiSelect: Boolean,
+        val preamble: String = "",
+    )
+
+    private data class Segment(
+        val firstLine: Int,
+        val lastLine: Int,
+        val rawOptions: List<String>,
+        val numbered: Boolean,
+    )
 
     private val optionLine = Regex("""^\s*(?:(\d{1,2})[.)]|[-*•])\s+(.+)$""")
     private val chooseCue = Regex(
@@ -184,45 +200,169 @@ internal object BoundedChoiceGuard {
     fun isUncertain(text: String): Boolean =
         parse(text) == null && parseRelaxed(text) != null
 
+    /**
+     * The choice must be the trailing section of the message: a question
+     * paragraph, the option list, and an optional reply footer. Code
+     * fences, quotes, and study cues reject only inside that section;
+     * a preceding work report containing them does not block a clean
+     * trailing choice, and the report is preserved as [Parsed.preamble].
+     * Options inside a fence or quote never form a segment, and text
+     * after the list (other than the footer) means the list was not the
+     * final ask, so nothing is carded and nothing is discarded.
+     */
     private fun parseInternal(text: String, relaxed: Boolean): Parsed? {
-        if (text.contains("```") || text.lines().any { it.trimStart().startsWith(">") }) return null
-        if (studyCue.containsMatchIn(text)) return null
-        if (!chooseCue.containsMatchIn(text)) return null
         val lines = text.lines()
-        val rawOptions = mutableListOf<String>()
-        var firstOptionLine = -1
-        var lastOptionLine = -1
+        fun isFence(line: String): Boolean {
+            val trimmed = line.trimStart()
+            return trimmed.startsWith("```") || trimmed.startsWith("~~~")
+        }
+        fun isQuote(line: String): Boolean = line.trimStart().startsWith(">")
+
+        // Segment the message into candidate option lists. Fenced and
+        // quoted lines never join a segment.
+        val segments = mutableListOf<Segment>()
+        var rawOptions = mutableListOf<String>()
+        var firstLine = -1
+        var lastLine = -1
         var expected = 1
         var numbered = false
+        var pendingBlank = false
+        var inFence = false
+        fun closeSegment() {
+            if (rawOptions.isNotEmpty()) {
+                segments += Segment(firstLine, lastLine, rawOptions.toList(), numbered)
+            }
+            rawOptions = mutableListOf()
+            firstLine = -1
+            lastLine = -1
+            expected = 1
+            numbered = false
+            pendingBlank = false
+        }
+        fun startSegment(index: Int, body: String, isNumbered: Boolean) {
+            firstLine = index
+            lastLine = index
+            numbered = isNumbered
+            expected = 2
+            rawOptions += body
+            pendingBlank = false
+        }
         for ((index, line) in lines.withIndex()) {
-            if (replyFooter.containsMatchIn(line)) break
+            if (isFence(line)) {
+                inFence = !inFence
+                closeSegment()
+                continue
+            }
+            if (inFence || isQuote(line) || replyFooter.containsMatchIn(line)) {
+                closeSegment()
+                continue
+            }
             val match = optionLine.matchEntire(line)
             if (match == null) {
-                // Wrapped continuation of the current option. A blank
-                // line or a new paragraph after options ends the list.
-                if (rawOptions.isNotEmpty() && line.isNotBlank() &&
-                    index == lastOptionLine + 1 && !line.trimStart().startsWith("#")) {
-                    rawOptions[rawOptions.lastIndex] =
-                        rawOptions.last() + " " + line.trim()
-                    lastOptionLine = index
+                when {
+                    line.isBlank() -> if (rawOptions.isNotEmpty()) pendingBlank = true
+                    // Wrapped continuation of the current option. A blank
+                    // line or a new paragraph after options ends the list.
+                    rawOptions.isNotEmpty() && !pendingBlank &&
+                        index == lastLine + 1 && !line.trimStart().startsWith("#") -> {
+                        rawOptions[rawOptions.lastIndex] =
+                            rawOptions.last() + " " + line.trim()
+                        lastLine = index
+                    }
+                    else -> closeSegment()
                 }
                 continue
             }
             val number = match.groupValues[1].toIntOrNull()
+            val body = match.groupValues[2].trim()
             if (number != null) {
-                if (number != expected) {
-                    if (rawOptions.isNotEmpty()) break else continue
+                when {
+                    rawOptions.isEmpty() -> if (number == 1) startSegment(index, body, true)
+                    number == expected -> {
+                        rawOptions += body
+                        lastLine = index
+                        expected++
+                        pendingBlank = false
+                    }
+                    else -> {
+                        closeSegment()
+                        if (number == 1) startSegment(index, body, true)
+                    }
                 }
-                numbered = true
-                expected++
+            } else if (rawOptions.isEmpty()) {
+                startSegment(index, body, false)
+            } else {
+                rawOptions += body
+                lastLine = index
+                pendingBlank = false
             }
-            if (firstOptionLine < 0) firstOptionLine = index
-            lastOptionLine = index
-            rawOptions += match.groupValues[2].trim()
-            if (rawOptions.size > 8) return null
         }
-        if (rawOptions.size !in 2..8 || firstOptionLine < 0) return null
-        val options = rawOptions.map { raw ->
+        closeSegment()
+
+        // Only the last list can be the final ask.
+        val segment = segments.lastOrNull() ?: return null
+        if (segment.rawOptions.size !in 2..8) return null
+
+        // After the list: only blank lines and one reply-footer / choose
+        // paragraph may follow. Anything else is content the card would
+        // discard, so the list is not carded.
+        val trailing = (segment.lastLine + 1 until lines.size)
+            .filter { lines[it].isNotBlank() }
+        var trailingText = ""
+        if (trailing.isNotEmpty()) {
+            val oneParagraph = trailing.zipWithNext().all { (a, b) -> b == a + 1 }
+            trailingText = trailing.joinToString("\n") { lines[it] }
+            val isFooter = replyFooter.containsMatchIn(lines[trailing.first()]) ||
+                chooseCue.containsMatchIn(trailingText)
+            if (!oneParagraph || !isFooter || trailing.any { isFence(lines[it]) || isQuote(lines[it]) }) {
+                return null
+            }
+        }
+
+        // Question: the paragraph immediately above the list. Report
+        // text above that paragraph is preamble, preserved beside the
+        // card. A fence, quote, or earlier list directly above the
+        // options means there is no question paragraph.
+        var questionEnd = segment.firstLine - 1
+        while (questionEnd >= 0 && lines[questionEnd].isBlank()) questionEnd--
+        var questionStart = questionEnd
+        var preambleEnd = segment.firstLine - 1
+        var question = ""
+        if (questionEnd >= 0 && !isFence(lines[questionEnd]) && !isQuote(lines[questionEnd]) &&
+            optionLine.matchEntire(lines[questionEnd]) == null &&
+            !replyFooter.containsMatchIn(lines[questionEnd])
+        ) {
+            while (questionStart - 1 >= 0) {
+                val above = lines[questionStart - 1]
+                if (above.isBlank() || isFence(above) || isQuote(above) ||
+                    optionLine.matchEntire(above) != null ||
+                    replyFooter.containsMatchIn(above)
+                ) break
+                questionStart--
+                if (above.trimStart().startsWith("#")) break
+            }
+            question = lines.subList(questionStart, questionEnd + 1)
+                .joinToString("\n") { it.trim().removePrefix("#").trim() }.trim()
+            preambleEnd = questionStart - 1
+            // A long report paragraph ending in the question line: the
+            // card asks the last line, the rest stays in the preamble.
+            if (question.length > 600 && questionEnd > questionStart) {
+                question = lines[questionEnd].trim()
+                preambleEnd = questionEnd - 1
+            }
+        }
+        val preamble = if (preambleEnd >= 0) {
+            lines.subList(0, preambleEnd + 1).joinToString("\n").trimEnd()
+        } else ""
+
+        // Protections scoped to the choice section itself.
+        val sectionText = listOf(question, segment.rawOptions.joinToString("\n"), trailingText)
+            .joinToString("\n")
+        if (sectionText.contains("```") || sectionText.contains("~~~")) return null
+        if (studyCue.containsMatchIn(sectionText)) return null
+        if (!chooseCue.containsMatchIn(sectionText)) return null
+
+        val options = segment.rawOptions.map { raw ->
             val recommended = recommendedMarker.containsMatchIn(raw)
             val body = recommendedMarker.replace(raw, " ")
                 .replace(Regex("\\s+"), " ").trim()
@@ -236,14 +376,17 @@ internal object BoundedChoiceGuard {
         // for a scope or approach decision.
         val explained = options.count { !it.description.isNullOrBlank() }
         val optionChars = options.sumOf { it.label.length + (it.description?.length ?: 0) }
-        val explicitScope = Regex("""(?i)which (scope|approach|option)""").containsMatchIn(text) &&
-            replyFooter.containsMatchIn(text)
+        val explicitScope = Regex("""(?i)which (scope|approach|option)""").containsMatchIn(sectionText) &&
+            replyFooter.containsMatchIn(sectionText)
         if (!relaxed && explained < 2 && optionChars < 120 && !explicitScope) return null
-        if (!numbered && !Regex("""(?i)reply with|choose|pick|select""").containsMatchIn(text)) return null
-        val question = lines.take(firstOptionLine).joinToString("\n").trim()
-            .ifBlank { "Which option should I use?" }
-        val multi = Regex("""(?i)all that apply|multiple|select all""").containsMatchIn(text)
-        return Parsed(question.take(600), options, multi)
+        if (!segment.numbered && !Regex("""(?i)reply with|choose|pick|select""").containsMatchIn(sectionText)) return null
+        val multi = Regex("""(?i)all that apply|multiple|select all""").containsMatchIn(sectionText)
+        return Parsed(
+            question.ifBlank { "Which option should I use?" }.take(600),
+            options,
+            multi,
+            preamble,
+        )
     }
 
     private fun option(body: String, recommended: Boolean): AskUserOption {

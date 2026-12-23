@@ -1376,7 +1376,10 @@ class AgentEngine(
                     if (parsedChoice != null) {
                         calls = (calls + BoundedChoiceGuard.syntheticCall(
                             parsedChoice, "ask-user-$turnId-$iterations")).toMutableList()
-                        text = StringBuilder()
+                        // Keep any work report before the choice section
+                        // as the text beside the card; only the numbered
+                        // list itself is discarded.
+                        text = StringBuilder(parsedChoice.preamble)
                         blockedTools = blockedTools - "ask_user"
                         emit(AgentEvent.DraftDiscarded)
                     }
