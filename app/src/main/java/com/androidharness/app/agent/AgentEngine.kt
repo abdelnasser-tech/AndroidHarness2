@@ -324,6 +324,8 @@ sealed interface AgentEvent {
         val reason: String,
         val stall: StallRetryInfo? = null,
         val networkKind: NetworkFailureKind = NetworkFailureKind.NONE,
+        /** Key/account-scoped rejection or limit: retry must fail over, not pin. */
+        val keyScopedFault: Boolean = false,
     ) : AgentEvent
     data class EstimatedContext(val estimate: ContextEstimate) : AgentEvent
     data class Compacting(val reason: String) : AgentEvent
@@ -746,6 +748,10 @@ class AgentEngine(
             }
             if (messages.isNotEmpty()) {
                 pendingTailNotes += LatestInputGuard.envelope(messages.last().text, turnId)
+                // A mid-run user message may report an external fix; an
+                // identical retry after it is legitimate, not a loop.
+                deterministicFailures.invalidate()
+                toolCallCache.invalidate()
             }
             return messages.isNotEmpty()
         }
@@ -1225,14 +1231,16 @@ class AgentEngine(
                 handleEvent = streamEventHandler,
                 retryReason = { f -> f.take(200) },
                 emitEvent = { retry ->
-                    if (retry.stall != null) {
-                        stallInfoForUsage = retry.stall
-                        networkKindForUsage = retry.networkKind
-                        attemptOptions = requestOptions.copy(
-                            pinnedKeyId = attemptKeyId,
-                            disableKeyFailover = true,
-                        )
-                    } else if (retry.networkKind != NetworkFailureKind.NONE) {
+                    // Pin the serving key only when the key is innocent
+                    // (stall / transport drop): the exact retry then reads
+                    // the same account-scoped prompt cache. A key-scoped
+                    // rejection or limit (401/403/429/quota) must fail over
+                    // to another saved key instead of re-hitting the
+                    // rejected one with failover disabled.
+                    if (retry.keyScopedFault) {
+                        attemptOptions = requestOptions
+                    } else if (retry.stall != null || retry.networkKind != NetworkFailureKind.NONE) {
+                        if (retry.stall != null) stallInfoForUsage = retry.stall
                         networkKindForUsage = retry.networkKind
                         attemptOptions = requestOptions.copy(
                             pinnedKeyId = attemptKeyId,
@@ -2976,9 +2984,10 @@ class AgentEngine(
                     },
                     retryReason = { it.take(200) },
                     emitEvent = { retry ->
-                        if (retry.stall != null || retry.networkKind != NetworkFailureKind.NONE) {
-                            asideOptions = context.options.copy(pinnedKeyId = asideKeyId, disableKeyFailover = true)
-                        }
+                        asideOptions = if (retry.keyScopedFault) context.options
+                            else if (retry.stall != null || retry.networkKind != NetworkFailureKind.NONE)
+                                context.options.copy(pinnedKeyId = asideKeyId, disableKeyFailover = true)
+                            else asideOptions
                         send(SideEvent.Retrying(retry.attempt, retry.reason, retry.stall, retry.networkKind))
                     },
                     stallTimeoutMs = asideStallWindow,
@@ -4349,9 +4358,10 @@ class AgentEngine(
                 },
                 retryReason = { f -> "subagent: ${f.take(160)}" },
                 emitEvent = { retry ->
-                    if (retry.stall != null || retry.networkKind != NetworkFailureKind.NONE) {
-                        subAttemptOptions = subOptions.copy(pinnedKeyId = subKeyId, disableKeyFailover = true)
-                    }
+                    subAttemptOptions = if (retry.keyScopedFault) subOptions
+                        else if (retry.stall != null || retry.networkKind != NetworkFailureKind.NONE)
+                            subOptions.copy(pinnedKeyId = subKeyId, disableKeyFailover = true)
+                        else subAttemptOptions
                     emitEvent(retry)
                 },
                 stallTimeoutMs = subStallWindow,
@@ -5029,7 +5039,15 @@ Rules:
     }
 
     companion object {
-        private val PARALLEL_READ_EXCLUSIONS = setOf("ask_user", "browser_wait_for", "create_artifact", "subagent_wait", "subagent_stop")
+        // Read-only by declaration but not parallel-safe: codegraph_sync writes
+        // the index its sibling reads query, lsp mutates shared language-server
+        // session state (open/version), offer_code_handoff mutates UI offer
+        // state. Audited shared counters are synchronized (SearchSourceBudget,
+        // TurnToolCallCache, DeterministicToolFailureLoop, sessionSkillLoads).
+        internal val PARALLEL_READ_EXCLUSIONS = setOf(
+            "ask_user", "browser_wait_for", "create_artifact", "subagent_wait", "subagent_stop",
+            "codegraph_sync", "lsp", "offer_code_handoff",
+        )
 
         /** Everything that starts or controls a subagent. The Sub-Agent switch removes all of it. */
         val SUBAGENT_TOOLS = setOf("task", "subagent_status", "subagent_wait", "subagent_stop")
