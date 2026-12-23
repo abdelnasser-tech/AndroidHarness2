@@ -975,6 +975,19 @@ private fun CodeIntelligenceSection(
             }
 
             Text(
+                when {
+                    codeGraphState.version == null ->
+                        "Install once first — auto-update never installs CodeGraph for the first time."
+                    settings.codeGraphAutoUpdate ->
+                        "Auto-update on: checks on start, foreground, and hourly (throttled to " +
+                            "every 6 hours); installs when idle, verified, with rollback. " +
+                            "Workspace indexes are kept."
+                    else -> "Auto-update off: updates stay manual. Workspace indexes are kept either way."
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
                 uiContext.getString(R.string.ui_harness_installs_codegraph_into_its_private_linux),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1087,9 +1100,16 @@ private fun CodeIntelligenceSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                "Updates come only from 1013503897/jadx-headless-mcp on GitHub and are SHA-256 " +
-                    "verified against the digest GitHub publishes (pinned 0.9.0 is the fallback), " +
-                    "start-probed, with rollback on failure. " +
+                (if (settings.jadxAutoUpdate)
+                    "Auto-update on: the latest jadx-headless-mcp release from " +
+                        "1013503897/jadx-headless-mcp on GitHub installs when idle, SHA-256 " +
+                        "verified against the digest GitHub publishes, start-probed before " +
+                        "it counts, and rolled back to the working install on failure. " +
+                        "Pinned 0.9.0 is the known-good floor and fallback. "
+                 else
+                    "Auto-update off: updates stay manual. Releases come only from " +
+                        "1013503897/jadx-headless-mcp on GitHub and are SHA-256 verified " +
+                        "against the digest GitHub publishes (pinned 0.9.0 is the fallback). ") +
                     "OpenJDK 21, heap capped, stdio only, no HTTP server.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

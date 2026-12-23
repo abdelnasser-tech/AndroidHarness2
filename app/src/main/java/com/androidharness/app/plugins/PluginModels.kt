@@ -107,8 +107,7 @@ object PluginIdentity {
      * Missing version stays "not declared" with revision when recorded;
      * real versions stay exact. Update-check state is named so a stale
      * record is visible instead of silently disagreeing with the UI.
-     */
-    /**
+     *
      * [scope] is the current workspace's project scope, when known. The
      * enabled state shown is the state in that scope: a global plugin
      * switched off for this project must not read as active here, and one
@@ -130,6 +129,9 @@ object PluginIdentity {
             !record.enabledIn(scope) -> append(" (disabled)")
         }
         when {
+            // A failed update gets the detailed [update failed: ...]
+            // bracket below; [update: failed] beside it would say it twice.
+            record.lastUpdateResult == "failed" && record.lastUpdateError.isNotBlank() -> Unit
             record.lastUpdateResult.isNotBlank() ->
                 append(" [update: ").append(record.lastUpdateResult).append(']')
             record.checkedAt > 0 -> append(" [update checked]")
