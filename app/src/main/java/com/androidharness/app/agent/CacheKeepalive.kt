@@ -79,9 +79,48 @@ internal object CacheKeepalivePolicy {
     }
 
     fun eligible(config: ProviderConfig, inputTokens: Int, maxOutputTokens: Int = 128): Boolean =
-        PromptCachePolicy.isMeta(config.baseUrl) &&
-            config.type in setOf(ProviderType.OPENAI_COMPAT, ProviderType.OPENAI_RESPONSES) &&
-            economics(config.model, inputTokens, maxOutputTokens) != null
+        ineligibilityReason(config, inputTokens, maxOutputTokens) == null
+
+    /**
+     * Why keepalive will not schedule, naming the exact gate, or null
+     * when eligible. Silence was the bug report (0 pings in 46 idle
+     * minutes, no reason anywhere): every gate that can stop a ping
+     * must be observable in the status detail and identity proof
+     * instead of collapsing into "not eligible".
+     */
+    fun ineligibilityReason(
+        config: ProviderConfig,
+        inputTokens: Int,
+        maxOutputTokens: Int = 128,
+    ): String? = when {
+        !PromptCachePolicy.isMeta(config.baseUrl) ->
+            "not eligible: provider is not the exact Meta endpoint"
+        config.type !in setOf(ProviderType.OPENAI_COMPAT, ProviderType.OPENAI_RESPONSES) ->
+            "not eligible: protocol ${config.type.name} has no Meta cache keepalive"
+        config.model != "muse-ember-1.1" ->
+            "not eligible: keepalive is muse-ember-1.1 only, model is ${config.model}"
+        inputTokens < MIN_CONTEXT_TOKENS ->
+            "not eligible: context $inputTokens tokens is below the " +
+                "$MIN_CONTEXT_TOKENS token keepalive minimum"
+        else -> {
+            val prices = ModelsDev.metaCachePrices(config.model, inputTokens.toLong())
+            val pingInputTokens = inputTokens.toLong() + maxOutputTokens.coerceAtLeast(0)
+            val cached = if (prices == null) 0.0 else
+                pingInputTokens * (prices.read ?: prices.input) / 1_000_000.0
+            val coldExtra = if (prices == null) 0.0 else
+                pingInputTokens * (prices.input - (prices.read ?: prices.input)) / 1_000_000.0
+            when {
+                prices == null || prices.output == null ->
+                    "not eligible: unknown price, ping cost cannot be bounded"
+                cached <= 0.0 || cached > MAX_PING_COST_USD ->
+                    "not eligible: one cached ping costs over the " +
+                        "$$MAX_PING_COST_USD cap"
+                coldExtra < cached * 10.0 ->
+                    "not eligible: break-even is under 10 pings at this context size"
+                else -> null
+            }
+        }
+    }
 
     fun intervalMinutes(value: Int): Int = value.takeIf { it in INTERVALS } ?: 10
     fun maxPings(value: Int): Int = value.takeIf { it in MAX_PINGS } ?: 24
@@ -133,6 +172,30 @@ internal object CacheKeepalivePolicy {
         // passed by a caller binds on its own.
         (worstCaseNextPingCostUsd == null || hardCapUsd == null ||
             spentUsd + worstCaseNextPingCostUsd <= hardCapUsd)
+
+    /** Which cap stopped the idle period, naming the gate, or null to continue. */
+    fun shouldContinueReason(
+        pingsSent: Int,
+        maxPings: Int,
+        startedAt: Long,
+        now: Long,
+        spentUsd: Double,
+        nextPingCostUsd: Double,
+        maxTotalCostUsd: Double = MAX_TOTAL_COST_USD,
+        worstCaseNextPingCostUsd: Double? = null,
+        hardCapUsd: Double? = null,
+    ): String? = when {
+        pingsSent >= maxPings(maxPings) ->
+            "max pings cap reached ($pingsSent of ${maxPings(maxPings)})"
+        now - startedAt > MAX_DURATION_MS ->
+            "keepalive duration cap reached (6h idle period)"
+        spentUsd + nextPingCostUsd > maxTotalCostUsd ->
+            "keepalive cached-spend budget reached"
+        worstCaseNextPingCostUsd != null && hardCapUsd != null &&
+            spentUsd + worstCaseNextPingCostUsd > hardCapUsd ->
+            "keepalive hard cost cap reached (cold-ping reserve)"
+        else -> null
+    }
 }
 
 /** Delay until the next ping, anchored to last activity, never restart time. */
@@ -679,6 +742,11 @@ class CacheKeepaliveManager(
             "keepaliveLastHit=${"%.1f".format(java.util.Locale.US, record.status().lastHitPercent)}",
             "keepaliveLastCost=${"%.4f".format(java.util.Locale.US, record.lastCostUsd)}",
             "keepaliveNextMin=${if (record.nextPingAt > 0) ((record.nextPingAt - now) / 60_000L).toInt() else -1}",
+            // A scheduled ping past its time means background work has
+            // not run (Doze, force-stop, no network): name the delay
+            // instead of reading as scheduled-and-silent.
+            "keepaliveOverdueMin=${if ((record.state == "scheduled" || record.state == "queued") &&
+                record.nextPingAt in 1 until now) ((now - record.nextPingAt) / 60_000L).toInt() else 0}",
             "keepaliveStop=$stop",
             // Current scheduled/pinging chats, not ping history. After a
             // stop for a new user turn this is 0 while pings/last hit
@@ -770,6 +838,52 @@ class CacheKeepaliveManager(
             }
     }
 
+    /**
+     * Records why this chat will not ping, preserving any prior ping
+     * history, so the settings status and the next request's identity
+     * proof name the gate. Previously an ineligible chat with no prior
+     * record left no trace at all: 0 pings and no reason anywhere.
+     */
+    private fun recordGateStop(
+        sessionId: String,
+        reason: String,
+        config: ProviderConfig,
+        inputTokens: Int,
+    ) {
+        WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
+        val records = loadRecords()
+        val now = System.currentTimeMillis()
+        val prior = records[sessionId]
+        records[sessionId] = (prior ?: KeepaliveRecord(sessionId = sessionId)).copy(
+            state = "stopped",
+            model = config.model,
+            providerId = config.id,
+            baseUrl = config.baseUrl,
+            protocol = config.type.name,
+            lastMainAt = now,
+            contextTokens = inputTokens,
+            nextPingAt = 0L,
+            detail = reason,
+        )
+        saveRecords(records)
+        promoteQueued()
+    }
+
+    /** Worker exception before any stop was recorded: name it, never stay silent. */
+    fun noteWorkerFailure(sessionId: String?, generation: String, failureClass: String) {
+        val records = loadRecords()
+        val record = (if (sessionId != null) records[sessionId]
+            else records.values.firstOrNull { it.generation == generation }) ?: return
+        if (record.generation != generation) return
+        if (record.state != "scheduled" && record.state != "pinging") return
+        records[record.sessionId] = record.copy(
+            state = "stopped", nextPingAt = 0L,
+            detail = "keepalive worker failed before pinging: $failureClass",
+        )
+        saveRecords(records)
+        promoteQueued()
+    }
+
     suspend fun scheduleAfterMainTurn(sessionId: String, config: ProviderConfig, inputTokens: Int) {
         val settings = container.settings.settings.first()
         // Record the successful main request identity now, while the exact
@@ -791,15 +905,35 @@ class CacheKeepaliveManager(
                 ?: keepaliveKeyIdentity(pool, captured.apiKey)
         }
         if (!settings.cacheKeepaliveEnabled || !settings.metaCacheRetention24h) {
-            cancel(if (!settings.cacheKeepaliveEnabled) "disabled in settings" else "24h retention is off")
+            val reason = if (!settings.cacheKeepaliveEnabled) {
+                "disabled in settings"
+            } else {
+                "24h retention is off"
+            }
+            // Stop every covered chat, then record this chat's gate by
+            // name so the silence is explainable afterwards.
+            cancel(reason)
+            recordGateStop(sessionId, reason, config, inputTokens)
             return
         }
-        if (side == null || keyIdentity == null ||
-            !CacheKeepalivePolicy.eligible(config, inputTokens, side.options.maxOutputTokens)
-        ) {
-            cancel("not eligible", sessionId)
+        val gate = when {
+            side == null ->
+                "not eligible: no captured main request to replay exactly"
+            side.config.id != config.id || side.config.model != config.model ||
+                side.config.baseUrl != config.baseUrl || side.config.type != config.type ->
+                "not eligible: captured request provider or model no longer matches"
+            keyIdentity == null ->
+                "not eligible: no recorded key identity for the serving key"
+            else -> CacheKeepalivePolicy.ineligibilityReason(
+                config, inputTokens, side.options.maxOutputTokens)
+        }
+        if (gate != null || side == null || keyIdentity == null) {
+            recordGateStop(
+                sessionId, gate ?: "not eligible", config, inputTokens)
             return
         }
+        side ?: return
+        keyIdentity ?: return
         val now = System.currentTimeMillis()
         val generation = UUID.randomUUID().toString()
         // Hash-only prefix identity plus the generation options a
@@ -1023,9 +1157,9 @@ class CacheKeepaliveManager(
                 ephemeral = true,
             )
         }
-        if (!CacheKeepalivePolicy.eligible(current, record.contextTokens, capturedOptions.maxOutputTokens)) {
-            return stop("model or context no longer eligible", sessionId, record.generation)
-        }
+        CacheKeepalivePolicy.ineligibilityReason(
+            current, record.contextTokens, capturedOptions.maxOutputTokens,
+        )?.let { return stop(it, sessionId, record.generation) }
 
         val economics = CacheKeepalivePolicy.economics(
             current.model,
@@ -1033,18 +1167,17 @@ class CacheKeepaliveManager(
             capturedOptions.maxOutputTokens,
         ) ?: return stop("unknown or uneconomical price", sessionId, record.generation)
         val startedAt = if (record.startedAt > 0) record.startedAt else System.currentTimeMillis()
-        if (!CacheKeepalivePolicy.shouldContinue(
-                status.pingsSent,
-                settings.cacheKeepaliveMaxPings,
-                startedAt,
-                System.currentTimeMillis(),
-                status.totalCostUsd,
-                economics.cachedPingCostUsd,
-                CacheKeepalivePolicy.maxTotalCostUsd(economics),
-                worstCaseNextPingCostUsd = economics.coldPingCostUsd,
-                hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
-            )
-        ) return stop("ping, duration, or cost cap reached", sessionId, record.generation)
+        CacheKeepalivePolicy.shouldContinueReason(
+            status.pingsSent,
+            settings.cacheKeepaliveMaxPings,
+            startedAt,
+            System.currentTimeMillis(),
+            status.totalCostUsd,
+            economics.cachedPingCostUsd,
+            CacheKeepalivePolicy.maxTotalCostUsd(economics),
+            worstCaseNextPingCostUsd = economics.coldPingCostUsd,
+            hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
+        )?.let { return stop(it, sessionId, record.generation) }
         val globalWindowStart = System.currentTimeMillis() - CacheKeepalivePolicy.MAX_DURATION_MS
         val globalSpent = loadRecords().values
             .filter { it.startedAt >= globalWindowStart }
@@ -1229,19 +1362,19 @@ class CacheKeepaliveManager(
             promoteQueued()
             return
         }
-        if (!CacheKeepalivePolicy.shouldContinue(
-                updatedStatus.pingsSent,
-                settings.cacheKeepaliveMaxPings,
-                startedAt,
-                System.currentTimeMillis(),
-                updatedStatus.totalCostUsd,
-                economics.cachedPingCostUsd,
-                CacheKeepalivePolicy.maxTotalCostUsd(economics),
-                worstCaseNextPingCostUsd = economics.coldPingCostUsd,
-                hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
-            )
-        ) {
-            record = record.copy(state = "stopped", nextPingAt = 0L, detail = "ping, duration, or cost cap reached")
+        val capReason = CacheKeepalivePolicy.shouldContinueReason(
+            updatedStatus.pingsSent,
+            settings.cacheKeepaliveMaxPings,
+            startedAt,
+            System.currentTimeMillis(),
+            updatedStatus.totalCostUsd,
+            economics.cachedPingCostUsd,
+            CacheKeepalivePolicy.maxTotalCostUsd(economics),
+            worstCaseNextPingCostUsd = economics.coldPingCostUsd,
+            hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
+        )
+        if (capReason != null) {
+            record = record.copy(state = "stopped", nextPingAt = 0L, detail = capReason)
             updateRecord(record, onlyIfGeneration = true)
             promoteQueued()
             return
@@ -1296,6 +1429,13 @@ class CacheKeepaliveWorker(
                 app.container.cacheKeepalive.ping(sessionId, generation)
             } else {
                 app.container.cacheKeepalive.pingLegacy(generation)
+            }
+        }.onFailure { failure ->
+            // Never silent: a worker that died before recording a stop
+            // left the chat scheduled-and-overdue with no reason.
+            runCatching {
+                app.container.cacheKeepalive.noteWorkerFailure(
+                    sessionId, generation, failure.javaClass.simpleName)
             }
         }
         return Result.success()
