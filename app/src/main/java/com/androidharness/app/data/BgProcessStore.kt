@@ -1,6 +1,8 @@
 package com.androidharness.app.data
 
 import android.content.Context
+import com.androidharness.app.data.env.HangGuard
+import com.androidharness.app.data.env.KillEscalation
 import com.androidharness.app.data.env.LinuxEnvironmentManager
 import com.androidharness.app.data.env.ShizukuManager
 import kotlinx.coroutines.Dispatchers
@@ -32,9 +34,6 @@ data class BgProcessEntry(
     val termination: String? = null,
     val ownerSessionId: String? = null,
 )
-
-/** Exit status a shell reports for a process ended by SIGKILL (128 + 9). */
-private const val SIGKILL_EXIT = 137
 
 /**
  * Registry of detached background shell processes (dev servers, watchers…),
@@ -296,7 +295,9 @@ class BgProcessStore(
             }
             "SHIZUKU" -> {
                 shizuku.killProcess(e.pid, logFile.absolutePath)
-                killPidsWithFd(logFile)
+                // Service already escalated TERM->grace->KILL; any fd
+                // holder still reachable from the app uid is a survivor.
+                signalPidsWithFd(logFile, android.system.OsConstants.SIGKILL)
                 privilegedLiveness(e.pid) == false
             }
             else -> {
@@ -307,28 +308,48 @@ class BgProcessStore(
                         field.isAccessible = true
                         field.getInt(p)
                     }.getOrNull()
-                    if (pid != null && pid > 0) {
-                        runCatching { android.system.Os.kill(-pid, android.system.OsConstants.SIGKILL) }
-                        runCatching {
-                            val pkill = Runtime.getRuntime().exec(arrayOf("/system/bin/pkill", "-9", "-P", pid.toString()))
-                            pkill.waitFor(1, TimeUnit.SECONDS)
-                        }
-                        runCatching { android.system.Os.kill(pid, android.system.OsConstants.SIGKILL) }
-                    }
-                    killPidsWithFd(logFile)
-                    p.destroyForcibly()
+                    // Explicit stop escalates: SIGTERM group/children/fd
+                    // holders/leader, bounded grace, SIGKILL survivors.
+                    // Was SIGKILL-first plus destroyForcibly.
+                    KillEscalation.terminate(
+                        signalAll = { signal ->
+                            if (pid != null && pid > 0) {
+                                runCatching { android.system.Os.kill(-pid, signal) }
+                                runCatching {
+                                    val pkill = Runtime.getRuntime().exec(
+                                        arrayOf("/system/bin/pkill", "-$signal", "-P", pid.toString()))
+                                    pkill.waitFor(1, TimeUnit.SECONDS)
+                                }
+                                runCatching { android.system.Os.kill(pid, signal) }
+                            }
+                            signalPidsWithFd(logFile, signal)
+                            if (signal == android.system.OsConstants.SIGKILL) p.destroyForcibly()
+                            else p.destroy()
+                        },
+                        alive = {
+                            p.isAlive || (pid != null && pid > 0 && HangGuard.groupHasLive(pid))
+                        },
+                    )
                     p.waitFor(2, TimeUnit.SECONDS)
                     !p.isAlive
                 } else {
-                    killPidsWithFd(logFile)
+                    // No local Process handle (previous app session): the
+                    // fd holders are all we can reach; same escalation.
+                    KillEscalation.terminate(
+                        signalAll = { signal -> signalPidsWithFd(logFile, signal) },
+                        alive = { pidsWithFd(logFile).isNotEmpty() },
+                    )
                     true
                 }
             }
         }
         if (!ok) return false
-        // Shizuku and root jobs have no local Process to ask. Every tier kills
-        // with SIGKILL, so their status is the shell's 128 + 9 rather than unknown.
-        val exitCode = appProcesses[id]?.let { runCatching { it.exitValue() }.getOrNull() } ?: SIGKILL_EXIT
+        // Prefer the real status: local Process, else the monitor's exit
+        // file (written when the wrapper shell survives long enough).
+        // TERM-responsive stops now exit 128+15, not always 128+9, so an
+        // unrecorded privileged stop is unknown rather than assumed 137.
+        val exitCode = appProcesses[id]?.let { runCatching { it.exitValue() }.getOrNull() }
+            ?: e.exitCodePath?.let { runCatching { File(it).readText().trim().toIntOrNull() }.getOrNull() }
         appProcesses.remove(id)
         entries[id] = e.copy(finishedAt = System.currentTimeMillis(), exitCode = exitCode, termination = "killed")
         persist()
@@ -362,23 +383,32 @@ class BgProcessStore(
         return trimmed.contains("heartbeat", ignoreCase = true)
     }
 
-    private fun killPidsWithFd(logFile: File) {
-        if (!logFile.exists()) return
+    /** Pids holding [logFile] open (same-uid visible only). */
+    private fun pidsWithFd(logFile: File): List<Int> {
+        if (!logFile.exists()) return emptyList()
         val canonTarget = runCatching { logFile.canonicalPath }.getOrDefault(logFile.absolutePath)
         val proc = File("/proc")
-        val pidDirs = proc.listFiles { f -> f.isDirectory && f.name.all { it.isDigit() } } ?: return
+        val pidDirs = proc.listFiles { f -> f.isDirectory && f.name.all { it.isDigit() } } ?: return emptyList()
+        val out = mutableListOf<Int>()
         for (dir in pidDirs) {
             val pid = dir.name.toIntOrNull() ?: continue
-            val fdDir = File(dir, "fd")
-            val fds = runCatching { fdDir.listFiles() }.getOrNull() ?: continue
+            if (pid <= 1) continue
+            val fds = runCatching { File(dir, "fd").listFiles() }.getOrNull() ?: continue
             for (fd in fds) {
                 val link = runCatching { android.system.Os.readlink(fd.absolutePath) }.getOrNull()
                 if (link == canonTarget || link == logFile.absolutePath) {
-                    runCatching { android.system.Os.kill(-pid, android.system.OsConstants.SIGKILL) }
-                    runCatching { android.system.Os.kill(pid, android.system.OsConstants.SIGKILL) }
+                    out += pid
                     break
                 }
             }
+        }
+        return out
+    }
+
+    private fun signalPidsWithFd(logFile: File, signal: Int) {
+        for (pid in pidsWithFd(logFile)) {
+            runCatching { android.system.Os.kill(-pid, signal) }
+            runCatching { android.system.Os.kill(pid, signal) }
         }
     }
 }
