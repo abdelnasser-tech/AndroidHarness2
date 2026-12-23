@@ -250,18 +250,23 @@ class AppContainer(val appContext: Context) {
 
     /**
      * Automatic upkeep for AH2-managed components besides plugins and
-     * 9Router, each throttled to six hours (see ManagedComponentAutoUpdate):
+     * 9Router, each throttled to six hours (see ManagedComponentAutoUpdate),
+     * checked on start, on foreground, and from the hourly periodic worker:
      * - CodeGraph auto-updates when a newer release exists, if the user
      *   left its auto-update toggle on (the default). It is a ~170 MB
      *   download and a new version can change tool schemas and the index
      *   format, so the safeguards are: only an existing install updates
      *   (never a first install), never while a run or subagent is active,
      *   and a failed attempt waits out the throttle instead of retrying
-     *   on every foreground. With the toggle off it only auto-checks, so
-     *   the settings badge stays current without opening the page.
+     *   on every foreground. The old bundle is kept until the new version
+     *   verifies, with rollback on failure, and workspace indexes are
+     *   never touched. With the toggle off it only auto-checks, so the
+     *   settings badge stays current without opening the page.
      * - JADX MCP auto-updates the same way to the newest upstream release
      *   of 1013503897/jadx-headless-mcp, verified against the asset digest
-     *   GitHub publishes when there is one. With its toggle off it only
+     *   GitHub publishes when there is one, then start-probed with
+     *   rollback to the old jar on failure; the pin is the known-good
+     *   floor. With its toggle off it only
      *   converges to the version this build pins (SHA-256 verified) when
      *   an older install is present, so an app update that bumps the pin
      *   does not wait for a manual reinstall.
@@ -281,7 +286,7 @@ class AppContainer(val appContext: Context) {
      * config and workspace trust hashes it; npx-style servers resolve
      * latest at launch by their own design).
      */
-    private fun managedComponentUpdates() {
+    internal fun managedComponentUpdates() {
         // Foreground churn can call this repeatedly; one pass at a time.
         if (!managedUpdatesInFlight.compareAndSet(false, true)) return
         ioScope.launch {

@@ -16,3 +16,16 @@ On demand only. No always-on worldbook, no per-turn preflight.
 5. Action ladder: read-only checks, then reversible mitigation with backup, rollback, live verification, no second confirmation when asked to fix. Ask only for install/update/reboot/settings/per-app battery/destructive/messaging/spending/protection changes, exact risk named. sed -i and setprop ctl.start are not automatically safe.
 6. Bound shell output, spill retrieval, state omissions. Never recursive grep over /data/local/tmp.
 7. Record structured incident memory: symptom, evidence path, boot id, pattern key, fix path, rollback, status, supersedes with timestamps for rules.
+
+## Same-boot artifact ownership
+- /proc/last_kmsg is always the previous boot.
+- /data/log/dumpstate_lastkmsg_*_KP.log.gz is from the boot that ended in that panic.
+- /data/anr/anr_<timestamp> and /data/tombstones/* belong to the boot running at that timestamp.
+- When artifacts disagree on boot, write both boot ids and say which boot the fault belongs to. A fix verified against boot A does not close a fault in boot B. Write the closure and the remaining gap in the same paragraph.
+
+## Final answer contract
+Lead with the outcome. Then, in order: what was verified and how, what is
+inferred or unproven, what changed with rollback, and the exact next step
+or device check owed. Never end on status only, never claim closure from
+a previous boot's evidence, and name any safe next step you did not run
+with the reason.

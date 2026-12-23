@@ -433,19 +433,50 @@ class CodeGraphManager(
 
     suspend fun installOrUpdate(): CodeGraphState = busy("Installing CodeGraph") {
         // The download, the unpack and the hashing all block, and this is
-        // reached from the Settings UI's Main-dispatcher scope.
+        // reached from the Settings UI's Main-dispatcher scope. Indexes
+        // live in each workspace (.codegraph) and are never touched.
+        // Drop any stale bundle.old from an interrupted earlier update
+        // first: rollbackBundle must only restore a previous bundle this
+        // attempt itself swapped out, never silently downgrade the live
+        // bundle (and desync the version marker) when provisioning fails
+        // before the swap.
+        withContext(Dispatchers.IO) {
+            runCatching { File(root, "bundle.old").deleteRecursively() }
+        }
         val failure = withContext(Dispatchers.IO) { provision() }
-        if (failure != null) return@busy failure
+        if (failure != null) {
+            rollbackBundle()
+            return@busy failure
+        }
         val verified = run(CodeGraphCommands.version, home, 60_000, 4_000)
-        if (!verified.ok) return@busy verified
-        val version = parseVersion(verified.output)
-            ?: return@busy CodeGraphCommandResult(false, "CodeGraph installed, but its version could not be verified.")
+        val version = if (verified.ok) parseVersion(verified.output) else null
+        if (version == null) {
+            rollbackBundle()
+            return@busy CodeGraphCommandResult(false,
+                "CodeGraph update did not verify; previous bundle kept. ${verified.output.take(200)}")
+        }
+        commitBundle()
         marker.writeText(version)
         // Just installed the newest release, so the update check has its answer
         // until the next one lands.
         _state.value = _state.value.copy(latest = version)
         linuxEnv.invalidateExternalToolDeploy()
         CodeGraphCommandResult(true, "CodeGraph $version installed.")
+    }
+
+    private fun commitBundle() {
+        runCatching { File(root, "bundle.old").deleteRecursively() }
+    }
+
+    private fun rollbackBundle() {
+        runCatching {
+            val live = File(root, "bundle")
+            val previous = File(root, "bundle.old")
+            if (previous.exists()) {
+                live.deleteRecursively()
+                previous.renameTo(live)
+            }
+        }
     }
 
     /** Downloads and lays out the runtime. Null on success, else the failure to report. */
@@ -692,8 +723,12 @@ class CodeGraphManager(
         val previous = File(root, "bundle.old")
         previous.deleteRecursively()
         if (live.exists()) live.renameTo(previous)
-        if (!staging.renameTo(live)) throw IllegalStateException("Could not activate the CodeGraph bundle.")
-        previous.deleteRecursively()
+        if (!staging.renameTo(live)) {
+            if (previous.exists()) previous.renameTo(live)
+            throw IllegalStateException("Could not activate the CodeGraph bundle.")
+        }
+        // bundle.old stays until the new version verifies; see
+        // commitBundle and rollbackBundle in installOrUpdate.
     }
 
     /**

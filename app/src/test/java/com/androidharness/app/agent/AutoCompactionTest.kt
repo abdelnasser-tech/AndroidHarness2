@@ -106,6 +106,8 @@ class AutoCompactionTest {
         // summary allowance, below the cap and unchanged.
         assertEquals(48_000 - 20_000 - 4_500,
             AutoCompaction.retainedBudgetTokens(96_000, 20_000, 4_500))
+        assertEquals(50_000 - 20_000 - 4_500,
+            AutoCompaction.retainedBudgetTokens(100_000, 20_000, 4_500))
         // Overhead larger than the target leaves no tail budget.
         assertEquals(0, AutoCompaction.retainedBudgetTokens(100_000, 60_000, 4_500))
     }
@@ -117,7 +119,17 @@ class AutoCompactionTest {
         // must cap far below half the trigger.
         assertEquals(AutoCompaction.MAX_RETAINED_TAIL_TOKENS,
             AutoCompaction.retainedBudgetTokens(750_000, 20_000, 4_500))
+        // Same at the 675K ratio trigger: the 64K tail cap binds
+        // before the 160K post-compaction target cap (160K - 24.5K
+        // overhead and summary would leave a 135.5K tail).
+        assertEquals(AutoCompaction.MAX_RETAINED_TAIL_TOKENS,
+            AutoCompaction.retainedBudgetTokens(675_000, 20_000, 4_500))
         assertTrue(AutoCompaction.MAX_RETAINED_TAIL_TOKENS < 750_000 / 4)
+        // With large fixed overhead the 160K post-compaction target
+        // cap binds first, below the tail cap: the whole folded
+        // request, not just the tail, stays bounded.
+        assertEquals(160_000 - 120_000 - 4_500,
+            AutoCompaction.retainedBudgetTokens(750_000, 120_000, 4_500))
         // A repeat or overflow cut retains half the cap.
         assertEquals(AutoCompaction.MAX_RETAINED_TAIL_TOKENS / 2,
             AutoCompaction.retainedBudgetTokens(750_000, 20_000, 4_500, deepen = true))

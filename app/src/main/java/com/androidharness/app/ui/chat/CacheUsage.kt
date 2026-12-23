@@ -657,23 +657,36 @@ internal fun cacheProblemKinds(
             // Any other problem component beside it still adds its kind.
             warmRestart && (component == "firstRequestRestart" ||
                 component == "firstRequestProviderSwitch") -> Unit
-            component in CacheDiagnostics.FIRST_REQUEST_LABELS -> kinds += "restart"
+            // A fold recorded beside a restart label is the recorded
+            // local change; the restart kind would double-count it
+            // and invite restart/expiry blame for the cold rebuild.
+            component in CacheDiagnostics.FIRST_REQUEST_LABELS ->
+                if ("compaction" !in components) kinds += "restart"
             component.startsWith("msg[") || component == "msgCount" ||
                 component.startsWith("msgCount(") -> kinds += "history"
-            else -> kinds += "history"
+            // Unknown component: name it as unknown, never invent a
+            // history change. responsesDedupe is a known no-op repair.
+            component.startsWith("responsesDedupe") -> Unit
+            else -> kinds += "unknown"
         }
     }
     // Auxiliary classes run under their own prefix, so a cold aux row
     // (vision, subagent) is expected; cold is a problem on main rows
     // and on compaction, which replays the main prefix when warm.
-    // But when the compaction kind already fired, it encodes the miss
-    // itself (warm replay missed / warm-failed fallback), so a zero
-    // cached count is the same event, not a second cold problem —
-    // unlike restart, which alone is not a miss and needs cold beside
-    // it to name the failure. The row detail still shows 0 cached.
+    // Keepalive replays the main prefix too, so a cold keepalive is
+    // a problem, not a healthy aux row. But when the compaction kind
+    // already fired, it encodes the miss itself (warm replay missed
+    // / warm-failed fallback), so a zero cached count is the same
+    // event, not a second cold problem — unlike restart, which alone
+    // is not a miss and needs cold beside it to name the failure.
+    // The row detail still shows 0 cached. The expected-compaction
+    // suppression covers main/compaction rows only: a keepalive
+    // after a fold replays a prefix already sent once, so its cold
+    // result stays a problem even beside a compaction component.
     if (row.cachedTokens <= 0 && "firstRequestNewChat" !in components &&
-        !expectedCompaction && "compaction" !in kinds &&
-        (isMainCacheRow(row) || row.cacheClass == "compaction")) kinds += "cold"
+        (row.cacheClass == "keepalive" ||
+            (!expectedCompaction && "compaction" !in kinds &&
+                (isMainCacheRow(row) || row.cacheClass == "compaction")))) kinds += "cold"
     if (drop) kinds += "drop"
     return kinds.toList()
 }
@@ -691,6 +704,7 @@ private val CACHE_PROBLEM_LABELS = mapOf(
     "history" to "history change",
     "cold" to "cold cache",
     "drop" to "cached-token drop",
+    "unknown" to "unknown prefix change",
 )
 
 /** Problem kinds per row, tracking the previous valid main request. */

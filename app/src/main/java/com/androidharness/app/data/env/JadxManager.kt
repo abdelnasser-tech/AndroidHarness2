@@ -312,7 +312,10 @@ class JadxManager(private val linuxEnv: LinuxEnvironmentManager) {
      * payload) this falls back to the pinned release with its in-code
      * checksum, so a manual install never depends on the API being up.
      * With [useLatestRelease] off it installs exactly the pin; that is the
-     * converge path for users who turned auto-update off.
+     * converge path for users who turned auto-update off. Either way the
+     * new server must answer an MCP initialize probe before the install
+     * counts; on failure the previous jar, launcher, and marker are
+     * restored, so a broken upstream release never replaces a working one.
      */
     suspend fun installOrUpdate(useLatestRelease: Boolean = true): JadxState =
         busy("Installing APK Analysis") {
@@ -348,6 +351,8 @@ class JadxManager(private val linuxEnv: LinuxEnvironmentManager) {
         if (AndroidBuildToolchain.javaHome(linuxEnv.prefix) == null) {
             throw IllegalStateException("OpenJDK 21 is missing after install.")
         }
+        val previousVersion = installedVersion()
+        val previousMarker = markerText()
         withContext(Dispatchers.IO) {
             val work = File(linuxEnv.appPrivateScratch, "jadx").apply { mkdirs() }
             val part = File(work, release.asset + ".part")
@@ -375,15 +380,47 @@ class JadxManager(private val linuxEnv: LinuxEnvironmentManager) {
                     if (hadTarget) backup.renameTo(target)
                     throw e
                 }
-                backup.delete()
-                // Drop jars from other versions; the launcher names exactly
-                // one, and stale copies only invite confusion about what runs.
-                root.listFiles()?.forEach { file ->
-                    if (file.isFile && file.name.startsWith("jadx-headless-mcp-") &&
-                        file.name.endsWith("-all.jar") && file.name != release.asset) file.delete()
-                }
+                // The backup and any previous version's jar stay until the
+                // start probe below passes; they are the rollback.
             } finally {
                 part.delete()
+            }
+        }
+        // Compatibility gate: the new server must answer MCP initialize
+        // before this counts as installed. The caller (busy) holds the
+        // pause lock, so no live server is disturbed.
+        try {
+            mcp.probeLocked(root.apply { mkdirs() })
+        } catch (e: Exception) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val target = File(root, release.asset)
+                    val backup = File(root, release.asset + ".bak")
+                    target.delete()
+                    if (backup.isFile) backup.renameTo(target)
+                    if (previousVersion != null) {
+                        launcher.writeText(
+                            JadxProvision.launcher(JadxProvision.assetFor(previousVersion)))
+                        Os.chmod(launcher.absolutePath, 0x1ED)
+                        marker.writeText(previousMarker ?: previousVersion)
+                    } else {
+                        launcher.delete()
+                        marker.delete()
+                    }
+                }
+            }
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            throw IllegalStateException(
+                "JADX ${release.version} failed to start (${e.message}); " +
+                    (previousVersion?.let { "$it kept." } ?: "nothing installed."))
+        }
+        withContext(Dispatchers.IO) {
+            File(root, release.asset + ".bak").delete()
+            // Drop jars from other versions; the launcher names exactly
+            // one, and stale copies only invite confusion about what runs.
+            root.listFiles()?.forEach { file ->
+                if (file.isFile && file.name.startsWith("jadx-headless-mcp-") &&
+                    file.name.endsWith("-all.jar") && file.name != release.asset) file.delete()
             }
         }
         linuxEnv.ensureShims(force = true)
@@ -505,6 +542,19 @@ internal class JadxMcp(private val linuxEnv: LinuxEnvironmentManager) {
         idleJob?.cancel()
         close()
         block()
+    }
+
+    /**
+     * Start, initialize, and stop. Caller must hold the pause lock
+     * (install runs inside [paused]); throws when the server cannot start.
+     */
+    suspend fun probeLocked(cwd: File) {
+        idleJob?.cancel()
+        try {
+            connect(cwd)
+        } finally {
+            close()
+        }
     }
 
     private fun retireWhenIdle() {

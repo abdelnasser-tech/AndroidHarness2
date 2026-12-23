@@ -1088,7 +1088,8 @@ private fun CodeIntelligenceSection(
             )
             Text(
                 "Updates come only from 1013503897/jadx-headless-mcp on GitHub and are SHA-256 " +
-                    "verified against the digest GitHub publishes (pinned 0.9.0 is the fallback). " +
+                    "verified against the digest GitHub publishes (pinned 0.9.0 is the fallback), " +
+                    "start-probed, with rollback on failure. " +
                     "OpenJDK 21, heap capped, stdio only, no HTTP server.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

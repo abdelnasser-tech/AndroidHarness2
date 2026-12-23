@@ -310,16 +310,18 @@ object WorldBook {
      * The rule, all of it structural so legitimate names in any language
      * pass (letters are Unicode letters; numbers, apostrophes and hyphens
      * are fine):
-     * - one line, at most [MAX_NAME_CHARS] characters and [MAX_NAME_WORDS]
-     *   words, containing at least one letter;
-     * - not shouting: fewer than three all-caps words of 3+ letters
+     * - one line with single-space separation (no padding or runs of
+     *   whitespace), at most [MAX_NAME_CHARS] characters and
+     *   [MAX_NAME_WORDS] words, containing at least one letter;
+     * - not shouting: fewer than three all-caps words of 3+ letters, and
+     *   not a long (40+ character) all-caps line even in fewer words
      *   (acronyms like "NASA Mission Rules" or "AH2 MCP JADX Rules" pass,
      *   "REPO-FIRST CODING DOCTRINE - ALWAYS ACTIVE" does not);
      * - no date stamp and no parenthetical aside of 3+ words — those are
      *   metadata/instructions, which belong in the content;
      * - for entries, not a copy of the content's opening line/header, nor
-     *   a long (25+ normalized characters) prefix of the content: the
-     *   title names the entry, the content says the thing.
+     *   a long prefix of it (25+ normalized characters, or 40+ characters
+     *   verbatim): the title names the entry, the content says the thing.
      *
      * This gates saving through the manager: a human typing a doctrine
      * title gets the error and fixes it themselves. Programmatic paths
@@ -340,6 +342,9 @@ object WorldBook {
         if (name.any { it == '\n' || it == '\r' || it == '\t' }) {
             problems += "it spans more than one line"
         }
+        if (raw != name.replace(Regex("\\s+"), " ")) {
+            problems += "it has irregular spacing"
+        }
         if (name.length > MAX_NAME_CHARS) {
             problems += "it is ${name.length} characters (max $MAX_NAME_CHARS)"
         }
@@ -354,7 +359,10 @@ object WorldBook {
             val wordLetters = word.filter { it.isLetter() }
             wordLetters.length >= 3 && wordLetters.all { it.isUpperCase() }
         }
-        if (shoutedWords >= 3) {
+        val letters = name.filter { it.isLetter() }
+        if (shoutedWords >= 3 ||
+            (name.length > 40 && letters.isNotEmpty() && letters.all { it.isUpperCase() })
+        ) {
             problems += "it is written in all caps"
         }
         if (Regex("""\b\d{4}-\d{2}-\d{2}\b""").containsMatchIn(name) ||
@@ -392,21 +400,32 @@ object WorldBook {
         // "Dragon guards the gate.") are names, not copies.
         if (nameNorm.length >= 25 && normalize(content).startsWith(nameNorm)) return true
         if (openingNorm.length >= 25 && nameNorm.startsWith(openingNorm)) return true
+        // Verbatim long prefix of the opening line, even when punctuation
+        // shrinks its normalized form below the threshold above.
+        val firstLine = content.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        if (name.length > 40 && firstLine.startsWith(name)) return true
         return false
     }
 
-    private fun realNameError(kind: String, raw: String, content: String? = null): String? {
+    private fun realNameError(
+        kind: String,
+        raw: String,
+        content: String? = null,
+        fallback: String = "Worldbook Entry",
+    ): String? {
         val problems = nameProblems(raw, content)
         if (problems.isEmpty()) return null
         return "$kind must be a short real name, e.g. \"Repo-First Coding\" " +
             "(one line, max $MAX_NAME_CHARS characters / $MAX_NAME_WORDS words; " +
             "dates, instructions and the content itself belong in the content) — " +
-            problems.joinToString("; ") + "."
+            problems.joinToString("; ") +
+            ". Suggested: \"${generateRealName(raw, content, fallback = fallback)}\""
     }
 
     /** Manager validation; empty means the group can save. See [nameProblems]. */
-    fun validateGroup(group: Group): List<String> =
-        listOfNotNull(realNameError("Group name", group.name))
+    fun validateGroup(group: Group): List<String> = listOfNotNull(
+        realNameError("Group name", group.name, fallback = "Worldbook Group"),
+    )
 
     /** Manager validation; empty means the entry can save and match. */
     fun validateEntry(entry: Entry): List<String> {
@@ -672,7 +691,10 @@ object WorldBook {
      * idempotent: migrating a migrated book returns it unchanged, and
      * generated names are unique within their kind. Only the injected
      * heading line changes (title, and group path for a renamed
-     * group); matched content and order do not.
+     * group); matched content and order do not. Where a title was
+     * injected as a heading, the shorter heading adopts through the
+     * normal frozen-snapshot fold or a new chat, never by rewriting an
+     * existing chat prefix mid-run.
      */
     fun migrateNames(book: Book): Book {
         var changed = false

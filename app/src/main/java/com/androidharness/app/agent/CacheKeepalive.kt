@@ -742,11 +742,15 @@ class CacheKeepaliveManager(
             "keepaliveLastHit=${"%.1f".format(java.util.Locale.US, record.status().lastHitPercent)}",
             "keepaliveLastCost=${"%.4f".format(java.util.Locale.US, record.lastCostUsd)}",
             "keepaliveNextMin=${if (record.nextPingAt > 0) ((record.nextPingAt - now) / 60_000L).toInt() else -1}",
-            // A scheduled ping past its time means background work has
-            // not run (Doze, force-stop, no network): name the delay
-            // instead of reading as scheduled-and-silent.
-            "keepaliveOverdueMin=${if ((record.state == "scheduled" || record.state == "queued") &&
+            // A ping past its time in any live state means background
+            // work has not run or not finished (Doze, force-stop, no
+            // network, dead worker): name the delay instead of
+            // reading as scheduled-and-silent. Negative nextMin with
+            // pings 0 is that overdue signature.
+            "keepaliveOverdueMin=${if ((record.state == "scheduled" ||
+                record.state == "queued" || record.state == "pinging") &&
                 record.nextPingAt in 1 until now) ((now - record.nextPingAt) / 60_000L).toInt() else 0}",
+            "keepaliveLastMainAgeMin=${ageMin(record.lastMainAt)}",
             "keepaliveStop=$stop",
             // Current scheduled/pinging chats, not ping history. After a
             // stop for a new user turn this is 0 while pings/last hit
@@ -869,8 +873,16 @@ class CacheKeepaliveManager(
         promoteQueued()
     }
 
-    /** Worker exception before any stop was recorded: name it, never stay silent. */
-    fun noteWorkerFailure(sessionId: String?, generation: String, failureClass: String) {
+    /**
+     * Worker exception before any stop was recorded: name it, never
+     * stay silent. A worker that threw before ping recorded a stop
+     * used to vanish: record stayed scheduled, nextPingAt in the
+     * past, pings 0, nothing re-enqueued until foreground. Record
+     * the failure as the stop reason instead, generation-guarded so
+     * a stale worker cannot stop a newer schedule. No retry: the
+     * ping may already have billed.
+     */
+    fun noteWorkerFailure(sessionId: String?, generation: String, failure: String) {
         val records = loadRecords()
         val record = (if (sessionId != null) records[sessionId]
             else records.values.firstOrNull { it.generation == generation }) ?: return
@@ -878,7 +890,7 @@ class CacheKeepaliveManager(
         if (record.state != "scheduled" && record.state != "pinging") return
         records[record.sessionId] = record.copy(
             state = "stopped", nextPingAt = 0L,
-            detail = "keepalive worker failed before pinging: $failureClass",
+            detail = "keepalive worker failed before pinging: $failure",
         )
         saveRecords(records)
         promoteQueued()
@@ -1435,7 +1447,10 @@ class CacheKeepaliveWorker(
             // left the chat scheduled-and-overdue with no reason.
             runCatching {
                 app.container.cacheKeepalive.noteWorkerFailure(
-                    sessionId, generation, failure.javaClass.simpleName)
+                    sessionId, generation,
+                    failure.javaClass.simpleName + ": " +
+                        (failure.message?.lineSequence()?.firstOrNull()?.take(80)
+                            ?: "unknown"))
             }
         }
         return Result.success()

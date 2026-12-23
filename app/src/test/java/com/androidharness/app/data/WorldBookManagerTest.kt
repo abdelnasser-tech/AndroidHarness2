@@ -174,4 +174,36 @@ class WorldBookManagerTest {
         assertEquals("x", WorldBook.parse(file.readText()).entries.single().id)
         assertTrue(dir.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
     }
+
+    @Test fun doctrineHeadingTitleMigratesToRealTitle() {
+        // Dec 23, 2026 screenshot fixture.
+        val heading = "REPO-FIRST CODING DOCTRINE - ALWAYS ACTIVE " +
+            "(2026-11-11, user order: close the distance)"
+        val entry = WorldBook.Entry(
+            id = "wb_mwd057ac_5jao9y", title = heading,
+            keywords = listOf("code", "build", "repo", "gradle"),
+            content = heading + "\nBody stays exactly as authored.",
+            groupId = "ungrouped", groupPath = "Ungrouped", enabled = true)
+        val migrated = WorldBook.migrateNames(WorldBook.Book(entries = listOf(entry)))
+        val out = migrated.entries.single()
+        assertEquals("Repo-First Coding", out.title)
+        assertEquals(entry.content, out.content)
+        assertEquals(entry.keywords, out.keywords)
+        assertEquals(entry.id, out.id)
+        assertEquals(entry.enabled, out.enabled)
+        assertTrue(out.extra.containsKey("original_title"))
+        // Idempotent, and round trips through serialize and parse.
+        assertEquals(migrated, WorldBook.migrateNames(migrated))
+        val reparsed = WorldBook.parse(WorldBook.serialize(migrated)).entries.single()
+        assertEquals("Repo-First Coding", reparsed.title)
+        assertEquals(entry.content, reparsed.content)
+        // Validation rejects the heading as a title, accepts the real one.
+        assertTrue(WorldBook.validateEntry(entry).any { it.contains("short real name") })
+        assertTrue(WorldBook.validateEntry(out).none { it.contains("Title") })
+        // Duplicate derived titles dedupe deterministically.
+        val two = WorldBook.migrateNames(WorldBook.Book(entries = listOf(
+            entry, entry.copy(id = "wb_other"))))
+        assertEquals(listOf("Repo-First Coding", "Repo-First Coding 2"),
+            two.entries.map { it.title }.sorted())
+    }
 }

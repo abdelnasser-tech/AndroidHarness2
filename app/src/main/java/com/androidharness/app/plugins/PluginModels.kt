@@ -135,6 +135,13 @@ object PluginIdentity {
             record.checkedAt > 0 -> append(" [update checked]")
             else -> append(" [update not checked]")
         }
+        record.tools.filter { it.state != PluginToolStatus.READY }.forEach { tool ->
+            append(" [tool ").append(tool.name).append(": ").append(tool.state)
+            tool.message.takeIf { it.isNotBlank() }?.let { append(", ").append(it.take(80)) }
+            append(']')
+        }
+        if (record.lastUpdateError.isNotBlank()) append(" [update failed: ")
+            .append(record.lastUpdateError.take(80)).append(']')
         displayRevision(record.remoteRevision)?.let {
             if (it != displayRevision(record)) append(" [remote rev ").append(it.take(12)).append(']')
         }

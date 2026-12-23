@@ -207,19 +207,35 @@ internal object AutoCompaction {
      * messages / a ~353K-token prefix; the first post-fold request
      * hit 3.76% cache with 340,279 uncached tokens. Half-the-trigger
      * sizing optimizes fold frequency and ignores that cold cost,
-     * which scales with the window. 64K tokens of verbatim tail is
-     * still an order of magnitude more than the summary itself, and
-     * the smaller post-fold total leaves more growth room before the
-     * next fold, not less. Smaller windows are unaffected: half the
-     * trigger minus overhead is already below the cap there.
+     * which scales with the window: those 340,279 uncached tokens cost
+     * about $0.0238 at Ember rates, while the 296,721 removed tokens
+     * save only their cache-read price (about $0.00059) per later hit
+     * request, so input price alone needs roughly 39 later hit
+     * requests to repay the cold rebuild, before summary cost. 64K
+     * tokens of verbatim tail is still an order of magnitude more
+     * than the summary itself, and the smaller post-fold total leaves
+     * more growth room before the next fold, not less. Smaller
+     * windows are unaffected: half the trigger minus overhead is
+     * already below the cap there.
      */
     const val MAX_RETAINED_TAIL_TOKENS = 64_000
 
     /**
+     * Absolute cap on the whole post-compaction request (fixed
+     * overhead, summary, and tail), binding when overhead is large
+     * enough that even a capped tail would leave the folded request
+     * oversized. The tail cap above is normally the stricter bound;
+     * this is the outer bound, and the caller's post-fold acceptance
+     * check derives from it.
+     */
+    const val POST_COMPACTION_TARGET_CAP_TOKENS = 160_000
+
+    /**
      * Token budget for the verbatim tail kept after a summary: half
-     * the trigger, minus fixed overhead (system prompt and tool
-     * schemas, resent every round) and the summary allowance, capped
-     * at [MAX_RETAINED_TAIL_TOKENS] because the retained tail is paid
+     * the trigger capped at [POST_COMPACTION_TARGET_CAP_TOKENS],
+     * minus fixed overhead (system prompt and tool schemas, resent
+     * every round) and the summary allowance, capped at
+     * [MAX_RETAINED_TAIL_TOKENS] because the retained tail is paid
      * cold once per fold. [deepen] halves the tail for a repeat or
      * overflow compaction, where the first cut plainly did not leave
      * enough room.
@@ -230,7 +246,7 @@ internal object AutoCompaction {
         summaryAllowanceTokens: Int,
         deepen: Boolean = false,
     ): Int {
-        val postTarget = threshold.coerceAtLeast(1) / 2
+        val postTarget = minOf(threshold.coerceAtLeast(1) / 2, POST_COMPACTION_TARGET_CAP_TOKENS)
         val budget = postTarget - fixedOverheadTokens.coerceAtLeast(0) -
             summaryAllowanceTokens.coerceAtLeast(0)
         val capped = budget.coerceIn(0, MAX_RETAINED_TAIL_TOKENS)

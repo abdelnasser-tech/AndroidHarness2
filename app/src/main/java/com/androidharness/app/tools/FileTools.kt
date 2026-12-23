@@ -598,6 +598,7 @@ class EditFileTool : Tool {
             val replaceAll = args["replace_all"]?.jsonPrimitive?.booleanOrNull ?: false
 
             protectedPathFailure(path)?.let { throw it }
+            // Same secret-path rule as write_file: edit was a bypass.
             SecretPathGuard.failure(path, ctx.workspace.shellRoot?.absolutePath)?.let { throw it }
             val file = ctx.workspace.resolve(path)
             if (!file.exists || !file.isFile) throw ToolFailure("File does not exist: $path")

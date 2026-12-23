@@ -813,4 +813,62 @@ class CacheUsageTest {
         assertTrue(appendOnly, appendOnly.contains("not proven"))
         assertFalse(appendOnly, appendOnly.contains("points at provider"))
     }
+
+    @Test fun `dec 23 warm compaction healthy, folded request problem without restart or expiry blame`() {
+        // Exact device evidence Dec 23, 2026 2:44 AM CST, appVersion 108.
+        val warm = row(650300, 641012, model = "muse-ember-1.1").copy(
+            firstDiff = "compactionWarm", cacheClass = "compaction")
+        assertTrue(cacheProblemKinds(warm).isEmpty())
+        val warmReason = cacheMissReason(warm, force = true)!!
+        assertFalse(warmReason, warmReason.contains("only the shared head"))
+        assertFalse(warmReason, warmReason.contains("evicted"))
+        val folded = row(353579, 13300, model = "muse-ember-1.1").copy(
+            firstDiff = "compaction+msg[0](SYSTEM)+msgCount(694->297)",
+            cacheClass = "main",
+            cacheIdentity = "system=same;tools=same;history=changed;tail=changed;" +
+                "images=same;params=same;routingKey=same;strip=same;wire=same;" +
+                "endpoint=same;model=same;headers=same;keyIdentity=same;" +
+                "retention=sent;idleMin=46;lastMainAgeMin=46;processAgeMin=42;" +
+                "appVersion=108->108;prefixFloorChars=91788;" +
+                "divergenceClass=localMutation;" +
+                "msgMutation=0:textChanged:chars13330->14131:count694->297;" +
+                "keepaliveState=stopped;keepalivePings=0;keepaliveLastHit=0.0;" +
+                "keepaliveStop=newUserTurn;keepaliveChats=1")
+        // Drop from 641,012 is explained by the local fold, not expiry.
+        // The fold itself is the expected cold rebuild, so only the
+        // recorded history mutation beside it is a problem kind; the
+        // compaction kind does not pile onto its own rebuild.
+        assertEquals(listOf("history"),
+            cacheProblemKinds(folded, previousMainCached = 641012))
+        val text = problemCacheCopyText(listOf(warm, folded))!!
+        assertTrue(text.contains("problems on 1 of 2 requests"))
+        assertFalse(text.contains("Request 1"))
+        assertTrue(text.contains("13,300 of 353,579 input tokens cached (3.76% this request)"))
+        assertTrue(text.contains("340,279 not cached: 340,279 uncached, 0 cache write"))
+        assertFalse(text.contains("restart or provider switch"))
+        assertFalse(text.contains("first request since restart"))
+        assertFalse(text.contains("provider expiry"))
+        assertTrue(text.contains("chars13330->14131"))
+        assertTrue(text.contains("keepalivePings=0"))
+    }
+
+    @Test fun `unknown component, dedupe repair, cold keepalive, restart beside fold`() {
+        // An unrecognized component is named unknown, never invented
+        // as a history change; responsesDedupe is a no-op repair.
+        assertEquals(listOf("unknown"), cacheProblemKinds(
+            row(300000, 4084).copy(firstDiff = "someFutureLabel", cacheClass = "main")))
+        assertTrue(cacheProblemKinds(row(300000, 295000).copy(
+            firstDiff = "append(+1)+responsesDedupe(2,5)", cacheClass = "main")).isEmpty())
+        // Keepalive replays the main prefix: cold is a problem, even
+        // though other aux classes are expected cold.
+        assertEquals(listOf("cold"), cacheProblemKinds(
+            row(300000, 0).copy(firstDiff = "none", cacheClass = "keepalive")))
+        assertTrue(cacheProblemKinds(
+            row(5000, 0).copy(cacheClass = "vision")).isEmpty())
+        // A restart label beside a recorded fold does not add the
+        // restart kind on top of the expected cold rebuild.
+        assertEquals(listOf("history"), cacheProblemKinds(row(360000, 0).copy(
+            firstDiff = "firstRequestRestart+compaction+msgCount(694->297)",
+            cacheClass = "main"), previousMainCached = 641012))
+    }
 }

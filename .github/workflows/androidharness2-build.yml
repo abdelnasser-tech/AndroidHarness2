@@ -142,6 +142,9 @@ jobs:
             CERTS=$("${APKSIGNER}" verify --print-certs "${APK}")
             echo "${CERTS}" | grep -iE "SHA-256|Signer"
             echo "${CERTS}" | grep -qiE "SHA-256 digest: [0-9a-f]{64}"
+            # Pinned signer: a different key cannot install over the
+            # delivered app, so fail here instead of on device.
+            echo "${CERTS}" | grep -qi "SHA-256 digest: ade62a2a5fb32585a4bbe2642c3c0aa79d6910e7a49e9d57bef5cfe0bf05aa25"
           fi
           # Cache field names must survive minification into the dex.
           unzip -p "${APK}" 'classes*.dex' > /tmp/ah2-dex.bin
@@ -149,6 +152,14 @@ jobs:
           grep -a -q "prompt_cache_retention" /tmp/ah2-dex.bin
           grep -a -q "safety_identifier" /tmp/ah2-dex.bin
           echo "Dex cache strings present"
+          # arm64-v8a only: any other ABI in the APK fails the gate.
+          LIBS=$(unzip -l "${APK}" 'lib/*' | awk '{print $4}' | grep '^lib/' || true)
+          echo "Native libs:"; echo "${LIBS}"
+          if echo "${LIBS}" | grep -v '^lib/arm64-v8a/' | grep -q .; then
+            echo "::error::Non-arm64-v8a native library present. Failing."
+            exit 1
+          fi
+          echo "${LIBS}" | grep -q '^lib/arm64-v8a/' || { echo "::error::No arm64-v8a libs. Failing."; exit 1; }
       - name: Remove keystore
         if: always()
         run: rm -f signing-keys/app2.keystore
