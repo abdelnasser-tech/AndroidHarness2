@@ -308,6 +308,7 @@ class CachePrefixLoggerTest {
         assertTrue(detail, detail.contains("history=changed"))
         assertTrue(detail, detail.contains("msgMutation=0:textChanged:chars5->33:count2->4"))
         assertTrue(detail, detail.contains("msgTailDistance=2"))
+        assertTrue(detail, detail.contains("tailAdjacentCandidate=1"))
         assertTrue(detail, detail.contains("divergenceClass=localMutation"))
     }
 
@@ -381,7 +382,7 @@ class CachePrefixLoggerTest {
             "system", emptyList(), appended, identity, hashes(),
             inputs("e".repeat(16), "1".repeat(16)), sentAt = 2_000L)
         assertTrue(detail(safetyChanged).contains("safety=changed"))
-        assertTrue(detail(safetyChanged).contains("divergenceClass=paramsChanged"))
+        assertTrue(detail(safetyChanged).contains("divergenceClass=routingChanged"))
         val orderChanged = CachePrefixLogger.snapshot(
             "system", emptyList(), appended, identity, hashes(),
             inputs("2".repeat(16), "f".repeat(16)), sentAt = 2_000L)
@@ -392,8 +393,13 @@ class CachePrefixLoggerTest {
         val roundTrip = CachePrefixLogger.decodePersisted(encoded)!!.second
         assertEquals("e".repeat(16), roundTrip.headersOrderHash)
         assertEquals("f".repeat(16), roundTrip.safetyHash)
-        val legacy = encoded.split("\t").take(12).joinToString("\t")
-        val legacySnap = CachePrefixLogger.decodePersisted(legacy)!!.second
+        // A true pre-safety row: 12 columns and only params/key/strip
+        // in column 8. Dropping column 13 alone would still prove
+        // safety from column 8 under the current format.
+        val legacyParts = encoded.split("\t").take(12).toMutableList()
+        legacyParts[7] = legacyParts[7].split(",").take(3).joinToString(",")
+        val legacySnap = CachePrefixLogger.decodePersisted(
+            legacyParts.joinToString("\t"))!!.second
         val legacyDetail = CachePrefixLogger.identityDetail(
             legacySnap, same, now = 2_000L)!!
         assertTrue(legacyDetail, legacyDetail.contains("safety=unknown"))
@@ -432,11 +438,109 @@ class CachePrefixLoggerTest {
         val decoded = CachePrefixLogger.decodePersisted(
             CachePrefixLogger.encodePersisted("0123456789abcdef", a))!!.second
         assertEquals("d".repeat(16), decoded.safetyHash)
-        val legacyRow = CachePrefixLogger.encodePersisted("0123456789abcdef", a)
-            .replace("," + "d".repeat(16) + "\t", "\t")
+        // Pre-safety row shape: no safety in column 8 or column 13.
+        val legacyParts = CachePrefixLogger.encodePersisted("0123456789abcdef", a)
+            .split("\t").toMutableList()
+        legacyParts[7] = legacyParts[7].split(",").take(3).joinToString(",")
+        legacyParts[12] = legacyParts[12].split(",")
+            .mapIndexed { i, v -> if (i == 1) "" else v }.joinToString(",")
+        val legacyRow = legacyParts.joinToString("\t")
         val legacy = CachePrefixLogger.decodePersisted(legacyRow)!!.second
         assertEquals("", legacy.safetyHash)
         val legacyDetail = CachePrefixLogger.identityDetail(legacy, a)!!
         assertTrue(legacyDetail, legacyDetail.contains("safety=unknown"))
+    }
+
+    @Test fun `safety routing does not mask simultaneous params change`() {
+        val identity = "OPENAI_RESPONSES|https://api.meta.ai/v1|muse-ember-1.1"
+        fun inputs(safety: String) = CachePrefixLogger.RequestIdentity(
+            headersHash = "d".repeat(16), headersOrderHash = "e".repeat(16),
+            safetyHash = safety, metadataUserIdSent = false,
+            retentionSent = true, stripLevel = 0)
+        val base = CachePrefixLogger.snapshot(
+            "system", emptyList(), history(), identity, hashes(),
+            inputs("f".repeat(16)), sentAt = 1_000L)
+        val appended = history() + ChatMessage(Role.USER, "next")
+        // Safety rotation AND a params change together: divergence
+        // names routing (earliest), params field still reads changed
+        // beside it instead of being masked by double-counting.
+        val both = CachePrefixLogger.snapshot(
+            "system", emptyList(), appended, identity,
+            hashes(params = "9".repeat(16)), inputs("1".repeat(16)),
+            sentAt = 2_000L)
+        val detail = CachePrefixLogger.identityDetail(base, both, now = 2_000L)!!
+        assertTrue(detail, detail.contains("safety=changed"))
+        assertTrue(detail, detail.contains("params=changed"))
+        assertTrue(detail, detail.contains("divergenceClass=routingChanged"))
+        assertTrue(detail, detail.contains("metadataUserId=notSent"))
+        // Params alone still classifies paramsChanged.
+        val paramsOnly = CachePrefixLogger.snapshot(
+            "system", emptyList(), appended, identity,
+            hashes(params = "9".repeat(16)), inputs("f".repeat(16)),
+            sentAt = 2_000L)
+        assertTrue(CachePrefixLogger.identityDetail(base, paramsOnly, now = 2_000L)!!
+            .contains("divergenceClass=paramsChanged"))
+    }
+
+    @Test fun `field order and metadata user id identity proven legacy unknown`() {
+        val identity = "ANTHROPIC|https://api.anthropic.com|claude-sonnet-4-6"
+        fun inputs(sent: Boolean) = CachePrefixLogger.RequestIdentity(
+            headersHash = "d".repeat(16), headersOrderHash = "e".repeat(16),
+            safetyHash = "f".repeat(16), metadataUserIdSent = sent,
+            retentionSent = false, stripLevel = 0)
+        fun hashesWith(fieldOrder: String, metadata: String) =
+            CacheDiagnostics.RequestHashes(
+                paramsHash = "a".repeat(16), keyHash = "b".repeat(16),
+                stripHash = "c".repeat(16), safetyHash = "f".repeat(16),
+                fieldOrderHash = fieldOrder, metadataUserIdHash = metadata)
+        val base = CachePrefixLogger.snapshot(
+            "system", emptyList(), history(), identity,
+            hashesWith("1".repeat(16), "2".repeat(16)), inputs(true),
+            sentAt = 1_000L)
+        val appended = history() + ChatMessage(Role.USER, "next")
+        fun detail(current: CachePrefixLogger.Snapshot) =
+            CachePrefixLogger.identityDetail(base, current, now = 2_000L)!!
+        val same = CachePrefixLogger.snapshot(
+            "system", emptyList(), appended, identity,
+            hashesWith("1".repeat(16), "2".repeat(16)), inputs(true),
+            sentAt = 2_000L)
+        assertTrue(detail(same).contains("fieldOrder=same"))
+        assertTrue(detail(same).contains("metadataUserId=same"))
+        assertTrue(detail(same).contains("divergenceClass=appendOnly"))
+        // Serializer reorder: params-class divergence, never appendOnly.
+        val reordered = CachePrefixLogger.snapshot(
+            "system", emptyList(), appended, identity,
+            hashesWith("3".repeat(16), "2".repeat(16)), inputs(true),
+            sentAt = 2_000L)
+        assertTrue(detail(reordered).contains("fieldOrder=changed"))
+        assertTrue(detail(reordered).contains("divergenceClass=paramsChanged"))
+        // metadata.user_id rotation: routing divergence, named field.
+        val rotated = CachePrefixLogger.snapshot(
+            "system", emptyList(), appended, identity,
+            hashesWith("1".repeat(16), "4".repeat(16)), inputs(true),
+            sentAt = 2_000L)
+        assertTrue(detail(rotated).contains("metadataUserId=changed"))
+        assertTrue(detail(rotated).contains("divergenceClass=routingChanged"))
+        // Appearing/disappearing metadata identity diffs too.
+        val dropped = CachePrefixLogger.snapshot(
+            "system", emptyList(), appended, identity,
+            hashesWith("1".repeat(16), "5".repeat(16)), inputs(false),
+            sentAt = 2_000L)
+        assertTrue(detail(dropped).contains("metadataUserId=changed"))
+        // Persisted round-trip keeps both hashes and the sent flag;
+        // a legacy row reads unknown, never same or a false change.
+        val encoded = CachePrefixLogger.encodePersisted("0123456789abcdef", base)
+        val roundTrip = CachePrefixLogger.decodePersisted(encoded)!!.second
+        assertEquals("1".repeat(16), roundTrip.fieldOrderHash)
+        assertEquals("2".repeat(16), roundTrip.metadataUserIdHash)
+        assertEquals(1, roundTrip.metadataUserIdSent)
+        // Pre-field-order row: 12 columns, column 8 ends at safety.
+        val legacyParts = encoded.split("\t").take(12).toMutableList()
+        legacyParts[7] = legacyParts[7].split(",").take(4).joinToString(",")
+        val legacy = CachePrefixLogger.decodePersisted(
+            legacyParts.joinToString("\t"))!!.second
+        val legacyDetail = CachePrefixLogger.identityDetail(legacy, same, now = 2_000L)!!
+        assertTrue(legacyDetail, legacyDetail.contains("fieldOrder=unknown"))
+        assertTrue(legacyDetail, legacyDetail.contains("metadataUserId=unknown"))
     }
 }

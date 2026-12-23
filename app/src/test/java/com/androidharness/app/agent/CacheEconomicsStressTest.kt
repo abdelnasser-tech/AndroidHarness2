@@ -78,7 +78,8 @@ class CacheEconomicsStressTest {
                     continue
                 }
                 run!!
-                // Absolute bound: budget plus exactly one cold ping.
+                // Absolute bound: cold-miss extra plus one worst
+                // cached ping (exactly one cold ping).
                 assertTrue("$tokens/$hit spent ${run.spentUsd} > hard ${run.hardCapUsd}",
                     run.spentUsd <= run.hardCapUsd + 1e-9)
                 if (hit >= 0.50) {
@@ -95,29 +96,30 @@ class CacheEconomicsStressTest {
         }
     }
 
-    @Test fun `full hit coverage is maximal under the budget at default settings`() {
-        // Default base 10m, max 24 pings: last ping at 640m for every
-        // eligible size, spending under budget; budget alone would
-        // allow a 25th ping the ping cap forbids (named, not hidden).
+    @Test fun `worst case bound permits one guaranteed ping per idle period`() {
+        // Strict bound arithmetic: a cold ping costs exactly
+        // coldMissExtra + worstCachedPing, so spent + cold fits the
+        // bound only at spent = 0. One ping per idle period is the
+        // guarantee; coverage beyond that was bought by risking
+        // budget + cold (1.59x the saving at 400k after 19 hits).
         for (tokens in listOf(100_000, 443_820, 850_000)) {
             val run = simulate(tokens, 1.0)!!
-            assertEquals(24, run.pings)
-            assertEquals(640, run.lastPingMinute)
-            assertTrue(run.spentUsd <= run.budgetUsd)
-            val uncapped = simulate(tokens, 1.0, maxPings = 36)!!
-            assertEquals(25, uncapped.pings)
-            assertEquals(670, uncapped.lastPingMinute)
+            assertEquals(1, run.pings)
+            assertEquals(10, run.lastPingMinute)
+            assertTrue(run.spentUsd <= run.hardCapUsd + 1e-9)
+            assertTrue(run.spentUsd < run.coldMissExtraUsd)
         }
-        // Idle span bounds pings; nothing spends after the user returns.
+        // Idle span does not buy more pings under the bound.
         assertEquals(1, simulate(443_820, 1.0, idleMinutes = 10)!!.pings)
-        assertEquals(3, simulate(443_820, 1.0, idleMinutes = 35)!!.pings)
-        assertEquals(22, simulate(443_820, 1.0, idleMinutes = 604)!!.pings)
-        // Duration cap: even a 24h idle stops pinging by 12h.
-        assertTrue(simulate(443_820, 1.0, idleMinutes = 24 * 60)!!.lastPingMinute <= 720)
-        // Larger bases cover the same span with fewer, cheaper pings.
+        assertEquals(1, simulate(443_820, 1.0, idleMinutes = 604)!!.pings)
+        assertEquals(1, simulate(443_820, 1.0, idleMinutes = 24 * 60)!!.pings)
+        // A larger base interval lands the one ping later.
         val base60 = simulate(850_000, 1.0, baseInterval = 60)!!
-        assertEquals(12, base60.pings)
-        assertEquals(720, base60.lastPingMinute)
+        assertEquals(1, base60.pings)
+        assertEquals(60, base60.lastPingMinute)
+        // Backoff coverage arithmetic itself is unchanged; it now
+        // describes spacing the bound no longer lets spend reach.
+        assertEquals(640, CacheKeepalivePolicy.backoffCoverageMinutes(10, 24))
     }
 
     @Test fun `global spend ledger survives record replacement and prunes by window`() {

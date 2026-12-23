@@ -455,34 +455,18 @@ private fun appendPhrase(added: String?, row: UsageEventEntity?): String {
 
 /**
  * Tail-adjacent history divergence beside append growth at a high
- * hit: the first differing message sits within the recent tail of
- * the previous history (where tool results finalize and
- * image-delivery state reconciles) and the count grew. On device
- * msg[312](TOOL) of 319->322 at 96.53% hit (371,060 of 384,386
- * cached, 13,326 uncached) headlined "history change" even though
- * the divergence was 7 messages from the tail and the uncached
- * share is the suffix from there plus the appended batch, not a
- * deep prefix rewrite. A fixed message-count window alone is
- * brittle: msg[341](TOOL) of 350->354 at 98.6% hit (431,220 of
- * 437,348 cached, 6,128 uncached = 1.4% of input) is the same
- * bounded suffix mechanics one message past a last-8 window. The
- * bound is therefore the re-billed share, not the count alone:
- * within the last [TAIL_ADJACENT_MESSAGES] at a 90%+ hit, or
- * within [TAIL_ADJACENT_MESSAGES_WIDE] at a 95%+ hit with the
- * whole uncached share at most 2% of input. Returns (index,
- * previousCount, currentCount) when the components prove that
- * shape, null otherwise. A deep mutation, a shrinking count, a
- * low hit, or a wide divergence with a material uncached share
- * never qualifies.
+ * hit, classified by the single shared predicate in
+ * [CacheDiagnostics.isTailAdjacentHistory] — the same bound the
+ * logger's distance/candidate fields are derived from, so the row
+ * that records a mutation and the report that classifies it cannot
+ * drift apart. Returns (index, previousCount, currentCount) when
+ * the components prove that shape, null otherwise.
  */
-private const val TAIL_ADJACENT_MESSAGES = 8
-private const val TAIL_ADJACENT_MESSAGES_WIDE = 16
-
 private fun tailAdjacentHistory(
     components: List<String>,
     row: UsageEventEntity?,
 ): Triple<Int, Int, Int>? {
-    if (row == null || row.cachedTokens * 100 < row.inputTokens * 90) return null
+    if (row == null) return null
     val index = components.firstNotNullOfOrNull { component ->
         Regex("""msg\[(\d+)]\([A-Z]+\)""").matchEntire(component)
             ?.groupValues?.get(1)?.toIntOrNull()
@@ -492,14 +476,8 @@ private fun tailAdjacentHistory(
     } ?: return null
     val from = counts.groupValues[1].toInt()
     val to = counts.groupValues[2].toInt()
-    if (to <= from) return null
-    val distance = from - index
-    val uncached = row.inputTokens - row.cachedTokens
-    val bounded = distance in 1..TAIL_ADJACENT_MESSAGES ||
-        (distance in 1..TAIL_ADJACENT_MESSAGES_WIDE &&
-            row.cachedTokens * 100 >= row.inputTokens * 95 &&
-            uncached * 50 <= row.inputTokens)
-    if (!bounded) return null
+    if (!CacheDiagnostics.isTailAdjacentHistory(
+            index, from, to, row.cachedTokens, row.inputTokens)) return null
     return Triple(index, from, to)
 }
 

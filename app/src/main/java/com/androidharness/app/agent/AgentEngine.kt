@@ -435,6 +435,9 @@ class AgentEngine(
         headersHash = com.androidharness.app.llm.PromptCachePolicy.headersHash(config),
         headersOrderHash = com.androidharness.app.llm.PromptCachePolicy.headersOrderHash(config),
         safetyHash = com.androidharness.app.llm.PromptCachePolicy.safetyHash(config, options),
+        metadataUserIdSent = config.type ==
+            com.androidharness.app.llm.ProviderType.ANTHROPIC &&
+            com.androidharness.app.llm.PromptCachePolicy.sendsSafetyUserId(config.baseUrl),
         retentionSent = com.androidharness.app.llm.PromptCachePolicy.retentionSent(config, options),
         stripLevel = com.androidharness.app.llm.PromptCachePolicy.effectiveCacheStrip(config, options),
         extraDetail = listOfNotNull(
@@ -886,7 +889,7 @@ class AgentEngine(
                 identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
                 changeLabel = hygieneLabel,
                 hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
-                    config, requestOptions, requestSystemPrompt),
+                    config, requestOptions, requestSystemPrompt, tools),
                 identityInputs = requestIdentity(sessionId, config, requestOptions))
             val prefixDiff = pendingPrefix.label
             runContext.stopRequested.get()?.let { reason ->
@@ -953,7 +956,7 @@ class AgentEngine(
                         "compaction", compactionStep.imageEvictionLabel)
                         .joinToString("+"),
                     hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
-                        config, requestOptions, requestSystemPrompt),
+                        config, requestOptions, requestSystemPrompt, tools),
                     identityInputs = requestIdentity(sessionId, config, requestOptions))
             }
             budget.settle()
@@ -1307,7 +1310,7 @@ class AgentEngine(
                     identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
                     changeLabel = "imageEvicted",
                     hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
-                        config, requestOptions, requestSystemPrompt),
+                        config, requestOptions, requestSystemPrompt, tools),
                     identityInputs = requestIdentity(sessionId, config, requestOptions))
                 failure = requestRound(allowRetries = !managedFallback)
             }
@@ -1335,7 +1338,7 @@ class AgentEngine(
                     identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
                     changeLabel = "imageEvicted",
                     hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
-                        config, requestOptions, requestSystemPrompt),
+                        config, requestOptions, requestSystemPrompt, tools),
                     identityInputs = requestIdentity(sessionId, config, requestOptions))
                 failure = requestRound(allowRetries = !managedFallback)
             }

@@ -115,26 +115,64 @@ class CacheKeepaliveTest {
             economics.worstCachedPingCostUsd, 0.0000001)
         val budget = CacheKeepalivePolicy.maxTotalCostUsd(economics)
         val hardCap = CacheKeepalivePolicy.hardCapUsd(economics)
-        assertEquals(budget + economics.coldPingCostUsd, hardCap, 0.0000001)
-        // The cold cost alone exceeds the cached budget, so the allowance
-        // is explicit: at the most spent the budget check allows, one cold
-        // ping still cannot pass the hard cap.
-        assertTrue(economics.coldPingCostUsd > budget)
-        val maxSpent = budget - economics.cachedPingCostUsd
-        assertTrue(maxSpent + economics.coldPingCostUsd <= hardCap)
+        // Worst-case bound: cold-miss extra plus one worst cached
+        // ping, which is exactly one cold ping. The old cap
+        // (budget + cold) let a streak spend the budget and then pay
+        // cold on top.
+        assertEquals(economics.coldMissExtraUsd + economics.worstCachedPingCostUsd,
+            hardCap, 0.0000001)
+        assertEquals(economics.coldPingCostUsd, hardCap, 0.0000001)
+        assertTrue(hardCap < budget + economics.coldPingCostUsd)
+        // First ping: spent 0 + cold reserve fits the bound exactly.
         assertTrue(CacheKeepalivePolicy.shouldContinue(
-            1, 24, 0L, 1_000L, maxSpent, economics.cachedPingCostUsd, budget,
+            0, 24, 0L, 1_000L, 0.0, economics.cachedPingCostUsd, budget,
             worstCaseNextPingCostUsd = economics.coldPingCostUsd, hardCapUsd = hardCap))
-        // A tighter hard cap binds on the reserve even when the cached
-        // budget check would pass.
+        // After one cached ping, a second ping's worst case breaks
+        // the bound however likely a hit is: refused, named hard cap.
+        val afterOne = economics.cachedPingCostUsd
         assertFalse(CacheKeepalivePolicy.shouldContinue(
-            1, 24, 0L, 1_000L, 0.0, economics.cachedPingCostUsd, budget,
+            1, 24, 0L, 1_000L, afterOne, economics.cachedPingCostUsd, budget,
+            worstCaseNextPingCostUsd = economics.coldPingCostUsd, hardCapUsd = hardCap))
+        assertTrue(CacheKeepalivePolicy.shouldContinueReason(
+            1, 24, 0L, 1_000L, afterOne, economics.cachedPingCostUsd, budget,
+            worstCaseNextPingCostUsd = economics.coldPingCostUsd,
+            hardCapUsd = hardCap)!!.contains("hard cost cap"))
+        // A tighter hard cap binds on the reserve even at spent 0.
+        assertFalse(CacheKeepalivePolicy.shouldContinue(
+            0, 24, 0L, 1_000L, 0.0, economics.cachedPingCostUsd, budget,
             worstCaseNextPingCostUsd = economics.coldPingCostUsd,
             hardCapUsd = economics.coldPingCostUsd - 0.001))
-        // Past the cached budget no ping runs, reserve or not.
+    }
+
+    @Test
+    fun `worst case bound arithmetic at 400k ember tokens`() {
+        // Gemini review fixture: 400,000 tokens, cached $0.002/1M,
+        // uncached $0.07/1M, output $0.35/1M, max output 128.
+        val economics = CacheKeepalivePolicy.economics(
+            "muse-ember-1.1", 400_000, maxOutputTokens = 128)!!
+        assertEquals(0.00080026, economics.cachedPingCostUsd, 1e-8)
+        assertEquals(0.02720870, economics.coldMissExtraUsd, 1e-8)
+        assertEquals(0.00084506, economics.worstCachedPingCostUsd, 1e-8)
+        assertEquals(0.02805376, economics.coldPingCostUsd, 1e-8)
+        val hardCap = CacheKeepalivePolicy.hardCapUsd(economics)
+        assertEquals(0.02805376, hardCap, 1e-8)
+        // The old shape: 19 cached pings then an unexpected cold
+        // ping totalled $0.0433, 1.59x the cold-miss extra.
+        val oldTotal = 19 * economics.cachedPingCostUsd + economics.coldPingCostUsd
+        assertEquals(0.04325862, oldTotal, 1e-8)
+        assertTrue(oldTotal > economics.coldMissExtraUsd * 1.5)
+        // Under the bound that streak can never form: ping 2 is
+        // already refused because spent + cold would exceed
+        // extra + one worst cached ping.
+        val budget = CacheKeepalivePolicy.maxTotalCostUsd(economics)
+        assertTrue(economics.cachedPingCostUsd + economics.coldPingCostUsd > hardCap)
         assertFalse(CacheKeepalivePolicy.shouldContinue(
-            1, 24, 0L, 1_000L, budget, economics.cachedPingCostUsd, budget,
-            worstCaseNextPingCostUsd = economics.coldPingCostUsd, hardCapUsd = hardCap))
+            1, 24, 0L, 1_000L, economics.cachedPingCostUsd,
+            economics.cachedPingCostUsd, budget,
+            worstCaseNextPingCostUsd = economics.coldPingCostUsd,
+            hardCapUsd = hardCap))
+        // And any single ping's worst case is within the bound.
+        assertTrue(economics.coldPingCostUsd <= hardCap + 1e-12)
     }
 
     @Test

@@ -61,6 +61,8 @@ object CachePrefixLogger {
         val headersHash: String = "",
         val headersOrderHash: String = "",
         val safetyHash: String = "",
+        /** True only on the Anthropic wire to an origin that receives metadata.user_id. */
+        val metadataUserIdSent: Boolean? = null,
         val retentionSent: Boolean? = null,
         val stripLevel: Int = -1,
         val keyIdentityHash: String = "",
@@ -127,10 +129,14 @@ object CachePrefixLogger {
         /** Hash of sent header order / safety identifier; empty = legacy unknown. */
         val headersOrderHash: String = "",
         val safetyHash: String = "",
+        /** 1 metadata.user_id sent, 0 not sent, -1 legacy unknown. */
+        val metadataUserIdSent: Int = -1,
     ) {
         val paramsHash: String get() = requestHashes.paramsHash
         val keyHash: String get() = requestHashes.keyHash
         val stripHash: String get() = requestHashes.stripHash
+        val fieldOrderHash: String get() = requestHashes.fieldOrderHash
+        val metadataUserIdHash: String get() = requestHashes.metadataUserIdHash
     }
 
     /**
@@ -233,7 +239,8 @@ object CachePrefixLogger {
             snap.messageHashes.take(2000).joinToString(","),
             snap.systemHash,
             snap.toolHashes.take(2000).joinToString(","),
-            listOf(snap.paramsHash, snap.keyHash, snap.stripHash, snap.safetyHash).joinToString(","),
+            listOf(snap.paramsHash, snap.keyHash, snap.stripHash, snap.safetyHash,
+                snap.fieldOrderHash, snap.metadataUserIdHash).joinToString(","),
             listOf(
                 snap.sentAt.toString(), snap.appVersionCode.toString(), snap.tailHash,
                 snap.tailCount.toString(), snap.tailChars.toString(), snap.headersHash,
@@ -244,7 +251,8 @@ object CachePrefixLogger {
             snap.wireMessageHashes.take(2000).joinToString(","),
             snap.messageMeta.take(2000).joinToString(","),
             snap.prefixFloorChars.toString(),
-            listOf(snap.headersOrderHash, snap.safetyHash).joinToString(","),
+            listOf(snap.headersOrderHash, snap.safetyHash,
+                snap.metadataUserIdSent.toString()).joinToString(","),
         ).joinToString("\t")
 
     /**
@@ -269,6 +277,8 @@ object CachePrefixLogger {
                 keyHash = fields.getOrElse(1) { "" },
                 stripHash = fields.getOrElse(2) { "" },
                 safetyHash = fields.getOrElse(3) { "" },
+                fieldOrderHash = fields.getOrElse(4) { "" },
+                metadataUserIdHash = fields.getOrElse(5) { "" },
             ).sanitized()
         } else {
             CacheDiagnostics.RequestHashes()
@@ -313,10 +323,18 @@ object CachePrefixLogger {
                 parts[12].split(",").getOrNull(0)
                     ?.takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty()
             } else "",
-            safetyHash = if (parts.size >= 13) {
+            // Column 13 carries the identity-input safety hash; rows
+            // written before it (or with it blank) fall back to the
+            // request-hashes safety hash in column 8, which is the
+            // same value from diagnosticHashes.
+            safetyHash = (if (parts.size >= 13) {
                 parts[12].split(",").getOrNull(1)
                     ?.takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty()
-            } else "",
+            } else "").ifEmpty { hashes.safetyHash },
+            metadataUserIdSent = if (parts.size >= 13) {
+                parts[12].split(",").getOrNull(2)?.toIntOrNull()
+                    ?.takeIf { it in -1..1 } ?: -1
+            } else -1,
         )
     }
 
@@ -969,8 +987,17 @@ object CachePrefixLogger {
                 tools.sumOf { it.name.length + it.description.length + it.parametersJson.toString().length },
             headersOrderHash = identityInputs.headersOrderHash
                 .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty(),
+            // Identity-input hash wins; diagnosticHashes carries the
+            // same value, so a caller that supplied only hashes still
+            // proves safety same/changed instead of reading unknown.
             safetyHash = identityInputs.safetyHash
-                .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty(),
+                .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }
+                ?: hashes.sanitized().safetyHash,
+            metadataUserIdSent = when (identityInputs.metadataUserIdSent) {
+                true -> 1
+                false -> 0
+                null -> -1
+            },
         )
     }
 
@@ -1126,7 +1153,11 @@ object CachePrefixLogger {
                 // rewrite. On device msg[312](TOOL) of 319 read as a
                 // headline history change at 96.53% hit with no way
                 // to tell tail-adjacent from deep.
-                ";msgTailDistance=${previousHistory.size - index}"
+                ";msgTailDistance=" +
+                CacheDiagnostics.tailDistance(previousHistory.size, index) +
+                ";tailAdjacentCandidate=" +
+                if (CacheDiagnostics.isTailAdjacentCandidate(
+                        index, previousHistory.size, currentHistory.size)) 1 else 0
         }
         val images = when {
             previous == null || previous.sentAt <= 0L -> "unknown"
@@ -1137,6 +1168,14 @@ object CachePrefixLogger {
             1 -> "sent"
             0 -> "notSent"
             else -> "unknown"
+        }
+        val metadataUserIdState = when {
+            previous == null || previous.metadataUserIdSent < 0 ||
+                current.metadataUserIdSent < 0 -> "unknown"
+            previous.metadataUserIdSent == 0 &&
+                current.metadataUserIdSent == 0 -> "notSent"
+            previous.metadataUserIdSent != current.metadataUserIdSent -> "changed"
+            else -> state(previous.metadataUserIdHash, current.metadataUserIdHash)
         }
         val fields = mutableListOf(
             "system=${state(previous?.systemHash.orEmpty(), current.systemHash)}",
@@ -1155,6 +1194,8 @@ object CachePrefixLogger {
             "headers=${state(previous?.headersHash.orEmpty(), current.headersHash)}",
             "headersOrder=${state(previous?.headersOrderHash.orEmpty(), current.headersOrderHash)}",
             "safety=${state(previous?.safetyHash.orEmpty(), current.safetyHash)}",
+            "fieldOrder=${state(previous?.fieldOrderHash.orEmpty(), current.fieldOrderHash)}",
+            "metadataUserId=$metadataUserIdState",
             "keyIdentity=${state(previous?.keyIdentityHash.orEmpty(), current.keyIdentityHash)}",
             "retention=$retention",
         )
@@ -1181,10 +1222,15 @@ object CachePrefixLogger {
         val toolsState = state(previous?.toolsHash.orEmpty(), current.toolsHash)
         val systemState = state(previous?.systemHash.orEmpty(), current.systemHash)
         val tailState = state(previous?.tailHash.orEmpty(), current.tailHash)
+        // Safety identity is routing only: it used to also count as
+        // paramsChanged, so a simultaneous params change was masked
+        // behind routingChanged with no field naming it. The params
+        // field itself still reads changed beside it.
         val routingChanged = listOf(
             state(previous?.keyHash.orEmpty(), current.keyHash),
             state(previous?.keyIdentityHash.orEmpty(), current.keyIdentityHash),
             state(previous?.safetyHash.orEmpty(), current.safetyHash),
+            metadataUserIdState,
             if (previous == null || previous.stripLevel < 0 || current.stripLevel < 0) {
                 state(previous?.stripHash.orEmpty(), current.stripHash)
             } else if (previous.stripLevel == current.stripLevel) "same" else "changed",
@@ -1198,7 +1244,7 @@ object CachePrefixLogger {
             state(previous?.paramsHash.orEmpty(), current.paramsHash),
             state(previous?.headersHash.orEmpty(), current.headersHash),
             state(previous?.headersOrderHash.orEmpty(), current.headersOrderHash),
-            state(previous?.safetyHash.orEmpty(), current.safetyHash),
+            state(previous?.fieldOrderHash.orEmpty(), current.fieldOrderHash),
         ).any { it == "changed" }
         fields += "tailEffect=" + when (tailState) {
             "changed" -> "ephemeralTailOnly"
