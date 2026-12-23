@@ -1630,8 +1630,7 @@ class AgentEngine(
             enabledSkillNames = selectedSkillStore.enabled().map { it.name },
             skillCatalogHash = FrozenSystemCache.sha256(selectedSkillStore.catalog()),
             projectConfigHash = FrozenSystemCache.sha256(
-                projectConfig.prompt(runContext.agent) + projectConfig.autoLoad.joinToString(",") +
-                    projectConfig.memory.toString() + projectConfig.permissions.toSortedMap().toString()),
+                projectConfig.prompt(runContext.agent) + projectConfig.autoLoad.joinToString(",")),
             repoMapEnabled = repoMapEnabled,
             memoryAllowed = conversation.personalizationEnabled,
             workspaceDisplayPath = workspace.displayPath,

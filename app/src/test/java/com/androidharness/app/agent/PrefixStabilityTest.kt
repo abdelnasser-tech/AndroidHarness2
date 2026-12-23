@@ -40,7 +40,7 @@ class PrefixStabilityTest {
         val subagentsOff = PrefixSettings.from(AppSettings().copy(subagentsEnabled = false))
         assertEquals(base.hashInput(), subagentsOff.hashInput())
         val deferOff = PrefixSettings.from(AppSettings().copy(deferTools = false))
-        assertFalse(base.hashInput() == deferOff.hashInput())
+        assertEquals(base.hashInput(), deferOff.hashInput())
         val cavemanInstalled = PrefixSettings.from(AppSettings().copy(cavemanInstalled = true))
         assertEquals(base.hashInput(), cavemanInstalled.hashInput())
         val unrelated = PrefixSettings.from(AppSettings().copy(streamStallTimeoutSeconds = 7))

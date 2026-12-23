@@ -105,13 +105,14 @@ class FrozenSystemCache(
     // content still reaches the model through tail/harness-context
     // appends or the next process/session. Intentional inputs (settings,
     // conversation, pinned instructions, enabled skills) still rebuild.
-    private val pinned = object : LinkedHashMap<String, Pair<SystemKeyInputs, String>>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<SystemKeyInputs, String>>) =
+    private data class Pinned(val inputs: SystemKeyInputs, val text: String, val key: String)
+    private val pinned = object : LinkedHashMap<String, Pinned>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pinned>) =
             size > maxSessions
     }
 
-    private fun blankVolatile(inputs: SystemKeyInputs): SystemKeyInputs =
-        inputs.copy(
+    private fun blankVolatile(inputs: SystemKeyInputs): SystemKeyInputs {
+        val base = inputs.copy(
             bodiesHash = "",
             worldBookSystemHash = "",
             skillCatalogHash = "",
@@ -127,7 +128,26 @@ class FrozenSystemCache(
             // still read current state.
             enabledSkillNames = emptyList(),
             cavemanInstalled = false,
+            // Template bumps ship with app updates. Existing sessions
+            // keep exact bytes and routing across update; new sessions
+            // and intentional rebuilds adopt the new template.
+            templateVersion = "",
         )
+        // Inputs that never enter this kind's system text must not
+        // rebuild it. Chat text ignores caveman, pinned instructions,
+        // skills, project config, repo map, and workspace path. Code
+        // text ignores search depth and image frequency.
+        return if (inputs.isChat) base.copy(
+            cavemanIntensity = "",
+            cavemanWenyan = false,
+            pinnedInstructions = "",
+            repoMapEnabled = false,
+            workspaceDisplayPath = "",
+        ) else base.copy(
+            searchDepth = "",
+            imageFrequency = "",
+        )
+    }
 
     private fun volatileOnlyChange(a: SystemKeyInputs, b: SystemKeyInputs): Boolean =
         blankVolatile(a) == blankVolatile(b)
@@ -165,13 +185,31 @@ class FrozenSystemCache(
         inputs: SystemKeyInputs,
         build: suspend () -> String,
     ): String {
-        synchronized(lock) {
-            pinned[sessionId]?.takeIf { volatileOnlyChange(it.first, inputs) }
-                ?.let { return it.second }
+        val pinnedHit = synchronized(lock) {
+            pinned[sessionId]?.takeIf { volatileOnlyChange(it.inputs, inputs) }
+        }
+        if (pinnedHit != null) {
+            if (dir != null) withContext(Dispatchers.IO) {
+                // Refresh last-used on every serve path so a deferral
+                // hit migrates the record and prune protection follows
+                // the bytes actually served.
+                writeLastUsed(sessionId, pinnedHit.key, inputs)
+            }
+            return pinnedHit.text
         }
         val key = buildKey(inputs)
         val expectedGeneration = generation(sessionId)
-        synchronized(lock) { entries[sessionId]?.get(key)?.let { pinned[sessionId] = inputs to it; return it } }
+        val memoryHit = synchronized(lock) {
+            entries[sessionId]?.get(key)?.also {
+                pinned[sessionId] = Pinned(inputs, it, key)
+            }
+        }
+        if (memoryHit != null) {
+            if (dir != null) withContext(Dispatchers.IO) {
+                writeLastUsed(sessionId, key, inputs)
+            }
+            return memoryHit
+        }
 
         if (dir != null) {
             val fromDisk = withContext(Dispatchers.IO) {
@@ -184,12 +222,17 @@ class FrozenSystemCache(
                     // system section (6->5 on device) and re-billing a
                     // 350k-token prefix. When the last-used entry's
                     // non-volatile key matches, serve its exact bytes;
-                    // intentional and template changes still rebuild.
-                    ?: readLastUsed(sessionDir(dir, sessionId))
+                    // intentional changes still rebuild.
+                    ?: readLastUsed(sessionDir(dir, sessionId), inputs.isChat)
                         ?.takeIf { it.kind == inputs.isChat &&
-                            (it.nonVolatileKey == nonVolatileKey(inputs) ||
+                            (it.nonVolatileKey == null ||
+                                it.nonVolatileKey == nonVolatileKey(inputs) ||
                                 it.nonVolatileKey == legacyNonVolatileKey(inputs)) }
-                        ?.let { readDisk(sessionId, it.key) }
+                        ?.let { lastUsed ->
+                            readDisk(sessionId, lastUsed.key)?.also {
+                                writeLastUsed(sessionId, lastUsed.key, inputs)
+                            }
+                        }
             }
             if (fromDisk != null && generationCurrent(sessionId, expectedGeneration)) {
                 synchronized(lock) {
@@ -197,7 +240,7 @@ class FrozenSystemCache(
                     byKey[key]?.let { return it }
                     byKey[key] = fromDisk
                     trimMemory(byKey)
-                    pinned[sessionId] = inputs to fromDisk
+                    pinned[sessionId] = Pinned(inputs, fromDisk, key)
                 }
                 return fromDisk
             }
@@ -215,7 +258,7 @@ class FrozenSystemCache(
             byKey[key] = text
             trimMemory(byKey)
             text
-        } ?: return text.also { synchronized(lock) { pinned[sessionId] = inputs to it } }
+        } ?: return text.also { synchronized(lock) { pinned[sessionId] = Pinned(inputs, it, key) } }
         if (winner === text && dir != null) {
             withContext(Dispatchers.IO) {
                 writeDisk(sessionId, key, text, expectedGeneration)
@@ -224,7 +267,7 @@ class FrozenSystemCache(
                 }
             }
         }
-        synchronized(lock) { pinned[sessionId] = inputs to winner }
+        synchronized(lock) { pinned[sessionId] = Pinned(inputs, winner, key) }
         return winner
     }
 
@@ -243,7 +286,7 @@ class FrozenSystemCache(
         }
         return withContext(Dispatchers.IO) {
             val session = sessionDir(root, sessionId)
-            val lastUsed = readLastUsed(session)
+            val lastUsed = readLastUsed(session, isChat)
             if (lastUsed != null) {
                 if (lastUsed.kind != isChat) return@withContext null
                 readDisk(sessionId, lastUsed.key)?.let { return@withContext it }
@@ -285,7 +328,7 @@ class FrozenSystemCache(
         synchronized(lock) {
             entries[sessionId]?.values?.firstOrNull { sha256(it).startsWith(hashPrefix) }
                 ?.let { return it }
-            pinned[sessionId]?.second?.takeIf { sha256(it).startsWith(hashPrefix) }
+            pinned[sessionId]?.text?.takeIf { sha256(it).startsWith(hashPrefix) }
                 ?.let { return it }
         }
         val root = dir ?: return null
@@ -329,7 +372,7 @@ class FrozenSystemCache(
             if (!from.isDirectory || to.exists()) return@runCatching entries.containsKey(toId)
             to.mkdirs()
             var copied = false
-            from.listFiles()?.filter { ENTRY_NAME.matches(it.name) || it.name == LAST_USED_NAME }
+            from.listFiles()?.filter { ENTRY_NAME.matches(it.name) || it.name.startsWith("last-used") }
                 ?.forEach { src ->
                     val dst = File(to, src.name)
                     if (!dst.exists()) { src.copyTo(dst); copied = true }
@@ -402,9 +445,16 @@ class FrozenSystemCache(
 
     private data class LastUsed(val key: String, val kind: Boolean, val nonVolatileKey: String?)
 
+    private fun lastUsedName(isChat: Boolean): String =
+        if (isChat) "last-used-chat.txt" else "last-used-code.txt"
+
     /** Last-used entry key, kind, and non-volatile key (v2 records). */
-    private fun readLastUsed(session: File): LastUsed? = runCatching {
-        val parts = File(session, LAST_USED_NAME).readText(Charsets.US_ASCII).trim().split(' ')
+    private fun readLastUsed(session: File, isChat: Boolean? = null): LastUsed? = runCatching {
+        val file = listOfNotNull(
+            isChat?.let { File(session, lastUsedName(it)) },
+            File(session, LAST_USED_NAME),
+        ).firstOrNull { it.isFile } ?: return null
+        val parts = file.readText(Charsets.US_ASCII).trim().split(' ')
         if (parts.size !in 2..3 || !parts[0].matches(Regex("[0-9a-f]{64}"))) return null
         val kind = when (parts[1]) {
             "chat" -> true
@@ -424,8 +474,8 @@ class FrozenSystemCache(
             // at a file that does not exist.
             if (!entryFile(root, sessionId, key).isFile) return
             session.mkdirs()
-            val target = File(session, LAST_USED_NAME)
-            val tmp = File(session, "$LAST_USED_NAME.tmp-${System.nanoTime()}")
+            val target = File(session, lastUsedName(inputs.isChat))
+            val tmp = File(session, "${target.name}.tmp-${System.nanoTime()}")
             try {
                 tmp.writeText("$key ${if (inputs.isChat) "chat" else "code"} ${nonVolatileKey(inputs)}\n",
                     Charsets.US_ASCII)
@@ -488,6 +538,12 @@ class FrozenSystemCache(
 
     /** Bounded eviction. Caller holds [lock]. [keep] is never evicted. */
     private fun pruneDisk(root: File, keep: File) {
+        val protected = sessionDirs(root).flatMap { session ->
+            listOf(true, false).mapNotNull { kind ->
+                readLastUsed(session, kind)?.let { File(session, "${it.key}.frozen") }
+            }
+        }.map { it.absolutePath }.toSet() + keep.absolutePath
+        fun isProtected(file: File): Boolean = file.absolutePath in protected
         // Stale temp files from a process death mid-write.
         sessionDirs(root).forEach { session ->
             session.listFiles()?.filter { it.name.contains(".tmp-") }?.forEach { it.delete() }
@@ -496,7 +552,7 @@ class FrozenSystemCache(
         sessionDirs(root).forEach { session ->
             val files = entryFiles(session).sortedBy { it.lastModified() }.toMutableList()
             while (files.size > maxEntriesPerSession) {
-                val victim = files.firstOrNull { it != keep } ?: break
+                val victim = files.firstOrNull { !isProtected(it) } ?: break
                 victim.delete()
                 files.remove(victim)
             }
@@ -505,7 +561,7 @@ class FrozenSystemCache(
         var sessions = sessionDirs(root)
         while (sessions.size > maxSessions) {
             val victim = sessions
-                .filter { keep.parentFile != it }
+                .filter { session -> entryFiles(session).none { isProtected(it) } }
                 .minByOrNull { session -> entryFiles(session).maxOfOrNull { it.lastModified() } ?: session.lastModified() }
                 ?: break
             victim.deleteRecursively()
@@ -515,7 +571,7 @@ class FrozenSystemCache(
         while (true) {
             val files = sessionDirs(root).flatMap { entryFiles(it) }
             if (files.sumOf { it.length() } <= maxTotalBytes) break
-            val victim = files.filter { it != keep }.minByOrNull { it.lastModified() } ?: break
+            val victim = files.filter { !isProtected(it) }.minByOrNull { it.lastModified() } ?: break
             victim.delete()
         }
         sessionDirs(root).forEach { session ->
@@ -536,7 +592,8 @@ class FrozenSystemCache(
         /**
          * Frozen prompt template version, passed in SystemKeyInputs.
          * Bump on any change to the frozen system text or its section
-         * structure so updates rebuild exactly once.
+         * structure. Existing sessions defer the bump and keep exact
+         * bytes across update; new sessions adopt it.
          */
         const val TEMPLATE_VERSION = "3"
 

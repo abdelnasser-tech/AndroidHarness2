@@ -577,7 +577,7 @@ class FrozenSystemCacheTest {
     }
 
     @Test
-    fun `volatile change while away defers across restart, template change rebuilds`() = runBlocking {
+    fun `volatile and template change while away defer across restart`() = runBlocking {
         val dir = Files.createTempDirectory("frozen-restart-defer").toFile()
         val first = FrozenSystemCache(dir)
         assertEquals("one", first.getOrBuild("s1",
@@ -595,11 +595,18 @@ class FrozenSystemCacheTest {
                     enabledSkillNames = listOf("new-skill"),
                     cavemanInstalled = true)) { builds++; "two" })
         assertEquals(0, builds)
-        // An app update that changes the prompt template rebuilds once.
-        assertEquals("three", restarted.getOrBuild("s1",
+        // An app update that changes the prompt template defers for
+        // the existing session, keeping bytes and routing stable.
+        assertEquals("one", restarted.getOrBuild("s1",
             inputs(bodiesHash = "h2", templateVersion = "3")) { builds++; "three" })
-        assertEquals(1, builds)
-        // An intentional input change also rebuilds after restart.
+        assertEquals(0, builds)
+        // Code-irrelevant search and image settings also defer.
+        assertEquals("one", restarted.getOrBuild("s1",
+            inputs(bodiesHash = "h2", templateVersion = "3")
+                .copy(searchDepth = "DEEP", imageFrequency = "ALWAYS")) { builds++; "three" })
+        assertEquals(0, builds)
+        // An intentional input change rebuilds after restart and
+        // adopts the new template once.
         val restartedAgain = FrozenSystemCache(dir)
         assertEquals("four", restartedAgain.getOrBuild("s1",
             inputs(bodiesHash = "h2", pinned = "x", templateVersion = "3")) { "four" })
