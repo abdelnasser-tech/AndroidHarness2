@@ -2,7 +2,6 @@ package com.androidharness.app
 
 import android.app.Application
 import android.content.Context
-import android.webkit.WebView
 import androidx.compose.foundation.ComposeFoundationFlags
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.room.Room
@@ -23,7 +22,6 @@ import com.androidharness.app.llm.effectiveApiKey
 import com.androidharness.app.tools.ToolRegistry
 import com.androidharness.app.workspace.WorkspaceManager
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.combine
@@ -33,20 +31,12 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-/**
- * Last-resort handler for fire-and-forget IO work: a background failure
- * (disk, network, environment repair) must be logged, never crash the
- * process. Cancellation is not a failure and stays silent.
- */
-private val unmanagedIoExceptionHandler = CoroutineExceptionHandler { _, e ->
-    if (e !is CancellationException) {
-        android.util.Log.e("HarnessApp", "unmanaged IO coroutine failed", e)
-    }
-}
+// Fire-and-forget IO scopes all come from BackgroundWork: supervised,
+// logged, and recorded so env_status can surface failures instead of
+// them existing only in logcat.
 
 class HarnessApp : Application() {
-    private val memoryScope = kotlinx.coroutines.CoroutineScope(
-        SupervisorJob() + Dispatchers.IO + unmanagedIoExceptionHandler)
+    private val memoryScope = BackgroundWork.ioScope("app")
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         com.androidharness.app.local.GpuDeliveryFactory.attach(this)
@@ -57,9 +47,19 @@ class HarnessApp : Application() {
     @OptIn(ExperimentalFoundationApi::class)
     override fun onCreate() {
         super.onCreate()
-        // Paused LazyColumn prefetch crashes in LayoutNode.onChildRemoved when chat items change.
+        // Paused LazyColumn prefetch crashes when chat items change
+        // (LayoutNode.onChildRemoved). The original crash (b/469669851)
+        // was fixed in Compose 1.10.1 / BOM 2026.01.01, but BOM
+        // 2026.08.00 (Compose 1.12, current) has a fresh pausable-prefetch
+        // crash report (b/578128208) with this flag as the workaround, and
+        // 1.13 removes the flag entirely. Recheck when bumping past
+        // BOM 2026.08.00: remove only with a device scroll test of a long
+        // chat, or when the flag disappears upstream.
         ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled = false
-        WebView.enableSlowWholeDocumentDraw()
+        // WebView.enableSlowWholeDocumentDraw() is deliberately NOT called
+        // here: only the browser screenshot path needs whole-document
+        // draw, and BrowserController enables it before creating its
+        // WebView. Artifact/preview WebViews never pay for it.
         // Before any workspace is resolved, so no tool ever sees a filtered shared-storage tree.
         com.androidharness.app.data.env.StorageGate.install(packageName,
             granted = { com.androidharness.app.data.env.StorageAccess.isGranted(this) })
@@ -127,9 +127,8 @@ class HarnessApp : Application() {
 }
 
 class AppContainer(val appContext: Context) {
-    /** Shared scope for unmanaged IO work, guarded by [unmanagedIoExceptionHandler]. */
-    private val ioScope = kotlinx.coroutines.CoroutineScope(
-        SupervisorJob() + Dispatchers.IO + unmanagedIoExceptionHandler)
+    /** Shared scope for unmanaged IO work, supervised by [BackgroundWork]. */
+    private val ioScope = BackgroundWork.ioScope("container")
 
     /** Deep-link channel: run-result notifications deliver a session id here. */
     val pendingSessionId = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
@@ -297,6 +296,15 @@ class AppContainer(val appContext: Context) {
                 val currentSettings = runCatching { settings.settings.first() }.getOrNull()
                 fun runsActive() = runManager.runningSessionIds.value.isNotEmpty() ||
                     runManager.subagents.runs.value.any { it.status.active }
+                // Large auto-downloads defer on metered networks (see
+                // ManagedComponentAutoUpdate). Unknown network state
+                // counts as metered: deferring is recoverable, spending
+                // a capped plan is not.
+                val metered = runCatching {
+                    val cm = appContext.getSystemService(android.net.ConnectivityManager::class.java)
+                    val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+                    caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true
+                }.getOrDefault(true)
 
                 // CodeGraph: check on the throttle either way (badge), then
                 // install automatically when allowed and an update exists.
@@ -306,15 +314,30 @@ class AppContainer(val appContext: Context) {
                     // Timestamp before the attempt: failures wait out the
                     // throttle instead of looping on every foreground.
                     prefs.edit().putLong("codeGraphCheck", now).apply()
-                    val checked = runCatching { codeGraph.checkForUpdates() }.getOrNull()
+                    val checked = runCatching { codeGraph.checkForUpdates() }
+                        .onFailure { BackgroundWork.record("codegraph", it) }.getOrNull()
                     if (checked != null && checked.updateAvailable &&
+                        currentSettings?.codeGraphAutoUpdate == true && metered) {
+                        // Do not consume the throttle on a deferral: the
+                        // next foreground on an unmetered network retries.
+                        prefs.edit().putLong("codeGraphCheck", 0).apply()
+                        BackgroundWork.record("codegraph",
+                            "update to ${checked.latest ?: "latest"} deferred: metered network, ~170 MB download waits for unmetered")
+                    } else if (checked != null && checked.updateAvailable &&
                         policy.allowed(
                             installed = true,
                             autoUpdateEnabled = currentSettings?.codeGraphAutoUpdate == true,
                             busy = codeGraph.state.value.busy,
                             runsActive = runsActive(),
+                            meteredNetwork = metered,
                         )) {
-                        runCatching { codeGraph.installOrUpdate() }
+                        val result = runCatching { codeGraph.installOrUpdate() }
+                            .onFailure { BackgroundWork.record("codegraph", it) }.getOrNull()
+                        if (result?.failed == true) {
+                            BackgroundWork.record("codegraph", result.message ?: "install failed")
+                        } else if (result != null) {
+                            BackgroundWork.clear("codegraph")
+                        }
                     }
                 }
 
@@ -330,13 +353,21 @@ class AppContainer(val appContext: Context) {
                             busy = false, runsActive = runsActive(),
                             lastAttemptMs = prefs.getLong("jadxAutoUpdate", 0),
                             nowMs = now,
+                            meteredNetwork = metered,
                         )) {
                         prefs.edit().putLong("jadxAutoUpdate", now).apply()
                         runCatching { jadx.autoUpdateIfAvailable() }
-                    } else if (!autoUpdate && predatesPin && !runsActive() &&
+                            .onFailure { BackgroundWork.record("jadx", it) }
+                            .onSuccess { BackgroundWork.clear("jadx") }
+                    } else if (!autoUpdate && predatesPin && !runsActive() && !metered &&
                         now - prefs.getLong("jadxConverge", 0) >= policy.INTERVAL_MS) {
                         prefs.edit().putLong("jadxConverge", now).apply()
                         runCatching { jadx.installOrUpdate(useLatestRelease = false) }
+                            .onFailure { BackgroundWork.record("jadx", it) }
+                            .onSuccess { BackgroundWork.clear("jadx") }
+                    } else if (metered && (autoUpdate || predatesPin)) {
+                        BackgroundWork.record("jadx",
+                            "update deferred: metered network, download waits for unmetered")
                     }
                 }
 
@@ -356,9 +387,12 @@ class AppContainer(val appContext: Context) {
                         runsActive = runsActive(),
                         lastAttemptMs = prefs.getLong("gpuConverge", 0),
                         nowMs = now,
+                        meteredNetwork = metered,
                     )) {
                     prefs.edit().putLong("gpuConverge", now).apply()
                     runCatching { localModels.gpuSupport.install() }
+                        .onFailure { BackgroundWork.record("gpu", it) }
+                        .onSuccess { BackgroundWork.clear("gpu") }
                 }
             } finally {
                 managedUpdatesInFlight.set(false)
@@ -473,8 +507,7 @@ class AppContainer(val appContext: Context) {
     val codeGraph = com.androidharness.app.data.env.CodeGraphManager(linuxEnv, shellRouter)
     val jadx = com.androidharness.app.data.env.JadxManager(linuxEnv)
     val jadxMcpEnabled = AtomicBoolean(false)
-    private val deployScope = kotlinx.coroutines.CoroutineScope(
-        SupervisorJob() + Dispatchers.IO + unmanagedIoExceptionHandler)
+    private val deployScope = BackgroundWork.ioScope("deploy")
 
     init {
         // Package-set changes must invalidate the deployed-copy cache, or the
@@ -492,6 +525,7 @@ class AppContainer(val appContext: Context) {
                         .onFailure {
                             if (it is CancellationException) throw it
                             android.util.Log.e("HarnessApp", "background shell-tier deploy failed", it)
+                            BackgroundWork.record("deploy", it)
                         }
                 }
             }
@@ -756,8 +790,11 @@ class AppContainer(val appContext: Context) {
                 updateAvailable = cg.updateAvailable,
                 mode = if (app.codeGraphAutoUpdate) auto else manual,
                 lastCheckMs = managedPrefs.getLong("codeGraphCheck", 0),
-                note = if (app.codeGraphAutoUpdate) "auto-update toggle on, checked every 6h, never during a run"
+                note = listOfNotNull(
+                    if (app.codeGraphAutoUpdate) "auto-update toggle on, checked every 6h, never during a run or on a metered network"
                     else "auto-update toggle off; checks still run so the badge stays current",
+                    BackgroundWork.failures.value["codegraph"]?.let { "last background result: $it" },
+                ).joinToString("; "),
             ),
             com.androidharness.app.data.env.ManagedComponentLine(
                 name = "JADX MCP",
@@ -766,8 +803,11 @@ class AppContainer(val appContext: Context) {
                 updateAvailable = jx.updateAvailable,
                 mode = if (app.jadxAutoUpdate) auto else converge,
                 lastCheckMs = managedPrefs.getLong("jadxAutoUpdate", 0),
-                note = if (app.jadxAutoUpdate) "auto-update toggle on, newest upstream release, digest-verified when published"
+                note = listOfNotNull(
+                    if (app.jadxAutoUpdate) "auto-update toggle on, newest upstream release, digest-verified when published, never on a metered network"
                     else "auto-update toggle off; converges to the version this build pins",
+                    BackgroundWork.failures.value["jadx"]?.let { "last background result: $it" },
+                ).joinToString("; "),
             ),
             com.androidharness.app.data.env.ManagedComponentLine(
                 name = "9Router",
@@ -802,8 +842,11 @@ class AppContainer(val appContext: Context) {
                     "ready (bundled hash)" else null,
                 mode = converge,
                 lastCheckMs = managedPrefs.getLong("gpuConverge", 0),
-                note = "phase ${gpu.phase.name}; exact hash bundled with the app, an existing install " +
-                    "re-downloads automatically after an app update, first install is the user's tap",
+                note = listOfNotNull(
+                    "phase ${gpu.phase.name}; exact hash bundled with the app, an existing install " +
+                        "re-downloads automatically after an app update (never on a metered network), first install is the user's tap",
+                    BackgroundWork.failures.value["gpu"]?.let { "last background result: $it" },
+                ).joinToString("; "),
             ),
             com.androidharness.app.data.env.ManagedComponentLine(
                 name = "Local models",
