@@ -659,7 +659,7 @@ class CacheUsageTest {
         assertTrue(text.contains("Problems: compaction"))
         assertTrue(text.contains("eviction/hygiene shrink"))
         assertTrue(text.contains("Cache routing key changed"))
-        assertTrue(text.contains("History changed at msg[103](TOOL)"))
+        assertTrue(text.contains("history changed at msg[103](TOOL)"))
     }
 
     @Test fun `copy problem cache text is null when no problems`() {

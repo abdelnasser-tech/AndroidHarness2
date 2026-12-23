@@ -117,9 +117,12 @@ internal fun compactionCacheLabel(
         // selection proved exact replay, current-prefix system or key
         // changes are not in exactChanged, so the row cannot claim
         // the replayed prefix changed.
-        val detail = (exactChanged + parts.filter { component ->
-            (!exactReplay && component in setOf("params", "key", "strip")) ||
-                (exactChanged.isEmpty() && !exactReplay && isMutation(component))
+        val detail = (exactChanged + if (exactChanged.isNotEmpty() || exactReplay) {
+            emptyList()
+        } else {
+            parts.filter { component ->
+                component in setOf("params", "key", "strip") || isMutation(component)
+            }
         }).distinct()
             .filterNot { it == "compaction" && base.startsWith("compactionWarm") }
             .take(4)

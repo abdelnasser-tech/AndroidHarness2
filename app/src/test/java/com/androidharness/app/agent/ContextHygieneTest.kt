@@ -477,10 +477,10 @@ class ContextHygieneTest {
 
     @Test
     fun `restart replay still enforces the hard provider cap`() {
-        // Meta-shaped 50 cap: appends since the last sent request
-        // pushed the total to 60, so replay batches once to 38 even
-        // though soft and heap caps are skipped.
-        val history = (1..60).map { imgTool(it) }
+        // Meta-shaped 50 cap: replay stamps ten, appends push present
+        // images to 51, so replay batches once to 38 even though soft
+        // and heap caps are skipped. Stamped images do not count.
+        val history = (1..61).map { imgTool(it) }
         val out = ContextHygiene.shrinkToolResults(history,
             replayEvictedKeys = ContextHygiene.evictedImageKeys(
                 ContextHygiene.shrinkToolResults((1..50).map { imgTool(it) },
@@ -489,7 +489,7 @@ class ContextHygieneTest {
             imagePressure = ContextHygiene.ImagePressure(
                 hardMaxImages = 50, restartReplay = true))
         assertEquals(38, out.sumOf { it.imageData.size })
-        assertEquals(List(22) { 0 } + List(38) { 1 }, out.map { it.imageData.size })
+        assertEquals(List(23) { 0 } + List(38) { 1 }, out.map { it.imageData.size })
     }
 
     @Test
