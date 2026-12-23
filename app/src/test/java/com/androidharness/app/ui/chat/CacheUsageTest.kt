@@ -658,7 +658,7 @@ class CacheUsageTest {
         assertTrue(text.contains("78,580 of 344,350 input tokens cached (22.82% this request)"))
         assertTrue(text.contains("Problems: compaction"))
         assertTrue(text.contains("eviction/hygiene shrink"))
-        assertTrue(text.contains("Cache routing key changed"))
+        assertTrue(text.contains("cache routing key changed"))
         assertTrue(text.contains("history changed at msg[103](TOOL)"))
     }
 
