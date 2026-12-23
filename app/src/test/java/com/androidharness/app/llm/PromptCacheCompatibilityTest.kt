@@ -685,6 +685,32 @@ class PromptCacheCompatibilityTest {
         }
     }
 
+    @Test fun `downgrade on one endpoint never strips another endpoint`() {
+        PromptCachePolicy.clearDowngradesForTest()
+        try {
+            val model = "cross-endpoint-model-${System.nanoTime()}"
+            fun config(baseUrl: String) = ProviderConfig(
+                "t", "T", ProviderType.OPENAI_RESPONSES, baseUrl, model)
+            // An OpenAI rejection strips OpenAI only; Meta keeps full fields.
+            PromptCachePolicy.recordDowngrade(model, "responses", "https://api.openai.com/v1", 2)
+            assertEquals(2, PromptCachePolicy.effectiveCacheStrip(
+                config("https://api.openai.com/v1"), RequestOptions()))
+            assertEquals(0, PromptCachePolicy.effectiveCacheStrip(
+                config("https://api.meta.ai/v1"), RequestOptions()))
+            // And a Meta downgrade does not deepen the OpenAI strip or
+            // leak onto the same model on a different wire.
+            PromptCachePolicy.recordDowngrade(model, "responses", "https://api.meta.ai/v1", 3)
+            assertEquals(3, PromptCachePolicy.effectiveCacheStrip(
+                config("https://api.meta.ai/v1"), RequestOptions()))
+            assertEquals(2, PromptCachePolicy.effectiveCacheStrip(
+                config("https://api.openai.com/v1"), RequestOptions()))
+            assertEquals(0, PromptCachePolicy.downgradeLevel(
+                model, "chat", "https://api.meta.ai/v1"))
+        } finally {
+            PromptCachePolicy.clearDowngradesForTest()
+        }
+    }
+
     @Test fun `diagnostic hashes meta key never derives from the session`() {
         PromptCachePolicy.clearDowngradesForTest()
         try {

@@ -791,8 +791,7 @@ class AnthropicProvider(
         options: RequestOptions,
     ): Request {
         val requestBuilder = Request.Builder()
-            .url(MetaCacheOrigin.messagesUrl(config.baseUrl)
-                ?: (canonicalBaseUrl(config.baseUrl) + "/v1/messages"))
+            .url(anthropicMessagesUrl(config.baseUrl))
             .header("x-api-key", apiKey)
             .header("anthropic-version", "2023-06-01")
         // Session header only to the exact opencode.ai HTTPS host.
