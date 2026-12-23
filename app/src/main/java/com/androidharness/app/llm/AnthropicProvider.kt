@@ -169,12 +169,17 @@ class AnthropicProvider(
             // metadata.user_id is an abuse-detection identity, not a cache
             // routing key. Meta maps it to safety_identifier; Anthropic
             // documents it the same way. Send the stable per-install hashed
-            // safety value on every request on this wire, never the session
-            // cacheKey: that would rotate the identity per chat and leak the
-            // session id. No prompt_cache_key, prompt_cache_retention,
-            // safety_identifier, or user field is added on this wire;
-            // unknown fields return HTTP 400 on Meta Messages.
-            putJsonObject("metadata") { put("user_id", PromptCachePolicy.safetyIdentifier) }
+            // safety value only to those exact origins, never the session
+            // cacheKey (that would rotate the identity per chat and leak
+            // the session id) and never to an arbitrary Anthropic-wire
+            // gateway, which would gain a cross-chat install correlator
+            // it has no documented use for. No prompt_cache_key,
+            // prompt_cache_retention, safety_identifier, or user field is
+            // added on this wire; unknown fields return HTTP 400 on Meta
+            // Messages.
+            if (PromptCachePolicy.sendsSafetyUserId(config.baseUrl)) {
+                putJsonObject("metadata") { put("user_id", PromptCachePolicy.safetyIdentifier) }
+            }
         }
 
         return options.applyReasoningMapping(config, body)
