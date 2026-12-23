@@ -517,6 +517,7 @@
     <string name="ui_use_default_models">"از مدل های پیش فرض · %1$s استفاده کنید"</string>
     <string name="ui_use_default_no_chain">"استفاده از پیش فرض · بدون زنجیره"</string>
     <string name="ui_your_message">"پیام شما"</string>
+    <string name="ui_assistant_message">"Assistant message"</string>
     <string name="ui_copy">"کپی"</string>
     <string name="ui_edit_message">"ویرایش پیام"</string>
     <string name="ui_retry_this_message">"این پیام را دوباره امتحان کنید؟"</string>

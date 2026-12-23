@@ -23,6 +23,20 @@ object ChatTurnActions {
         return index to (messages.size - index)
     }
 
+    /**
+     * Delete-from-here plan for an assistant message: same truncation
+     * boundary as [deleteFromPlan], from the assistant message onward.
+     * The question before it stays, tool calls on the deleted message go
+     * with their results after it, and the cached prefix before the
+     * boundary is untouched, so the next request appends from there.
+     */
+    fun assistantDeleteFromPlan(messages: List<ChatMessage>, messageId: String?): Pair<Int, Int>? {
+        if (messageId == null) return null
+        val index = messages.indexOfFirst { it.id == messageId }
+        if (index < 0 || messages[index].role != Role.ASSISTANT) return null
+        return index to (messages.size - index)
+    }
+
     /** The question that produced [turnId], used when regenerating its answer. */
     fun userMessageFor(messages: List<ChatMessage>, turnId: String?): ChatMessage? =
         turnId?.let { id -> messages.lastOrNull { it.role == Role.USER && it.turnId == id } }

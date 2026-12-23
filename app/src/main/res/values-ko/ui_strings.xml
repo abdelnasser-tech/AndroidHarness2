@@ -517,6 +517,7 @@
     <string name="ui_use_default_models">"기본 · %1$s 모델 사용"</string>
     <string name="ui_use_default_no_chain">"기본값 사용 · 체인 없음"</string>
     <string name="ui_your_message">"귀하의 메시지"</string>
+    <string name="ui_assistant_message">"Assistant message"</string>
     <string name="ui_copy">"복사"</string>
     <string name="ui_edit_message">"메시지 편집"</string>
     <string name="ui_retry_this_message">"이 메시지를 다시 시도하시겠습니까?"</string>

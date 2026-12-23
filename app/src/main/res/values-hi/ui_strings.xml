@@ -517,6 +517,7 @@
     <string name="ui_use_default_models">"डिफ़ॉल्ट · %1$s मॉडल का उपयोग करें"</string>
     <string name="ui_use_default_no_chain">"डिफ़ॉल्ट का उपयोग करें · कोई श्रृंखला नहीं"</string>
     <string name="ui_your_message">"आपका संदेश"</string>
+    <string name="ui_assistant_message">"Assistant message"</string>
     <string name="ui_copy">"प्रतिलिपि"</string>
     <string name="ui_edit_message">"संदेश संपादित करें"</string>
     <string name="ui_retry_this_message">"इस संदेश को पुनः प्रयास करें?"</string>

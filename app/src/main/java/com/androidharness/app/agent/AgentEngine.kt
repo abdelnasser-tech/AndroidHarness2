@@ -1450,7 +1450,8 @@ class AgentEngine(
                 if (failure == null && nudge == Nudge.NONE &&
                     calls.all { it.name == "todo_write" }) {
                     SelfAwarenessGuard.finalReprompt(
-                        text.toString(), guardState, roundRegistry.names() + "tool_search")
+                        text.toString(), guardState, roundRegistry.names() + "tool_search",
+                        userRequest)
                         ?.let {
                             pendingNudgeTail = it
                             emit(AgentEvent.DraftDiscarded)
@@ -1573,7 +1574,8 @@ class AgentEngine(
                     )
                 }
 
-                SelfAwarenessGuard.recordEvidence(calls, guardState)
+                SelfAwarenessGuard.recordEvidence(calls, guardState,
+                    results.filterValues { it.ok }.keys)
                 if (calls.any { it.name == "todo_write" && results[it.id]?.ok == true }) roundsWithoutTodoUpdate = 0
                 else if (calls.any { it.name != "todo_write" }) roundsWithoutTodoUpdate++
 

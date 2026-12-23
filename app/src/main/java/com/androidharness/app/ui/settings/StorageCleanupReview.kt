@@ -100,8 +100,8 @@ internal fun CleanupReview(
     CleanupSummary(plan, chosen, busy, onSelect)
     outcome?.let { CleanupResult(it) }
     if (plan.entries.isEmpty()) Text(stringResource(R.string.storage_cleanup_nothing), style = MaterialTheme.typography.bodyMedium)
-    plan.groups().forEachIndexed { order, (category, entries) ->
-        Column(Modifier.settingsEntrance(order), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    plan.groups().forEach { (category, entries) ->
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SettingsSectionLabel(stringResource(storageCategoryName(category)), top = 4.dp)
             SettingsGroup {
                 entries.forEach { entry ->

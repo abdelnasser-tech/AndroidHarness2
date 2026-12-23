@@ -40,6 +40,19 @@ class ChatTurnActionsTest {
         assertEquals(0 to 4, ChatTurnActions.deleteFromPlan(messages, "u-t1"))
     }
 
+    @Test fun assistantDeleteFromPlanTruncatesFromAssistantOnwardKeepingQuestion() {
+        val messages = listOf(user("t1"), assistant("t1"), user("t2"), assistant("t2"))
+        assertEquals(1 to 3, ChatTurnActions.assistantDeleteFromPlan(messages, "a-t1"))
+        assertEquals(3 to 1, ChatTurnActions.assistantDeleteFromPlan(messages, "a-t2"))
+    }
+
+    @Test fun assistantDeleteFromPlanRejectsUserMissingAndNull() {
+        val messages = listOf(user("t1"), assistant("t1"))
+        assertNull(ChatTurnActions.assistantDeleteFromPlan(messages, "u-t1"))
+        assertNull(ChatTurnActions.assistantDeleteFromPlan(messages, "missing"))
+        assertNull(ChatTurnActions.assistantDeleteFromPlan(messages, null))
+    }
+
     @Test fun deleteFromPlanRejectsAssistantMissingAndNull() {
         val messages = listOf(user("t1"), assistant("t1"))
         assertNull(ChatTurnActions.deleteFromPlan(messages, "a-t1"))

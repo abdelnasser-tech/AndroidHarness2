@@ -27,20 +27,40 @@ internal object SelfAwarenessGuard {
         var nextStepUsed = false
         var imageBlocked = false
         var memoryChecked = false
-        var incidentUsed = false
+        var incidentReprompts = 0
         var userAuthorizedUi = false
         var modulePropChecked = false
         var moduleUsed = false
+        var actionLadderReprompts = 0
+        /** Successful tool calls this turn, "name arguments", for ladder awareness. */
+        val executedActions = mutableListOf<String>()
     }
 
-    fun finalReprompt(text: String, state: TurnState, availableTools: Set<String>): String? {
+    fun finalReprompt(
+        text: String,
+        state: TurnState,
+        availableTools: Set<String>,
+        userRequest: String = "",
+    ): String? {
+        // Bounded at two send-backs: a second stalling draft is
+        // reprompted with escalation wording, never silently passed;
+        // the bound caps the false-positive round tax.
+        if (state.actionLadderReprompts < 2) {
+            ActionLadderGuard.finalIssue(
+                userRequest, text, state.executedActions,
+                attempt = state.actionLadderReprompts + 1,
+            )?.let {
+                state.actionLadderReprompts++
+                return it
+            }
+        }
         if (!state.selfUsed && unsupportedLimit(text, state.envChecked, state.alternateRouteUsed)) {
             state.selfUsed = true
             return reprompt()
         }
-        if (!state.incidentUsed) {
-            incidentFinalIssue(text, state.memoryChecked)?.let {
-                state.incidentUsed = true
+        if (state.incidentReprompts < 2) {
+            incidentFinalIssue(text, state.memoryChecked, state.executedActions)?.let {
+                state.incidentReprompts++
                 return it
             }
         }
@@ -111,7 +131,12 @@ internal object SelfAwarenessGuard {
     fun recordEvidence(
         calls: List<com.androidharness.app.core.ToolCallData>,
         state: TurnState,
+        successfulIds: Set<String>? = null,
     ) {
+        // Only successful calls count as executed for the action
+        // ladder; a failed or approval-denied call deployed nothing.
+        calls.filter { successfulIds == null || it.id in successfulIds }
+            .forEach { state.executedActions += it.name + " " + it.argumentsJson }
         if (calls.any { it.name == "env_status" }) state.envChecked = true
         if (calls.any { call ->
                 val args = call.argumentsJson.lowercase()
@@ -132,7 +157,11 @@ internal object SelfAwarenessGuard {
      * same-boot evidence labeling, action-ladder closure, and
      * memory-first routing. Returns a reprompt or null.
      */
-    fun incidentFinalIssue(finalText: String, memoryChecked: Boolean): String? {
+    fun incidentFinalIssue(
+        finalText: String,
+        memoryChecked: Boolean,
+        executedActions: List<String> = emptyList(),
+    ): String? {
         val text = finalText.lowercase()
         val incident = listOf("freeze", "reboot", "panic", "anr", "tombstone", "kernel")
             .any { it in text }
@@ -156,11 +185,13 @@ internal object SelfAwarenessGuard {
             "next step needs approval", "needs your approval to run",
             "waiting for approval to run",
         ).any { it in text }
-        val approvalClass = listOf(
-            "install", "update", "reboot", "destructive", "battery exemption",
-            "settings change", "per-app battery",
-        ).any { it in text }
-        if (preparedOnly && !approvalClass) {
+        // Exemption requires a specific approval-required action that
+        // is actually the pending step; mentioning an approval-class
+        // word ("settings change", "destructive") beside a prepared
+        // reversible step no longer bypasses the ladder. A step that
+        // already executed this turn is not a stall.
+        if (preparedOnly && !ActionLadderGuard.specificApprovalPending(finalText) &&
+            !ActionLadderGuard.alreadyExecuted(finalText, executedActions)) {
             return "\n\nYour previous draft ends at a prepared but undeployed step. Do not send it. " +
                 "Action ladder: if a safe reversible mitigation exists, deploy it now with backup, " +
                 "rollback, and live verification, without waiting for a second confirmation. Ask only " +
@@ -217,15 +248,80 @@ internal object SelfAwarenessGuard {
      * alternate route was actually used; generic limits pass once
      * env_status was checked this turn.
      */
-    /** Own-voice text only: code fences, quoted lines, and hypotheticals are not claims. */
-    fun ownVoice(finalText: String): String {
+    private val attributionMarkers = listOf(
+        "user said", "you said", "log shows", "log:", "output:", "output shows",
+        "error:", "error message", "quoted", "quote:", "according to",
+        "example:", "for example", "transcript", "stderr", "stdout",
+    )
+
+    /**
+     * Own-voice text. Code fences and blockquotes are exempt only as
+     * narrow quoted-source material: a language-tagged fence (code,
+     * not a prose conclusion) or a fence/quote attributed to a source
+     * (user, log, output, error) in the surrounding lines. A plain
+     * fence or unattributed quote presenting the model's own
+     * conclusion is own voice — wrapping a stall or limit claim in
+     * markdown does not exempt it.
+     *
+     * Attribution scopes to the whole quoted block: a multi-line
+     * blockquote is exempt when any of its lines (or the line before
+     * it) carries attribution, and a plain fence right after an
+     * attributed quote (allowing one blank line) inherits it.
+     *
+     * [quotesAreQuotedSource] is for commitment checks only
+     * (pendingSafeNextStep): a quoted mention is not the model's own
+     * commitment, attributed or not. Stall/limit checks keep the
+     * narrow default so markdown cannot hide them.
+     */
+    fun ownVoice(finalText: String, quotesAreQuotedSource: Boolean = false): String {
+        val lines = finalText.lines()
+        val out = mutableListOf<String>()
         var inFence = false
-        return finalText.lines().filter { line ->
-            if (line.trimStart().startsWith("```")) { inFence = !inFence; false }
-            else if (inFence) false
-            else if (line.trimStart().startsWith(">")) false
-            else true
-        }.joinToString("\n")
+        var fenceExempt = false
+        var index = 0
+        while (index < lines.size) {
+            val line = lines[index]
+            val trimmed = line.trimStart()
+            if (trimmed.startsWith("```")) {
+                if (!inFence) {
+                    val language = trimmed.removePrefix("```").trim()
+                    val context = (lines.getOrNull(index - 2).orEmpty() + " " +
+                        lines.getOrNull(index - 1).orEmpty() + " " +
+                        lines.getOrNull(index + 1).orEmpty()).lowercase()
+                    fenceExempt = language.isNotEmpty() ||
+                        attributionMarkers.any { it in context }
+                    inFence = true
+                } else {
+                    inFence = false
+                    fenceExempt = false
+                }
+                index++
+                continue
+            }
+            if (inFence) {
+                if (!fenceExempt) out += line
+                index++
+                continue
+            }
+            if (trimmed.startsWith(">")) {
+                // Whole consecutive blockquote block shares attribution.
+                var end = index
+                while (end < lines.size && lines[end].trimStart().startsWith(">")) end++
+                val block = lines.subList(index, end)
+                val context = (lines.getOrNull(index - 1).orEmpty() + " " +
+                    block.joinToString(" ")).lowercase()
+                val exempt = quotesAreQuotedSource ||
+                    attributionMarkers.any { it in context }
+                if (!exempt) {
+                    block.forEach { out += it.trimStart().removePrefix(">").trimStart() }
+                }
+                index = end
+                continue
+            }
+            out += line
+            index++
+        }
+        return out.joinToString("\n")
     }
 
     fun unsupportedLimit(
@@ -339,7 +435,9 @@ internal object SelfAwarenessGuard {
      * instead of executing it. Returns the tool name to execute.
      */
     fun pendingSafeNextStep(finalText: String, availableTools: Set<String>): String? {
-        val own = ownVoice(finalText)
+        // A quoted next-step mention is not a commitment; stall/limit
+        // checks keep the narrow own-voice default.
+        val own = ownVoice(finalText, quotesAreQuotedSource = true)
         // Hypothetical or quoted mentions are not commitments.
         if (listOf("if i were to", "hypothetically", "for example, next step", "e.g. next step")
                 .any { it in own.lowercase() }) return null

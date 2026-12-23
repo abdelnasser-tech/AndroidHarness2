@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import com.androidharness.app.ui.theme.motionBlur
 import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,13 +64,13 @@ internal fun SettingsHome(
         settingsDisplayGroups(results.filterNot { query.isBlank() && it.page == SettingsPage.LEARN }).entries.toList()
     }
     LazyColumn(
-        modifier.motionBlur(state),
+        modifier,
         state = state,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         if (query.isBlank()) item(key = "learn") {
-            com.androidharness.app.ui.learn.LearnEntryCard(onClick = { onOpen(SettingsPage.LEARN, null) }, modifier = Modifier.settingsEntrance(0))
+            com.androidharness.app.ui.learn.LearnEntryCard(onClick = { onOpen(SettingsPage.LEARN, null) })
         }
         item(key = "search") {
             OutlinedTextField(
@@ -120,7 +119,7 @@ internal fun SettingsHome(
         }
         groups.forEachIndexed { groupIndex, (group, entries) ->
             item(key = "group:$group:${entries.first().page}") {
-                SettingsHomeGroup(group, entries, SettingsTone.entries[groupIndex % 3], onOpen, Modifier.settingsEntrance(groupIndex + 1))
+                SettingsHomeGroup(group, entries, SettingsTone.entries[groupIndex % 3], onOpen)
             }
         }
         item(key = "end") { Spacer(Modifier.height(12.dp)) }

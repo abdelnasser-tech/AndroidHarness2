@@ -121,10 +121,9 @@ internal fun WebSearchSettingsSection(container: AppContainer) {
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     val states = SearchProviders.ids.associateWith { readiness(it, it !in disabled, pools[it]) }
 
-    var order = 0
     SearchOverviewCard(
         ready = SearchProviders.ids.filter { states[it]?.usable() == true },
-        modifier = Modifier.settingsAnchor(R.string.settings_search_web_backend_label).settingsEntrance(order++),
+        modifier = Modifier.settingsAnchor(R.string.settings_search_web_backend_label),
     )
 
     val groups = listOf(
@@ -133,8 +132,8 @@ internal fun WebSearchSettingsSection(container: AppContainer) {
         R.string.ws_group_ai to SearchProviders.apis.filter { it.kind == SearchProviders.Kind.AI }.map { it.id },
     )
     groups.forEach { (label, ids) ->
-        SettingsSectionLabel(stringResource(label), Modifier.settingsEntrance(order++))
-        SettingsGroup(Modifier.settingsEntrance(order++)) {
+        SettingsSectionLabel(stringResource(label))
+        SettingsGroup {
             ids.forEach { id ->
                 val on = id !in disabled
                 pressItem(selected = open == id, onClick = { open = if (open == id) null else id }) { pressed ->

@@ -284,7 +284,7 @@ private fun ExportFlow(container: AppContainer, onWorking: (Boolean) -> Unit, on
                     else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         itemsIndexed(visible, key = { _, chat -> chat.id }) { index, chat ->
                             ChatRow(chat, checked = chat.id in selected, index = index, badge = null, dimmed = false,
-                                modifier = Modifier.animateItem()) {
+                                modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)) {
                                 selected = if (chat.id in selected) selected - chat.id else selected + chat.id
                             }
                         }

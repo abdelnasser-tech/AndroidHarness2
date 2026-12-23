@@ -175,6 +175,15 @@ class SelfAwarenessGuardTest {
             "Hypothetically, next step: read_image on it.", setOf("read_image")))
         assertEquals(null, SelfAwarenessGuard.pendingSafeNextStep(
             "> Next step: read_image.\nAll verified.", setOf("read_image")))
+        // Attribution scopes to the whole quote block and to a plain
+        // fence after it (one blank line allowed).
+        assertFalse(SelfAwarenessGuard.unsupportedLimit(
+            "> Python is not installed,\n> the user said.\n\n```\npython not installed\n```\nDone.",
+            envChecked = false, alternateRouteUsed = false))
+        // Unattributed markdown still cannot hide a limit claim.
+        assertTrue(SelfAwarenessGuard.unsupportedLimit(
+            "> Python is not installed.\nDone.",
+            envChecked = false, alternateRouteUsed = false))
     }
 
     @Test fun `module version or absence claims need module prop evidence`() {
