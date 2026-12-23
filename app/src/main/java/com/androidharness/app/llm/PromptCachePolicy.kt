@@ -382,6 +382,41 @@ internal object PromptCachePolicy {
             .joinToString("\u0000") { it.name.lowercase() + "=" + sha256Hex(it.value) },
     )
 
+    /**
+     * Header order as sent. [headersHash] sorts by name, so a reorder of
+     * the same enabled headers read headers=same while the wire bytes
+     * changed; this hash keeps list order. Separate field, not a change
+     * to headersHash, so the first request after this ships reads
+     * headersOrder=unknown against a legacy snapshot instead of a false
+     * headers change.
+     */
+    fun headersOrderHash(config: ProviderConfig): String = diagnosticHash(
+        "headersOrder",
+        config.headers.filter { it.enabled }
+            .joinToString("\u0000") { it.name.lowercase() },
+    )
+
+    /**
+     * Hash of the safety identifier actually sent, or of the absent
+     * sentinel where this wire sends none. The identifier is wire-visible
+     * on Meta (safety_identifier, strip < 2) and on the exact Meta
+     * Messages / Anthropic origins (metadata.user_id), but no identity
+     * hash covered it: a credential-store migration or keystore reset
+     * that reminted the install secret changed the wire while identity
+     * read all-same. Hash only; the identifier itself never persists.
+     */
+    fun safetyHash(config: ProviderConfig, options: RequestOptions): String {
+        val sent = when {
+            supportsMetaCacheFields(config.type, config.baseUrl) ->
+                effectiveCacheStrip(config, options) < 2
+            config.type == ProviderType.ANTHROPIC -> sendsSafetyUserId(config.baseUrl)
+            else -> false
+        }
+        return diagnosticHash(
+            "safety", if (sent) safetyIdentifier else "ah2-safety-absent-v1",
+        )
+    }
+
     fun diagnosticHashes(
         config: ProviderConfig,
         options: RequestOptions,

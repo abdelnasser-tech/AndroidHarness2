@@ -59,6 +59,8 @@ object CachePrefixLogger {
     /** Hash-only request identity inputs that are not in the prefix bytes. */
     data class RequestIdentity(
         val headersHash: String = "",
+        val headersOrderHash: String = "",
+        val safetyHash: String = "",
         val retentionSent: Boolean? = null,
         val stripLevel: Int = -1,
         val keyIdentityHash: String = "",
@@ -122,6 +124,9 @@ object CachePrefixLogger {
         /** Bounded per-message shape: role,textChars,imageRefs,imageData,toolCalls. */
         val messageMeta: List<String> = emptyList(),
         val prefixFloorChars: Int = 0,
+        /** Hash of sent header order / safety identifier; empty = legacy unknown. */
+        val headersOrderHash: String = "",
+        val safetyHash: String = "",
     ) {
         val paramsHash: String get() = requestHashes.paramsHash
         val keyHash: String get() = requestHashes.keyHash
@@ -239,6 +244,7 @@ object CachePrefixLogger {
             snap.wireMessageHashes.take(2000).joinToString(","),
             snap.messageMeta.take(2000).joinToString(","),
             snap.prefixFloorChars.toString(),
+            listOf(snap.headersOrderHash, snap.safetyHash).joinToString(","),
         ).joinToString("\t")
 
     /**
@@ -254,7 +260,7 @@ object CachePrefixLogger {
      */
     internal fun decodePersisted(line: String): Pair<String, Snapshot>? {
         val parts = line.split("\t")
-        if (parts.size !in 7..12) return null
+        if (parts.size !in 7..13) return null
         val sessionHash = parts[0].takeIf { it.matches(Regex("[0-9a-f]{16}")) } ?: return null
         val hashes = if (parts.size >= 8) {
             val fields = parts[7].split(",")
@@ -302,6 +308,14 @@ object CachePrefixLogger {
                 }.take(2000)
             } else emptyList(),
             prefixFloorChars = if (parts.size >= 12) parts[11].toIntOrNull() ?: 0 else 0,
+            headersOrderHash = if (parts.size >= 13) {
+                parts[12].split(",").getOrNull(0)
+                    ?.takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty()
+            } else "",
+            safetyHash = if (parts.size >= 13) {
+                parts[12].split(",").getOrNull(1)
+                    ?.takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty()
+            } else "",
         )
     }
 
@@ -944,6 +958,10 @@ object CachePrefixLogger {
             },
             prefixFloorChars = systemPrompt.length +
                 tools.sumOf { it.name.length + it.description.length + it.parametersJson.toString().length },
+            headersOrderHash = identityInputs.headersOrderHash
+                .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty(),
+            safetyHash = identityInputs.safetyHash
+                .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty(),
         )
     }
 
@@ -1119,6 +1137,8 @@ object CachePrefixLogger {
             "endpoint=${state(previous?.endpointHash.orEmpty(), current.endpointHash)}",
             "model=${state(previous?.modelHash.orEmpty(), current.modelHash)}",
             "headers=${state(previous?.headersHash.orEmpty(), current.headersHash)}",
+            "headersOrder=${state(previous?.headersOrderHash.orEmpty(), current.headersOrderHash)}",
+            "safety=${state(previous?.safetyHash.orEmpty(), current.safetyHash)}",
             "keyIdentity=${state(previous?.keyIdentityHash.orEmpty(), current.keyIdentityHash)}",
             "retention=$retention",
         )
@@ -1160,6 +1180,8 @@ object CachePrefixLogger {
         val paramsChanged = listOf(
             state(previous?.paramsHash.orEmpty(), current.paramsHash),
             state(previous?.headersHash.orEmpty(), current.headersHash),
+            state(previous?.headersOrderHash.orEmpty(), current.headersOrderHash),
+            state(previous?.safetyHash.orEmpty(), current.safetyHash),
         ).any { it == "changed" }
         fields += "tailEffect=" + when (tailState) {
             "changed" -> "ephemeralTailOnly"

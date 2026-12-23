@@ -433,6 +433,8 @@ class AgentEngine(
         options: RequestOptions,
     ): CachePrefixLogger.RequestIdentity = CachePrefixLogger.RequestIdentity(
         headersHash = com.androidharness.app.llm.PromptCachePolicy.headersHash(config),
+        headersOrderHash = com.androidharness.app.llm.PromptCachePolicy.headersOrderHash(config),
+        safetyHash = com.androidharness.app.llm.PromptCachePolicy.safetyHash(config, options),
         retentionSent = com.androidharness.app.llm.PromptCachePolicy.retentionSent(config, options),
         stripLevel = com.androidharness.app.llm.PromptCachePolicy.effectiveCacheStrip(config, options),
         extraDetail = listOfNotNull(

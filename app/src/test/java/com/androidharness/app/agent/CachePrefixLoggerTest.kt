@@ -357,4 +357,47 @@ class CachePrefixLoggerTest {
         val first = CachePrefixLogger.identityDetail(null, snap(), now = 2_000L)!!
         assertTrue(first, first.contains("divergenceClass=legacyUnknown"))
     }
+
+    @Test fun `safety and header order identity proven legacy unknown`() {
+        val identity = "OPENAI_RESPONSES|https://api.meta.ai/v1|muse-ember-1.1"
+        fun inputs(order: String, safety: String) =
+            CachePrefixLogger.RequestIdentity(
+                headersHash = "d".repeat(16), headersOrderHash = order,
+                safetyHash = safety, retentionSent = true, stripLevel = 0)
+        val base = CachePrefixLogger.snapshot(
+            "system", emptyList(), history(), identity, hashes(),
+            inputs("e".repeat(16), "f".repeat(16)), sentAt = 1_000L)
+        val appended = history() + ChatMessage(Role.USER, "next")
+        fun detail(current: CachePrefixLogger.Snapshot) =
+            CachePrefixLogger.identityDetail(base, current, now = 2_000L)!!
+        val same = CachePrefixLogger.snapshot(
+            "system", emptyList(), appended, identity, hashes(),
+            inputs("e".repeat(16), "f".repeat(16)), sentAt = 2_000L)
+        assertTrue(detail(same).contains("safety=same"))
+        assertTrue(detail(same).contains("headersOrder=same"))
+        assertTrue(detail(same).contains("divergenceClass=appendOnly"))
+        // Reminted safety identifier: wire changed, never appendOnly.
+        val safetyChanged = CachePrefixLogger.snapshot(
+            "system", emptyList(), appended, identity, hashes(),
+            inputs("e".repeat(16), "1".repeat(16)), sentAt = 2_000L)
+        assertTrue(detail(safetyChanged).contains("safety=changed"))
+        assertTrue(detail(safetyChanged).contains("divergenceClass=paramsChanged"))
+        val orderChanged = CachePrefixLogger.snapshot(
+            "system", emptyList(), appended, identity, hashes(),
+            inputs("2".repeat(16), "f".repeat(16)), sentAt = 2_000L)
+        assertTrue(detail(orderChanged).contains("headersOrder=changed"))
+        // Persisted round-trip keeps both; a legacy 12-column row
+        // reads unknown, never same and never a false change.
+        val encoded = CachePrefixLogger.encodePersisted("0123456789abcdef", base)
+        val roundTrip = CachePrefixLogger.decodePersisted(encoded)!!.second
+        assertEquals("e".repeat(16), roundTrip.headersOrderHash)
+        assertEquals("f".repeat(16), roundTrip.safetyHash)
+        val legacy = encoded.split("\t").take(12).joinToString("\t")
+        val legacySnap = CachePrefixLogger.decodePersisted(legacy)!!.second
+        val legacyDetail = CachePrefixLogger.identityDetail(
+            legacySnap, same, now = 2_000L)!!
+        assertTrue(legacyDetail, legacyDetail.contains("safety=unknown"))
+        assertTrue(legacyDetail, legacyDetail.contains("headersOrder=unknown"))
+        assertTrue(legacyDetail, legacyDetail.contains("divergenceClass=appendOnly"))
+    }
 }

@@ -90,4 +90,40 @@ class SafetyInstallIdTest {
         assertTrue(worst, worst.endsWith(prefix.take(12)))
         assertTrue(worst, worst.contains(":responses:compaction:"))
     }
+
+    @Test fun `safety hash covers sent identifier and header order is hashed`() {
+        val meta = ProviderConfig(
+            "meta", "Meta", ProviderType.OPENAI_RESPONSES,
+            "https://api.meta.ai/v1", "muse-ember-1.1")
+        val options = RequestOptions(cacheClass = "main")
+        PromptCachePolicy.installSafetySecret("a".repeat(64))
+        val first = PromptCachePolicy.safetyHash(meta, options)
+        assertEquals(first, PromptCachePolicy.safetyHash(meta, options))
+        // A reminted install secret (migration/keystore reset) moves it.
+        PromptCachePolicy.installSafetySecret("b".repeat(64))
+        assertFalse(first == PromptCachePolicy.safetyHash(meta, options))
+        // Strip 2 sends no safety identifier: absent sentinel, stable
+        // across secrets.
+        val stripped = options.copy(cacheStrip = 2)
+        val absent = PromptCachePolicy.safetyHash(meta, stripped)
+        PromptCachePolicy.installSafetySecret("a".repeat(64))
+        assertEquals(absent, PromptCachePolicy.safetyHash(meta, stripped))
+        assertFalse(absent == first)
+        // Non-Meta gateway sends none either.
+        val gateway = meta.copy(baseUrl = "https://gateway.example/v1")
+        assertEquals(absent, PromptCachePolicy.safetyHash(gateway, options))
+
+        // Same headers, different order: headersHash sorts (same),
+        // headersOrderHash keeps wire order (changed).
+        val h1 = ProviderHeader("X-One", "1")
+        val h2 = ProviderHeader("X-Two", "2")
+        val ordered = meta.copy(headers = listOf(h1, h2))
+        val reordered = meta.copy(headers = listOf(h2, h1))
+        assertEquals(
+            PromptCachePolicy.headersHash(ordered),
+            PromptCachePolicy.headersHash(reordered))
+        assertFalse(
+            PromptCachePolicy.headersOrderHash(ordered) ==
+                PromptCachePolicy.headersOrderHash(reordered))
+    }
 }

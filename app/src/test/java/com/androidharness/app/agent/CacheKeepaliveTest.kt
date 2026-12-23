@@ -553,4 +553,64 @@ class CacheKeepaliveTest {
         assertFalse(isRecoverableStaleStop("not eligible"))
         assertFalse(isRecoverableStaleStop("waiting for idle interval"))
     }
+
+    @Test
+    fun `exact prefix store round trips generation bound and bounded`() {
+        val dir = java.nio.file.Files.createTempDirectory("keepalive-prefix").toFile()
+        try {
+            val store = KeepalivePrefixStore(dir, maxFileBytes = 4096, maxFiles = 2)
+            val tools = listOf(ToolSchema(
+                "shell", "Run", Json.parseToJsonElement("{\"type\":\"object\"}").jsonObject))
+            val messages = listOf(
+                ChatMessage(Role.USER, "goal", id = "u1"),
+                ChatMessage(
+                    Role.ASSISTANT, "working", id = "a1",
+                    toolCalls = listOf(com.androidharness.app.core.ToolCallData(
+                        "c1", "shell", "{\"command\":\"ls\"}"))),
+                ChatMessage(Role.TOOL, "out", toolCallId = "c1", toolName = "shell"),
+                ChatMessage(Role.USER, "volatile", ephemeral = true),
+            )
+            val stored = KeepalivePrefixStore.Stored("gen-1", "frozen system", tools, messages)
+            assertTrue(store.save("s1", stored))
+            val loaded = store.load("s1", "gen-1")!!
+            assertEquals("frozen system", loaded.systemPrompt)
+            assertEquals(tools, loaded.tools)
+            // Ephemeral tail never persists; stable bytes round-trip exact.
+            assertEquals(messages.filterNot { it.ephemeral }, loaded.messages)
+            // A prefix from an older idle period never replays.
+            assertNull(store.load("s1", "gen-old"))
+            // Hash verification against the schedule record passes.
+            val record = KeepalivePrefixRecord(
+                systemHash = CachePrefixLogger.snapshot(
+                    "frozen system", tools, messages, "id").systemHash,
+                toolsHash = CachePrefixLogger.snapshot(
+                    "frozen system", tools, messages, "id").toolsHash,
+                messageHashes = CachePrefixLogger.snapshot(
+                    "frozen system", tools, messages, "id").messageHashes,
+                chat = false,
+                wireMessageHashes = CachePrefixLogger.snapshot(
+                    "frozen system", tools, messages, "id").wireMessageHashes,
+            )
+            assertTrue(keepalivePrefixMatches(
+                record, loaded.systemPrompt, loaded.tools, loaded.messages, "id"))
+            assertEquals("none", keepalivePrefixMismatch(
+                record, loaded.systemPrompt, loaded.tools, loaded.messages, "id"))
+            assertEquals("system", keepalivePrefixMismatch(
+                record, "rebuilt", loaded.tools, loaded.messages, "id"))
+            assertEquals("tools", keepalivePrefixMismatch(
+                record, loaded.systemPrompt, emptyList(), loaded.messages, "id"))
+            assertEquals("msg[0]", keepalivePrefixMismatch(
+                record, loaded.systemPrompt, loaded.tools,
+                listOf(loaded.messages[0].copy(text = "edited")) +
+                    loaded.messages.drop(1), "id"))
+            // Oversized prefixes are not stored; reconstruction is fallback.
+            val big = stored.copy(systemPrompt = "x".repeat(8192))
+            assertFalse(store.save("s2", big))
+            assertNull(store.load("s2", "gen-1"))
+            store.delete("s1")
+            assertNull(store.load("s1", "gen-1"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

@@ -243,7 +243,8 @@ data class CacheDiagnostics(
 
         private val IDENTITY_FIELDS = setOf(
             "system", "tools", "history", "tail", "images", "params", "routingKey",
-            "strip", "wire", "endpoint", "model", "headers", "keyIdentity",
+            "strip", "wire", "endpoint", "model", "headers", "headersOrder", "safety",
+            "keyIdentity",
             "retention", "idleMin", "lastMainAgeMin", "processAgeMin",
             "appVersion", "keepaliveState", "keepalivePings", "keepaliveLastAgeMin",
             "keepaliveLastHit", "keepaliveLastCost", "keepaliveNextMin",

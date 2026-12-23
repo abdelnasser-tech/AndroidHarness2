@@ -427,6 +427,44 @@ internal fun keepalivePrefixMatches(
                     record.wireMessageHashes))
 }
 
+/**
+ * Which recorded component a reconstructed candidate diverges at, for
+ * the stop detail. "Exact prefix unavailable" alone hid whether the
+ * system snapshot, tool snapshot, or one history message failed to
+ * reconstruct, so the device row could not name the broken piece.
+ */
+internal fun keepalivePrefixMismatch(
+    record: KeepalivePrefixRecord,
+    systemPrompt: String,
+    tools: List<com.androidharness.app.llm.ToolSchema>,
+    messages: List<ChatMessage>,
+    identity: String,
+): String {
+    val candidate = CachePrefixLogger.snapshot(systemPrompt, tools, messages, identity)
+    return when {
+        candidate.systemHash != record.systemHash -> "system"
+        candidate.toolsHash != record.toolsHash -> "tools"
+        candidate.messageHashes.size < record.messageHashes.size -> "msgCount"
+        else -> {
+            val index = record.messageHashes.indices.firstOrNull {
+                candidate.messageHashes[it] != record.messageHashes[it]
+            }
+            if (index != null) "msg[$index]"
+            else if (record.wireMessageHashes.isNotEmpty() &&
+                (candidate.wireMessageHashes.size < record.wireMessageHashes.size ||
+                    record.wireMessageHashes.indices.any {
+                        candidate.wireMessageHashes[it] != record.wireMessageHashes[it]
+                    })) {
+                val wireIndex = record.wireMessageHashes.indices.firstOrNull {
+                    candidate.wireMessageHashes.getOrNull(it) !=
+                        record.wireMessageHashes[it]
+                }
+                "wireMsg[${wireIndex ?: -1}]"
+            } else "none"
+        }
+    }
+}
+
 /** Captured generation options rebuilt from the schedule-time record. */
 internal fun reconstructedKeepaliveOptions(
     sessionId: String,
@@ -683,6 +721,9 @@ class CacheKeepaliveManager(
     private val container: AppContainer,
 ) {
     private val prefs = context.getSharedPreferences("cache_keepalive", Context.MODE_PRIVATE)
+    private val prefixStore = KeepalivePrefixStore(
+        java.io.File(context.noBackupFilesDir, "keepalive-prefix"),
+    )
     private var cachedRecordsRaw: String? = null
     private var cachedRecords: Map<String, KeepaliveRecord>? = null
     private val mutableStatus = MutableStateFlow(loadStatus())
@@ -817,6 +858,7 @@ class CacheKeepaliveManager(
         val records = loadRecords()
         val now = System.currentTimeMillis()
         if (sessionId == null) {
+            prefixStore.deleteAll()
             WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
             records.keys.forEach { WorkManager.getInstance(context).cancelUniqueWork(workName(it)) }
             val updated = records.mapValues { (_, record) ->
@@ -830,6 +872,7 @@ class CacheKeepaliveManager(
             }
             saveRecords(updated)
         } else {
+            prefixStore.delete(sessionId)
             WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
             records[sessionId]?.let { record ->
                 // Always refresh the stop reason: a stale pre-update
@@ -1157,6 +1200,19 @@ class CacheKeepaliveManager(
         val records = loadRecords()
         records[sessionId] = record
         saveRecords(records)
+        // Persist the exact captured prefix beside the hash record, so
+        // a worker after process death or an app update replays these
+        // bytes instead of re-deriving them from DB history. Oversized
+        // prefixes are not stored; reconstruction stays the fallback.
+        prefixStore.save(
+            sessionId,
+            KeepalivePrefixStore.Stored(
+                generation = generation,
+                systemPrompt = side.systemPrompt,
+                tools = side.tools,
+                messages = side.messages.filterNot { it.ephemeral },
+            ),
+        )
         promoteQueued(records)
     }
 
@@ -1272,25 +1328,54 @@ class CacheKeepaliveManager(
             if (!record.exactOptions) {
                 return stop("exact prefix unavailable after process restart", sessionId, record.generation)
             }
-            val history = with(container.sessions) {
-                container.sessions.historyFor(sessionId).second.withoutSubagentTurns()
-            }
             val catalogs = container.providers.catalogs.first()
-            val imageCapable = catalogs[current.id]
-                ?.firstOrNull { it.id == current.model }?.imageInput
-                ?: com.androidharness.app.llm.visionCapable(current.model)
-            val candidate = container.engine.persistedPrefix(
-                sessionId, record.chat, history,
-                if (record.contextLimit > 0) record.contextLimit else settings.maxContextTokens,
-                imageCapable,
-                systemHash = record.systemSha256,
-                config = current,
-            ) ?: return stop("exact prefix unavailable after process restart", sessionId, record.generation)
             val identity = current.type.name + "|" + current.baseUrl + "|" + current.model
+            // Exact captured bytes first: persisted at schedule time,
+            // generation-bound, and still hash-verified below. Only a
+            // missing/oversized/mismatched store falls back to
+            // re-deriving the prefix from snapshots plus DB history.
+            val stored = prefixStore.load(sessionId, record.generation)
+                ?.takeIf {
+                    keepalivePrefixMatches(
+                        prefixRecord, it.systemPrompt, it.tools, it.messages, identity)
+                }
+            val candidate = if (stored != null) {
+                AgentEngine.PersistedPrefix(
+                    stored.systemPrompt, stored.tools,
+                    cacheKeepaliveMessages(
+                        stored.messages,
+                        afterCapture.filter {
+                            it.role == Role.ASSISTANT || it.role == Role.TOOL
+                        },
+                    ).filterNot { it.ephemeral },
+                )
+            } else {
+                val history = with(container.sessions) {
+                    container.sessions.historyFor(sessionId).second.withoutSubagentTurns()
+                }
+                val imageCapable = catalogs[current.id]
+                    ?.firstOrNull { it.id == current.model }?.imageInput
+                    ?: com.androidharness.app.llm.visionCapable(current.model)
+                container.engine.persistedPrefix(
+                    sessionId, record.chat, history,
+                    if (record.contextLimit > 0) record.contextLimit
+                    else settings.maxContextTokens,
+                    imageCapable,
+                    systemHash = record.systemSha256,
+                    config = current,
+                ) ?: return stop(
+                    "exact prefix unavailable after process restart (no snapshot)",
+                    sessionId, record.generation)
+            }
             if (!keepalivePrefixMatches(
                     prefixRecord, candidate.systemPrompt, candidate.tools,
                     candidate.messages, identity)) {
-                return stop("exact prefix unavailable after process restart", sessionId, record.generation)
+                return stop(
+                    "exact prefix unavailable after process restart (" +
+                        keepalivePrefixMismatch(
+                            prefixRecord, candidate.systemPrompt, candidate.tools,
+                            candidate.messages, identity) + " diverged)",
+                    sessionId, record.generation)
             }
             systemPrompt = candidate.systemPrompt
             tools = candidate.tools
@@ -1393,6 +1478,8 @@ class CacheKeepaliveManager(
             hashes = PromptCachePolicy.diagnosticHashes(current, options, systemPrompt),
             identityInputs = CachePrefixLogger.RequestIdentity(
                 headersHash = PromptCachePolicy.headersHash(current),
+                headersOrderHash = PromptCachePolicy.headersOrderHash(current),
+                safetyHash = PromptCachePolicy.safetyHash(current, options),
                 retentionSent = PromptCachePolicy.retentionSent(current, options),
                 stripLevel = PromptCachePolicy.effectiveCacheStrip(current, options),
                 keySlot = keySlot,

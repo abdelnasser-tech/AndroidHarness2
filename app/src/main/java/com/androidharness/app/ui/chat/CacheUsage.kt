@@ -214,7 +214,38 @@ internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): Str
             append("inferred, not proven, and 24h retention is a hint, not a guarantee.")
         }
     }.orEmpty()
-    return "$reason$divergence$coldAfterIdle Identity: $identity."
+    // Cold whole-prefix miss on the first request after an app
+    // update, identity proven same and append-only, keepalive having
+    // stopped because the exact prefix was unavailable after the
+    // restart: name the update restart and the keepalive gap as
+    // candidates. On device (112->113, 0 of 443,820 cached, idle 35m,
+    // one 99.4% ping 151m earlier, prior stop
+    // exactPrefixUnavailableAfterProcessRestart) the row read as a
+    // generic restart/provider switch, which names neither. Cause
+    // stays unproven: provider expiry/eviction, cold routing, and any
+    // wire field identity did not hash remain possibilities.
+    val versionChange = identityField(identity, "appVersion")
+        ?.split("->")?.takeIf { it.size == 2 && it[0] != it[1] }
+    val coldAfterUpdate = if (versionChange != null &&
+        row.cachedTokens <= 0L &&
+        identityField(identity, "divergenceClass") == "appendOnly" &&
+        identityField(identity, "keepalivePriorStop")
+            ?.startsWith("exactPrefixUnavailableAfterProcessRestart") == true) {
+        val stoppedAge = identityField(identity, "keepaliveStoppedAgeMin")
+            ?.toIntOrNull()?.takeIf { it >= 0 }
+        buildString {
+            append(" Cold after update (${versionChange[0]}->${versionChange[1]}):")
+            append(" identity same and history append-only, but keepalive could")
+            append(" not ping after the restart because the exact prefix was")
+            append(" unavailable")
+            if (stoppedAge != null) append(" (stopped $stoppedAge min before this request)")
+            append(", so nothing held the prefix warm across the update.")
+            append(" The update restart and that keepalive gap are candidates,")
+            append(" not a proven cause; provider expiry or eviction and cold")
+            append(" routing remain possibilities.")
+        }
+    } else ""
+    return "$reason$divergence$coldAfterIdle$coldAfterUpdate Identity: $identity."
 }
 
 private fun cacheMissReasonCore(row: UsageEventEntity, force: Boolean = false): String? {
