@@ -293,10 +293,117 @@ object WorldBook {
             .sortedWith(compareBy({ it.second.lowercase(Locale.ROOT) }, { it.first }))
     }
 
+    /** Longest entry/group name the manager will save; see [nameProblems]. */
+    const val MAX_NAME_CHARS = 60
+
+    /** Most words in an entry/group name the manager will save. */
+    const val MAX_NAME_WORDS = 8
+
+    /**
+     * Why [raw] is not a "real name" for an entry or group, or empty when it
+     * is one. A real name is a short human label a person would put in a
+     * list — "Dragon", "Repo-First Coding", "Mum's house rules" — not the
+     * entry's doctrine pasted into the title field, e.g. "REPO-FIRST CODING
+     * DOCTRINE - ALWAYS ACTIVE (2026-11-11, user order: close the di...".
+     * The rule, all of it structural so legitimate names in any language
+     * pass (letters are Unicode letters; numbers, apostrophes and hyphens
+     * are fine):
+     * - one line, at most [MAX_NAME_CHARS] characters and [MAX_NAME_WORDS]
+     *   words, containing at least one letter;
+     * - not shouting: fewer than three all-caps words of 3+ letters
+     *   (acronyms like "NASA Mission Rules" or "AH2 MCP JADX Rules" pass,
+     *   "REPO-FIRST CODING DOCTRINE - ALWAYS ACTIVE" does not);
+     * - no date stamp and no parenthetical aside of 3+ words — those are
+     *   metadata/instructions, which belong in the content;
+     * - for entries, not a copy of the content's opening line/header, nor
+     *   a long (25+ normalized characters) prefix of the content: the
+     *   title names the entry, the content says the thing.
+     *
+     * This gates saving through the manager only. [parse], [merge] and
+     * [upsertEntry]/[upsertGroup] deliberately do not call it, so entries
+     * already stored or imported with doctrine-length titles keep loading
+     * and matching; they just cannot be re-saved from the editor until
+     * renamed to a real name.
+     */
+    fun nameProblems(raw: String, content: String? = null): List<String> {
+        val name = raw.trim()
+        if (name.isEmpty()) return listOf("it is blank")
+        val problems = mutableListOf<String>()
+        if (name.any { it == '\n' || it == '\r' || it == '\t' }) {
+            problems += "it spans more than one line"
+        }
+        if (name.length > MAX_NAME_CHARS) {
+            problems += "it is ${name.length} characters (max $MAX_NAME_CHARS)"
+        }
+        val words = name.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.size > MAX_NAME_WORDS) {
+            problems += "it is ${words.size} words (max $MAX_NAME_WORDS)"
+        }
+        if (name.none { it.isLetter() }) {
+            problems += "it contains no letter"
+        }
+        val shoutedWords = words.count { word ->
+            val wordLetters = word.filter { it.isLetter() }
+            wordLetters.length >= 3 && wordLetters.all { it.isUpperCase() }
+        }
+        if (shoutedWords >= 3) {
+            problems += "it is written in all caps"
+        }
+        if (Regex("""\b\d{4}-\d{2}-\d{2}\b""").containsMatchIn(name) ||
+            Regex("""\b\d{1,2}/\d{1,2}/\d{2,4}\b""").containsMatchIn(name)
+        ) {
+            problems += "it contains a date"
+        }
+        // Closed or truncated-unclosed: "(2026-11-11, user order: close the
+        // di" is a parenthetical aside even though the ")" never arrived.
+        name.indices.filter { name[it] == '(' }.forEach { open ->
+            val aside = name.substring(open + 1).substringBefore(')').trim()
+            if (aside.split(Regex("\\s+")).count { it.isNotEmpty() } >= 3) {
+                problems += "it carries a parenthetical aside"
+            }
+        }
+        if (content != null && duplicatesContentOpening(name, content)) {
+            problems += "it copies the content's opening line"
+        }
+        return problems.distinct()
+    }
+
+    /** True when [name] restates how [content] opens instead of naming it. */
+    private fun duplicatesContentOpening(name: String, content: String): Boolean {
+        fun normalize(text: String): String = text.lowercase(Locale.ROOT)
+            .replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
+        val nameNorm = normalize(name)
+        if (nameNorm.isEmpty()) return false
+        val opening = content.lineSequence().firstOrNull { it.isNotBlank() }
+            ?.trim()?.trimStart('#', '>', '-', '*', ' ')?.trim().orEmpty()
+        val openingNorm = normalize(opening)
+        if (openingNorm.isNotEmpty() && nameNorm == openingNorm) return true
+        // A truncated doctrine header pasted as the title is a long prefix
+        // of the content (or the content header is a long prefix of it).
+        // Short names that merely start the first sentence ("Dragon" /
+        // "Dragon guards the gate.") are names, not copies.
+        if (nameNorm.length >= 25 && normalize(content).startsWith(nameNorm)) return true
+        if (openingNorm.length >= 25 && nameNorm.startsWith(openingNorm)) return true
+        return false
+    }
+
+    private fun realNameError(kind: String, raw: String, content: String? = null): String? {
+        val problems = nameProblems(raw, content)
+        if (problems.isEmpty()) return null
+        return "$kind must be a short real name, e.g. \"Repo-First Coding\" " +
+            "(one line, max $MAX_NAME_CHARS characters / $MAX_NAME_WORDS words; " +
+            "dates, instructions and the content itself belong in the content) — " +
+            problems.joinToString("; ") + "."
+    }
+
+    /** Manager validation; empty means the group can save. See [nameProblems]. */
+    fun validateGroup(group: Group): List<String> =
+        listOfNotNull(realNameError("Group name", group.name))
+
     /** Manager validation; empty means the entry can save and match. */
     fun validateEntry(entry: Entry): List<String> {
         val errors = mutableListOf<String>()
-        if (entry.title.isBlank()) errors += "Title is required."
+        realNameError("Title", entry.title, entry.content)?.let { errors += it }
         if (entry.content.isBlank()) errors += "Content is required."
         if (entry.scanDepth !in 0..MAX_SCAN_DEPTH) errors += "Scan depth must be 0 to $MAX_SCAN_DEPTH."
         if (entry.injectionDepth !in 0..MAX_INJECTION_DEPTH) {
