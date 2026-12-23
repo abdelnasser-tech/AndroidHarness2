@@ -688,6 +688,10 @@ internal fun cacheProblemKinds(
             (!expectedCompaction && "compaction" !in kinds &&
                 (isMainCacheRow(row) || row.cacheClass == "compaction")))) kinds += "cold"
     if (drop) kinds += "drop"
+    // A component the allowlist does not recognize was dropped by
+    // firstDiffComponents; name it unknown rather than letting the
+    // row read healthy or inventing a history change for it.
+    if (CacheDiagnostics.firstDiffHasUnknown(row.firstDiff)) kinds += "unknown"
     return kinds.toList()
 }
 

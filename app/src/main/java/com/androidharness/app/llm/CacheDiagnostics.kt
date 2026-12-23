@@ -197,6 +197,18 @@ data class CacheDiagnostics(
         fun sanitizeFirstDiff(raw: String?): String? =
             firstDiffComponents(raw).takeIf { it.isNotEmpty() }?.joinToString("+")
 
+        /**
+         * True when a firstDiff label carries a component the allowlist
+         * does not recognize (a future label, or a raw legacy fragment).
+         * The component itself never survives sanitizing; callers name
+         * it "unknown" instead of inventing a history change for it.
+         */
+        fun firstDiffHasUnknown(raw: String?): Boolean {
+            if (raw.isNullOrBlank()) return false
+            return splitComponents(raw.trim())
+                .any { sanitizeComponent(it.trim()) == null }
+        }
+
         /** Caller change label component, including numeric image eviction detail. */
         fun isChangeLabel(component: String): Boolean =
             component in CHANGE_LABELS || IMAGE_EVICT.matches(component)
