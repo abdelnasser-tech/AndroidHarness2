@@ -61,6 +61,14 @@ class McpManager(
      */
     val configTampered: StateFlow<Boolean> = _configTampered
 
+    private val _configIntegrityDegraded = MutableStateFlow(false)
+    /**
+     * True when AndroidKeyStore was unavailable so mcp-servers.json could
+     * not be integrity-verified (accepted unverified, never silently:
+     * Settings/Troubleshooting surface it as an MCP issue).
+     */
+    val configIntegrityDegraded: StateFlow<Boolean> = _configIntegrityDegraded
+
     private val _servers = MutableStateFlow<List<McpServerConfig>>(loadServers())
     val servers: StateFlow<List<McpServerConfig>> = _servers
 
@@ -198,17 +206,21 @@ class McpManager(
         // refuse the contents loudly instead of spawning whatever it now defines.
         val expected = computeConfigHmac(text.toByteArray())
         val stored = runCatching { configHmacFile().readText().trim() }.getOrNull()
-        if (expected != null && stored != null && stored != expected) {
-            runCatching {
-                storeFile.delete()
-                configHmacFile().delete()
+        // The sidecar has existed since this fork's first commit, so an
+        // existing config with a missing sidecar is tampering (modify the
+        // JSON, delete the .hmac, get re-signed), never a legacy bootstrap.
+        // Bootstrap happens only when persist() creates a brand-new config.
+        when (McpConfigIntegrity.decide(stored, expected)) {
+            McpConfigIntegrity.Decision.TAMPERED -> {
+                runCatching {
+                    storeFile.delete()
+                    configHmacFile().delete()
+                }
+                _configTampered.value = true
+                return emptyList()
             }
-            _configTampered.value = true
-            return emptyList()
-        }
-        if (expected != null && stored == null) {
-            // First launch after this change existed: adopt the current file.
-            runCatching { configHmacFile().writeText(expected) }
+            McpConfigIntegrity.Decision.DEGRADED -> _configIntegrityDegraded.value = true
+            McpConfigIntegrity.Decision.VERIFIED -> Unit
         }
         return parsed ?: emptyList()
     }
@@ -222,8 +234,12 @@ class McpManager(
                     val tmp = File(storeFile.parentFile, storeFile.name + ".tmp")
                     tmp.writeText(json.encodeToString(list))
                     tmp.renameTo(storeFile)
-                    computeConfigHmac(storeFile.readBytes())?.let {
-                        configHmacFile().writeText(it)
+                    val signature = computeConfigHmac(storeFile.readBytes())
+                    if (signature != null) {
+                        configHmacFile().writeText(signature)
+                        _configIntegrityDegraded.value = false
+                    } else {
+                        _configIntegrityDegraded.value = true
                     }
                 }
             }
@@ -1084,7 +1100,7 @@ class McpManager(
     }
 
     /**
-     * Consumes the browser redirect (androidharness://mcp/oauth?code=…&state=…):
+     * Consumes the browser redirect (androidharness2://mcp/oauth?code=…&state=…):
      * verifies state, exchanges the code with PKCE, stores the tokens, and
      * reconnects so the status flips to connected. Returns the server name.
      */
