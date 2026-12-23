@@ -48,6 +48,16 @@ internal object CacheKeepalivePolicy {
      * proof the prefix is comfortably warm and resets the streak.
      */
     const val FULL_HIT_PERCENT = 99.5
+    /**
+     * Below this cached share the ping proved partial eviction and
+     * repopulated the prefix; stop the idle period instead of paying
+     * repeated partial-cold pings. At 50 percent a ping costs about
+     * 17x a cached ping, and the old 50 percent stop let repeated
+     * partial hits overshoot the cached-spend budget and the whole
+     * cold-miss saving (stress matrix, 443,820 tokens: two 50 percent
+     * pings spent $0.032 against a $0.023 budget).
+     */
+    const val EVICTION_STOP_HIT_PERCENT = 90.0
     val MAX_PINGS = listOf(4, 8, 12, 24, 36)
     const val MAX_COVERED_CHATS = 3
     const val MAX_GLOBAL_CACHED_COST_USD = 0.15
@@ -212,6 +222,19 @@ internal object CacheKeepalivePolicy {
     fun hardCapUsd(economics: Economics): Double =
         maxTotalCostUsd(economics) + economics.coldPingCostUsd
 
+    /**
+     * What the next ping must reserve against the budget: the cached
+     * price, or the last ping's actual cost when that was higher
+     * (partial hit, fresh final-turn tokens, reasoning output). The
+     * budget check used to price every next ping as a clean cache
+     * hit, so repeated partial hits each overshot before the check
+     * noticed. With the reserve, a repeating cost can never push
+     * total spend past the budget; only a sudden cost jump on the
+     * final ping can, bounded by [hardCapUsd].
+     */
+    fun nextPingReserveUsd(economics: Economics, lastPingCostUsd: Double): Double =
+        maxOf(economics.cachedPingCostUsd, lastPingCostUsd.coerceAtLeast(0.0))
+
     fun shouldContinue(
         pingsSent: Int,
         maxPings: Int,
@@ -274,6 +297,30 @@ internal fun selectKeepaliveSessions(
         .thenByDescending { it.third })
     .take(maxChats.coerceAtLeast(0))
     .map { it.first }
+
+/**
+ * Global keepalive spend ledger entries (timestamp to USD), persisted
+ * across idle periods. The global cap used to sum current records
+ * only, but scheduling a new idle period overwrites a chat's record
+ * and erased its earlier spend from the window, so cycling chats
+ * could exceed the global cap. The ledger survives record
+ * replacement, process death, and app update.
+ */
+internal fun keepaliveGlobalSpendUsd(
+    entries: List<Pair<Long, Double>>,
+    now: Long,
+): Double = entries
+    .filter { it.first >= now - CacheKeepalivePolicy.MAX_DURATION_MS }
+    .sumOf { it.second.coerceAtLeast(0.0) }
+
+internal fun appendKeepaliveSpend(
+    entries: List<Pair<Long, Double>>,
+    now: Long,
+    costUsd: Double,
+): List<Pair<Long, Double>> = (entries
+    .filter { it.first >= now - CacheKeepalivePolicy.MAX_DURATION_MS } +
+    (now to costUsd.coerceAtLeast(0.0)))
+    .takeLast(512)
 
 internal fun cacheKeepaliveMessages(
     captured: List<ChatMessage>,
@@ -796,6 +843,43 @@ class CacheKeepaliveManager(
     }
 
     private fun loadStatus(): CacheKeepaliveStatus = aggregateStatus(loadRecords().values)
+
+    @Synchronized
+    private fun loadGlobalSpend(): List<Pair<Long, Double>> {
+        val raw = prefs.getString("globalSpendJson", null)
+        if (raw == null) {
+            // Seed once from current records so spend from before the
+            // ledger existed still counts against the global cap.
+            val seeded = loadRecords().values
+                .filter { it.totalCostUsd > 0.0 }
+                .map { maxOf(it.startedAt, it.lastPingAt) to it.totalCostUsd }
+            saveGlobalSpend(seeded)
+            return seeded
+        }
+        return runCatching {
+            val array = org.json.JSONArray(raw)
+            (0 until array.length()).mapNotNull { i ->
+                val pair = array.optJSONArray(i) ?: return@mapNotNull null
+                pair.optLong(0) to pair.optDouble(1)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    private fun saveGlobalSpend(entries: List<Pair<Long, Double>>) {
+        val array = org.json.JSONArray()
+        entries.forEach { (at, cost) ->
+            array.put(org.json.JSONArray().put(at).put(cost))
+        }
+        prefs.edit().putString("globalSpendJson", array.toString()).apply()
+    }
+
+    @Synchronized
+    private fun recordGlobalSpend(costUsd: Double) {
+        if (costUsd <= 0.0) return
+        saveGlobalSpend(
+            appendKeepaliveSpend(loadGlobalSpend(), System.currentTimeMillis(), costUsd))
+    }
 
     @Synchronized
     private fun updateRecord(record: KeepaliveRecord, onlyIfGeneration: Boolean = false): Boolean {
@@ -1336,16 +1420,15 @@ class CacheKeepaliveManager(
             startedAt,
             System.currentTimeMillis(),
             status.totalCostUsd,
-            economics.cachedPingCostUsd,
+            CacheKeepalivePolicy.nextPingReserveUsd(economics, status.lastCostUsd),
             CacheKeepalivePolicy.maxTotalCostUsd(economics),
             worstCaseNextPingCostUsd = economics.coldPingCostUsd,
             hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
         )?.let { return stop(it, sessionId, record.generation) }
-        val globalWindowStart = System.currentTimeMillis() - CacheKeepalivePolicy.MAX_DURATION_MS
-        val globalSpent = loadRecords().values
-            .filter { it.startedAt >= globalWindowStart }
-            .sumOf { it.totalCostUsd }
-        if (globalSpent + economics.cachedPingCostUsd >
+        val globalSpent = keepaliveGlobalSpendUsd(
+            loadGlobalSpend(), System.currentTimeMillis())
+        if (globalSpent + CacheKeepalivePolicy.nextPingReserveUsd(
+                economics, status.lastCostUsd) >
             CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD) {
             return stop("global keepalive cost cap reached", sessionId, record.generation)
         }
@@ -1483,6 +1566,7 @@ class CacheKeepaliveManager(
             cachePrices = prices,
             diagnostics = diagnostics,
         )
+        recordGlobalSpend(cost)
         val hit = if (observed.inputTokens > 0) {
             observed.cachedInputTokens * 100.0 / observed.inputTokens
         } else 0.0
@@ -1532,7 +1616,7 @@ class CacheKeepaliveManager(
                     "hardCapUsd=${"%.6f".format(CacheKeepalivePolicy.hardCapUsd(economics))} keySlot=$keySlot",
             )
         }
-        if (hit < 50.0) {
+        if (hit < CacheKeepalivePolicy.EVICTION_STOP_HIT_PERCENT) {
             // The ping itself repopulated the prefix. Stop this idle period
             // rather than paying repeatedly after proven eviction.
             record = record.copy(state = "stopped", nextPingAt = 0L, detail = "cache had evicted, ping repopulated it", stoppedAt = pingFinishedAt)
@@ -1546,7 +1630,7 @@ class CacheKeepaliveManager(
             startedAt,
             System.currentTimeMillis(),
             updatedStatus.totalCostUsd,
-            economics.cachedPingCostUsd,
+            CacheKeepalivePolicy.nextPingReserveUsd(economics, cost),
             CacheKeepalivePolicy.maxTotalCostUsd(economics),
             worstCaseNextPingCostUsd = economics.coldPingCostUsd,
             hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
