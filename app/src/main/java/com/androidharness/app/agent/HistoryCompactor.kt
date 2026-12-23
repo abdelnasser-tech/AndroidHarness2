@@ -125,6 +125,7 @@ internal object HistoryCompactor {
             .firstDiffComponents(prefixDiff)
             .filter { component ->
                 component == "shrink" || component == "imageEvicted" ||
+                component.startsWith("imageEvict(") ||
                     component == "msgCount" || component.startsWith("msgCount(") ||
                     (component.startsWith("msg[") && !component.contains("(tail)"))
             }

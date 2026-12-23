@@ -99,6 +99,8 @@ internal fun compactionCacheLabel(
                 component == "tools" || component.startsWith("tools[") ||
                 component == "toolsAppend" || component.startsWith("toolsAppend(") ||
                 component == "shrink" || component == "imageEvicted" ||
+                    component.startsWith("imageEvict(") ||
+                    component.startsWith("imageEvict(") ||
                 component == "compaction" ||
                 component == "msgCount" || component.startsWith("msgCount(") ||
                 (component.startsWith("msg[") && !component.contains("(tail)"))
@@ -530,6 +532,8 @@ class AgentEngine(
                 component == "tools" || component.startsWith("tools[") ||
                     component == "toolsAppend" || component.startsWith("toolsAppend(") ||
                     component == "shrink" || component == "imageEvicted" ||
+                    component.startsWith("imageEvict(") ||
+                    component.startsWith("imageEvict(") ||
                     component == "params" || component == "strip" ||
                     component == "msgCount" || component.startsWith("msgCount(") ||
                     (component.startsWith("msg[") && !component.contains("(tail)"))
@@ -744,15 +748,23 @@ class AgentEngine(
             // provider may still hold. Hard provider caps enforce.
             val replayEvicted = if (iterations == 1)
                 CachePrefixLogger.restartEvictedImageKeys(sessionId) else null
-            val shrunk = ContextHygiene.shrinkToolResults(working,
+            val (shrunk, imageEvictionReport) =
+                ContextHygiene.shrinkToolResultsWithReport(working,
                 deferImageEviction = deferHygiene,
                 contextTokens = maxContextTokens,
                 deferToolTruncation = deferHygiene,
                 replayEvictedKeys = replayEvicted.orEmpty(),
                 imagePressure = ImagePressurePolicy.forRun(
                     config, budget.limit, relieveImages = relieveImages,
-                    restartReplay = replayEvicted != null))
-            val hygieneLabel = CachePrefixLogger.hygieneChangeLabel(working, shrunk)
+                    restartReplay = replayEvicted != null,
+                    compactionFoldAvailable = deferHygiene && iterations == 1))
+            val hygieneLabel = listOfNotNull(
+                CachePrefixLogger.hygieneChangeLabel(working, shrunk)
+                    ?.split("+")?.firstOrNull { it == "shrink" },
+                imageEvictionReport.labelComponent()
+                    ?: CachePrefixLogger.hygieneChangeLabel(working, shrunk)
+                        ?.split("+")?.firstOrNull { it == "imageEvicted" },
+            ).joinToString("+").ifEmpty { null }
             working.clear()
             working.addAll(shrunk)
 
@@ -856,7 +868,9 @@ class AgentEngine(
                 pendingPrefix = CachePrefixLogger.prepare(sessionId, requestSystemPrompt, tools,
                     workingForProvider,
                     identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
-                    changeLabel = "compaction",
+                    changeLabel = listOfNotNull(
+                        "compaction", compactionStep.imageEvictionLabel)
+                        .joinToString("+"),
                     hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
                         config, requestOptions, requestSystemPrompt))
             }
@@ -1758,6 +1772,7 @@ class AgentEngine(
         val config: ProviderConfig,
         val estimate: ContextEstimate,
         val roundsSinceCompaction: Int,
+        val imageEvictionLabel: String? = null,
     )
 
     /**
@@ -1874,7 +1889,8 @@ class AgentEngine(
                 }
             }) { emit(it) }
         return CompactionStep(compactOutcome.breakRun, compactOutcome.compacted,
-            compactOutcome.messages, compactOutcome.config, estimate, roundsSinceCompaction)
+            compactOutcome.messages, compactOutcome.config, estimate, roundsSinceCompaction,
+            compactOutcome.imageEvictionLabel)
     }
 
     /** Every tool this run may offer, before the per-round filters in [roundRequest]. */
@@ -2161,7 +2177,8 @@ class AgentEngine(
 
 
     private data class CompactOutcome(val breakRun: Boolean, val messages: List<ChatMessage>,
-        val config: com.androidharness.app.llm.ProviderConfig, val compacted: Boolean = false)
+        val config: com.androidharness.app.llm.ProviderConfig, val compacted: Boolean = false,
+        val imageEvictionLabel: String? = null)
 
     private suspend fun maybeAutoCompact(decision: AutoCompaction.Decision, enabled: Boolean, isChat: Boolean,
         working: MutableList<ChatMessage>, providerMessages: () -> List<ChatMessage>,
@@ -2182,6 +2199,7 @@ class AgentEngine(
         // big check applies in Code mode too; it previously only ran in
         // Chat, so Code sent the oversized request and compacted again.
         var attempt = 0
+        var foldedEvictionLabel: String? = null
         while (true) {
             val threshold = if (attempt == 0) decision.retainBasisTokens else decision.retainBasisTokens / 2
             val compacted = compactCall(threshold, attempt == 0) { event ->
@@ -2193,13 +2211,20 @@ class AgentEngine(
             // folded tail, while this prefix is already cold by design.
             // Leaving it to the next turn boundary would rewrite the
             // folded prefix the main request is about to warm.
-            val foldedShrunk = ContextHygiene.shrinkToolResults(working,
+            val (foldedShrunk, foldedEvictionReport) =
+                ContextHygiene.shrinkToolResultsWithReport(working,
                 deferImageEviction = false,
                 contextTokens = contextTokens,
                 deferToolTruncation = false,
-                // Folded prefix is cold by design: soft heap pressure
-                // batches here once instead of at a later boundary.
-                imagePressure = ImagePressurePolicy.forRun(config, contextTokens))
+                // Folded prefix is cold by design: policy and heap
+                // pressure batch here once, to a low watermark,
+                // instead of rewriting a warm turn boundary later.
+                imagePressure = ImagePressurePolicy.forRun(
+                    config, contextTokens,
+                    policyEvictionAllowed = true,
+                    compactionFoldAvailable = true))
+            foldedEvictionLabel = foldedEvictionReport.labelComponent()
+                ?: foldedEvictionLabel
             working.clear(); working.addAll(foldedShrunk)
             // Frozen system stays: compaction changes history, not system inputs.
             // getOrBuild rebuilds only when its key inputs actually change.
@@ -2214,12 +2239,14 @@ class AgentEngine(
             if (postEstimate.total < decision.threshold &&
                 (attempt > 0 || postEstimate.total.toLong() * 4 <=
                     decision.retainBasisTokens.toLong() * 3))
-                return CompactOutcome(false, messages, config, compacted = true)
+                return CompactOutcome(false, messages, config, compacted = true,
+                    imageEvictionLabel = foldedEvictionLabel)
             if (attempt >= 1) {
                 emit(AgentEvent.Error(if (isChat)
                     "The latest message is too large for the available context. Shorten it or choose a model with a larger context."
                     else "Context is still too large after compacting twice. Run /compact or choose a model with a larger context."))
-                return CompactOutcome(true, messages, config, compacted = true)
+                return CompactOutcome(true, messages, config, compacted = true,
+                    imageEvictionLabel = foldedEvictionLabel)
             }
             attempt++
         }

@@ -97,7 +97,7 @@ data class CacheDiagnostics(
         ) + CHANGE_LABELS + COMPACTION_LABELS
 
         /** Most components a composite firstDiff label may carry. */
-        const val MAX_FIRST_DIFF_COMPONENTS = 5
+        const val MAX_FIRST_DIFF_COMPONENTS = 6
 
         private val MSG_DIFF = Regex("""msg\[(\d{1,6})](?:\((USER|ASSISTANT|SYSTEM|TOOL)(\(tail\))?\))?""")
         private val SYSTEM_DIFF = Regex("""system\[(\d{1,6})]""")
@@ -108,6 +108,10 @@ data class CacheDiagnostics(
         private val TOOLS_APPEND = Regex("""toolsAppend\((\d{1,6})->(\d{1,6})\)""")
         private val MSG_COUNT = Regex("""msgCount\((\d{1,6})->(\d{1,6})\)""")
         private val APPEND = Regex("""append\(\+(\d{1,6})\)""")
+        private val IMAGE_EVICT = Regex(
+            """imageEvict\((count|bytes|relief|budget|policy|heap|soft|replay),""" +
+                """(\d{1,12}),(\d{1,6}),(\d{1,6}),(\d{1,12}),(\d{1,12}),""" +
+                """(\d{1,6}),(-?\d{1,6}),([01])\)""")
 
         /**
          * Splits a composite label on '+' separators that sit outside
@@ -152,6 +156,7 @@ data class CacheDiagnostics(
             // history shrank or grew is the diagnostic.
             MSG_COUNT.matches(raw) -> raw
             APPEND.matches(raw) -> raw
+            IMAGE_EVICT.matches(raw) -> raw
             else -> null
         }
 
@@ -181,6 +186,10 @@ data class CacheDiagnostics(
          */
         fun sanitizeFirstDiff(raw: String?): String? =
             firstDiffComponents(raw).takeIf { it.isNotEmpty() }?.joinToString("+")
+
+        /** Caller change label component, including numeric image eviction detail. */
+        fun isChangeLabel(component: String): Boolean =
+            component in CHANGE_LABELS || IMAGE_EVICT.matches(component)
 
         /**
          * Meta prompt_cache_key routing hash (K5): the FULL frozen system

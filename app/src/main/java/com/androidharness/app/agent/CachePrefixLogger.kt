@@ -456,7 +456,12 @@ object CachePrefixLogger {
         // Always computed so the label can persist on the usage row in
         // release builds; only the log line stays DEBUG-gated. Hashes and
         // counts only, and the label is sanitized before it can persist.
-        val label = changeLabel?.takeIf { it in CacheDiagnostics.CHANGE_LABELS }
+        val label = changeLabel
+            ?.split("+")
+            ?.filter { CacheDiagnostics.isChangeLabel(it) }
+            ?.distinct()
+            ?.joinToString("+")
+            ?.takeIf { it.isNotEmpty() }
         val key = slotKey(sessionId, kind)
         val isKeepalive = key.endsWith("\u0000keepalive")
         val current = snapshot(systemPrompt, tools, messages, identity, hashes)
@@ -945,7 +950,7 @@ object CachePrefixLogger {
         if (distinct.size <= max) return distinct
         fun rank(component: String): Int = when {
             component in CacheDiagnostics.FIRST_REQUEST_LABELS ||
-                component in CacheDiagnostics.CHANGE_LABELS -> 0
+                CacheDiagnostics.isChangeLabel(component) -> 0
             component == "system" || component.startsWith("system[") -> 1
             component == "tools" || component.startsWith("tools[") ||
                 component.startsWith("toolsAppend") -> 2

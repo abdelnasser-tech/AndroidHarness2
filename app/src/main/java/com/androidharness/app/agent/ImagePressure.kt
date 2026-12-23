@@ -40,10 +40,10 @@ object ImageHeapPressure {
  * on wires with room for them.
  */
 internal object ImagePressurePolicy {
-    /** Soft heap bound at turn boundaries: 32M base64 chars, about 32MB. */
+    /** Soft heap bound, fold-only: 32M base64 chars, about 32MB. */
     const val SOFT_MAX_IMAGE_CHARS = 32_000_000L
 
-    /** Under a live heap signal, relieve to half the soft bound at a boundary. */
+    /** Under a live heap signal, fold-only ceiling is half the soft bound. */
     const val HEAP_MAX_IMAGE_CHARS = 16_000_000L
 
     fun forRun(
@@ -52,6 +52,8 @@ internal object ImagePressurePolicy {
         heapPressure: Boolean = ImageHeapPressure.active(),
         relieveImages: Int = 0,
         restartReplay: Boolean = false,
+        policyEvictionAllowed: Boolean = false,
+        compactionFoldAvailable: Boolean = false,
     ): ContextHygiene.ImagePressure {
         val host = config.baseUrl.trim().toHttpUrlOrNull()?.host.orEmpty()
         // Documented count caps (vendor docs, Dec 22, 2026): Meta
@@ -70,31 +72,39 @@ internal object ImagePressurePolicy {
         // OpenAI-sized room.
         // The char caps paired below are AH2 heap/cache policy, not
         // vendor wire limits.
-        val (maxImages, maxChars) = when {
+        // Hard byte ceilings are request-size safety bounds under
+        // documented payload limits where known, and deliberately far
+        // above AH2 policy caps. Policy caps never rewrite a warm
+        // prefix by themselves; they batch only on a compaction fold.
+        val (maxImages, hardBytes, policyBytes) = when {
             PromptCachePolicy.isMeta(config.baseUrl) ||
                 PromptCachePolicy.isMetaMessages(config.baseUrl) ->
-                50 to 24_000_000L
+                Triple(50, 96_000_000L, 24_000_000L)
             host == "api.anthropic.com" ->
-                (if (contextTokens > 200_000) 600 else 100) to 24_000_000L
-            host == "api.openai.com" -> 1_500 to 64_000_000L
+                Triple(if (contextTokens > 200_000) 600 else 100,
+                    96_000_000L, 24_000_000L)
+            host == "api.openai.com" ->
+                Triple(1_500, 256_000_000L, 64_000_000L)
             host.endsWith(".openai.azure.com") || host.contains("azure") ->
-                50 to 16_000_000L
-            config.type == ProviderType.GEMINI -> 3_000 to 16_000_000L
-            config.type == ProviderType.ANTHROPIC -> 100 to 24_000_000L
-            else -> 100 to 24_000_000L
+                Triple(50, 64_000_000L, 16_000_000L)
+            config.type == ProviderType.GEMINI ->
+                Triple(3_000, 64_000_000L, 16_000_000L)
+            config.type == ProviderType.ANTHROPIC ->
+                Triple(100, 64_000_000L, 24_000_000L)
+            else -> Triple(100, 64_000_000L, 24_000_000L)
         }
         return ContextHygiene.ImagePressure(
             hardMaxImages = maxImages,
-            // Char policy is boundary-only in ContextHygiene; the
-            // heap signal is its own ceiling so restart replay can
-            // skip exactly the cold-start trim batch.
-            hardMaxImageChars = maxChars,
+            hardMaxImageChars = hardBytes,
+            policyMaxImageChars = policyBytes,
             softMaxImageChars = SOFT_MAX_IMAGE_CHARS,
             relieveImages = relieveImages,
             heapMaxImageChars = if (heapPressure) {
-                minOf(maxChars, HEAP_MAX_IMAGE_CHARS)
+                minOf(policyBytes, HEAP_MAX_IMAGE_CHARS)
             } else Long.MAX_VALUE,
             restartReplay = restartReplay,
+            policyEvictionAllowed = policyEvictionAllowed,
+            compactionFoldAvailable = compactionFoldAvailable,
         )
     }
 }

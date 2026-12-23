@@ -262,6 +262,35 @@ private fun componentPhrases(
     }.joinToString("; ")
 }
 
+/** Exact trigger and counts recorded by ContextHygiene for one eviction batch. */
+private fun imageEvictionPhrase(component: String): String {
+    val fields = component.removePrefix("imageEvict(").removeSuffix(")")
+        .split(",")
+    if (fields.size != 9) {
+        return "Older images were evicted or stripped, rewriting early history"
+    }
+    val trigger = when (fields[0]) {
+        "count" -> "provider image-count cap ${fields[1]} forced eviction"
+        "bytes" -> "provider or request image-byte cap ${cacheTokenCount(fields[1].toLong())} base64 chars forced eviction"
+        "relief" -> "context relief for ${fields[1]} images forced eviction"
+        "budget" -> "explicit image budget ${fields[1]} forced eviction"
+        "policy" -> "AH2 image-char policy cap ${cacheTokenCount(fields[1].toLong())} batched on the compaction fold"
+        "heap" -> "heap-pressure image cap ${cacheTokenCount(fields[1].toLong())} base64 chars batched on the compaction fold"
+        "soft" -> "soft image-retention cap ${cacheTokenCount(fields[1].toLong())} base64 chars batched on the compaction fold"
+        "replay" -> "restart replay restored the persisted eviction boundary"
+        else -> "image pressure forced eviction"
+    }
+    val fold = if (fields[8] == "1") {
+        "Compaction fold was available"
+    } else {
+        "No compaction fold absorbed it"
+    }
+    return "Older images were evicted, rewriting early history: $trigger; " +
+        "present images ${fields[2]}->${fields[3]}, present image chars " +
+        "${cacheTokenCount(fields[4].toLong())}->${cacheTokenCount(fields[5].toLong())}, " +
+        "evicted ${fields[6]}, boundary msg[${fields[7]}]; $fold"
+}
+
 private fun componentPhrase(
     component: String,
     components: List<String>,
@@ -322,6 +351,7 @@ private fun componentPhrase(
             "Older tool results were shrunk in a stepped hygiene batch, rewriting early history"
         component == "imageEvicted" ->
             "Older images were evicted or stripped, rewriting early history"
+        component.startsWith("imageEvict(") -> imageEvictionPhrase(component)
         component == "msgCount" ->
             "History got shorter (compaction, shrink or edit)"
         component.startsWith("msgCount(") -> when {
@@ -483,7 +513,8 @@ internal fun cacheProblemKinds(
                 component == "firstRequestNewChat" -> Unit
             component in CacheDiagnostics.COMPACTION_LABELS || component == "compaction" ->
                 kinds += "compaction"
-            component == "shrink" || component == "imageEvicted" -> kinds += "eviction"
+            component == "shrink" || component == "imageEvicted" ||
+                component.startsWith("imageEvict(") -> kinds += "eviction"
             component == "system" || component.startsWith("system[") ||
                 component.startsWith("systemCount(") -> kinds += "system"
             component == "tools" || component.startsWith("tools[") ||

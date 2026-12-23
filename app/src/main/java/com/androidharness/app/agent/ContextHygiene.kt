@@ -31,8 +31,8 @@ object ContextHygiene {
      * in one deterministic batch. The provider image-count cap is the
      * only cap that applies mid-turn, because the provider would
      * reject that request. Base64-char and heap caps are AH2 policy,
-     * not provider limits, so they defer to a turn boundary or the
-     * folded tail after compaction instead of rewriting early history
+     * not provider limits, so they defer to the folded tail after
+     * compaction instead of rewriting early history
      * and re-billing the suffix during a screenshot-heavy turn. No
      * pressure, no eviction: count, bytes, and age alone never
      * schedule a batch below the provider count cap.
@@ -40,9 +40,11 @@ object ContextHygiene {
     data class ImagePressure(
         /** Provider image-count ceiling for the whole request, exempt images included. */
         val hardMaxImages: Int = Int.MAX_VALUE,
-        /** AH2 policy ceiling on total image base64 chars; boundary only. */
+        /** Provider or request-size ceiling on total image base64 chars. */
         val hardMaxImageChars: Long = Long.MAX_VALUE,
-        /** Heap-retention ceiling applied at boundaries only. */
+        /** AH2 policy ceiling on total image base64 chars; fold-only. */
+        val policyMaxImageChars: Long = Long.MAX_VALUE,
+        /** Heap-retention ceiling; fold-only. */
         val softMaxImageChars: Long = Long.MAX_VALUE,
         /** Older images to drop for context relief when compaction cannot fold. */
         val relieveImages: Int = 0,
@@ -63,8 +65,41 @@ object ContextHygiene {
          * enforce, because the provider would reject the request.
          */
         val restartReplay: Boolean = false,
+        /**
+         * Policy, heap, and soft caps may evict only when true. The
+         * caller sets this on the folded tail after compaction, where
+         * the prefix is already cold, never at a turn boundary: on
+         * device a turn-boundary policy batch rebilled about 324k
+         * tokens even though the request fit provider limits.
+         */
+        val policyEvictionAllowed: Boolean = false,
+        /** A compaction fold is available to absorb deferred policy pressure. */
+        val compactionFoldAvailable: Boolean = false,
     ) {
         companion object { val NONE = ImagePressure() }
+    }
+
+    /** Exact image-eviction trigger and counts for cache diagnostics. */
+    data class ImageEvictionReport(
+        val trigger: String?,
+        val capValue: Long,
+        val presentCountBefore: Int,
+        val presentCountAfter: Int,
+        val presentCharsBefore: Long,
+        val presentCharsAfter: Long,
+        val evictedCount: Int,
+        val boundaryIndex: Int?,
+        val deferredTriggers: List<String>,
+        val forced: Boolean,
+        val compactionFoldAvailable: Boolean,
+    ) {
+        /** Bounded numeric firstDiff component; no message content. */
+        fun labelComponent(): String? {
+            if (trigger == null || evictedCount <= 0) return null
+            return "imageEvict($trigger,$capValue,$presentCountBefore,$presentCountAfter," +
+                "$presentCharsBefore,$presentCharsAfter,$evictedCount," +
+                "${boundaryIndex ?: -1},${if (compactionFoldAvailable) 1 else 0})"
+        }
     }
 
     /**
@@ -154,6 +189,21 @@ object ContextHygiene {
         rawHistory: List<ChatMessage>,
         recentFull: Int = RECENT_FULL_TOOLS,
         maxChars: Int = STALE_TOOL_CHARS,
+        maxImages: Int = Int.MAX_VALUE,
+        deferImageEviction: Boolean = false,
+        imagePressure: ImagePressure = ImagePressure.NONE,
+        replayEvictedKeys: Set<String> = emptySet(),
+        contextTokens: Int = 0,
+        deferToolTruncation: Boolean = false,
+    ): List<ChatMessage> = shrinkToolResultsWithReport(
+        rawHistory, recentFull, maxChars, maxImages, deferImageEviction,
+        imagePressure, replayEvictedKeys, contextTokens, deferToolTruncation,
+    ).first
+
+    fun shrinkToolResultsWithReport(
+        rawHistory: List<ChatMessage>,
+        recentFull: Int = RECENT_FULL_TOOLS,
+        maxChars: Int = STALE_TOOL_CHARS,
         /**
          * Explicit older-image cap. The default keeps every older
          * image; zero is the images-off budget and evicts the older
@@ -190,7 +240,7 @@ object ContextHygiene {
          * hard ceiling is passed, mirroring image eviction.
          */
         deferToolTruncation: Boolean = false,
-    ): List<ChatMessage> {
+    ): Pair<List<ChatMessage>, ImageEvictionReport> {
         // Working bytes must equal DB bytes: a tool result longer than
         // the storage cap is clamped in the DB, so clamp it here too,
         // before its first send, instead of letting the reload differ
@@ -206,9 +256,12 @@ object ContextHygiene {
         // Only aligned messages replay (every ref resolved, data in
         // ref order); a message with unresolved refs falls back to
         // cap re-derivation rather than guessing the alignment.
+        var replayedEvictions = 0
+        var replayedChars = 0L
+        var replayBoundary: Int? = null
         val history = if (replayEvictedKeys.isEmpty()) clamped else {
             val occurrences = HashMap<String, Int>()
-            clamped.map { message ->
+            clamped.mapIndexed { messageIndex, message ->
                 if (message.ephemeral || message.images.isEmpty()) return@map message
                 val forced = message.images.indices.filter { refIndex ->
                     val ref = message.images[refIndex]
@@ -222,7 +275,13 @@ object ContextHygiene {
                 // boundary this code produced and is left to the caps.
                 if (forced.isEmpty() || forced != message.images.indices.take(forced.size) ||
                     message.imageData.size != message.images.size) message
-                else message.copy(
+                else {
+                    replayedEvictions += forced.size
+                    replayedChars += forced.sumOf {
+                        message.imageData[it].base64.length.toLong()
+                    }
+                    if (replayBoundary == null) replayBoundary = messageIndex
+                    message.copy(
                     images = message.images.mapIndexed { refIndex, ref ->
                         if (refIndex in forced) ref.copy(
                             evictedBase64Chars =
@@ -232,7 +291,8 @@ object ContextHygiene {
                     imageData = message.imageData.filterIndexed { index, _ ->
                         index !in forced
                     },
-                )
+                    )
+                }
             }
         }
         // Frozen exemption, fixed by identity at write time rather than
@@ -326,11 +386,12 @@ object ContextHygiene {
         val totalPresentCount = olderPresentCount + exemptCount
         val totalPresentChars = olderPresentChars + exemptChars
         fun evictForByteCap(cap: Long): Int {
-            if (totalPresentChars <= cap) return 0
-            // Batch headroom: evict present images down to about
-            // three quarters of the cap. Appends then stay free until
-            // present chars cross the cap again.
-            val target = cap / 4 * 3
+            if (cap == Long.MAX_VALUE || totalPresentChars <= cap) return 0
+            // Low watermark: half the cap. A forced batch already
+            // rebills the suffix, so three quarters still evicted
+            // every turn or two in screenshot bursts. Half keeps the
+            // newest images and makes the next forced batch rare.
+            val target = cap / 2
             var removedChars = 0L
             var count = 0
             outer@ for (entry in pool) {
@@ -343,36 +404,67 @@ object ContextHygiene {
             }
             return count
         }
-        var additionalEvictions = (olderPresentCount - maxImages).coerceAtLeast(0)
-        // Same headroom on the count cap: down to about three
-        // quarters (a 50 cap batches present images to 38).
-        val countTarget = imagePressure.hardMaxImages -
-            (imagePressure.hardMaxImages / 4).coerceAtLeast(1)
-        additionalEvictions = maxOf(additionalEvictions,
-            if (totalPresentCount > imagePressure.hardMaxImages) {
-                (totalPresentCount - countTarget).coerceAtLeast(0)
-            } else 0,
-            imagePressure.relieveImages.coerceAtLeast(0))
-        if (!deferImageEviction) {
-            // Char caps are policy, not provider rejection limits.
-            // Mid-turn they used to batch at msg[103] in a screenshot
-            // turn and re-bill the whole suffix, even with the image
-            // count under Meta's 50 cap. Defer them to the turn
-            // boundary or folded tail, where one batch to three
-            // quarters still bounds heap and payload.
-            additionalEvictions = maxOf(additionalEvictions,
-                evictForByteCap(imagePressure.hardMaxImageChars))
-            if (!imagePressure.restartReplay) {
-                // Heap and soft caps also stay off the restart replay
-                // request, where cold-start trim callbacks from
-                // resolving history would otherwise batch-evict
-                // against a possibly warm provider prefix.
-                additionalEvictions = maxOf(additionalEvictions,
-                    evictForByteCap(imagePressure.heapMaxImageChars),
-                    evictForByteCap(imagePressure.softMaxImageChars))
+        data class Candidate(
+            val trigger: String,
+            val evictions: Int,
+            val capValue: Long,
+            val forced: Boolean,
+            val priority: Int,
+        )
+        val candidates = mutableListOf<Candidate>()
+        if (maxImages != Int.MAX_VALUE) {
+            val evictions = (olderPresentCount - maxImages).coerceAtLeast(0)
+            if (evictions > 0) candidates += Candidate(
+                "budget", evictions, maxImages.toLong(), true, 3)
+        }
+        if (totalPresentCount > imagePressure.hardMaxImages) {
+            val target = (imagePressure.hardMaxImages / 2).coerceAtLeast(1)
+            candidates += Candidate(
+                "count",
+                (totalPresentCount - target).coerceAtLeast(0),
+                imagePressure.hardMaxImages.toLong(), true, 0)
+        }
+        evictForByteCap(imagePressure.hardMaxImageChars).takeIf { it > 0 }?.let {
+            candidates += Candidate(
+                "bytes", it, imagePressure.hardMaxImageChars, true, 1)
+        }
+        if (imagePressure.relieveImages > 0) {
+            // Context relief is forced, so use the same low watermark
+            // when a provider count cap is known: one prefix break
+            // should not be followed by another next turn.
+            val lowWatermarkEvictions =
+                if (imagePressure.hardMaxImages == Int.MAX_VALUE) 0
+                else (totalPresentCount -
+                    (imagePressure.hardMaxImages / 2).coerceAtLeast(1))
+                    .coerceAtLeast(0)
+            candidates += Candidate(
+                "relief",
+                maxOf(imagePressure.relieveImages, lowWatermarkEvictions),
+                imagePressure.relieveImages.toLong(), true, 2)
+        }
+        val policyCaps = listOf(
+            "policy" to imagePressure.policyMaxImageChars,
+            "heap" to imagePressure.heapMaxImageChars,
+            "soft" to imagePressure.softMaxImageChars,
+        ).filter { (_, cap) -> cap != Long.MAX_VALUE && totalPresentChars > cap }
+        val policyAllowed = imagePressure.policyEvictionAllowed &&
+            !deferImageEviction && !imagePressure.restartReplay
+        val deferredTriggers = if (policyAllowed) emptyList()
+            else policyCaps.map { it.first }
+        if (policyAllowed) {
+            policyCaps.forEachIndexed { index, (trigger, cap) ->
+                evictForByteCap(cap).takeIf { it > 0 }?.let {
+                    candidates += Candidate(trigger, it, cap, false, 4 + index)
+                }
             }
         }
-        additionalEvictions = additionalEvictions.coerceAtMost(olderPresentCount)
+        val chosen = candidates
+            .filter { it.evictions > 0 }
+            .sortedWith(compareByDescending<Candidate> { it.evictions }
+                .thenBy { it.priority })
+            .firstOrNull()
+        var additionalEvictions = (chosen?.evictions ?: 0)
+            .coerceAtMost(olderPresentCount)
 
         // Preserve each already-stamped image exactly, then distribute
         // only additional evictions oldest first across present data.
@@ -392,6 +484,36 @@ object ContextHygiene {
             toEvict -= here
         }
         val poolByIndex = pool.associateBy { it.index }
+        var remainingAdditional = additionalEvictions
+        var additionalBoundary: Int? = null
+        var additionalEvictedChars = 0L
+        for (entry in pool) {
+            if (remainingAdditional <= 0) break
+            val here = minOf(entry.presentCount, remainingAdditional)
+            if (here > 0) {
+                if (additionalBoundary == null) additionalBoundary = entry.index
+                additionalEvictedChars += history[entry.index].imageData
+                    .take(here).sumOf { it.base64.length.toLong() }
+            }
+            remainingAdditional -= here
+        }
+        val evictionReport = ImageEvictionReport(
+            trigger = when {
+                additionalEvictions > 0 -> chosen?.trigger
+                replayedEvictions > 0 -> "replay"
+                else -> null
+            },
+            capValue = chosen?.capValue ?: 0L,
+            presentCountBefore = totalPresentCount + replayedEvictions,
+            presentCountAfter = totalPresentCount - additionalEvictions,
+            presentCharsBefore = totalPresentChars + replayedChars,
+            presentCharsAfter = totalPresentChars - additionalEvictedChars,
+            evictedCount = additionalEvictions + replayedEvictions,
+            boundaryIndex = additionalBoundary ?: replayBoundary,
+            deferredTriggers = deferredTriggers,
+            forced = chosen?.forced ?: false,
+            compactionFoldAvailable = imagePressure.compactionFoldAvailable,
+        )
 
         val withEvictedImages = history.indices.map { index ->
             val m = history[index]
@@ -420,10 +542,11 @@ object ContextHygiene {
             }
         }
 
-        return withEvictedImages.mapIndexed { i, m ->
+        val result = withEvictedImages.mapIndexed { i, m ->
             if (i !in truncatedIndices || m.text.length <= maxChars) m
             else m.copy(text = truncate(m.text, maxChars, m.toolCallId))
         }
+        return result to evictionReport
     }
 
     private fun evictionKeyBase(ref: com.androidharness.app.core.ImageRef): String =

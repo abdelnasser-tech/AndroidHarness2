@@ -637,7 +637,8 @@ class CacheUsageTest {
             row(330000, 320000, model = "muse-ember-1.1").copy(
                 firstDiff = "append(+2)", cacheClass = "main"),
             row(344350, 78580, model = "muse-ember-1.1").copy(
-                firstDiff = "imageEvicted+msg[103](TOOL)+msgCount(283->285)",
+                firstDiff = "imageEvict(count,50,51,25,30600000,15000000,26,103,0)" +
+                    "+msg[103](TOOL)+msgCount(283->285)",
                 cacheClass = "main"),
         )
         val text = problemCacheCopyText(rows, costLabel = "est. $0.0501",
@@ -660,6 +661,11 @@ class CacheUsageTest {
         assertTrue(text.contains("eviction/hygiene shrink"))
         assertTrue(text.contains("cache routing key changed"))
         assertTrue(text.contains("history changed at msg[103](TOOL)"))
+        assertTrue(text.contains("provider image-count cap 50 forced eviction"))
+        assertTrue(text.contains("present images 51->25"))
+        assertTrue(text.contains("present image chars 30,600,000->15,000,000"))
+        assertTrue(text.contains("evicted 26, boundary msg[103]"))
+        assertTrue(text.contains("No compaction fold absorbed it"))
     }
 
     @Test fun `copy problem cache text is null when no problems`() {
