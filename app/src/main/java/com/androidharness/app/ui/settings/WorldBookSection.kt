@@ -380,13 +380,16 @@ internal fun WorldBookPage(container: AppContainer, settings: AppSettings) {
                 editingEntry?.characterCardIds.orEmpty()),
             onDismiss = { addingEntry = false; editingEntry = null },
             onSave = { entry -> addingEntry = false; editingEntry = null
-                save(WorldBook.upsertEntry(book, entry)) })
+                // Editor path: a deliberate human title is stored as
+                // typed; the dialog offers a suggested name instead of
+                // silently overriding a poor-but-valid one.
+                save(WorldBook.upsertEntry(book, entry, generatePoorName = false)) })
     }
     if (addingGroup || editingGroup != null) {
         GroupDialog(initial = editingGroup, groups = book.groups,
             onDismiss = { addingGroup = false; editingGroup = null },
             onSave = { group -> addingGroup = false; editingGroup = null
-                save(WorldBook.upsertGroup(book, group)) })
+                save(WorldBook.upsertGroup(book, group, generatePoorName = false)) })
     }
     deletingGroup?.let { group ->
         ConfirmDialog(stringResource(R.string.worldbook_delete_group, group.name),
@@ -403,7 +406,8 @@ internal fun WorldBookPage(container: AppContainer, settings: AppSettings) {
             importing = false
             try {
                 val imported = WorldBook.parse(text)
-                save(if (replace) WorldBook.migrateNames(imported)
+                save(if (replace) WorldBook.migrateNames(
+                        imported, regeneratePoorNames = true)
                     else WorldBook.merge(book, imported))
             } catch (e: Exception) { error = e.message?.take(200) }
         })
@@ -485,6 +489,16 @@ private fun EntryDialog(initial: WorldBook.Entry?, groups: List<WorldBook.Group>
                             "(max ${WorldBook.MAX_NAME_CHARS} characters)")
                     },
                     modifier = Modifier.fillMaxWidth())
+                // Poor-but-valid titles ("High Priority") stay saveable
+                // as typed; offer the descriptive name as one tap.
+                val suggestedTitle = WorldBook.suggestedName(
+                    title.trim(), content.text.trim().ifBlank { null },
+                    keywords = csv(keywords))
+                if (suggestedTitle != null) {
+                    TextButton(onClick = { title = suggestedTitle }) {
+                        Text("Use suggested name: \"$suggestedTitle\"")
+                    }
+                }
                 OutlinedTextField(id, { id = it }, singleLine = true, enabled = initial == null,
                     label = { Text(stringResource(R.string.worldbook_id)) },
                     modifier = Modifier.fillMaxWidth())
@@ -666,6 +680,14 @@ private fun GroupDialog(initial: WorldBook.Group?, groups: List<WorldBook.Group>
                             "(max ${WorldBook.MAX_NAME_CHARS} characters)")
                     },
                     modifier = Modifier.fillMaxWidth())
+                val suggestedGroupName = WorldBook.suggestedName(
+                    name.trim(), description.trim().ifBlank { null },
+                    fallback = "Worldbook Group")
+                if (suggestedGroupName != null) {
+                    TextButton(onClick = { name = suggestedGroupName }) {
+                        Text("Use suggested name: \"$suggestedGroupName\"")
+                    }
+                }
                 OutlinedTextField(id, { id = it }, singleLine = true, enabled = initial == null,
                     label = { Text(stringResource(R.string.worldbook_id)) },
                     modifier = Modifier.fillMaxWidth())

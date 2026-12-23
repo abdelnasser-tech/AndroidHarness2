@@ -418,6 +418,272 @@ class WorldBookNameMigrationTest {
         assertTrue(titles.none { it.matches(Regex(""".* \d+$""")) })
     }
 
+    /**
+     * Standing-rule labels and mid-word truncated label titles from a
+     * real book (synthetic fixtures): generic "Standing User Rule" /
+     * "User Rule" and truncated "New User Rule Output-Completion
+     * Carr" / "Standing User Rule Ne" are poor generated names and
+     * regenerate descriptively from the preserved original.
+     */
+    @Test fun standingRuleAndTruncatedNamesRegenerate() {
+        fun migrated(id: String, poor: String, original: String,
+                     keywords: List<String>, content: String) = entry(
+            id, poor, content, keywords = keywords,
+            extra = mapOf(WorldBook.ORIGINAL_TITLE_KEY to JsonPrimitive(original)),
+        )
+        val book = WorldBook.Book(entries = listOf(
+            migrated(
+                "outbound", "Standing User Rule",
+                "STANDING USER RULE: NO OUTBOUND MESSAGES WITHOUT EXPLICIT PERMISSION",
+                listOf("outbound", "messages", "permission"),
+                "STANDING USER RULE: NO OUTBOUND MESSAGES WITHOUT " +
+                    "EXPLICIT PERMISSION. Ask first, every time.",
+            ),
+            migrated(
+                "carryover", "User Rule",
+                "USER RULE — OUTPUT COMPLETION CARRYOVER",
+                listOf("output", "completion", "carryover"),
+                "OUTPUT COMPLETION CARRYOVER — when a response is cut " +
+                    "off, resume from the cut point.",
+            ),
+            migrated(
+                "truncated", "New User Rule Output-Completion Carr",
+                "NEW USER RULE: OUTPUT-COMPLETION CARRYOVER",
+                listOf("output", "completion", "carryover"),
+                "Output-completion carryover: when a response is cut " +
+                    "off, resume from the cut point.",
+            ),
+            migrated(
+                "never-send", "Standing User Rule Ne",
+                "STANDING USER RULE: NEVER SEND WITHOUT PERMISSION",
+                listOf("send", "permission"),
+                "STANDING USER RULE: NEVER SEND WITHOUT PERMISSION. " +
+                    "Drafts stay drafts until approved.",
+            ),
+        ))
+        val out = WorldBook.migrateNames(book)
+        assertEquals(
+            listOf(
+                "No Outbound Messages Without Explicit Permission",
+                "Output Completion Carryover",
+                "Output-completion Carryover",
+                "Never Send Without Permission",
+            ),
+            out.entries.map { it.title },
+        )
+        out.entries.forEach {
+            assertTrue(!WorldBook.isPoorGeneratedName(it.title))
+            assertEquals(
+                it.title,
+                (it.extra[WorldBook.GENERATED_TITLE_KEY] as JsonPrimitive).contentOrNull,
+            )
+        }
+        assertEquals(out, WorldBook.migrateNames(out))
+    }
+
+    /**
+     * Future entries, not just the current book: programmatic upsert
+     * (agent/tool creation) with a doctrine, generic, fragment,
+     * snake_case, truncated, or missing title generates a descriptive
+     * name immediately, preserving the original and marking the
+     * generated title.
+     */
+    @Test fun futureUpsertGeneratesDescriptiveNames() {
+        val cases = listOf(
+            Triple(
+                "MISTAKE_LEARNING_AND_TOOL_PREVENTION (canonical all-in-one)",
+                "MISTAKE_LEARNING_AND_TOOL_PREVENTION (canonical " +
+                    "all-in-one: Part A protocol + Part B rules). " +
+                    "PART A — ON ANY MISTAKE/ERROR: learn.",
+                "Mistake Learning Tool Prevention",
+            ),
+            Triple(
+                "USER ORDER 2026-11-12 04:36 CDT: remove all custom performance work",
+                "USER ORDER 2026-11-12 04:36 CDT: remove all custom " +
+                    "performance work from BOTH Banana Native and Eden " +
+                    "Optimized Nightly.",
+                "Remove Custom Performance Work",
+            ),
+            Triple(
+                "High Priority",
+                "⛔ HIGH PRIORITY — When any task depends on external " +
+                    "reference data, LOOK IT UP FIRST before acting.",
+                "Look Up Reference Data First",
+            ),
+            Triple(
+                "Whenever the user's",
+                "WHENEVER the user's message contains an image " +
+                    "attachment: ALWAYS open and read it first.",
+                "Read Image Attachment",
+            ),
+            Triple(
+                "Standing User Rule",
+                "Standing user rule: no outbound messages without " +
+                    "explicit permission. Ask first, every time.",
+                "No Outbound Messages Without Explicit Permission",
+            ),
+            Triple(
+                "New User Rule Output-Completion Carr",
+                "Output-completion carryover: when a response is cut " +
+                    "off, resume from the cut point.",
+                "Output-completion Carryover",
+            ),
+            Triple("", "# Dragon Hoard\n\nGold.", "Dragon"),
+        )
+        for ((index, triple) in cases.withIndex()) {
+            val (title, content, expected) = triple
+            val book = WorldBook.upsertEntry(
+                WorldBook.Book(),
+                entry("future-$index", title, content,
+                    keywords = listOf("reference", "lookup", "output",
+                        "completion", "carryover", "permission")),
+                now = "2026-12-23T00:00:00Z")
+            val saved = book.entries.single()
+            assertEquals("upsert title <$title>", expected, saved.title)
+            assertTrue(!WorldBook.isPoorGeneratedName(saved.title))
+            assertEquals(
+                saved.title,
+                (saved.extra[WorldBook.GENERATED_TITLE_KEY] as JsonPrimitive)
+                    .contentOrNull,
+            )
+            if (title.isNotBlank()) {
+                assertEquals(
+                    title,
+                    (saved.extra[WorldBook.ORIGINAL_TITLE_KEY] as JsonPrimitive)
+                        .contentOrNull,
+                )
+            }
+        }
+        // An identical duplicate upserted later suffixes
+        // deterministically instead of taking an alternative name
+        // from the same content.
+        var book = WorldBook.upsertEntry(
+            WorldBook.Book(), entry("one", screenshotTitle, screenshotContent),
+            now = "2026-12-23T00:00:00Z")
+        book = WorldBook.upsertEntry(
+            book, entry("two", screenshotTitle, screenshotContent),
+            now = "2026-12-23T00:00:00Z")
+        assertEquals(
+            listOf("Repo-First Coding", "Repo-First Coding 2"),
+            book.entries.map { it.title }.sorted(),
+        )
+    }
+
+    /**
+     * Import paths rename poor titles on import, not at next load:
+     * merge (upsert per entry/group) and mass-transfer replace
+     * (migrateNames with regeneratePoorNames) both produce
+     * descriptive names for generic, time-only, fragment, truncated,
+     * and fallback titles, groups included.
+     */
+    @Test fun importPathsGenerateDescriptiveNames() {
+        val imported = WorldBook.parse(
+            """{"version":2,"groups":[{"id":"refs","name":"High Priority",
+               "description":"Reference data lookup rules for every build.",
+               "entries":[
+               {"id":"lookup","title":"High Priority",
+                "keywords":["reference","lookup"],
+                "content":"⛔ HIGH PRIORITY — When any task depends on external reference data, LOOK IT UP FIRST before acting."},
+               {"id":"banana","title":"04:36 Cdt",
+                "keywords":["Banana Native","performance","remove"],
+                "content":"USER ORDER 2026-11-12 04:36 CDT: remove all custom performance work from Banana Native."},
+               {"id":"images","title":"Whenever the user's",
+                "keywords":["Images","Screenshot"],
+                "content":"WHENEVER the user's message contains an image attachment: ALWAYS open and read it."},
+               {"id":"truncated","title":"New User Rule Output-Completion Carr",
+                "keywords":["output","completion","carryover"],
+                "content":"Output-completion carryover: when a response is cut off, resume from the cut point."},
+               {"id":"mistake","title":"Worldbook Entry",
+                "keywords":["mistake","learn"],
+                "content":"MISTAKE_LEARNING_AND_TOOL_PREVENTION (canonical all-in-one: Part A protocol). PART A — ON ANY MISTAKE/ERROR: learn."}
+               ]}]}""")
+        val expected = mapOf(
+            "lookup" to "Look Up Reference Data First",
+            "banana" to "Remove Custom Performance Work",
+            "images" to "Read Image Attachment",
+            "truncated" to "Output-completion Carryover",
+            "mistake" to "Mistake Learning Tool Prevention",
+        )
+        val merged = WorldBook.merge(WorldBook.Book(), imported)
+        assertEquals(expected, merged.entries.associate { it.id to it.title })
+        assertEquals(
+            "Reference Data Lookup Rules For Every Build",
+            merged.groups.single().name,
+        )
+        merged.entries.forEach {
+            assertTrue(!WorldBook.isPoorGeneratedName(it.title))
+            assertTrue(it.extra.containsKey(WorldBook.ORIGINAL_TITLE_KEY))
+            assertTrue(it.extra.containsKey(WorldBook.GENERATED_TITLE_KEY))
+        }
+        val (replaced, _) = MassTransfer.applyWorldBook(
+            WorldBook.Book(), WorldBook.serialize(imported),
+            MassImportMode.REPLACE)
+        assertEquals(expected, replaced.entries.associate { it.id to it.title })
+        assertEquals(
+            "Reference Data Lookup Rules For Every Build",
+            replaced.groups.single().name,
+        )
+    }
+
+    /**
+     * Editor path: a deliberate human title is never silently
+     * overridden on save; instead the editor offers the descriptive
+     * suggestion. Re-saving an existing entry with its title
+     * unchanged never retitles it on any path.
+     */
+    @Test fun editorKeepsDeliberateTitleAndOffersSuggestion() {
+        val content = "⛔ HIGH PRIORITY — When any task depends on " +
+            "external reference data, LOOK IT UP FIRST before acting."
+        val keywords = listOf("reference", "lookup")
+        assertEquals(
+            "Look Up Reference Data First",
+            WorldBook.suggestedName("High Priority", content, keywords = keywords),
+        )
+        assertEquals(null, WorldBook.suggestedName("Repo-First Coding", content))
+        val saved = WorldBook.upsertEntry(
+            WorldBook.Book(),
+            entry("human", "High Priority", content, keywords = keywords),
+            now = "2026-12-23T00:00:00Z", generatePoorName = false)
+        assertEquals("High Priority", saved.entries.single().title)
+        assertTrue(saved.entries.single().extra.isEmpty())
+        // Editing that entry's content later, even programmatically,
+        // does not retitle it while the title is unchanged.
+        val edited = WorldBook.upsertEntry(
+            saved,
+            saved.entries.single().copy(content = "$content Never guess."),
+            now = "2026-12-23T00:00:00Z")
+        assertEquals("High Priority", edited.entries.single().title)
+        // Groups: same split.
+        assertEquals(
+            "Reference Data Lookup Rules For Every Build",
+            WorldBook.suggestedName(
+                "High Priority",
+                "Reference data lookup rules for every build.",
+                fallback = "Worldbook Group"),
+        )
+        val groupBook = WorldBook.upsertGroup(
+            WorldBook.Book(),
+            WorldBook.Group("refs", "High Priority",
+                "Reference data lookup rules for every build."),
+            generatePoorName = false)
+        assertEquals("High Priority", groupBook.groups.single().name)
+        val generatedGroup = WorldBook.upsertGroup(
+            WorldBook.Book(),
+            WorldBook.Group("refs", "High Priority",
+                "Reference data lookup rules for every build."))
+        assertEquals(
+            "Reference Data Lookup Rules For Every Build",
+            generatedGroup.groups.single().name,
+        )
+        assertEquals(
+            "High Priority",
+            (generatedGroup.groups.single()
+                .extra[WorldBook.ORIGINAL_NAME_KEY] as JsonPrimitive).contentOrNull,
+        )
+        assertTrue(generatedGroup.groups.single()
+            .extra.containsKey(WorldBook.GENERATED_NAME_KEY))
+    }
+
     @Test fun loadMigratesAndSavesBackOnce() {
         val workspace = Files.createTempDirectory("wb-migrate").toFile()
         val dir = File(workspace, ".harness/skills/worldbook")
