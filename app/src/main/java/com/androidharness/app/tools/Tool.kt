@@ -166,7 +166,7 @@ class ToolRegistry(private val tools: List<Tool>) {
                     WebSearchTool(httpClient, searchApi, refreshApi = searchApiRefresh,
                         pageReader = SearchPageReader(pages::readText), setup = searchSetup, refreshSetup = searchSetupRefresh)
                 },
-                HttpRequestTool(httpClient) { linuxEnv.githubToken() },
+                HttpRequestTool(httpClient, githubToken = { linuxEnv.githubToken() }),
                 AskUserTool(),
                 StorageAccessTool { shellRouter.isAllFilesAccess() },
                 VisualGuideTool(),
