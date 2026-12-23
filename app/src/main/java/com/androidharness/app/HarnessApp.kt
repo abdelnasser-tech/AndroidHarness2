@@ -250,16 +250,21 @@ class AppContainer(val appContext: Context) {
 
     /**
      * Automatic upkeep for AH2-managed components besides plugins and
-     * 9Router, each throttled to six hours:
-     * - CodeGraph only auto-checks. Installing a new release stays manual:
-     *   it is a ~170 MB download, Harness patches the bundle per release,
-     *   and a new version can change its tool schemas and index format, so
-     *   the user picks when that lands. The check keeps the settings badge
-     *   current without opening the page.
-     * - JADX converges to the version this build pins (SHA-256 verified)
-     *   when an older pinned install is present and no run is active, so
-     *   an app update that bumps the pin does not wait for a manual
-     *   reinstall. It never fetches an unpinned upstream release.
+     * 9Router, each throttled to six hours (see ManagedComponentAutoUpdate):
+     * - CodeGraph auto-updates when a newer release exists, if the user
+     *   left its auto-update toggle on (the default). It is a ~170 MB
+     *   download and a new version can change tool schemas and the index
+     *   format, so the safeguards are: only an existing install updates
+     *   (never a first install), never while a run or subagent is active,
+     *   and a failed attempt waits out the throttle instead of retrying
+     *   on every foreground. With the toggle off it only auto-checks, so
+     *   the settings badge stays current without opening the page.
+     * - JADX MCP auto-updates the same way to the newest upstream release
+     *   of 1013503897/jadx-headless-mcp, verified against the asset digest
+     *   GitHub publishes when there is one. With its toggle off it only
+     *   converges to the version this build pins (SHA-256 verified) when
+     *   an older install is present, so an app update that bumps the pin
+     *   does not wait for a manual reinstall.
      * Deliberately manual, no automatic path: the Linux toolchain (package
      * upgrades change the shell under every MCP server), local models
      * (multi-GB user-chosen files), and the GPU runtime (its manifest is
@@ -272,18 +277,51 @@ class AppContainer(val appContext: Context) {
             try {
                 val prefs = appContext.getSharedPreferences("managed_updates", android.content.Context.MODE_PRIVATE)
                 val now = System.currentTimeMillis()
-                if (codeGraph.state.value.version != null && !codeGraph.state.value.busy &&
-                    now - prefs.getLong("codeGraphCheck", 0) >= 6 * 60 * 60 * 1000L) {
+                val policy = com.androidharness.app.data.env.ManagedComponentAutoUpdate
+                val currentSettings = runCatching { settings.settings.first() }.getOrNull()
+                fun runsActive() = runManager.runningSessionIds.value.isNotEmpty() ||
+                    runManager.subagents.runs.value.any { it.status.active }
+
+                // CodeGraph: check on the throttle either way (badge), then
+                // install automatically when allowed and an update exists.
+                val codeGraphState = codeGraph.state.value
+                if (codeGraphState.version != null && !codeGraphState.busy &&
+                    now - prefs.getLong("codeGraphCheck", 0) >= policy.INTERVAL_MS) {
+                    // Timestamp before the attempt: failures wait out the
+                    // throttle instead of looping on every foreground.
                     prefs.edit().putLong("codeGraphCheck", now).apply()
-                    runCatching { codeGraph.checkForUpdates() }
+                    val checked = runCatching { codeGraph.checkForUpdates() }.getOrNull()
+                    if (checked != null && checked.updateAvailable &&
+                        policy.allowed(
+                            installed = true,
+                            autoUpdateEnabled = currentSettings?.codeGraphAutoUpdate == true,
+                            busy = codeGraph.state.value.busy,
+                            runsActive = runsActive(),
+                        )) {
+                        runCatching { codeGraph.installOrUpdate() }
+                    }
                 }
+
+                // JADX: auto-update to latest, or converge to the pin when
+                // the toggle is off and the install predates it.
                 val jadxVersion = runCatching { jadx.refresh().version }.getOrNull()
-                if (jadxVersion != null && jadxVersion != com.androidharness.app.data.env.JadxProvision.VERSION &&
-                    runManager.runningSessionIds.value.isEmpty() &&
-                    runManager.subagents.runs.value.none { it.status.active } &&
-                    now - prefs.getLong("jadxConverge", 0) >= 6 * 60 * 60 * 1000L) {
-                    prefs.edit().putLong("jadxConverge", now).apply()
-                    runCatching { jadx.installOrUpdate() }
+                if (jadxVersion != null && !jadx.state.value.busy) {
+                    val autoUpdate = currentSettings?.jadxAutoUpdate == true
+                    val predatesPin = com.androidharness.app.data.env.JadxProvision
+                        .isNewer(com.androidharness.app.data.env.JadxProvision.VERSION, jadxVersion)
+                    if (autoUpdate && policy.due(
+                            installed = true, autoUpdateEnabled = true,
+                            busy = false, runsActive = runsActive(),
+                            lastAttemptMs = prefs.getLong("jadxAutoUpdate", 0),
+                            nowMs = now,
+                        )) {
+                        prefs.edit().putLong("jadxAutoUpdate", now).apply()
+                        runCatching { jadx.autoUpdateIfAvailable() }
+                    } else if (!autoUpdate && predatesPin && !runsActive() &&
+                        now - prefs.getLong("jadxConverge", 0) >= policy.INTERVAL_MS) {
+                        prefs.edit().putLong("jadxConverge", now).apply()
+                        runCatching { jadx.installOrUpdate(useLatestRelease = false) }
+                    }
                 }
             } finally {
                 managedUpdatesInFlight.set(false)
