@@ -73,8 +73,10 @@ object PluginAutoUpdatePolicy {
                 java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
                 .format(java.util.Date(at))
         val lines = mutableListOf<Pair<String, String>>()
-        lines += "Installed revision" to record.revision.ifBlank { "unknown" }
-        lines += "Remote revision" to record.remoteRevision.ifBlank { "not checked yet" }
+        lines += "Version" to PluginIdentity.versionLabel(record)
+        lines += "Source type" to PluginIdentity.sourceTypeLabel(record)
+        lines += "Installed revision" to PluginIdentity.revisionLabel(record)
+        lines += "Remote revision" to (PluginIdentity.displayRevision(record.remoteRevision) ?: "not checked yet")
         lines += "Last checked" to time(record.checkedAt)
         lines += "Last update attempt" to time(record.lastUpdateAttemptAt)
         lines += "Last update result" to record.lastUpdateResult.ifBlank { "never attempted" }
@@ -90,9 +92,11 @@ object PluginAutoUpdatePolicy {
     }
 
     /** Short revision label for branch-tracked plugins whose version may not bump. */
-    fun shortRevision(revision: String): String =
-        if (revision.length >= 12 && revision.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' })
-            revision.take(7) else revision
+    fun shortRevision(revision: String): String {
+        val clean = PluginIdentity.displayRevision(revision) ?: return ""
+        return if (clean.length >= 12 && clean.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' })
+            clean.take(7) else clean
+    }
 
     fun promptUpdateIds(records: List<InstalledPlugin>, updateIds: Set<String>): Set<String> =
         records.filter { it.id in updateIds && it.autoUpdate && it.origin.kind in updatableKinds }

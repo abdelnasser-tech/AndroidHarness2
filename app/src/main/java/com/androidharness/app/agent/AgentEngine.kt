@@ -1700,6 +1700,15 @@ class AgentEngine(
         } else null
         // The provider's catalog knows best in both modes; the name heuristic only fills in when it is silent.
         val capabilities = com.androidharness.app.llm.ModelCapabilities.of(config, options.modelCatalogs)
+        if (!localChat && !capabilities.modelType.chatLike &&
+            capabilities.modelType != com.androidharness.app.llm.ModelCapabilities.ModelType.UNKNOWN) {
+            emit(AgentEvent.Notice(
+                "${config.model} is a ${capabilities.modelType.label.lowercase()} model, not a normal chat model. " +
+                    "AH2 did not send this chat, tools, or images to it. Switch to a chat model, or use the " +
+                    "matching media or voice tool if one is configured."))
+            emit(AgentEvent.Finished())
+            return@withContext null
+        }
         val imageCapable = capabilities.nativeImages
         val chatHistory = if (agentContextEnabled) history else com.androidharness.app.local.LocalChatCodec.plainChatMessages(history)
         // Resolve first; delivery status is reconciled with the actual request bytes below.

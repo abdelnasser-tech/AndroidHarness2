@@ -62,7 +62,7 @@ class StorageManager(private val container: AppContainer) {
         val plugins = runCatching {
             val store = container.pluginManager.store
             store.list().map { record ->
-                StoragePlugin(record.id, record.name, record.version, record.scope.takeIf { it != "global" }?.let { record.scopeLabel.ifBlank { it } },
+                StoragePlugin(record.id, record.name, com.androidharness.app.plugins.PluginIdentity.displayVersion(record).orEmpty(), record.scope.takeIf { it != "global" }?.let { record.scopeLabel.ifBlank { it } },
                     record.enabled, managed(runCatching { store.directory(record) }.getOrElse { File(context.filesDir, "plugins/packages/${record.directory}") }))
             }
         }.getOrNull()

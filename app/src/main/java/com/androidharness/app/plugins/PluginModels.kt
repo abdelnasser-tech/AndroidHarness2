@@ -54,6 +54,67 @@ data class InstalledPlugin(
     fun enabledIn(scope: String?): Boolean = scope?.let { projectOverrides[it] } ?: enabled
 }
 
+/**
+ * Display identity for plugins. Missing metadata stays missing: AH2 used to
+ * invent version 0.0.0 and revisions such as config, installer, and local,
+ * which looked like source-declared values. Legacy records carrying those
+ * placeholders are normalized at display and comparison time. An explicit
+ * 0.0.0 is kept only when the marketplace entry or MCP source declares it;
+ * new installs store a blank version when none is declared, so a stored
+ * 0.0.0 from a new bundle manifest is explicit.
+ */
+object PluginIdentity {
+    private val placeholderRevisions = setOf("config", "installer", "local", "unknown")
+
+    fun displayVersion(record: InstalledPlugin): String? {
+        val version = record.version.trim().takeIf(String::isNotBlank) ?: return null
+        if (version != "0.0.0") return version
+        val entryVersion = runCatching {
+            (Json.parseToJsonElement(record.origin.entry) as? JsonObject)
+                ?.get("version")?.let { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+        }.getOrNull()
+        return version.takeIf {
+            entryVersion == "0.0.0" ||
+                (record.origin.kind == "mcp" && record.origin.ref.trim() == "0.0.0") ||
+                // Records installed after blank-version storage: origin entry
+                // present without a version proves the placeholder case above;
+                // a native/archive/folder bundle manifest declaring 0.0.0 is
+                // the only remaining source, so keep it.
+                (record.origin.entry.isBlank() && record.origin.kind in setOf("archive", "folder", "builtin"))
+        }
+    }
+
+    fun versionLabel(record: InstalledPlugin): String = displayVersion(record) ?: "not declared"
+
+    /** A listing version comes straight from its source, so explicit 0.0.0 stays. */
+    fun displayVersion(listing: PluginListing): String? = listing.version.trim().takeIf(String::isNotBlank)
+
+    fun displayRevision(revision: String): String? =
+        revision.trim().takeIf { it.isNotBlank() && it.lowercase() !in placeholderRevisions }
+
+    fun displayRevision(record: InstalledPlugin): String? = displayRevision(record.revision)
+
+    fun revisionLabel(record: InstalledPlugin): String = displayRevision(record) ?: when (record.origin.kind) {
+        "mcp" -> "not recorded (MCP configuration source)"
+        "installer" -> "not recorded (installer source)"
+        "archive", "folder" -> "not recorded (local source)"
+        "builtin" -> "not recorded (built-in source)"
+        else -> "not recorded"
+    }
+
+    fun sourceTypeLabel(record: InstalledPlugin): String = when (record.origin.kind) {
+        "mcp" -> "MCP server configuration"
+        "github" -> if (record.origin.marketplace.isNotBlank()) "GitHub marketplace plugin" else "GitHub plugin"
+        "npm" -> "npm package"
+        "installer" -> "Installer command"
+        "archive" -> "Local archive"
+        "folder" -> "Local folder"
+        "builtin" -> "Built in"
+        "url", "git" -> "Remote archive"
+        else -> record.origin.kind.ifBlank { "Unknown source" }
+    }
+}
+
 data class PluginContents(
     val name: String,
     val version: String,
@@ -131,7 +192,7 @@ object PluginManifest {
         value.fields.keys.filter { it !in known }.forEach { warnings += "Ignored manifest field '$it'." }
         val name = value["name"]?.string().orEmpty()
         require(Regex("[a-z0-9][a-z0-9-]{0,63}").matches(name)) { "Plugin names need 1 to 64 lowercase letters, digits or '-'." }
-        val version = value["version"]?.string().orEmpty().ifBlank { "0.0.0" }
+        val version = value["version"]?.string().orEmpty().trim()
         require(version.none { it.isISOControl() }) { "plugin.json has an invalid version." }
         val description = value["description"]?.string().orEmpty()
         fun paths(key: String): List<String> {

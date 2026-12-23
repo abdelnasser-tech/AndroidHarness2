@@ -7,6 +7,7 @@ import com.androidharness.app.plugins.InstallCommands
 import com.androidharness.app.plugins.InstallRequest
 import com.androidharness.app.plugins.InstalledPlugin
 import com.androidharness.app.plugins.PluginManager
+import com.androidharness.app.plugins.PluginIdentity
 import com.androidharness.app.plugins.PluginOrigin
 import com.androidharness.app.plugins.PluginRequest
 import com.androidharness.app.plugins.PreparedPlugin
@@ -89,7 +90,7 @@ internal class AppPluginsTool(
 
     private fun describe(plugin: PreparedPlugin): String = buildString {
         val c = plugin.contents
-        appendLine("${c.name} ${c.version}".trim() + " · ${c.format}")
+        appendLine(listOf(c.name, c.version.takeIf(String::isNotBlank)).filterNotNull().joinToString(" ") + " · ${c.format}")
         if (c.description.isNotBlank()) appendLine(c.description.take(300))
         appendLine("Source: ${plugin.origin.kind} ${plugin.origin.target.take(160)}${plugin.origin.ref.takeIf { it.isNotBlank() }?.let { " @ $it" }.orEmpty()}")
         fun line(label: String, items: List<String>) { if (items.isNotEmpty()) appendLine("$label: ${items.take(20).joinToString()}") }
@@ -178,7 +179,7 @@ internal class AppPluginsTool(
             appendLine("Installed plugins (id · name version · where · on/off · auto-update):")
             all.forEach { record ->
                 val tools = record.tools.joinToString { "${it.name} ${it.state}" }.takeIf { it.isNotEmpty() }?.let { " · tools: $it" }.orEmpty()
-                appendLine("- ${record.id} · ${record.name} ${record.version} · ${record.scopeLabel} · ${if (record.enabled) "on" else "off"} · auto-update ${if (record.autoUpdate) "on" else "off"}$tools")
+                appendLine("- ${record.id} · ${record.name} ${PluginIdentity.versionLabel(record)} · ${record.scopeLabel} · ${if (record.enabled) "on" else "off"} · auto-update ${if (record.autoUpdate) "on" else "off"}$tools")
             }
         }.trim())
     }
@@ -235,7 +236,7 @@ internal class AppPluginsTool(
         // A tool's install runs its own build code, so like an installer command only the user starts it.
         val (record, problem) = manager.install(plugin, scope, label, runTools = false)
         return ToolResult(true, buildString {
-            append("Installed \"${record.name}\" ${record.version} (${record.scopeLabel}). It applies to new tasks.")
+            append("Installed \"${record.name}\" ${PluginIdentity.versionLabel(record)} (${record.scopeLabel}). It applies to new tasks.")
             problem?.let { append(" Runtime problem: $it") }
             val waiting = record.tools.filterNot { it.ready }
             if (waiting.isNotEmpty()) append(" Its skills run command-line tools that are not installed: ${waiting.joinToString { it.name }}. " +

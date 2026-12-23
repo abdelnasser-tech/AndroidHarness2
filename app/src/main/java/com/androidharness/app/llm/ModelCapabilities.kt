@@ -26,8 +26,13 @@ data class ModelCapabilities(
         RETRIEVER("Retriever", false),
         RERANKER("Reranker", false),
         IMAGE_GENERATION("Image generation", false),
+        VIDEO_GENERATION("Video generation", false),
+        REALTIME_VOICE("Realtime voice", false),
         AUDIO("Audio", false),
+        SEGMENTATION("Segmentation", false),
+        OCR("OCR", false),
         MODERATION("Moderation", false),
+        UNKNOWN("Type unknown", false),
     }
     data class Capability(val supported: Boolean?, val source: Source) {
         val state: State get() = when {
@@ -86,7 +91,13 @@ data class ModelCapabilities(
                 State.UNSUPPORTED -> "Thinking is reported unsupported."
                 State.UNKNOWN -> "Thinking support is unknown."
             } +
-            if (!modelType.chatLike) " This is a ${modelType.label.lowercase()} model, not a normal chat model; warn before using it for chat." else ""
+            when {
+                modelType == ModelType.UNKNOWN ->
+                    " Model type is unknown and not confirmed; do not assume it is a normal chat model."
+                !modelType.chatLike ->
+                    " This is a ${modelType.label.lowercase()} model, not a normal chat model; warn before using it for chat."
+                else -> ""
+            }
 
     companion object {
         fun of(entry: ModelEntry, provider: ProviderConfig): ModelCapabilities = of(
@@ -128,33 +139,62 @@ data class ModelCapabilities(
                 visionFamilyHint(entry.id) -> Capability(true, Source.FAMILY)
                 else -> Capability(null, Source.UNKNOWN)
             }
+            val tools = reported(entry.tools, directory?.tools)
+            val audio = reported(entry.audioInput, directory?.audioInput)
+            val files = reported(entry.fileInput, directory?.fileInput)
+            val outputs = (entry.outputModalities ?: directory?.outputModalities).orEmpty()
+                .map { it.lowercase() }
+            // Chat evidence: a reported chat capability, text output, or a
+            // known chat family. No evidence means type unknown, never a
+            // blank row implying a normal chat model.
+            val chatEvidence = listOf(thinking, tools, images, audio, files)
+                .any { it.supported == true } || "text" in outputs || knownChatFamily(entry.id)
             return ModelCapabilities(
                 thinking = thinking,
-                tools = reported(entry.tools, directory?.tools),
+                tools = tools,
                 images = images,
-                audio = reported(entry.audioInput, directory?.audioInput),
-                files = reported(entry.fileInput, directory?.fileInput),
+                audio = audio,
+                files = files,
                 contextTokens = entry.contextTokens ?: directory?.contextTokens,
-                modelType = modelType(entry.id, entry.outputModalities, directory?.outputModalities),
+                modelType = modelType(entry.id, entry.outputModalities, directory?.outputModalities, chatEvidence),
                 modelId = entry.id,
                 providerName = providerName,
                 wire = type?.name?.lowercase()?.replace('_', '-') ?: "",
             )
         }
 
-        fun modelType(modelId: String, outputModalities: List<String>? = null, directoryOutput: List<String>? = null): ModelType {
+        fun knownChatFamily(modelId: String): Boolean {
+            val id = modelId.lowercase()
+            return listOf("muse-ember", "muse-spark", "muse-wonder").any { it in id }
+        }
+
+        fun modelType(
+            modelId: String,
+            outputModalities: List<String>? = null,
+            directoryOutput: List<String>? = null,
+            chatEvidence: Boolean = true,
+        ): ModelType {
             val id = modelId.lowercase()
             val outputs = (outputModalities ?: directoryOutput).orEmpty().map { it.lowercase() }
+            val only = { modality: String -> outputs.isNotEmpty() && modality in outputs && "text" !in outputs }
             return when {
                 "rerank" in id -> ModelType.RERANKER
                 "embed" in id -> ModelType.EMBEDDING
                 "retriev" in id || "nemoretriever" in id -> ModelType.RETRIEVER
                 "moderation" in id -> ModelType.MODERATION
-                Regex("(^|[/_-])(muse-image|dall-e|imagen|flux|stable-diffusion|sdxl|midjourney|ideogram|recraft|image-generation)").containsMatchIn(id) ||
-                    (outputs.isNotEmpty() && "image" in outputs && "text" !in outputs) -> ModelType.IMAGE_GENERATION
-                Regex("(^|[/_-])(whisper|tts|text-to-speech|speech-to-text|transcribe|audio-generation)").containsMatchIn(id) ||
-                    (outputs.isNotEmpty() && "audio" in outputs && "text" !in outputs) -> ModelType.AUDIO
-                else -> ModelType.CHAT
+                Regex("(^|[/_-])sam[-_]?[0-9]").containsMatchIn(id) || "segment" in id ->
+                    ModelType.SEGMENTATION
+                Regex("realtime[-_ ]?voice|voice[-_ ]?realtime|speech[-_ ]to[-_ ]speech|(^|[/_-])s2s([/_-]|$)")
+                    .containsMatchIn(id) -> ModelType.REALTIME_VOICE
+                Regex("(^|[/_-])(muse-video|video-generation|text-to-video|image-to-video|sora|veo|kling|runway|pika)|video[-_][0-9]")
+                    .containsMatchIn(id) || only("video") -> ModelType.VIDEO_GENERATION
+                Regex("(^|[/_-])(muse-image|dall-e|imagen|flux|stable-diffusion|sdxl|midjourney|ideogram|recraft|image-generation)")
+                    .containsMatchIn(id) || only("image") -> ModelType.IMAGE_GENERATION
+                Regex("(^|[/_-])(whisper|tts|stt|text-to-speech|speech-to-text|transcribe|voice-transcribe|audio-generation)")
+                    .containsMatchIn(id) || only("audio") -> ModelType.AUDIO
+                Regex("(^|[/_-])ocr([/_-]|$)").containsMatchIn(id) -> ModelType.OCR
+                chatEvidence || knownChatFamily(id) -> ModelType.CHAT
+                else -> ModelType.UNKNOWN
             }
         }
     }

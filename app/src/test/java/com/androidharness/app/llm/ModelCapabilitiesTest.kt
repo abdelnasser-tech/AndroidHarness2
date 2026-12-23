@@ -85,6 +85,37 @@ class ModelCapabilitiesTest {
         assertTrue(unknown.imageRouting.contains("do not assume"))
     }
 
+    @Test fun metaNonChatModelsAreClassifiedAndChatModelsStayChat() {
+        assertEquals(ModelCapabilities.ModelType.REALTIME_VOICE,
+            ModelCapabilities.modelType("muse-realtime-voice-1.0"))
+        assertEquals(ModelCapabilities.ModelType.VIDEO_GENERATION,
+            ModelCapabilities.modelType("muse-video-2.0"))
+        assertEquals(ModelCapabilities.ModelType.SEGMENTATION,
+            ModelCapabilities.modelType("sam-3.1"))
+        assertEquals(ModelCapabilities.ModelType.IMAGE_GENERATION,
+            ModelCapabilities.modelType("muse-image-1.0"))
+        assertEquals(ModelCapabilities.ModelType.AUDIO,
+            ModelCapabilities.modelType("muse-voice-transcribe-1.0"))
+        for (chat in listOf("muse-ember-1.1", "muse-ember-1.0", "muse-spark-1.3", "muse-wonder-1.0")) {
+            assertEquals(chat, ModelCapabilities.ModelType.CHAT,
+                ModelCapabilities.modelType(chat, chatEvidence = false))
+            assertTrue(ModelCapabilities.modelType(chat).chatLike)
+        }
+        for (nonChat in listOf("muse-realtime-voice-1.0", "muse-video-2.0", "sam-3.1",
+            "muse-image-2.0", "muse-voice-transcribe-1.0")) {
+            assertFalse(nonChat, ModelCapabilities.modelType(nonChat).chatLike)
+        }
+        // No capabilities and no known family: type unknown, not blank chat.
+        val unknown = ModelCapabilities.of(ModelEntry("mystery-model-1"), ProviderType.OPENAI_COMPAT, null)
+        assertEquals(ModelCapabilities.ModelType.UNKNOWN, unknown.modelType)
+        assertTrue(unknown.promptLine().contains("type is unknown"))
+        assertTrue(unknown.summary().contains("type=Type unknown"))
+        // Reported chat capabilities are evidence even for an unknown family.
+        val evidenced = ModelCapabilities.of(
+            ModelEntry("mystery-model-1", tools = true), ProviderType.OPENAI_COMPAT, null)
+        assertEquals(ModelCapabilities.ModelType.CHAT, evidenced.modelType)
+    }
+
     @Test fun nonChatTypesAndUnconfirmedThinkingStayLabeled() {
         assertEquals(ModelCapabilities.ModelType.EMBEDDING,
             ModelCapabilities.modelType("llama-3.2-nv-embedqa-1b"))

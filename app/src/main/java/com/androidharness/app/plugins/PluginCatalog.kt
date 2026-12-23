@@ -93,9 +93,11 @@ object PluginCatalog {
      */
     fun hasUpdate(listing: PluginListing, record: InstalledPlugin): Boolean {
         if (record.origin.kind in setOf("archive", "folder", "builtin", "installer")) return false
-        val listed = listing.version.ifBlank { if (listing.origin.kind == "mcp") listing.origin.ref else "" }
-        if (listed.isNotBlank() && record.version.isNotBlank()) {
-            val newer = compareVersions(listed, record.version)
+        val listed = PluginIdentity.displayVersion(listing)
+            ?: if (listing.origin.kind == "mcp") listing.origin.ref.trim().takeIf(String::isNotBlank) else null
+        val installed = PluginIdentity.displayVersion(record)
+        if (listed != null && installed != null) {
+            val newer = compareVersions(listed, installed)
             if (newer != null && newer != 0) return newer > 0
             // Equal listed version: a branch push that did not bump the
             // version is still an update, so fall through to the GitHub

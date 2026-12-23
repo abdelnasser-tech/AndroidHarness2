@@ -560,7 +560,7 @@ object PluginAdapter {
         fun write(fallback: String) {
             val pluginName = sanitizeName(name.ifBlank { fallback }, sanitizeName(fallback))
             val manifest = buildJsonObject {
-                put("name", pluginName); put("version", version.ifBlank { "0.0.0" }.take(80))
+                put("name", pluginName); if (version.isNotBlank()) put("version", version.take(80))
                 put("description", description.take(4000)); put("format", format.ifBlank { "AndroidHarness" })
                 if (author.isNotBlank()) put("author", author.take(200))
                 if (homepage.isNotBlank()) put("homepage", homepage.take(500))

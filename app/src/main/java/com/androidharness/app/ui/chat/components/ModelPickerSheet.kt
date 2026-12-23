@@ -477,7 +477,11 @@ private fun ModelCapabilityLabels(capabilities: ModelCapabilities) {
         Label(uiContext.getString(R.string.ui_images), rememberVectorPainter(Icons.Outlined.Image), capabilities.images)
         if (!capabilities.modelType.chatLike) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             Icon(Icons.Outlined.Info, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.error)
-            Text(capabilities.modelType.label + " · not a normal chat model", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+            Text(
+                if (capabilities.modelType == ModelCapabilities.ModelType.UNKNOWN)
+                    "Type unknown · not confirmed"
+                else capabilities.modelType.label + " · not a normal chat model",
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
         }
     }
 }
@@ -500,7 +504,11 @@ private fun ModelDetailsDialog(entry: ModelEntry, provider: ProviderConfig, onDi
     AlertDialog(onDismissRequest = onDismiss, title = { Text(entry.displayName ?: entry.id) }, text = {
         Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(provider.name, style = MaterialTheme.typography.bodyMedium)
-            Text("Type: " + capabilities.modelType.label + if (capabilities.modelType.chatLike) "" else " (not a normal chat model)", style = MaterialTheme.typography.bodyMedium)
+            Text("Type: " + capabilities.modelType.label + when {
+                capabilities.modelType == ModelCapabilities.ModelType.UNKNOWN -> " (not confirmed; do not assume normal chat)"
+                capabilities.modelType.chatLike -> ""
+                else -> " (not a normal chat model)"
+            }, style = MaterialTheme.typography.bodyMedium)
             capabilities.contextTokens?.let { Text("Context: $it tokens", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             listOf(uiContext.getString(R.string.ui_thinking_2) to capabilities.thinking, uiContext.getString(R.string.ui_tools) to capabilities.tools, uiContext.getString(R.string.ui_images) to capabilities.images, "Audio" to capabilities.audio, "Files" to capabilities.files).forEach { (label, value) ->
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {

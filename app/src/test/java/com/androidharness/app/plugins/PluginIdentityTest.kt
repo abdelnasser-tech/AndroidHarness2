@@ -1,0 +1,124 @@
+package com.androidharness.app.plugins
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class PluginIdentityTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private fun record(
+        version: String,
+        revision: String,
+        origin: PluginOrigin,
+        name: String = "demo",
+    ) = InstalledPlugin(
+        id = "id-$name", name = name, version = version, description = "",
+        origin = origin, revision = revision, scope = "global", scopeLabel = "Global",
+        directory = "dir-$name", digest = "digest",
+    )
+
+    @Test fun missingVersionAndPlaceholderRevisionAreNotShownAsDeclared() {
+        val claudeApi = record(
+            "0.0.0", "719bc4d770751e89b8937629f83a2f87bcdef070",
+            PluginOrigin("github", "anthropics/skills", "main", "",
+                entry = """{"name":"claude-api","source":"./skills/claude-api"}""",
+                marketplace = "anthropics/skills", name = "claude-api"),
+            name = "claude-api",
+        )
+        assertNull(PluginIdentity.displayVersion(claudeApi))
+        assertEquals("not declared", PluginIdentity.versionLabel(claudeApi))
+        assertEquals("719bc4d", PluginAutoUpdatePolicy.shortRevision(claudeApi.revision))
+
+        val context7 = record(
+            "0.0.0", "config",
+            PluginOrigin("mcp", """{"context7":{"type":"http","url":"https://mcp.context7.com/mcp"}}""",
+                name = "context7"),
+            name = "context7",
+        )
+        assertNull(PluginIdentity.displayVersion(context7))
+        assertNull(PluginIdentity.displayRevision(context7))
+        assertEquals("", PluginAutoUpdatePolicy.shortRevision(context7.revision))
+        assertEquals("not recorded (MCP configuration source)", PluginIdentity.revisionLabel(context7))
+        assertEquals("MCP server configuration", PluginIdentity.sourceTypeLabel(context7))
+        val lines = PluginAutoUpdatePolicy.updateStatusLines(context7, 0).toMap()
+        assertEquals("not declared", lines["Version"])
+        assertEquals("MCP server configuration", lines["Source type"])
+        assertTrue(lines.getValue("Installed revision").startsWith("not recorded"))
+    }
+
+    @Test fun explicitZeroVersionAndRealVersionRevisionStay() {
+        val explicitEntry = record(
+            "0.0.0", "abc123",
+            PluginOrigin("github", "owner/repo", "main", "",
+                entry = """{"name":"demo","version":"0.0.0"}""", name = "demo"),
+        )
+        assertEquals("0.0.0", PluginIdentity.displayVersion(explicitEntry))
+
+        val explicitMcp = record(
+            "0.0.0", "0.0.0",
+            PluginOrigin("mcp", """{"demo":{"url":"https://example.test"}}""", "0.0.0", name = "demo"),
+        )
+        assertEquals("0.0.0", PluginIdentity.displayVersion(explicitMcp))
+
+        val real = record(
+            "4.1.1", "319bb0f0123456789abcdef0123456789abcdef",
+            PluginOrigin("github", "owner/claude-session-driver", "main"),
+            name = "claude-session-driver",
+        )
+        assertEquals("4.1.1", PluginIdentity.displayVersion(real))
+        assertEquals("319bb0f", PluginAutoUpdatePolicy.shortRevision(real.revision))
+    }
+
+    @Test fun marketplaceMetadataVersionIsNotAssignedToPlugins() {
+        val marketplace = Json.parseToJsonElement(
+            """{"name":"anthropic-skills","metadata":{"version":"1.0.0","pluginRoot":"skills"},
+                "plugins":[{"name":"claude-api","source":"./claude-api"},
+                           {"name":"academy-guide","source":"./academy-guide"},
+                           {"name":"discernment-nudge","source":"./discernment-nudge"},
+                           {"name":"versioned","version":"2.0.0","source":"./versioned"}]}"""
+        ) as JsonObject
+        val listings = PluginMarketplaces.entries(
+            marketplace,
+            PluginOrigin("github", "anthropics/skills", "main"),
+            "Anthropic skills",
+        ).associateBy { it.name }
+        assertNull(PluginIdentity.displayVersion(listings.getValue("claude-api")))
+        assertNull(PluginIdentity.displayVersion(listings.getValue("academy-guide")))
+        assertNull(PluginIdentity.displayVersion(listings.getValue("discernment-nudge")))
+        assertEquals("2.0.0", PluginIdentity.displayVersion(listings.getValue("versioned")))
+    }
+
+    @Test fun bundleWithoutVersionInspectsBlankAndExplicitZeroStays() {
+        fun bundle(manifest: String): File {
+            val root = tmp.newFolder()
+            root.resolve("instructions.md").writeText("Do the thing.\n")
+            root.resolve("plugin.json").writeText(manifest)
+            return root
+        }
+        val missing = PluginManifest.inspect(bundle(
+            """{"name":"demo","description":"Demo","instructions":["instructions.md"]}"""))
+        assertEquals("", missing.version)
+        val explicit = PluginManifest.inspect(bundle(
+            """{"name":"demo","version":"0.0.0","description":"Demo","instructions":["instructions.md"]}"""))
+        assertEquals("0.0.0", explicit.version)
+    }
+
+    @Test fun convertedBundleWithoutVersionWritesNoVersionField() {
+        val root = tmp.newFolder()
+        root.resolve(".claude-plugin").mkdirs()
+        root.resolve(".claude-plugin/plugin.json").writeText(
+            """{"name":"claude-api","description":"Docs","skills":"./skills"}""")
+        val skill = root.resolve("skills/claude-api")
+        skill.mkdirs()
+        skill.resolve("SKILL.md").writeText("---\nname: claude-api\ndescription: Docs.\n---\nBody.\n")
+        val result = PluginAdapter.adapt(root, PluginOrigin("github", "anthropics/skills", "main"), "claude-api")
+        val manifest = result.root.resolve("plugin.json").readText()
+        assertFalse(manifest, manifest.contains("\"version\""))
+        assertEquals("", PluginManifest.inspect(result.root).version)
+    }
+}

@@ -375,7 +375,7 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                 KindBadge(when { record.format.contains("MCP", true) -> "mcp"; record.format.contains("skill", true) -> "skill"; else -> "plugin" }, size = 44)
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(record.name, style = MaterialTheme.typography.titleMediumEmphasized)
-                                    Text(listOfNotNull(record.version.takeIf(String::isNotBlank),
+                                    Text(listOfNotNull(PluginIdentity.displayVersion(record),
                                         PluginAutoUpdatePolicy.shortRevision(record.revision)
                                             .takeIf { it.isNotBlank() }
                                             ?.let { stringResource(R.string.pm_revision, it) },
@@ -406,7 +406,7 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                             }
                             updates[record.id]?.let { listing ->
                                 StatPill(Icons.Rounded.NewReleases, stringResource(R.string.pm_update_available) +
-                                    listing.version.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty() +
+                                    PluginIdentity.displayVersion(listing)?.let { " · $it" }.orEmpty() +
                                     listing.updatedAt?.let { pushed ->
                                         " · " + stringResource(R.string.pm_update_pushed,
                                             java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
@@ -723,7 +723,7 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
         } }, enabled = !busy) { Text(stringResource(R.string.pm_uninstall)) } }, dismissButton = { TextButton(onClick = { deleting = null }, enabled = !busy) { Text(stringResource(android.R.string.cancel)) } }) }
     details?.let { (record, contents) -> AlertDialog(onDismissRequest = { if (toolProgress == null) details = null }, title = { Text(record.name) }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(record.version, style = MaterialTheme.typography.labelLarge)
+            Text("Version: " + PluginIdentity.versionLabel(record), style = MaterialTheme.typography.labelLarge)
             Text(pluginOriginLabel(record.origin), style = MaterialTheme.typography.bodyMedium)
             val nextAt = PluginAutoUpdatePolicy.nextAttemptAt(
                 record, System.currentTimeMillis(), 60 * 60 * 1000L)
@@ -983,8 +983,8 @@ private fun PluginInstallDialog(candidate: PreparedPlugin, workspace: WorkspaceF
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(stringResource(R.string.pm_source), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(pluginOriginLabel(candidate.origin), style = MaterialTheme.typography.bodySmall)
-                if (candidate.revision.isNotBlank()) Text(candidate.revision, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                PluginIdentity.displayRevision(candidate.revision)?.let { Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
             Text(stringResource(R.string.pm_review_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(onClick = { reviewManifest = true }, enabled = manifest != null && !busy) { Text(stringResource(R.string.pm_manifest)) }

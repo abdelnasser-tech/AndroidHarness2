@@ -288,7 +288,7 @@ internal fun CatalogListingCard(
                 listing.updatedAt?.let { StatPill(Icons.Rounded.Update, relativeTime(it)) }
                 StatPill(null, kindLabel(listing.kind))
                 if (listing.category.isNotBlank()) StatPill(null, listing.category.replaceFirstChar(Char::titlecase))
-                if (listing.version.isNotBlank()) StatPill(null, listing.version.let { if (it.first().isDigit()) "v$it" else it })
+                PluginIdentity.displayVersion(listing)?.let { v -> StatPill(null, if (v.first().isDigit()) "v$v" else v) }
             }
             val update = entry.update
             when {

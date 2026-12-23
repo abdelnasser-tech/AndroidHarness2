@@ -133,7 +133,7 @@ class PluginManager(
                 var completed = false
                 val tracker = PluginUpdateTracker(
                     plugin = record.name,
-                    installedVersion = record.version,
+                    installedVersion = PluginIdentity.versionLabel(record),
                     sourceKind = record.origin.kind,
                     sourceHost = pluginSourceHost(PluginAutoUpdatePolicy.updateOrigin(record.origin)),
                     timeoutMs = AUTO_UPDATE_PLUGIN_TIMEOUT_MS,
@@ -380,7 +380,7 @@ class PluginManager(
         }
         val tracker = PluginUpdateTracker(
             plugin = update.name,
-            installedVersion = update.version,
+            installedVersion = PluginIdentity.versionLabel(update),
             sourceKind = origin.kind,
             sourceHost = pluginSourceHost(origin),
             timeoutMs = AUTO_UPDATE_PLUGIN_TIMEOUT_MS,
@@ -440,7 +440,7 @@ class PluginManager(
             val resolved = resolvedOverride ?: if (origin.kind in setOf("npm", "github", "url", "git")) {
                 progress(PluginProgress("Resolving source")); downloads.resolve(origin)
             } else null
-            val revision = resolved?.revision ?: when (origin.kind) { "mcp" -> origin.ref.ifBlank { "config" }; "installer" -> "installer"; else -> "local" }
+            val revision = resolved?.revision ?: if (origin.kind == "mcp") origin.ref.trim() else ""
             val files = File(temporary, "files")
             val skipped = when (origin.kind) {
                 "npm", "github", "url", "git" -> {
@@ -520,7 +520,7 @@ class PluginManager(
             .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.flatMap { Regex("\\{env:([^}]+)\\}").findAll(it).map { m -> m.groupValues[1] } }.distinct()
         if (needsKeys.isNotEmpty()) notes += "Set ${needsKeys.joinToString(", ")} in Configuration settings, under variables, before the server can sign in."
         folder.resolve("plugin.json").writeText(buildJsonObject {
-            put("name", name); put("version", origin.ref.ifBlank { "0.0.0" }); put("format", "MCP server")
+            put("name", name); if (origin.ref.isNotBlank()) put("version", origin.ref.trim()); put("format", "MCP server")
             put("description", "MCP server${if (converted.size > 1) "s" else ""}: ${converted.keys.joinToString(", ")}")
             put("mcp", JsonObject(converted))
             if (notes.isNotEmpty()) put("notes", JsonArray(notes.map(::JsonPrimitive)))
@@ -542,7 +542,7 @@ class PluginManager(
         }
         val tracker = PluginUpdateTracker(
             plugin = replacing.name,
-            installedVersion = replacing.version,
+            installedVersion = PluginIdentity.versionLabel(replacing),
             sourceKind = prepared.origin.kind,
             sourceHost = pluginSourceHost(prepared.origin),
             timeoutMs = AUTO_UPDATE_PLUGIN_TIMEOUT_MS,
