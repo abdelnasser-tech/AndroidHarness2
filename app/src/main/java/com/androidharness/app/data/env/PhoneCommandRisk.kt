@@ -216,7 +216,7 @@ enum class PhoneCommandRisk {
          */
         private val readOnlyDumpsys = setOf(
             "battery", "meminfo", "cpuinfo", "gfxinfo", "diskstats", "thermalservice",
-            "hardware_properties", "procstats", "power_manager", "batterystats-summary",
+            "hardware_properties", "procstats",
         )
         private val dumpsysChanges = setOf("set", "reset", "unplug", "force-idle", "unforce", "enable", "disable", "whitelist",
             "tempwhitelist", "kill", "clear", "put", "delete", "add", "remove", "step", "--reset")
