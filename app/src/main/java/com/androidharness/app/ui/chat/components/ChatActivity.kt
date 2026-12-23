@@ -145,15 +145,15 @@ internal fun ChatActivity(
             }
         }
     }
+    val resolvedStateKey = stateKey ?: messages.firstNotNullOfOrNull { it.turnId }?.let { "turn:$it" }
+        ?: streamId.takeIf { it.isNotBlank() && it != "live" }?.let { "stream:$it" }
+        ?: messages.firstNotNullOfOrNull { it.id }?.let { "message:$it" }
     Column(Modifier.fillMaxWidth()) {
     // The intro ends on the same glyph in the same spot, so a short crossfade is all the handoff needs.
     AnimatedContent(introDone || !live, transitionSpec = {
         fadeIn(tween(160)) togetherWith fadeOut(tween(120))
     }, label = "Chat turn intro") { showActivity ->
     if (!showActivity) ChatTurnIntro(started = modelStarted || !live, onFinished = { introDone = true }) else
-    val resolvedStateKey = stateKey ?: messages.firstNotNullOfOrNull { it.turnId }?.let { "turn:$it" }
-        ?: streamId.takeIf { it.isNotBlank() && it != "live" }?.let { "stream:$it" }
-        ?: messages.firstNotNullOfOrNull { it.id }?.let { "message:$it" }
     ChatActivityRow(title, if (live && showToolPhase) (active ?: lastTool?.call?.takeIf { completedPhase })?.name else null, live, entries.isNotEmpty(), followLatest = live, autoExpand = autoExpand, copyText = activityCopy,
         stateKey = resolvedStateKey,
         writing = live && writing && active == null,

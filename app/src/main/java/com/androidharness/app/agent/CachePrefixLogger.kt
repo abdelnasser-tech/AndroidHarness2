@@ -655,8 +655,8 @@ object CachePrefixLogger {
             // hit rate drops; reasoning presence/digest shows whether
             // replayed thinking state changed between requests.
             val tail = messages.withIndex().filter { it.value.ephemeral }
-            val tailChars = tail.sumOf { it.text.length }
-            val tailHash = if (tail.isEmpty()) "-" else hash(tail.joinToString("\u0000") { it.text })
+            val tailChars = tail.sumOf { it.value.text.length }
+            val tailHash = if (tail.isEmpty()) "-" else hash(tail.joinToString("\u0000") { "${messages.size - 1 - it.index}:${it.value.role}:${it.value.text}" })
             val reasoning = messages.filter {
                 it.thinking.isNotEmpty() || it.generation.state?.items?.isNotEmpty() == true
             }
