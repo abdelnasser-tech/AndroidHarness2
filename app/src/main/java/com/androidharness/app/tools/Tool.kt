@@ -124,7 +124,7 @@ class ToolRegistry(private val tools: List<Tool>) {
             appSettings: com.androidharness.app.data.SettingsRepository? = null,
             automations: AutomationToolHost? = null,
             plugins: com.androidharness.app.plugins.PluginManager? = null,
-            capabilityReport: suspend (String?) -> String = { "" },
+            capabilityReport: suspend (String?, com.androidharness.app.workspace.WorkspaceFs?) -> String = { _, _ -> "" },
         ): ToolRegistry {
             val baseTools = mutableListOf<Tool>(
                 ListDirTool(),

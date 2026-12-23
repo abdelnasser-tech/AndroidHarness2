@@ -108,7 +108,13 @@ object PluginIdentity {
      * real versions stay exact. Update-check state is named so a stale
      * record is visible instead of silently disagreeing with the UI.
      */
-    fun inventoryLabel(record: InstalledPlugin): String = buildString {
+    /**
+     * [scope] is the current workspace's project scope, when known. The
+     * enabled state shown is the state in that scope: a global plugin
+     * switched off for this project must not read as active here, and one
+     * switched on only here must not read as disabled.
+     */
+    fun inventoryLabel(record: InstalledPlugin, scope: String? = null): String = buildString {
         append(record.name)
         displayVersion(record)?.let { append(' ').append(it) }
             ?: append(" (version not declared")
@@ -117,7 +123,12 @@ object PluginIdentity {
             else append(" rev ").append(rev.take(12))
         }
         if (displayVersion(record) == null) append(')')
-        if (!record.enabled) append(" (disabled)")
+        val override = scope?.let { record.projectOverrides[it] }
+        when {
+            override == false && record.enabled -> append(" (disabled for this project)")
+            override == true && !record.enabled -> append(" (enabled for this project)")
+            !record.enabledIn(scope) -> append(" (disabled)")
+        }
         when {
             record.lastUpdateResult.isNotBlank() ->
                 append(" [update: ").append(record.lastUpdateResult).append(']')
@@ -126,6 +137,35 @@ object PluginIdentity {
         }
         displayRevision(record.remoteRevision)?.let {
             if (it != displayRevision(record)) append(" [remote rev ").append(it.take(12)).append(']')
+        }
+    }
+
+    /**
+     * env_status plugin lines for one workspace [scope]: plugins that
+     * apply here first (active ones named with their description so the
+     * model can judge relevance without being told a name), then
+     * disabled-here ones, then a count of plugins installed only for
+     * other projects, which must never read as usable here. A null
+     * [scope] (no workspace known) falls back to global state.
+     */
+    fun envStatusLines(records: List<InstalledPlugin>, scope: String?): List<String> {
+        if (records.isEmpty()) return emptyList()
+        val applicable = records.filter { it.scope == "global" || scope == null || it.scope == scope }
+        val otherProjects = records.size - applicable.size
+        fun line(record: InstalledPlugin): String = buildString {
+            append(inventoryLabel(record, scope))
+            if (record.scope != "global") append(" [").append(record.scopeLabel).append(']')
+            record.description.replace(Regex("\\s+"), " ").trim().take(160)
+                .takeIf(String::isNotBlank)?.let { append(" — ").append(it) }
+        }
+        val active = applicable.filter { it.enabledIn(scope) }
+        val inactive = applicable.filterNot { it.enabledIn(scope) }
+        return buildList {
+            if (active.isNotEmpty()) add("active here, use unprompted when relevant: " +
+                active.joinToString("; ") { line(it) })
+            if (inactive.isNotEmpty()) add("installed but not active here, do not use: " +
+                inactive.joinToString("; ") { line(it) })
+            if (otherProjects > 0) add("$otherProjects installed only for other projects, not active here")
         }
     }
 

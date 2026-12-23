@@ -600,7 +600,8 @@ class FrozenSystemCache(
          * structure. Existing sessions defer the bump and keep exact
          * bytes across update; new sessions adopt it.
          */
-        const val TEMPLATE_VERSION = "3"
+        // 4: project prompt gains the enabled-plugin inventory section.
+        const val TEMPLATE_VERSION = "4"
 
         private const val FORMAT = "AH2F1"
         private const val LAST_USED_NAME = "last-used.txt"

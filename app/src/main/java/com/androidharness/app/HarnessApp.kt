@@ -553,7 +553,7 @@ class AppContainer(val appContext: Context) {
         sessionMessages = { sessions.messages(it) },
         appSettings = settings,
         plugins = pluginManager,
-        capabilityReport = { sessionId -> capabilitySnapshot(sessionId).render() },
+        capabilityReport = { sessionId, workspace -> capabilitySnapshot(sessionId, workspace).render() },
         // Declared below; resolved on each call, after construction.
         automations = com.androidharness.app.tools.AutomationToolHost(
             target = { sid ->
@@ -568,7 +568,10 @@ class AppContainer(val appContext: Context) {
         ),
     )
     /** Live capability self-model for env_status; derived, never cached. */
-    internal suspend fun capabilitySnapshot(sessionId: String?): com.androidharness.app.data.env.CapabilitySnapshot {
+    internal suspend fun capabilitySnapshot(
+        sessionId: String?,
+        workspace: com.androidharness.app.workspace.WorkspaceFs? = null,
+    ): com.androidharness.app.data.env.CapabilitySnapshot {
         val prefs = deviceAccess.preferences.value
         val device = deviceAccess.environmentForAgent(null, sessionId)
         val app = settings.settings.first()
@@ -599,8 +602,13 @@ class AppContainer(val appContext: Context) {
                     status?.error,
                 )
             },
-            plugins = runCatching { pluginManager.store.list() }.getOrDefault(emptyList())
-                .map { com.androidharness.app.plugins.PluginIdentity.inventoryLabel(it) },
+            // Scope-aware: active here vs disabled here vs other projects,
+            // so env_status never presents a disabled or foreign plugin
+            // as usable in this workspace.
+            plugins = com.androidharness.app.plugins.PluginIdentity.envStatusLines(
+                runCatching { pluginManager.store.list() }.getOrDefault(emptyList()),
+                workspace?.let { runCatching { pluginManager.workspaceScope(it) }.getOrNull() },
+            ),
             jadxVersion = jadx.state.value.version,
             jadxEnabled = jadxMcpEnabled.get(),
             jadxRunning = jadx.state.value.running,
