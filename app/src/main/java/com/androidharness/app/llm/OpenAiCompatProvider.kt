@@ -857,7 +857,7 @@ class OpenAiCompatProvider(
             return host == "localhost" || host == "::1" || host == "0.0.0.0" ||
                 host.endsWith(".local") || host.startsWith("127.") ||
                 host.startsWith("192.168.") || host.startsWith("10.") ||
-                Regex("^172\.(1[6-9]|2[0-9]|3[01])\.").containsMatchIn(host)
+                Regex("""^172\.(1[6-9]|2[0-9]|3[01])\.""").containsMatchIn(host)
         }
 
         /** Streaming buffer caps: a hostile/broken gateway must not OOM the app. */
