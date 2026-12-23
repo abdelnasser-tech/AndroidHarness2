@@ -663,7 +663,7 @@ class CacheKeepaliveManager(
         val records = loadRecords()
         val record = records[sessionId]
         val active = records.values.count { it.state == "scheduled" || it.state == "pinging" }
-        if (record == null) return "keepaliveState=none;keepaliveChats=$active"
+        if (record == null) return "keepaliveState=none;keepaliveChats=$active;keepaliveCoveredNow=$active"
         val now = System.currentTimeMillis()
         fun ageMin(at: Long): Int = if (at > 0) ((now - at).coerceAtLeast(0L) / 60_000L).toInt() else -1
         val stop = if (record.state == "scheduled" || record.state == "pinging") "none"
@@ -680,7 +680,11 @@ class CacheKeepaliveManager(
             "keepaliveLastCost=${"%.4f".format(java.util.Locale.US, record.lastCostUsd)}",
             "keepaliveNextMin=${if (record.nextPingAt > 0) ((record.nextPingAt - now) / 60_000L).toInt() else -1}",
             "keepaliveStop=$stop",
+            // Current scheduled/pinging chats, not ping history. After a
+            // stop for a new user turn this is 0 while pings/last hit
+            // above still describe the finished idle period.
             "keepaliveChats=$active",
+            "keepaliveCoveredNow=$active",
         ).joinToString(";")
     }
 

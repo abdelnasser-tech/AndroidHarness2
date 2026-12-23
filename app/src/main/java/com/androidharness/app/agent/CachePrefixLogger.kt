@@ -1087,7 +1087,20 @@ object CachePrefixLogger {
         }
         fields += "requestClass=" + requestClass.lowercase().take(32)
         if (current.prefixFloorChars > 0) fields += "prefixFloorChars=${current.prefixFloorChars}"
+        // Tools sit before history in the prefix. A tools change with
+        // append-only history is a tools divergence, never appendOnly
+        // and never provider eviction.
+        val toolsState = state(previous?.toolsHash.orEmpty(), current.toolsHash)
+        val systemState = state(previous?.systemHash.orEmpty(), current.systemHash)
+        val tailState = state(previous?.tailHash.orEmpty(), current.tailHash)
+        fields += "tailEffect=" + when (tailState) {
+            "changed" -> "ephemeralTailOnly"
+            "same" -> "none"
+            else -> "unknown"
+        }
         fields += "divergenceClass=" + when {
+            toolsState == "changed" -> "toolsChanged"
+            systemState == "changed" -> "systemChanged"
             mutation != null -> "localMutation"
             history == "changed" -> "localMutation"
             history.startsWith("append") || history == "same" -> "appendOnly"

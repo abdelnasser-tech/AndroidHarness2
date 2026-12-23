@@ -235,7 +235,7 @@ data class CacheDiagnostics(
             "retention", "idleMin", "lastMainAgeMin", "processAgeMin",
             "appVersion", "keepaliveState", "keepalivePings", "keepaliveLastAgeMin",
             "keepaliveLastHit", "keepaliveLastCost", "keepaliveNextMin",
-            "keepaliveStop", "keepaliveChats",
+            "keepaliveStop", "keepaliveChats", "keepaliveCoveredNow", "tailEffect",
             "stallKind", "stallMs", "stallRetry", "stallIdentity", "networkKind",
             "responsesDedupe", "msgMutation", "requestClass",
             "prefixFloorChars", "divergenceClass", "keySlot",

@@ -125,8 +125,18 @@ internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): Str
     val divergence = when {
         "divergenceClass=localMutation" in identity ->
             " Proven local mutation: the recorded prefix changed at the named index."
+        "divergenceClass=toolsChanged" in identity ->
+            " Tools changed before history, so the prefix diverged at the named tools index. This is a local tools change, not provider eviction." +
+                if ("tail=changed" in identity)
+                    " Tail also changed: ephemeral tail content or placement after history, which does not bust the prefix before it."
+                else ""
+        "divergenceClass=systemChanged" in identity ->
+            " System changed before tools and history, so the prefix diverged locally, not by provider eviction."
         "divergenceClass=appendOnly" in identity ->
-            " No proven local mutation: identity is append-only, so a hit far below the system and tools floor points at provider eviction or cold routing, not a local rewrite."
+            " No proven local mutation: identity is append-only, so a hit far below the system and tools floor points at provider eviction or cold routing, not a local rewrite." +
+                if ("tail=changed" in identity)
+                    " Tail changed only as ephemeral tail after history, which does not bust the prefix before it."
+                else ""
         else -> ""
     }
     return "$reason$divergence Identity: $identity."

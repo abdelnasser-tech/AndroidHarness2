@@ -17,6 +17,89 @@ package com.androidharness.app.agent
  * forces it to state internally which routes it checked.
  */
 internal object SelfAwarenessGuard {
+    /** Per-turn guard state, kept out of the run loop method. */
+    class TurnState {
+        var envChecked = false
+        var alternateRouteUsed = false
+        var directRouteChecked = false
+        var uiWarned = false
+        var selfUsed = false
+        var nextStepUsed = false
+        var imageBlocked = false
+    }
+
+    fun finalReprompt(text: String, state: TurnState, availableTools: Set<String>): String? {
+        if (!state.selfUsed && unsupportedLimit(text, state.envChecked, state.alternateRouteUsed)) {
+            state.selfUsed = true
+            return reprompt()
+        }
+        if (!state.nextStepUsed) {
+            pendingSafeNextStep(text, availableTools)?.let {
+                state.nextStepUsed = true
+                return nextStepReprompt(it)
+            }
+        }
+        return null
+    }
+
+    fun convertImageCalls(
+        calls: List<com.androidharness.app.core.ToolCallData>,
+        requestText: String,
+        visionAvailable: Boolean,
+        availableTools: Set<String>,
+        state: TurnState,
+    ): List<com.androidharness.app.core.ToolCallData> {
+        state.imageBlocked = false
+        val ocrIntent = listOf("ocr", "extract text", "text in the image", "read the text")
+            .any { it in requestText.lowercase() }
+        return calls.map { call ->
+            if (call.name != "read_file") return@map call
+            val path = runCatching {
+                (kotlinx.serialization.json.Json.parseToJsonElement(call.argumentsJson)
+                    as? kotlinx.serialization.json.JsonObject)
+                    ?.get("path")?.let {
+                        (it as? kotlinx.serialization.json.JsonPrimitive)?.content
+                    }
+            }.getOrNull()
+            when (imageRoute(call.name, path, visionAvailable, ocrIntent,
+                "read_image" in availableTools, "view_image_ocr" in availableTools)) {
+                ImageRoute.READ_IMAGE -> call.copy(name = "read_image")
+                ImageRoute.OCR -> call.copy(name = "view_image_ocr")
+                ImageRoute.BLOCKED -> { state.imageBlocked = true; call }
+                ImageRoute.NOT_IMAGE -> call
+            }
+        }
+    }
+
+    fun effectiveBlockedTools(
+        calls: List<com.androidharness.app.core.ToolCallData>,
+        base: Map<String, String>,
+        state: TurnState,
+    ): Map<String, String> {
+        var result = base
+        val uiCalls = calls.filter { isUiAutomation(it.name, it.argumentsJson) }
+        if (uiCalls.isNotEmpty() && !state.uiWarned && !state.directRouteChecked) {
+            state.uiWarned = true
+            result = result + uiCalls.map { it.name }.distinct()
+                .associateWith { uiAutomationWarning() }
+        }
+        if (state.imageBlocked) {
+            result = result + ("read_file" to imageBlockedMessage("the requested image"))
+        }
+        return result
+    }
+
+    fun recordEvidence(
+        calls: List<com.androidharness.app.core.ToolCallData>,
+        state: TurnState,
+    ) {
+        if (calls.any { it.name == "env_status" }) state.envChecked = true
+        if (calls.any { it.name in evidenceTools }) state.alternateRouteUsed = true
+        if (calls.any {
+                it.name in evidenceTools && !isUiAutomation(it.name, it.argumentsJson)
+            }) state.directRouteChecked = true
+    }
+
 
     /** Tools whose use this turn counts as capability or direct-route evidence. */
     val evidenceTools = setOf(

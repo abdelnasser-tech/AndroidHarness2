@@ -270,6 +270,25 @@ class CachePrefixLoggerTest {
             .contains("history=changed"))
     }
 
+    @Test fun `tools change with append history is toolsChanged not appendOnly`() {
+        val before = CachePrefixLogger.snapshot(
+            "system", listOf(tool("shell")), history(),
+            "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1",
+            hashes(), identityInputs(), sentAt = 1_000L, appVersionCode = 107)
+        val after = CachePrefixLogger.snapshot(
+            "system", listOf(tool("other")),
+            history() + ChatMessage(Role.USER, "next") +
+                ChatMessage(Role.USER, "volatile", ephemeral = true),
+            "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1",
+            hashes(), identityInputs(), sentAt = 2_000L, appVersionCode = 108)
+        val detail = CachePrefixLogger.identityDetail(before, after, now = 2_000L)!!
+        assertTrue(detail, detail.contains("tools=changed"))
+        assertTrue(detail, detail.contains("history=append(+1)"))
+        assertTrue(detail, detail.contains("divergenceClass=toolsChanged"))
+        assertFalse(detail, detail.contains("divergenceClass=appendOnly"))
+        assertTrue(detail, detail.contains("tailEffect=ephemeralTailOnly"))
+    }
+
     @Test fun `restart mutation names index class chars and count`() {
         val before = CachePrefixLogger.snapshot(
             "system", emptyList(),
