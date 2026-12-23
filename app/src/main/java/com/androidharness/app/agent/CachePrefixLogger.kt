@@ -257,7 +257,7 @@ object CachePrefixLogger {
 
     /**
      * Parses a persisted row, or null for anything unrecognized. The
-     * current 10-column format and legacy 7 to 9 column formats load:
+     * current 13-column format and legacy 7 to 12 column formats load:
      * a legacy row's system, tool, and message hashes are still exact,
      * and its missing request hashes read as unknown, which suppresses
      * params/key/strip diff components instead of inventing changes
