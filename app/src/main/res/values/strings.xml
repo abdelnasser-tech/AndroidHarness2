@@ -119,6 +119,10 @@
     <string name="settings_search_codegraph_desc">Code intelligence · Install CodeGraph and enable semantic indexes per workspace</string>
     <string name="settings_search_codegraph_index_title">CodeGraph workspace index</string>
     <string name="settings_search_codegraph_index_desc">Code intelligence · Enable, sync or rebuild the active project index</string>
+    <string name="settings_codegraph_auto_update">CodeGraph auto-update</string>
+    <string name="settings_codegraph_auto_update_desc">When on, an installed CodeGraph updates itself to the newest release (checked every 6 hours, never during a run). It never installs CodeGraph for the first time, and the download is about 170 MB.</string>
+    <string name="settings_jadx_auto_update">JADX auto-update</string>
+    <string name="settings_jadx_auto_update_desc">When on, an installed JADX MCP updates itself to the newest upstream release (checked every 6 hours, never during a run). It never installs APK Analysis for the first time.</string>
     <string name="settings_search_slash_commands_title">Slash commands</string>
     <string name="settings_search_slash_commands_desc">Chat &amp; commands · Manage custom slash commands</string>
     <string name="settings_search_stt_title">Speech-to-text engine</string>

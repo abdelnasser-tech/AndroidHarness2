@@ -954,13 +954,14 @@ private fun CodeIntelligenceSection(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.settingsAnchor(R.string.settings_codegraph_auto_update),
+            ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Auto-update", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.settings_codegraph_auto_update), style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "When on, an installed CodeGraph updates itself to the newest release " +
-                            "(checked every 6 hours, never during a run). It never installs CodeGraph " +
-                            "for the first time, and the download is about 170 MB.",
+                        stringResource(R.string.settings_codegraph_auto_update_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1024,13 +1025,14 @@ private fun CodeIntelligenceSection(
                     },
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.settingsAnchor(R.string.settings_jadx_auto_update),
+            ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Auto-update", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.settings_jadx_auto_update), style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "When on, an installed JADX MCP updates itself to the newest upstream " +
-                            "release (checked every 6 hours, never during a run). It never installs " +
-                            "APK Analysis for the first time.",
+                        stringResource(R.string.settings_jadx_auto_update_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

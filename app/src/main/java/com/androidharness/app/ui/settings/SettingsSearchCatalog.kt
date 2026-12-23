@@ -311,6 +311,20 @@ internal val settingsControlEntries: List<SettingsSearchEntry> = listOfNotNull(
         "project workspace initialize reindex graph",
     ),
     SettingsSearchEntry(
+        R.string.settings_codegraph_auto_update,
+        R.string.settings_codegraph_auto_update_desc,
+        SettingsPage.CODE_INTELLIGENCE,
+        "codegraph auto update automatic upgrade newest release download",
+        anchor = R.string.settings_codegraph_auto_update,
+    ),
+    SettingsSearchEntry(
+        R.string.settings_jadx_auto_update,
+        R.string.settings_jadx_auto_update_desc,
+        SettingsPage.CODE_INTELLIGENCE,
+        "jadx apk analysis auto update automatic upgrade newest release download",
+        anchor = R.string.settings_jadx_auto_update,
+    ),
+    SettingsSearchEntry(
         R.string.settings_search_slash_commands_title,
         R.string.settings_search_slash_commands_desc,
         SettingsPage.CHAT,

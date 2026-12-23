@@ -163,7 +163,14 @@ class AppSettingsToolsTest {
     @Test fun theUserOnlyRuleIsVisibleToTheModelAndDoesNotTouchOtherSettings() {
         val line = AgentSettingsCatalog["subagents_enabled"]!!.describe(defaults)
         assertTrue(line, line.contains("only the user can set it to true"))
-        val userOnly = setOf("subagents_enabled", "permission_mode", "local_model_experimental", "jadx_mcp")
+        // Auto-update toggles: agent may turn them off, never on — enabling
+        // automatic downloads is the user's choice, like enabling JADX itself.
+        for (key in listOf("codegraph_auto_update", "jadx_auto_update")) {
+            val autoLine = AgentSettingsCatalog[key]!!.describe(defaults)
+            assertTrue(autoLine, autoLine.contains("only the user can set it to true"))
+        }
+        val userOnly = setOf("subagents_enabled", "permission_mode", "local_model_experimental", "jadx_mcp",
+            "codegraph_auto_update", "jadx_auto_update")
         assertTrue(AgentSettingsCatalog.all.filter { it.key !in userOnly }.all { it.userOnlyValues.isEmpty() })
         val mixed = tool(defaults.copy(subagentsEnabled = false)).plan(
             args("""{"changes":[{"key":"subagents_enabled","value":"true"},{"key":"show_todo_list","value":"false"}]}"""),
