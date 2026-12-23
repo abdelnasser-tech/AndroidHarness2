@@ -51,6 +51,21 @@ interface Tool {
     val parametersSchema: JsonObject
     val isReadOnly: Boolean
 
+    /**
+     * Whether this specific call is read-only. Tools whose effect depends on
+     * their arguments (http_request above all: a GET and an authenticated
+     * DELETE are not the same risk) override this; approval and Plan mode
+     * consult it instead of the tool-level flag.
+     */
+    fun isReadOnlyCall(args: JsonObject): Boolean = isReadOnly
+
+    /**
+     * Approval-grant key for this specific call, or null for the default
+     * (tool name, or the shell command key). Network tools return an
+     * exact-call key so remembering one request never pre-approves another.
+     */
+    fun grantKeyFor(args: JsonObject): String? = null
+
     fun isAvailable(ctx: ToolContext): Boolean = true
 
     suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult

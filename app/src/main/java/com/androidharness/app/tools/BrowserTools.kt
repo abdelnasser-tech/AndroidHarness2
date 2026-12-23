@@ -260,6 +260,11 @@ class BrowserReadTool(
         required = listOf("url"),
     )
     override val isReadOnly = true
+    // Rendering a localhost/LAN page (or a payload-length query) asks first;
+    // plain public pages stay auto. Local dev servers remain reachable after
+    // approval, unlike web_fetch which blocks private destinations outright.
+    override fun isReadOnlyCall(args: JsonObject): Boolean = NetCallPolicy.urlReadIsReadOnly(args)
+    override fun grantKeyFor(args: JsonObject): String = NetCallPolicy.exactCallGrantKey(name, args)
 
     private companion object { val renderedReads = kotlinx.coroutines.sync.Mutex() }
 
@@ -282,6 +287,18 @@ class BrowserReadTool(
             renderedReads.withLock {
             ResearchHttp.page(url) { ResearchHttp.policy.access(requireNotNull(url.toHttpUrlOrNull()), "rendered-browser") {
             val state = controller.navigate(url, ctx.workspace)
+            // A public URL that redirects into localhost/LAN was never
+            // approved as a local read: refuse its content. (The GET itself
+            // already happened in the WebView; this stops disclosure, and
+            // direct local URLs ask for approval up front.)
+            val initialHost = url.toHttpUrlOrNull()?.host
+            val finalHost = state.url.toHttpUrlOrNull()?.host
+            if (finalHost != null && NetCallPolicy.isLocalOrPrivateHost(finalHost) &&
+                !NetCallPolicy.isLocalOrPrivateHost(initialHost)) {
+                return@access ToolResult(false,
+                    "browser_read blocked a redirect from $initialHost to local/private address $finalHost. " +
+                        "Open the local URL directly if you meant to read it; it will ask for approval.")
+            }
             // Prefer the article/main container when it carries real text, then
             // fall back to the whole body. innerText reflects the rendered DOM,
             // which is the point of this tool.

@@ -83,6 +83,41 @@ fun FsNode.readUtf8ForEdit(): String {
 // Real-filesystem implementation (app-private storage)
 // ---------------------------------------------------------------------------
 
+/**
+ * Canonical form of [path] if it stays inside [rootPath] after resolving
+ * every symlink in its longest existing prefix, else null. Lexical
+ * containment is not enough: a cloned workspace can contain a symlink to a
+ * credential file elsewhere on the device, and every file tool would follow
+ * it. New files are fine: the existing prefix is canonicalized and the
+ * not-yet-existing remainder appended, so creating a file inside an
+ * in-workspace symlinked directory still works.
+ */
+internal fun containedCanonical(rootPath: java.nio.file.Path, path: java.nio.file.Path, depth: Int = 0): java.nio.file.Path? {
+    if (depth > 40) return null
+    val absolute = path.toAbsolutePath().normalize()
+    var existing: java.nio.file.Path? = absolute
+    val remainder = mutableListOf<java.nio.file.Path>()
+    while (existing != null &&
+        !java.nio.file.Files.exists(existing, java.nio.file.LinkOption.NOFOLLOW_LINKS) &&
+        !java.nio.file.Files.isSymbolicLink(existing)
+    ) {
+        remainder.add(0, existing.fileName ?: return null)
+        existing = existing.parent
+    }
+    if (existing == null) return null
+    if (java.nio.file.Files.isSymbolicLink(existing)) {
+        val target = runCatching { java.nio.file.Files.readSymbolicLink(existing) }.getOrNull() ?: return null
+        val resolved = if (target.isAbsolute) target
+            else (existing.parent ?: return null).resolve(target)
+        val full = remainder.fold(resolved.normalize()) { acc, segment -> acc.resolve(segment) }
+        return containedCanonical(rootPath, full, depth + 1)
+    }
+    var canonical = runCatching { existing.toFile().canonicalFile.toPath() }.getOrNull() ?: return null
+    for (segment in remainder) canonical = canonical.resolve(segment)
+    canonical = canonical.normalize()
+    return canonical.takeIf { it.startsWith(rootPath) }
+}
+
 class FileFs(private val root: File) : WorkspaceFs {
     override val displayPath: String = root.absolutePath
     override val shellRoot: File = root
@@ -97,6 +132,11 @@ class FileFs(private val root: File) : WorkspaceFs {
         val resolved = rootPath.resolve(path).normalize()
         if (!resolved.startsWith(rootPath)) {
             throw ToolFailure("Path is outside the workspace and was blocked: $path")
+        }
+        if (containedCanonical(rootPath, resolved) == null) {
+            throw ToolFailure(
+                "Path resolves outside the workspace through a symbolic link and was blocked: $path. " +
+                    "Copy the target into the workspace, or use Full access if you meant to reach it.")
         }
         FileFsNode(resolved.toFile(), rootPath)
     } catch (e: Exception) {
@@ -113,8 +153,14 @@ class FileFs(private val root: File) : WorkspaceFs {
         if (node.isFile) return sequenceOf(node)
         val rootPath = root.canonicalFile.toPath()
         return (node as FileFsNode).file.walkTopDown()
-            .onEnter { dir -> !WorkspaceIgnore.shouldSkipEnter(path, dir.name) }
+            .onEnter { dir ->
+                !WorkspaceIgnore.shouldSkipEnter(path, dir.name) &&
+                    containedCanonical(rootPath, dir.toPath()) != null
+            }
             .asSequence()
+            // A symlinked entry pointing out of the workspace is left out of
+            // the walk entirely, so search/read tools never follow it.
+            .filter { containedCanonical(rootPath, it.toPath()) != null }
             .map { FileFsNode(it, rootPath) }
             // An entry the app cannot even stat (system folders in Full access) is left out
             // instead of aborting the whole search.
@@ -122,7 +168,27 @@ class FileFs(private val root: File) : WorkspaceFs {
     }
 }
 
-class FileFsNode(val file: File, private val rootPath: java.nio.file.Path) : FsNode {
+class FileFsNode(
+    val file: File,
+    private val rootPath: java.nio.file.Path,
+    /** False only for Full access (UnboundedFileFs), which lifts containment on purpose. */
+    private val contained: Boolean = true,
+) : FsNode {
+    /**
+     * Defense in depth for nodes reached without [FileFs.resolve] (directory
+     * listings, walk results): re-check symlink containment at use time.
+     * Deleting/renaming the link itself stays allowed so an escaping link
+     * can be cleaned up; following it never is.
+     */
+    private fun requireContained(action: String, allowLinkItself: Boolean = false) {
+        if (!contained) return
+        if (allowLinkItself && java.nio.file.Files.isSymbolicLink(file.toPath())) return
+        if (containedCanonical(rootPath, file.toPath()) == null) {
+            throw ToolFailure(
+                "Cannot $action '$relPath': it resolves outside the workspace through a symbolic link and was blocked.")
+        }
+    }
+
     // Canonicalizing stats every path segment, which is slow on shared storage, so do it once per node.
     override val relPath: String by lazy {
         // Full access mode resolves nodes outside this root; relativizing
@@ -163,35 +229,52 @@ class FileFsNode(val file: File, private val rootPath: java.nio.file.Path) : FsN
         when { it.isDirectory -> "directory"; it.isRegularFile -> "file"; else -> "special" }
     } ?: "missing"
 
-    override fun list(): List<FsNode> = try {
+    override fun list(): List<FsNode> {
+        requireContained("list")
+        return try {
         java.nio.file.Files.newDirectoryStream(file.toPath()).use { entries ->
-            entries.map { FileFsNode(it.toFile(), rootPath) }
+            entries.map { FileFsNode(it.toFile(), rootPath, contained) }
         }
-    } catch (e: Exception) { throw fileFailure("list", e) }
+        } catch (e: Exception) { throw fileFailure("list", e) }
+    }
 
-    override fun readText(): String = try {
+    override fun readText(): String {
+        requireContained("read")
+        return try {
         file.readText()
-    } catch (e: Exception) {
+        } catch (e: Exception) {
         throw fileFailure("read", e)
+        }
     }
 
     override fun writeText(content: String) = writeBytes(content.toByteArray(Charsets.UTF_8))
 
     override fun mkdirs() {
+        requireContained("create directory")
         file.mkdirs()
     }
 
-    override fun delete(): Boolean =
-        if (file.isDirectory) file.deleteRecursively() else file.delete()
+    override fun delete(): Boolean {
+        requireContained("delete", allowLinkItself = true)
+        return if (java.nio.file.Files.isSymbolicLink(file.toPath())) file.delete()
+            else if (file.isDirectory) file.deleteRecursively() else file.delete()
+    }
 
-    override fun renameTo(newName: String): Boolean =
-        file.renameTo(File(file.parentFile, newName))
+    override fun renameTo(newName: String): Boolean {
+        requireContained("rename", allowLinkItself = true)
+        val destination = File(file.parentFile, newName)
+        if (contained && containedCanonical(rootPath, destination.toPath()) == null) {
+            throw ToolFailure("Cannot rename '$relPath' to '$newName': the destination is outside the workspace.")
+        }
+        return file.renameTo(destination)
+    }
 
     override fun writeBytes(data: ByteArray) = atomicWrite { it.write(data) }
 
     override fun writeFrom(input: java.io.InputStream) = atomicWrite { input.copyTo(it) }
 
     private fun atomicWrite(write: (java.io.OutputStream) -> Unit) {
+        requireContained("write")
         if (isDirectory) throw ToolFailure("Cannot write file '$relPath': is a directory")
         if (exists && !isFile) throw ToolFailure("Cannot write '$relPath': special files are not supported")
         if (exists && !java.nio.file.Files.isWritable(file.toPath())) throw ToolFailure("Cannot write '$relPath': permission denied")
@@ -218,8 +301,12 @@ class FileFsNode(val file: File, private val rootPath: java.nio.file.Path) : FsN
     }
 
     override fun createFile(name: String): FsNode {
+        requireContained("create file")
         if (!isDirectory) throw ToolFailure("Not a directory: $relPath")
         val target = java.io.File(file, name)
+        if (contained && containedCanonical(rootPath, target.toPath()) == null) {
+            throw ToolFailure("Cannot create file '$name' in $relPath: the destination is outside the workspace.")
+        }
         try {
             if (!target.exists() && !target.createNewFile()) {
                 throw ToolFailure("Could not create file '$name' in $relPath")
@@ -227,22 +314,29 @@ class FileFsNode(val file: File, private val rootPath: java.nio.file.Path) : FsN
         } catch (e: java.io.IOException) {
             throw ToolFailure("Could not create file '$name' in $relPath: ${e.message}")
         }
-        return FileFsNode(target, rootPath)
+        return FileFsNode(target, rootPath, contained)
     }
 
     override fun createDir(name: String): FsNode {
+        requireContained("create directory")
         if (!isDirectory) throw ToolFailure("Not a directory: $relPath")
         val created = java.io.File(file, name)
+        if (contained && containedCanonical(rootPath, created.toPath()) == null) {
+            throw ToolFailure("Cannot create folder '$name' in $relPath: the destination is outside the workspace.")
+        }
         if (!created.exists() && !created.mkdir()) {
             throw ToolFailure("Could not create folder '$name' in $relPath")
         }
-        return FileFsNode(created, rootPath)
+        return FileFsNode(created, rootPath, contained)
     }
 
-    override fun openInputStream(): java.io.InputStream? = try {
+    override fun openInputStream(): java.io.InputStream? {
+        requireContained("read")
+        return try {
         if (exists && isFile) file.inputStream() else null
-    } catch (e: Exception) {
+        } catch (e: Exception) {
         throw fileFailure("read", e)
+        }
     }
 
     override fun isBinary(): Boolean {
@@ -291,16 +385,16 @@ class UnboundedFileFs(root: File) : WorkspaceFs {
     }
 
     override fun resolve(path: String): FsNode =
-        FileFsNode(gated(path), rootPath)
+        FileFsNode(gated(path), rootPath, contained = false)
 
     override fun walk(path: String): Sequence<FsNode> {
         val file = gated(path)
         if (!file.exists()) throw ToolFailure("Path does not exist: $path")
-        if (file.isFile) return sequenceOf(FileFsNode(file, rootPath))
+        if (file.isFile) return sequenceOf(FileFsNode(file, rootPath, contained = false))
         return file.walkTopDown()
             .onEnter { dir -> !WorkspaceIgnore.shouldSkipEnter(path, dir.name) }
             .asSequence()
-            .map { f -> FileFsNode(f, rootPath) }
+            .map { f -> FileFsNode(f, rootPath, contained = false) }
             // An entry the app cannot even stat (system folders in Full access) is left out
             // instead of aborting the whole search.
             .filter { n -> runCatching { !n.isFile || !WorkspaceIgnore.shouldSkip(n.relPath, path) }.getOrDefault(false) }

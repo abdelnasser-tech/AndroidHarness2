@@ -264,6 +264,8 @@ class WebFetchTool(
         required = listOf("url"),
     )
     override val isReadOnly = true
+    override fun isReadOnlyCall(args: JsonObject): Boolean = NetCallPolicy.urlReadIsReadOnly(args)
+    override fun grantKeyFor(args: JsonObject): String = NetCallPolicy.exactCallGrantKey(name, args)
 
     internal fun forBudget(budget: SearchSourceBudget?): WebFetchTool = WebFetchTool(client, budget, searchApi, refreshApi, renderedReader)
 
@@ -295,7 +297,14 @@ class WebFetchTool(
 
     private suspend fun fetch(args: JsonObject, ctx: ToolContext): ToolResult = withContext(Dispatchers.IO) {
         val url = args["url"]?.jsonPrimitive?.content ?: throw ToolFailure("Missing required argument: url")
-        if (url.toHttpUrlOrNull() == null) throw ToolFailure("Only http(s) URLs are supported.")
+        val parsed = url.toHttpUrlOrNull() ?: throw ToolFailure("Only http(s) URLs are supported.")
+        // web_fetch never reaches localhost/LAN services (a local model
+        // router included): prompt-injected content must not turn a page
+        // read into a request against the user's own network. Use shell
+        // with approval for local endpoints.
+        if (NetCallPolicy.isLocalOrPrivateHost(parsed.host)) {
+            throw ToolFailure("web_fetch blocks localhost, private and local-network addresses: ${parsed.host}")
+        }
         try {
             ResearchHttp.page(url) { readPage(url, args) }
         } catch (ce: kotlinx.coroutines.CancellationException) { throw ce }
@@ -324,13 +333,29 @@ class WebFetchTool(
         val find = args["find"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
         val includeImages = args["images"]?.jsonPrimitive?.booleanOrNull == true
         if (readBudget != null && !readBudget.canRead(url)) return ToolResult(true, readLimitText(), research = readBudget.receipt())
+        val host = url.toHttpUrlOrNull()?.host ?: throw ToolFailure("Only http(s) URLs are supported.")
+        if (NetCallPolicy.isLocalOrPrivateHost(host)) {
+            throw ToolFailure("web_fetch blocks localhost, private and local-network addresses: $host")
+        }
         val cached = WebResultCache.getPage(url)
         if (cached != null && ReadableWebPage.problem(cached) == null &&
             (!includeImages || WebResultCache.getPageImages(url) != null)) {
             return success(url, cached, WebResultCache.getPageImages(url).orEmpty(),
                 WebResultCache.getPageVia(url)?.let { "cached $it" } ?: "cached page", offset, maxChars, find, includeImages)
         }
-        val fetchClient = client.newBuilder().readTimeout(30, TimeUnit.SECONDS).build()
+        // Resolve and validate before any network fetch or extraction
+        // service: a public name that resolves to a private address (DNS
+        // rebinding) is blocked exactly like a private literal, and the
+        // validated addresses are pinned for the fetch below.
+        val pinned = PublicHttpAddresses.validate(client.dns.lookup(host))
+        val fetchClient = client.newBuilder().readTimeout(30, TimeUnit.SECONDS)
+            .proxy(java.net.Proxy.NO_PROXY)
+            .dns(object : okhttp3.Dns {
+                override fun lookup(hostname: String): List<java.net.InetAddress> =
+                    if (hostname == host) pinned
+                    else PublicHttpAddresses.validate(client.dns.lookup(hostname))
+            })
+            .build()
         var extractionNote = ""
         val api = refreshApi()?.takeIf { it.provider == "tavily" && it.keys.isNotEmpty() }
         if (api != null && TavilyPageReader.publicUrl(url)) {
