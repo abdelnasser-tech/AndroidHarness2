@@ -42,6 +42,11 @@ class WorldBookNameTest {
             "naïve façade — notes",
             "O'Brien-Smith family",
             "Switch 2 homebrew",
+            // Generic labels are poor generated names, but a human may
+            // still save one deliberately; migration only regenerates
+            // poor names it generated itself.
+            "High Priority",
+            "Something to Live For",
             // Exactly at both caps: 60 characters, 8 words.
             "One two three four five six seven eight".padEnd(60, 'x'),
         )
@@ -66,6 +71,13 @@ class WorldBookNameTest {
             "Coding rules (user order from November)",
             "Rules 2026-11-11",
             "Rules 11/11/2026",
+            // A time alone and a fragment are not names, whoever wrote
+            // them (Dec 23, 2026 device evidence).
+            "04:36 Cdt",
+            "04:36",
+            "Whenever the user's",
+            "Close the distance and",
+            "Rules for the",
             "",
             "   ",
         )

@@ -319,6 +319,9 @@ object WorldBook {
      *   "REPO-FIRST CODING DOCTRINE - ALWAYS ACTIVE" does not);
      * - no date stamp and no parenthetical aside of 3+ words — those are
      *   metadata/instructions, which belong in the content;
+     * - not only a time ("04:36 Cdt" is when an order was given, not a
+     *   name) and not a fragment ending mid-phrase (article, possessive,
+     *   conjunction or subordinator last: "Whenever the user's");
      * - for entries, not a copy of the content's opening line/header, nor
      *   a long prefix of it (25+ normalized characters, or 40+ characters
      *   verbatim): the title names the entry, the content says the thing.
@@ -378,11 +381,87 @@ object WorldBook {
                 problems += "it carries a parenthetical aside"
             }
         }
+        if (TIME_ONLY_NAME.matches(name)) {
+            problems += "it is only a time"
+        }
+        if (endsMidPhrase(name)) {
+            problems += "it ends mid-phrase"
+        }
         if (content != null && duplicatesContentOpening(name, content)) {
             problems += "it copies the content's opening line"
         }
         return problems.distinct()
     }
+
+    private val TIME_ONLY_NAME = Regex(
+        """(?i)\d{1,2}:\d{2}(:\d{2})?\s*(am|pm|utc|gmt|cdt|cst|edt|est|pdt|pst|mdt|mst|akdt|akst|hst)?""",
+    )
+
+    /** Words a name cannot end on without being a sentence fragment. */
+    private val FRAGMENT_ENDINGS = setOf(
+        "the", "a", "an", "and", "or", "but", "when", "whenever", "if",
+        "that", "this", "these", "those", "it", "its", "your", "my",
+        "his", "her", "their", "our",
+    )
+
+    /** True when [name]'s last word leaves the phrase hanging. */
+    private fun endsMidPhrase(name: String): Boolean {
+        val last = name.trim().split(Regex("\\s+")).lastOrNull()
+            ?.trim('.', ',', ';', ':', '!', '?', '"', '“', '”', '(', ')', '[', ']')
+            ?.lowercase(Locale.ROOT) ?: return false
+        return last in FRAGMENT_ENDINGS ||
+            last.endsWith("'s") || last.endsWith("’s") || last.endsWith("'") ||
+            last.endsWith("’")
+    }
+
+    /**
+     * True when [name] is a poor generated name even if it passes
+     * [nameProblems]: the generic fallback, a generic label ("High
+     * Priority", "Important", "Note"), a time, or a fragment (including
+     * ending on a preposition, which a human may author deliberately —
+     * "Something to Live For" — but a generator must not emit). The
+     * generator never returns a poor name when the content or keywords
+     * offer a descriptive one, and [migrateNames] regenerates poor
+     * names it previously generated (proven by the preserved original),
+     * while an authored poor-but-valid name with no preserved original
+     * is the author's business and is left alone. Generic labels stay
+     * saveable in the editor for the same reason; only time-only and
+     * fragment names are invalid there.
+     */
+    internal fun isPoorGeneratedName(name: String): Boolean {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty() || nameProblems(trimmed).isNotEmpty()) return true
+        val normalized = trimmed.lowercase(Locale.ROOT)
+            .replace(Regex("""[^\p{L}\p{N} ]+"""), " ")
+            .replace(Regex("\\s+"), " ").trim()
+        val stem = normalized.replace(Regex(""" \d+$"""), "")
+        if (stem in GENERIC_NAMES) return true
+        val words = normalized.split(" ").filter { it.isNotEmpty() }
+        if (words.isEmpty()) return true
+        if (words.last() in GENERATED_FRAGMENT_ENDINGS) return true
+        if (words.first() in setOf("when", "whenever", "if")) return true
+        return words.all { it in GENERIC_NAME_WORDS || it.all { c -> c.isDigit() } }
+    }
+
+    private val GENERIC_NAMES = setOf(
+        "worldbook entry", "worldbook group", "entry", "group", "untitled",
+        "new entry", "high priority", "priority", "important", "always active",
+        "always on", "user order", "note", "notes", "rule", "rules",
+        "instruction", "instructions", "warning", "mandatory", "required",
+        "doctrine", "canonical", "all in one", "general", "miscellaneous",
+    )
+
+    private val GENERIC_NAME_WORDS = setOf(
+        "worldbook", "entry", "group", "high", "priority", "important",
+        "always", "active", "on", "user", "order", "note", "notes", "rule",
+        "rules", "instruction", "instructions", "warning", "mandatory",
+        "required", "doctrine", "canonical", "general", "new", "untitled",
+    )
+
+    private val GENERATED_FRAGMENT_ENDINGS = FRAGMENT_ENDINGS + setOf(
+        "of", "to", "for", "with", "from", "in", "on", "at", "by", "into",
+        "before", "after", "all", "any", "every", "both",
+    )
 
     /** True when [name] restates how [content] opens instead of naming it. */
     private fun duplicatesContentOpening(name: String, content: String): Boolean {
@@ -412,6 +491,7 @@ object WorldBook {
         raw: String,
         content: String? = null,
         fallback: String = "Worldbook Entry",
+        keywords: List<String> = emptyList(),
     ): String? {
         val problems = nameProblems(raw, content)
         if (problems.isEmpty()) return null
@@ -419,7 +499,7 @@ object WorldBook {
             "(one line, max $MAX_NAME_CHARS characters / $MAX_NAME_WORDS words; " +
             "dates, instructions and the content itself belong in the content) — " +
             problems.joinToString("; ") +
-            ". Suggested: \"${generateRealName(raw, content, fallback = fallback)}\""
+            ". Suggested: \"${generateRealName(raw, content, fallback = fallback, keywords = keywords)}\""
     }
 
     /** Manager validation; empty means the group can save. See [nameProblems]. */
@@ -430,7 +510,8 @@ object WorldBook {
     /** Manager validation; empty means the entry can save and match. */
     fun validateEntry(entry: Entry): List<String> {
         val errors = mutableListOf<String>()
-        realNameError("Title", entry.title, entry.content)?.let { errors += it }
+        realNameError("Title", entry.title, entry.content, keywords = entry.keywords)
+            ?.let { errors += it }
         if (entry.content.isBlank()) errors += "Content is required."
         if (entry.scanDepth !in 0..MAX_SCAN_DEPTH) errors += "Scan depth must be 0 to $MAX_SCAN_DEPTH."
         if (entry.injectionDepth !in 0..MAX_INJECTION_DEPTH) {
@@ -457,12 +538,30 @@ object WorldBook {
     const val ORIGINAL_NAME_KEY = "original_name"
 
     /**
+     * Extra-field key holding the name migration last generated for an
+     * entry. Re-migration of a poor generated name only fires while the
+     * current title still equals this (or, for books migrated before
+     * this field existed, while an [ORIGINAL_TITLE_KEY] is present), so
+     * a human later renaming the entry — even to a generic label — is
+     * never silently undone on the next load.
+     */
+    const val GENERATED_TITLE_KEY = "generated_title"
+
+    /** Group counterpart of [GENERATED_TITLE_KEY]. */
+    const val GENERATED_NAME_KEY = "generated_name"
+
+    /**
      * Deterministically derive a real name (see [nameProblems]) from a
-     * bad [raw] title, falling back to [content]'s opening line and then
-     * to [fallback]. A [raw] that already is a real name is returned
-     * as-is. Cleaning, in order: first line only; markdown/quote edges
-     * stripped; leading labels ("IMPORTANT:", "ALWAYS ACTIVE -") and
-     * trailing markers ("... ALWAYS ACTIVE") dropped; parenthetical
+     * bad [raw] title, falling back to a name derived from [content]'s
+     * imperative clause and [keywords], then to [fallback]. A [raw]
+     * that already is a descriptive real name is returned as-is; a poor
+     * one (generic label, time, fragment — see [isPoorGeneratedName])
+     * never beats a descriptive derived candidate. Cleaning, in order:
+     * first line only; emoji/symbols stripped; snake_case identifiers
+     * split into words; markdown/quote edges stripped; leading labels
+     * ("IMPORTANT:", "⛔ HIGH PRIORITY —", "USER ORDER 2026-11-12
+     * 04:36 CDT:") and trailing markers ("... ALWAYS ACTIVE") dropped;
+     * parenthetical
      * asides and date stamps removed (a short parenthetical like
      * "(API)" keeps its words); the name is cut at the first
      * " - "/" — "/" | " separator, at a colon whose tail is a sentence,
@@ -473,8 +572,9 @@ object WorldBook {
      * trailing words — which also shrinks a title that merely copies
      * the content opening below the copy threshold. The result always
      * passes [nameProblems] for [content] and never equals a name in
-     * [taken] (case-insensitive): collisions get a " 2", " 3", ...
-     * suffix within the same limits. Same input, same output, always —
+     * [taken] (case-insensitive): a collision first tries a descriptive
+     * alternative from the content/keywords, and only then a " 2",
+     * " 3", ... suffix within the same limits. Same input, same output, always —
      * a renamed entry injects under a stable heading.
      *
      * Example: "REPO-FIRST CODING DOCTRINE - ALWAYS ACTIVE
@@ -488,22 +588,79 @@ object WorldBook {
         content: String? = null,
         taken: Set<String> = emptySet(),
         fallback: String = "Worldbook Entry",
+        keywords: List<String> = emptyList(),
     ): String {
         val takenLower = taken.map { it.trim().lowercase(Locale.ROOT) }.toSet()
         val trimmed = raw.trim()
-        if (trimmed.isNotEmpty() && nameProblems(trimmed, content).isEmpty()) {
+        if (trimmed.isNotEmpty() && nameProblems(trimmed, content).isEmpty() &&
+            !isPoorGeneratedName(trimmed)
+        ) {
             return uniquifyName(trimmed, content, takenLower)
         }
-        val sources = mutableListOf<String>()
-        if (trimmed.isNotEmpty()) sources += trimmed
-        content?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }
-            ?.let { sources += it }
-        for (source in sources) {
-            val candidate = cleanNameCandidate(source, content) ?: continue
-            return uniquifyName(candidate, content, takenLower)
+        // Candidate strategies in preference order. A cleaned title that
+        // is descriptive wins; a poor one (generic label, time, fragment,
+        // fallback-shaped) never beats a name derived from the content's
+        // imperative clause or the keywords. On collision a descriptive
+        // alternative beats a numeric suffix when the content offers one.
+        val candidates = mutableListOf<Pair<String, Int>>()
+        fun offer(candidate: String?, baseScore: Int) {
+            if (candidate != null && candidates.none { it.first == candidate } &&
+                nameProblems(candidate, content).isEmpty()
+            ) {
+                candidates += candidate to baseScore + nameQualityScore(candidate, keywords)
+            }
+        }
+        if (trimmed.isNotEmpty()) offer(cleanNameCandidate(trimmed, content), 100)
+        derivedNameCandidates(content, keywords).forEach { (candidate, score) ->
+            offer(candidate, score)
+        }
+        // Highest score wins, ties keep strategy order: a descriptive
+        // cleaned title beats content derivation, but a temporal or
+        // filler cleaning ("Before Any Response", "Remove All Custom
+        // Performance Work") loses to the imperative it labels.
+        val descriptive = candidates.filter { !isPoorGeneratedName(it.first) }
+            .sortedByDescending { it.second }.map { it.first }
+        val primary = descriptive.firstOrNull() ?: candidates.firstOrNull()?.first
+        if (primary != null) {
+            if (primary.lowercase(Locale.ROOT) !in takenLower) return primary
+            descriptive.drop(1).firstOrNull {
+                it.lowercase(Locale.ROOT) !in takenLower && descriptiveQuality(it)
+            }?.let { return it }
+            return uniquifyName(primary, content, takenLower)
         }
         return uniquifyName(fallback, content, takenLower)
     }
+
+    /** Quality adjustments on top of a candidate strategy's base score. */
+    private fun nameQualityScore(name: String, keywords: List<String>): Int {
+        val words = name.lowercase(Locale.ROOT).split(Regex("\\s+"))
+            .map { it.trim('.', ',', ';', ':') }.filter { it.isNotEmpty() }
+        var score = 0
+        if (words.firstOrNull() in setOf("before", "after", "when", "whenever", "if")) {
+            score -= 30
+        }
+        if (words.any { it == "all" || it == "any" }) score -= 15
+        if (words.firstOrNull() in IMPERATIVE_VERBS) score += 5
+        val keywordWords = keywords.flatMap {
+            it.replace('_', ' ').lowercase(Locale.ROOT).split(Regex("\\s+"))
+        }.toSet()
+        if (words.any { it in keywordWords }) score += 5
+        if (words.size > 5) score -= (words.size - 5) * 2
+        return score
+    }
+
+    /** A collision alternative must say something: 2+ meaningful words. */
+    private fun descriptiveQuality(name: String): Boolean =
+        name.split(Regex("\\s+")).count {
+            it.lowercase(Locale.ROOT).trim('.', ',', ';', ':') !in NAME_STOPWORDS &&
+                it.any { c -> c.isLetter() }
+        } >= 2
+
+    private val NAME_STOPWORDS = setOf(
+        "the", "a", "an", "and", "or", "of", "to", "for", "with", "from",
+        "in", "on", "at", "by", "all", "any", "every", "both", "it", "its",
+        "this", "that", "when", "whenever", "if", "always", "never",
+    )
 
     /** [base] itself, or [base] with a numeric suffix, unique and valid. */
     private fun uniquifyName(base: String, content: String?, takenLower: Set<String>): String {
@@ -540,6 +697,16 @@ object WorldBook {
         var text = source.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: return null
         val truncated = text.endsWith("…") || text.endsWith("...")
         text = text.removeSuffix("…").removeSuffix("...").trim()
+        // Emoji and symbol decoration ("⛔ HIGH PRIORITY") is not a name.
+        text = text.filter { ch ->
+            ch.isLetterOrDigit() || ch.isWhitespace() ||
+                ch in "#>-*=:'’\"“”‘’.,;!?()[]{}|/\\&+—–-…"
+        }.trim()
+        // A snake_case / SCREAMING_SNAKE identifier is words joined by
+        // underscores: "MISTAKE_LEARNING_AND_TOOL_PREVENTION" names the
+        // mistake learning tool prevention, not one 35-letter word.
+        val snakeIdentifier = Regex("""\b\p{L}+(_\p{L}+){2,}\b""").containsMatchIn(text)
+        if (snakeIdentifier) text = text.replace('_', ' ')
         text = text.trimStart('#', '>', '-', '*', '=', ' ', '\t')
             .trim('"', '“', '”', '\'', '‘', '’', ' ')
         // Leading labels are instructions about the entry, not its name.
@@ -581,8 +748,19 @@ object WorldBook {
             .filter { word ->
                 word.isNotEmpty() && word.any { it.isLetterOrDigit() } &&
                     !(word.length == 4 && word.all { it.isDigit() } &&
-                        (word.startsWith("19") || word.startsWith("20")))
+                        (word.startsWith("19") || word.startsWith("20"))) &&
+                    !Regex("""\d{1,2}:\d{2}(:\d{2})?""").matches(word) &&
+                    word.uppercase(Locale.ROOT) !in TIMEZONE_WORDS
             }
+        // An identifier's joiner words carry no meaning in the name, and
+        // dropping them also breaks the content-copy prefix:
+        // MISTAKE_LEARNING_AND_TOOL_PREVENTION -> "Mistake Learning
+        // Tool Prevention", which no longer restates the opening line.
+        if (snakeIdentifier && words.size > 2) {
+            words = words.filterIndexed { index, word ->
+                index == 0 || word.lowercase(Locale.ROOT) !in setOf("and", "the", "a", "an")
+            }
+        }
         // Trailing activation markers: "... ALWAYS ACTIVE".
         while (words.isNotEmpty()) {
             val marker = TRAILING_NAME_MARKERS.firstOrNull { phrase ->
@@ -613,7 +791,14 @@ object WorldBook {
             } else {
                 joined
             }
-            if (candidate.length <= MAX_NAME_CHARS &&
+            // Shrinking to beat the copy rule must not leave a fragment
+            // ("Whenever the user's", "Close the distance to"): keep
+            // shrinking to a whole phrase, or give up on this source so
+            // a derived candidate can name it descriptively.
+            val fragment = words.last().lowercase(Locale.ROOT)
+                .trim('.', ',', ';', ':') in GENERATED_FRAGMENT_ENDINGS ||
+                endsMidPhrase(candidate)
+            if (candidate.length <= MAX_NAME_CHARS && !fragment &&
                 nameProblems(candidate, content).isEmpty()
             ) {
                 return candidate
@@ -622,6 +807,274 @@ object WorldBook {
             words = words.dropLast(1)
         }
         return null
+    }
+
+    /**
+     * Descriptive candidates derived from [content] and [keywords], in
+     * preference order: the imperative clause the entry actually orders
+     * ("LOOK IT UP FIRST" over reference data -> "Look Up Reference
+     * Data First"), the cleaned opening line, other clauses, and a
+     * keyword name. Used when the title itself cleans to a poor name —
+     * a generic label, a time, a fragment — or to nothing at all.
+     */
+    private fun derivedNameCandidates(
+        content: String?,
+        keywords: List<String>,
+    ): List<Pair<String, Int>> {
+        val candidates = mutableListOf<Pair<String, Int>>()
+        fun offer(candidate: String?, baseScore: Int) {
+            if (candidate != null && candidates.none { it.first == candidate }) {
+                candidates += candidate to baseScore
+            }
+        }
+        val text = content?.lineSequence()?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }?.take(3)?.joinToString(" ")
+            ?.take(800).orEmpty()
+        if (text.isNotEmpty()) {
+            offer(imperativeName(text, keywords), 90)
+            offer(cleanNameCandidate(text, content), 80)
+            // Later clauses often carry the descriptive half:
+            // "BEFORE ANY RESPONSE: Address every element ...".
+            text.split(Regex("""[:;—–]| - """)).drop(1).forEach { segment ->
+                val cleaned = cleanNameCandidate(segment, content)
+                if (cleaned != null && !isPoorGeneratedName(cleaned) &&
+                    descriptiveQuality(cleaned)
+                ) {
+                    offer(cleaned, 70)
+                }
+            }
+        }
+        // Keywords name an entry only when nothing descriptive came
+        // from the content; otherwise a keyword name would also steal
+        // collisions that should simply suffix (identical duplicates).
+        if (candidates.none { !isPoorGeneratedName(it.first) }) {
+            offer(keywordName(keywords, text), 50)
+        }
+        return candidates
+    }
+
+    private val IMPERATIVE_VERBS = setOf(
+        "remove", "address", "read", "open", "check", "verify", "look",
+        "use", "keep", "write", "run", "test", "search", "find", "ask",
+        "stop", "avoid", "ensure", "remember", "close", "fix", "update",
+        "delete", "create", "add", "never", "always", "answer", "follow",
+        "prefer", "treat", "name", "list", "show", "report", "save",
+    )
+
+    /**
+     * Name an entry from the imperative it orders. A subordinate clause
+     * ("When any task depends on external reference data, LOOK IT UP
+     * FIRST ...", "WHENEVER the user's message contains an image
+     * attachment: ALWAYS open and read it ...") supplies the object
+     * when the imperative's own object is a pronoun. A label clause
+     * ("BEFORE ANY RESPONSE: Address EVERY element ...") names from
+     * the clause after the colon. Null when no imperative is found.
+     */
+    private fun imperativeName(text: String, keywords: List<String>): String? {
+        var cleaned = text.filter { ch ->
+            ch.isLetterOrDigit() || ch.isWhitespace() ||
+                ch in "#>-*=:'’\".,;!?()[]{}|/&+—–-"
+        }.replace(Regex("""\([^()]*\)"""), " ")
+            .replace(Regex("\\s+"), " ").trim()
+        while (true) {
+            val label = LEADING_NAME_LABEL.find(cleaned) ?: break
+            if (label.range.first != 0) break
+            cleaned = cleaned.substring(label.range.last + 1).trim()
+        }
+        var subordinate = ""
+        var main = cleaned
+        val subordinateMatch = Regex("""(?i)^(when|whenever|if)\b(.+?)[,:]\s*(.+)$""")
+            .find(cleaned)
+        if (subordinateMatch != null) {
+            subordinate = subordinateMatch.groupValues[2]
+            main = subordinateMatch.groupValues[3]
+        } else {
+            // A clause after a colon/dash that starts with an imperative
+            // is the order; what precedes it is label or context.
+            val segments = cleaned.split(Regex("""[:;—–]| - """))
+            val index = segments.indexOfFirst { segment ->
+                val first = segment.trim().split(Regex("\\s+")).firstOrNull()
+                    ?.lowercase(Locale.ROOT)?.trim('.', ',', ';')
+                first in IMPERATIVE_VERBS
+            }
+            if (index > 0) {
+                subordinate = segments.take(index).joinToString(" ")
+                main = segments.drop(index).joinToString(" ")
+            }
+        }
+        // First sentence only; the order is stated up front.
+        main = main.substringBefore(". ").trim()
+        var words = main.replace('_', ' ').split(Regex("\\s+"))
+            .map { it.trim('.', ',', ';', ':', '!', '?', '"', '(', ')', '[', ']') }
+            .filter { it.isNotEmpty() }
+        if (words.isEmpty()) return null
+        if (words.first().lowercase(Locale.ROOT) == "always") {
+            words = words.drop(1)
+        }
+        if (words.isEmpty()) return null
+        var verb = words.first().lowercase(Locale.ROOT)
+        if (verb !in IMPERATIVE_VERBS) return null
+        var rest = words.drop(1)
+        // Coordinated verbs: "open and read it" names the reading.
+        if (rest.size >= 2 && rest[0].lowercase(Locale.ROOT) == "and" &&
+            rest[1].lowercase(Locale.ROOT) in IMPERATIVE_VERBS
+        ) {
+            verb = rest[1].lowercase(Locale.ROOT)
+            rest = rest.drop(2)
+        }
+        var particle: String? = null
+        if (verb == "look" && rest.any { it.lowercase(Locale.ROOT) == "up" }) {
+            particle = "Up"
+            rest = rest.filter { it.lowercase(Locale.ROOT) != "up" }
+        }
+        var trailingFirst = false
+        if (rest.any { it.lowercase(Locale.ROOT) == "first" }) {
+            trailingFirst = true
+            rest = rest.filter { it.lowercase(Locale.ROOT) != "first" }
+        }
+        // Object: words up to the first preposition or subordinate
+        // marker, minus determiners and quantifier filler.
+        val objectWords = mutableListOf<String>()
+        for (word in rest) {
+            val lower = word.lowercase(Locale.ROOT)
+            if (lower in setOf(
+                    "in", "on", "from", "for", "with", "before", "after",
+                    "when", "whenever", "as", "into", "to",
+                )
+            ) break
+            if (lower in setOf("all", "any", "the", "a", "an")) continue
+            objectWords += word
+            if (objectWords.size >= 4) break
+        }
+        val pronounObject = objectWords.isEmpty() || objectWords.all {
+            it.lowercase(Locale.ROOT) in setOf("it", "them", "this", "that", "these", "those")
+        }
+        val objectName = if (pronounObject) {
+            salientNounPhrase(subordinate) ?: salientNounPhrase(cleaned)
+                ?: keywordName(keywords, cleaned) ?: return null
+        } else {
+            enrichGenericObject(objectWords, keywords, cleaned)
+        }
+        val parts = mutableListOf(
+            verb.replaceFirstChar { it.titlecase(Locale.ROOT) },
+        )
+        particle?.let { parts += it }
+        parts += objectName.split(" ")
+        if (trailingFirst) parts += "First"
+        val name = parts.joinToString(" ")
+        return name.takeIf {
+            it.length <= MAX_NAME_CHARS &&
+                it.split(" ").size <= MAX_NAME_WORDS &&
+                !isPoorGeneratedName(it)
+        }
+    }
+
+    /**
+     * A generic object ("every element") gains the salient keyword the
+     * entry is about ("message", present in the text) before it:
+     * "Address Every Message Element".
+     */
+    private fun enrichGenericObject(
+        objectWords: List<String>,
+        keywords: List<String>,
+        text: String,
+    ): String {
+        val display = objectWords.map { word ->
+            displayNameWord(word, keepAcronym = false)
+                .replaceFirstChar { it.titlecase(Locale.ROOT) }
+        }
+        val genericHeads = setOf("element", "elements", "item", "items", "thing", "things", "part", "parts", "detail", "details")
+        if (display.last().lowercase(Locale.ROOT) !in genericHeads) {
+            return display.joinToString(" ")
+        }
+        val textLower = text.lowercase(Locale.ROOT)
+        val keyword = keywords.flatMap { it.replace('_', ' ').split(Regex("\\s+")) }
+            .map { it.trim('.', ',', ';', ':').lowercase(Locale.ROOT) }
+            .firstOrNull {
+                it.length >= 3 && it !in NAME_STOPWORDS &&
+                    it !in GENERIC_NAME_WORDS &&
+                    display.none { word -> word.lowercase(Locale.ROOT) == it } &&
+                    Regex("""\b${Regex.escape(it)}\b""").containsMatchIn(textLower)
+            } ?: return display.joinToString(" ")
+        val enriched = display.dropLast(1) +
+            keyword.replaceFirstChar { it.titlecase(Locale.ROOT) } +
+            display.last()
+        return enriched.joinToString(" ")
+    }
+
+    private val SALIENT_HEAD_NOUNS = mapOf(
+        "attachment" to 5, "attachments" to 5, "data" to 5, "image" to 4,
+        "images" to 4, "file" to 3, "files" to 3, "message" to 2,
+        "input" to 2, "reference" to 2, "response" to 1, "work" to 1,
+    )
+
+    /**
+     * The noun phrase an entry is about, from a subordinate clause:
+     * "external reference data" -> "Reference Data", "an image
+     * attachment" -> "Image Attachment".
+     */
+    private fun salientNounPhrase(text: String): String? {
+        val words = text.replace('_', ' ').split(Regex("\\s+"))
+            .map { it.trim('.', ',', ';', ':', '!', '?', '"', '(', ')') }
+            .filter { it.isNotEmpty() }
+        var best: Pair<Int, List<String>>? = null
+        words.forEachIndexed { index, word ->
+            val score = SALIENT_HEAD_NOUNS[word.lowercase(Locale.ROOT)]
+                ?: return@forEachIndexed
+            val preceding = words.subList(maxOf(0, index - 2), index)
+                .filter {
+                    it.lowercase(Locale.ROOT) !in setOf(
+                        "the", "a", "an", "external", "custom", "all", "any",
+                        "every", "user's", "users", "contains", "depends",
+                        "on", "in", "of",
+                    )
+                }
+                .takeLast(1)
+            val phrase = (preceding + word).map {
+                displayNameWord(it, keepAcronym = false)
+                    .replaceFirstChar { c -> c.titlecase(Locale.ROOT) }
+            }
+            if (best == null || score >= best!!.first) best = score to phrase
+        }
+        return best?.second?.joinToString(" ")
+    }
+
+    /**
+     * A name from the entry's keywords alone, when nothing else names
+     * it: salient phrases first, generic and file-shaped keywords out.
+     */
+    private fun keywordName(keywords: List<String>, text: String): String? {
+        val textLower = text.lowercase(Locale.ROOT)
+        val phrases = keywords.map { it.replace('_', ' ').trim() }
+            .filter { phrase ->
+                phrase.isNotEmpty() &&
+                    !phrase.contains('.') &&
+                    phrase.lowercase(Locale.ROOT) !in GENERIC_NAMES &&
+                    phrase.split(Regex("\\s+")).any {
+                        it.lowercase(Locale.ROOT) !in NAME_STOPWORDS &&
+                            it.lowercase(Locale.ROOT) !in GENERIC_NAME_WORDS
+                    }
+            }
+            .sortedByDescending { phrase ->
+                if (textLower.contains(phrase.lowercase(Locale.ROOT))) 1 else 0
+            }
+        val words = mutableListOf<String>()
+        for (phrase in phrases) {
+            for (word in phrase.split(Regex("\\s+"))) {
+                val clean = word.trim('.', ',', ';', ':')
+                if (clean.isEmpty() ||
+                    clean.lowercase(Locale.ROOT) in NAME_STOPWORDS ||
+                    words.any { it.equals(clean, ignoreCase = true) }
+                ) continue
+                words += displayNameWord(clean, keepAcronym = false)
+                    .replaceFirstChar { it.titlecase(Locale.ROOT) }
+                if (words.size >= 3) break
+            }
+            if (words.size >= 3) break
+        }
+        if (words.size < 2) return null
+        val name = words.joinToString(" ")
+        return name.takeIf { !isPoorGeneratedName(it) }
     }
 
     /**
@@ -662,9 +1115,22 @@ object WorldBook {
         }
     }
 
+    // A leading label, optionally carrying the date/time/timezone it was
+    // issued at: "USER ORDER 2026-11-12 04:36 CDT: remove ...",
+    // "⛔ HIGH PRIORITY — When ...". A bare date/time stamp counts too.
+    // A label word with no separator or stamp after it ("Note Taking
+    // Rules") is part of the name and stays.
     private val LEADING_NAME_LABEL = Regex(
-        """(?i)^(important|note|warning|always active|always on|mandatory|required|""" +
-            """user order|instruction|instructions)\s*[:\-—–]\s*""",
+        """(?i)^((important|note|warning|always active|always on|mandatory|required|""" +
+            """user order|high priority|priority|instruction|instructions)\b\s*)?""" +
+            """(\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/\d{2,4})?\s*""" +
+            """(\d{1,2}:\d{2}(:\d{2})?\s*(am|pm|utc|gmt|cdt|cst|edt|est|pdt|pst|mdt|mst|akdt|akst|hst)?)?\s*""" +
+            """[:\-—–]\s*""",
+    )
+
+    private val TIMEZONE_WORDS = setOf(
+        "UTC", "GMT", "CDT", "CST", "EDT", "EST", "PDT", "PST", "MDT",
+        "MST", "AKDT", "AKST", "HST",
     )
 
     private val TRAILING_NAME_MARKERS = listOf(
@@ -684,7 +1150,12 @@ object WorldBook {
      * generated real name, preserving everything else exactly: content,
      * keywords, ids, enabled, priority, injection placement, list
      * order, and timestamps (a migration is not an author edit).
-     * Already-valid names are never touched. The original name is kept
+     * Already-valid names are never touched, except a poor name
+     * migration itself generated earlier ("Worldbook Entry", "High
+     * Priority", a time, a fragment — proven by the preserved original
+     * and the generated marker), which is regenerated descriptively
+     * from the original, content and keywords; an authored poor-but-
+     * valid name with no preserved original stays. The original name is kept
      * in the non-injected [ORIGINAL_TITLE_KEY]/[ORIGINAL_NAME_KEY]
      * extra field (first original wins), so the rename is reversible
      * by hand and survives serialize/parse. Deterministic and
@@ -698,44 +1169,103 @@ object WorldBook {
      */
     fun migrateNames(book: Book): Book {
         var changed = false
+        fun groupNeedsRename(group: Group): Boolean =
+            nameProblems(group.name).isNotEmpty() ||
+                isRegenerablePoorName(
+                    group.name, group.extra, ORIGINAL_NAME_KEY, GENERATED_NAME_KEY)
         val groupTaken = book.groups
-            .filter { nameProblems(it.name).isEmpty() }
+            .filter { !groupNeedsRename(it) }
             .map { it.name.trim().lowercase(Locale.ROOT) }.toMutableSet()
         val groups = book.groups.map { group ->
-            if (nameProblems(group.name).isEmpty()) {
+            if (!groupNeedsRename(group)) {
+                groupTaken += group.name.trim().lowercase(Locale.ROOT)
                 group
             } else {
-                changed = true
+                // Regenerate from the preserved original when there is
+                // one: the current poor name is our own earlier output,
+                // not a source worth cleaning again.
+                val source = extraString(group.extra, ORIGINAL_NAME_KEY)
+                    ?.takeIf { it.isNotBlank() } ?: group.name
                 val name = generateRealName(
-                    group.name, group.description.ifBlank { null },
+                    source, group.description.ifBlank { null },
                     groupTaken, fallback = "Worldbook Group",
                 )
                 groupTaken += name.lowercase(Locale.ROOT)
-                group.copy(
-                    name = name,
-                    extra = withOriginalName(group.extra, ORIGINAL_NAME_KEY, group.name),
-                )
+                if (name == group.name &&
+                    extraString(group.extra, GENERATED_NAME_KEY) == name
+                ) {
+                    group
+                } else {
+                    changed = true
+                    group.copy(
+                        name = name,
+                        extra = withGeneratedName(
+                            withOriginalName(group.extra, ORIGINAL_NAME_KEY, group.name),
+                            GENERATED_NAME_KEY, name,
+                        ),
+                    )
+                }
             }
         }
+        fun entryNeedsRename(entry: Entry): Boolean =
+            nameProblems(entry.title, entry.content).isNotEmpty() ||
+                isRegenerablePoorName(
+                    entry.title, entry.extra, ORIGINAL_TITLE_KEY, GENERATED_TITLE_KEY)
         val entryTaken = book.entries
-            .filter { nameProblems(it.title, it.content).isEmpty() }
+            .filter { !entryNeedsRename(it) }
             .map { it.title.trim().lowercase(Locale.ROOT) }.toMutableSet()
         val entries = book.entries.map { entry ->
-            if (nameProblems(entry.title, entry.content).isEmpty()) {
+            if (!entryNeedsRename(entry)) {
+                entryTaken += entry.title.trim().lowercase(Locale.ROOT)
                 entry
             } else {
-                changed = true
-                val title = generateRealName(entry.title, entry.content, entryTaken)
+                val source = extraString(entry.extra, ORIGINAL_TITLE_KEY)
+                    ?.takeIf { it.isNotBlank() } ?: entry.title
+                val title = generateRealName(
+                    source, entry.content, entryTaken, keywords = entry.keywords)
                 entryTaken += title.lowercase(Locale.ROOT)
-                entry.copy(
-                    title = title,
-                    extra = withOriginalName(entry.extra, ORIGINAL_TITLE_KEY, entry.title),
-                )
+                if (title == entry.title &&
+                    extraString(entry.extra, GENERATED_TITLE_KEY) == title
+                ) {
+                    entry
+                } else {
+                    changed = true
+                    entry.copy(
+                        title = title,
+                        extra = withGeneratedName(
+                            withOriginalName(entry.extra, ORIGINAL_TITLE_KEY, entry.title),
+                            GENERATED_TITLE_KEY, title,
+                        ),
+                    )
+                }
             }
         }
         if (!changed) return book
         return withGroupPaths(book.copy(groups = groups, entries = entries))
     }
+
+    /**
+     * True when [name] is a poor name migration itself generated, so
+     * regenerating it with a better generator is safe: a preserved
+     * original proves migration renamed it, and the generated marker
+     * (when present) proves the current name is still migration's
+     * output rather than a later human rename. An authored poor-but-
+     * valid name with no preserved original is never renamed here.
+     */
+    private fun isRegenerablePoorName(
+        name: String,
+        extra: Map<String, JsonElement>,
+        originalKey: String,
+        generatedKey: String,
+    ): Boolean {
+        if (!isPoorGeneratedName(name)) return false
+        if (extraString(extra, originalKey).isNullOrBlank()) return false
+        val generated = extraString(extra, generatedKey)
+        return generated == null || generated == name
+    }
+
+    private fun extraString(extra: Map<String, JsonElement>, key: String): String? =
+        (extra[key] as? JsonPrimitive)?.contentOrNull
 
     /** [extra] plus the pre-migration name, unless one is already kept. */
     private fun withOriginalName(
@@ -745,6 +1275,13 @@ object WorldBook {
     ): Map<String, JsonElement> =
         if (original.isBlank() || key in extra) extra
         else extra + (key to JsonPrimitive(original))
+
+    /** [extra] recording the name migration just generated. */
+    private fun withGeneratedName(
+        extra: Map<String, JsonElement>,
+        key: String,
+        generated: String,
+    ): Map<String, JsonElement> = extra + (key to JsonPrimitive(generated))
 
     /** Where a loaded store came from, shown in Settings so the path is never a guess. */
     enum class Source { WORKSPACE, APP_WORKSPACE, GLOBAL_SKILLS, SHARED_FOLDER, LEGACY_SHARED_FOLDER }
@@ -1176,16 +1713,26 @@ object WorldBook {
      */
     fun upsertEntry(book: Book, entry: Entry, now: String = Instant.now().toString()): Book {
         val existing = book.entries.firstOrNull { it.id == entry.id }
-        val named = if (nameProblems(entry.title, entry.content).isEmpty()) {
+        val rename = nameProblems(entry.title, entry.content).isNotEmpty() ||
+            isRegenerablePoorName(
+                entry.title, entry.extra, ORIGINAL_TITLE_KEY, GENERATED_TITLE_KEY)
+        val named = if (!rename) {
             entry
         } else {
+            val title = generateRealName(
+                extraString(entry.extra, ORIGINAL_TITLE_KEY)
+                    ?.takeIf { it.isNotBlank() } ?: entry.title,
+                entry.content,
+                book.entries.filter { it.id != entry.id }
+                    .map { it.title.trim().lowercase(Locale.ROOT) }.toSet(),
+                keywords = entry.keywords,
+            )
             entry.copy(
-                title = generateRealName(
-                    entry.title, entry.content,
-                    book.entries.filter { it.id != entry.id }
-                        .map { it.title.trim().lowercase(Locale.ROOT) }.toSet(),
+                title = title,
+                extra = withGeneratedName(
+                    withOriginalName(entry.extra, ORIGINAL_TITLE_KEY, entry.title),
+                    GENERATED_TITLE_KEY, title,
                 ),
-                extra = withOriginalName(entry.extra, ORIGINAL_TITLE_KEY, entry.title),
             )
         }
         val stamped = named.copy(
@@ -1206,17 +1753,26 @@ object WorldBook {
     /** Insert or replace a group; a non-real name is generated, as in [upsertEntry]. */
     fun upsertGroup(book: Book, group: Group): Book {
         require(group.parentId != group.id) { "A group cannot be its own parent" }
-        val named = if (nameProblems(group.name).isEmpty()) {
+        val rename = nameProblems(group.name).isNotEmpty() ||
+            isRegenerablePoorName(
+                group.name, group.extra, ORIGINAL_NAME_KEY, GENERATED_NAME_KEY)
+        val named = if (!rename) {
             group
         } else {
+            val name = generateRealName(
+                extraString(group.extra, ORIGINAL_NAME_KEY)
+                    ?.takeIf { it.isNotBlank() } ?: group.name,
+                group.description.ifBlank { null },
+                book.groups.filter { it.id != group.id }
+                    .map { it.name.trim().lowercase(Locale.ROOT) }.toSet(),
+                fallback = "Worldbook Group",
+            )
             group.copy(
-                name = generateRealName(
-                    group.name, group.description.ifBlank { null },
-                    book.groups.filter { it.id != group.id }
-                        .map { it.name.trim().lowercase(Locale.ROOT) }.toSet(),
-                    fallback = "Worldbook Group",
+                name = name,
+                extra = withGeneratedName(
+                    withOriginalName(group.extra, ORIGINAL_NAME_KEY, group.name),
+                    GENERATED_NAME_KEY, name,
                 ),
-                extra = withOriginalName(group.extra, ORIGINAL_NAME_KEY, group.name),
             )
         }
         return withPaths(book.copy(groups = book.groups.filterNot { it.id == group.id } + named))

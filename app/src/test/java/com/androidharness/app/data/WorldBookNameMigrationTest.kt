@@ -29,9 +29,11 @@ class WorldBookNameMigrationTest {
         title: String,
         content: String = "Guards the gate and hoards gold.",
         groupId: String = WorldBook.UNGROUPED_ID,
+        keywords: List<String> = listOf("dragon"),
+        extra: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
     ) = WorldBook.Entry(
-        id = id, title = title, keywords = listOf("dragon"), content = content,
-        groupId = groupId, groupPath = "Ungrouped",
+        id = id, title = title, keywords = keywords, content = content,
+        groupId = groupId, groupPath = "Ungrouped", extra = extra,
     )
 
     @Test fun generatorTable() {
@@ -57,13 +59,15 @@ class WorldBookNameMigrationTest {
             // At most two all-caps words survive, acronyms first.
             Triple("NASA MCP JADX RULES ALWAYS ACTIVE LONG DOCTRINE TITLE HERE",
                 "x", "NASA MCP Jadx Rules Always Active Long Doctrine"),
+            // Shrinking never leaves a fragment ending ("... Build And"
+            // and "Close the distance to" are not names).
             Triple("AH2 MCP JADX RULES FOR EVERY BUILD AND EVERY FORK PATCH EVER",
-                "x", "AH2 MCP JADX Rules For Every Build And"),
+                "x", "AH2 MCP Jadx Rules For Every Build"),
             // A title copying the content opening shrinks below the
             // copy threshold instead of restating the first sentence.
             Triple("Close the distance to Claude on app work",
                 "Close the distance to Claude on app work and keep going.",
-                "Close the distance to"),
+                "Close the distance"),
             Triple("First line\nSecond line here", "x", "First line"),
             Triple("Tab\tseparated name", "x", "Tab separated name"),
             // Missing/unusable titles fall back to the content opening,
@@ -240,6 +244,178 @@ class WorldBookNameMigrationTest {
             MassImportMode.REPLACE,
         )
         assertEquals("Repo-First Coding Doctrine", replaced.entries.single().title)
+    }
+
+    /**
+     * Dec 23, 2026 device evidence: five migrated names a user rightly
+     * called poor. Each entry below carries the poor generated title,
+     * the preserved original, and the screenshot content/keywords;
+     * re-migration must produce the descriptive name.
+     */
+    @Test fun poorGeneratedNamesRegenerateDescriptively() {
+        fun migrated(id: String, poor: String, original: String,
+                     keywords: List<String>, content: String) = entry(
+            id, poor, content, keywords = keywords,
+            extra = mapOf(WorldBook.ORIGINAL_TITLE_KEY to JsonPrimitive(original)),
+        )
+        val book = WorldBook.Book(entries = listOf(
+            // Snake_case identifier collapsed to one word, tripped the
+            // copy rule, and fell back to "Worldbook Entry".
+            migrated(
+                "mistake", "Worldbook Entry",
+                "MISTAKE_LEARNING_AND_TOOL_PREVENTION (canonical all-in-one)",
+                listOf("mistake", "error", "fail", "wrong", "incorrect",
+                    "learn", "adapt", "fix", "correct", "you failed"),
+                "MISTAKE_LEARNING_AND_TOOL_PREVENTION (canonical all-in-one: " +
+                    "Part A protocol + Part B rules [1]-[52] + Part C habit + " +
+                    "Stage4 hard-failure re-attempt + weekly self-audit; " +
+                    "always active).\n\nPART A — ON ANY MISTAKE/ERROR: learn.",
+            ),
+            // "USER ORDER <date> <time> CDT:" cleaned to the time alone.
+            migrated(
+                "banana", "04:36 Cdt",
+                "USER ORDER 2026-11-12 04:36 CDT: remove all custom performance work",
+                listOf("Banana Native", "Eden", "banana_boost", "eden_boost",
+                    "boost", "keeper", "performance", "remove"),
+                "USER ORDER 2026-11-12 04:36 CDT: remove all custom " +
+                    "performance work from BOTH Banana Native and Eden " +
+                    "Optimized Nightly.\n\nREMOVED AND MUST REMAIN REMOVED: " +
+                    "banana_boost daemon and eden_boost keeper.",
+            ),
+            // Generic priority label kept, descriptive clause dropped.
+            migrated(
+                "lookup", "High Priority",
+                "⛔ HIGH PRIORITY — When any task depends on external reference data",
+                listOf("organize", "categorize", "pages", "chapters",
+                    "reference", "verify", "lookup", "TOC", "edition",
+                    "version", "search before", "check first"),
+                "⛔ HIGH PRIORITY — When any task depends on external " +
+                    "reference data (textbook TOC, API specs, version " +
+                    "numbers, page ranges, schema definitions, etc.), " +
+                    "LOOK IT UP FIRST before acting. Never trust memory " +
+                    "for factual reference data.",
+            ),
+            migrated(
+                "address", "High Priority 2",
+                "⛔ HIGH PRIORITY - BEFORE ANY RESPONSE: Address EVERY element",
+                listOf("input", "message", "everything", "address",
+                    "question", "demand", "ignore", "skip", "attachment",
+                    "verify", "save", "done"),
+                "⛔ HIGH PRIORITY - BEFORE ANY RESPONSE: Address EVERY " +
+                    "element in the user's message. Answer every question " +
+                    "AND fulfill every demand. Acknowledge ALL information, " +
+                    "attachments, and pieces of input.",
+            ),
+            // Copy-rule shrinking left a possessive fragment.
+            migrated(
+                "images", "Whenever the user's",
+                "WHENEVER the user's message contains an image attachment",
+                listOf("Images", "Never", "Applies", "Screen", "Text",
+                    "Screenshot", "Ubuntu", "Crop", "Report", "read_file",
+                    "image.png"),
+                "WHENEVER the user's message contains an image attachment " +
+                    "(screenshot, photo, PNG/JPG, anything explicitly " +
+                    "attached to the message): ALWAYS open and read it as " +
+                    "part of addressing the input, before finalizing the " +
+                    "response. Images carry information the text does not.",
+            ),
+        ))
+        val out = WorldBook.migrateNames(book)
+        assertEquals(
+            listOf(
+                "Mistake Learning Tool Prevention",
+                "Remove Custom Performance Work",
+                "Look Up Reference Data First",
+                "Address Every Input Element",
+                "Read Image Attachment",
+            ),
+            out.entries.map { it.title },
+        )
+        out.entries.forEach {
+            assertEquals(emptyList<String>(), WorldBook.validateEntry(it))
+            assertTrue(!WorldBook.isPoorGeneratedName(it.title))
+            // First original wins; content/keywords untouched.
+            val before = book.entries.first { e -> e.id == it.id }
+            assertEquals(before.content, it.content)
+            assertEquals(before.keywords, it.keywords)
+            assertEquals(
+                (before.extra[WorldBook.ORIGINAL_TITLE_KEY] as JsonPrimitive).contentOrNull,
+                (it.extra[WorldBook.ORIGINAL_TITLE_KEY] as JsonPrimitive).contentOrNull,
+            )
+            assertEquals(
+                it.title,
+                (it.extra[WorldBook.GENERATED_TITLE_KEY] as JsonPrimitive).contentOrNull,
+            )
+        }
+        // Idempotent: a second migration changes nothing.
+        assertEquals(out, WorldBook.migrateNames(out))
+        // Round trip keeps names and markers.
+        val reparsed = WorldBook.parse(WorldBook.serialize(out))
+        assertEquals(out.entries.map { it.title }, reparsed.entries.map { it.title })
+        assertEquals(out, WorldBook.migrateNames(reparsed))
+    }
+
+    @Test fun authoredPoorButValidNamesAreNotSilentlyRenamed() {
+        // No preserved original: migration did not generate these, so a
+        // human's generic label and fallback-shaped title stay put.
+        val book = WorldBook.Book(entries = listOf(
+            entry("a", "High Priority", "Look it up first."),
+            entry("b", "Worldbook Entry", "Guards the gate."),
+            entry("c", "Something to Live For", "Guards the gate."),
+        ))
+        assertEquals(book, WorldBook.migrateNames(book))
+        // A human renaming a migrated entry to a generic label is not
+        // undone either: the generated marker no longer matches.
+        val humanRenamed = entry(
+            "d", "High Priority",
+            "⛔ HIGH PRIORITY — When any task depends on external " +
+                "reference data, LOOK IT UP FIRST before acting.",
+            keywords = listOf("reference", "lookup"),
+            extra = mapOf(
+                WorldBook.ORIGINAL_TITLE_KEY to JsonPrimitive("⛔ HIGH PRIORITY — doctrine"),
+                WorldBook.GENERATED_TITLE_KEY to JsonPrimitive("Look Up Reference Data First"),
+            ),
+        )
+        val book2 = WorldBook.Book(entries = listOf(humanRenamed))
+        assertEquals(book2, WorldBook.migrateNames(book2))
+        // But time-only and fragment titles are invalid names whoever
+        // wrote them, so migration renames them like doctrine titles.
+        val invalid = WorldBook.Book(entries = listOf(
+            entry("e", "04:36 Cdt",
+                "USER ORDER 2026-11-12 04:36 CDT: remove all custom " +
+                    "performance work from Banana Native.",
+                keywords = listOf("Banana Native", "performance", "remove")),
+            entry("f", "Whenever the user's",
+                "WHENEVER the user's message contains an image " +
+                    "attachment: ALWAYS open and read it.",
+                keywords = listOf("Images", "Screenshot")),
+        ))
+        assertEquals(
+            listOf("Remove Custom Performance Work", "Read Image Attachment"),
+            WorldBook.migrateNames(invalid).entries.map { it.title },
+        )
+    }
+
+    @Test fun collisionPrefersDescriptiveAlternativeOverSuffix() {
+        // Same cleaned title, different content: the second entry gets
+        // its own descriptive name, not "High Priority 2"-style suffix.
+        val book = WorldBook.Book(entries = listOf(
+            entry("a", "⛔ HIGH PRIORITY — When any task depends on external " +
+                "reference data, LOOK IT UP FIRST before acting.",
+                "⛔ HIGH PRIORITY — When any task depends on external " +
+                    "reference data, LOOK IT UP FIRST before acting.",
+                keywords = listOf("reference", "lookup")),
+            entry("b", "⛔ HIGH PRIORITY - BEFORE ANY RESPONSE: Address EVERY element",
+                "⛔ HIGH PRIORITY - BEFORE ANY RESPONSE: Address EVERY " +
+                    "element in the user's message.",
+                keywords = listOf("input", "message", "address")),
+        ))
+        val titles = WorldBook.migrateNames(book).entries.map { it.title }
+        assertEquals(
+            listOf("Look Up Reference Data First", "Address Every Message Element"),
+            titles,
+        )
+        assertTrue(titles.none { it.matches(Regex(""".* \d+$""")) })
     }
 
     @Test fun loadMigratesAndSavesBackOnce() {
