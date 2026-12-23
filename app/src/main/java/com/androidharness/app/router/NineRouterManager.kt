@@ -250,6 +250,9 @@ class NineRouterManager(
     /** Foreground trigger, throttled inside [checkUpdates] like plugin auto-update. */
     fun onForeground() = checkUpdates(automatic = true)
 
+    /** Epoch ms of the last update check (automatic or manual); 0 when never. */
+    fun lastUpdateCheckMs(): Long = prefs.getLong("lastUpdateCheck", 0)
+
     fun checkUpdates(automatic: Boolean = false) = synchronized(this) {
         if (mutable.value.checkingUpdate || mutable.value.phase == NineRouterPhase.UNINSTALLING || installedVersion() == null) return@synchronized
         val now = System.currentTimeMillis()
