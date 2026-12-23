@@ -232,6 +232,7 @@ class AppContainer(val appContext: Context) {
         // 9Router throttles itself and defers while a run is using it.
         runCatching { nineRouter.onForeground() }
         runCatching { cacheKeepalive.recoverOnForeground() }
+        runCatching { dailyBackup.migrateOnForeground() }
         managedComponentUpdates()
         val now = System.currentTimeMillis()
         val policy = com.androidharness.app.plugins.PluginAutoUpdatePolicy
@@ -561,7 +562,7 @@ class AppContainer(val appContext: Context) {
                 )
             },
             plugins = runCatching { pluginManager.store.list() }.getOrDefault(emptyList())
-                .map { "${it.name} ${it.version}" + if (it.enabled) "" else " (disabled)" },
+                .map { com.androidharness.app.plugins.PluginIdentity.inventoryLabel(it) },
             jadxVersion = jadx.state.value.version,
             jadxEnabled = jadxMcpEnabled.get(),
             jadxRunning = jadx.state.value.running,
@@ -588,6 +589,36 @@ class AppContainer(val appContext: Context) {
             chatRecallEnabled = sessionId?.let { sessions.session(it) }
                 ?.let { com.androidharness.app.data.ConversationConfig.decode(it.conversationJson).personalizationEnabled }
                 ?: true,
+            selectedModel = run {
+                val provider = providers.providers.first()
+                    .firstOrNull { it.id == app.activeProviderId }
+                val model = app.activeModel ?: provider?.model
+                listOfNotNull(provider?.name, model).joinToString(" / ").ifBlank { null }
+            },
+            subagentsEnabled = app.subagentsEnabled,
+            backgroundSubagents = app.backgroundSubagents,
+            autoContinueQuestions = app.autoContinueQuestions,
+            browserAvailable = true,
+            backupSummary = dailyBackup.settings.value.let { b ->
+                "enabled=${b.enabled}, destination=" +
+                    com.androidharness.app.data.DailyBackupDestinationPolicy.label(
+                        com.androidharness.app.data.DailyBackupDestinationPolicy.select(
+                            android.os.Build.VERSION.SDK_INT, b.folderUri)) +
+                    ", state=${b.runState}, phase=${b.runPhase ?: "none"}" +
+                    ", repairNeeded=${b.repairNeeded}, retryDue=${b.retryDue}" +
+                    ", lastSuccessAt=${b.lastSuccessAt}, lastFailureAt=${b.lastFailureAt}" +
+                    ", lastFile=${b.lastFileName ?: "unknown"}; Backup now shows queued and running phase in Settings, Backup, Daily automatic backups"
+            },
+            notificationsAllowed = androidx.core.app.NotificationManagerCompat.from(appContext)
+                .areNotificationsEnabled(),
+            batteryExempt = runCatching {
+                appContext.getSystemService(android.os.PowerManager::class.java)
+                    ?.isIgnoringBatteryOptimizations(appContext.packageName)
+            }.getOrNull(),
+            runInBackground = app.runInBackground,
+            cacheKeepalive = "enabled=${app.cacheKeepaliveEnabled}, interval=${app.cacheKeepaliveIntervalMinutes}m, " +
+                "maxPings=${app.cacheKeepaliveMaxPings}, Meta 24h retention=${app.metaCacheRetention24h}; " +
+                "problem-cache diagnostics name pending tool-schema fold changes",
         )
     }
 
@@ -707,6 +738,7 @@ class AppContainer(val appContext: Context) {
         engine.cacheKeepaliveDiagnostic = cacheKeepalive::diagnosticDetail
         engine.activityEventSink = runManager::handleActivityEvent
         runCatching { cacheKeepalive.recoverOnForeground() }
+        runCatching { dailyBackup.migrateOnForeground() }
         runManager.cacheKeepaliveSchedule = { sessionId, config, inputTokens ->
             cacheKeepalive.scheduleAfterMainTurn(sessionId, config, inputTokens)
         }

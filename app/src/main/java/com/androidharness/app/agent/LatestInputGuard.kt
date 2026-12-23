@@ -45,6 +45,13 @@ internal object LatestInputGuard {
                 append("root shell processes, GPU and network guard state, recent ANR, crash, or OOM signals, and storage, ")
                 append("using env_status, read_logcat, and shell where permitted. Name what is proven, what is not, and the next check.")
             }
+            val lower = latest.lowercase()
+            if (listOf("cannot", "can't", "missing", "not installed", "screenshot", "tap", "ui automation",
+                    "network", "dns", "iptables", "backup now", "python", "root", "uid", "tool").any { it in lower }) {
+                append(" Self-awareness: env_status is the authoritative self-model. Before claiming a limit, ")
+                append("check it and alternate routes. UI automation is last resort after direct tool/API, data/logs/dumpsys/UID probes, ")
+                append("intents/providers/settings commands, accessibility/hierarchy, and screenshot verification.")
+            }
             append("\n[/current-turn]")
         }
     }

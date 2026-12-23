@@ -538,8 +538,8 @@ data class RunActivity(
         parts += verdict(now).label
         if (verdict(now) != RunVerdict.HEALTHY) parts += verdictReason(now)
         parts += activityLabel.trimEnd('…', '.')
-        parts += "turn ${formatDuration(now - turnStartedAt)}"
-        parts += "phase ${formatDuration(now - phaseStartedAt)}"
+        parts += "turn ${formatDuration(elapsedMs(now, turnStartedAt))}"
+        parts += "phase ${formatDuration(elapsedMs(now, phaseStartedAt))}"
         parts += "last progress ${formatDuration(now - lastProgressAt)} ago"
         if (phase == RunPhaseKind.WRITING || phase == RunPhaseKind.THINKING || phase == RunPhaseKind.WAITING_FIRST_TOKEN) {
             val quietMs = now - lastProgressAt
@@ -567,8 +567,10 @@ data class RunActivity(
         }
         add("Phase", phase.label)
         add("Activity", safeActivityLabel())
-        add("Turn elapsed", formatDuration(now - turnStartedAt))
-        add("Phase elapsed", formatDuration(now - phaseStartedAt))
+        add("Turn elapsed", formatDuration(elapsedMs(now, turnStartedAt)))
+        add("Clock source", "wall epoch ms")
+        add("Turn start validity", startValidity(now, turnStartedAt))
+        add("Phase elapsed", formatDuration(elapsedMs(now, phaseStartedAt)))
         add("Last progress", "${formatDuration(now - lastProgressAt)} ago ($lastEvent)")
         add("Request class", requestClass)
         add("Model", model)
@@ -663,12 +665,48 @@ data class RunActivity(
             RunActivity(turnStartedAt = now, recentTokensPerSecond = recentTokensPerSecond)
                 .record(now, "turn started", "Working heartbeat started")
 
+        /** Plausible turn start: wall epoch, not zero, not future, not monotonic-looking. */
+        fun isValidStart(now: Long, start: Long): Boolean =
+            start > 1_000_000_000_000L && start <= now + 5 * 60 * 1000 &&
+                now - start <= 7L * 24 * 3600 * 1000
+
+        fun startValidity(now: Long, start: Long): String = when {
+            start <= 0 -> "invalid: zero start repaired"
+            start <= 1_000_000_000_000L -> "invalid: monotonic or restored start repaired"
+            start > now + 5 * 60 * 1000 -> "invalid: future start repaired"
+            now - start > 7L * 24 * 3600 * 1000 -> "invalid: implausibly old start repaired"
+            else -> "valid wall epoch start"
+        }
+
+        /** Elapsed never renders epoch-scale absurdities from a bad start. */
+        fun elapsedMs(now: Long, start: Long): Long =
+            if (!isValidStart(now, start)) 0 else (now - start).coerceIn(0, 7L * 24 * 3600 * 1000)
+
+        /** Repair a restored or mixed-clock activity to wall epoch now. */
+        fun repairClock(activity: RunActivity, now: Long): RunActivity {
+            if (isValidStart(now, activity.turnStartedAt) &&
+                isValidStart(now, activity.phaseStartedAt) &&
+                isValidStart(now, activity.lastProgressAt)) return activity
+            return activity.copy(
+                turnStartedAt = now, phaseStartedAt = now, lastProgressAt = now,
+                requestStartedAt = activity.requestStartedAt?.takeIf { isValidStart(now, it) },
+                firstEventAt = activity.firstEventAt?.takeIf { isValidStart(now, it) },
+                firstTokenAt = activity.firstTokenAt?.takeIf { isValidStart(now, it) },
+                toolStartedAt = activity.toolStartedAt?.takeIf { isValidStart(now, it) },
+                toolLastOutputAt = activity.toolLastOutputAt?.takeIf { isValidStart(now, it) },
+                timeline = listOf(RunTimelineEvent(now, "clock repaired",
+                    "invalid or mixed-clock turn start reset to wall epoch")),
+            )
+        }
+
         fun formatDuration(ms: Long): String {
-            val totalSeconds = (ms.coerceAtLeast(0) / 1000).toInt()
-            val hours = totalSeconds / 3600
+            val totalSeconds = ms.coerceIn(0, 7L * 24 * 3600 * 1000) / 1000
+            val days = totalSeconds / 86400
+            val hours = (totalSeconds % 86400) / 3600
             val minutes = (totalSeconds % 3600) / 60
             val seconds = totalSeconds % 60
             return when {
+                days > 0 -> "${days}d ${hours}h ${minutes}m"
                 hours > 0 -> "${hours}h ${minutes}m ${seconds}s"
                 minutes > 0 -> "${minutes}m ${seconds}s"
                 else -> "${seconds}s"

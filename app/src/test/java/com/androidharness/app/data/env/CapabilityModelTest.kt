@@ -85,6 +85,28 @@ class CapabilityModelTest {
         assertTrue(text.contains("not on PATH, not executable under that UID"))
     }
 
+    @Test fun selfModelNamesHierarchyUidProbeScreenshotAndBackup() {
+        val text = snapshot().copy(
+            selectedModel = "Meta / muse-ember-1.1",
+            backupSummary = "enabled=true, state=queued, retryDue=true",
+            notificationsAllowed = true, batteryExempt = false,
+        ).render()
+        assertTrue(text.contains("env_status is the source of truth"))
+        assertTrue(text.contains("capability manifest in the identity section"))
+        assertTrue(text.contains("directly visible"))
+        assertTrue(text.contains("deferred-index name is loadable with tool_search"))
+        assertTrue(text.contains("carded deterministically"))
+        assertTrue(text.contains("Route hierarchy"))
+        assertTrue(text.contains("UI automation only as a last resort"))
+        assertTrue(text.contains("dropped to that UID"))
+        assertTrue(text.contains("owner-match counters before and after"))
+        assertTrue(text.contains("DoH, DoT, QUIC"))
+        assertTrue(text.contains("Never save a screenshot and claim it is unread"))
+        assertTrue(text.contains("state=queued"))
+        assertTrue(text.contains("force-stop blocks background work"))
+        assertTrue(text.contains("not on PATH, wrong UID, permission denied"))
+    }
+
     @Test fun privilegedShellPlanByRoute() {
         assertEquals(PrivilegedShellPlan.Route.DEPLOYED_TMP,
             PrivilegedShellPlan.decide(linuxReady = true, deployed = true, uid = 2000))

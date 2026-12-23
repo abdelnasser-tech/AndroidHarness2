@@ -1,0 +1,120 @@
+package com.androidharness.app.agent
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SelfAwarenessGuardTest {
+    @Test fun `python missing from one route is sent back`() {
+        assertTrue(SelfAwarenessGuard.unsupportedLimit(
+            "Python is not installed, so I cannot run the script.",
+            envChecked = false, alternateRouteUsed = false))
+        assertTrue(SelfAwarenessGuard.unsupportedLimit(
+            "Python is missing in the root shell.",
+            envChecked = true, alternateRouteUsed = false))
+        assertFalse(SelfAwarenessGuard.unsupportedLimit(
+            "Python is missing in the root shell.",
+            envChecked = true, alternateRouteUsed = true))
+    }
+
+    @Test fun `png and screenshot unread claims are sent back`() {
+        assertTrue(SelfAwarenessGuard.unsupportedLimit(
+            "I saved the screenshot but did not visually read it.",
+            envChecked = true, alternateRouteUsed = false))
+        assertTrue(SelfAwarenessGuard.unsupportedLimit(
+            "I will use read_file on the PNG to see it.",
+            envChecked = false, alternateRouteUsed = false))
+        assertFalse(SelfAwarenessGuard.unsupportedLimit(
+            "I saved the screenshot but did not visually read it.",
+            envChecked = true, alternateRouteUsed = true))
+    }
+
+    @Test fun `cannot test as app uid and user retest proof are sent back`() {
+        assertTrue(SelfAwarenessGuard.unsupportedLimit(
+            "I cannot test as the AnimeTail app UID. Your retest inside the app is the only definitive proof.",
+            envChecked = true, alternateRouteUsed = false))
+        assertFalse(SelfAwarenessGuard.unsupportedLimit(
+            "UID probe as uid 10234 with counters show the owner chain dropped the packets.",
+            envChecked = true, alternateRouteUsed = true))
+    }
+
+    @Test fun `deferred tool absent and backup limit need evidence`() {
+        assertTrue(SelfAwarenessGuard.unsupportedLimit(
+            "The ask_user tool is not available in this chat.",
+            envChecked = false, alternateRouteUsed = false))
+        assertTrue(SelfAwarenessGuard.unsupportedLimit(
+            "I cannot tell why Backup now does nothing.",
+            envChecked = false, alternateRouteUsed = false))
+        assertFalse(SelfAwarenessGuard.unsupportedLimit(
+            "I cannot tell why Backup now does nothing.",
+            envChecked = true, alternateRouteUsed = false))
+    }
+
+    @Test fun `proven limits pass`() {
+        assertFalse(SelfAwarenessGuard.unsupportedLimit(
+            "env_status shows root is not connected. Unlock: grant root in Settings.",
+            envChecked = false, alternateRouteUsed = false))
+        assertFalse(SelfAwarenessGuard.unsupportedLimit(
+            "The provider reports unsupported tool calling for this model.",
+            envChecked = false, alternateRouteUsed = false))
+        assertFalse(SelfAwarenessGuard.unsupportedLimit(
+            "Done. The backup file is in Download/AndroidHarness2/backups.",
+            envChecked = false, alternateRouteUsed = false))
+    }
+
+    @Test fun `image read preflight converts or blocks`() {
+        assertEquals(SelfAwarenessGuard.ImageRoute.READ_IMAGE,
+            SelfAwarenessGuard.imageRoute("read_file", ".harness/quetta_test9.png",
+                visionAvailable = true, ocrIntent = false,
+                readImageAvailable = true, ocrAvailable = true))
+        assertEquals(SelfAwarenessGuard.ImageRoute.OCR,
+            SelfAwarenessGuard.imageRoute("read_file", "x.png",
+                visionAvailable = true, ocrIntent = true,
+                readImageAvailable = true, ocrAvailable = true))
+        assertEquals(SelfAwarenessGuard.ImageRoute.BLOCKED,
+            SelfAwarenessGuard.imageRoute("read_file", "x.jpg",
+                visionAvailable = true, ocrIntent = false,
+                readImageAvailable = false, ocrAvailable = false))
+        assertEquals(SelfAwarenessGuard.ImageRoute.NOT_IMAGE,
+            SelfAwarenessGuard.imageRoute("read_file", "notes.md",
+                visionAvailable = true, ocrIntent = false,
+                readImageAvailable = true, ocrAvailable = true))
+        assertTrue(SelfAwarenessGuard.imageBlockedMessage("x.png").contains("not a failed tool"))
+    }
+
+    @Test fun `pending safe next step executes before final`() {
+        assertEquals("read_image", SelfAwarenessGuard.pendingSafeNextStep(
+            "Screenshots saved but not visually read. Next step: read_image on both.",
+            setOf("read_image", "shell")))
+        assertEquals(null, SelfAwarenessGuard.pendingSafeNextStep(
+            "Done. I read both screenshots with read_image.",
+            setOf("read_image")))
+        assertEquals(null, SelfAwarenessGuard.pendingSafeNextStep(
+            "Next step: read_image.", setOf("shell")))
+    }
+
+    @Test fun `ui automation detection and route hierarchy`() {
+        assertTrue(SelfAwarenessGuard.isUiAutomation(
+            "shell", """{"command":"input tap 500 900"}"""))
+        assertTrue(SelfAwarenessGuard.isUiAutomation(
+            "shell", """{"command":"input swipe 1 2 3 4 300"}"""))
+        assertFalse(SelfAwarenessGuard.isUiAutomation(
+            "shell", """{"command":"screencap -p /sdcard/x.png && uiautomator dump"}"""))
+        assertFalse(SelfAwarenessGuard.isUiAutomation(
+            "shell", """{"command":"dumpsys package com.example"}"""))
+        assertEquals(SelfAwarenessGuard.Route.DIRECT,
+            SelfAwarenessGuard.selectRoute(true, true, true, true, true))
+        assertEquals(SelfAwarenessGuard.Route.DATA,
+            SelfAwarenessGuard.selectRoute(false, true, true, true, true))
+        assertEquals(SelfAwarenessGuard.Route.INTENT,
+            SelfAwarenessGuard.selectRoute(false, false, true, true, true))
+        assertEquals(SelfAwarenessGuard.Route.ACCESSIBILITY,
+            SelfAwarenessGuard.selectRoute(false, false, false, true, true))
+        assertEquals(SelfAwarenessGuard.Route.SCREENSHOT,
+            SelfAwarenessGuard.selectRoute(false, false, false, false, true))
+        assertEquals(SelfAwarenessGuard.Route.UI_AUTOMATION,
+            SelfAwarenessGuard.selectRoute(false, false, false, false, false))
+        assertTrue(SelfAwarenessGuard.uiAutomationWarning().contains("last resort"))
+    }
+}

@@ -179,7 +179,7 @@ internal class AppPluginsTool(
             appendLine("Installed plugins (id · name version · where · on/off · auto-update):")
             all.forEach { record ->
                 val tools = record.tools.joinToString { "${it.name} ${it.state}" }.takeIf { it.isNotEmpty() }?.let { " · tools: $it" }.orEmpty()
-                appendLine("- ${record.id} · ${record.name} ${PluginIdentity.versionLabel(record)} · ${record.scopeLabel} · ${if (record.enabled) "on" else "off"} · auto-update ${if (record.autoUpdate) "on" else "off"}$tools")
+                appendLine("- ${record.id} · ${PluginIdentity.inventoryLabel(record)} · ${record.scopeLabel} · ${if (record.enabled) "on" else "off"} · auto-update ${if (record.autoUpdate) "on" else "off"}$tools")
             }
         }.trim())
     }

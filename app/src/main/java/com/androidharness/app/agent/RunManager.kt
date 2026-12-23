@@ -433,7 +433,8 @@ class RunManager(
         val now = System.currentTimeMillis()
         stateOf(sessionId).update { st ->
             if (!st.running && st.activity == null) return@update st
-            val base = st.activity ?: RunActivity.start(st.turnStartedAt ?: now, st.lastTokensPerSecond)
+            val base = RunActivity.repairClock(
+                st.activity ?: RunActivity.start(now, st.lastTokensPerSecond), now)
                 .copy(lastCacheHitPercent = st.lastCacheHitPercent)
             var next = transform(base, now)
             next = next.queue(now, runCatching { controls.flow(sessionId).value.queue.size }.getOrDefault(next.queuedCount))
@@ -808,9 +809,9 @@ class RunManager(
                 codeDrafts = emptyMap(), packageProgress = emptyMap(),
                 liveMessageId = UUID.randomUUID().toString(), lastCommittedId = null,
                 queuedMessage = null, pendingPlan = null,
-                activity = RunActivity.start(ThinkingTiming.now(), it.lastTokensPerSecond)
+                activity = RunActivity.start(System.currentTimeMillis(), it.lastTokensPerSecond)
                     .copy(lastCacheHitPercent = it.lastCacheHitPercent)
-                    .queue(ThinkingTiming.now(), controls.flow(sid).value.queue.size),
+                    .queue(System.currentTimeMillis(), controls.flow(sid).value.queue.size),
                 stallReport = null,
                 preservedStreamingText = "",
                 preservedStreamingThinking = "",

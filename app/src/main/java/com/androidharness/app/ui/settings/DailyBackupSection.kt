@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,6 +37,7 @@ import com.androidharness.app.AppContainer
 import com.androidharness.app.R
 import com.androidharness.app.data.BackupNotificationContentBuilder
 import com.androidharness.app.data.DailyBackupDiagnostics
+import com.androidharness.app.data.DailyBackupMigration
 import com.androidharness.app.data.DailyBackupSchedule
 import com.androidharness.app.data.EncryptedBackupStream
 import java.text.DateFormat
@@ -78,6 +80,7 @@ internal fun DailyBackupSection(container: AppContainer) {
     }
 
     var folderGrantFailed by remember { mutableStateOf(false) }
+    var backupClickError by remember { mutableStateOf<String?>(null) }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             // Only store the folder when the grant actually persisted.
@@ -90,7 +93,7 @@ internal fun DailyBackupSection(container: AppContainer) {
             }.isSuccess
             folderGrantFailed = !granted
             if (granted) {
-                container.dailyBackup.update { it.copy(folderUri = uri.toString(), repairNeeded = false) }
+                container.dailyBackup.update { it.copy(folderUri = uri.toString(), repairNeeded = false, retryDue = it.retryDue || it.lastFailureAt > it.lastSuccessAt) }
             }
         }
     }
@@ -152,7 +155,7 @@ internal fun DailyBackupSection(container: AppContainer) {
                 }
                 if (settings.folderUri != null) {
                     OutlinedButton(onClick = {
-                        container.dailyBackup.update { it.copy(folderUri = null, repairNeeded = false) }
+                        container.dailyBackup.update { it.copy(folderUri = null, repairNeeded = false, retryDue = it.retryDue || it.lastFailureAt > it.lastSuccessAt) }
                     }) { Text(stringResource(R.string.daily_backup_use_default)) }
                 }
             }
@@ -274,22 +277,43 @@ internal fun DailyBackupSection(container: AppContainer) {
                     }
                 }
             }
+            val backupRunning = settings.runState in setOf("queued", "running") &&
+                !DailyBackupMigration.isStuck(settings, System.currentTimeMillis())
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
-                    // Validate first: an invalid keep count blocks the backup and
-                    // the error under the field explains why.
-                    if (commitKeep()) { if (settings.notify) requestNotificationsIfNeeded(); container.dailyBackup.backupNow() }
-                }) {
-                    Text(
-                        if (settings.repairNeeded) "Retry now"
-                        else stringResource(R.string.daily_backup_now),
-                    )
+                Button(
+                    enabled = !backupRunning,
+                    onClick = {
+                        // Validate first: an invalid keep count blocks the backup and
+                        // the error under the field explains why. Any other
+                        // failure is shown here, never swallowed.
+                        backupClickError = null
+                        try {
+                            if (commitKeep()) {
+                                if (settings.notify) requestNotificationsIfNeeded()
+                                container.dailyBackup.backupNow()
+                            } else {
+                                backupClickError = "Fix the keep-last count above, then tap Backup now again."
+                            }
+                        } catch (e: Exception) {
+                            backupClickError = "Backup now could not start: ${e.message ?: e.javaClass.simpleName}"
+                        }
+                    },
+                ) {
+                    if (backupRunning) {
+                        CircularProgressIndicator(Modifier.width(16.dp), strokeWidth = 2.dp)
+                        Text("  Running: ${settings.runPhase ?: settings.runState}")
+                    } else {
+                        Text(
+                            if (settings.repairNeeded || settings.retryDue) "Retry now"
+                            else stringResource(R.string.daily_backup_now),
+                        )
+                    }
                 }
                 OutlinedButton(onClick = {
                     val diagnostics = DailyBackupDiagnostics.build(
                         settings,
                         Build.VERSION.SDK_INT,
-                        if (settings.enabled) DailyBackupSchedule.nextMidnightMillis() else 0,
+                        if (settings.retryDue) System.currentTimeMillis() else if (settings.enabled) DailyBackupSchedule.nextMidnightMillis() else 0,
                     )
                     val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
                     clipboard?.setPrimaryClip(
@@ -300,6 +324,18 @@ internal fun DailyBackupSection(container: AppContainer) {
                     ).show()
                 }) { Text("Copy diagnostics") }
             }
+            backupClickError?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
+            }
+            if (settings.runState != "idle") {
+                Text(
+                    "Backup state: ${settings.runState}" +
+                        (settings.runPhase?.let { " ($it)" } ?: "") +
+                        (settings.enqueueState?.let { ", $it" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             if (settings.lastSuccessAt > 0) {
                 Text(
                     stringResource(
@@ -309,9 +345,12 @@ internal fun DailyBackupSection(container: AppContainer) {
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            settings.lastFileName?.let { file ->
+            if (settings.lastSuccessAt > 0) {
                 Text(
-                    "Last file: $file (${BackupNotificationContentBuilder.formatSize(settings.lastSizeBytes)})",
+                    settings.lastFileName?.let { file ->
+                        "Last file: $file (${BackupNotificationContentBuilder.formatSize(settings.lastSizeBytes)})" +
+                            (settings.lastSha256?.let { ", SHA-256 ${it.take(12)}..." } ?: ", SHA-256 unknown")
+                    } ?: "Last file: unknown (not recorded by the older build and not provable from the destination listing)",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -321,7 +360,13 @@ internal fun DailyBackupSection(container: AppContainer) {
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            if (settings.enabled) {
+            if (settings.retryDue) {
+                Text(
+                    "Retry due: now (the failed backup does not wait for the next midnight run)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            } else if (settings.enabled) {
                 Text(
                     "Next run: about " + DateFormat.getDateTimeInstance()
                         .format(Date(DailyBackupSchedule.nextMidnightMillis())),

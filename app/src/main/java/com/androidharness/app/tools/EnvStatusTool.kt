@@ -26,7 +26,9 @@ class EnvStatusTool(
         "Report your live capabilities, derived from actual state: root/Shizuku/Dhizuku ready and allowed, " +
         "file vs shell privileges, MCP servers connected or failed, plugins, JADX/CodeGraph/9Router/GPU/local models, " +
         "deferred tools, settings, memory/worldbook/skills, compaction/cache, and what you cannot do with the exact unlock step. " +
-        "Check this before claiming you cannot do something. Also reports Shizuku connection + user-service state, " +
+        "Check this before claiming you cannot do something, a tool is missing, or the user must test. " +
+        "Includes the route hierarchy with UI automation last, root UID-scoped network probes, screenshot read routes, " +
+        "backup state, notifications, battery and WorkManager limits. Also reports Shizuku connection + user-service state, " +
         "the Linux toolchain installation, which execution tier the shell tool will use for the " +
         "current workspace, and what the user must do to unlock more. Call this instead of probing " +
         "/data/local/tmp or testing exec paths yourself: the harness knows the authoritative state."

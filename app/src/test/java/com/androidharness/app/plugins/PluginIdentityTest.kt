@@ -51,6 +51,27 @@ class PluginIdentityTest {
         assertTrue(lines.getValue("Installed revision").startsWith("not recorded"))
     }
 
+    @Test fun inventoryLabelSharedByEnvStatusAndPluginsTool() {
+        val claudeApi = record(
+            "0.0.0", "719bc4d770751e89b8937629f83a2f87bcdef070",
+            PluginOrigin("github", "anthropics/skills", "main", "",
+                entry = """{"name":"claude-api","source":"./skills/claude-api"}""",
+                marketplace = "anthropics/skills", name = "claude-api"),
+            name = "claude-api",
+        )
+        val label = PluginIdentity.inventoryLabel(claudeApi)
+        assertTrue(label.contains("version not declared"))
+        assertTrue(label.contains("rev 719bc4d77075"))
+        assertFalse(label.contains("0.0.0"))
+        assertTrue(label.contains("update not checked"))
+        val real = record("4.0.1", "319bb0f0123", PluginOrigin("github", "owner/repo"),
+            name = "claude-session-driver")
+            .copy(checkedAt = 123, lastUpdateResult = "up to date")
+        val realLabel = PluginIdentity.inventoryLabel(real)
+        assertTrue(realLabel.contains("claude-session-driver 4.0.1"))
+        assertTrue(realLabel.contains("update: up to date"))
+    }
+
     @Test fun explicitZeroVersionAndRealVersionRevisionStay() {
         val explicitEntry = record(
             "0.0.0", "abc123",

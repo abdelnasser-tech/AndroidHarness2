@@ -202,6 +202,74 @@ class DailyBackupTest {
         assertTrue(text.contains("SAF_FOLDER"))
     }
 
+    @Test fun `stale eacces migration marks repair retry due plain status`() {
+        val stale = DailyBackupSettings(
+            enabled = true, keep = 7, notify = true,
+            lastSuccessAt = 1797919296626, lastFailureAt = 1798006500903,
+            lastStatus = "EACCES", repairNeeded = false,
+        )
+        val migrated = DailyBackupMigration.migrate(
+            stale, now = 1798007000000,
+            destinationLabel = "Download/AndroidHarness2/backups")
+        assertTrue(migrated.repairNeeded)
+        assertTrue(migrated.retryDue)
+        assertEquals("destination", migrated.lastFailurePhase)
+        assertEquals("EACCES", migrated.lastErrorClass)
+        assertTrue(migrated.lastStatus!!.contains("denied access"))
+        assertTrue(migrated.lastStatus!!.contains("due now"))
+        assertFalse(migrated.lastStatus!!.contains("Dec 24"))
+        val diagnostics = DailyBackupDiagnostics.build(migrated, 36, 1798007000000)
+        assertTrue(diagnostics.contains("Retry due now: true"))
+        assertTrue(diagnostics.contains("Last file: unknown"))
+        assertTrue(diagnostics.contains("Last sha256: unknown"))
+        assertTrue(diagnostics.contains("Last Backup now tap at:"))
+        assertTrue(diagnostics.contains("Enqueue state:"))
+    }
+
+    @Test fun `stuck in flight expires and restart recovers`() {
+        val now = 1798007000000
+        val stuck = DailyBackupSettings(
+            runState = "running", runPhase = "building archive",
+            runStartedAt = now - DailyBackupMigration.STUCK_AFTER_MS - 1,
+        )
+        assertTrue(DailyBackupMigration.isStuck(stuck, now))
+        val migrated = DailyBackupMigration.migrate(stuck, now)
+        assertEquals("interrupted", migrated.runState)
+        assertTrue(migrated.retryDue)
+        val fresh = stuck.copy(runStartedAt = now - 1000)
+        assertFalse(DailyBackupMigration.isStuck(fresh, now))
+        val restarted = DailyBackupMigration.migrate(fresh, now, processRestarted = true)
+        assertEquals("interrupted", restarted.runState)
+    }
+
+    @Test fun `metadata backfill only when provable`() {
+        val success = at(2026, 12, 22, 0, 1).toInstant().toEpochMilli() + 36000
+        val settings = DailyBackupSettings(lastSuccessAt = success)
+        val entry = DailyBackupMigration.ListingEntry(
+            "androidharness2-auto-20261222-000100.harnessbackup", 12345, success - 36000, "1")
+        assertEquals(entry, DailyBackupMigration.backfillCandidate(settings, listOf(entry)))
+        assertEquals(null, DailyBackupMigration.backfillCandidate(settings, emptyList()))
+        assertEquals(null, DailyBackupMigration.backfillCandidate(
+            settings, listOf(entry.copy(modifiedAt = success - 86400000))))
+        assertEquals(null, DailyBackupMigration.backfillCandidate(
+            settings.copy(lastFileName = "already.harnessbackup"), listOf(entry)))
+    }
+
+    @Test fun `success clears stale failure only after verified publish`() {
+        val stale = DailyBackupSettings(
+            lastSuccessAt = 100, lastFailureAt = 200, repairNeeded = true,
+            retryDue = true, runState = "running", lastErrorClass = "EACCES",
+        )
+        val unverified = DailyBackupMigration.clearAfterVerifiedSuccess(stale, verified = false)
+        assertEquals(200, unverified.lastFailureAt)
+        assertTrue(unverified.repairNeeded)
+        val verified = DailyBackupMigration.clearAfterVerifiedSuccess(stale, verified = true)
+        assertEquals(0, verified.lastFailureAt)
+        assertFalse(verified.repairNeeded)
+        assertFalse(verified.retryDue)
+        assertEquals("success", verified.runState)
+    }
+
     @Test fun `daily backup failure notification sanitizes secrets and paths`() {
         val at = at(2026, 12, 20, 2, 0).toInstant().toEpochMilli()
         val content = BackupNotificationContentBuilder.build(

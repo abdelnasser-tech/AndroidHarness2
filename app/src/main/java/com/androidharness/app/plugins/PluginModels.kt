@@ -102,6 +102,33 @@ object PluginIdentity {
         else -> "not recorded"
     }
 
+    /**
+     * One inventory label for Settings, env_status, and app_plugins.
+     * Missing version stays "not declared" with revision when recorded;
+     * real versions stay exact. Update-check state is named so a stale
+     * record is visible instead of silently disagreeing with the UI.
+     */
+    fun inventoryLabel(record: InstalledPlugin): String = buildString {
+        append(record.name)
+        displayVersion(record)?.let { append(' ').append(it) }
+            ?: append(" (version not declared")
+        displayRevision(record)?.let { rev ->
+            if (displayVersion(record) == null) append(", rev ").append(rev.take(12))
+            else append(" rev ").append(rev.take(12))
+        }
+        if (displayVersion(record) == null) append(')')
+        if (!record.enabled) append(" (disabled)")
+        when {
+            record.lastUpdateResult.isNotBlank() ->
+                append(" [update: ").append(record.lastUpdateResult).append(']')
+            record.checkedAt > 0 -> append(" [update checked]")
+            else -> append(" [update not checked]")
+        }
+        displayRevision(record.remoteRevision)?.let {
+            if (it != displayRevision(record)) append(" [remote rev ").append(it.take(12)).append(']')
+        }
+    }
+
     fun sourceTypeLabel(record: InstalledPlugin): String = when (record.origin.kind) {
         "mcp" -> "MCP server configuration"
         "github" -> if (record.origin.marketplace.isNotBlank()) "GitHub marketplace plugin" else "GitHub plugin"

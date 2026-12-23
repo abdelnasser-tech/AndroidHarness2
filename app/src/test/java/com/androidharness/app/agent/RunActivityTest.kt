@@ -82,6 +82,23 @@ class RunActivityTest {
         assertTrue(copy.contains("Last tool error class: image_text_read"))
     }
 
+    @Test fun clockRepairRejectsZeroFutureMonotonicAndFormatsDays() {
+        val now = 1798007000000L
+        assertEquals(0, RunActivity.elapsedMs(now, 0))
+        assertEquals(0, RunActivity.elapsedMs(now, now + 3600000))
+        assertEquals(0, RunActivity.elapsedMs(now, 123456789L))
+        assertEquals(93000, RunActivity.elapsedMs(now, now - 93000))
+        assertEquals("1d 2h 3m", RunActivity.formatDuration(26L * 3600000 + 3 * 60000))
+        assertFalse(RunActivity.formatDuration(now).contains("499423h"))
+        val restored = RunActivity(turnStartedAt = 0)
+        val repaired = RunActivity.repairClock(restored, now)
+        assertEquals(now, repaired.turnStartedAt)
+        assertTrue(repaired.detailLines(now).any { it.first == "Clock source" })
+        assertTrue(repaired.copyText(now).contains("Turn start validity"))
+        val future = RunActivity.repairClock(RunActivity(turnStartedAt = now + 86400000), now)
+        assertEquals(now, future.turnStartedAt)
+    }
+
     @Test fun expectedBackgroundWaitIsNotPossiblyStuck() {
         val call = ToolCallData("1", "bg_list", """{"wait_seconds":120}""")
         val activity = RunActivity(turnStartedAt = 1_000)

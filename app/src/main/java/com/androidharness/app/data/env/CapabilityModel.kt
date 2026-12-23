@@ -48,6 +48,17 @@ data class CapabilitySnapshot(
     val linuxPrefix: String? = null,
     val tmpPrefix: String? = null,
     val tmpDeployed: Boolean = false,
+    val selectedModel: String? = null,
+    val subagentsEnabled: Boolean = true,
+    val backgroundSubagents: Boolean = false,
+    val autoContinueQuestions: Boolean = true,
+    val browserAvailable: Boolean = true,
+    val backupSummary: String? = null,
+    val notificationsAllowed: Boolean? = null,
+    val batteryExempt: Boolean? = null,
+    val runInBackground: Boolean = true,
+    val cacheKeepalive: String? = null,
+    val sshWorkspace: Boolean = false,
 ) {
     data class McpLine(val name: String, val state: String, val tools: Int = 0, val error: String? = null)
 
@@ -57,6 +68,25 @@ data class CapabilitySnapshot(
 
     fun render(): String = buildString {
         append("Capabilities (derived live; recheck after any connection change, never claim inability without this):\n")
+        append("- Self-model rule: env_status is the source of truth and uses the same records Settings shows. Dynamic facts ride this tool result, not the frozen prefix. Before claiming cannot, missing, not installed, no access, a hard limit, or that the user must test, check env_status and alternate routes. Distinguish not installed, not on PATH, wrong UID, permission denied, provider unsupported, and unknown. A proven limit names the exact check and unlock; an unproven limit is unknown.\n")
+        append("- Model: the capability manifest in the identity section of this request is authoritative for the running model: type, thinking, tools, images, audio, files, and context, each confirmed, unconfirmed, unsupported, or unknown. ")
+        append(selectedModel?.let { "Settings selected model: $it. " } ?: "Settings selected model: unknown here. ")
+        append("Attached image blocks are directly visible when the manifest confirms images; never read_file a PNG to see it. Unknown image support routes to read_screen, zoom_chat_image, OCR, or a vision tool. Non-chat model types are labeled and are not normal chat.\n")
+        append("- Tools: attached schemas are authoritative for this request. A deferred-index name is loadable with tool_search, not absent; existing chats keep their frozen tool list across updates and new schemas adopt at compaction fold or in a new chat. ask_user is a tappable card, and a confident bounded numbered choice is carded deterministically by the harness even when ask_user is deferred. Subagents: ")
+        append(if (subagentsEnabled) "enabled" else "disabled by the user")
+        append(", background subagents ").append(if (backgroundSubagents) "on" else "off")
+        append("; subagents cannot ask the user directly, the parent cards the question. shell_background plus bg_list waits for long work. Large tool output spills losslessly; read_tool_output retrieves it. Questions auto-continue: ")
+        append(if (autoContinueQuestions) "on" else "off").append(".\n")
+        append("- Route hierarchy, always in this order: 1 direct tool, API, connector, MCP, or plugin. 2 files, databases, app data, logs, dumpsys, package and UID probes via app, root, or Shizuku shell. 3 intents, deep links, content providers, settings commands, service and activity manager commands. 4 accessibility semantic actions or read-only UI hierarchy where actually available. 5 screenshot vision or OCR for verification. 6 coordinate taps, swipes, and text input UI automation only as a last resort after the routes above were checked or proven unavailable or unsafe, with foreground app verified, bounded steps, stop on app change, and result verified by non-UI evidence where possible. Before UI automation, state internally which direct routes were checked.\n")
+        append("- Root network verification: with usable root, testing as another app is not a hard limit. Resolve the package UID (dumpsys package or cmd package), then run probes dropped to that UID where the device tools allow it: setuidgid, runuser, nsenter, or app_process routes, verifying with id first. Check system-resolver DNS and direct DNS, TCP and TLS connect, iptables or nft owner-match counters before and after, and logcat or netd evidence. Do not change firewall rules for a probe; counters are read-only evidence. Real caveats are DoH, DoT, QUIC, TLS SNI and CDN shared IPs, app-internal extension behavior, and SELinux or data-access limits. User retest inside the app is confirmation, not the only definitive proof when UID probe, counters, and app UI evidence agree. Inconclusive classes stay inconclusive: unknown host can mean resolver context, hosts namespace, Private DNS, or owner-drop DNS policy; TCP timeout can mean owner drop, shared CDN IP filtering, or silent middlebox; ping failure proves little where ICMP is filtered. Name resolver context, hosts namespace, Private DNS state, owner counters, and timeout class before calling a probe proof or failure.\n")
+        append("- Screenshot verification: screencap or read_screen plus image read, zoom_chat_image, OCR, or vision route, and uiautomator hierarchy where permitted. Never save a screenshot and claim it is unread as a limit when an image route is available; read it or name the exact route that failed.\n")
+        append("- Browser: ").append(if (browserAvailable) "in-app browser tools available when attached or loadable; browser_read and browser screenshot verify rendered pages" else "not available in this run")
+        append(". Backup/restore: ").append(backupSummary ?: "state unknown here; check Settings, Backup, Daily automatic backups and Copy diagnostics")
+        append(". Notifications allowed: ").append(notificationsAllowed?.toString() ?: "unknown")
+        append("; run in background and wake lock setting: ").append(runInBackground)
+        append("; battery optimization exempt: ").append(batteryExempt?.toString() ?: "unknown")
+        append(". WorkManager and foreground work survive within Android Doze and force-stop limits; force-stop blocks background work until reopen. Cache keepalive: ")
+        append(cacheKeepalive ?: "see cache diagnostics").append(". SSH workspace: ").append(sshWorkspace).append(".\n")
         append("- Shell: app UID by default in app workspaces; access=\"shizuku\" pins the privileged shell, access=\"root\" pins UID 0. ")
         append("A command naming another app's private data (/data/data/<pkg>, /data/user/0/<pkg>) or /data/system auto-routes to root when root is ready and allowed; explicit access and Normal/Shizuku modes are never overridden. Never invoke su/sudo.\n")
         append("- File tools run as the app UID inside the workspace; they cannot read other apps' private data. ")

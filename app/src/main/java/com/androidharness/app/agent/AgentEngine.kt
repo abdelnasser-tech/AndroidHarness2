@@ -713,6 +713,13 @@ class AgentEngine(
         var answerNudges = 0
         var choiceGuardUsed = false
         var latestInputGuardUsed = false
+        var selfAwarenessGuardUsed = false
+        var envStatusChecked = false
+        var alternateRouteUsed = false
+        var directRouteChecked = false
+        var uiAutomationWarned = false
+        var nextStepGuardUsed = false
+        var imagePreflightBlocked = false
         var researchNudges = 0
         var imageNudges = 0
         var imageReminders = 0
@@ -1319,6 +1326,39 @@ class AgentEngine(
             // the exact available tool before commit and execution, so
             // history teaches the right name and discovery cannot loop.
             calls = normalizeToolAliases(calls, roundRegistry, blockedTools)
+            // Deterministic image preflight: read_file on an image never
+            // runs the text reader. It converts to read_image for vision,
+            // view_image_ocr only on explicit OCR intent, or blocks with
+            // the route. Converted calls are not failed tools.
+            imagePreflightBlocked = false
+            run {
+                val requestText = working.lastOrNull { it.role == Role.USER }?.text.orEmpty().lowercase()
+                val ocrIntent = listOf("ocr", "extract text", "text in the image", "read the text")
+                    .any { it in requestText }
+                calls = calls.map { call ->
+                    if (call.name != "read_file") return@map call
+                    val path = runCatching {
+                        (kotlinx.serialization.json.Json.parseToJsonElement(call.argumentsJson)
+                            as? kotlinx.serialization.json.JsonObject)
+                            ?.get("path")?.let {
+                                (it as? kotlinx.serialization.json.JsonPrimitive)?.content
+                            }
+                    }.getOrNull()
+                    when (SelfAwarenessGuard.imageRoute(
+                        call.name, path, visionAvailable, ocrIntent,
+                        roundRegistry.get("read_image") != null,
+                        roundRegistry.get("view_image_ocr") != null,
+                    )) {
+                        SelfAwarenessGuard.ImageRoute.READ_IMAGE -> call.copy(name = "read_image")
+                        SelfAwarenessGuard.ImageRoute.OCR -> call.copy(name = "view_image_ocr")
+                        SelfAwarenessGuard.ImageRoute.BLOCKED -> {
+                            imagePreflightBlocked = true
+                            call
+                        }
+                        SelfAwarenessGuard.ImageRoute.NOT_IMAGE -> call
+                    }
+                }.toMutableList()
+            }
             // Held text comes back to the reader; a file block no call used stays visible
             // as a plain block, so nothing the model wrote is lost.
             fileBlocks?.drainInto(text)?.let { (removed, shown) ->
@@ -1375,6 +1415,31 @@ class AgentEngine(
                 pendingNudgeTail = guard.first
                 emit(AgentEvent.DraftDiscarded)
                 continue
+            }
+            // Self-awareness guard: a limit claim without env_status or
+            // alternate-route evidence this turn is sent back once.
+            // Proven limits pass. Reprompt rides the append-only tail.
+            if (failure == null && nudge == Nudge.NONE && !selfAwarenessGuardUsed &&
+                calls.all { it.name == "todo_write" } &&
+                SelfAwarenessGuard.unsupportedLimit(
+                    text.toString(), envStatusChecked, alternateRouteUsed)) {
+                selfAwarenessGuardUsed = true
+                pendingNudgeTail = SelfAwarenessGuard.reprompt()
+                emit(AgentEvent.DraftDiscarded)
+                continue
+            }
+            // Pending safe next step: final names an available safe tool
+            // as the next step but ends instead of executing it.
+            if (failure == null && nudge == Nudge.NONE && !nextStepGuardUsed &&
+                calls.all { it.name == "todo_write" }) {
+                val pendingTool = SelfAwarenessGuard.pendingSafeNextStep(
+                    text.toString(), roundRegistry.names() + "tool_search")
+                if (pendingTool != null) {
+                    nextStepGuardUsed = true
+                    pendingNudgeTail = SelfAwarenessGuard.nextStepReprompt(pendingTool)
+                    emit(AgentEvent.DraftDiscarded)
+                    continue
+                }
             }
             when (nudge) {
                 Nudge.ANSWER -> {
@@ -1467,6 +1532,23 @@ class AgentEngine(
                 break
             }
             val results = LinkedHashMap<String, ToolResult>()
+            // UI automation last resort: first coordinate input in a turn
+            // with no direct-route evidence is refused once with the
+            // hierarchy. A retry after the warning runs, so a proven
+            // last resort is never permanently blocked.
+            val uiCalls = calls.filter {
+                SelfAwarenessGuard.isUiAutomation(it.name, it.argumentsJson)
+            }
+            var effectiveBlockedTools = if (uiCalls.isNotEmpty() && !uiAutomationWarned &&
+                !directRouteChecked) {
+                uiAutomationWarned = true
+                blockedTools + uiCalls.map { it.name }.distinct()
+                    .associateWith { SelfAwarenessGuard.uiAutomationWarning() }
+            } else blockedTools
+            if (imagePreflightBlocked) {
+                effectiveBlockedTools = effectiveBlockedTools + (
+                    "read_file" to SelfAwarenessGuard.imageBlockedMessage("the requested image"))
+            }
             // Capture this round's frozen prefix for subagent reuse. The
             // context element keeps run() small and rides the background
             // handoff; eligibility rules live in SubagentPrefixContext.
@@ -1477,13 +1559,19 @@ class AgentEngine(
             )) {
                 executeCalls(calls, results, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
                     sessionId, turnId, mode, requestOptions, config, apiKey, roundRegistry, resolveSubagentModel, subagentRuns,
-                    blockedTools = blockedTools,
+                    blockedTools = effectiveBlockedTools,
                     emit = { emit(it) },
                     // Side questions see each finished result while the rest still run.
                     publishResults = { publishSide(working + calls.mapNotNull { call -> results[call.id]?.let { toolMessage(call, it) } }) },
                 )
             }
 
+            if (calls.any { it.name == "env_status" }) envStatusChecked = true
+            if (calls.any { it.name in SelfAwarenessGuard.evidenceTools }) alternateRouteUsed = true
+            if (calls.any {
+                    it.name in SelfAwarenessGuard.evidenceTools &&
+                        !SelfAwarenessGuard.isUiAutomation(it.name, it.argumentsJson)
+                }) directRouteChecked = true
             if (calls.any { it.name == "todo_write" && results[it.id]?.ok == true }) roundsWithoutTodoUpdate = 0
             else if (calls.any { it.name != "todo_write" }) roundsWithoutTodoUpdate++
 
