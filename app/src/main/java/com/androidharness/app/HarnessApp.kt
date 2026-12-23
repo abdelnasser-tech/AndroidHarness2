@@ -250,40 +250,45 @@ class AppContainer(val appContext: Context) {
 
     /**
      * Automatic upkeep for AH2-managed components besides plugins and
-     * 9Router, each throttled to six hours:
-     * - CodeGraph only auto-checks. Installing a new release stays manual:
-     *   it is a ~170 MB download, Harness patches the bundle per release,
-     *   and a new version can change its tool schemas and index format, so
-     *   the user picks when that lands. The check keeps the settings badge
-     *   current without opening the page.
-     * - JADX converges to the version this build pins (SHA-256 verified)
-     *   when an older pinned install is present and no run is active, so
-     *   an app update that bumps the pin does not wait for a manual
-     *   reinstall. It never fetches an unpinned upstream release.
-     * Deliberately manual, no automatic path: the Linux toolchain (package
+     * 9Router, each throttled to six hours, checked on start, on
+     * foreground, and from the hourly periodic worker:
+     * - CodeGraph auto updates when installed, a newer release exists,
+     *   and no run is active. Staged download, SHA-256 verify when
+     *   upstream publishes sums, bundle swap with the old bundle kept
+     *   until the new version verifies, rollback on failure. Workspace
+     *   indexes are never touched.
+     * - JADX auto updates to the latest upstream release when installed
+     *   and idle, checksum verified, MCP start probe, rollback to the
+     *   old jar on failure. The bundled pin is the known-good floor.
+     * Exceptions, named: the Linux toolchain stays manual (package
      * upgrades change the shell under every MCP server), local models
-     * (multi-GB user-chosen files), and the GPU runtime (its manifest is
-     * bundled with the app and the exact hash downloads on demand).
+     * stay manual (multi-GB user-chosen files), and the GPU runtime
+     * downloads its exact bundled hash on demand (no newer version
+     * exists apart from the app build). User MCP servers are the
+     * user's own commands and are never rewritten.
      */
-    private fun managedComponentUpdates() {
+    internal fun managedComponentUpdates() {
         // Foreground churn can call this repeatedly; one pass at a time.
         if (!managedUpdatesInFlight.compareAndSet(false, true)) return
         ioScope.launch {
             try {
                 val prefs = appContext.getSharedPreferences("managed_updates", android.content.Context.MODE_PRIVATE)
                 val now = System.currentTimeMillis()
+                val idle = runManager.runningSessionIds.value.isEmpty() &&
+                    runManager.subagents.runs.value.none { it.status.active }
                 if (codeGraph.state.value.version != null && !codeGraph.state.value.busy &&
                     now - prefs.getLong("codeGraphCheck", 0) >= 6 * 60 * 60 * 1000L) {
                     prefs.edit().putLong("codeGraphCheck", now).apply()
-                    runCatching { codeGraph.checkForUpdates() }
+                    val checked = runCatching { codeGraph.checkForUpdates() }.getOrNull()
+                    if (checked?.updateAvailable == true && idle) {
+                        runCatching { codeGraph.installOrUpdate() }
+                    }
                 }
                 val jadxVersion = runCatching { jadx.refresh().version }.getOrNull()
-                if (jadxVersion != null && jadxVersion != com.androidharness.app.data.env.JadxProvision.VERSION &&
-                    runManager.runningSessionIds.value.isEmpty() &&
-                    runManager.subagents.runs.value.none { it.status.active } &&
+                if (jadxVersion != null && idle &&
                     now - prefs.getLong("jadxConverge", 0) >= 6 * 60 * 60 * 1000L) {
                     prefs.edit().putLong("jadxConverge", now).apply()
-                    runCatching { jadx.installOrUpdate() }
+                    runCatching { jadx.autoUpdate() }
                 }
             } finally {
                 managedUpdatesInFlight.set(false)

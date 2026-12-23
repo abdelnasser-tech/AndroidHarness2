@@ -5,6 +5,7 @@ import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -64,5 +65,27 @@ class JadxProvisionTest {
             prefix.deleteRecursively()
             outside.delete()
         }
+    }
+
+    @Test
+    fun `latest release parse requires versioned all jar on the upstream repo`() {
+        val sha = "a".repeat(64)
+        val json = """{"tag_name":"v0.10.1","assets":[
+            {"name":"jadx-headless-mcp-0.10.1-all.jar",
+             "browser_download_url":"https://github.com/1013503897/jadx-headless-mcp/releases/download/v0.10.1/jadx-headless-mcp-0.10.1-all.jar",
+             "digest":"sha256:$sha"}]}"""
+        val latest = JadxProvision.parseLatest(json)!!
+        assertEquals("0.10.1", latest.version)
+        assertEquals(sha, latest.sha256)
+        assertTrue(JadxProvision.isNewer("0.10.1", "0.9.0"))
+        assertFalse(JadxProvision.isNewer("0.9.0", "0.9.0"))
+        assertFalse(JadxProvision.isNewer("0.8.9", "0.9.0"))
+        // Wrong repo, wrong asset, and junk all refuse.
+        assertNull(JadxProvision.parseLatest(json.replace("1013503897", "someoneelse")))
+        assertNull(JadxProvision.parseLatest(json.replace("-all.jar", ".jar")))
+        assertNull(JadxProvision.parseLatest("not json"))
+        assertEquals("jadx-headless-mcp-0.10.1-all.jar", JadxProvision.assetFor("0.10.1"))
+        assertTrue(JadxProvision.launcher("jadx-headless-mcp-0.10.1-all.jar")
+            .contains("jadx-headless-mcp-0.10.1-all.jar"))
     }
 }

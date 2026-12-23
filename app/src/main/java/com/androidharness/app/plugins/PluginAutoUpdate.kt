@@ -175,6 +175,7 @@ object PluginAutoUpdateScheduler {
 class PluginAutoUpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as? HarnessApp ?: return Result.failure()
+        runCatching { app.container.managedComponentUpdates() }
         val result = runCatching { app.container.pluginManager.autoUpdate() }
             .getOrElse { return if (runAttemptCount < 2) Result.retry() else Result.failure() }
         if (result.failures.isNotEmpty()) {

@@ -119,4 +119,18 @@ class CapabilityModelTest {
         assertEquals(PrivilegedShellPlan.Route.BARE_SH,
             PrivilegedShellPlan.decide(linuxReady = false, deployed = true, uid = 0))
     }
+
+    @Test fun enabledPluginsAutoUseGuidanceAndDisabledNamed() {
+        val text = snapshot().copy(plugins = listOf(
+            "claude-api rev 719bc4d",
+            "old-plugin 1.0 (disabled)",
+            "broken-plugin 2.0 [tool node: failed, install exited 1] [update failed: network]",
+        )).render()
+        assertTrue(text.contains("used automatically when relevant, without the user naming them"))
+        assertTrue(text.contains("load a deferred plugin or MCP tool with tool_search"))
+        assertTrue(text.contains("Disabled, pending-approval, or failed plugins are not used"))
+        assertTrue(text.contains("old-plugin 1.0 (disabled)"))
+        assertTrue(text.contains("tool node: failed"))
+        assertTrue(text.contains("Approval is only for installing, updating, managing, or building"))
+    }
 }

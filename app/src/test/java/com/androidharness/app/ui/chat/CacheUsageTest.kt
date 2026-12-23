@@ -717,4 +717,39 @@ class CacheUsageTest {
         assertNull(problemCacheCopyText(rows))
         assertNull(problemCacheCopyText(emptyList()))
     }
+
+    @Test fun `dec 23 warm compaction healthy, folded request problem without restart or expiry blame`() {
+        // Exact device evidence Dec 23, 2026 2:44 AM CST, appVersion 108.
+        val warm = row(650300, 641012, model = "muse-ember-1.1").copy(
+            firstDiff = "compactionWarm", cacheClass = "compaction")
+        assertTrue(cacheProblemKinds(warm).isEmpty())
+        val warmReason = cacheMissReason(warm, force = true)!!
+        assertFalse(warmReason, warmReason.contains("only the shared head"))
+        assertFalse(warmReason, warmReason.contains("evicted"))
+        val folded = row(353579, 13300, model = "muse-ember-1.1").copy(
+            firstDiff = "compaction+msg[0](SYSTEM)+msgCount(694->297)",
+            cacheClass = "main",
+            cacheIdentity = "system=same;tools=same;history=changed;tail=changed;" +
+                "images=same;params=same;routingKey=same;strip=same;wire=same;" +
+                "endpoint=same;model=same;headers=same;keyIdentity=same;" +
+                "retention=sent;idleMin=46;lastMainAgeMin=46;processAgeMin=42;" +
+                "appVersion=108->108;prefixFloorChars=91788;" +
+                "divergenceClass=localMutation;" +
+                "msgMutation=0:textChanged:chars13330->14131:count694->297;" +
+                "keepaliveState=stopped;keepalivePings=0;keepaliveLastHit=0.0;" +
+                "keepaliveStop=newUserTurn;keepaliveChats=1")
+        // Drop from 641,012 is explained by the local fold, not expiry.
+        assertEquals(listOf("compaction", "history"),
+            cacheProblemKinds(folded, previousMainCached = 641012))
+        val text = problemCacheCopyText(listOf(warm, folded))!!
+        assertTrue(text.contains("problems on 1 of 2 requests"))
+        assertFalse(text.contains("Request 1"))
+        assertTrue(text.contains("13,300 of 353,579 input tokens cached (3.76% this request)"))
+        assertTrue(text.contains("340,279 not cached: 340,279 uncached, 0 cache write"))
+        assertFalse(text.contains("restart or provider switch"))
+        assertFalse(text.contains("first request since restart"))
+        assertFalse(text.contains("provider expiry"))
+        assertTrue(text.contains("chars13330->14131"))
+        assertTrue(text.contains("keepalivePings=0"))
+    }
 }

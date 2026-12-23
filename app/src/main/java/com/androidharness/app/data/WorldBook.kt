@@ -293,10 +293,79 @@ object WorldBook {
             .sortedWith(compareBy({ it.second.lowercase(Locale.ROOT) }, { it.first }))
     }
 
+    /** Longest a real entry title may be. Titles are names, not headings. */
+    const val MAX_TITLE_CHARS = 60
+
+    /**
+     * A real title is short, human, and separate from the content. A title
+     * that is the whole content heading, runs past [MAX_TITLE_CHARS], or is
+     * a long all-caps doctrine line is not a title and gets derived down:
+     * heading text before a dash, date, or parenthetical, sentence case,
+     * capped at a word boundary. "REPO-FIRST CODING DOCTRINE - ALWAYS
+     * ACTIVE (2026-11-11, ...)" becomes "Repo-first coding doctrine".
+     * Deterministic and idempotent: a derived title derives to itself.
+     */
+    fun realTitle(title: String, content: String = ""): String {
+        val raw = title.trim().replace(Regex("\\s+"), " ")
+        val firstLine = content.lineSequence().firstOrNull()?.trim().orEmpty()
+        val headingLike = raw.length > MAX_TITLE_CHARS ||
+            (firstLine.isNotBlank() && (raw == firstLine || firstLine.startsWith(raw) && raw.length > 40)) ||
+            (raw.length > 40 && raw == raw.uppercase(Locale.ROOT) && raw.any { it.isLetter() })
+        if (!headingLike && raw.isNotBlank()) return raw
+        var head = raw.ifBlank { firstLine }
+        head = head.substringBefore(" - ").substringBefore(" \u2013 ").substringBefore(" \u2014 ")
+            .substringBefore(" (").substringBefore(" [").trim().trimEnd('-', ':', ',', '.')
+        if (head.isBlank()) head = raw
+        val words = head.split(' ').filter { it.isNotBlank() }
+        val cased = words.mapIndexed { index, word ->
+            val lower = word.lowercase(Locale.ROOT)
+            if (index == 0) lower.replaceFirstChar { it.titlecase(Locale.ROOT) } else lower
+        }.joinToString(" ")
+        if (cased.length <= MAX_TITLE_CHARS) return cased.ifBlank { "Untitled entry" }
+        val cut = cased.take(MAX_TITLE_CHARS).substringBeforeLast(' ').trimEnd('-', ',', ':')
+        return cut.ifBlank { cased.take(MAX_TITLE_CHARS) }
+    }
+
+    /** True when [title] is already a real title for [content]. */
+    fun isRealTitle(title: String, content: String = ""): Boolean =
+        title.isNotBlank() && realTitle(title, content) == title.trim().replace(Regex("\\s+"), " ")
+
+    /**
+     * Migrate every entry to a real title, deduped with a numeric suffix.
+     * Content, keywords, id, enabled, and position are untouched. The old
+     * title is kept in extra["original_title"] so the change is reversible,
+     * and running this on a migrated book changes nothing. Title is
+     * metadata; where a title was injected as a heading, the shorter
+     * heading adopts through the normal frozen-snapshot fold or new chat,
+     * never by rewriting an existing chat prefix mid-run.
+     */
+    fun migrateTitles(book: Book): Book {
+        val used = mutableSetOf<String>()
+        val entries = book.entries.map { entry ->
+            var title = realTitle(entry.title, entry.content)
+            if (title.lowercase(Locale.ROOT) in used) {
+                var n = 2
+                while ("$title ($n)".lowercase(Locale.ROOT) in used) n++
+                title = "$title ($n)"
+            }
+            used += title.lowercase(Locale.ROOT)
+            if (title == entry.title) entry else entry.copy(
+                title = title,
+                extra = if ("original_title" in entry.extra) entry.extra
+                    else entry.extra + ("original_title" to JsonPrimitive(entry.title)),
+            )
+        }
+        return if (entries == book.entries) book else book.copy(entries = entries)
+    }
+
     /** Manager validation; empty means the entry can save and match. */
     fun validateEntry(entry: Entry): List<String> {
         val errors = mutableListOf<String>()
         if (entry.title.isBlank()) errors += "Title is required."
+        else if (!isRealTitle(entry.title, entry.content)) {
+            errors += "Title must be a short name (up to $MAX_TITLE_CHARS characters), " +
+                "not the content heading. Suggested: \"${realTitle(entry.title, entry.content)}\""
+        }
         if (entry.content.isBlank()) errors += "Content is required."
         if (entry.scanDepth !in 0..MAX_SCAN_DEPTH) errors += "Scan depth must be 0 to $MAX_SCAN_DEPTH."
         if (entry.injectionDepth !in 0..MAX_INJECTION_DEPTH) {
@@ -527,13 +596,13 @@ object WorldBook {
         // Deterministic duplicate handling independent of JSON ordering:
         // sort first, then the first entry with an id wins.
         val entries = parsed.sortedWith(entryOrder).distinctBy { it.id }
-        return Book(
+        return migrateTitles(Book(
             groups = groups.distinctBy { it.id }.sortedWith(
                 compareBy<Group> { groupPath(it.id).lowercase(Locale.ROOT) }.thenBy { it.id },
             ),
             entries = entries,
             characterCards = characterCards,
-        )
+        ))
     }
 
     /**
@@ -710,6 +779,7 @@ object WorldBook {
     fun upsertEntry(book: Book, entry: Entry, now: String = Instant.now().toString()): Book {
         val existing = book.entries.firstOrNull { it.id == entry.id }
         val stamped = entry.copy(
+            title = realTitle(entry.title, entry.content),
             createdAt = existing?.createdAt?.takeIf { it.isNotBlank() }
                 ?: entry.createdAt.takeIf { it.isNotBlank() } ?: now,
             updatedAt = now,

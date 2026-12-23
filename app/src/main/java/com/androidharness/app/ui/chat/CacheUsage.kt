@@ -227,7 +227,9 @@ private fun compactionMissReason(
     // diverged at or near the start, the routing key or parameters
     // moved it to a cold backend, or the whole entry had evicted. A
     // nonzero head hit is the shared system and tools surviving.
-    val served = if (row.cachedTokens <= 0) {
+    val served = if (highHit) {
+        "the provider served the warm prefix, so this compaction hit tracks the main prefix"
+    } else if (row.cachedTokens <= 0) {
         "the provider served nothing from cache, so the prefix diverged at or " +
             "near the start, routing moved it to a cold backend, or the entry " +
             "had fully evicted"
@@ -237,7 +239,8 @@ private fun compactionMissReason(
     val headline = when (warmCold) {
         "compactionWarm" ->
             "Warm compaction replayed the exact main prefix and routed with the main " +
-                "cache class, but $served. Likely idle eviction or cold routing.$downgrade"
+                "cache class, and $served." +
+                (if (highHit) "" else " Likely idle eviction or cold routing.") + downgrade
         "compactionWarmNoSnapshot" ->
             "Warm compaction replayed the main prefix and routed with the main " +
                 "cache class, but $served. No persisted prefix snapshot survived " +
@@ -545,7 +548,9 @@ internal fun cacheProblemKinds(
     if (!validCacheUsage(row)) return listOf("unreported")
     val kinds = linkedSetOf<String>()
     val components = CacheDiagnostics.firstDiffComponents(row.firstDiff)
-    if (row.cacheClass == "compaction") kinds += "compaction"
+    val compactionRow = row.cacheClass == "compaction"
+    val highHitRow = validCacheUsage(row) && row.cachedTokens * 100 >= row.inputTokens * 90
+    if (compactionRow && !highHitRow) kinds += "compaction"
     if (row.downgradeLevel >= 1) kinds += "strip"
     if (row.attemptKind == "retry" || row.attemptKind == "fallback") kinds += "retry"
     // Append-only cached tokens should not fall versus the previous main
@@ -570,7 +575,7 @@ internal fun cacheProblemKinds(
                 component.startsWith("append(+") || component.contains("(tail)") ||
                 component == "firstRequestNewChat" -> Unit
             component in CacheDiagnostics.COMPACTION_LABELS || component == "compaction" ->
-                kinds += "compaction"
+                if (!compactionRow || !highHitRow) kinds += "compaction"
             component == "shrink" || component == "imageEvicted" ||
                 component.startsWith("imageEvict(") -> kinds += "eviction"
             component == "system" || component.startsWith("system[") ||
@@ -584,18 +589,31 @@ internal fun cacheProblemKinds(
             // Any other problem component beside it still adds its kind.
             warmRestart && (component == "firstRequestRestart" ||
                 component == "firstRequestProviderSwitch") -> Unit
-            component in CacheDiagnostics.FIRST_REQUEST_LABELS -> kinds += "restart"
+            component in CacheDiagnostics.FIRST_REQUEST_LABELS ->
+                if ("compaction" !in components) kinds += "restart"
             component.startsWith("msg[") || component == "msgCount" ||
                 component.startsWith("msgCount(") -> kinds += "history"
-            else -> kinds += "history"
+            // Unknown component: name it as unknown, never invent a
+            // history change. responsesDedupe is a known no-op repair.
+            component.startsWith("responsesDedupe") -> Unit
+            else -> kinds += "unknown"
         }
     }
     // Auxiliary classes run under their own prefix, so a cold aux row
     // (vision, subagent) is expected; cold is a problem on main rows
     // and on compaction, which replays the main prefix when warm.
+    // Keepalive replays the main prefix, so a cold keepalive is a
+    // problem too, not a healthy aux row.
     if (row.cachedTokens <= 0 && "firstRequestNewChat" !in components &&
-        (isMainCacheRow(row) || row.cacheClass == "compaction")) kinds += "cold"
-    if (drop) kinds += "drop"
+        (isMainCacheRow(row) || row.cacheClass == "compaction" ||
+            row.cacheClass == "keepalive")) kinds += "cold"
+    // Any local prefix rewrite explains a cached-token fall. Blaming
+    // provider expiry beside compaction, system, tools, eviction, or
+    // history mutation double-counts one root cause.
+    val localRewriteExplainsDrop = kinds.any {
+        it in setOf("compaction", "system", "tools", "eviction", "history", "strip")
+    }
+    if (drop && !localRewriteExplainsDrop) kinds += "drop"
     return kinds.toList()
 }
 
@@ -612,6 +630,7 @@ private val CACHE_PROBLEM_LABELS = mapOf(
     "history" to "history change",
     "cold" to "cold cache",
     "drop" to "cached-token drop",
+    "unknown" to "unknown prefix change",
 )
 
 /** Problem kinds per row, tracking the previous valid main request. */

@@ -139,13 +139,17 @@ data class CapabilitySnapshot(
                 append('\n')
             }
         }
-        append("- Plugins installed: ").append(if (plugins.isEmpty()) "none" else plugins.joinToString(", ")).append(".\n")
+        append("- Plugins installed: ").append(if (plugins.isEmpty()) "none" else plugins.joinToString(", ")).append(". ")
+            .append("Enabled plugin skills, tools, and MCP servers are used automatically when relevant, without the user naming them: ")
+            .append("scan the skill catalog and deferred tool index each task, load a matching skill with skill_view, load a deferred plugin or MCP tool with tool_search at history end, then call it. ")
+            .append("Disabled, pending-approval, or failed plugins are not used; their state and reason are named above or in app_plugins. ")
+            .append("Approval is only for installing, updating, managing, or building plugin tools, never for using an already enabled one.\n")
         append("- JADX APK analysis: ").append(when {
             jadxVersion == null -> "not installed"
             !jadxEnabled -> "installed $jadxVersion but the Enable APK Analysis toggle is off"
             jadxRunning -> "installed $jadxVersion, server running"
-            else -> "installed $jadxVersion, enabled, starts on demand in Code chats"
-        }).append(". CodeGraph: ").append(codeGraphVersion?.let { "installed $it" + if (codeGraphUpdate) " (update available, install is manual)" else "" } ?: "not installed").append(".\n")
+            else -> "installed $jadxVersion, enabled, starts on demand in Code chats, auto updates when idle"
+        }).append(". CodeGraph: ").append(codeGraphVersion?.let { "installed $it" + if (codeGraphUpdate) " (update available, auto update pending idle)" else "" } ?: "not installed").append(".\n")
         append("- 9Router: ").append(nineRouterPhase?.let { "$it" + (nineRouterVersion?.let { v -> ", version $v" } ?: "") + ", auto-update " + if (nineRouterAutoUpdate) "on" else "off" } ?: "not set up")
             .append(". GPU runtime: ").append(gpuPhase ?: "unknown")
             .append(". Local models installed: ").append(localModelsInstalled)
@@ -188,7 +192,7 @@ data class CapabilitySnapshot(
         }
         if (jadxVersion != null && !jadxEnabled) add("Use JADX tools: installed but disabled. Unlock: user turns on Enable APK Analysis in the CodeGraph settings card.")
         if (jadxVersion == null) add("Use JADX tools: not installed. Unlock: user installs APK Analysis in the CodeGraph settings card.")
-        if (codeGraphVersion == null) add("Use CodeGraph tools: not installed. Unlock: user installs CodeGraph in settings (manual, large download).")
+        if (codeGraphVersion == null) add("Use CodeGraph tools: not installed. Unlock: user installs CodeGraph in settings once (large download); updates then install automatically when idle.")
         if (!memoryEnabled) add("Use long-term memory: memory is off in settings. Unlock: user enables it, or use workspace notes.")
         if (!worldBookEnabled) add("Use worldbook entries: worldbook is off in settings. Unlock: user enables it.")
         if (!summaryEnabled) add("Auto-compact long chats: summary is off, so context fills until the provider limit. Unlock: user enables Conversation Summary.")

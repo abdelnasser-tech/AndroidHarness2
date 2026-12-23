@@ -658,6 +658,23 @@ class CacheKeepaliveManager(
         }
     }
 
+    /**
+     * A worker that threw before ping recorded a stop used to vanish:
+     * record stayed scheduled, nextPingAt in the past, pings 0, and
+     * nothing re-enqueued until foreground. Record the failure as the
+     * stop reason instead. No retry: the ping may already have billed.
+     */
+    fun noteWorkerFailure(sessionId: String?, message: String?) {
+        if (sessionId == null) return
+        val records = loadRecords()
+        val record = records[sessionId] ?: return
+        if (record.state != "scheduled" && record.state != "pinging") return
+        records[sessionId] = record.copy(state = "stopped", nextPingAt = 0L,
+            detail = "worker failed before ping: " +
+                (message?.lineSequence()?.firstOrNull()?.take(80) ?: "unknown"))
+        saveRecords(records)
+    }
+
     /** Bounded identity-detail fields for one chat, no session id or prompt content. */
     fun diagnosticDetail(sessionId: String): String {
         val records = loadRecords()
@@ -679,6 +696,13 @@ class CacheKeepaliveManager(
             "keepaliveLastHit=${"%.1f".format(java.util.Locale.US, record.status().lastHitPercent)}",
             "keepaliveLastCost=${"%.4f".format(java.util.Locale.US, record.lastCostUsd)}",
             "keepaliveNextMin=${if (record.nextPingAt > 0) ((record.nextPingAt - now) / 60_000L).toInt() else -1}",
+            // Negative nextMin with pings 0 is the overdue signature:
+            // due but WorkManager, Doze, network constraint, or a dead
+            // worker kept it from firing. Name it, do not say stop none.
+            "keepaliveOverdueMin=${if (record.nextPingAt > 0 && record.nextPingAt < now &&
+                (record.state == "scheduled" || record.state == "pinging"))
+                ((now - record.nextPingAt) / 60_000L).toInt() else 0}",
+            "keepaliveLastMainAgeMin=${ageMin(record.lastMainAt)}",
             "keepaliveStop=$stop",
             // Current scheduled/pinging chats, not ping history. After a
             // stop for a new user turn this is 0 while pings/last hit
@@ -1296,6 +1320,10 @@ class CacheKeepaliveWorker(
                 app.container.cacheKeepalive.ping(sessionId, generation)
             } else {
                 app.container.cacheKeepalive.pingLegacy(generation)
+            }
+        }.onFailure { error ->
+            runCatching {
+                app.container.cacheKeepalive.noteWorkerFailure(sessionId, error.message)
             }
         }
         return Result.success()

@@ -102,12 +102,18 @@ class AutoCompactionTest {
     }
 
     @Test fun `retained budget accounts for fixed overhead and summary`() {
-        // Post target is half the 750k trigger; system, tools and the
-        // summary allowance come out before the retained tail.
-        assertEquals(375_000 - 20_000 - 4_500,
+        // Post target is half the trigger capped at 160K absolute: a
+        // retained suffix after a summary cannot cache-hit, so the
+        // 353,579-token device fold paid 340,279 uncached tokens.
+        assertEquals(160_000 - 20_000 - 4_500,
             AutoCompaction.retainedBudgetTokens(750_000, 20_000, 4_500))
+        assertEquals(160_000 - 20_000 - 4_500,
+            AutoCompaction.retainedBudgetTokens(675_000, 20_000, 4_500))
+        // Small triggers keep the half-trigger target.
+        assertEquals(50_000 - 20_000 - 4_500,
+            AutoCompaction.retainedBudgetTokens(100_000, 20_000, 4_500))
         // A repeat or overflow cut retains half as much again.
-        assertEquals((375_000 - 20_000 - 4_500) / 2,
+        assertEquals((160_000 - 20_000 - 4_500) / 2,
             AutoCompaction.retainedBudgetTokens(750_000, 20_000, 4_500, deepen = true))
         // Overhead larger than the target leaves no tail budget.
         assertEquals(0, AutoCompaction.retainedBudgetTokens(100_000, 60_000, 4_500))

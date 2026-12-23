@@ -199,9 +199,17 @@ internal object AutoCompaction {
 
     /**
      * Token budget for the verbatim tail kept after a summary. The post
-     * compaction request should land near half the trigger, so the chat
-     * has real growth room before the next compaction instead of folding
-     * again a few rounds later. Fixed overhead (system prompt and tool
+     * compaction request lands near half the trigger, capped at
+     * [POST_COMPACTION_TARGET_CAP_TOKENS] in absolute tokens: exact-prefix
+     * caching cannot reuse a retained suffix after a summary, so every
+     * retained token is paid uncached once on the first folded request.
+     * On device a 353,579-token fold paid 340,279 uncached tokens, about
+     * $0.0238 at Ember rates. Versus not compacting, the 296,721 removed
+     * tokens save only their cache-read price (about $0.00059) per later
+     * hit request, so input price alone needs roughly 39 later hit
+     * requests to repay the cold rebuild, before summary cost. A capped fold near 160K cuts that cold
+     * rebuild by more than half while still keeping a large verbatim
+     * tail plus the summary. Fixed overhead (system prompt and tool
      * schemas, resent every round) and the summary allowance come out of
      * that target first; what is left is the tail. [deepen] halves the
      * tail for a repeat or overflow compaction, where the first cut
@@ -213,7 +221,7 @@ internal object AutoCompaction {
         summaryAllowanceTokens: Int,
         deepen: Boolean = false,
     ): Int {
-        val postTarget = threshold.coerceAtLeast(1) / 2
+        val postTarget = minOf(threshold.coerceAtLeast(1) / 2, POST_COMPACTION_TARGET_CAP_TOKENS)
         val budget = postTarget - fixedOverheadTokens.coerceAtLeast(0) -
             summaryAllowanceTokens.coerceAtLeast(0)
         val capped = budget.coerceIn(0, threshold.coerceAtLeast(1) / 2)
@@ -260,6 +268,9 @@ internal object AutoCompaction {
         }
         return count
     }
+
+    /** Absolute cap on the post-compaction request size; see retainedBudgetTokens. */
+    const val POST_COMPACTION_TARGET_CAP_TOKENS = 160_000
 
     /** Rounds after a compaction during which another automatic one is held off. */
     const val HYSTERESIS_ROUNDS = 4

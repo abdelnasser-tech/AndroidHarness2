@@ -954,6 +954,13 @@ private fun CodeIntelligenceSection(
             }
 
             Text(
+                if (codeGraphState.version == null) "Install once; updates then install automatically when idle."
+                else "Auto update on: checks on start, foreground, and hourly; installs when idle, " +
+                    "verified, with rollback. Workspace indexes are kept.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
                 uiContext.getString(R.string.ui_harness_installs_codegraph_into_its_private_linux),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -975,7 +982,9 @@ private fun CodeIntelligenceSection(
                     )
                 }
                 StatusText(
-                    jadxState.version?.let { "v$it" } ?: "Not installed",
+                    jadxState.version?.let { v ->
+                        "v$v" + (jadxState.latest?.takeIf { it != v }?.let { " → v$it" } ?: "")
+                    } ?: "Not installed",
                     ok = jadxState.version != null,
                 )
             }
@@ -1042,7 +1051,9 @@ private fun CodeIntelligenceSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                "Pinned jadx-headless-mcp 0.9.0, SHA-256 verified on download, OpenJDK 21, heap capped, stdio only, no HTTP server.",
+                "Auto update on: latest jadx-headless-mcp release installs when idle, " +
+                    "checksum verified, start-probed, rollback on failure. Known-good floor 0.9.0, " +
+                    "OpenJDK 21, heap capped, stdio only, no HTTP server.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

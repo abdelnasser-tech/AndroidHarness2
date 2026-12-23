@@ -475,7 +475,7 @@ private fun EntryDialog(initial: WorldBook.Entry?, groups: List<WorldBook.Group>
                 Text(stringResource(R.string.worldbook_basic_info_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(title, { title = it }, minLines = 2, maxLines = 6,
+                OutlinedTextField(title, { title = it }, minLines = 1, maxLines = 2, singleLine = false,
                     label = { Text(stringResource(R.string.worldbook_entry_title)) },
                     modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(id, { id = it }, singleLine = true, enabled = initial == null,

@@ -30,7 +30,50 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 internal object JadxProvision {
+    /** Known-good floor shipped with the app. Auto update moves past it. */
     const val VERSION = "0.9.0"
+    const val LATEST_API =
+        "https://api.github.com/repos/1013503897/jadx-headless-mcp/releases/latest"
+
+    fun assetFor(version: String): String = "jadx-headless-mcp-$version-all.jar"
+    fun urlFor(version: String): String =
+        "https://github.com/1013503897/jadx-headless-mcp/releases/download/v$version/${assetFor(version)}"
+
+    data class LatestRelease(val version: String, val assetUrl: String, val sha256: String?)
+
+    /**
+     * Parse the GitHub latest-release JSON. The asset must be the
+     * versioned all-jar; GitHub's per-asset digest, when present, is the
+     * checksum to verify. Null for anything unrecognized, which keeps
+     * the installed version instead of guessing.
+     */
+    fun parseLatest(json: String): LatestRelease? = runCatching {
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(json)
+            as? JsonObject ?: return null
+        val tag = (root["tag_name"] as? JsonPrimitive)?.contentOrNull ?: return null
+        val version = tag.removePrefix("v").trim()
+        if (!version.matches(Regex("[0-9]+(\\.[0-9]+)+([.-][A-Za-z0-9.]+)?"))) return null
+        val assets = root["assets"] as? kotlinx.serialization.json.JsonArray ?: return null
+        val asset = assets.mapNotNull { it as? JsonObject }.firstOrNull {
+            (it["name"] as? JsonPrimitive)?.contentOrNull == assetFor(version)
+        } ?: return null
+        val url = (asset["browser_download_url"] as? JsonPrimitive)?.contentOrNull
+            ?.takeIf { it.startsWith("https://github.com/1013503897/jadx-headless-mcp/") }
+            ?: return null
+        val digest = (asset["digest"] as? JsonPrimitive)?.contentOrNull
+            ?.removePrefix("sha256:")?.takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
+        LatestRelease(version, url, digest)
+    }.getOrNull()
+
+    fun isNewer(candidate: String, installed: String): Boolean {
+        fun parts(v: String) = v.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        val a = parts(candidate); val b = parts(installed)
+        for (i in 0 until maxOf(a.size, b.size)) {
+            val x = a.getOrElse(i) { 0 }; val y = b.getOrElse(i) { 0 }
+            if (x != y) return x > y
+        }
+        return false
+    }
     const val ASSET = "jadx-headless-mcp-0.9.0-all.jar"
     const val SHA256 = "690e9e822dc28f004b12d15cc621a2876b81afc60f16c7a3d27350aeea6d6f00"
     const val URL = "https://github.com/1013503897/jadx-headless-mcp/releases/download/v0.9.0/$ASSET"
@@ -38,14 +81,14 @@ internal object JadxProvision {
     const val MARKER = ".harness-jadx-version"
     const val MAX_OUTPUT_CHARS = 120_000
 
-    fun launcher(): String = """
+    fun launcher(asset: String = ASSET): String = """
         |#!/system/bin/sh
         |case "${'$'}0" in
         |  */*) DIR="${'$'}{0%/*}" ;;
         |  *) DIR="." ;;
         |esac
         |PREFIX="${'$'}(cd "${'$'}DIR/.." && pwd)"
-        |JAR="${'$'}PREFIX/jadx/$ASSET"
+        |JAR="${'$'}PREFIX/jadx/$asset"
         |JAVA_HOME=
         |for d in "${'$'}PREFIX"/lib/jvm/java-*-openjdk; do
         |  if [ -x "${'$'}d/bin/java" ]; then JAVA_HOME="${'$'}d"; fi
@@ -100,6 +143,7 @@ internal object JadxProvision {
 
 data class JadxState(
     val version: String? = null,
+    val latest: String? = null,
     val running: Boolean = false,
     val busy: Boolean = false,
     val action: String? = null,
@@ -122,10 +166,14 @@ class JadxManager(private val linuxEnv: LinuxEnvironmentManager) {
     private val _state = MutableStateFlow(JadxState(version = installedVersion()))
     val state: StateFlow<JadxState> = _state
 
-    private fun installedVersion(): String? =
-        if (jar.isFile && launcher.isFile) runCatching { marker.readText().trim() }.getOrNull()?.ifBlank { null } else null
+    private fun installedVersion(): String? {
+        if (!launcher.isFile) return null
+        val version = runCatching { marker.readText().trim() }.getOrNull()
+            ?.ifBlank { null } ?: return null
+        return version.takeIf { File(root, JadxProvision.assetFor(it)).isFile }
+    }
 
-    fun isInstalled(): Boolean = installedVersion() == JadxProvision.VERSION
+    fun isInstalled(): Boolean = installedVersion() != null
     fun isAvailable(workspace: WorkspaceFs): Boolean =
         linuxEnv.isReady && workspace.shellRoot != null && isInstalled() &&
             AndroidBuildToolchain.javaHome(linuxEnv.prefix) != null
@@ -142,35 +190,113 @@ class JadxManager(private val linuxEnv: LinuxEnvironmentManager) {
 
     suspend fun shutdown() = mcp.shutdown()
 
-    suspend fun installOrUpdate(): JadxState = busy("Installing APK Analysis") {
+    suspend fun installOrUpdate(): JadxState =
+        installVersion(JadxProvision.VERSION, JadxProvision.URL, JadxProvision.SHA256)
+
+    /**
+     * Auto update to the latest upstream release, called only when idle
+     * and already installed. Staged download, checksum verify when
+     * GitHub publishes a digest (the pinned floor always verifies),
+     * jar sanity, swap with the old jar kept, MCP start probe, and
+     * rollback to the old jar and marker on any failure. Enabled state
+     * and config are untouched.
+     */
+    suspend fun autoUpdate(): JadxState {
+        val installed = installedVersion() ?: return refresh()
+        val latest = withContext(Dispatchers.IO) {
+            runCatching {
+                client.newCall(Request.Builder().url(JadxProvision.LATEST_API)
+                    .header("Accept", "application/vnd.github+json").build())
+                    .execute().use { response ->
+                        if (!response.isSuccessful) null
+                        else response.body?.string()?.let { JadxProvision.parseLatest(it) }
+                    }
+            }.getOrNull()
+        }
+        if (latest == null) {
+            return refresh().copy(message =
+                "JADX auto update check failed; $installed kept.").also { _state.value = it }
+        }
+        _state.value = _state.value.copy(latest = latest.version)
+        if (!JadxProvision.isNewer(latest.version, installed)) return refresh()
+        return installVersion(latest.version, latest.assetUrl, latest.sha256)
+    }
+
+    private suspend fun installVersion(
+        version: String, url: String, expectedSha256: String?,
+    ): JadxState = busy("Installing APK Analysis $version") {
         val prep = linuxEnv.install(listOf("bash", "openjdk-21"), requester = "APK Analysis settings")
         if (prep.isFailure) throw IllegalStateException("Linux environment could not be prepared: ${prep.exceptionOrNull()?.message}")
         if (AndroidBuildToolchain.javaHome(linuxEnv.prefix) == null) {
             throw IllegalStateException("OpenJDK 21 is missing after install.")
         }
-        withContext(Dispatchers.IO) {
-            val work = File(linuxEnv.appPrivateScratch, "jadx").apply { mkdirs() }
-            val part = File(work, JadxProvision.ASSET + ".part")
-            try {
-                downloadVerified(part)
-                root.mkdirs()
-                val staged = File(root, JadxProvision.ASSET + ".new")
-                part.copyTo(staged, overwrite = true)
-                if (!staged.renameTo(jar)) {
-                    jar.delete()
-                    check(staged.renameTo(jar)) { "Could not activate the JADX jar." }
+        val previousVersion = installedVersion()
+        val asset = JadxProvision.assetFor(version)
+        val target = File(root, asset)
+        val backup = File(root, asset + ".old")
+        try {
+            withContext(Dispatchers.IO) {
+                val work = File(linuxEnv.appPrivateScratch, "jadx").apply { mkdirs() }
+                val part = File(work, asset + ".part")
+                try {
+                    downloadVerified(part, url, expectedSha256, version)
+                    checkJar(part)
+                    root.mkdirs()
+                    val staged = File(root, asset + ".new")
+                    part.copyTo(staged, overwrite = true)
+                    if (target.isFile) target.copyTo(backup, overwrite = true)
+                    if (!staged.renameTo(target)) {
+                        target.delete()
+                        check(staged.renameTo(target)) { "Could not activate the JADX jar." }
+                    }
+                    launcher.parentFile?.mkdirs()
+                    launcher.writeText(JadxProvision.launcher(asset))
+                    Os.chmod(launcher.absolutePath, 0x1ED)
+                    marker.writeText(version)
+                } finally {
+                    part.delete()
                 }
-                launcher.parentFile?.mkdirs()
-                launcher.writeText(JadxProvision.launcher())
-                Os.chmod(launcher.absolutePath, 0x1ED)
-                marker.writeText(JadxProvision.VERSION)
-            } finally {
-                part.delete()
             }
+            // Compatibility gate: the new server must answer MCP
+            // initialize before this counts as updated.
+            mcp.probeLocked(root.apply { mkdirs() })
+            backup.delete()
+            if (previousVersion != null && previousVersion != version) {
+                File(root, JadxProvision.assetFor(previousVersion)).delete()
+            }
+        } catch (e: Exception) {
+            // Rollback: old jar, launcher, and marker back in place.
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    if (backup.isFile) {
+                        target.delete()
+                        backup.renameTo(target)
+                    }
+                    if (previousVersion != null) {
+                        launcher.writeText(
+                            JadxProvision.launcher(JadxProvision.assetFor(previousVersion)))
+                        Os.chmod(launcher.absolutePath, 0x1ED)
+                        marker.writeText(previousVersion)
+                    }
+                }
+            }
+            throw IllegalStateException(
+                "JADX $version failed (${e.message}); " +
+                    (previousVersion?.let { "$it kept." } ?: "nothing installed."))
         }
         linuxEnv.ensureShims(force = true)
         linuxEnv.invalidateExternalToolDeploy()
-        "APK Analysis ${JadxProvision.VERSION} installed."
+        "APK Analysis $version installed automatically."
+    }
+
+    /** Staged jar must be a readable zip with a manifest main class. */
+    private fun checkJar(file: File) {
+        java.util.zip.ZipFile(file).use { zip ->
+            val manifest = zip.getEntry("META-INF/MANIFEST.MF")
+                ?: throw IllegalStateException("JADX jar has no manifest.")
+            val text = zip.getInputStream(manifest).readBytes().decodeToString()
+            if ("Main-Class" !in text) throw IllegalStateException("JADX jar has no main class.")
+        }
     }
 
     suspend fun uninstall(): JadxState = busy("Removing APK Analysis") {
@@ -198,9 +324,9 @@ class JadxManager(private val linuxEnv: LinuxEnvironmentManager) {
         }
     }
 
-    private fun downloadVerified(dest: File) {
+    private fun downloadVerified(dest: File, url: String, expectedSha256: String?, version: String) {
         dest.parentFile?.mkdirs()
-        client.newCall(Request.Builder().url(JadxProvision.URL).build()).execute().use { response ->
+        client.newCall(Request.Builder().url(url).build()).execute().use { response ->
             if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code} downloading JADX MCP")
             val body = response.body ?: throw IllegalStateException("Empty JADX MCP download")
             if (body.contentLength() > JadxProvision.MAX_BYTES) throw IllegalStateException("JADX MCP download is too large.")
@@ -221,9 +347,10 @@ class JadxManager(private val linuxEnv: LinuxEnvironmentManager) {
                 }
             }
             val actual = digest.digest().joinToString("") { "%02x".format(it) }
-            if (!actual.equals(JadxProvision.SHA256, ignoreCase = true)) {
+            if (expectedSha256 != null &&
+                !actual.equals(expectedSha256, ignoreCase = true)) {
                 dest.delete()
-                throw IllegalStateException("JADX MCP checksum mismatch. Download refused.")
+                throw IllegalStateException("JADX MCP $version checksum mismatch. Download refused.")
             }
         }
     }
@@ -289,6 +416,19 @@ internal class JadxMcp(private val linuxEnv: LinuxEnvironmentManager) {
         } catch (e: Exception) {
             conn.close()
             throw e
+        }
+    }
+
+    /**
+     * Start, initialize, and stop. Caller must hold the pause lock
+     * (install runs inside [paused]); throws when the server cannot start.
+     */
+    suspend fun probeLocked(cwd: File) {
+        idleJob?.cancel()
+        try {
+            connect(cwd)
+        } finally {
+            close()
         }
     }
 

@@ -801,6 +801,43 @@ object CachePrefixLogger {
         updated?.let { writePersisted(sessionHash, it) }
     }
 
+    /**
+     * Last counted main input for [sessionId], persisted in a sidecar so
+     * the first estimate of a new run anchors to the provider count
+     * instead of plain chars-per-token. Without it a restart or a new
+     * turn estimated from scratch and could cross the compaction
+     * trigger while the provider last counted far below it. Numbers
+     * and the model key only, no prompt text.
+     */
+    data class StoredAnchor(val modelKey: String, val inputTokens: Int,
+        val chars: Long, val imageTokens: Int)
+
+    private fun anchorFile(sessionHash: String): File? =
+        storeDir?.let { File(it, "$sessionHash.anchor") }
+
+    fun recordAnchor(sessionId: String, modelKey: String, inputTokens: Int,
+                     chars: Long, imageTokens: Int) {
+        if (inputTokens <= 0 || chars <= 0) return
+        val file = anchorFile(hash(sessionId)) ?: return
+        runCatching {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(listOf(modelKey.replace(Regex("[\\t\\n]"), " "),
+                inputTokens.toString(), chars.toString(),
+                imageTokens.toString()).joinToString("\t"))
+            if (!tmp.renameTo(file)) { tmp.copyTo(file, overwrite = true); tmp.delete() }
+        }
+    }
+
+    fun storedAnchor(sessionId: String, modelKey: String): StoredAnchor? {
+        val file = anchorFile(hash(sessionId)) ?: return null
+        val parts = runCatching { file.readText().split("\t") }.getOrNull() ?: return null
+        if (parts.size != 4 || parts[0] != modelKey) return null
+        val input = parts[1].toIntOrNull()?.takeIf { it > 0 } ?: return null
+        val chars = parts[2].toLongOrNull()?.takeIf { it > 0 } ?: return null
+        return StoredAnchor(modelKey, input, chars, parts[3].toIntOrNull() ?: 0)
+    }
+
     fun recordUsage(sessionId: String, cachedTokens: Int, inputTokens: Int, kind: String = "main") {
         if (!enabled()) return
         val req = requestCounts[slotKey(sessionId, kind)] ?: return
@@ -817,6 +854,7 @@ object CachePrefixLogger {
         diskChecked.remove(sessionHash)
         runCatching { persistedFile(sessionHash)?.delete() }
         runCatching { evictedFile(sessionHash)?.delete() }
+        runCatching { anchorFile(sessionHash)?.delete() }
     }
 
     /**

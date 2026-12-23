@@ -1106,6 +1106,8 @@ class AgentEngine(
                             learnedRatios = learnedRatios + (key to learned)
                             estimateAnchor = ContextEstimator.Anchor(
                                 key, event.inputTokens, pendingRequestChars, pendingImageTokens)
+                            CachePrefixLogger.recordAnchor(sessionId, key,
+                                event.inputTokens, pendingRequestChars, pendingImageTokens)
                             if (prior == null || kotlin.math.abs(learned - prior) > 0.01) {
                                 runCatching { learnCharsPerToken(key, learned) }
                             }
@@ -1708,7 +1710,11 @@ class AgentEngine(
         // serialized size sent; ratios are learned per provider and model.
         var learnedRatios: Map<String, Double> =
             runCatching { learnedCharsPerToken() }.getOrDefault(emptyMap())
-        var estimateAnchor: ContextEstimator.Anchor? = null
+        var estimateAnchor: ContextEstimator.Anchor? =
+            CachePrefixLogger.storedAnchor(sessionId,
+                TextFileWrites.modelKey(config.id, config.model))?.let {
+                ContextEstimator.Anchor(it.modelKey, it.inputTokens, it.chars, it.imageTokens)
+            }
         var pendingRequestChars = 0L
         var pendingImageTokens = 0
         var roundsSinceCompaction = Int.MAX_VALUE / 2
@@ -2456,7 +2462,10 @@ class AgentEngine(
         var attempt = 0
         var foldedEvictionLabel: String? = null
         while (true) {
-            val threshold = if (attempt == 0) decision.retainBasisTokens else decision.retainBasisTokens / 2
+            // Same basis both attempts: deepen in the compact call halves
+            // the retained tail once. Halving the basis here too
+            // double-deepened and retained far less than intended.
+            val threshold = decision.retainBasisTokens
             val compacted = compactCall(threshold, attempt == 0) { event ->
                 if (event is AgentEvent.ProviderChanged) config = event.config
                 emit(event)
@@ -2491,9 +2500,10 @@ class AgentEngine(
             // a 411K firing estimate barely shrank anything. Three
             // quarters of the basis is the most a first cut may leave;
             // past that the deeper second cut runs immediately.
+            val postCap = minOf(decision.retainBasisTokens.toLong() * 3 / 4,
+                AutoCompaction.POST_COMPACTION_TARGET_CAP_TOKENS.toLong() * 5 / 4)
             if (postEstimate.total < decision.threshold &&
-                (attempt > 0 || postEstimate.total.toLong() * 4 <=
-                    decision.retainBasisTokens.toLong() * 3))
+                (attempt > 0 || postEstimate.total.toLong() <= postCap))
                 return CompactOutcome(false, messages, config, compacted = true,
                     imageEvictionLabel = foldedEvictionLabel)
             if (attempt >= 1) {
@@ -4607,7 +4617,7 @@ class AgentEngine(
         fun share(chars: Long): Int = if (serializedChars <= 0) 0
             else ((total - 256).coerceAtLeast(0).toLong() * chars / serializedChars).toInt()
         return ContextEstimate(
-            messagesTokens = share(messagesChars) + imageTokens,
+            messagesTokens = share(messagesChars),
             systemTokens = share(systemChars),
             toolsTokens = share(toolsChars),
             serializedChars = serializedChars,
