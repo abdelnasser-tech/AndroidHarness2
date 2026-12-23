@@ -31,8 +31,8 @@ class PublicHttpAddressesTest {
     @Test
     fun `injected resolver answers are validated and pinned`() {
         val public = InetAddress.getByName("93.184.216.34")
-        val resolver = okhttp3.Dns { host ->
-            when (host) {
+        val resolver = object : okhttp3.Dns {
+            override fun lookup(hostname: String): List<InetAddress> = when (hostname) {
                 "rebinding.example.com" -> listOf(InetAddress.getByName("192.168.1.1"))
                 else -> listOf(public)
             }

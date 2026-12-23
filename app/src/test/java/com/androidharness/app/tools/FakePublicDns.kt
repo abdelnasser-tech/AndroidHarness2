@@ -10,4 +10,7 @@ import okhttp3.Dns
  * The validation itself still runs — a fake returning a private address
  * would be rejected exactly like a rebinding answer.
  */
-internal val fakePublicDns: Dns = Dns { listOf(InetAddress.getByName("93.184.216.34")) }
+internal val fakePublicDns: Dns = object : Dns {
+    override fun lookup(hostname: String): List<InetAddress> =
+        listOf(InetAddress.getByName("93.184.216.34"))
+}
