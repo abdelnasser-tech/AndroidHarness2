@@ -82,10 +82,13 @@
          is not enough, and every image the app reads comes through the picker. -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
 
+    <!-- largeHeap: long 1M-context chats + terminal/agent runtime; heap
+         pressure observed on device (104-113MB of 512MB) with it on.
+         requestLegacyExternalStorage removed: no-op at targetSdk 36,
+         shared-storage access goes through MANAGE_EXTERNAL_STORAGE. -->
     <application
         android:name=".HarnessApp"
         android:largeHeap="true"
-        android:requestLegacyExternalStorage="true"
         android:allowBackup="true"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -94,7 +97,7 @@
         android:localeConfig="@xml/locales_config"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
-        android:usesCleartextTraffic="true"
+        android:usesCleartextTraffic="false"
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/Theme.AndroidHarness">
 
@@ -157,6 +160,10 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- Shizuku's own provider: the vendor integration contract requires
+             exported with no permission (the Shizuku manager binds to it and
+             holds no app-defined permission); caller authorization happens
+             inside the Shizuku binder flow, not at this provider. -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
@@ -240,7 +247,12 @@
             android:name=".assistant.HarnessAssistantSessionService"
             android:permission="android.permission.BIND_VOICE_INTERACTION"
             android:exported="true" />
-        <!-- Android requires an assistant to name a recognizer; this one declines politely. -->
+        <!-- Android requires an assistant to name a recognizer; this one declines
+             politely (ERROR_CLIENT, never opens the microphone, holds no data),
+             so an arbitrary binder gains nothing. No BIND_* permission is added:
+             there is no platform bind permission for RecognitionService that the
+             system assistant flow is documented to hold, and a wrong one would
+             silently drop the app from the assistant list. -->
         <service
             android:name=".assistant.HarnessRecognitionService"
             android:label="@string/assistant_service_label"

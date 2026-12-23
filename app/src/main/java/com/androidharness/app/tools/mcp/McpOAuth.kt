@@ -188,6 +188,46 @@ object McpOAuth {
 
     fun createState(): String = createVerifier()
 
+    /** A validated browser redirect: exactly one of [code]/[error] is set. */
+    data class Redirect(val code: String?, val state: String, val error: String?)
+
+    /**
+     * Strictly parses the redirect URI. The custom scheme is claimable by
+     * any app, so accept only the exact registered shape
+     * (androidharness2://mcp/oauth, no userinfo/port/fragment) carrying a
+     * single state plus a single code or error and nothing else; anything
+     * unexpected is rejected before state comparison or token exchange.
+     * State itself is verified against the pending flow by the caller.
+     */
+    fun parseRedirect(uri: String): Redirect? {
+        val parsed = runCatching { java.net.URI(uri) }.getOrNull() ?: return null
+        if (parsed.scheme != "androidharness2" || parsed.host != "mcp" ||
+            parsed.path != "/oauth" || parsed.userInfo != null ||
+            parsed.port != -1 || parsed.fragment != null
+        ) return null
+        val params = linkedMapOf<String, String>()
+        val query = parsed.rawQuery ?: return null
+        for (pair in query.split('&')) {
+            if (pair.isEmpty()) return null
+            val eq = pair.indexOf('=')
+            if (eq <= 0) return null
+            val key = runCatching {
+                java.net.URLDecoder.decode(pair.substring(0, eq), "UTF-8")
+            }.getOrNull() ?: return null
+            val value = runCatching {
+                java.net.URLDecoder.decode(pair.substring(eq + 1), "UTF-8")
+            }.getOrNull() ?: return null
+            if (key !in setOf("code", "state", "error") || params.put(key, value) != null) {
+                return null
+            }
+        }
+        val state = params["state"]?.takeIf { it.isNotBlank() } ?: return null
+        val code = params["code"]?.takeIf { it.isNotBlank() }
+        val error = params["error"]?.takeIf { it.isNotBlank() }
+        if ((code == null) == (error == null)) return null
+        return Redirect(code, state, error)
+    }
+
     fun authorizationUrl(ctx: McpOAuthContext, state: String, codeChallenge: String): String {
         val params = linkedMapOf(
             "response_type" to "code",
