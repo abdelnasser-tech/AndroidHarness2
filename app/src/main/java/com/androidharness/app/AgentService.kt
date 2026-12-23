@@ -206,7 +206,12 @@ object RunResultNotifications {
 class AgentService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var wakeLock: PowerManager.WakeLock? = null
+
+    // Acquire arrives on the main thread (onStartCommand), release can
+    // arrive from any thread (releaseKeepalive, the IO stop path), so
+    // every read/write is guarded and the reference itself is volatile.
+    private val wakeLockGuard = Any()
+    @Volatile private var wakeLock: PowerManager.WakeLock? = null
     private var liveUpdatesEnabled = true
 
     override fun onCreate() {
@@ -289,19 +294,29 @@ class AgentService : Service() {
     }
 
     private fun acquireWakeLock() {
-        if (wakeLock != null) return
-        runCatching {
-            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "harness:agent").apply {
-                // generous ceiling so a long run is never silently killed at 10 min
-                acquire(12L * 60 * 60 * 1000)
+        synchronized(wakeLockGuard) {
+            // A held lock needs nothing. An expired one (timeout hit
+            // while the reference stayed set) must not block reacquire.
+            if (wakeLock?.isHeld == true) return
+            wakeLock = null
+            runCatching {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "harness:agent").apply {
+                    // Safety ceiling if a release is ever missed: long
+                    // enough for a multi-hour run, short enough that a
+                    // leaked lock cannot drain the battery all day.
+                    acquire(WAKE_LOCK_TIMEOUT_MS)
+                }
             }
         }
     }
 
     private fun releaseWakeLock() {
-        runCatching { wakeLock?.let { if (it.isHeld) it.release() } }
-        wakeLock = null
+        synchronized(wakeLockGuard) {
+            val lock = wakeLock
+            wakeLock = null
+            runCatching { lock?.let { if (it.isHeld) it.release() } }
+        }
     }
 
     private fun createChannels() {
@@ -548,6 +563,9 @@ class AgentService : Service() {
 
         const val EXTRA_SESSION_ID = "session_id"
         const val EXTRA_SUBAGENT_CALL_ID = "subagent_call_id"
+
+        /** Wake lock safety ceiling: 4 hours, down from 12. */
+        private const val WAKE_LOCK_TIMEOUT_MS = 4L * 60 * 60 * 1000
 
         private const val ACTION_START = "com.androidharness.app.action.START_BACKGROUND"
         private const val ACTION_ACQUIRE_WAKELOCK = "com.androidharness.app.action.ACQUIRE_WAKELOCK"
