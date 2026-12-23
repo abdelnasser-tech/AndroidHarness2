@@ -3,6 +3,8 @@ package com.androidharness.app.ui.chat.components
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -56,6 +58,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ripple
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -84,6 +87,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import com.androidharness.app.ui.common.IconButton
+import com.androidharness.app.ui.common.expressivePressFeedback
 
 /** Decodes a stored attachment at a bounded size; never loads the full photo for a chip. */
 internal fun loadSampledImage(file: File, maxEdge: Int): ImageBitmap? {
@@ -186,14 +190,27 @@ private fun GalleryTile(
     val actions = rememberSentImageActions(dir)
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     var menuOpen by remember { mutableStateOf(false) }
+    val press = remember { MutableInteractionSource() }
+    val clickSource = remember { MutableInteractionSource() }
     Box(
         modifier
             .background(scheme.surfaceContainerHigh)
-            .messageLongPress {
-                haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                menuOpen = true
-            }
-            .clickable(onClick = { onOpen(index) }),
+            // Same nuance as the user bubble: tint + shrink driven by the
+            // Initial-pass observer, not clickable's Main-pass press, so
+            // feedback is uniform wherever the finger lands. Clickable
+            // keeps tap-to-open semantics on a separate source, no
+            // indication, so presses never double or stick.
+            .messageLongPress(
+                onLongPress = {
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                    menuOpen = true
+                },
+                pressInteractions = press,
+            )
+            .expressivePressFeedback(press)
+            .indication(press, ripple(color = scheme.primary))
+            .clickable(interactionSource = clickSource,
+                indication = null, onClick = { onOpen(index) }),
         contentAlignment = Alignment.Center,
     ) {
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
