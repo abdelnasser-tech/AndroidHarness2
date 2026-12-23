@@ -511,4 +511,23 @@ class ToolSchemaSnapshotTest {
         assertEquals(first.attached, adopted.attached)
         assertTrue("ask_user" in adopted.pendingSchemaChanges)
     }
+
+    @Test
+    fun `t1 cache canary existing chat tools hash unchanged fresh chat adopts`() {
+        val dir = tempDir()
+        val store = ToolSchemaSnapshotStore(dir)
+        val existing = resolve(store, session = "long-chat")
+        val hashBefore = existing.attached.joinToString("|") { it.name + ":" + it.description }
+        // App update: changed ask_user-like schema plus a new tool.
+        val updated = base.map {
+            if (it.name == "read_file") schema("read_file", "Changed description after update.")
+            else it
+        } + schema("brand_new_tool", "New after update. " + "y".repeat(50_000))
+        val afterUpdate = resolve(store, session = "long-chat", candidates = updated)
+        val hashAfter = afterUpdate.attached.joinToString("|") { it.name + ":" + it.description }
+        assertEquals("existing chat tools must not change across update", hashBefore, hashAfter)
+        val fresh = resolve(store, session = "fresh-chat", candidates = updated)
+        assertTrue(fresh.attached.any { it.description.contains("Changed description") } ||
+            fresh.deferred.any { it.name == "brand_new_tool" })
+    }
 }

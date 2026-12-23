@@ -28,6 +28,7 @@ internal object SelfAwarenessGuard {
         var imageBlocked = false
         var memoryChecked = false
         var incidentUsed = false
+        var userAuthorizedUi = false
     }
 
     fun finalReprompt(text: String, state: TurnState, availableTools: Set<String>): String? {
@@ -58,6 +59,9 @@ internal object SelfAwarenessGuard {
         state: TurnState,
     ): List<com.androidharness.app.core.ToolCallData> {
         state.imageBlocked = false
+        val req = requestText.lowercase()
+        if (listOf("tap ", "swipe", "ui automation", "input tap", "press the button", "click ")
+                .any { it in req }) state.userAuthorizedUi = true
         val ocrIntent = listOf("ocr", "extract text", "text in the image", "read the text")
             .any { it in requestText.lowercase() }
         return calls.map { call ->
@@ -86,7 +90,8 @@ internal object SelfAwarenessGuard {
     ): Map<String, String> {
         var result = base
         val uiCalls = calls.filter { isUiAutomation(it.name, it.argumentsJson) }
-        if (uiCalls.isNotEmpty() && !state.uiWarned && !state.directRouteChecked) {
+        if (uiCalls.isNotEmpty() && !state.uiWarned && !state.directRouteChecked &&
+            !state.userAuthorizedUi) {
             state.uiWarned = true
             result = result + uiCalls.map { it.name }.distinct()
                 .associateWith { uiAutomationWarning() }
@@ -202,12 +207,23 @@ internal object SelfAwarenessGuard {
      * alternate route was actually used; generic limits pass once
      * env_status was checked this turn.
      */
+    /** Own-voice text only: code fences, quoted lines, and hypotheticals are not claims. */
+    fun ownVoice(finalText: String): String {
+        var inFence = false
+        return finalText.lines().filter { line ->
+            if (line.trimStart().startsWith("```")) { inFence = !inFence; false }
+            else if (inFence) false
+            else if (line.trimStart().startsWith(">")) false
+            else true
+        }.joinToString("\n")
+    }
+
     fun unsupportedLimit(
         finalText: String,
         envChecked: Boolean,
         alternateRouteUsed: Boolean,
     ): Boolean {
-        val text = finalText.lowercase()
+        val text = ownVoice(finalText).lowercase()
         if (text.isBlank()) return false
         if (provenMarkers.any { it in text }) return false
         val knownFalse = listOf(
@@ -281,7 +297,11 @@ internal object SelfAwarenessGuard {
      * instead of executing it. Returns the tool name to execute.
      */
     fun pendingSafeNextStep(finalText: String, availableTools: Set<String>): String? {
-        val text = finalText.lowercase()
+        val own = ownVoice(finalText)
+        // Hypothetical or quoted mentions are not commitments.
+        if (listOf("if i were to", "hypothetically", "for example, next step", "e.g. next step")
+                .any { it in own.lowercase() }) return null
+        val text = own.lowercase()
         val nextStep = listOf(
             "next step", "next i", "should read", "need to read", "needs reading",
             "not visually read", "not read yet", "unread", "then read",
@@ -293,7 +313,7 @@ internal object SelfAwarenessGuard {
         safeNextStepTools.firstOrNull { it in text && it in availableTools }?.let { return it }
         // Safe read-only fetch named by intent, not tool name: a final
         // that defers fetching a full issue or PR runs it this turn.
-        val fetchIssue = Regex("(?i)(fetch|read|open|check).{0,40}(full )?(issue|pull request)").containsMatchIn(finalText)
+        val fetchIssue = Regex("(?i)(fetch|read|open|check).{0,40}(full )?(issue|pull request)").containsMatchIn(own)
         if (fetchIssue) {
             return listOf("github_api", "web_fetch", "browser_read")
                 .firstOrNull { it in availableTools }

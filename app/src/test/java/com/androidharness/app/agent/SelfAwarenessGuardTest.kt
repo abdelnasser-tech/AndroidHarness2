@@ -157,4 +157,23 @@ class SelfAwarenessGuardTest {
             "VERIFIED: checked tombstones, evidence shows the freeze daemon.",
             memoryChecked = true))
     }
+
+    @Test fun `t13 anr boot a panic boot b labeled previous boot`() {
+        val current = BootEvidenceTagger.BootTag("boot-b", 120, 2_000)
+        assertTrue(BootEvidenceTagger.isPreviousBoot("boot-a", current))
+        val label = BootEvidenceTagger.crossingLabel("boot-a", current)
+        assertTrue(label.contains("previous boot"))
+        assertTrue(label.contains("boot-a") && label.contains("boot-b"))
+        assertTrue(BootEvidenceTagger.crossingLabel("boot-b", current).contains("same boot"))
+    }
+
+    @Test fun `quoted code and hypothetical limit claims are not blocked`() {
+        assertFalse(SelfAwarenessGuard.unsupportedLimit(
+            "> I cannot test as the app UID, the user said.\n```\npython not installed\n```\nDone.",
+            envChecked = false, alternateRouteUsed = false))
+        assertEquals(null, SelfAwarenessGuard.pendingSafeNextStep(
+            "Hypothetically, next step: read_image on it.", setOf("read_image")))
+        assertEquals(null, SelfAwarenessGuard.pendingSafeNextStep(
+            "> Next step: read_image.\nAll verified.", setOf("read_image")))
+    }
 }

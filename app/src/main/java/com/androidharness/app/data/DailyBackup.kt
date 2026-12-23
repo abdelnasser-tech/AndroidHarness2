@@ -532,8 +532,9 @@ class DailyBackupManager(
             !DailyBackupMigration.isStuck(current, now)) {
             store.update {
                 current.copy(lastTapAt = now,
-                    lastStatus = "Backup already ${current.runState} (${current.runPhase ?: "working"}). " +
-                        "Duplicate tap ignored until it finishes or times out.")
+                    lastStatus = "Backup already ${current.runState} since " +
+                        "${java.text.DateFormat.getTimeInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(current.runStartedAt))} " +
+                        "(${current.runPhase ?: "working"}). Duplicate tap ignored until it finishes or times out.")
             }
             return
         }

@@ -462,6 +462,28 @@ class FileInfoTool : Tool {
         }
 }
 
+/**
+ * Secret-shaped writes outside app-private storage are refused with a
+ * private 0600 alternative. Names only, never content inspection of
+ * ordinary files.
+ */
+internal object SecretPathGuard {
+    private val secretName = Regex(
+        "(?i)(^|/)(\.env(\..*)?|credentials?.*|.*secret.*|id_rsa.*|id_ed25519.*|" +
+            ".*\.keystore|.*\.jks|.*\.pem|.*\.key|.*password.*)$")
+    fun failure(path: String, workspaceRoot: String?): ToolFailure? {
+        if (!secretName.containsMatchIn(path.replace('\\', '/'))) return null
+        val root = workspaceRoot.orEmpty()
+        val appPrivate = root.contains("/data/data/com.androidharness") ||
+            root.contains("/data/user/0/com.androidharness")
+        if (appPrivate) return null
+        return ToolFailure(
+            "Secret-shaped path refused outside app-private storage: $path. " +
+                "Write it under the app-private files directory with mode 0600 instead, " +
+                "or rename it if it holds no secret.")
+    }
+}
+
 class WriteFileTool : Tool {
     override val name = "write_file"
     override val description =
@@ -488,6 +510,7 @@ class WriteFileTool : Tool {
                 "Nothing was written: no file block for '$path' was found in your reply. File blocks are now " +
                     "turned off for this task. Call write_file again for '$path' with the complete file contents " +
                     "in the content argument.")
+            SecretPathGuard.failure(path, ctx.workspace.shellRoot?.absolutePath)?.let { throw it }
             val file = ctx.workspace.resolve(path)
             if (file.exists && file.isDirectory) {
                 throw ToolFailure("Cannot write file '$path': is a directory")

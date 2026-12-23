@@ -155,6 +155,10 @@ class EnvStatusTool(
                 runCatching { capabilityReport(ctx.sessionId) }.getOrDefault("").takeIf { it.isNotBlank() }
                     ?.let { append(it).append("\n") }
                 accessReport?.let { append(it).append("\n\n") }
+                com.androidharness.app.agent.BootEvidenceTagger.current()?.let {
+                    append("Boot evidence tag: ").append(it.render())
+                        .append(". Tag incident evidence by boot; previous-boot evidence must be labeled previous boot with both ids.\n")
+                }
                 append("App version: ").append(com.androidharness.app.BuildConfig.VERSION_NAME)
                     .append(" (").append(com.androidharness.app.BuildConfig.VERSION_CODE).append(")\n")
                 append("Shizuku: ").append(szText).append('\n')
