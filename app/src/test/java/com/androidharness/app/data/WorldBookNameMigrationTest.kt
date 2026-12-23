@@ -349,10 +349,37 @@ class WorldBookNameMigrationTest {
         }
         // Idempotent: a second migration changes nothing.
         assertEquals(out, WorldBook.migrateNames(out))
-        // Round trip keeps names and markers.
+        // Round trip keeps names and markers. Parse canonicalizes
+        // entry order (entryOrder: priority, group path, id) and
+        // materializes the Ungrouped group, so compare by id, not
+        // list position or whole-book equality; migrating the
+        // reparsed book must still be a byte-stable no-op.
         val reparsed = WorldBook.parse(WorldBook.serialize(out))
-        assertEquals(out.entries.map { it.title }, reparsed.entries.map { it.title })
-        assertEquals(out, WorldBook.migrateNames(reparsed))
+        assertEquals(
+            out.entries.associate { it.id to it.title },
+            reparsed.entries.associate { it.id to it.title },
+        )
+        assertEquals(
+            out.entries.associate {
+                it.id to (it.extra[WorldBook.ORIGINAL_TITLE_KEY] as JsonPrimitive)
+                    .contentOrNull
+            },
+            reparsed.entries.associate {
+                it.id to (it.extra[WorldBook.ORIGINAL_TITLE_KEY] as JsonPrimitive)
+                    .contentOrNull
+            },
+        )
+        assertEquals(
+            out.entries.associate {
+                it.id to (it.extra[WorldBook.GENERATED_TITLE_KEY] as JsonPrimitive)
+                    .contentOrNull
+            },
+            reparsed.entries.associate {
+                it.id to (it.extra[WorldBook.GENERATED_TITLE_KEY] as JsonPrimitive)
+                    .contentOrNull
+            },
+        )
+        assertEquals(reparsed, WorldBook.migrateNames(reparsed))
     }
 
     @Test fun authoredPoorButValidNamesAreNotSilentlyRenamed() {

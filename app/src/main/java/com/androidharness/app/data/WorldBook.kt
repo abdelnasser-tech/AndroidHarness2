@@ -1082,9 +1082,13 @@ object WorldBook {
             particle = "Up"
             rest = rest.filter { it.lowercase(Locale.ROOT) != "up" }
         }
+        // Only an emphatic FIRST is part of the name ("LOOK IT UP
+        // FIRST"); a plain adverb ("open and read it first") is not,
+        // so the same entry names identically however the order is
+        // phrased — name churn across phrasings would bust the cache.
         var trailingFirst = false
         if (rest.any { it.lowercase(Locale.ROOT) == "first" }) {
-            trailingFirst = true
+            trailingFirst = rest.any { it == "FIRST" }
             rest = rest.filter { it.lowercase(Locale.ROOT) != "first" }
         }
         // Object: words up to the first preposition or subordinate
