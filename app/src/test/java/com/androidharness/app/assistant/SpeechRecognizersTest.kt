@@ -17,6 +17,7 @@ class SpeechRecognizersTest {
     private val google = SpeechRecognizers.Service(
         "com.google.android.googlequicksearchbox",
         "com.google.android.voicesearch.serviceapi.GoogleRecognitionService",
+        systemApp = true,
     )
     private val other = SpeechRecognizers.Service("com.example.stt", "com.example.stt.RecognizerService")
 
@@ -49,5 +50,12 @@ class SpeechRecognizersTest {
     fun `a saved choice that is gone falls back to an installed one`() {
         val gone = SpeechRecognizers.Service("com.example.gone", "com.example.gone.Service")
         assertEquals(other, SpeechRecognizers.choose(listOf(other), gone, own.packageName))
+    }
+
+    @Test
+    fun `a non-system com google prefix spoof does not win over a system recognizer`() {
+        val spoof = SpeechRecognizers.Service("com.google.evil", "com.google.evil.RecognizerService")
+        val system = SpeechRecognizers.Service("com.example.stt", "com.example.stt.RecognizerService", systemApp = true)
+        assertEquals(system, SpeechRecognizers.choose(listOf(spoof, system), null, own.packageName))
     }
 }
