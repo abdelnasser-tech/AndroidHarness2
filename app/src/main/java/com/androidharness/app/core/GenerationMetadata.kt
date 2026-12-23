@@ -28,11 +28,14 @@ data class ProviderMessageState(
             // replayed; the recorded text and tool calls still go out.
             (message == null || (contentDigest != null && contentDigest == digest(message)))
 
-    fun boundTo(message: ChatMessage): ProviderMessageState = copy(contentDigest = digest(message))
+    fun boundTo(message: ChatMessage): ProviderMessageState = copy(
+        items = com.androidharness.app.llm.ResponsesInputDedupe.dedupeStateItems(items),
+        contentDigest = digest(message))
 
     companion object {
         fun of(config: ProviderConfig, format: String, items: List<JsonObject>) = ProviderMessageState(
-            config.id, sha256(com.androidharness.app.llm.canonicalEndpoint(config.baseUrl)), config.model, format, items)
+            config.id, sha256(com.androidharness.app.llm.canonicalEndpoint(config.baseUrl)), config.model, format,
+            com.androidharness.app.llm.ResponsesInputDedupe.dedupeStateItems(items))
         private fun digest(message: ChatMessage): String {
             val content = kotlinx.serialization.json.buildJsonArray {
                 add(kotlinx.serialization.json.JsonPrimitive(message.text))
@@ -73,6 +76,13 @@ data class GenerationMetadata(
         private val json = Json { ignoreUnknownKeys = true }
         fun decode(value: String?): GenerationMetadata = value?.let {
             runCatching { json.decodeFromString<GenerationMetadata>(it) }.getOrNull()
+        }?.let { decoded ->
+            // Repair stored duplicate provider item ids on load; the next
+            // save persists the repaired state.
+            val state = decoded.state ?: return@let decoded
+            val items = com.androidharness.app.llm.ResponsesInputDedupe.dedupeStateItems(state.items)
+            if (items.size == state.items.size) decoded
+            else decoded.copy(state = state.copy(items = items))
         } ?: GenerationMetadata()
         fun encode(value: GenerationMetadata): String? = value.takeUnless { it == GenerationMetadata() }
             ?.let { json.encodeToString(serializer(), it) }

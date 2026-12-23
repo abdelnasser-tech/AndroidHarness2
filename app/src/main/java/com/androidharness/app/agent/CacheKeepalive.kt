@@ -20,6 +20,7 @@ import com.androidharness.app.llm.ProviderFactory
 import com.androidharness.app.llm.ProviderKeyPool
 import com.androidharness.app.llm.ProviderType
 import com.androidharness.app.llm.RequestOptions
+import com.androidharness.app.llm.ResponsesInputDedupe
 import com.androidharness.app.llm.StreamEvent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -180,6 +181,27 @@ internal fun cacheKeepaliveMessages(
  * group and attempt are reset so the ping is its own debug-console request,
  * stamped with the recorded key slot it actually sends on.
  */
+/** Duplicate-item 400s are recoverable: dedupe, retry once, keep schedule. */
+internal fun shouldRetryKeepaliveDuplicate(failure: String?, attempt: Int): Boolean =
+    attempt == 1 && ResponsesInputDedupe.isDuplicateItemError(failure)
+
+internal fun keepalivePingDetail(
+    ping: Int, idleMinutes: Int, hitPercent: Double,
+    dedupedCount: Int, recovered: Boolean,
+): String = buildString {
+    append("ping $ping after ${idleMinutes}m idle, ${"%.1f".format(hitPercent)}% cached")
+    if (dedupedCount > 0) append(", deduped $dedupedCount duplicate item(s)")
+    if (recovered) append(", retry recovered")
+}
+
+internal fun keepaliveFailureDetail(
+    failure: String, dedupedCount: Int, recovered: Boolean,
+): String = buildString {
+    append(if (recovered) "ping failed after dedupe retry: " else "ping failed, not retried: ")
+    append(ResponsesInputDedupe.sanitizeError(failure))
+    if (dedupedCount > 0) append(" (deduped $dedupedCount duplicate item(s))")
+}
+
 internal fun cacheKeepaliveOptions(
     captured: RequestOptions,
     keySlot: Int = captured.debugKeySlot,
@@ -1034,6 +1056,13 @@ class CacheKeepaliveManager(
             current.baseUrl,
         )
         val options = cacheKeepaliveOptions(capturedOptions, keySlot, registryStrip)
+        // Stored history can carry the same Responses reasoning item on two
+        // messages. Dedupe before the first ping; the wire serializer is a
+        // second backstop. A valid ping beats exact invalid replay.
+        val sanitized = ResponsesInputDedupe.sanitizeMessages(messages)
+        var pingMessages = sanitized.messages
+        var dedupedCount = sanitized.duplicateCount
+        var recoveredDuplicate = false
 
         val lastActivityAt = maxOf(status.lastPingAt, if (record.lastMainAt > 0) record.lastMainAt else startedAt)
         val idleGapMinutes = ((System.currentTimeMillis() - lastActivityAt).coerceAtLeast(0L) / 60_000L).toInt()
@@ -1043,7 +1072,7 @@ class CacheKeepaliveManager(
         // prefix without overwriting the main session snapshot, its
         // persisted copy, or the main last firstDiff.
         val pending = CachePrefixLogger.prepare(
-            sessionId, systemPrompt, tools, messages,
+            sessionId, systemPrompt, tools, pingMessages,
             identity = current.type.name + "|" + current.baseUrl + "|" + current.model,
             kind = "keepalive",
             hashes = PromptCachePolicy.diagnosticHashes(current, options, systemPrompt),
@@ -1058,30 +1087,53 @@ class CacheKeepaliveManager(
         val firstDiff = pending.label
         var usage: StreamEvent.Usage? = null
         var failure: String? = null
-        try {
-            // Direct wire provider only: no fallback model, no key rotation,
-            // and no cache-field strip retry that could bill a second call.
-            CachePrefixLogger.commit(pending)
-            ProviderFactory.create(current.type).streamChat(
-                current,
-                apiKey,
-                systemPrompt,
-                messages,
-                tools,
-                options,
-            ).collect { event ->
-                when (event) {
-                    is StreamEvent.Usage -> usage = event
-                    is StreamEvent.Failure -> failure = event.message
-                    else -> Unit.also { } // Text and tool calls are discarded, never executed or saved.
+        CachePrefixLogger.commit(pending)
+        var attempt = 0
+        while (true) {
+            attempt++
+            usage = null
+            failure = null
+            try {
+                // Direct wire provider only: no fallback model, no key
+                // rotation, and no cache-field strip retry. The one
+                // exception is a duplicate-item 400, which bills no usage:
+                // dedupe and retry once within the same caps.
+                ProviderFactory.create(current.type).streamChat(
+                    current,
+                    apiKey,
+                    systemPrompt,
+                    pingMessages,
+                    tools,
+                    options,
+                ).collect { event ->
+                    when (event) {
+                        is StreamEvent.Usage -> usage = event
+                        is StreamEvent.Failure -> failure = event.message
+                        else -> Unit.also { } // Text and tool calls are discarded, never executed or saved.
+                    }
                 }
+            } catch (e: Exception) {
+                failure = e.message ?: e.javaClass.simpleName
             }
-        } catch (e: Exception) {
-            failure = e.message ?: e.javaClass.simpleName
+            if (!shouldRetryKeepaliveDuplicate(failure, attempt)) break
+            val again = ResponsesInputDedupe.sanitizeMessages(pingMessages)
+            dedupedCount += again.duplicateCount
+            pingMessages = again.messages
+            recoveredDuplicate = true
+            if (!CacheKeepalivePolicy.shouldContinue(
+                    status.pingsSent, settings.cacheKeepaliveMaxPings,
+                    startedAt, System.currentTimeMillis(),
+                    status.totalCostUsd, 0.0,
+                    hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics))) {
+                break
+            }
         }
         val observed = usage
         if (failure != null || observed == null) {
-            return stop("ping failed, not retried: ${failure ?: "no usage returned"}", sessionId, record.generation)
+            return stop(
+                keepaliveFailureDetail(
+                    failure ?: "no usage returned", dedupedCount, recoveredDuplicate),
+                sessionId, record.generation)
         }
 
         val prices = ModelsDev.metaCachePrices(current.model, observed.inputTokens.toLong())
@@ -1128,7 +1180,8 @@ class CacheKeepaliveManager(
             lastCachedTokens = observed.cachedInputTokens,
             lastCostUsd = cost,
             totalCostUsd = status.totalCostUsd + cost,
-            detail = "ping ${status.pingsSent + 1} after ${idleGapMinutes}m idle, ${"%.1f".format(hit)}% cached",
+            detail = keepalivePingDetail(
+                status.pingsSent + 1, idleGapMinutes, hit, dedupedCount, recoveredDuplicate),
         )
         record = record.copy(
             state = updatedStatus.state, pingsSent = updatedStatus.pingsSent,

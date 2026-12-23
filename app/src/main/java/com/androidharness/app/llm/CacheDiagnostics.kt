@@ -115,6 +115,8 @@ data class CacheDiagnostics(
         private val TOOLS_APPEND = Regex("""toolsAppend\((\d{1,6})->(\d{1,6})\)""")
         private val MSG_COUNT = Regex("""msgCount\((\d{1,6})->(\d{1,6})\)""")
         private val APPEND = Regex("""append\(\+(\d{1,6})\)""")
+        private val RESPONSES_DEDUPE = Regex(
+            """responsesDedupe\((\d{1,6}),(-?\d{1,6})\)""")
         private val IMAGE_EVICT = Regex(
             """imageEvict\((count|bytes|relief|budget|policy|heap|soft|replay),""" +
                 """(\d{1,12}),(\d{1,6}),(\d{1,6}),(\d{1,12}),(\d{1,12}),""" +
@@ -164,6 +166,7 @@ data class CacheDiagnostics(
             MSG_COUNT.matches(raw) -> raw
             APPEND.matches(raw) -> raw
             IMAGE_EVICT.matches(raw) -> raw
+            RESPONSES_DEDUPE.matches(raw) -> raw
             else -> null
         }
 
@@ -234,6 +237,7 @@ data class CacheDiagnostics(
             "keepaliveLastHit", "keepaliveLastCost", "keepaliveNextMin",
             "keepaliveStop", "keepaliveChats",
             "stallKind", "stallMs", "stallRetry", "stallIdentity", "networkKind",
+            "responsesDedupe",
         )
         private val IDENTITY_VALUE = Regex(
             "same|changed|unknown|append\\(\\+\\d{1,6}\\)|sent|notSent|" +

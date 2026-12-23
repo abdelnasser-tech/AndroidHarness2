@@ -323,4 +323,32 @@ class CacheKeepaliveTest {
         assertEquals("c,d", restored.wireMessageHashes)
         assertEquals(100.0, restored.status().lastHitPercent, 0.0)
     }
+
+    @Test
+    fun `duplicate item ping dedupes retries once and schedule continues`() {
+        val failure = "HTTP 400 Duplicate item found with id rs_secret123. " +
+            "Remove duplicate items from your input and try again"
+        assertTrue(shouldRetryKeepaliveDuplicate(failure, attempt = 1))
+        assertFalse(shouldRetryKeepaliveDuplicate(failure, attempt = 2))
+        assertFalse(shouldRetryKeepaliveDuplicate("HTTP 500 boom", attempt = 1))
+        val detail = keepalivePingDetail(
+            ping = 1, idleMinutes = 10, hitPercent = 99.0,
+            dedupedCount = 1, recovered = true)
+        assertTrue(detail.contains("deduped 1 duplicate item(s)"))
+        assertTrue(detail.contains("retry recovered"))
+        assertFalse(detail.contains("rs_secret123"))
+        // Recovered ping still schedules the next one within caps.
+        assertTrue(CacheKeepalivePolicy.shouldContinue(
+            pingsSent = 1, maxPings = 36, startedAt = 0L, now = 600_000L,
+            spentUsd = 0.0011, nextPingCostUsd = 0.0011))
+    }
+
+    @Test
+    fun `keepalive failure detail redacts raw item id`() {
+        val detail = keepaliveFailureDetail(
+            "HTTP 400 Duplicate item found with id rs_secret123", 1, recovered = true)
+        assertFalse(detail.contains("rs_secret123"))
+        assertTrue(detail.contains("[item id]"))
+        assertTrue(detail.contains("deduped 1"))
+    }
 }

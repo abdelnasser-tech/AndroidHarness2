@@ -638,8 +638,21 @@ object CachePrefixLogger {
                 }
             }
         }
-        val sanitized = CacheDiagnostics.sanitizeFirstDiff(rawDiff) ?: rawDiff
-        val identityDetail = identityDetail(baseline ?: firstBaseline, current, identityInputs.extraDetail)
+        // Duplicate Responses item ids in stored state are deduped on the
+        // wire. Name that as a changed component with count and first
+        // duplicate message index; the prefix before it is unchanged.
+        val dedupe = com.androidharness.app.llm.ResponsesInputDedupe.diagnostic(messages)
+        val dedupeLabel = if (dedupe.duplicateCount > 0)
+            "responsesDedupe(${dedupe.duplicateCount},${dedupe.firstDuplicateMessageIndex})" else null
+        val sanitized = CacheDiagnostics.sanitizeFirstDiff(
+            listOfNotNull(rawDiff, dedupeLabel).joinToString("+")) ?: rawDiff
+        val identityExtra = listOfNotNull(
+            identityInputs.extraDetail,
+            dedupeLabel?.let {
+                "responsesDedupe=${dedupe.duplicateCount}->${dedupe.firstDuplicateMessageIndex}"
+            },
+        ).joinToString(";").takeIf(String::isNotBlank)
+        val identityDetail = identityDetail(baseline ?: firstBaseline, current, identityExtra)
         val pendingFirstLabel = slot?.firstLabel
             ?: CacheDiagnostics.firstDiffComponents(sanitized).firstOrNull()
                 ?.takeIf { it in CacheDiagnostics.FIRST_REQUEST_LABELS }

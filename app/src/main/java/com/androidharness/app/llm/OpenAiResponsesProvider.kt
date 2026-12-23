@@ -264,7 +264,19 @@ class OpenAiResponsesProvider(
                 }
             }
         }
-        return out
+        // Every Responses path funnels here: main, keepalive,
+        // compaction warm replay, and stall retry. Duplicate item ids
+        // are dropped after the first occurrence so an invalid stored
+        // prefix can never 400 the whole request again.
+        val deduped = ResponsesInputDedupe.dedupe(out)
+        if (deduped.duplicateCount > 0) runCatching {
+            android.util.Log.i("HarnessCache",
+                "responses dedupe count=${deduped.duplicateCount} " +
+                    "firstIndex=${deduped.firstDuplicateIndex} " +
+                    "types=${deduped.duplicateTypes.joinToString(",")} " +
+                    "differing=${deduped.differingCount}")
+        }
+        return deduped.items
     }
 
     /**
