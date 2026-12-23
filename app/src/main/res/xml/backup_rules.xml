@@ -29,6 +29,7 @@
      and restoring a phone without its chats would be data loss. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="api_keys.xml" />
+    <exclude domain="sharedpref" path="api_keys_v2.xml" />
     <exclude domain="sharedpref" path="model-shortcuts.xml" />
     <exclude domain="sharedpref" path="wireless_adb.xml" />
     <exclude domain="sharedpref" path="remembered_grants.xml" />

@@ -27,6 +27,7 @@ class BackupRulesTest {
 
     private val required = setOf(
         "sharedpref" to "api_keys.xml",
+        "sharedpref" to "api_keys_v2.xml",
         "sharedpref" to "wireless_adb.xml",
         "sharedpref" to "remembered_grants.xml",
         "sharedpref" to "nine_router.xml",

@@ -7,7 +7,15 @@ import androidx.security.crypto.MasterKey
 import java.io.IOException
 import java.security.GeneralSecurityException
 
-/** API keys are stored in EncryptedSharedPreferences backed by the Android Keystore. */
+/**
+ * Credentials live in [KeystoreEncryptedPreferences] (AES-256-GCM values,
+ * AndroidKeyStore key). androidx.security EncryptedSharedPreferences /
+ * MasterKey is deprecated by Android Developers; it is retained only to
+ * read the legacy "api_keys" file once during migration (read-old,
+ * write-new, verify readback, then delete-old; any failure leaves the
+ * legacy file intact and active). The security-crypto dependency stays
+ * pinned at 1.1.0 until the migration has shipped and can be removed.
+ */
 class KeyStoreManager(context: Context) {
 
     private val prefs = openPrefs(context)
@@ -25,7 +33,39 @@ class KeyStoreManager(context: Context) {
      * and crash-loop the app forever; reset the file once and start over
      * empty instead. The stored secrets are gone either way at that point.
      */
-    private fun openPrefs(context: Context): android.content.SharedPreferences =
+    private fun openPrefs(context: Context): android.content.SharedPreferences {
+        val v2 = try {
+            KeystoreEncryptedPreferences(context, PREFS_NAME_V2)
+        } catch (e: Exception) {
+            // Keystore unavailable for the new store: fall back to the
+            // legacy store rather than losing access to credentials.
+            Log.w("KeyStoreManager", "Keystore v2 prefs unavailable; using legacy store", e)
+            return openLegacyPrefs(context)
+        }
+        if (v2.isMigrated()) return v2
+        val legacy = openLegacyPrefs(context)
+        return try {
+            val entries = legacy.all.filterValues { it is String }
+                .mapValues { it.value as String }
+            val editor = v2.edit()
+            entries.forEach { (name, value) -> editor.putString(name, value) }
+            check(editor.commit()) { "credential migration write failed" }
+            entries.forEach { (name, value) ->
+                check(v2.getString(name, null) == value) { "credential migration verify failed" }
+            }
+            check(v2.markMigrated()) { "credential migration marker failed" }
+            // Only now, with the new store verified, may the old file go.
+            context.deleteSharedPreferences(PREFS_NAME)
+            v2
+        } catch (e: Exception) {
+            // Old file untouched and still active; a partial v2 copy is
+            // overwritten wholesale on the next launch's retry.
+            Log.w("KeyStoreManager", "Credential migration failed; keeping legacy store", e)
+            legacy
+        }
+    }
+
+    private fun openLegacyPrefs(context: Context): android.content.SharedPreferences =
         try {
             createPrefs(context)
         } catch (e: GeneralSecurityException) {
@@ -347,6 +387,7 @@ class KeyStoreManager(context: Context) {
 
     private companion object {
         const val PREFS_NAME = "api_keys"
+        const val PREFS_NAME_V2 = "api_keys_v2"
         const val KEY_GITHUB = "github_pat"
         const val KEY_GITHUB_LOGIN = "github_login"
         const val KEY_SEARCH_API = "search_api_key"

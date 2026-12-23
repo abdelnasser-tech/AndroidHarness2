@@ -84,11 +84,12 @@
 
     <!-- largeHeap: long 1M-context chats + terminal/agent runtime; heap
          pressure observed on device (104-113MB of 512MB) with it on.
-         requestLegacyExternalStorage removed: no-op at targetSdk 36,
-         shared-storage access goes through MANAGE_EXTERNAL_STORAGE. -->
+         requestLegacyExternalStorage: ignored at targetSdk 36, kept for
+         the legacy-storage opt-out on Android 10 (minSdk 26). -->
     <application
         android:name=".HarnessApp"
         android:largeHeap="true"
+        android:requestLegacyExternalStorage="true"
         android:allowBackup="true"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -160,16 +161,16 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- Shizuku's own provider: the vendor integration contract requires
-             exported with no permission (the Shizuku manager binds to it and
-             holds no app-defined permission); caller authorization happens
-             inside the Shizuku binder flow, not at this provider. -->
+        <!-- Shizuku's own provider: exported per the vendor contract, gated
+             by INTERACT_ACROSS_USERS_FULL as the official RikkaApps guide
+             requires, to protect it from normal apps. -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
             android:enabled="true"
             android:exported="true"
-            android:multiprocess="false" />
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
         <!-- Lists the app workspace in the system file picker and file managers.
              MANAGE_DOCUMENTS is held only by the system, so other apps reach it

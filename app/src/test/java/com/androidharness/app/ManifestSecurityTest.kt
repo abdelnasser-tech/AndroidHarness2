@@ -9,9 +9,9 @@ import org.w3c.dom.Element
 
 /**
  * Static manifest/network-config pins from the security review: cleartext
- * only to loopback/.local, no legacy-storage flag at targetSdk 36, and
+ * only to loopback/.local, legacy-storage flag kept for Android 10, and
  * every exported component either permission-gated or a documented
- * exception (launcher/share target, Shizuku vendor provider, declining
+ * exception (launcher/share target, declining
  * recognition stub).
  */
 class ManifestSecurityTest {
@@ -31,7 +31,7 @@ class ManifestSecurityTest {
     fun cleartextIsLoopbackAndLocalOnly() {
         val app = parse("src/main/AndroidManifest.xml").children("application").single()
         assertEquals("false", app.android("usesCleartextTraffic"))
-        assertEquals("", app.android("requestLegacyExternalStorage"))
+        assertEquals("true", app.android("requestLegacyExternalStorage"))
 
         val nsc = parse("src/main/res/xml/network_security_config.xml")
         val base = nsc.children("base-config").single()
@@ -53,7 +53,6 @@ class ManifestSecurityTest {
     fun exportedComponentsAreGatedOrDocumentedExceptions() {
         val documented = setOf(
             ".MainActivity", ".ShareToChat",
-            "rikka.shizuku.ShizukuProvider",
             ".assistant.HarnessRecognitionService",
         )
         val manifest = parse("src/main/AndroidManifest.xml")
@@ -65,5 +64,10 @@ class ManifestSecurityTest {
             .map { it.android("name") }
             .toSet()
         assertTrue("ungated exported: $ungated", ungated == documented)
+        val shizuku = exported.single { it.android("name") == "rikka.shizuku.ShizukuProvider" }
+        assertEquals(
+            "android.permission.INTERACT_ACROSS_USERS_FULL",
+            shizuku.android("permission"),
+        )
     }
 }
