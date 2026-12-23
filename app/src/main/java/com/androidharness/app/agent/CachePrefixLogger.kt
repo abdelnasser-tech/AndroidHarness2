@@ -1084,7 +1084,15 @@ object CachePrefixLogger {
             val chars = if (before != null && after != null) {
                 "${before.getOrNull(1) ?: "?"}->${after.getOrNull(1) ?: "?"}"
             } else "unknown"
-            "msgMutation=$index:$kind:chars$chars:count${previousHistory.size}->${currentHistory.size}"
+            "msgMutation=$index:$kind:chars$chars:count${previousHistory.size}->${currentHistory.size}" +
+                // Messages from the divergence to the previous tail:
+                // 1 is the last sent message. A small distance bounds
+                // the re-billed suffix to the recent tail (tool-result
+                // finalization territory); a large one is a deep
+                // rewrite. On device msg[312](TOOL) of 319 read as a
+                // headline history change at 96.53% hit with no way
+                // to tell tail-adjacent from deep.
+                ";msgTailDistance=${previousHistory.size - index}"
         }
         val images = when {
             previous == null || previous.sentAt <= 0L -> "unknown"

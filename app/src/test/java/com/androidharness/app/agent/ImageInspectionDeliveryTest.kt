@@ -65,6 +65,22 @@ class ImageInspectionDeliveryTest {
         assertEquals(reader, ImageInspectionDelivery.update(reader, bytes))
     }
 
+    @Test fun unchangedDeliveryStatePreservesSentBytesExactly() {
+        // Rebuilding the envelope reformats JSON and drops the
+        // trailing "[took ...]" suffix; when delivery state is
+        // unchanged the sent/persisted bytes must freeze exactly,
+        // or a later pass whose state derivation flips rewrites a
+        // sent TOOL message near the tail.
+        val sent = original.copy(text = original.text + "\n[took 1.2s]")
+        val again = ImageInspectionDelivery.update(sent, bytes)
+        assertEquals(sent.text, again.text)
+        assertEquals(bytes, again.imageData)
+        assertFalse(again.isError)
+        // Hygiene pass over the same message is likewise byte-stable.
+        val prepared = ContextHygiene.shrinkToolResults(listOf(sent)).single()
+        assertEquals(sent.text, prepared.text)
+    }
+
     @Test fun screenshotOmissionPreservesTheSuccessfulPageRead() {
         val screenshot = original.copy(toolName = "browser_read", text = "Page contents\n[screenshot result; page text read successfully]\n" + original.text)
         val omitted = ContextHygiene.shrinkToolResults(listOf(screenshot), maxImages = 0).single()

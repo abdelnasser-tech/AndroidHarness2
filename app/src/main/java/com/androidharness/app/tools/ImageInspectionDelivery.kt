@@ -30,6 +30,26 @@ internal object ImageInspectionDelivery {
         val metadata = (body["attached_image"] as? JsonObject) ?: (body["available_image"] as? JsonObject)
         val wasIncluded = (body["image_attached"] as? JsonPrimitive)?.booleanOrNull == true
         val effectiveError = if (included) null else if (!wasIncluded && previousError != null) previousError else error
+        // Freeze sent bytes: when delivery state is unchanged, keep the
+        // tool result text exactly as authored/persisted instead of
+        // rebuilding the JSON envelope (which reformats it and drops a
+        // trailing "[took ...]" suffix). Rebuilding on every hygiene
+        // pass made the working copy differ from the DB copy whenever
+        // the state derivation flipped, rewriting a sent TOOL message
+        // near the tail and re-billing its suffix. Only a real state
+        // change (included <-> omitted, error change, or metadata
+        // placement that contradicts the state) rewrites the envelope.
+        val attachedMeta = body["attached_image"]?.takeIf { it !is JsonNull }
+        val placementOk = if (included) attachedMeta != null || metadata == null
+            else attachedMeta == null &&
+                ((body["attached_bytes"] as? JsonPrimitive)?.contentOrNull == "0" ||
+                    body["attached_bytes"] == null)
+        if (included == wasIncluded && effectiveError == previousError && placementOk) {
+            return message.copy(
+                imageData = if (included) data else emptyList(),
+                isError = if (parsed.prefix.isNotEmpty()) false else !included,
+            )
+        }
         val output = JsonObject(body + buildMap {
             put("ok", JsonPrimitive(included)); put("image_attached", JsonPrimitive(included)); put("delivered", JsonPrimitive(included))
             put("error", effectiveError?.let(::JsonPrimitive) ?: JsonNull)
