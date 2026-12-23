@@ -31,15 +31,15 @@ class PluginUpdateDiagnosticsTest {
     @Test fun networkClassificationDistinguishesGuardDnsTcpTlsAndSiteDown() {
         assertEquals(UpdateNetworkKind.INTENTIONAL_BLOCK,
             classifyUpdateNetwork(null, "domain blocked by guard"))
-        assertEquals(UpdateNetworkKind.DNS,
+        assertEquals(UpdateNetworkKind.DNS_FAILURE,
             classifyUpdateNetwork(UnknownHostException("github.com"), null))
         assertEquals(UpdateNetworkKind.TCP_DROP,
             classifyUpdateNetwork(ConnectException("connection reset"), null))
-        assertEquals(UpdateNetworkKind.TLS,
+        assertEquals(UpdateNetworkKind.TLS_FAILURE,
             classifyUpdateNetwork(SSLException("handshake failed"), null))
         assertEquals(UpdateNetworkKind.SITE_DOWN_POSSIBLE,
             classifyUpdateNetwork(null, "source returned HTTP 503"))
-        assertEquals(UpdateNetworkKind.HTTP,
+        assertEquals(UpdateNetworkKind.HTTP_ERROR,
             classifyUpdateNetwork(null, "source returned HTTP 404"))
     }
 
