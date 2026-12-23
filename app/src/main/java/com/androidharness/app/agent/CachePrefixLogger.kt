@@ -1157,7 +1157,6 @@ object CachePrefixLogger {
             "headersOrder=${state(previous?.headersOrderHash.orEmpty(), current.headersOrderHash)}",
             "safety=${state(previous?.safetyHash.orEmpty(), current.safetyHash)}",
             "keyIdentity=${state(previous?.keyIdentityHash.orEmpty(), current.keyIdentityHash)}",
-            "safety=${state(previous?.safetyHash.orEmpty(), current.safetyHash)}",
             "retention=$retention",
         )
         if (previous != null && previous.sentAt > 0L) {
