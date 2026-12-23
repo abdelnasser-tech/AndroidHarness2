@@ -517,6 +517,7 @@
     <string name="ui_use_default_models">"ডিফল্ট · %1$s মডেল ব্যবহার করুন"</string>
     <string name="ui_use_default_no_chain">"ডিফল্ট ব্যবহার করুন · কোন চেইন নেই"</string>
     <string name="ui_your_message">"আপনার বার্তা"</string>
+    <string name="ui_assistant_message">"Assistant message"</string>
     <string name="ui_copy">"কপি"</string>
     <string name="ui_edit_message">"বার্তা সম্পাদনা করুন"</string>
     <string name="ui_retry_this_message">"এই বার্তাটি আবার চেষ্টা করবেন?"</string>

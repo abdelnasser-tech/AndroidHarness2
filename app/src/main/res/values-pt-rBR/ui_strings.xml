@@ -517,6 +517,7 @@
     <string name="ui_use_default_models">"Usar padrão · %1$s modelos"</string>
     <string name="ui_use_default_no_chain">"Usar padrão · Sem cadeia"</string>
     <string name="ui_your_message">"Sua mensagem"</string>
+    <string name="ui_assistant_message">"Assistant message"</string>
     <string name="ui_copy">"Copiar"</string>
     <string name="ui_edit_message">"Editar mensagem"</string>
     <string name="ui_retry_this_message">"Tentar esta mensagem novamente?"</string>

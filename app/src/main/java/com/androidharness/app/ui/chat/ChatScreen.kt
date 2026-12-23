@@ -2,7 +2,6 @@ package com.androidharness.app.ui.chat
 
 import com.androidharness.app.ui.theme.*
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
-import androidx.compose.ui.layout.layout
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.layout.widthIn
@@ -561,6 +560,7 @@ private fun ChatScreenContent(
     val quoteComposerFocus = com.androidharness.app.ui.LocalComposerFocus.current
     val clipboard = LocalClipboardManager.current
     var actionsMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var assistantActionsMessage by remember { mutableStateOf<ChatMessage?>(null) }
     // True when the pending confirm resends the editor sheet's draft rather than a plain retry.
     var confirmFromDraft by remember { mutableStateOf(false) }
     // Set while the retry choice (same model or another) is open; runs the chosen retry.
@@ -1015,8 +1015,7 @@ private fun ChatScreenContent(
         )
     }
 
-    // Long-press menu for YOUR messages (agent text is directly selectable,
-    // hold and drag; the system toolbar handles copy).
+    // Long-press menu for YOUR messages.
     actionsMessage?.let { msg ->
         AlertDialog(
             onDismissRequest = { actionsMessage = null },
@@ -1075,6 +1074,67 @@ private fun ChatScreenContent(
                         confirmRewindTurn = msg.turnId
                     }) { Text(uiContext.getString(R.string.ui_undo_file_changes_165)) }
                     TextButton(onClick = { actionsMessage = null }) { Text(uiContext.getString(R.string.settings_action_close)) }
+                }
+            },
+        )
+    }
+
+
+    // Long-press menu for assistant messages, matching the user dialog.
+    assistantActionsMessage?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { assistantActionsMessage = null },
+            title = { Text(uiContext.getString(R.string.ui_assistant_message)) },
+            text = {
+                Text(
+                    msg.text.let { if (it.length > 200) it.take(200) + "\u2026" else it },
+                    maxLines = 6,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(msg.text))
+                        assistantActionsMessage = null
+                    }) { Text(uiContext.getString(R.string.copy_message)) }
+                    TextButton(onClick = {
+                        val turnMessages = state.messages.filter { it.turnId != null && it.turnId == msg.turnId }.ifEmpty { listOf(msg) }
+                        val results = state.messages.filter { it.role == Role.TOOL && !it.toolCallId.isNullOrEmpty() }
+                            .associateBy { it.toolCallId!! }
+                        com.androidharness.app.ui.common.shareText(uiContext, uiContext.getString(R.string.copy_whole_turn),
+                            com.androidharness.app.core.CopyText.turn(turnMessages, results,
+                                com.androidharness.app.core.CopyText.Scope.WHOLE_TURN,
+                                com.androidharness.app.core.CopyText.Format.MARKDOWN, msg) { UserMessageContent.visibleText(it.text) })
+                        assistantActionsMessage = null
+                    }) { Text(uiContext.getString(R.string.copy_share_whole_turn)) }
+                    if (com.androidharness.app.core.ChatTurnActions.userMessageFor(state.messages, msg.turnId) != null) {
+                        TextButton(
+                            onClick = {
+                                assistantActionsMessage = null
+                                retryRequest = { model -> viewModel.regenerate(msg, model) }
+                            },
+                            enabled = !state.busy,
+                        ) { Text(uiContext.getString(R.string.ui_regenerate)) }
+                    }
+                    TextButton(
+                        onClick = {
+                            assistantActionsMessage = null
+                            confirmingDelete = msg
+                        },
+                        enabled = !state.busy,
+                    ) { Text(uiContext.getString(R.string.settings_action_delete),
+                        color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (msg.turnId in state.turnsWithCheckpoints) TextButton(onClick = {
+                        assistantActionsMessage = null
+                        confirmRewindTurn = msg.turnId
+                    }) { Text(uiContext.getString(R.string.ui_undo_file_changes_165)) }
+                    TextButton(onClick = { assistantActionsMessage = null }) { Text(uiContext.getString(R.string.settings_action_close)) }
                 }
             },
         )
@@ -1969,13 +2029,16 @@ private fun ChatScreenContent(
                     } else {
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize().glassViewportExtra(if (floatingGlass) glassComposerHeight else 0)
+                            modifier = Modifier.fillMaxSize()
                                 .recordHarnessGlassScene(glassScene,
                                     fadeTop = if (floatingGlass) with(density) { padding.calculateTopPadding().toPx() } else 0f,
                                     fadeBottom = if (floatingGlass) glassComposerHeight.toFloat() else 0f)
-                                // After the viewport growth so the blur layer covers the rows under
-                                // a floating composer, and inside the glass recording so the glass
-                                // shows the same smear as the list.
+                                // Inside the glass recording so the glass shows the same
+                                // smear as the list. The list is NOT grown under the
+                                // floating composer: content drawn below its layout
+                                // bounds is visible through the glass margins but
+                                // receives no touches, so long-pressing the bottom
+                                // of a long message there did nothing.
                                 .motionBlur(listState)
                                 .nestedScroll(userScrollObserver),
                             contentPadding = PaddingValues(
@@ -2247,7 +2310,8 @@ private fun ChatScreenContent(
                                                             attachedConceptJson = null
                                                             attachedResponseJson = ResponseAttachment(action.title, action.context).encode()
                                                             setComposerText(listOf(composerText.trim(), action.prompt).filter(String::isNotBlank).joinToString("\n\n"))
-                                                        }, onOpenUrl = { url -> webPreviewUrl = url; showWebPreview = true })
+                                                        }, onOpenUrl = { url -> webPreviewUrl = url; showWebPreview = true },
+                                                        onLongPress = if (isTurnRunning) null else ({ assistantActionsMessage = message }))
                                                 }
                                             }
                                             if (isTurnFinal && message.toolCalls.isEmpty() && !isTurnRunning) {
@@ -2368,6 +2432,7 @@ private fun ChatScreenContent(
                                                         webPreviewUrl = url
                                                         showWebPreview = true
                                                     },
+                                                    onLongPress = if (isTurnRunning) null else ({ assistantActionsMessage = message }),
                                                 )
                                                 if (state.conversation.sourceChatId != null &&
                                                     com.androidharness.app.data.isCodeHandoffGreeting(message.text)) {
@@ -3808,11 +3873,4 @@ private fun ChatLoadingSkeleton(modifier: Modifier = Modifier) {
             }
         }
     }
-}
-
-/** Draw the conversation underneath the floating composer while keeping its layout/touch bounds. */
-private fun Modifier.glassViewportExtra(extra: Int): Modifier = if (extra <= 0) this else layout { measurable, constraints ->
-    val growth = if (constraints.hasBoundedHeight) extra else 0
-    val child = measurable.measure(constraints.copy(minHeight = constraints.minHeight + growth, maxHeight = constraints.maxHeight + growth))
-    layout(child.width, child.height - growth) { child.placeRelative(0, 0) }
 }

@@ -517,6 +517,7 @@
     <string name="ui_use_default_models">"இயல்புநிலை · %1$s மாதிரிகளைப் பயன்படுத்தவும்"</string>
     <string name="ui_use_default_no_chain">"இயல்புநிலையைப் பயன்படுத்தவும் · சங்கிலி இல்லை"</string>
     <string name="ui_your_message">"உங்கள் செய்தி"</string>
+    <string name="ui_assistant_message">"Assistant message"</string>
     <string name="ui_copy">"நகலெடுக்கவும்"</string>
     <string name="ui_edit_message">"செய்தியைத் திருத்தவும்"</string>
     <string name="ui_retry_this_message">"இந்த செய்தியை மீண்டும் முயற்சிக்கவா?"</string>

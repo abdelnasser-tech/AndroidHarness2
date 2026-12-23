@@ -49,6 +49,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.changedToUpOrCanceled
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -194,6 +197,7 @@ internal fun AssistantText(
     modifier: Modifier = Modifier,
     onFollowUp: ((com.androidharness.app.core.response.RichResponse.FollowUp) -> Unit)? = null,
     chatImages: Map<String, com.androidharness.app.core.ImageRef>? = null,
+    onLongPress: (() -> Unit)? = null,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val primaryTarget = remember(text, streaming) {
@@ -208,7 +212,7 @@ internal fun AssistantText(
 
     val granular = LocalGranularColors.current
     val assistantBubble = granular.assistantBubble
-    Column(modifier = modifier.then(
+    Column(modifier = modifier.messageLongPress(if (streaming) null else onLongPress).then(
         // Assistant text is un-bubbled by default; an explicit override opts
         // into a bubble surface with padding, unset renders exactly as before.
         if (assistantBubble != null) Modifier.background(assistantBubble, RoundedCornerShape(18.dp))
@@ -358,3 +362,47 @@ internal fun RewindButton(
         }
     }
 }
+
+/**
+ * Long-press for a whole assistant message, observed in the Initial pass
+ * so taps still reach links, code-block buttons and text selection
+ * underneath: nothing is consumed until the long-press timeout passes
+ * with the finger still down and inside touch slop (a scroll drag
+ * cancels it). MarkdownText's own tap detector otherwise swallows the
+ * long press and selection never starts, so holding an assistant
+ * message did nothing at all.
+ */
+private fun Modifier.messageLongPress(onLongPress: (() -> Unit)?): Modifier =
+    if (onLongPress == null) this else this.then(
+        Modifier.pointerInput(onLongPress) {
+            awaitPointerEventScope {
+                while (true) {
+                    val down = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        .changes.firstOrNull { it.changedToDown() } ?: continue
+                    var cancelled = false
+                    val held = kotlinx.coroutines.withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                        while (true) {
+                            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id }
+                            if (change == null || change.changedToUpOrCanceled() ||
+                                (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                            ) {
+                                cancelled = true
+                                break
+                            }
+                        }
+                    }
+                    if (held == null && !cancelled) {
+                        onLongPress()
+                        // Swallow the rest of this gesture so the release
+                        // does not also tap a link or button underneath.
+                        while (true) {
+                            val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                            event.changes.forEach { it.consume() }
+                            if (event.changes.all { it.changedToUpOrCanceled() }) break
+                        }
+                    }
+                }
+            }
+        },
+    )
