@@ -739,50 +739,7 @@ class AgentEngine(
             return messages.isNotEmpty()
         }
 
-        // Process death while ask_user was pending: the assistant tool
-        // call is persisted with no tool result. Rebuild the same card
-        // from that call and wait for the answer before any new request,
-        // so restart preserves the pending question instead of dropping it.
-        run {
-            val lastAssistant = working.lastOrNull { it.role == Role.ASSISTANT && it.toolCalls.isNotEmpty() }
-            val answeredIds = working.filter { it.role == Role.TOOL }.mapNotNull { it.toolCallId }.toSet()
-            val pendingCall = lastAssistant?.toolCalls?.lastOrNull {
-                it.name == "ask_user" && it.id !in answeredIds
-            }
-            val args = pendingCall?.let {
-                runCatching { json.parseToJsonElement(it.argumentsJson).jsonObject }.getOrNull()
-            }
-            val rawQuestion = args?.let { a ->
-                a["question"]?.jsonPrimitive?.contentOrNull
-                    ?: a["text"]?.jsonPrimitive?.contentOrNull
-                    ?: a["query"]?.jsonPrimitive?.contentOrNull
-            }?.takeIf { it.isNotBlank() }
-            if (pendingCall != null && rawQuestion != null && args != null) {
-                val rich = AskUserOptions.parseRich(args["options"]).take(8)
-                val multi = (args["multi_select"] as? kotlinx.serialization.json.JsonPrimitive)
-                    ?.contentOrNull == "true"
-                val named = AskUserOptions.parse(args["recommended"]) +
-                    rich.mapIndexedNotNull { i, o -> if (o.recommended) (i + 1).toString() else null }
-                val choices = QuestionAutoContinue.resolve(rich.map { it.label }, named, multi)
-                val request = QuestionRequest(
-                    pendingCall.id, rawQuestion, choices.labels,
-                    multiSelect = multi, recommended = choices.recommended,
-                    descriptions = rich.map { it.description },
-                )
-                emit(AgentEvent.QuestionNeeded(request))
-                val rawAnswer = request.response.await()
-                val answer = rawAnswer.split("; ").joinToString("; ") { part ->
-                    val index = choices.labels.indexOf(part.trim())
-                    val description = rich.getOrNull(index)?.description
-                    if (index >= 0 && !description.isNullOrBlank()) "$part - $description" else part
-                }
-                val result = ToolResult(true,
-                    if (request.autoAnswered) QuestionAutoContinue.toolResult(answer)
-                    else "The user answered: $answer")
-                working += toolMessage(pendingCall, result)
-                emit(AgentEvent.ToolFinished(pendingCall.id, result))
-            }
-        }
+        resumePendingQuestion(working) { emit(it) }
         // Set once the model sends the file block marker without the block; later rounds use plain writes.
         var fileBlocksDeclined = false
         while (true) {
@@ -2592,6 +2549,57 @@ class AgentEngine(
             "Loop guard stopped this turn after repeated no-progress rounds. " + nextNote +
                 " Summarize from evidence above or retry with a changed strategy."))
         return Triple(nextStage, nextNote, verdict.blockTodoWrite && nextStage == LoopGuardStage.STEER)
+    }
+
+    /** Rebuild a pending ask_user card after process death; see call site. */
+    private suspend fun resumePendingQuestion(
+        working: MutableList<ChatMessage>,
+        emit: suspend (AgentEvent) -> Unit,
+    ) {
+    // Process death while ask_user was pending: the assistant tool
+    // call is persisted with no tool result. Rebuild the same card
+    // from that call and wait for the answer before any new request,
+    // so restart preserves the pending question instead of dropping it.
+    run {
+        val lastAssistant = working.lastOrNull { it.role == Role.ASSISTANT && it.toolCalls.isNotEmpty() }
+        val answeredIds = working.filter { it.role == Role.TOOL }.mapNotNull { it.toolCallId }.toSet()
+        val pendingCall = lastAssistant?.toolCalls?.lastOrNull {
+            it.name == "ask_user" && it.id !in answeredIds
+        }
+        val args = pendingCall?.let {
+            runCatching { json.parseToJsonElement(it.argumentsJson).jsonObject }.getOrNull()
+        }
+        val rawQuestion = args?.let { a ->
+            a["question"]?.jsonPrimitive?.contentOrNull
+                ?: a["text"]?.jsonPrimitive?.contentOrNull
+                ?: a["query"]?.jsonPrimitive?.contentOrNull
+        }?.takeIf { it.isNotBlank() }
+        if (pendingCall != null && rawQuestion != null && args != null) {
+            val rich = AskUserOptions.parseRich(args["options"]).take(8)
+            val multi = (args["multi_select"] as? kotlinx.serialization.json.JsonPrimitive)
+                ?.contentOrNull == "true"
+            val named = AskUserOptions.parse(args["recommended"]) +
+                rich.mapIndexedNotNull { i, o -> if (o.recommended) (i + 1).toString() else null }
+            val choices = QuestionAutoContinue.resolve(rich.map { it.label }, named, multi)
+            val request = QuestionRequest(
+                pendingCall.id, rawQuestion, choices.labels,
+                multiSelect = multi, recommended = choices.recommended,
+                descriptions = rich.map { it.description },
+            )
+            emit(AgentEvent.QuestionNeeded(request))
+            val rawAnswer = request.response.await()
+            val answer = rawAnswer.split("; ").joinToString("; ") { part ->
+                val index = choices.labels.indexOf(part.trim())
+                val description = rich.getOrNull(index)?.description
+                if (index >= 0 && !description.isNullOrBlank()) "$part - $description" else part
+            }
+            val result = ToolResult(true,
+                if (request.autoAnswered) QuestionAutoContinue.toolResult(answer)
+                else "The user answered: $answer")
+            working += toolMessage(pendingCall, result)
+            emit(AgentEvent.ToolFinished(pendingCall.id, result))
+        }
+    }
     }
 
     private fun toolMessage(call: ToolCallData, result: ToolResult) = ChatMessage(
