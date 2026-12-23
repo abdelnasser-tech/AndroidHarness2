@@ -54,7 +54,10 @@ class CacheKeepaliveTest {
         assertEquals(24, CacheKeepalivePolicy.maxPings(99))
         assertTrue(CacheKeepalivePolicy.shouldContinue(11, 12, 0L, 1_000L, 0.02, 0.002))
         assertFalse(CacheKeepalivePolicy.shouldContinue(12, 12, 0L, 1_000L, 0.02, 0.002))
-        assertFalse(CacheKeepalivePolicy.shouldContinue(1, 12, 0L, CacheKeepalivePolicy.MAX_DURATION_MS, 0.0, 0.002))
+        // 36 pings at a 10 minute interval land the last ping exactly on
+        // the 6 hour boundary; that ping is inside the cap.
+        assertTrue(CacheKeepalivePolicy.shouldContinue(35, 36, 0L, CacheKeepalivePolicy.MAX_DURATION_MS, 0.0, 0.002))
+        assertFalse(CacheKeepalivePolicy.shouldContinue(1, 12, 0L, CacheKeepalivePolicy.MAX_DURATION_MS + 1, 0.0, 0.002))
         assertFalse(CacheKeepalivePolicy.shouldContinue(1, 12, 0L, 1_000L, 0.049, 0.002))
         val economics = CacheKeepalivePolicy.economics("muse-ember-1.1", 850_183)!!
         assertEquals(0.0433, CacheKeepalivePolicy.maxTotalCostUsd(economics), 0.0002)
@@ -272,5 +275,52 @@ class CacheKeepaliveTest {
             RequestOptions(thinking = ThinkingLevel.HIGH),
         )
         assertEquals("auto", nonMeta["reasoning"]!!.jsonObject["summary"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `next ping is anchored to last activity not restart time`() {
+        val last = 1_000_000L
+        assertEquals(8 * 60_000L, keepaliveDelayMs(last, 10, last + 2 * 60_000L))
+        assertEquals(0L, keepaliveDelayMs(last, 10, last + 10 * 60_000L))
+        assertEquals(0L, keepaliveDelayMs(last, 10, last + 60 * 60_000L))
+        // Invalid intervals fall back to the existing 10 minute option.
+        assertEquals(10 * 60_000L, keepaliveDelayMs(last, 11, last))
+    }
+
+    @Test
+    fun `multi chat coverage picks largest then most recent within cap`() {
+        val selected = selectKeepaliveSessions(listOf(
+            Triple("small-recent", 150_000, 9_000L),
+            Triple("largest", 900_000, 1_000L),
+            Triple("middle-old", 500_000, 2_000L),
+            Triple("middle-recent", 500_000, 8_000L),
+            Triple("tiny", 100_000, 10_000L),
+        ))
+        assertEquals(listOf("largest", "middle-recent", "middle-old"), selected)
+        assertEquals(3, CacheKeepalivePolicy.MAX_COVERED_CHATS)
+        assertEquals(0.15, CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD, 0.0)
+    }
+
+    @Test
+    fun `durable record state survives process recreation shape`() {
+        val record = KeepaliveRecord(
+            sessionId = "session", generation = "generation", state = "scheduled",
+            model = "muse-ember-1.1", providerId = "meta",
+            baseUrl = "https://api.meta.ai/v1", protocol = "OPENAI_COMPAT",
+            keyId = "key-one", keySlot = 1, keyHash = "hash",
+            exactOptions = true, chat = true, systemHash = "system",
+            toolsHash = "tools", messageHashes = "a,b", wireMessageHashes = "c,d",
+            capturedAt = 1_000L, lastMainAt = 2_000L, startedAt = 2_000L,
+            contextTokens = 489_137, pingsSent = 4, lastPingAt = 3_000L,
+            lastInputTokens = 489_137, lastCachedTokens = 489_137,
+            lastCostUsd = 0.0011, totalCostUsd = 0.0044, nextPingAt = 603_000L,
+            detail = "waiting for idle interval",
+        )
+        val restored = record.copy()
+        assertEquals(record, restored)
+        assertEquals("scheduled", restored.state)
+        assertEquals(603_000L, restored.nextPingAt)
+        assertEquals("c,d", restored.wireMessageHashes)
+        assertEquals(100.0, restored.status().lastHitPercent, 0.0)
     }
 }

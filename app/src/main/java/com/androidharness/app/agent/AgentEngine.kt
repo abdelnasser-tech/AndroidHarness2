@@ -59,6 +59,7 @@ internal fun cacheDiagnosticsFor(
     options: RequestOptions,
     inputTokens: Int,
     firstDiff: String? = null,
+    identityDetail: String? = null,
 ): com.androidharness.app.llm.CacheDiagnostics {
     val api = if (config.type == com.androidharness.app.llm.ProviderType.OPENAI_RESPONSES) "responses" else "chat"
     val outputPrice = com.androidharness.app.llm.ModelsDev.exactCachePrices(config.baseUrl, config.model)?.output
@@ -73,6 +74,7 @@ internal fun cacheDiagnosticsFor(
         downgradeLevel = com.androidharness.app.llm.PromptCachePolicy
             .effectiveCacheStrip(config, options),
         attemptKind = com.androidharness.app.llm.CacheDiagnostics.attemptKind(options.debugAttempt),
+        identityDetail = identityDetail,
     ).sanitized()
 }
 
@@ -391,6 +393,20 @@ class AgentEngine(
     private val prefixSnapshotDir: java.io.File? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+
+    /** Bounded keepalive timing detail for cache identity proof, installed by AppContainer. */
+    @Volatile var cacheKeepaliveDiagnostic: ((String) -> String?)? = null
+
+    private fun requestIdentity(
+        sessionId: String,
+        config: ProviderConfig,
+        options: RequestOptions,
+    ): CachePrefixLogger.RequestIdentity = CachePrefixLogger.RequestIdentity(
+        headersHash = com.androidharness.app.llm.PromptCachePolicy.headersHash(config),
+        retentionSent = com.androidharness.app.llm.PromptCachePolicy.retentionSent(config, options),
+        stripLevel = com.androidharness.app.llm.PromptCachePolicy.effectiveCacheStrip(config, options),
+        extraDetail = runCatching { cacheKeepaliveDiagnostic?.invoke(sessionId) }.getOrNull(),
+    )
 
     /** The latest request per chat, for side questions that reuse its cached prefix. */
     val sideContexts = SideContexts()
@@ -840,7 +856,8 @@ class AgentEngine(
                 identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
                 changeLabel = hygieneLabel,
                 hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
-                    config, requestOptions, requestSystemPrompt))
+                    config, requestOptions, requestSystemPrompt),
+                identityInputs = requestIdentity(sessionId, config, requestOptions))
             val prefixDiff = pendingPrefix.label
             runContext.stopRequested.get()?.let { reason ->
                 emit(AgentEvent.Notice("A plugin hook stopped the run: $reason"))
@@ -872,7 +889,8 @@ class AgentEngine(
                         "compaction", compactionStep.imageEvictionLabel)
                         .joinToString("+"),
                     hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
-                        config, requestOptions, requestSystemPrompt))
+                        config, requestOptions, requestSystemPrompt),
+                    identityInputs = requestIdentity(sessionId, config, requestOptions))
             }
             budget.settle()
 
@@ -1006,6 +1024,7 @@ class AgentEngine(
                             successfulKeySlot = event.keySlot
                         }
                         CachePrefixLogger.recordUsage(sessionId, event.cachedInputTokens, event.inputTokens)
+                        CachePrefixLogger.recordSuccessfulKey(sessionId, event.keyId, event.keySlot)
                         // Anchor later estimates to this counted request and
                         // learn the chars-per-token ratio for this model.
                         if (event.inputTokens > 0 && pendingRequestChars > 0) {
@@ -1032,7 +1051,8 @@ class AgentEngine(
                                 providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(config.baseUrl),
                                 cachePrices = if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(config.id)) null else com.androidharness.app.llm.ModelsDev.exactCachePrices(config.baseUrl, config.model),
                                 diagnostics = cacheDiagnosticsFor(config, requestOptions, event.inputTokens,
-                                    pendingPrefix.label),
+                                    pendingPrefix.label,
+                                    pendingPrefix.identityDetailWithKey(event.keyId, event.keySlot)),
                             )
                         )
                     }
@@ -1120,7 +1140,8 @@ class AgentEngine(
                     identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
                     changeLabel = "imageEvicted",
                     hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
-                        config, requestOptions, requestSystemPrompt))
+                        config, requestOptions, requestSystemPrompt),
+                    identityInputs = requestIdentity(sessionId, config, requestOptions))
                 failure = requestRound(allowRetries = !managedFallback)
             }
 

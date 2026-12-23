@@ -348,6 +348,19 @@ internal object PromptCachePolicy {
      * hash identically; a summary or retention setting the endpoint
      * never sends does not move the hash.
      */
+    /** True when the effective wire request actually carries a cache-lifetime field. */
+    fun retentionSent(config: ProviderConfig, options: RequestOptions): Boolean =
+        effectiveCacheStrip(config, options) < 1 && wantsRetention(options) &&
+            (supportsMetaCacheFields(config.type, config.baseUrl) ||
+                sendsOpenAiCacheLifetime(config.type, config.baseUrl, config.model, options.copy(cacheStrip = 0)))
+
+    /** Hash-only provider header identity; header names/values never persist. */
+    fun headersHash(config: ProviderConfig): String = diagnosticHash(
+        "headers",
+        config.headers.filter { it.enabled }.sortedBy { it.name.lowercase() }
+            .joinToString("\u0000") { it.name.lowercase() + "=" + sha256Hex(it.value) },
+    )
+
     fun diagnosticHashes(
         config: ProviderConfig,
         options: RequestOptions,

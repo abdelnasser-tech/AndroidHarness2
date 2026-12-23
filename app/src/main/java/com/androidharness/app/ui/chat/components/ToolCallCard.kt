@@ -98,6 +98,9 @@ internal fun ToolCallCard(
     onWatchBrowser: ((String?) -> Unit)? = null,
     browserTarget: String? = null,
     packageProgress: com.androidharness.app.data.env.PackageInstallStatus? = null,
+    /** Forwarded only so nested reasoning keeps the Thoughts setting and identity. */
+    autoExpand: Boolean = false,
+    stateKeyPrefix: String = "tool",
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     if (call.name == "pkg_install" || call.name == com.androidharness.app.tools.AndroidSdkInstallTool.NAME) {
@@ -389,6 +392,7 @@ internal fun TurnActivityCard(
     browserTargets: Map<String, String> = emptyMap(),
     /** Negation of keep-thinking-collapsed, forwarded to reasoning inside the receipt. */
     autoExpand: Boolean = false,
+    stateKeyPrefix: String = "receipt",
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     if (activity.isEmpty()) return
@@ -463,10 +467,12 @@ internal fun TurnActivityCard(
                     when (row) {
                         is ActivityRow.Thinking -> ThinkingBlock(row.message.thinking,
                             thinkingMs = row.message.thinkingMs, reasoningTokens = row.message.generation.reasoningTokens, format = row.message.generation.state?.format, activityCalls = row.message.toolCalls, activityResults = results,
-                            autoExpand = autoExpand)
+                            autoExpand = autoExpand,
+                            stateKey = "$stateKeyPrefix:receipt:thought:${row.message.id ?: row.key}")
                         is ActivityRow.Text -> Box(Modifier.padding(horizontal = 8.dp)) { AssistantText(row.text) }
                         is ActivityRow.Explore -> ExploreGroupCard(row.group, results, emptySet(), live = false, onOpenFile = onOpenFile,
-                            onWatchBrowser = onWatchBrowser, browserTargets = browserTargets, autoExpand = autoExpand)
+                            onWatchBrowser = onWatchBrowser, browserTargets = browserTargets, autoExpand = autoExpand,
+                            stateKeyPrefix = "$stateKeyPrefix:receipt")
                         is ActivityRow.Tool -> ToolCallCard(
                             call = row.call,
                             result = results[row.call.id],
@@ -475,6 +481,8 @@ internal fun TurnActivityCard(
                             showLiveCode = showLiveCode,
                             onWatchBrowser = onWatchBrowser,
                             browserTarget = browserTargets[row.call.id],
+                            autoExpand = autoExpand,
+                            stateKeyPrefix = "$stateKeyPrefix:receipt",
                         )
                     }
                 }

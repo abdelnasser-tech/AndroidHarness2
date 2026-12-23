@@ -118,6 +118,13 @@ internal fun cacheExplanationWithPeriod(text: String): String =
     if (text.endsWith(".")) text else "$text."
 
 internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): String? {
+    val reason = cacheMissReasonCore(row, force) ?: return null
+    val identity = row.cacheIdentity?.takeIf { it.isNotBlank() } ?: return reason
+    val lowOrCold = row.cachedTokens * 100 < row.inputTokens * 90
+    return if (lowOrCold) "$reason Identity: $identity." else reason
+}
+
+private fun cacheMissReasonCore(row: UsageEventEntity, force: Boolean = false): String? {
     if (!validCacheUsage(row)) return null
     if (!force && row.cachedTokens * 100 >= row.inputTokens * 90) return null
     // Composite labels match by component, never by whole string: a
@@ -139,7 +146,7 @@ internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): Str
     // the prefix diff alone cannot see. The strip component phrase is
     // then redundant and drops out in favor of the level sentence.
     val stripReason = if (label == null) mainStripReason(row) else null
-    val base = componentPhrases(components, suppressStrip = stripReason != null, highHit = highHit)
+    val base = componentPhrases(components, suppressStrip = stripReason != null, highHit = highHit, row = row)
     val withStrip = when {
         base == null -> stripReason
         stripReason == null -> base
@@ -244,6 +251,7 @@ private fun compactionMissReason(
         components.filter { it !in CacheDiagnostics.COMPACTION_LABELS && it != "none" },
         suppressStrip = row.downgradeLevel >= 1,
         highHit = highHit,
+        row = row,
     )
     return if (underlying == null) headline
     else "$headline Also: ${underlying.replaceFirstChar { it.lowercase() }}."
@@ -254,8 +262,9 @@ private fun componentPhrases(
     components: List<String>,
     suppressStrip: Boolean,
     highHit: Boolean = false,
+    row: UsageEventEntity? = null,
 ): String? {
-    val phrases = components.mapNotNull { componentPhrase(it, components, suppressStrip, highHit) }
+    val phrases = components.mapNotNull { componentPhrase(it, components, suppressStrip, highHit, row) }
     if (phrases.isEmpty()) return null
     return phrases.mapIndexed { index, phrase ->
         if (index == 0) phrase else phrase.replaceFirstChar { it.lowercase() }
@@ -291,11 +300,27 @@ private fun imageEvictionPhrase(component: String): String {
         "evicted ${fields[6]}, boundary msg[${fields[7]}]; $fold"
 }
 
+private fun appendPhrase(added: String?, row: UsageEventEntity?): String {
+    val suffix = added?.let { " (+$it)" }.orEmpty()
+    return when {
+        row != null && row.cachedTokens <= 0L ->
+            "Only new messages were appended$suffix, but the whole prefix missed: " +
+                "0 cached cannot be explained by the new batch or cache-block rounding"
+        row != null && row.cachedTokens * 100 < row.inputTokens * 90 ->
+            "Only new messages were appended$suffix, but the cached share fell short " +
+                "of the prior prefix, so part of the old prefix also missed"
+        else ->
+            "Only new messages were appended$suffix; the uncached share is that new " +
+                "output and tool results, plus cache-block rounding at the tail"
+    }
+}
+
 private fun componentPhrase(
     component: String,
     components: List<String>,
     suppressStrip: Boolean,
     highHit: Boolean = false,
+    row: UsageEventEntity? = null,
 ): String? {
     val counts = Regex("""\((\d+)->(\d+)\)""").find(component)
     val from = counts?.groupValues?.get(1)
@@ -311,9 +336,9 @@ private fun componentPhrase(
             highHit ->
                 "First request since app restart, prefix unchanged"
             components.size > 1 && "none" !in components ->
-                "First request since app restart, likely idle eviction or cold routing"
+                "First request since app restart; provider expiry or cold routing is possible, and the identity proof below names any changed component"
             else ->
-                "First request since app restart, prefix unchanged, likely idle eviction or cold routing"
+                "First request since app restart with an append-only prefix; if the identity proof is all same, the miss was provider-side expiry or routing, otherwise the changed component is named there"
         }
         component == "firstRequestProviderSwitch" ->
             if (highHit) {
@@ -361,20 +386,29 @@ private fun componentPhrase(
                 "History message count changed ($from->$to)"
             else -> null
         }
-        component == "none" ->
-            // A wrapper already states the stable prefix; alone, the
-            // uncached share is the new tail and block rounding.
-            if (components.any { it in CacheDiagnostics.FIRST_REQUEST_LABELS }) null
-            else "Prefix identical; the uncached share is the new tail and provider cache-block rounding, not a history rewrite"
-        component == "append" ->
-            "Only new messages were appended; the uncached share is that new output and tool results, plus cache-block rounding at the tail"
+        component == "none" -> when {
+            // A wrapper already states the stable prefix.
+            components.any { it in CacheDiagnostics.FIRST_REQUEST_LABELS } -> null
+            row != null && row.cachedTokens <= 0L ->
+                "Prefix identical, but the whole prefix missed: 0 cached cannot be explained by the new tail or cache-block rounding"
+            row != null && row.cachedTokens * 100 < row.inputTokens * 90 ->
+                "Prefix identical, but the cached share fell short of the prior prefix, so part of the old prefix also missed"
+            else ->
+                "Prefix identical; the uncached share is the new tail and provider cache-block rounding, not a history rewrite"
+        }
+        component == "append" -> appendPhrase(null, row)
         component.startsWith("append(+") -> {
             val added = component.removePrefix("append(+").removeSuffix(")")
-            "Only new messages were appended (+$added); the uncached share is that new " +
-                "output and tool results, plus cache-block rounding at the tail"
+            appendPhrase(added, row)
         }
-        component.contains("(tail)") ->
-            "Only the new tail changed; the uncached share is the new tail and cache-block rounding"
+        component.contains("(tail)") -> when {
+            row != null && row.cachedTokens <= 0L ->
+                "Only the new tail changed, but the whole prefix missed: 0 cached cannot be explained by the tail or cache-block rounding"
+            row != null && row.cachedTokens * 100 < row.inputTokens * 90 ->
+                "Only the new tail changed, but part of the prior prefix also missed"
+            else ->
+                "Only the new tail changed; the uncached share is the new tail and cache-block rounding"
+        }
         component.startsWith("msg[") ->
             "History changed at $component"
         component == "params" ->
@@ -441,9 +475,15 @@ internal fun cacheRequestDetailLine(row: UsageEventEntity): String? {
         "cached (${d.percentLabel} this request) · ${cacheTokenCount(d.notCached)} not cached: " +
         "${cacheTokenCount(d.uncached)} uncached, ${cacheTokenCount(d.cacheWrite)} cache write"
     val appended = d.appendedMessages ?: return base
-    return base + " · appended +$appended messages; appended tokens are not reported " +
-        "separately, so the uncached count is the new-batch proxy (new output and " +
-        "tool results, plus cache-block rounding at the tail)"
+    return when {
+        d.cached <= 0L -> base + " · appended +$appended messages; whole prefix missed, " +
+            "so the uncached count is not a new-batch proxy"
+        d.cached * 100 < d.totalInput * 90 -> base + " · appended +$appended messages; " +
+            "appended tokens are not reported separately, and part of the prior prefix missed"
+        else -> base + " · appended +$appended messages; appended tokens are not reported " +
+            "separately, so the uncached count is the new-batch proxy (new output and " +
+            "tool results, plus cache-block rounding at the tail)"
+    }
 }
 
 

@@ -23,10 +23,10 @@ import kotlinx.coroutines.flow.takeWhile
  * no session id or key value is ever written.
  *
  * Rotation off keeps the old contract: start at the first enabled key,
- * fail over on rejection, learn nothing. Meta is unchanged: rotation
- * is suppressed above one enabled key to protect prompt-cache locality
- * (start at the first key, failover still tries the rest) and nothing
- * is learned or persisted for Meta scopes.
+ * fail over on rejection, learn nothing. Meta rotation is suppressed
+ * above one enabled key to protect prompt-cache locality: an unknown
+ * scope starts at the first key, failover still tries the rest, and the
+ * successful key is learned per scope without a TTL.
  *
  * Recovery is bounded and stops as soon as any answer/tool output exists.
  */
@@ -60,20 +60,31 @@ class RotatingKeyProvider(
         }
         // Learn even with a single enabled key, so adding a second key
         // later does not move existing sessions off the key that warmed
-        // their cache. Meta never learns: its start key stays the first
-        // enabled key exactly as before.
+        // their cache.
         val meta = PromptCachePolicy.isMeta(config.baseUrl) ||
             PromptCachePolicy.isMetaMessages(config.baseUrl)
         val sticky = pool.rotate && !meta
         val scope = if (sticky) stickyScope(config, systemPrompt, options) else null
-        // Meta: no rotation, but a failover success is learned for 6h so
-        // a dead slot 0 is not retried first on every request forever.
+        // Meta: no rotation. The successful key is learned per session
+        // scope without a TTL so a failover-warmed account scope is not
+        // abandoned after 6h or a restart, which would send the exact
+        // prefix cold on slot 0. Per-scope learning also stops one chat's
+        // failover key from moving another chat off its own warm key.
+        // The old provider-wide learned key is a one-time fallback only.
         val metaScope = if (meta && pool.rotate && enabled.size > 1)
+            "metakey|" + sha256Hex(listOf(
+                config.id, canonicalEndpoint(config.baseUrl), config.type.name,
+                config.model, PromptCachePolicy.routingClass(options),
+                PromptCachePolicy.effectiveSessionKey(options, systemPrompt, config.model),
+            ).joinToString("\u0000")) else null
+        val legacyMetaScope = if (metaScope != null)
             "metakey|" + sha256Hex(config.id + "\u0000" + canonicalEndpoint(config.baseUrl)) else null
         val start = when {
             scope != null -> stickyStart(scope, enabled)
             metaScope != null -> enabled.indexOfFirst {
-                it.id == CacheStateStore.getFresh(metaScope, META_KEY_TTL_MS)
+                it.id == CacheStateStore.get(metaScope)
+            }.takeIf { it >= 0 } ?: enabled.indexOfFirst {
+                it.id == legacyMetaScope?.let { CacheStateStore.get(it) }
             }.takeIf { it >= 0 } ?: 0
             else -> 0
         }
@@ -122,7 +133,7 @@ class RotatingKeyProvider(
                 // Failover success is learned exactly the same way, so a
                 // rejected starter is not retried first next turn.
                 if (scope != null) learnSticky(scope, config, key.id)
-                if (metaScope != null && attempt > 0) CacheStateStore.put(metaScope, key.id)
+                if (metaScope != null) CacheStateStore.put(metaScope, key.id)
                 return@flow
             }
             val canRotate = rejected.code in setOf(401, 402, 403, 429) ||
@@ -138,7 +149,6 @@ class RotatingKeyProvider(
     }
 
     companion object {
-        internal const val META_KEY_TTL_MS = 6L * 60 * 60 * 1000
         @Volatile var pools: suspend (ProviderConfig) -> ProviderKeyPool? = { null }
 
         /**

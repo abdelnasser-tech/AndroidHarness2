@@ -541,7 +541,7 @@ private fun SessionEntity.toBackup(
     usage = usage.map {
         BackupUsage(it.providerName, it.model, it.inputTokens, it.outputTokens, it.cachedTokens, it.cacheWriteTokens,
             it.createdAt, it.turnId, it.cacheReported, it.inputPrice, it.cacheReadPrice, it.cacheWritePrice,
-            it.protocol, it.cacheClass, it.firstDiff, it.outputPrice, it.downgradeLevel, it.attemptKind)
+            it.protocol, it.cacheClass, it.firstDiff, it.outputPrice, it.downgradeLevel, it.attemptKind, it.cacheIdentity)
     },
     answerVersions = versions.map { BackupAnswerVersion(it.id, it.groupKey, it.messagesJson, it.createdAt) },
     savedAnswers = saved.map { BackupSavedAnswer(it.messageId, it.text, it.answeredAt, it.savedAt) },
@@ -592,7 +592,7 @@ private fun BackupMessage.toEntity(sessionId: String) = MessageEntity(
 
 private fun BackupUsage.toEntity(sessionId: String): UsageEventEntity {
     val diag = com.androidharness.app.llm.CacheDiagnostics(
-        protocol, cacheClass, firstDiff, outputPrice, downgradeLevel, attemptKind,
+        protocol, cacheClass, firstDiff, outputPrice, downgradeLevel, attemptKind, cacheIdentity,
     ).sanitized()
     return UsageEventEntity(
     sessionId = sessionId,
@@ -614,5 +614,6 @@ private fun BackupUsage.toEntity(sessionId: String): UsageEventEntity {
     outputPrice = diag.outputPrice,
     downgradeLevel = diag.downgradeLevel,
     attemptKind = diag.attemptKind,
+    cacheIdentity = diag.identityDetail,
 )
 }

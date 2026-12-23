@@ -640,6 +640,7 @@ class SessionRepository(
                 outputPrice = diag?.outputPrice ?: cachePrices?.output?.takeIf { it.isFinite() && it >= 0 },
                 downgradeLevel = diag?.downgradeLevel ?: 0,
                 attemptKind = diag?.attemptKind,
+                cacheIdentity = diag?.identityDetail,
                 createdAt = System.currentTimeMillis(),
             )
         )

@@ -333,7 +333,7 @@ class RunManager(
         releaseKeepalive = ::releaseKeepalive,
     )
     /** Cache keepalive hooks installed by AppContainer after construction. */
-    @Volatile var cacheKeepaliveCancel: ((String) -> Unit)? = null
+    @Volatile var cacheKeepaliveCancel: ((String, String?) -> Unit)? = null
     @Volatile var cacheKeepaliveSchedule: (suspend (String, ProviderConfig, Int) -> Unit)? = null
     private val mainRunningSessionIds = MutableStateFlow<Set<String>>(emptySet())
     val runningSessionIds = MutableStateFlow<Set<String>>(emptySet())
@@ -526,7 +526,7 @@ class RunManager(
             projectId = workspace.currentProjectOnce().id,
         )
         if (onlyIfIdle && isRunning(sid)) throw RunBusyException()
-        cacheKeepaliveCancel?.invoke("new user turn")
+        cacheKeepaliveCancel?.invoke("new user turn", sid)
         if (!subagentContinuation) {
             stoppedSubagentSessions.remove(sid)
             subagentFollowUps.remove(sid)?.cancel()

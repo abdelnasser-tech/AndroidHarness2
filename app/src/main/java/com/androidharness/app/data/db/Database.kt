@@ -221,6 +221,8 @@ data class UsageEventEntity(
     val outputPrice: Double? = null,
     @ColumnInfo(defaultValue = "0") val downgradeLevel: Int = 0,
     val attemptKind: String? = null,
+    /** Bounded identity proof (v32); see CacheDiagnostics.identityDetail. */
+    val cacheIdentity: String? = null,
 )
 
 /** Per-file line-change stats from one editing tool call, "+N −M" chips in chat. */
@@ -927,13 +929,19 @@ interface HarnessDao {
         ChatAnswerVersionEntity::class,
         SavedAnswerEntity::class,
     ],
-    version = 31,
+    version = 32,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): HarnessDao
 
     companion object {
+        /** Additive only: bounded cache identity proof on usage rows. */
+        val MIGRATION_31_32 = object : androidx.room.migration.Migration(31, 32) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE usage_events ADD COLUMN cacheIdentity TEXT")
+            }
+        }
         /**
          * Additive only: one nullable column freezing the retained
          * tail boundary message id at compaction commit. Legacy rows

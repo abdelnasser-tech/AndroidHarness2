@@ -23,6 +23,12 @@ data class CacheDiagnostics(
     val downgradeLevel: Int = 0,
     /** first, retry, or fallback: how this send relates to the turn's first send. */
     val attemptKind: String? = null,
+    /**
+     * Bounded same/changed/unknown identity proof versus the last sent
+     * main request, plus idle and keepalive timing. Semicolon fields from
+     * a fixed vocabulary only; see [sanitizeIdentityDetail].
+     */
+    val identityDetail: String? = null,
 ) {
     /**
      * Hash-only identity of the request parameters, the effective cache
@@ -58,6 +64,7 @@ data class CacheDiagnostics(
         outputPrice = outputPrice?.takeIf { it.isFinite() && it >= 0 },
         downgradeLevel = downgradeLevel.coerceIn(0, 3),
         attemptKind = attemptKind?.takeIf { it in ATTEMPT_KINDS },
+        identityDetail = sanitizeIdentityDetail(identityDetail),
     )
 
     companion object {
@@ -217,6 +224,35 @@ data class CacheDiagnostics(
             digest.update(0)
             digest.update(systemPrompt.toByteArray(Charsets.UTF_8))
             return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        private val IDENTITY_FIELDS = setOf(
+            "system", "tools", "history", "tail", "images", "params", "routingKey",
+            "strip", "wire", "endpoint", "model", "headers", "keyIdentity",
+            "retention", "idleMin", "lastMainAgeMin", "processAgeMin",
+            "appVersion", "keepaliveState", "keepalivePings", "keepaliveLastAgeMin",
+            "keepaliveLastHit", "keepaliveLastCost", "keepaliveNextMin",
+            "keepaliveStop", "keepaliveChats",
+        )
+        private val IDENTITY_VALUE = Regex(
+            "same|changed|unknown|append\\(\\+\\d{1,6}\\)|sent|notSent|" +
+                "-?\\d{1,9}|\\d{1,3}\\.\\d|\\d{1,3}\\.\\d{4}|" +
+                "[a-z][a-zA-Z0-9]{0,47}|\\d{1,9}->\\d{1,9}"
+        )
+
+        /**
+         * Identity detail is diagnostic proof, not free text. Only named
+         * fields with bounded enum/numeric values survive, so a caller bug
+         * cannot persist prompt text, a URL, a session id, or a key.
+         */
+        fun sanitizeIdentityDetail(raw: String?): String? {
+            if (raw.isNullOrBlank()) return null
+            val fields = raw.split(';').mapNotNull { part ->
+                val name = part.substringBefore('=', "").trim()
+                val value = part.substringAfter('=', "").trim()
+                if (name in IDENTITY_FIELDS && IDENTITY_VALUE.matches(value)) "$name=$value" else null
+            }.distinctBy { it.substringBefore('=') }
+            return fields.takeIf { it.isNotEmpty() }?.joinToString(";")?.take(1200)
         }
 
         /** Attempt classification from the debug attempt counter providers already stamp. */

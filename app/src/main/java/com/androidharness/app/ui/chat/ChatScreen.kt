@@ -2008,6 +2008,7 @@ private fun ChatScreenContent(
                                         streamingThinking = if (running && !committed) state.streamingThinking.orEmpty() else "",
                                         writing = running && !state.streamingText.isNullOrBlank(),
                                         streamId = state.streamingMessageId ?: "live",
+                                        stateKey = "chat:${state.sessionId.orEmpty()}:turn:${activityKey.orEmpty()}",
                                         onOpenUrl = { url -> webPreviewUrl = url; showWebPreview = true })
                                 }
                             }
@@ -2308,7 +2309,8 @@ private fun ChatScreenContent(
                                 if (!hasFinishedActivity && message.id !in codePlan.foldedThinking && (message.thinking.isNotBlank() || (message.generation.reasoningTokens ?: 0) > 0)) {
                                     indexedItem(key = "message-$messageKey-thinking", contentType = ChatListContentType.Thinking) {
                                         Box(Modifier.animateItem(fadeInSpec = fastEffectsSpec(), placementSpec = null, fadeOutSpec = null)) {
-                                            ThinkingBlock(message.thinking, thinkingMs = message.thinkingMs, reasoningTokens = message.generation.reasoningTokens, format = message.generation.state?.format, activityCalls = message.toolCalls, autoExpand = !appSettings.chatKeepThinkingCollapsed)
+                                            ThinkingBlock(message.thinking, thinkingMs = message.thinkingMs, reasoningTokens = message.generation.reasoningTokens, format = message.generation.state?.format, activityCalls = message.toolCalls, autoExpand = !appSettings.chatKeepThinkingCollapsed,
+                                                stateKey = "chat:${state.sessionId.orEmpty()}:message:$messageKey:thinking")
                                         }
                                     }
                                 }
@@ -2369,6 +2371,7 @@ private fun ChatScreenContent(
                                                             activity = activity, onOpenFile = onOpenFile, showLiveCode = state.showLiveCode,
                                                             onWatchBrowser = ::watchBrowser, browserTargets = browserTargets,
                                                             autoExpand = !appSettings.chatKeepThinkingCollapsed,
+                                                            stateKeyPrefix = "chat:${state.sessionId.orEmpty()}:turn:${message.turnId.orEmpty()}",
                                                         )
                                                     }
                                                 }
@@ -2520,6 +2523,7 @@ private fun ChatScreenContent(
                                                             onWatchBrowser = ::watchBrowser,
                                                             browserTargets = browserTargets,
                                                             autoExpand = !appSettings.chatKeepThinkingCollapsed,
+                                                            stateKeyPrefix = "chat:${state.sessionId.orEmpty()}",
                                                         )
                                                     }
                                                 }
@@ -2665,7 +2669,8 @@ private fun ChatScreenContent(
                                         ThinkingBlock(thinking,
                                             live = !state.streamingCommitted && state.thinkingTiming.startedAt != null,
                                             timing = state.thinkingTiming, reasoningTokens = state.reasoningTokens,
-                                            autoExpand = !appSettings.chatKeepThinkingCollapsed)
+                                            autoExpand = !appSettings.chatKeepThinkingCollapsed,
+                                            stateKey = "chat:${state.sessionId.orEmpty()}:message:$streamKey:thinking")
                                     }
                                 }
                             }

@@ -192,4 +192,42 @@ class CacheDiagnosticsTest {
             assertEquals(1, statements.count { it.contains("ADD COLUMN $column ") })
         }
     }
+
+    @Test
+    fun `identity detail sanitizer rejects raw text urls ids and keys`() {
+        val raw = "system=same;history=append(+5);retention=sent;" +
+            "idleMin=37;keepaliveState=scheduled;keepaliveLastHit=100.0;" +
+            "keepaliveLastCost=0.0011;system=secret prompt;" +
+            "headers=https://api.meta.ai/v1;keyIdentity=sk-secret;" +
+            "routingKey=session-id;unknownField=same"
+        assertEquals(
+            "system=same;history=append(+5);retention=sent;idleMin=37;" +
+                "keepaliveState=scheduled;keepaliveLastHit=100.0;" +
+                "keepaliveLastCost=0.0011",
+            CacheDiagnostics.sanitizeIdentityDetail(raw))
+        assertNull(CacheDiagnostics.sanitizeIdentityDetail("prompt text only"))
+        assertNull(CacheDiagnostics.sanitizeIdentityDetail(null))
+    }
+
+    @Test
+    fun `migration 31 to 32 adds only cache identity`() {
+        val statements = mutableListOf<String>()
+        val db = java.lang.reflect.Proxy.newProxyInstance(
+            javaClass.classLoader,
+            arrayOf(androidx.sqlite.db.SupportSQLiteDatabase::class.java),
+        ) { _, method, args ->
+            if (method.name == "execSQL") statements += args[0] as String
+            when (method.returnType) {
+                java.lang.Boolean.TYPE -> false
+                Integer.TYPE -> 0
+                java.lang.Long.TYPE -> 0L
+                else -> null
+            }
+        } as androidx.sqlite.db.SupportSQLiteDatabase
+        val migration = com.androidharness.app.data.db.AppDatabase.MIGRATION_31_32
+        assertEquals(31, migration.startVersion)
+        assertEquals(32, migration.endVersion)
+        migration.migrate(db)
+        assertEquals(listOf("ALTER TABLE usage_events ADD COLUMN cacheIdentity TEXT"), statements)
+    }
 }

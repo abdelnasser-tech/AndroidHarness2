@@ -35,6 +35,8 @@ internal object CacheKeepalivePolicy {
     const val MAX_DURATION_MS = 6L * 60L * 60L * 1_000L
     val INTERVALS = listOf(10, 15, 25, 30, 45, 60)
     val MAX_PINGS = listOf(4, 8, 12, 24, 36)
+    const val MAX_COVERED_CHATS = 3
+    const val MAX_GLOBAL_CACHED_COST_USD = 0.15
 
     data class Economics(
         /** Input cost of one ping when the prefix hits, at the cache-read price. */
@@ -121,7 +123,7 @@ internal object CacheKeepalivePolicy {
         worstCaseNextPingCostUsd: Double? = null,
         hardCapUsd: Double? = null,
     ): Boolean = pingsSent < maxPings(maxPings) &&
-        now - startedAt < MAX_DURATION_MS &&
+        now - startedAt <= MAX_DURATION_MS &&
         spentUsd + nextPingCostUsd <= maxTotalCostUsd &&
         // Reserve the worst case cold ping against the hard cap. With
         // hardCapUsd from hardCapUsd(economics) this is implied by the
@@ -131,6 +133,23 @@ internal object CacheKeepalivePolicy {
         (worstCaseNextPingCostUsd == null || hardCapUsd == null ||
             spentUsd + worstCaseNextPingCostUsd <= hardCapUsd)
 }
+
+/** Delay until the next ping, anchored to last activity, never restart time. */
+internal fun keepaliveDelayMs(lastActivityAt: Long, intervalMinutes: Int, now: Long): Long {
+    val interval = CacheKeepalivePolicy.intervalMinutes(intervalMinutes)
+    val next = lastActivityAt + TimeUnit.MINUTES.toMillis(interval.toLong())
+    return (next - now).coerceAtLeast(0L)
+}
+
+/** Largest eligible chats first, then most recent; bounded to avoid ping storms. */
+internal fun selectKeepaliveSessions(
+    candidates: List<Triple<String, Int, Long>>,
+    maxChats: Int = CacheKeepalivePolicy.MAX_COVERED_CHATS,
+): List<String> = candidates
+    .sortedWith(compareByDescending<Triple<String, Int, Long>> { it.second }
+        .thenByDescending { it.third })
+    .take(maxChats.coerceAtLeast(0))
+    .map { it.first }
 
 internal fun cacheKeepaliveMessages(
     captured: List<ChatMessage>,
@@ -192,6 +211,7 @@ internal data class KeepalivePrefixRecord(
     val toolsHash: String,
     val messageHashes: List<String>,
     val chat: Boolean,
+    val wireMessageHashes: List<String> = emptyList(),
 )
 
 internal fun keepalivePrefixRecord(
@@ -207,6 +227,7 @@ internal fun keepalivePrefixRecord(
         toolsHash = snapshot.toolsHash,
         messageHashes = snapshot.messageHashes,
         chat = chat,
+        wireMessageHashes = snapshot.wireMessageHashes,
     )
 }
 
@@ -227,7 +248,11 @@ internal fun keepalivePrefixMatches(
     return candidate.systemHash == record.systemHash &&
         candidate.toolsHash == record.toolsHash &&
         candidate.messageHashes.size >= record.messageHashes.size &&
-        candidate.messageHashes.subList(0, record.messageHashes.size) == record.messageHashes
+        candidate.messageHashes.subList(0, record.messageHashes.size) == record.messageHashes &&
+        (record.wireMessageHashes.isEmpty() ||
+            (candidate.wireMessageHashes.size >= record.wireMessageHashes.size &&
+                candidate.wireMessageHashes.subList(0, record.wireMessageHashes.size) ==
+                    record.wireMessageHashes))
 }
 
 /** Captured generation options rebuilt from the schedule-time record. */
@@ -337,8 +362,114 @@ data class CacheKeepaliveStatus(
         get() = if (lastInputTokens > 0) lastCachedTokens * 100.0 / lastInputTokens else 0.0
 }
 
+
+/** Durable per-chat keepalive record. Hashes and ids only, never prompt text or key values. */
+internal data class KeepaliveRecord(
+    val sessionId: String,
+    val generation: String = "",
+    val state: String = "idle",
+    val model: String? = null,
+    val providerId: String? = null,
+    val baseUrl: String? = null,
+    val protocol: String? = null,
+    val keyId: String? = null,
+    val keySlot: Int = -1,
+    val keyHash: String? = null,
+    val maxOutputTokens: Int = 32768,
+    val thinking: String = "OFF",
+    val metaReasoningSummary: String = "DETAILED",
+    val cacheClass: String = "main",
+    val cacheRoutingClass: String = "main",
+    val hasTemperature: Boolean = false,
+    val temperature: Float = 0f,
+    val forceThinkingOff: Boolean = false,
+    val cacheStrip: Int = 0,
+    val exactOptions: Boolean = false,
+    val chat: Boolean = false,
+    val systemHash: String? = null,
+    val systemSha256: String? = null,
+    val toolsHash: String? = null,
+    val messageHashes: String = "",
+    val wireMessageHashes: String = "",
+    val capturedUserIds: String = "",
+    val contextLimit: Int = 0,
+    val capturedAt: Long = 0L,
+    val lastMainAt: Long = 0L,
+    val startedAt: Long = 0L,
+    val contextTokens: Int = 0,
+    val pingsSent: Int = 0,
+    val lastPingAt: Long = 0L,
+    val lastInputTokens: Int = 0,
+    val lastCachedTokens: Int = 0,
+    val lastCostUsd: Double = 0.0,
+    val totalCostUsd: Double = 0.0,
+    val nextPingAt: Long = 0L,
+    val detail: String = "",
+) {
+    fun status(): CacheKeepaliveStatus = CacheKeepaliveStatus(
+        state = state, sessionId = sessionId, model = model, pingsSent = pingsSent,
+        lastPingAt = lastPingAt, lastInputTokens = lastInputTokens,
+        lastCachedTokens = lastCachedTokens, lastCostUsd = lastCostUsd,
+        totalCostUsd = totalCostUsd, nextPingAt = nextPingAt, detail = detail,
+    )
+    fun toJson(): org.json.JSONObject = org.json.JSONObject().apply {
+        put("sessionId", sessionId); put("generation", generation); put("state", state)
+        put("model", model ?: org.json.JSONObject.NULL); put("providerId", providerId ?: org.json.JSONObject.NULL)
+        put("baseUrl", baseUrl ?: org.json.JSONObject.NULL); put("protocol", protocol ?: org.json.JSONObject.NULL)
+        put("keyId", keyId ?: org.json.JSONObject.NULL); put("keySlot", keySlot)
+        put("keyHash", keyHash ?: org.json.JSONObject.NULL); put("maxOutputTokens", maxOutputTokens)
+        put("thinking", thinking); put("metaReasoningSummary", metaReasoningSummary)
+        put("cacheClass", cacheClass); put("cacheRoutingClass", cacheRoutingClass)
+        put("hasTemperature", hasTemperature); put("temperature", temperature.toDouble())
+        put("forceThinkingOff", forceThinkingOff); put("cacheStrip", cacheStrip)
+        put("exactOptions", exactOptions); put("chat", chat)
+        put("systemHash", systemHash ?: org.json.JSONObject.NULL)
+        put("systemSha256", systemSha256 ?: org.json.JSONObject.NULL)
+        put("toolsHash", toolsHash ?: org.json.JSONObject.NULL)
+        put("messageHashes", messageHashes); put("wireMessageHashes", wireMessageHashes)
+        put("capturedUserIds", capturedUserIds)
+        put("contextLimit", contextLimit); put("capturedAt", capturedAt)
+        put("lastMainAt", lastMainAt); put("startedAt", startedAt)
+        put("contextTokens", contextTokens); put("pingsSent", pingsSent)
+        put("lastPingAt", lastPingAt); put("lastInputTokens", lastInputTokens)
+        put("lastCachedTokens", lastCachedTokens); put("lastCostUsd", lastCostUsd)
+        put("totalCostUsd", totalCostUsd); put("nextPingAt", nextPingAt); put("detail", detail)
+    }
+    companion object {
+        fun fromJson(o: org.json.JSONObject): KeepaliveRecord? {
+            val sessionId = o.optString("sessionId").takeIf { it.isNotBlank() } ?: return null
+            fun str(name: String): String? = if (o.isNull(name)) null else o.optString(name).takeIf { it.isNotBlank() }
+            return KeepaliveRecord(
+                sessionId = sessionId, generation = o.optString("generation"),
+                state = o.optString("state", "idle"), model = str("model"),
+                providerId = str("providerId"), baseUrl = str("baseUrl"), protocol = str("protocol"),
+                keyId = str("keyId"), keySlot = o.optInt("keySlot", -1), keyHash = str("keyHash"),
+                maxOutputTokens = o.optInt("maxOutputTokens", 32768),
+                thinking = o.optString("thinking", "OFF"),
+                metaReasoningSummary = o.optString("metaReasoningSummary", "DETAILED"),
+                cacheClass = o.optString("cacheClass", "main"),
+                cacheRoutingClass = o.optString("cacheRoutingClass", "main"),
+                hasTemperature = o.optBoolean("hasTemperature"), temperature = o.optDouble("temperature", 0.0).toFloat(),
+                forceThinkingOff = o.optBoolean("forceThinkingOff"), cacheStrip = o.optInt("cacheStrip"),
+                exactOptions = o.optBoolean("exactOptions"), chat = o.optBoolean("chat"),
+                systemHash = str("systemHash"), systemSha256 = str("systemSha256"), toolsHash = str("toolsHash"),
+                messageHashes = o.optString("messageHashes"),
+                wireMessageHashes = o.optString("wireMessageHashes"),
+                capturedUserIds = o.optString("capturedUserIds"),
+                contextLimit = o.optInt("contextLimit"), capturedAt = o.optLong("capturedAt"),
+                lastMainAt = o.optLong("lastMainAt"), startedAt = o.optLong("startedAt"),
+                contextTokens = o.optInt("contextTokens"), pingsSent = o.optInt("pingsSent"),
+                lastPingAt = o.optLong("lastPingAt"), lastInputTokens = o.optInt("lastInputTokens"),
+                lastCachedTokens = o.optInt("lastCachedTokens"), lastCostUsd = o.optDouble("lastCostUsd"),
+                totalCostUsd = o.optDouble("totalCostUsd"), nextPingAt = o.optLong("nextPingAt"),
+                detail = o.optString("detail"),
+            )
+        }
+    }
+}
+
 /**
- * One-chat Meta cache keepalive. The exact request prefix lives in
+ * Multi-chat Meta cache keepalive. The exact request prefix lives in
  * SideContexts memory while the process survives. Persisted state
  * contains ids, counts, times, cost, and hash-only prefix identity,
  * never prompt text or credentials. If Android kills the process or the
@@ -352,46 +483,250 @@ class CacheKeepaliveManager(
     private val container: AppContainer,
 ) {
     private val prefs = context.getSharedPreferences("cache_keepalive", Context.MODE_PRIVATE)
+    private var cachedRecordsRaw: String? = null
+    private var cachedRecords: Map<String, KeepaliveRecord>? = null
     private val mutableStatus = MutableStateFlow(loadStatus())
     val status: StateFlow<CacheKeepaliveStatus> = mutableStatus
 
-    private fun loadStatus(): CacheKeepaliveStatus = CacheKeepaliveStatus(
-        state = prefs.getString("state", "idle") ?: "idle",
-        sessionId = prefs.getString("sessionId", null),
-        model = prefs.getString("model", null),
-        pingsSent = prefs.getInt("pingsSent", 0),
-        lastPingAt = prefs.getLong("lastPingAt", 0L),
-        lastInputTokens = prefs.getInt("lastInputTokens", 0),
-        lastCachedTokens = prefs.getInt("lastCachedTokens", 0),
-        lastCostUsd = prefs.getFloat("lastCostUsd", 0f).toDouble(),
-        totalCostUsd = prefs.getFloat("totalCostUsd", 0f).toDouble(),
-        nextPingAt = prefs.getLong("nextPingAt", 0L),
-        detail = prefs.getString("detail", "") ?: "",
-    )
+    private fun legacyRecord(): KeepaliveRecord? {
+        val sessionId = prefs.getString("sessionId", null)?.takeIf { it.isNotBlank() } ?: return null
+        return KeepaliveRecord(
+            sessionId = sessionId,
+            generation = prefs.getString("generation", "") ?: "",
+            state = prefs.getString("state", "idle") ?: "idle",
+            model = prefs.getString("model", null),
+            providerId = prefs.getString("providerId", null),
+            baseUrl = prefs.getString("baseUrl", null),
+            protocol = prefs.getString("protocol", null),
+            keyId = prefs.getString("keyId", null),
+            keySlot = prefs.getInt("keySlot", -1),
+            keyHash = prefs.getString("keyHash", null),
+            maxOutputTokens = prefs.getInt("maxOutputTokens", 32768),
+            thinking = prefs.getString("thinking", "OFF") ?: "OFF",
+            metaReasoningSummary = prefs.getString("metaReasoningSummary", "DETAILED") ?: "DETAILED",
+            cacheClass = prefs.getString("cacheClass", "main") ?: "main",
+            cacheRoutingClass = prefs.getString("cacheRoutingClass", "main") ?: "main",
+            hasTemperature = prefs.getBoolean("hasTemperature", false),
+            temperature = prefs.getFloat("temperature", 0f),
+            forceThinkingOff = prefs.getBoolean("forceThinkingOff", false),
+            cacheStrip = prefs.getInt("cacheStrip", 0),
+            exactOptions = prefs.getBoolean("exactOptions", false),
+            chat = prefs.getBoolean("chat", false),
+            systemHash = prefs.getString("systemHash", null),
+            systemSha256 = prefs.getString("systemSha256", null),
+            toolsHash = prefs.getString("toolsHash", null),
+            messageHashes = prefs.getString("messageHashes", "") ?: "",
+            capturedUserIds = prefs.getString("capturedUserIds", "") ?: "",
+            contextLimit = prefs.getInt("contextLimit", 0),
+            capturedAt = prefs.getLong("capturedAt", 0L),
+            lastMainAt = prefs.getLong("lastMainAt", 0L),
+            startedAt = prefs.getLong("startedAt", 0L),
+            contextTokens = prefs.getInt("contextTokens", 0),
+            pingsSent = prefs.getInt("pingsSent", 0),
+            lastPingAt = prefs.getLong("lastPingAt", 0L),
+            lastInputTokens = prefs.getInt("lastInputTokens", 0),
+            lastCachedTokens = prefs.getInt("lastCachedTokens", 0),
+            lastCostUsd = prefs.getFloat("lastCostUsd", 0f).toDouble(),
+            totalCostUsd = prefs.getFloat("totalCostUsd", 0f).toDouble(),
+            nextPingAt = prefs.getLong("nextPingAt", 0L),
+            detail = prefs.getString("detail", "") ?: "",
+        )
+    }
 
-    private fun save(status: CacheKeepaliveStatus) {
-        mutableStatus.value = status
+    @Synchronized
+    private fun loadRecords(): MutableMap<String, KeepaliveRecord> {
+        val raw = prefs.getString("recordsJson", null)
+        if (raw != null && raw == cachedRecordsRaw) {
+            cachedRecords?.let { return it.toMutableMap() }
+        }
+        val records = mutableMapOf<String, KeepaliveRecord>()
+        if (!raw.isNullOrBlank()) {
+            runCatching {
+                val array = org.json.JSONArray(raw)
+                for (i in 0 until array.length()) {
+                    KeepaliveRecord.fromJson(array.optJSONObject(i) ?: continue)
+                        ?.let { records[it.sessionId] = it }
+                }
+            }
+        }
+        if (records.isEmpty()) legacyRecord()?.let { records[it.sessionId] = it }
+        cachedRecordsRaw = raw
+        cachedRecords = records.toMap()
+        return records
+    }
+
+    @Synchronized
+    private fun saveRecords(records: Map<String, KeepaliveRecord>) {
+        val array = org.json.JSONArray()
+        records.values.sortedByDescending { it.lastMainAt }.take(32).forEach { array.put(it.toJson()) }
+        val aggregate = aggregateStatus(records.values)
+        mutableStatus.value = aggregate
+        val raw = array.toString()
+        cachedRecordsRaw = raw
+        cachedRecords = records.values.sortedByDescending { it.lastMainAt }.take(32)
+            .associateBy { it.sessionId }
         prefs.edit()
-            .putString("state", status.state)
-            .putString("sessionId", status.sessionId)
-            .putString("model", status.model)
-            .putInt("pingsSent", status.pingsSent)
-            .putLong("lastPingAt", status.lastPingAt)
-            .putInt("lastInputTokens", status.lastInputTokens)
-            .putInt("lastCachedTokens", status.lastCachedTokens)
-            .putFloat("lastCostUsd", status.lastCostUsd.toFloat())
-            .putFloat("totalCostUsd", status.totalCostUsd.toFloat())
-            .putLong("nextPingAt", status.nextPingAt)
-            .putString("detail", status.detail)
+            .putString("recordsJson", raw)
+            // Legacy aggregate fields keep older builds/settings readable.
+            .putString("state", aggregate.state)
+            .putString("sessionId", aggregate.sessionId)
+            .putString("model", aggregate.model)
+            .putInt("pingsSent", aggregate.pingsSent)
+            .putLong("lastPingAt", aggregate.lastPingAt)
+            .putInt("lastInputTokens", aggregate.lastInputTokens)
+            .putInt("lastCachedTokens", aggregate.lastCachedTokens)
+            .putFloat("lastCostUsd", aggregate.lastCostUsd.toFloat())
+            .putFloat("totalCostUsd", aggregate.totalCostUsd.toFloat())
+            .putLong("nextPingAt", aggregate.nextPingAt)
+            .putString("detail", aggregate.detail)
             .apply()
     }
 
-    fun cancel(reason: String = "cancelled") {
-        WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
-        val old = mutableStatus.value
-        if (old.state == "scheduled" || old.state == "pinging") {
-            save(old.copy(state = "stopped", nextPingAt = 0L, detail = reason))
+    private fun aggregateStatus(records: Collection<KeepaliveRecord>): CacheKeepaliveStatus {
+        val active = records.filter { it.state == "scheduled" || it.state == "pinging" }
+        val chosen = active.maxWithOrNull(
+            compareBy<KeepaliveRecord> { it.contextTokens }.thenBy { it.lastMainAt },
+        ) ?: records.maxByOrNull { maxOf(it.lastPingAt, it.lastMainAt) }
+            ?: return CacheKeepaliveStatus()
+        val status = chosen.status()
+        return if (active.size > 1) {
+            status.copy(detail = listOf(status.detail, "${active.size} chats covered")
+                .filter { it.isNotBlank() }.joinToString(" · "))
+        } else status
+    }
+
+    private fun loadStatus(): CacheKeepaliveStatus = aggregateStatus(loadRecords().values)
+
+    @Synchronized
+    private fun updateRecord(record: KeepaliveRecord, onlyIfGeneration: Boolean = false): Boolean {
+        val records = loadRecords()
+        if (onlyIfGeneration && records[record.sessionId]?.generation != record.generation) {
+            return false
         }
+        records[record.sessionId] = record
+        saveRecords(records)
+        return true
+    }
+
+    private fun workName(sessionId: String): String =
+        WORK_NAME + "-" + java.security.MessageDigest.getInstance("SHA-256")
+            .digest(sessionId.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }.take(16)
+
+    fun cancel(reason: String = "cancelled", sessionId: String? = null) {
+        val records = loadRecords()
+        if (sessionId == null) {
+            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+            records.keys.forEach { WorkManager.getInstance(context).cancelUniqueWork(workName(it)) }
+            val updated = records.mapValues { (_, record) ->
+                if (record.state == "scheduled" || record.state == "pinging" || record.state == "queued") {
+                    record.copy(state = "stopped", nextPingAt = 0L, detail = reason)
+                } else record
+            }
+            saveRecords(updated)
+        } else {
+            WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
+            records[sessionId]?.let { record ->
+                if (record.state == "scheduled" || record.state == "pinging" || record.state == "queued") {
+                    records[sessionId] = record.copy(state = "stopped", nextPingAt = 0L, detail = reason)
+                    saveRecords(records)
+                }
+            }
+            promoteQueued()
+        }
+    }
+
+    /** Bounded identity-detail fields for one chat, no session id or prompt content. */
+    fun diagnosticDetail(sessionId: String): String {
+        val records = loadRecords()
+        val record = records[sessionId]
+        val active = records.values.count { it.state == "scheduled" || it.state == "pinging" }
+        if (record == null) return "keepaliveState=none;keepaliveChats=$active"
+        val now = System.currentTimeMillis()
+        fun ageMin(at: Long): Int = if (at > 0) ((now - at).coerceAtLeast(0L) / 60_000L).toInt() else -1
+        val stop = if (record.state == "scheduled" || record.state == "pinging") "none"
+        else record.detail.lowercase()
+            .replace(Regex("[^a-z0-9]+"), " ").trim().split(" ")
+            .filter { it.isNotBlank() }
+            .mapIndexed { index, word -> if (index == 0) word else word.replaceFirstChar { it.uppercase() } }
+            .joinToString("").take(48).ifBlank { "none" }
+        return listOf(
+            "keepaliveState=${record.state}",
+            "keepalivePings=${record.pingsSent}",
+            "keepaliveLastAgeMin=${ageMin(record.lastPingAt)}",
+            "keepaliveLastHit=${"%.1f".format(java.util.Locale.US, record.status().lastHitPercent)}",
+            "keepaliveLastCost=${"%.4f".format(java.util.Locale.US, record.lastCostUsd)}",
+            "keepaliveNextMin=${if (record.nextPingAt > 0) ((record.nextPingAt - now) / 60_000L).toInt() else -1}",
+            "keepaliveStop=$stop",
+            "keepaliveChats=$active",
+        ).joinToString(";")
+    }
+
+    /**
+     * Re-arms durable work on process start/foreground. WorkManager survives
+     * process death and app update, but Doze can delay it and force-stop
+     * cancels background work until the user launches the app again. The
+     * next ping stays anchored to last main/ping activity; an overdue
+     * eligible ping runs immediately on foreground within existing caps.
+     */
+    fun recoverOnForeground() {
+        val records = loadRecords()
+        val now = System.currentTimeMillis()
+        var changed = false
+        val recovered = records.mapValues { (_, record) ->
+            when {
+                record.state == "pinging" && now - maxOf(record.lastPingAt, record.lastMainAt) > 15 * 60_000L -> {
+                    changed = true
+                    record.copy(state = "scheduled", detail = "recovered after process stop")
+                }
+                record.state == "scheduled" && record.nextPingAt in 1 until now -> {
+                    changed = true
+                    record.copy(detail = "recovered on foreground; background work cannot run while force-stopped")
+                }
+                else -> record
+            }
+        }
+        if (changed) saveRecords(recovered)
+        promoteQueued(recovered)
+    }
+
+    private fun selectedSessions(records: Map<String, KeepaliveRecord>): List<String> =
+        selectKeepaliveSessions(
+            records.values
+                .filter { it.state == "scheduled" || it.state == "pinging" || it.state == "queued" }
+                .map { Triple(it.sessionId, it.contextTokens, maxOf(it.lastPingAt, it.lastMainAt)) },
+        )
+
+    private fun promoteQueued(recordsIn: Map<String, KeepaliveRecord>? = null) {
+        val records = (recordsIn ?: loadRecords()).toMutableMap()
+        val selected = selectedSessions(records).toSet()
+        var changed = false
+        for ((sessionId, record) in records.toMap()) {
+            val next = when {
+                record.state == "queued" && sessionId in selected ->
+                    record.copy(state = "scheduled", detail = "waiting for idle interval")
+                record.state == "scheduled" && sessionId !in selected ->
+                    record.copy(
+                        state = "queued",
+                        detail = "queued behind ${CacheKeepalivePolicy.MAX_COVERED_CHATS} largest eligible chats",
+                    )
+                else -> record
+            }
+            if (next != record) {
+                records[sessionId] = next
+                changed = true
+                if (next.state == "queued") {
+                    WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
+                }
+            }
+        }
+        if (changed) saveRecords(records)
+        records.values
+            .filter { it.state == "scheduled" && it.sessionId in selected }
+            .forEach { record ->
+                val delay = (record.nextPingAt - System.currentTimeMillis()).coerceAtLeast(0L)
+                enqueue(record, delay)
+            }
     }
 
     suspend fun scheduleAfterMainTurn(sessionId: String, config: ProviderConfig, inputTokens: Int) {
@@ -414,11 +749,14 @@ class CacheKeepaliveManager(
             keepaliveKeyIdentityById(pool, captured.successfulKeyId)
                 ?: keepaliveKeyIdentity(pool, captured.apiKey)
         }
-        if (!settings.cacheKeepaliveEnabled || !settings.metaCacheRetention24h ||
-            side == null || keyIdentity == null ||
+        if (!settings.cacheKeepaliveEnabled || !settings.metaCacheRetention24h) {
+            cancel(if (!settings.cacheKeepaliveEnabled) "disabled in settings" else "24h retention is off")
+            return
+        }
+        if (side == null || keyIdentity == null ||
             !CacheKeepalivePolicy.eligible(config, inputTokens, side.options.maxOutputTokens)
         ) {
-            cancel("not eligible")
+            cancel("not eligible", sessionId)
             return
         }
         val now = System.currentTimeMillis()
@@ -440,90 +778,98 @@ class CacheKeepaliveManager(
             capturedUserIds.size <= 2_000 &&
             side.options.customReasoning.isEmpty() &&
             side.options.customThinkingLevels.isEmpty()
-        prefs.edit()
-            .putString("generation", generation)
-            .putString("providerId", config.id)
-            .putString("baseUrl", config.baseUrl)
-            .putString("protocol", config.type.name)
-            .putString("keyId", keyIdentity.keyId)
-            .putInt("keySlot", keyIdentity.slot)
-            .putString("keyHash", container.providers.apiKeys(config.id).keys
-                .firstOrNull { it.id == keyIdentity.keyId }?.value?.let(::keepaliveKeyHash))
-            .putInt("maxOutputTokens", side.options.maxOutputTokens)
-            .putString("thinking", side.options.thinking.name)
-            .putString("metaReasoningSummary", side.options.metaReasoningSummary.name)
-            .putString("cacheClass", side.options.cacheClass)
-            .putString("cacheRoutingClass", side.options.cacheRoutingClass ?: side.options.cacheClass)
-            .putBoolean("hasTemperature", side.options.temperature != null)
-            .putFloat("temperature", side.options.temperature?.toFloat() ?: 0f)
-            .putBoolean("forceThinkingOff", side.options.forceThinkingOff)
-            .putInt("cacheStrip", side.options.cacheStrip)
-            .putBoolean("exactOptions", reconstructable)
-            .putBoolean("chat", prefixRecord.chat)
-            .putString("systemHash", prefixRecord.systemHash)
-            .putString("systemSha256", FrozenSystemCache.sha256(side.systemPrompt))
-            .putString("toolsHash", prefixRecord.toolsHash)
-            .putString("messageHashes",
-                if (reconstructable) prefixRecord.messageHashes.joinToString(",") else "")
-            .putString("capturedUserIds",
-                if (capturedUserIds.size <= 2_000) capturedUserIds.joinToString(",") else "")
-            .putInt("contextLimit", settings.maxContextTokens)
-            .putLong("capturedAt", side.capturedAt)
-            .putLong("lastMainAt", now)
-            .putLong("startedAt", now)
-            .putInt("contextTokens", inputTokens)
-            .apply()
-        val status = CacheKeepaliveStatus(
-            state = "scheduled",
+        val interval = CacheKeepalivePolicy.intervalMinutes(settings.cacheKeepaliveIntervalMinutes)
+        val record = KeepaliveRecord(
             sessionId = sessionId,
+            generation = generation,
+            state = "scheduled",
             model = config.model,
+            providerId = config.id,
+            baseUrl = config.baseUrl,
+            protocol = config.type.name,
+            keyId = keyIdentity.keyId,
+            keySlot = keyIdentity.slot,
+            keyHash = container.providers.apiKeys(config.id).keys
+                .firstOrNull { it.id == keyIdentity.keyId }?.value?.let(::keepaliveKeyHash),
+            maxOutputTokens = side.options.maxOutputTokens,
+            thinking = side.options.thinking.name,
+            metaReasoningSummary = side.options.metaReasoningSummary.name,
+            cacheClass = side.options.cacheClass,
+            cacheRoutingClass = side.options.cacheRoutingClass ?: side.options.cacheClass,
+            hasTemperature = side.options.temperature != null,
+            temperature = side.options.temperature?.toFloat() ?: 0f,
+            forceThinkingOff = side.options.forceThinkingOff,
+            cacheStrip = side.options.cacheStrip,
+            exactOptions = reconstructable,
+            chat = prefixRecord.chat,
+            systemHash = prefixRecord.systemHash,
+            systemSha256 = FrozenSystemCache.sha256(side.systemPrompt),
+            toolsHash = prefixRecord.toolsHash,
+            messageHashes = if (reconstructable) prefixRecord.messageHashes.joinToString(",") else "",
+            wireMessageHashes = if (reconstructable) prefixRecord.wireMessageHashes.joinToString(",") else "",
+            capturedUserIds = if (capturedUserIds.size <= 2_000) capturedUserIds.joinToString(",") else "",
+            contextLimit = settings.maxContextTokens,
+            capturedAt = side.capturedAt,
+            lastMainAt = now,
+            startedAt = now,
+            contextTokens = inputTokens,
+            nextPingAt = now + TimeUnit.MINUTES.toMillis(interval.toLong()),
             detail = "waiting for idle interval",
         )
-        save(status)
-        enqueue(generation, CacheKeepalivePolicy.intervalMinutes(settings.cacheKeepaliveIntervalMinutes))
+        val records = loadRecords()
+        records[sessionId] = record
+        saveRecords(records)
+        promoteQueued(records)
     }
 
-    private fun enqueue(generation: String, delayMinutes: Int) {
-        val next = System.currentTimeMillis() + TimeUnit.MINUTES.toMillis(delayMinutes.toLong())
-        save(mutableStatus.value.copy(state = "scheduled", nextPingAt = next))
+    private fun enqueue(record: KeepaliveRecord, delayMs: Long) {
         val request = OneTimeWorkRequestBuilder<CacheKeepaliveWorker>()
-            .setInitialDelay(delayMinutes.toLong(), TimeUnit.MINUTES)
+            .setInitialDelay(delayMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
             .setConstraints(
                 Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
             )
-            .setInputData(workDataOf("generation" to generation))
+            .setInputData(workDataOf("generation" to record.generation, "sessionId" to record.sessionId))
             .addTag(WORK_NAME)
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(
-            WORK_NAME,
+            workName(record.sessionId),
             ExistingWorkPolicy.REPLACE,
             request,
         )
     }
 
-    suspend fun ping(generation: String) {
-        val status = mutableStatus.value
-        val sessionId = status.sessionId ?: return stop("no session")
-        if (prefs.getString("generation", null) != generation) return
+    suspend fun ping(sessionId: String, generation: String) {
+        var record = loadRecords()[sessionId] ?: return
+        if (record.generation != generation) return
+        if (record.state != "scheduled") return
+        if (sessionId !in selectedSessions(loadRecords()).toSet()) {
+            updateRecord(record.copy(
+                state = "queued",
+                detail = "queued behind ${CacheKeepalivePolicy.MAX_COVERED_CHATS} largest eligible chats",
+            ), onlyIfGeneration = true)
+            promoteQueued()
+            return
+        }
+        val status = record.status()
         val settings = container.settings.settings.first()
-        if (!settings.cacheKeepaliveEnabled) return stop("disabled in settings")
-        if (!settings.metaCacheRetention24h) return stop("24h retention is off")
-        if (container.runManager.isRunning(sessionId)) return stop("chat became active")
+        if (!settings.cacheKeepaliveEnabled) return stop("disabled in settings", sessionId, record.generation)
+        if (!settings.metaCacheRetention24h) return stop("24h retention is off", sessionId, record.generation)
+        if (container.runManager.isRunning(sessionId)) return stop("chat became active", sessionId, record.generation)
 
-        val providerId = prefs.getString("providerId", null)
+        val providerId = record.providerId
         val current = container.providers.providers.first().firstOrNull { it.id == providerId }
-            ?: return stop("provider was removed")
+            ?: return stop("provider was removed", sessionId, record.generation)
         if (status.model != current.model ||
-            prefs.getString("baseUrl", null) != current.baseUrl ||
-            prefs.getString("protocol", null) != current.type.name
-        ) return stop("provider or model changed")
+            record.baseUrl != current.baseUrl ||
+            record.protocol != current.type.name
+        ) return stop("provider or model changed", sessionId, record.generation)
         val persisted = container.sessions.messages(sessionId)
-        val capturedAt = prefs.getLong("capturedAt", prefs.getLong("lastMainAt", 0L))
+        val capturedAt = if (record.capturedAt > 0) record.capturedAt else record.lastMainAt
         val afterCapture = persisted.filter { it.createdAt >= capturedAt }
-        val capturedUserIds = prefs.getString("capturedUserIds", null)
-            ?.split(",")?.filter { it.isNotBlank() }?.toSet().orEmpty()
+        val capturedUserIds = record.capturedUserIds
+            .split(",")?.filter { it.isNotBlank() }?.toSet().orEmpty()
         if (afterCapture.any { it.role == Role.USER && it.id !in capturedUserIds }) {
-            return stop("new user turn arrived")
+            return stop("new user turn arrived", sessionId, record.generation)
         }
 
         // Exact prefix from memory when the process survived, otherwise
@@ -541,16 +887,30 @@ class CacheKeepaliveManager(
             if (current.id != side.config.id || current.model != side.config.model ||
                 current.baseUrl != side.config.baseUrl || current.type != side.config.type ||
                 current.headers != side.config.headers
-            ) return stop("provider or model changed")
+            ) return stop("provider or model changed", sessionId, record.generation)
             // The captured request in memory must still be the one recorded at
             // schedule time. A replaced side context (a newer main turn) would
             // replay different generation params than the reserve was priced on.
-            if (prefs.getInt("maxOutputTokens", -1) != side.options.maxOutputTokens ||
-                prefs.getString("thinking", null) != side.options.thinking.name ||
-                prefs.getString("metaReasoningSummary", null) != side.options.metaReasoningSummary.name ||
-                prefs.getString("cacheRoutingClass", null) !=
+            if (record.maxOutputTokens != side.options.maxOutputTokens ||
+                record.thinking != side.options.thinking.name ||
+                record.metaReasoningSummary != side.options.metaReasoningSummary.name ||
+                record.cacheRoutingClass !=
                     (side.options.cacheRoutingClass ?: side.options.cacheClass)
-            ) return stop("captured generation params changed")
+            ) return stop("captured generation params changed", sessionId, record.generation)
+            val recordedPrefix = KeepalivePrefixRecord(
+                systemHash = record.systemHash.orEmpty(),
+                toolsHash = record.toolsHash.orEmpty(),
+                messageHashes = record.messageHashes.split(",").filter { it.isNotBlank() },
+                chat = record.chat,
+                wireMessageHashes = record.wireMessageHashes.split(",").filter { it.isNotBlank() },
+            )
+            if (recordedPrefix.systemHash.isNotBlank() &&
+                recordedPrefix.messageHashes.isNotEmpty() &&
+                !keepalivePrefixMatches(
+                    recordedPrefix, side.systemPrompt, side.tools, side.messages,
+                    current.type.name + "|" + current.baseUrl + "|" + current.model)) {
+                return stop("exact prefix changed before keepalive", sessionId, record.generation)
+            }
             systemPrompt = side.systemPrompt
             tools = side.tools
             capturedOptions = side.options
@@ -560,18 +920,19 @@ class CacheKeepaliveManager(
                 afterCapture.filter { it.role == Role.ASSISTANT || it.role == Role.TOOL },
             )
         } else {
-            val record = KeepalivePrefixRecord(
-                systemHash = prefs.getString("systemHash", null)
-                    ?: return stop("exact prefix unavailable after process restart"),
-                toolsHash = prefs.getString("toolsHash", null)
-                    ?: return stop("exact prefix unavailable after process restart"),
-                messageHashes = prefs.getString("messageHashes", null)
-                    ?.split(",")?.filter { it.isNotBlank() }
-                    ?: return stop("exact prefix unavailable after process restart"),
-                chat = prefs.getBoolean("chat", false),
+            val prefixRecord = KeepalivePrefixRecord(
+                systemHash = record.systemHash
+                    ?: return stop("exact prefix unavailable after process restart", sessionId, record.generation),
+                toolsHash = record.toolsHash
+                    ?: return stop("exact prefix unavailable after process restart", sessionId, record.generation),
+                messageHashes = record.messageHashes
+                    .split(",")?.filter { it.isNotBlank() }
+                    ?: return stop("exact prefix unavailable after process restart", sessionId, record.generation),
+                chat = record.chat,
+                wireMessageHashes = record.wireMessageHashes.split(",").filter { it.isNotBlank() },
             )
-            if (!prefs.getBoolean("exactOptions", false)) {
-                return stop("exact prefix unavailable after process restart")
+            if (!record.exactOptions) {
+                return stop("exact prefix unavailable after process restart", sessionId, record.generation)
             }
             val history = with(container.sessions) {
                 container.sessions.historyFor(sessionId).second.withoutSubagentTurns()
@@ -582,36 +943,36 @@ class CacheKeepaliveManager(
                 ?: com.androidharness.app.llm.visionCapable(current.model)
             val candidate = container.engine.persistedPrefix(
                 sessionId, record.chat, history,
-                prefs.getInt("contextLimit", settings.maxContextTokens),
+                if (record.contextLimit > 0) record.contextLimit else settings.maxContextTokens,
                 imageCapable,
-                systemHash = prefs.getString("systemSha256", null),
+                systemHash = record.systemSha256,
                 config = current,
-            ) ?: return stop("exact prefix unavailable after process restart")
+            ) ?: return stop("exact prefix unavailable after process restart", sessionId, record.generation)
             val identity = current.type.name + "|" + current.baseUrl + "|" + current.model
             if (!keepalivePrefixMatches(
-                    record, candidate.systemPrompt, candidate.tools,
+                    prefixRecord, candidate.systemPrompt, candidate.tools,
                     candidate.messages, identity)) {
-                return stop("exact prefix unavailable after process restart")
+                return stop("exact prefix unavailable after process restart", sessionId, record.generation)
             }
             systemPrompt = candidate.systemPrompt
             tools = candidate.tools
             capturedOptions = reconstructedKeepaliveOptions(
                 sessionId = sessionId,
-                maxOutputTokens = prefs.getInt("maxOutputTokens", 32_768),
+                maxOutputTokens = record.maxOutputTokens,
                 thinking = runCatching {
-                    ThinkingLevel.valueOf(prefs.getString("thinking", null) ?: "OFF")
+                    ThinkingLevel.valueOf(record.thinking)
                 }.getOrDefault(ThinkingLevel.OFF),
                 metaReasoningSummary = runCatching {
                     com.androidharness.app.data.MetaReasoningSummary.valueOf(
-                        prefs.getString("metaReasoningSummary", null) ?: "DETAILED")
+                        record.metaReasoningSummary)
                 }.getOrDefault(com.androidharness.app.data.MetaReasoningSummary.DETAILED),
-                cacheClass = prefs.getString("cacheClass", null) ?: "main",
-                cacheRoutingClass = prefs.getString("cacheRoutingClass", null) ?: "main",
-                temperature = if (prefs.getBoolean("hasTemperature", false)) {
-                    prefs.getFloat("temperature", 0f).toDouble()
+                cacheClass = record.cacheClass,
+                cacheRoutingClass = record.cacheRoutingClass,
+                temperature = if (record.hasTemperature) {
+                    record.temperature.toDouble()
                 } else null,
-                forceThinkingOff = prefs.getBoolean("forceThinkingOff", false),
-                cacheStrip = prefs.getInt("cacheStrip", 0),
+                forceThinkingOff = record.forceThinkingOff,
+                cacheStrip = record.cacheStrip,
                 modelCatalogs = catalogs,
             )
             starterApiKey = ""
@@ -621,16 +982,16 @@ class CacheKeepaliveManager(
                 ephemeral = true,
             )
         }
-        if (!CacheKeepalivePolicy.eligible(current, prefs.getInt("contextTokens", 0), capturedOptions.maxOutputTokens)) {
-            return stop("model or context no longer eligible")
+        if (!CacheKeepalivePolicy.eligible(current, record.contextTokens, capturedOptions.maxOutputTokens)) {
+            return stop("model or context no longer eligible", sessionId, record.generation)
         }
 
         val economics = CacheKeepalivePolicy.economics(
             current.model,
-            prefs.getInt("contextTokens", 0),
+            record.contextTokens,
             capturedOptions.maxOutputTokens,
-        ) ?: return stop("unknown or uneconomical price")
-        val startedAt = prefs.getLong("startedAt", System.currentTimeMillis())
+        ) ?: return stop("unknown or uneconomical price", sessionId, record.generation)
+        val startedAt = if (record.startedAt > 0) record.startedAt else System.currentTimeMillis()
         if (!CacheKeepalivePolicy.shouldContinue(
                 status.pingsSent,
                 settings.cacheKeepaliveMaxPings,
@@ -642,7 +1003,15 @@ class CacheKeepaliveManager(
                 worstCaseNextPingCostUsd = economics.coldPingCostUsd,
                 hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
             )
-        ) return stop("ping, duration, or cost cap reached")
+        ) return stop("ping, duration, or cost cap reached", sessionId, record.generation)
+        val globalWindowStart = System.currentTimeMillis() - CacheKeepalivePolicy.MAX_DURATION_MS
+        val globalSpent = loadRecords().values
+            .filter { it.startedAt >= globalWindowStart }
+            .sumOf { it.totalCostUsd }
+        if (globalSpent + economics.cachedPingCostUsd >
+            CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD) {
+            return stop("global keepalive cost cap reached", sessionId, record.generation)
+        }
 
         // Reuse the recorded key identity, never the first enabled key: a
         // different key may sit in a different cache scope than the main
@@ -650,10 +1019,10 @@ class CacheKeepaliveManager(
         // record (scheduled by an older build) stops instead of guessing.
         val (apiKey, keySlot) = keepaliveKeyForReuse(
             container.providers.apiKeys(current.id),
-            prefs.getString("keyId", null),
+            record.keyId,
             starterApiKey,
-            prefs.getString("keyHash", null),
-        ) ?: return stop("recorded provider key unavailable or changed")
+            record.keyHash,
+        ) ?: return stop("recorded provider key unavailable or changed", sessionId, record.generation)
         // Exact model + api + baseUrl registry entry, maxed with the
         // captured strip in cacheKeepaliveOptions. An entry past its
         // TTL reads as 0 here; the ping still sends the captured strip
@@ -666,9 +1035,10 @@ class CacheKeepaliveManager(
         )
         val options = cacheKeepaliveOptions(capturedOptions, keySlot, registryStrip)
 
-        val lastActivityAt = maxOf(status.lastPingAt, prefs.getLong("lastMainAt", startedAt))
+        val lastActivityAt = maxOf(status.lastPingAt, if (record.lastMainAt > 0) record.lastMainAt else startedAt)
         val idleGapMinutes = ((System.currentTimeMillis() - lastActivityAt).coerceAtLeast(0L) / 60_000L).toInt()
-        save(status.copy(state = "pinging", nextPingAt = 0L, detail = "sending one exact-prefix ping"))
+        record = record.copy(state = "pinging", nextPingAt = 0L, detail = "sending one exact-prefix ping")
+        if (!updateRecord(record, onlyIfGeneration = true)) return
         // Record under the keepalive kind only: it diffs against the main
         // prefix without overwriting the main session snapshot, its
         // persisted copy, or the main last firstDiff.
@@ -677,6 +1047,13 @@ class CacheKeepaliveManager(
             identity = current.type.name + "|" + current.baseUrl + "|" + current.model,
             kind = "keepalive",
             hashes = PromptCachePolicy.diagnosticHashes(current, options, systemPrompt),
+            identityInputs = CachePrefixLogger.RequestIdentity(
+                headersHash = PromptCachePolicy.headersHash(current),
+                retentionSent = PromptCachePolicy.retentionSent(current, options),
+                stripLevel = PromptCachePolicy.effectiveCacheStrip(current, options),
+                keySlot = keySlot,
+                extraDetail = diagnosticDetail(sessionId),
+            ),
         )
         val firstDiff = pending.label
         var usage: StreamEvent.Usage? = null
@@ -704,7 +1081,7 @@ class CacheKeepaliveManager(
         }
         val observed = usage
         if (failure != null || observed == null) {
-            return stop("ping failed, not retried: ${failure ?: "no usage returned"}")
+            return stop("ping failed, not retried: ${failure ?: "no usage returned"}", sessionId, record.generation)
         }
 
         val prices = ModelsDev.metaCachePrices(current.model, observed.inputTokens.toLong())
@@ -715,7 +1092,10 @@ class CacheKeepaliveManager(
                 observed.outputTokens * (prices.output ?: 0.0) / 1_000_000.0
         }
         val turnId = "keepalive:${UUID.randomUUID()}"
-        val diagnostics = cacheDiagnosticsFor(current, options, observed.inputTokens, firstDiff)
+        val diagnostics = cacheDiagnosticsFor(
+            current, options, observed.inputTokens, firstDiff,
+            pending.identityDetailWithKey(record.keyId, keySlot),
+        )
         container.sessions.addUsage(
             sessionId,
             observed.inputTokens.toLong(),
@@ -739,54 +1119,83 @@ class CacheKeepaliveManager(
         val hit = if (observed.inputTokens > 0) {
             observed.cachedInputTokens * 100.0 / observed.inputTokens
         } else 0.0
-        val updated = status.copy(
+        val pingFinishedAt = System.currentTimeMillis()
+        val updatedStatus = status.copy(
             state = "scheduled",
             pingsSent = status.pingsSent + 1,
-            lastPingAt = System.currentTimeMillis(),
+            lastPingAt = pingFinishedAt,
             lastInputTokens = observed.inputTokens,
             lastCachedTokens = observed.cachedInputTokens,
             lastCostUsd = cost,
             totalCostUsd = status.totalCostUsd + cost,
             detail = "ping ${status.pingsSent + 1} after ${idleGapMinutes}m idle, ${"%.1f".format(hit)}% cached",
         )
-        save(updated)
+        record = record.copy(
+            state = updatedStatus.state, pingsSent = updatedStatus.pingsSent,
+            lastPingAt = updatedStatus.lastPingAt, lastInputTokens = updatedStatus.lastInputTokens,
+            lastCachedTokens = updatedStatus.lastCachedTokens, lastCostUsd = updatedStatus.lastCostUsd,
+            totalCostUsd = updatedStatus.totalCostUsd, detail = updatedStatus.detail,
+            nextPingAt = pingFinishedAt + TimeUnit.MINUTES.toMillis(
+                CacheKeepalivePolicy.intervalMinutes(settings.cacheKeepaliveIntervalMinutes).toLong()),
+        )
+        updateRecord(record, onlyIfGeneration = true)
         runCatching {
             android.util.Log.i(
                 "HarnessCache",
                 "keepalive model=${current.model} api=${diagnostics.protocol} class=keepalive " +
-                    "ping=${updated.pingsSent} idleGapMin=$idleGapMinutes intervalMin=${settings.cacheKeepaliveIntervalMinutes} " +
+                    "ping=${updatedStatus.pingsSent} idleGapMin=$idleGapMinutes intervalMin=${settings.cacheKeepaliveIntervalMinutes} " +
                     "input=${observed.inputTokens} cached=${observed.cachedInputTokens} " +
-                    "ratio=${"%.1f".format(hit)}% costUsd=${"%.6f".format(cost)} totalCostUsd=${"%.6f".format(updated.totalCostUsd)} " +
+                    "ratio=${"%.1f".format(hit)}% costUsd=${"%.6f".format(cost)} totalCostUsd=${"%.6f".format(updatedStatus.totalCostUsd)} " +
                     "hardCapUsd=${"%.6f".format(CacheKeepalivePolicy.hardCapUsd(economics))} keySlot=$keySlot",
             )
         }
         if (hit < 50.0) {
             // The ping itself repopulated the prefix. Stop this idle period
             // rather than paying repeatedly after proven eviction.
-            save(updated.copy(state = "stopped", nextPingAt = 0L, detail = "cache had evicted, ping repopulated it"))
+            record = record.copy(state = "stopped", nextPingAt = 0L, detail = "cache had evicted, ping repopulated it")
+            updateRecord(record, onlyIfGeneration = true)
+            promoteQueued()
             return
         }
         if (!CacheKeepalivePolicy.shouldContinue(
-                updated.pingsSent,
+                updatedStatus.pingsSent,
                 settings.cacheKeepaliveMaxPings,
                 startedAt,
                 System.currentTimeMillis(),
-                updated.totalCostUsd,
+                updatedStatus.totalCostUsd,
                 economics.cachedPingCostUsd,
                 CacheKeepalivePolicy.maxTotalCostUsd(economics),
                 worstCaseNextPingCostUsd = economics.coldPingCostUsd,
                 hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
             )
         ) {
-            save(updated.copy(state = "stopped", nextPingAt = 0L, detail = "ping, duration, or cost cap reached"))
+            record = record.copy(state = "stopped", nextPingAt = 0L, detail = "ping, duration, or cost cap reached")
+            updateRecord(record, onlyIfGeneration = true)
+            promoteQueued()
             return
         }
-        enqueue(generation, CacheKeepalivePolicy.intervalMinutes(settings.cacheKeepaliveIntervalMinutes))
+        promoteQueued()
     }
 
-    private fun stop(reason: String) {
-        WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
-        save(mutableStatus.value.copy(state = "stopped", nextPingAt = 0L, detail = reason))
+    /** Legacy one-chat work enqueued by an older build. */
+    suspend fun pingLegacy(generation: String) {
+        val record = loadRecords().values.firstOrNull { it.generation == generation } ?: return
+        ping(record.sessionId, generation)
+    }
+
+    private fun stop(reason: String, sessionId: String, generation: String? = null) {
+        val records = loadRecords()
+        val existing = records[sessionId]
+        if (generation != null && existing?.generation != generation) {
+            promoteQueued()
+            return
+        }
+        WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
+        existing?.let { record ->
+            records[sessionId] = record.copy(state = "stopped", nextPingAt = 0L, detail = reason)
+            saveRecords(records)
+        }
+        promoteQueued()
     }
 
     companion object {
@@ -800,10 +1209,17 @@ class CacheKeepaliveWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         val generation = inputData.getString("generation") ?: return Result.success()
+        val sessionId = inputData.getString("sessionId")
         val app = applicationContext as? HarnessApp ?: return Result.success()
         // One attempt only. WorkManager retry is never requested because a
         // failed network call may already have billed.
-        runCatching { app.container.cacheKeepalive.ping(generation) }
+        runCatching {
+            if (sessionId != null) {
+                app.container.cacheKeepalive.ping(sessionId, generation)
+            } else {
+                app.container.cacheKeepalive.pingLegacy(generation)
+            }
+        }
         return Result.success()
     }
 }

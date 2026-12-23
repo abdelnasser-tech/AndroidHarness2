@@ -76,6 +76,8 @@ internal fun ChatActivity(
     onOpenUrl: (String) -> Unit = {},
     onStep: (RumbleCue) -> Unit = {},
     suppressToolEntries: Boolean = false,
+    /** Stable identity for manual open/close state. Never a list position. */
+    stateKey: String? = null,
 ) {
     val entries = remember(messages, runningCalls, streamingThinking, streamId, streamingCommentary, suppressToolEntries) {
         ChatActivityPresentation.timeline(messages, runningCalls, streamingThinking, streamId, streamingCommentary, includeTools = !suppressToolEntries)
@@ -149,7 +151,11 @@ internal fun ChatActivity(
         fadeIn(tween(160)) togetherWith fadeOut(tween(120))
     }, label = "Chat turn intro") { showActivity ->
     if (!showActivity) ChatTurnIntro(started = modelStarted || !live, onFinished = { introDone = true }) else
+    val resolvedStateKey = stateKey ?: messages.firstNotNullOfOrNull { it.turnId }?.let { "turn:$it" }
+        ?: streamId.takeIf { it.isNotBlank() && it != "live" }?.let { "stream:$it" }
+        ?: messages.firstNotNullOfOrNull { it.id }?.let { "message:$it" }
     ChatActivityRow(title, if (live && showToolPhase) (active ?: lastTool?.call?.takeIf { completedPhase })?.name else null, live, entries.isNotEmpty(), followLatest = live, autoExpand = autoExpand, copyText = activityCopy,
+        stateKey = resolvedStateKey,
         writing = live && writing && active == null,
         progress = research,
         trailing = if (showThinkingMetrics) ({ ChatThinkingMetrics(messages, streamingThinking, thinkingTiming, reasoningTokens, live,
@@ -222,7 +228,8 @@ internal fun ChatActivity(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 ) } }
                 is ChatActivityPresentation.Entry.Tool -> item(key = entry.key) { ChatToolActivity(entry.call, entry.result,
-                    running = live && entry.result == null, onOpenUrl) }
+                    running = live && entry.result == null, onOpenUrl,
+                    stateKey = resolvedStateKey?.let { "$it/tool:${entry.call.id}" } ?: "tool:${entry.call.id}") }
             }
         }
     }
@@ -237,7 +244,7 @@ internal fun ChatActivity(
 
 /** A tool owns its own result disclosure, rather than being appended to a thinking block. */
 @Composable
-internal fun ChatToolActivity(call: ToolCallData, result: ChatMessage?, running: Boolean, onOpenUrl: (String) -> Unit) {
+internal fun ChatToolActivity(call: ToolCallData, result: ChatMessage?, running: Boolean, onOpenUrl: (String) -> Unit, stateKey: String? = null) {
     if (call.name == "offer_code_handoff") return
     val title = when {
         running -> activityLabel(call.name, true)
@@ -311,7 +318,7 @@ internal fun ChatToolActivity(call: ToolCallData, result: ChatMessage?, running:
         }
     }
     ChatActivityRow(title, call.name, running, result != null || sources.isNotEmpty() || call.argumentsJson.isNotBlank(),
-        autoExpand = false, compactPreview = imagePreview, inlineDetails = body,
+        autoExpand = false, compactPreview = imagePreview, inlineDetails = body, stateKey = stateKey ?: "tool:${call.id}",
         copyText = com.androidharness.app.core.CopyText.toolBoth(call.name, call.argumentsJson, result?.text, result?.isError == true)) { item { body() } }
     if (readerOpen) ToolActivityReader(call, result) { readerOpen = false }
 }
@@ -341,6 +348,99 @@ internal object ThinkingExpansion {
         autoOpened: Boolean,
         foldedForAnswer: Boolean,
     ): Boolean = writing && live && !autoExpand && autoOpened && !foldedForAnswer
+
+    data class State(
+        val expanded: Boolean,
+        /** True after an explicit header tap. Manual state wins in both directions. */
+        val manual: Boolean = false,
+        val autoOpened: Boolean = false,
+        val foldedForAnswer: Boolean = false,
+    )
+
+    fun initial(autoExpand: Boolean, expandable: Boolean): State {
+        val open = autoExpand && expandable
+        return State(expanded = open, autoOpened = open)
+    }
+
+    /**
+     * Reconciles default-driven changes only. A manual open or close is
+     * returned unchanged through streaming, recomposition, recycling,
+     * writing, finishing, and setting flips. Only [toggle] changes it.
+     */
+    fun reconcile(
+        current: State,
+        autoExpand: Boolean,
+        expandable: Boolean,
+        live: Boolean,
+        writing: Boolean,
+    ): State {
+        if (current.manual) return current
+        if (shouldAutoOpen(autoExpand, expandable, current.autoOpened))
+            return current.copy(expanded = true, autoOpened = true)
+        if (shouldFoldOnFinish(live, autoExpand, current.autoOpened))
+            return current.copy(expanded = false, autoOpened = false)
+        if (shouldFoldForAnswer(writing, live, autoExpand, current.autoOpened, current.foldedForAnswer))
+            return current.copy(expanded = false, foldedForAnswer = true)
+        return current
+    }
+
+    fun toggle(current: State): State =
+        current.copy(expanded = !current.expanded, manual = true, autoOpened = false)
+}
+
+/**
+ * Process-lifetime manual disclosure state keyed by stable block identity.
+ * LazyColumn disposal, scrolling away and back, parent-card collapse, and
+ * stream commits therefore cannot reset a reader's explicit choice. The
+ * bounded LRU keeps only identity strings and booleans, never thought text.
+ */
+internal class ThinkingExpansionStore(private val maxEntries: Int = 1024) {
+    private val states = mutableStateMapOf<String, ThinkingExpansion.State>()
+    private val order = LinkedHashMap<String, Unit>(16, 0.75f, true)
+
+    @Synchronized
+    fun state(key: String, autoExpand: Boolean, expandable: Boolean): ThinkingExpansion.State {
+        states[key]?.let { order[key] = Unit; return it }
+        return ThinkingExpansion.initial(autoExpand, expandable).also { put(key, it) }
+    }
+
+    @Synchronized
+    fun reconcile(
+        key: String,
+        autoExpand: Boolean,
+        expandable: Boolean,
+        live: Boolean,
+        writing: Boolean,
+    ): ThinkingExpansion.State {
+        val current = state(key, autoExpand, expandable)
+        val next = ThinkingExpansion.reconcile(current, autoExpand, expandable, live, writing)
+        if (next != current) put(key, next) else order[key] = Unit
+        return next
+    }
+
+    @Synchronized
+    fun toggle(key: String, autoExpand: Boolean, expandable: Boolean): ThinkingExpansion.State {
+        val next = ThinkingExpansion.toggle(state(key, autoExpand, expandable))
+        put(key, next)
+        return next
+    }
+
+    @Synchronized
+    fun peek(key: String): ThinkingExpansion.State? = states[key]
+
+    private fun put(key: String, value: ThinkingExpansion.State) {
+        states[key] = value
+        order[key] = Unit
+        while (order.size > maxEntries.coerceAtLeast(1)) {
+            val eldest = order.keys.firstOrNull() ?: break
+            order.remove(eldest)
+            states.remove(eldest)
+        }
+    }
+
+    companion object {
+        val shared = ThinkingExpansionStore()
+    }
 }
 
 @Composable
@@ -357,6 +457,7 @@ private fun ChatActivityRow(
     trailing: (@Composable () -> Unit)? = null,
     compactPreview: Boolean = false,
     copyText: String? = null,
+    stateKey: String? = null,
     inlineDetails: (@Composable () -> Unit)? = null,
     details: LazyListScope.() -> Unit,
 ) {
@@ -365,37 +466,19 @@ private fun ChatActivityRow(
     val depth = LocalActivityDepth.current
     val inline = depth > 0 && inlineDetails != null
     var readerOpen by rememberSaveable { mutableStateOf(false) }
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    var autoOpened by remember { mutableStateOf(false) }
-    // With keep-thinking-collapsed off (autoExpand), the working log opens
-    // whether the turn is live or already committed, and stays open through
-    // the answer and past the finish. Keying on autoExpand lets the row open
-    // when the setting arrives or flips after first composition. The
-    // autoOpened once guard means a manual collapse after that wins: no
-    // later effect reopens the row.
-    LaunchedEffect(expandable, autoExpand) {
-        if (ThinkingExpansion.shouldAutoOpen(autoExpand, expandable, autoOpened)) {
-            expanded = true
-            autoOpened = true
-        }
-    }
-    // Only a row auto-opened under the old setting folds when the turn
-    // finishes after keep-thinking-collapsed is turned back on. A row the
-    // reader opened by hand (autoOpened false) never folds on its own.
-    LaunchedEffect(live, autoExpand) {
-        if (ThinkingExpansion.shouldFoldOnFinish(live, autoExpand, autoOpened)) {
-            expanded = false
-            autoOpened = false
-        }
-    }
-    // Likewise, fold the log once as the first words of the answer land only
-    // when autoExpand is off. With it on, the log the reader asked to see
-    // stays open while the reply streams below it.
-    var foldedForAnswer by remember { mutableStateOf(false) }
-    LaunchedEffect(writing, autoExpand) {
-        if (ThinkingExpansion.shouldFoldForAnswer(writing, live, autoExpand, autoOpened, foldedForAnswer)) {
-            foldedForAnswer = true; expanded = false
-        }
+    // Manual open and manual close both live outside this composition, keyed
+    // by the stable block identity. Scrolling away disposes the row and used
+    // to reset the old autoOpened guard, so swiping back reopened a manually
+    // closed Thoughts block (and could likewise lose a manual open). The
+    // shared store survives recycling and parent collapse; reconcile only
+    // applies the setting default until the reader taps the header.
+    val resolvedStateKey = stateKey ?: remember { "local:${java.util.UUID.randomUUID()}" }
+    val expansionStore = ThinkingExpansionStore.shared
+    val expansion = expansionStore.peek(resolvedStateKey)
+        ?: ThinkingExpansion.initial(autoExpand, expandable)
+    val expanded = expansion.expanded
+    LaunchedEffect(resolvedStateKey, expandable, autoExpand, live, writing) {
+        expansionStore.reconcile(resolvedStateKey, autoExpand, expandable, live, writing)
     }
     val scroll = rememberChatListState()
     // Retain the reader's follow preference when this disclosure survives a stream commit.
@@ -500,7 +583,11 @@ private fun ChatActivityRow(
         }
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 40.dp) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (expandable) TextButton(onClick = { pauseParent(); detailScroll?.pause(); expanded = !expanded; revealOnOpen = expanded }, modifier = Modifier.weight(1f),
+            if (expandable) TextButton(onClick = {
+                pauseParent(); detailScroll?.pause()
+                val next = expansionStore.toggle(resolvedStateKey, autoExpand, expandable)
+                revealOnOpen = next.expanded
+            }, modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 4.dp)) { header() }
             else Box(Modifier.weight(1f).heightIn(min = 36.dp).padding(horizontal = 4.dp), contentAlignment = Alignment.CenterStart) { header() }
             if (!copyText.isNullOrBlank()) {

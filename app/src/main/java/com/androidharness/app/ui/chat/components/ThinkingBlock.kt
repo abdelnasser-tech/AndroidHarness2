@@ -76,6 +76,8 @@ internal fun ThinkingBlock(
     format: String? = null,
     activityCalls: List<com.androidharness.app.core.ToolCallData> = emptyList(),
     activityResults: Map<*, com.androidharness.app.core.ChatMessage?> = emptyMap<String, com.androidharness.app.core.ChatMessage?>(),
+    /** Stable identity for manual open/close state. Never a list position. */
+    stateKey: String? = null,
 ) {
     if (thinking.isBlank() && !live && (reasoningTokens ?: 0) <= 0) return
     // Tiny no-summary reasoning with no segment activity is suppressed.
@@ -99,6 +101,7 @@ internal fun ThinkingBlock(
         reasoningTokens = reasoningTokens.takeIf { live },
         autoExpand = autoExpand,
         suppressToolEntries = true,
+        stateKey = stateKey ?: activityCalls.firstOrNull()?.id?.let { "thought-call:$it" },
     )
 }
 

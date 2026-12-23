@@ -1101,6 +1101,7 @@ private fun TurnActivity(
         streamingThinking = if (fresh) state.streamingThinking.orEmpty() else "",
         writing = running && !state.streamingText.isNullOrBlank(),
         streamId = state.streamingMessageId ?: "live",
+        stateKey = "assistant:${state.sessionId.orEmpty()}:turn:${items.firstNotNullOfOrNull { it.turnId } ?: state.currentTurnId.orEmpty()}",
         onOpenUrl = onOpenUrl,
         onStep = onStep,
     )

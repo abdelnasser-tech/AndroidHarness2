@@ -114,11 +114,13 @@ class CacheUsageTest {
             row(300000, 4084).copy(firstDiff = diff, cacheClass = cls)
         assertTrue(cacheMissReason(low("system"))!!.contains("System prefix changed"))
         assertTrue(cacheMissReason(low("tools"))!!.contains("Tool set changed"))
-        // Stable-prefix rows must not claim idle eviction: the uncached
-        // share is normally the new tail and cache-block rounding.
+        // A low stable-prefix row must not claim the uncached share is
+        // only the new tail and rounding: part of the old prefix missed.
         assertFalse(cacheMissReason(low("none"))!!.contains("idle eviction"))
-        assertTrue(cacheMissReason(low("none"))!!.contains("cache-block rounding"))
+        assertTrue(cacheMissReason(low("none"))!!.contains("part of the old prefix also missed"))
+        assertFalse(cacheMissReason(low("none"))!!.contains("uncached share is the new tail"))
         assertFalse(cacheMissReason(low("msg[42](USER(tail))"))!!.contains("idle eviction"))
+        assertTrue(cacheMissReason(low("msg[42](USER(tail))"))!!.contains("part of the prior prefix also missed"))
         assertTrue(cacheMissReason(low("firstRequestNewChat"))!!.contains("new chat"))
         assertTrue(cacheMissReason(low("firstRequestRestart"))!!.contains("since app restart"))
         assertTrue(cacheMissReason(low("firstRequestProviderSwitch"))!!.contains("protocol or model changed"))
@@ -448,7 +450,9 @@ class CacheUsageTest {
         val coldRestart = row(399008, 0).copy(
             firstDiff = "firstRequestRestart+append(+4)", cacheClass = "main")
         assertEquals(listOf("restart", "cold"), cacheProblemKinds(coldRestart))
-        assertTrue(cacheMissReason(coldRestart, force = true)!!.contains("idle eviction"))
+        assertTrue(cacheMissReason(coldRestart, force = true)!!.contains("whole prefix missed"))
+        assertTrue(cacheMissReason(coldRestart, force = true)!!.contains("provider-side expiry or routing"))
+        assertFalse(cacheMissReason(coldRestart, force = true)!!.contains("uncached share is that new"))
         val coldRows = listOf(coldRestart, rows[1])
         assertEquals(listOf(0..0, 1..1),
             cacheRequestDisplayGroups(coldRows, cacheProblemKindsByRow(coldRows)))
@@ -459,7 +463,8 @@ class CacheUsageTest {
         val lowRestart = row(300000, 4084).copy(
             firstDiff = "firstRequestRestart+append(+2)", cacheClass = "main")
         assertEquals(listOf("restart"), cacheProblemKinds(lowRestart))
-        assertTrue(cacheMissReason(lowRestart)!!.contains("idle eviction"))
+        assertTrue(cacheMissReason(lowRestart)!!.contains("provider expiry or cold routing is possible"))
+        assertTrue(cacheMissReason(lowRestart)!!.contains("identity proof"))
         val lowSwitch = row(300000, 4084).copy(
             firstDiff = "firstRequestProviderSwitch+append(+2)", cacheClass = "main")
         assertEquals(listOf("restart"), cacheProblemKinds(lowSwitch))
@@ -666,6 +671,40 @@ class CacheUsageTest {
         assertTrue(text.contains("present image chars 30,600,000->15,000,000"))
         assertTrue(text.contains("evicted 26, boundary msg[103]"))
         assertTrue(text.contains("No compaction fold absorbed it"))
+    }
+
+    @Test fun `restart cold append copy carries identity idle and keepalive proof`() {
+        // Dec 22, 2026 device evidence: 0 of 489,137 cached after restart,
+        // append +5. The old text falsely called the uncached share the
+        // new batch plus rounding.
+        val identity = "system=same;tools=same;history=append(+5);tail=same;" +
+            "images=same;params=same;routingKey=same;strip=same;wire=same;" +
+            "endpoint=same;model=same;headers=same;keyIdentity=same;" +
+            "retention=sent;idleMin=37;lastMainAgeMin=37;processAgeMin=2;" +
+            "appVersion=105->106;keepaliveState=scheduled;keepalivePings=4;" +
+            "keepaliveLastAgeMin=7;keepaliveLastHit=100.0;" +
+            "keepaliveLastCost=0.0011;keepaliveNextMin=3;keepaliveStop=none;" +
+            "keepaliveChats=2"
+        val cold = row(489137, 0, model = "muse-ember-1.1").copy(
+            firstDiff = "firstRequestRestart+append(+5)", cacheClass = "main",
+            cacheIdentity = identity)
+        val healthy = row(500000, 495000, model = "muse-ember-1.1").copy(
+            firstDiff = "append(+2)", cacheClass = "main")
+        val text = problemCacheCopyText(listOf(cold, healthy),
+            costLabel = "est. $0.0391", savingsLabel = "est. $0.0654")!!
+        assertTrue(text.contains("problems on 1 of 2 requests"))
+        assertTrue(text.contains("0 of 489,137 input tokens cached (0% this request)"))
+        assertTrue(text.contains("489,137 not cached: 489,137 uncached, 0 cache write"))
+        assertTrue(text.contains("appended +5 messages; whole prefix missed"))
+        assertTrue(text.contains("0 cached cannot be explained by the new batch"))
+        assertFalse(text.contains("uncached count is the new-batch proxy"))
+        assertFalse(text.contains("uncached share is that new output"))
+        assertTrue(text.contains("Identity: $identity."))
+        assertTrue(text.contains("idleMin=37"))
+        assertTrue(text.contains("keepaliveState=scheduled"))
+        assertTrue(text.contains("keepaliveLastHit=100.0"))
+        assertTrue(text.contains("keepaliveChats=2"))
+        assertFalse(text.contains("Request 2"))
     }
 
     @Test fun `copy problem cache text is null when no problems`() {

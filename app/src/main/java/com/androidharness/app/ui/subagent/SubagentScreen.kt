@@ -208,7 +208,8 @@ fun SubagentScreen(
             innerTurns.forEach { turn ->
                 if (turn.thinking.isNotBlank() || (turn.generation.reasoningTokens ?: 0) > 0) {
                     item(key = "${turn.id}-thinking") {
-                        ThinkingBlock(turn.thinking, thinkingMs = turn.thinkingMs, reasoningTokens = turn.generation.reasoningTokens, format = turn.generation.state?.format, activityCalls = turn.toolCalls, activityResults = innerResults, autoExpand = !appSettings.chatKeepThinkingCollapsed)
+                        ThinkingBlock(turn.thinking, thinkingMs = turn.thinkingMs, reasoningTokens = turn.generation.reasoningTokens, format = turn.generation.state?.format, activityCalls = turn.toolCalls, activityResults = innerResults, autoExpand = !appSettings.chatKeepThinkingCollapsed,
+                            stateKey = "subagent:$toolCallId:message:${turn.id}:thinking")
                     }
                 }
                 if (turn.text.isNotBlank()) {

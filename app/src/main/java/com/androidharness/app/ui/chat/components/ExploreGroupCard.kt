@@ -43,6 +43,7 @@ internal fun ExploreGroupCard(
     browserTargets: Map<String, String> = emptyMap(),
     /** Negation of keep-thinking-collapsed, forwarded to reasoning inside the group. */
     autoExpand: Boolean = false,
+    stateKeyPrefix: String = "explore",
 ) {
     val calls = group.calls
     if (calls.isEmpty()) return
@@ -103,7 +104,8 @@ internal fun ExploreGroupCard(
             when (entry) {
                 is CodeActivityGroups.Entry.Thought -> ThinkingBlock(entry.message.thinking,
                     thinkingMs = entry.message.thinkingMs, reasoningTokens = entry.message.generation.reasoningTokens, format = entry.message.generation.state?.format, activityCalls = entry.message.toolCalls, activityResults = results,
-                    autoExpand = autoExpand)
+                    autoExpand = autoExpand,
+                    stateKey = "$stateKeyPrefix:explore:${group.key}:thought:${entry.message.id ?: entry.message.createdAt}")
                 is CodeActivityGroups.Entry.Call -> ToolCallCard(
                     call = entry.call,
                     result = results[entry.call.id],
@@ -112,6 +114,8 @@ internal fun ExploreGroupCard(
                     awaitingApproval = entry.call.id == awaitingApprovalId,
                     onWatchBrowser = onWatchBrowser,
                     browserTarget = browserTargets[entry.call.id],
+                    autoExpand = autoExpand,
+                    stateKeyPrefix = "$stateKeyPrefix:explore:${group.key}",
                 )
             }
         }

@@ -56,6 +56,20 @@ object CachePrefixLogger {
 
     const val TAG = "CachePrefix"
 
+    /** Hash-only request identity inputs that are not in the prefix bytes. */
+    data class RequestIdentity(
+        val headersHash: String = "",
+        val retentionSent: Boolean? = null,
+        val stripLevel: Int = -1,
+        val keyIdentityHash: String = "",
+        val keySlot: Int = -1,
+        /** Bounded keepalive timing fields from CacheKeepaliveManager. */
+        val extraDetail: String? = null,
+    )
+
+    @Volatile private var processStartedAt: Long = System.currentTimeMillis()
+    @Volatile private var currentVersionCode: Int = 0
+
     /** Per-session snapshot files kept on disk, newest first. */
     internal const val MAX_PERSISTED_SESSIONS = 256
 
@@ -86,6 +100,25 @@ object CachePrefixLogger {
          * re-deriving it from cold-start caps. Empty for legacy rows.
          */
         val evictedImageKeys: List<String> = emptyList(),
+        val sentAt: Long = 0L,
+        val appVersionCode: Int = 0,
+        val tailHash: String = "",
+        val tailCount: Int = 0,
+        val tailChars: Int = 0,
+        val headersHash: String = "",
+        val retentionSent: Int = -1,
+        val stripLevel: Int = -1,
+        val keyIdentityHash: String = "",
+        val keySlot: Int = -1,
+        val wireHash: String = "",
+        val endpointHash: String = "",
+        val modelHash: String = "",
+        /**
+         * Per-message wire hashes including opaque provider reasoning
+         * replay state. Empty on legacy snapshots, where history identity
+         * reads unknown rather than same.
+         */
+        val wireMessageHashes: List<String> = emptyList(),
     ) {
         val paramsHash: String get() = requestHashes.paramsHash
         val keyHash: String get() = requestHashes.keyHash
@@ -137,7 +170,15 @@ object CachePrefixLogger {
     private val diskChecked = Collections.synchronizedSet(mutableSetOf<String>())
     @Volatile private var storeDir: File? = null
 
-    fun init(context: android.content.Context) = init(context.filesDir)
+    fun init(context: android.content.Context) {
+        processStartedAt = System.currentTimeMillis()
+        currentVersionCode = runCatching {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode.toInt()
+            else @Suppress("DEPRECATION") info.versionCode
+        }.getOrDefault(0)
+        init(context.filesDir)
+    }
 
     internal fun init(filesDir: File) {
         val dir = File(filesDir, "cache-prefix-snapshots")
@@ -171,9 +212,11 @@ object CachePrefixLogger {
 
     /**
      * One persisted main snapshot as a TSV row. The eighth column carries
-     * the params, key, and strip hashes comma-joined; the first seven
-     * columns are the previous format, unchanged, so a downgrade reads
-     * the row as a legacy snapshot instead of losing it entirely.
+     * the params, key, and strip hashes comma-joined, the ninth carries
+     * timing and identity metadata, and the tenth carries per-message
+     * wire hashes. The first seven columns are the previous format,
+     * unchanged, so a downgrade reads the row as a legacy snapshot
+     * instead of losing it entirely.
      */
     internal fun encodePersisted(sessionHash: String, snap: Snapshot): String =
         listOf(
@@ -183,11 +226,19 @@ object CachePrefixLogger {
             snap.systemHash,
             snap.toolHashes.take(2000).joinToString(","),
             listOf(snap.paramsHash, snap.keyHash, snap.stripHash).joinToString(","),
+            listOf(
+                snap.sentAt.toString(), snap.appVersionCode.toString(), snap.tailHash,
+                snap.tailCount.toString(), snap.tailChars.toString(), snap.headersHash,
+                snap.retentionSent.toString(), snap.stripLevel.toString(),
+                snap.keyIdentityHash, snap.keySlot.toString(), snap.wireHash,
+                snap.endpointHash, snap.modelHash,
+            ).joinToString(","),
+            snap.wireMessageHashes.take(2000).joinToString(","),
         ).joinToString("\t")
 
     /**
-     * Parses a persisted row, or null for anything unrecognized. Both
-     * the current 8-column format and the legacy 7-column format load:
+     * Parses a persisted row, or null for anything unrecognized. The
+     * current 10-column format and legacy 7 to 9 column formats load:
      * a legacy row's system, tool, and message hashes are still exact,
      * and its missing request hashes read as unknown, which suppresses
      * params/key/strip diff components instead of inventing changes
@@ -198,9 +249,9 @@ object CachePrefixLogger {
      */
     internal fun decodePersisted(line: String): Pair<String, Snapshot>? {
         val parts = line.split("\t")
-        if (parts.size !in 7..8) return null
+        if (parts.size !in 7..10) return null
         val sessionHash = parts[0].takeIf { it.matches(Regex("[0-9a-f]{16}")) } ?: return null
-        val hashes = if (parts.size == 8) {
+        val hashes = if (parts.size >= 8) {
             val fields = parts[7].split(",")
             CacheDiagnostics.RequestHashes(
                 paramsHash = fields.getOrElse(0) { "" },
@@ -210,6 +261,12 @@ object CachePrefixLogger {
         } else {
             CacheDiagnostics.RequestHashes()
         }
+        val meta = if (parts.size >= 9) parts[8].split(",") else emptyList()
+        fun metaLong(index: Int): Long = meta.getOrNull(index)?.toLongOrNull() ?: 0L
+        fun metaInt(index: Int, fallback: Int = 0): Int =
+            meta.getOrNull(index)?.toIntOrNull() ?: fallback
+        fun metaHash(index: Int): String =
+            meta.getOrNull(index)?.takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty()
         return sessionHash to Snapshot(
             sections = parts[3].split(",").filter { it.isNotBlank() }.map { "" to it },
             toolsHash = parts[2],
@@ -218,6 +275,22 @@ object CachePrefixLogger {
             systemHash = parts[5],
             toolHashes = parts[6].split(",").filter { it.isNotBlank() }.take(2000),
             requestHashes = hashes,
+            sentAt = metaLong(0),
+            appVersionCode = metaInt(1),
+            tailHash = metaHash(2),
+            tailCount = metaInt(3),
+            tailChars = metaInt(4),
+            headersHash = metaHash(5),
+            retentionSent = metaInt(6, -1),
+            stripLevel = metaInt(7, -1),
+            keyIdentityHash = metaHash(8),
+            keySlot = metaInt(9, -1),
+            wireHash = metaHash(10),
+            endpointHash = metaHash(11),
+            modelHash = metaHash(12),
+            wireMessageHashes = if (parts.size >= 10) {
+                parts[9].split(",").filter { it.matches(Regex("[0-9a-f]{16,64}")) }.take(2000)
+            } else emptyList(),
         )
     }
 
@@ -420,7 +493,27 @@ object CachePrefixLogger {
         internal val isMain: Boolean,
         internal val firstLabel: String? = null,
         internal val logLine: (Int) -> String?,
+        /** Same/changed/unknown proof versus the baseline snapshot. */
+        val identityDetail: String? = null,
+        internal val previousKeyIdentityHash: String = "",
+        internal val previousKeySlot: Int = -1,
     ) {
+        /** Identity detail with the key that actually served the request. */
+        fun identityDetailWithKey(keyId: String?, keySlot: Int?): String? {
+            if (keyId.isNullOrBlank() && keySlot == null) return identityDetail
+            val currentHash = keyId?.takeIf { it.isNotBlank() }?.let { hash("key-id\u0000$it") }
+            val state = when {
+                previousKeyIdentityHash.isBlank() || currentHash == null -> "unknown"
+                previousKeyIdentityHash == currentHash -> "same"
+                else -> "changed"
+            }
+            val fields = identityDetail.orEmpty().split(';')
+                .filter { it.isNotBlank() && !it.startsWith("keyIdentity=") }
+                .toMutableList()
+            fields += "keyIdentity=$state"
+            return CacheDiagnostics.sanitizeIdentityDetail(fields.joinToString(";"))
+        }
+
         /** Alias for [label], named for the usage-row field it fills. */
         val firstDiff: String get() = label
         internal var committed: Boolean = false
@@ -452,6 +545,7 @@ object CachePrefixLogger {
         changeLabel: String? = null,
         supersede: Boolean = false,
         hashes: CacheDiagnostics.RequestHashes = CacheDiagnostics.RequestHashes(),
+        identityInputs: RequestIdentity = RequestIdentity(),
     ): Pending {
         // Always computed so the label can persist on the usage row in
         // release builds; only the log line stays DEBUG-gated. Hashes and
@@ -464,7 +558,7 @@ object CachePrefixLogger {
             ?.takeIf { it.isNotEmpty() }
         val key = slotKey(sessionId, kind)
         val isKeepalive = key.endsWith("\u0000keepalive")
-        val current = snapshot(systemPrompt, tools, messages, identity, hashes)
+        val current = snapshot(systemPrompt, tools, messages, identity, hashes, identityInputs)
         val sessionHash = hash(sessionId)
         // Load this session's persisted snapshot on demand, outside the
         // slot lock: after a restart or update it is the only proof of
@@ -545,6 +639,7 @@ object CachePrefixLogger {
             }
         }
         val sanitized = CacheDiagnostics.sanitizeFirstDiff(rawDiff) ?: rawDiff
+        val identityDetail = identityDetail(baseline ?: firstBaseline, current, identityInputs.extraDetail)
         val pendingFirstLabel = slot?.firstLabel
             ?: CacheDiagnostics.firstDiffComponents(sanitized).firstOrNull()
                 ?.takeIf { it in CacheDiagnostics.FIRST_REQUEST_LABELS }
@@ -559,7 +654,7 @@ object CachePrefixLogger {
             // without this a growing volatile tail is invisible when a
             // hit rate drops; reasoning presence/digest shows whether
             // replayed thinking state changed between requests.
-            val tail = messages.filter { it.ephemeral }
+            val tail = messages.withIndex().filter { it.value.ephemeral }
             val tailChars = tail.sumOf { it.text.length }
             val tailHash = if (tail.isEmpty()) "-" else hash(tail.joinToString("\u0000") { it.text })
             val reasoning = messages.filter {
@@ -593,6 +688,9 @@ object CachePrefixLogger {
             isMain = key == slotKey(sessionId, "main"),
             firstLabel = pendingFirstLabel,
             logLine = logLine,
+            identityDetail = identityDetail,
+            previousKeyIdentityHash = (baseline ?: firstBaseline)?.keyIdentityHash.orEmpty(),
+            previousKeySlot = (baseline ?: firstBaseline)?.keySlot ?: -1,
         )
     }
 
@@ -646,10 +744,38 @@ object CachePrefixLogger {
         changeLabel: String? = null,
         supersede: Boolean = false,
         hashes: CacheDiagnostics.RequestHashes = CacheDiagnostics.RequestHashes(),
+        identityInputs: RequestIdentity = RequestIdentity(),
     ): String = commit(
         prepare(sessionId, systemPrompt, tools, messages, identity, kind,
-            changeLabel, supersede, hashes),
+            changeLabel, supersede, hashes, identityInputs),
     )
+
+    /**
+     * Stamps the key identity that actually served the last main request.
+     * Only a hash of the saved-key id and its enabled slot persist. This
+     * lets the next restart prove same versus changed account/key scope
+     * instead of guessing from the starter key.
+     */
+    fun recordSuccessfulKey(sessionId: String, keyId: String?, keySlot: Int?) {
+        if (keyId.isNullOrBlank() && keySlot == null) return
+        val key = slotKey(sessionId, "main")
+        val sessionHash = hash(sessionId)
+        var updated: Snapshot? = null
+        synchronized(slots) {
+            val slot = slots.entries.firstOrNull { it.key == key }?.value
+            val base = slot?.current ?: loadPersisted(sessionHash) ?: return
+            updated = base.copy(
+                keyIdentityHash = keyId?.takeIf { it.isNotBlank() }
+                    ?.let { hash("key-id\u0000$it") } ?: base.keyIdentityHash,
+                keySlot = keySlot ?: base.keySlot,
+                sentAt = if (base.sentAt > 0) base.sentAt else System.currentTimeMillis(),
+            )
+            if (slot != null) slots[key] = slot.copy(current = updated!!)
+            persisted[sessionHash] = updated!!
+            diskChecked += sessionHash
+        }
+        updated?.let { writePersisted(sessionHash, it) }
+    }
 
     fun recordUsage(sessionId: String, cachedTokens: Int, inputTokens: Int, kind: String = "main") {
         if (!enabled()) return
@@ -702,6 +828,9 @@ object CachePrefixLogger {
         messages: List<ChatMessage>,
         identity: String = "",
         hashes: CacheDiagnostics.RequestHashes = CacheDiagnostics.RequestHashes(),
+        identityInputs: RequestIdentity = RequestIdentity(),
+        sentAt: Long = System.currentTimeMillis(),
+        appVersionCode: Int = currentVersionCode,
     ): Snapshot {
         // Wire order, names included: diagnostic hash, see class doc.
         val toolHashes = tools.map { tool ->
@@ -709,6 +838,8 @@ object CachePrefixLogger {
                 field(tool.name); field(tool.description); field(tool.parametersJson.toString())
             })
         }
+        val tail = messages.withIndex().filter { it.value.ephemeral }
+        val identityParts = canonicalIdentity(identity).split("|", limit = 3)
         return Snapshot(
             sections = splitSections(systemPrompt).map { (h, body) -> h to hash(body) },
             toolsHash = hash(toolHashes.joinToString(",")),
@@ -720,6 +851,32 @@ object CachePrefixLogger {
             // session id by mistake stores unknown, never the raw value.
             requestHashes = hashes.sanitized(),
             evictedImageKeys = ContextHygiene.evictedImageKeys(messages).toList(),
+            sentAt = sentAt,
+            appVersionCode = appVersionCode,
+            // Offset from the end captures tail placement without making
+            // every append look moved: a tail that stays after the stable
+            // history keeps the same offsets as history grows.
+            tailHash = if (tail.isEmpty()) hash("") else hash(
+                tail.joinToString("\u0000") { (index, message) ->
+                    "${messages.size - 1 - index}:${message.role.name}:${message.text}"
+                }),
+            tailCount = tail.size,
+            tailChars = tail.sumOf { it.value.text.length },
+            headersHash = identityInputs.headersHash
+                .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty(),
+            retentionSent = when (identityInputs.retentionSent) {
+                true -> 1
+                false -> 0
+                null -> -1
+            },
+            stripLevel = identityInputs.stripLevel.coerceIn(-1, 3),
+            keyIdentityHash = identityInputs.keyIdentityHash
+                .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty(),
+            keySlot = identityInputs.keySlot,
+            wireHash = identityParts.getOrNull(0)?.takeIf { it.isNotBlank() }?.let(::hash).orEmpty(),
+            endpointHash = identityParts.getOrNull(1)?.takeIf { it.isNotBlank() }?.let(::hash).orEmpty(),
+            modelHash = identityParts.getOrNull(2)?.takeIf { it.isNotBlank() }?.let(::hash).orEmpty(),
+            wireMessageHashes = messages.filterNot { it.ephemeral }.map { wireMessageHash(it) },
         )
     }
 
@@ -768,6 +925,31 @@ object CachePrefixLogger {
         return digest.digest().joinToString("") { "%02x".format(it) }.take(16)
     }
 
+    /**
+     * [messageHash] plus the opaque replay state some wires resend:
+     * provider message state and per-tool response reasoning. Hashes only;
+     * the state itself never enters the snapshot.
+     */
+    internal fun wireMessageHash(m: ChatMessage): String {
+        val state = m.generation.state
+        return hash(buildString {
+            field(messageHash(m))
+            field(hash(m.thinking))
+            field(state?.providerId)
+            field(state?.endpointHash)
+            field(state?.model)
+            field(state?.format)
+            field(state?.contentDigest)
+            field(state?.items?.size?.toString())
+            state?.items?.forEach { field(hash(it.toString())) }
+            for (call in m.toolCalls) {
+                field(call.responseProviderId)
+                field(call.responseReasoning.size.toString())
+                call.responseReasoning.forEach { field(hash(it.toString())) }
+            }
+        })
+    }
+
     private fun StringBuilder.field(value: String?) {
         append(value?.length ?: -1).append(':')
         if (value != null) append(value)
@@ -783,6 +965,72 @@ object CachePrefixLogger {
             update(value.substring(start, end).toByteArray(Charsets.UTF_8))
             start = end
         }
+    }
+
+    /**
+     * Exact same/changed/unknown proof for every wire identity component.
+     * Unknown is explicit for legacy snapshots; it never reads as same.
+     */
+    internal fun identityDetail(
+        previous: Snapshot?,
+        current: Snapshot,
+        extraDetail: String? = null,
+        now: Long = System.currentTimeMillis(),
+    ): String? {
+        fun state(previousValue: String, currentValue: String): String = when {
+            previous == null || previousValue.isBlank() || currentValue.isBlank() -> "unknown"
+            previousValue == currentValue -> "same"
+            else -> "changed"
+        }
+        val history = when {
+            previous == null || previous.wireMessageHashes.isEmpty() ||
+                current.wireMessageHashes.isEmpty() -> "unknown"
+            previous.wireMessageHashes == current.wireMessageHashes -> "same"
+            current.wireMessageHashes.size > previous.wireMessageHashes.size &&
+                current.wireMessageHashes.subList(0, previous.wireMessageHashes.size) ==
+                    previous.wireMessageHashes ->
+                "append(+${current.wireMessageHashes.size - previous.wireMessageHashes.size})"
+            else -> "changed"
+        }
+        val images = when {
+            previous == null || previous.sentAt <= 0L -> "unknown"
+            previous.evictedImageKeys == current.evictedImageKeys -> "same"
+            else -> "changed"
+        }
+        val retention = when (current.retentionSent) {
+            1 -> "sent"
+            0 -> "notSent"
+            else -> "unknown"
+        }
+        val fields = mutableListOf(
+            "system=${state(previous?.systemHash.orEmpty(), current.systemHash)}",
+            "tools=${state(previous?.toolsHash.orEmpty(), current.toolsHash)}",
+            "history=$history",
+            "tail=${state(previous?.tailHash.orEmpty(), current.tailHash)}",
+            "images=$images",
+            "params=${state(previous?.paramsHash.orEmpty(), current.paramsHash)}",
+            "routingKey=${state(previous?.keyHash.orEmpty(), current.keyHash)}",
+            "strip=${if (previous == null || previous.stripLevel < 0 || current.stripLevel < 0) {
+                state(previous?.stripHash.orEmpty(), current.stripHash)
+            } else if (previous.stripLevel == current.stripLevel) "same" else "changed"}",
+            "wire=${state(previous?.wireHash.orEmpty(), current.wireHash)}",
+            "endpoint=${state(previous?.endpointHash.orEmpty(), current.endpointHash)}",
+            "model=${state(previous?.modelHash.orEmpty(), current.modelHash)}",
+            "headers=${state(previous?.headersHash.orEmpty(), current.headersHash)}",
+            "keyIdentity=${state(previous?.keyIdentityHash.orEmpty(), current.keyIdentityHash)}",
+            "retention=$retention",
+        )
+        if (previous != null && previous.sentAt > 0L) {
+            val idleMin = ((now - previous.sentAt).coerceAtLeast(0L) / 60_000L).toInt()
+            fields += "idleMin=$idleMin"
+            fields += "lastMainAgeMin=$idleMin"
+        }
+        fields += "processAgeMin=${((now - processStartedAt).coerceAtLeast(0L) / 60_000L).toInt()}"
+        if (previous != null && previous.appVersionCode > 0 && current.appVersionCode > 0) {
+            fields += "appVersion=${previous.appVersionCode}->${current.appVersionCode}"
+        }
+        extraDetail?.takeIf { it.isNotBlank() }?.let { fields += it }
+        return CacheDiagnostics.sanitizeIdentityDetail(fields.joinToString(";"))
     }
 
     /**

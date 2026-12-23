@@ -152,6 +152,7 @@ data class BackupUsage(
     val outputPrice: Double? = null,
     val downgradeLevel: Int = 0,
     val attemptKind: String? = null,
+    val cacheIdentity: String? = null,
 )
 
 @Serializable

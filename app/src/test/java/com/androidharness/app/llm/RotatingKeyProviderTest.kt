@@ -106,7 +106,7 @@ class RotatingKeyProviderTest {
             rotating.streamChat(cfg, "ignored", "sys", emptyList(), emptyList(),
                 RequestOptions(cacheKey = "meta-session")).toList()
         }
-        // First request fails over; success learned (6h TTL), second
+        // First request fails over; success learned with no TTL, second
         // starts on the working key instead of retrying dead slot 0.
         assertEquals(listOf("alpha-key", "beta-key", "beta-key"), keys)
     }

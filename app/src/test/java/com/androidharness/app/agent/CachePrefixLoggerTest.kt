@@ -1,7 +1,13 @@
 package com.androidharness.app.agent
 
 import com.androidharness.app.core.ChatMessage
+import com.androidharness.app.core.GenerationMetadata
+import com.androidharness.app.core.ProviderMessageState
 import com.androidharness.app.core.Role
+import com.androidharness.app.llm.CacheDiagnostics
+import com.androidharness.app.llm.ToolSchema
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -93,5 +99,172 @@ class CachePrefixLoggerTest {
             CachePrefixLogger.resetMemoryForTest()
             dir.deleteRecursively()
         }
+    }
+
+    private fun tool(name: String) = ToolSchema(
+        name, "desc-$name", Json.parseToJsonElement("{}").jsonObject)
+
+    private fun hashes(params: String = "a".repeat(16), key: String = "b".repeat(16),
+                       strip: String = "c".repeat(16)) =
+        CacheDiagnostics.RequestHashes(params, key, strip)
+
+    private fun identityInputs(headers: String = "d".repeat(16), strip: Int = 0) =
+        CachePrefixLogger.RequestIdentity(
+            headersHash = headers, retentionSent = true, stripLevel = strip,
+            extraDetail = "keepaliveState=scheduled;keepalivePings=4;" +
+                "keepaliveLastAgeMin=7;keepaliveLastHit=100.0;" +
+                "keepaliveLastCost=0.0011;keepaliveNextMin=3;" +
+                "keepaliveStop=none;keepaliveChats=2",
+        )
+
+    @Test fun `restart append identical identity is proven component by component`() {
+        val dir = Files.createTempDirectory("cache-prefix-identity").toFile()
+        try {
+            CachePrefixLogger.resetMemoryForTest()
+            CachePrefixLogger.init(dir)
+            val tools = listOf(tool("shell"), tool("read_file"))
+            val before = history() + ChatMessage(Role.USER, "volatile", ephemeral = true)
+            CachePrefixLogger.record(
+                "session-identity", "frozen system", tools, before,
+                identity = "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1",
+                hashes = hashes(), identityInputs = identityInputs())
+            CachePrefixLogger.recordSuccessfulKey("session-identity", "key-one", 1)
+
+            CachePrefixLogger.resetMemoryForTest()
+            CachePrefixLogger.init(dir)
+            val after = history() + ChatMessage(Role.USER, "next") +
+                ChatMessage(Role.USER, "volatile", ephemeral = true)
+            val pending = CachePrefixLogger.prepare(
+                "session-identity", "frozen system", tools, after,
+                identity = "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1",
+                hashes = hashes(), identityInputs = identityInputs())
+            assertEquals("firstRequestRestart+append(+1)", pending.label)
+            val detail = pending.identityDetailWithKey("key-one", 1)!!
+            for (field in listOf(
+                "system=same", "tools=same", "history=append(+1)", "tail=same",
+                "images=same", "params=same", "routingKey=same", "strip=same",
+                "wire=same", "endpoint=same", "model=same", "headers=same",
+                "keyIdentity=same", "retention=sent", "keepaliveState=scheduled",
+                "keepalivePings=4", "keepaliveLastHit=100.0",
+                "keepaliveLastCost=0.0011", "keepaliveChats=2",
+            )) assertTrue("$field in $detail", detail.contains(field))
+            assertTrue(detail.contains("idleMin="))
+            assertTrue(detail.contains("lastMainAgeMin="))
+            assertTrue(detail.contains("processAgeMin="))
+            assertTrue(pending.identityDetailWithKey("key-two", 0)!!
+                .contains("keyIdentity=changed"))
+        } finally {
+            CachePrefixLogger.resetMemoryForTest()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun `changed identity components are labeled exactly`() {
+        val tools = listOf(tool("shell"))
+        val base = CachePrefixLogger.snapshot(
+            "system", tools, history(),
+            "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1",
+            hashes(), identityInputs(), sentAt = 1_000L, appVersionCode = 105)
+        fun detail(current: CachePrefixLogger.Snapshot) =
+            CachePrefixLogger.identityDetail(base, current, now = 61_000L)!!
+        assertTrue(detail(CachePrefixLogger.snapshot(
+            "system changed", tools, history(),
+            "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1",
+            hashes(), identityInputs(), sentAt = 61_000L, appVersionCode = 106))
+            .contains("system=changed"))
+        assertTrue(detail(CachePrefixLogger.snapshot(
+            "system", listOf(tool("other")), history(),
+            "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1",
+            hashes(), identityInputs(), sentAt = 61_000L, appVersionCode = 106))
+            .contains("tools=changed"))
+        assertTrue(detail(CachePrefixLogger.snapshot(
+            "system", tools, listOf(ChatMessage(Role.USER, "edited"), history()[1]),
+            "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1",
+            hashes(), identityInputs(), sentAt = 61_000L, appVersionCode = 106))
+            .contains("history=changed"))
+        assertTrue(detail(CachePrefixLogger.snapshot(
+            "system", tools, history(),
+            "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1",
+            hashes(params = "e".repeat(16)), identityInputs(),
+            sentAt = 61_000L, appVersionCode = 106)).contains("params=changed"))
+        assertTrue(detail(CachePrefixLogger.snapshot(
+            "system", tools, history(),
+            "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1",
+            hashes(key = "e".repeat(16)), identityInputs(),
+            sentAt = 61_000L, appVersionCode = 106)).contains("routingKey=changed"))
+        assertTrue(detail(CachePrefixLogger.snapshot(
+            "system", tools, history(),
+            "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1",
+            hashes(), identityInputs(headers = "e".repeat(16), strip = 2),
+            sentAt = 61_000L, appVersionCode = 106)).let {
+                it.contains("headers=changed") && it.contains("strip=changed")
+            })
+        val switched = detail(CachePrefixLogger.snapshot(
+            "system", tools, history(),
+            "OPENAI_RESPONSES|https://example.invalid/v1|other-model",
+            hashes(), identityInputs(), sentAt = 61_000L, appVersionCode = 106))
+        assertTrue(switched.contains("wire=changed"))
+        assertTrue(switched.contains("endpoint=changed"))
+        assertTrue(switched.contains("model=changed"))
+        assertTrue(switched.contains("appVersion=105->106"))
+        assertTrue(switched.contains("idleMin=1"))
+    }
+
+    @Test fun `legacy snapshot identity reads unknown never same`() {
+        val current = CachePrefixLogger.snapshot(
+            "system", listOf(tool("shell")), history(),
+            "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1",
+            hashes(), identityInputs(), sentAt = 61_000L, appVersionCode = 106)
+        val encoded = CachePrefixLogger.encodePersisted("0123456789abcdef", current)
+        for (columns in listOf(7, 8, 9)) {
+            val legacy = encoded.split("\t").take(columns).joinToString("\t")
+            val decoded = CachePrefixLogger.decodePersisted(legacy)!!.second
+            val detail = CachePrefixLogger.identityDetail(decoded, current, now = 61_000L)!!
+            assertTrue("$columns $detail", detail.contains("history=unknown"))
+            assertTrue("$columns $detail", detail.contains("headers=unknown"))
+            assertTrue("$columns $detail", detail.contains("keyIdentity=unknown"))
+            if (columns < 9) {
+                assertTrue("$columns $detail", detail.contains("wire=unknown"))
+                assertTrue("$columns $detail", detail.contains("endpoint=unknown"))
+                assertTrue("$columns $detail", detail.contains("model=unknown"))
+            } else {
+                // The 9-column row already carried wire identity metadata;
+                // only the tenth-column wire history proof is unknown.
+                assertTrue("$columns $detail", detail.contains("wire=same"))
+                assertTrue("$columns $detail", detail.contains("endpoint=same"))
+                assertTrue("$columns $detail", detail.contains("model=same"))
+            }
+        }
+        val roundTrip = CachePrefixLogger.decodePersisted(encoded)!!.second
+        assertEquals(current.wireMessageHashes, roundTrip.wireMessageHashes)
+        assertEquals(current.sentAt, roundTrip.sentAt)
+    }
+
+    @Test fun `tail placement and opaque reasoning state are identity`() {
+        val tailAfter = CachePrefixLogger.snapshot(
+            "system", emptyList(),
+            history() + ChatMessage(Role.USER, "volatile", ephemeral = true),
+            sentAt = 1_000L)
+        val tailBefore = CachePrefixLogger.snapshot(
+            "system", emptyList(),
+            listOf(history()[0], ChatMessage(Role.USER, "volatile", ephemeral = true), history()[1]),
+            sentAt = 2_000L)
+        assertTrue(CachePrefixLogger.identityDetail(tailAfter, tailBefore, now = 2_000L)!!
+            .contains("tail=changed"))
+
+        fun opaque(item: String) = ChatMessage(
+            Role.ASSISTANT, "working",
+            generation = GenerationMetadata(state = ProviderMessageState(
+                "meta", "endpoint-hash", "muse-ember-1.1", "responses",
+                listOf(Json.parseToJsonElement(item).jsonObject))))
+        val before = CachePrefixLogger.snapshot(
+            "system", emptyList(), listOf(history()[0], opaque("""{"id":"one"}""")),
+            sentAt = 1_000L)
+        val after = CachePrefixLogger.snapshot(
+            "system", emptyList(), listOf(history()[0], opaque("""{"id":"two"}""")),
+            sentAt = 2_000L)
+        assertEquals(before.messageHashes, after.messageHashes)
+        assertTrue(CachePrefixLogger.identityDetail(before, after, now = 2_000L)!!
+            .contains("history=changed"))
     }
 }
