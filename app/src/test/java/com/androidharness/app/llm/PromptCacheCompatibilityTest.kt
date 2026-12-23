@@ -859,7 +859,9 @@ class PromptCacheCompatibilityTest {
                 params(base.copy(thinking = com.androidharness.app.agent.ThinkingLevel.MINIMAL)))
             assertNotEquals(baseParams, params(base.copy(temperature = null)))
             assertNotEquals(baseParams, params(base.copy(temperature = 0.3)))
-            assertEquals(params(base.copy(temperature = -0.0)),
+            // -0.0 and 0.0 serialize to different wire bytes, so
+            // they must not hash alike.
+            assertNotEquals(params(base.copy(temperature = -0.0)),
                 params(base.copy(temperature = 0.0)))
             assertNotEquals(baseParams, params(base.copy(maxOutputTokens = 8_192)))
             assertNotEquals(baseParams, params(base.copy(

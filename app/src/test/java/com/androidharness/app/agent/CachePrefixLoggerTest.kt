@@ -405,6 +405,7 @@ class CachePrefixLoggerTest {
         assertTrue(legacyDetail, legacyDetail.contains("safety=unknown"))
         assertTrue(legacyDetail, legacyDetail.contains("headersOrder=unknown"))
         assertTrue(legacyDetail, legacyDetail.contains("divergenceClass=appendOnly"))
+    }
 
     @Test fun `tool schema key permutation and safety rotation identity`() {
         fun schemaTool(schema: String) = ToolSchema(
@@ -543,5 +544,4 @@ class CachePrefixLoggerTest {
         assertTrue(legacyDetail, legacyDetail.contains("fieldOrder=unknown"))
         assertTrue(legacyDetail, legacyDetail.contains("metadataUserId=unknown"))
     }
-}
 }

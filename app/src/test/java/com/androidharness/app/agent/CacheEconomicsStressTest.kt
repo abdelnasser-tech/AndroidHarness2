@@ -191,7 +191,11 @@ class CacheEconomicsStressTest {
             val budget = AutoCompaction.retainedBudgetTokens(750_000, 25_000, 4_500)
             val count = AutoCompaction.retainedCount(historyTokens, historyRoles, budget)
             val tail = historyTokens.takeLast(count).sum()
-            assertTrue("tail $tail over cap", tail <= AutoCompaction.MAX_RETAINED_TAIL_TOKENS)
+            // Pair integrity wins over the cap by at most the one
+            // call message pulled in so the tail never starts with
+            // an orphan TOOL result (2,000 tokens in this fixture).
+            assertTrue("tail $tail over cap", tail <=
+                AutoCompaction.MAX_RETAINED_TAIL_TOKENS + 2_000)
             // Summary message bytes are a pure function of the summary:
             // identical across reconstructions, so the folded prefix
             // does not churn between requests.
