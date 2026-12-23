@@ -666,8 +666,13 @@ internal fun cacheProblemKinds(
     // Auxiliary classes run under their own prefix, so a cold aux row
     // (vision, subagent) is expected; cold is a problem on main rows
     // and on compaction, which replays the main prefix when warm.
+    // But when the compaction kind already fired, it encodes the miss
+    // itself (warm replay missed / warm-failed fallback), so a zero
+    // cached count is the same event, not a second cold problem —
+    // unlike restart, which alone is not a miss and needs cold beside
+    // it to name the failure. The row detail still shows 0 cached.
     if (row.cachedTokens <= 0 && "firstRequestNewChat" !in components &&
-        !expectedCompaction &&
+        !expectedCompaction && "compaction" !in kinds &&
         (isMainCacheRow(row) || row.cacheClass == "compaction")) kinds += "cold"
     if (drop) kinds += "drop"
     return kinds.toList()
