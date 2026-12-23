@@ -86,7 +86,7 @@ class ContextHygieneTest {
     )
 
     @Test
-    fun `no shrink below the high water mark, one batch down toward low water above it`() {
+    fun `stale shrink is fold only below hard ceiling`() {
         val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
             ChatMessage(role = Role.TOOL, text = "keep-$i", toolCallId = "n$i", toolName = "grep")
         }
@@ -94,10 +94,14 @@ class ContextHygieneTest {
         // 120k high water mark: nothing is rewritten at all.
         val below = ContextHygiene.shrinkToolResults((1..7).map { dump(it) } + recent)
         assertEquals(0, below.count { it.text.contains("truncated") })
-        // The eighth crosses it: one batch truncates the oldest five,
-        // leaving about 48k stale excess, near the 40k low water mark,
-        // instead of truncating one result per round from here on.
-        val above = ContextHygiene.shrinkToolResults((1..8).map { dump(it) } + recent)
+        // The eighth crosses it, but maximum cache wins over the
+        // hygiene schedule: a warm turn boundary rewrites nothing.
+        val boundary = ContextHygiene.shrinkToolResults((1..8).map { dump(it) } + recent)
+        assertEquals(0, boundary.count { it.text.contains("truncated") })
+        // On a compaction fold the same batch truncates the oldest
+        // five, leaving about 48k stale excess near low water.
+        val above = ContextHygiene.shrinkToolResults((1..8).map { dump(it) } + recent,
+            imagePressure = ContextHygiene.ImagePressure(policyEvictionAllowed = true, compactionFoldAvailable = true))
         assertEquals(5, above.count { it.text.contains("truncated") })
         assertTrue(above[0].text.contains("read_tool_output"))
         assertTrue(above[0].text.contains("tool_call_id=\"c1\""))
@@ -138,20 +142,23 @@ class ContextHygieneTest {
     }
 
     @Test
-    fun `mid-turn truncation defers to the boundary below the hard ceiling`() {
+    fun `truncation defers at every boundary below the hard ceiling`() {
         val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
             ChatMessage(role = Role.TOOL, text = "keep-$i", toolCallId = "n$i", toolName = "grep")
         }
-        // Crosses the legacy high water mark, far below 3x it: a
-        // deferred mid-turn pass rewrites nothing, the boundary pass
-        // runs the batch once.
+        // Crosses the legacy high water mark, far below 3x it:
+        // mid-turn and turn-boundary passes both rewrite nothing.
+        // Only the compaction fold runs the batch.
         val history = (1..8).map { dump(it) } + recent
         val midTurn = ContextHygiene.shrinkToolResults(history, deferToolTruncation = true)
         assertEquals(0, midTurn.count { it.text.contains("truncated") })
         val boundary = ContextHygiene.shrinkToolResults(midTurn)
-        assertEquals(5, boundary.count { it.text.contains("truncated") })
-        // Past the hard ceiling the batch runs even mid-turn, so one
-        // very long turn stays bounded.
+        assertEquals(0, boundary.count { it.text.contains("truncated") })
+        val folded = ContextHygiene.shrinkToolResults(boundary,
+            imagePressure = ContextHygiene.ImagePressure(policyEvictionAllowed = true, compactionFoldAvailable = true))
+        assertEquals(5, folded.count { it.text.contains("truncated") })
+        // Past the hard ceiling the batch runs even mid-turn, so
+        // context or request size stays bounded.
         val huge = (1..30).map { dump(it) } + recent
         val forced = ContextHygiene.shrinkToolResults(huge, deferToolTruncation = true)
         assertTrue(forced.count { it.text.contains("truncated") } > 0)
@@ -168,18 +175,23 @@ class ContextHygieneTest {
             (1..8).map { dump(it) } + recent
         val out = ContextHygiene.shrinkToolResults(currentTurn)
         assertEquals(0, out.count { it.text.contains("truncated") })
-        // Next turn the same dumps are stale and batch at the boundary.
+        // Next turn the same dumps are stale, but a warm boundary
+        // still rewrites nothing. The fold batches them.
         val nextTurn = ContextHygiene.shrinkToolResults(
             currentTurn + ChatMessage(Role.ASSISTANT, "done") +
                 ChatMessage(Role.USER, "next thing"))
-        assertEquals(5, nextTurn.count { it.text.contains("truncated") })
+        assertEquals(0, nextTurn.count { it.text.contains("truncated") })
+        val folded = ContextHygiene.shrinkToolResults(nextTurn,
+            imagePressure = ContextHygiene.ImagePressure(policyEvictionAllowed = true, compactionFoldAvailable = true))
+        assertEquals(5, folded.count { it.text.contains("truncated") })
         // A tool_search result carries loaded schemas; truncating it
         // would cut the definition the model calls from.
         val schemaResult = ChatMessage(role = Role.TOOL,
             text = "Loaded tools: git_log\n" + "s".repeat(200_000),
             toolCallId = "ts1", toolName = "tool_search")
         val withSchema = listOf(schemaResult) + (1..8).map { dump(it) } + recent
-        val shrunk = ContextHygiene.shrinkToolResults(withSchema)
+        val shrunk = ContextHygiene.shrinkToolResults(withSchema,
+            imagePressure = ContextHygiene.ImagePressure(policyEvictionAllowed = true, compactionFoldAvailable = true))
         assertEquals(schemaResult.text, shrunk.first().text)
     }
 
@@ -192,8 +204,10 @@ class ContextHygieneTest {
         }
         val history = (1..8).map { dump(it) } +
             ChatMessage(role = Role.ASSISTANT, toolCalls = calls) + batch
-        val out = ContextHygiene.shrinkToolResults(history)
-        // Older stale dumps batch-truncate; every batch result is verbatim.
+        val out = ContextHygiene.shrinkToolResults(history,
+            imagePressure = ContextHygiene.ImagePressure(policyEvictionAllowed = true, compactionFoldAvailable = true))
+        // On a fold older stale dumps batch-truncate; every newest
+        // batch result is verbatim.
         assertTrue(out.take(8).any { it.text.contains("truncated") })
         assertEquals(batch.map { it.text }, out.takeLast(10).map { it.text })
     }
@@ -241,34 +255,39 @@ class ContextHygieneTest {
     }
 
     @Test
-    fun `forModel scales stale thresholds with the context window and defaults to legacy`() {
+    fun `forModel stale truncation is fold only at any window`() {
         val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
             ChatMessage(role = Role.TOOL, text = "keep-$i", toolCallId = "n$i", toolName = "grep")
         }
         val history = (1..8).map { dump(it) } + recent +
             ChatMessage(role = Role.USER, text = "next thing")
-        // Unknown window (the default) keeps the legacy 120k mark.
-        assertEquals(5, ContextHygiene.forModel(history).count { it.text.contains("truncated") })
-        assertEquals(5, ContextHygiene.forModel(history, contextTokens = 0)
+        // Unknown or known window, a warm slice rewrites nothing
+        // below the hard ceiling. A fold uses the legacy mark here.
+        assertEquals(0, ContextHygiene.forModel(history).count { it.text.contains("truncated") })
+        assertEquals(0, ContextHygiene.forModel(history, contextTokens = 0)
             .count { it.text.contains("truncated") })
-        // A known 1M window scales the mark to 600k: nothing rewrites.
+        assertEquals(5, ContextHygiene.forModel(history,
+            imagePressure = ContextHygiene.ImagePressure(policyEvictionAllowed = true, compactionFoldAvailable = true)).count { it.text.contains("truncated") })
+        // A known 1M window scales the fold mark to 600k.
         val scaled = ContextHygiene.forModel(history, contextTokens = 1_000_000)
         assertEquals(0, scaled.count { it.text.contains("truncated") })
         assertEquals(history.map { it.text }, scaled.map { it.text })
     }
 
     @Test
-    fun `forModel threads mid-turn deferral for truncation and image eviction`() {
+    fun `forModel threads fold only hygiene for truncation and images`() {
         val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
             ChatMessage(role = Role.TOOL, text = "keep-$i", toolCallId = "n$i", toolName = "grep")
         }
         val dumps = (1..8).map { dump(it) } + recent +
             ChatMessage(role = Role.USER, text = "next thing")
-        // Deferred mid-turn pass rewrites nothing below the hard ceiling,
-        // even at the legacy thresholds; the boundary pass batches once.
+        // Mid-turn and boundary passes rewrite nothing below the
+        // hard ceiling; only a compaction fold batches once.
         val deferred = ContextHygiene.forModel(dumps, deferToolTruncation = true)
         assertEquals(0, deferred.count { it.text.contains("truncated") })
-        assertEquals(5, ContextHygiene.forModel(deferred).count { it.text.contains("truncated") })
+        assertEquals(0, ContextHygiene.forModel(deferred).count { it.text.contains("truncated") })
+        assertEquals(5, ContextHygiene.forModel(deferred,
+            imagePressure = ContextHygiene.ImagePressure(policyEvictionAllowed = true, compactionFoldAvailable = true)).count { it.text.contains("truncated") })
         // Images never evict on schedule through forModel: soft
         // pressure defers mid-turn and at the turn boundary, and
         // batches only when the caller allows policy eviction on a
@@ -522,7 +541,8 @@ class ContextHygieneTest {
     fun `diagnostics labels are unchanged`() {
         val history = (1..(ContextHygiene.RECENT_FULL_TOOLS + 8)).map { dump(it) }
         assertEquals("shrink",
-            CachePrefixLogger.hygieneChangeLabel(history, ContextHygiene.shrinkToolResults(history)))
+            CachePrefixLogger.hygieneChangeLabel(history, ContextHygiene.shrinkToolResults(history,
+                imagePressure = ContextHygiene.ImagePressure(policyEvictionAllowed = true, compactionFoldAvailable = true))))
         val images = (1..60).map { imgTool(it) }
         assertEquals("imageEvicted",
             CachePrefixLogger.hygieneChangeLabel(images, ContextHygiene.shrinkToolResults(images,
@@ -531,7 +551,8 @@ class ContextHygieneTest {
         assertEquals("shrink+imageEvicted",
             CachePrefixLogger.hygieneChangeLabel(both,
                 ContextHygiene.shrinkToolResults(both,
-                    imagePressure = ContextHygiene.ImagePressure(hardMaxImages = 50))))
+                    imagePressure = ContextHygiene.ImagePressure(hardMaxImages = 50,
+                        policyEvictionAllowed = true, compactionFoldAvailable = true))))
         val calm = (1..3).map { dump(it, chars = 100) }
         assertEquals(null,
             CachePrefixLogger.hygieneChangeLabel(calm, ContextHygiene.shrinkToolResults(calm)))

@@ -49,12 +49,13 @@ object ContextHygiene {
         /** Older images to drop for context relief when compaction cannot fold. */
         val relieveImages: Int = 0,
         /**
-         * Live heap-signal ceiling, boundary only. Separate from the
+         * Live heap-signal ceiling, fold-only. Separate from the
          * provider count cap so a restart replay can skip it: reopening a long chat
          * resolves every image into the heap and trips trim callbacks
          * on cold start, and letting that signal batch-evict on the
          * first request rewrites history the provider may still hold
-         * cached. The signal still applies from the next request on.
+         * cached. Maximum cache wins over heap tidiness; only a
+         * compaction fold or a hard limit below may rewrite history.
          */
         val heapMaxImageChars: Long = Long.MAX_VALUE,
         /**
@@ -66,11 +67,16 @@ object ContextHygiene {
          */
         val restartReplay: Boolean = false,
         /**
-         * Policy, heap, and soft caps may evict only when true. The
+         * Policy hygiene may rewrite history only when true. The
          * caller sets this on the folded tail after compaction, where
          * the prefix is already cold, never at a turn boundary: on
          * device a turn-boundary policy batch rebilled about 324k
          * tokens even though the request fit provider limits.
+         * Maximum cache is the tradeoff rule. Policy convenience,
+         * heap tidiness, char budgets, and hygiene schedules lose;
+         * only provider hard rejection limits, model context or
+         * request-size limits, explicit user image-off budget, or
+         * imminent OOM prevention may rewrite a warm prefix.
          */
         val policyEvictionAllowed: Boolean = false,
         /** A compaction fold is available to absorb deferred policy pressure. */
@@ -235,9 +241,9 @@ object ContextHygiene {
         /** Model context window in tokens, 0 when unknown. Scales stale thresholds. */
         contextTokens: Int = 0,
         /**
-         * True for rounds after the first in a turn: stale truncation
-         * is deferred to the turn boundary or compaction unless the
-         * hard ceiling is passed, mirroring image eviction.
+         * Legacy mid-turn hint. Stale truncation is fold-only below
+         * the hard ceiling at every boundary, turn start included,
+         * because maximum cache wins over hygiene schedules.
          */
         deferToolTruncation: Boolean = false,
     ): Pair<List<ChatMessage>, ImageEvictionReport> {
@@ -319,12 +325,12 @@ object ContextHygiene {
         val recentIndices = toolIndices.takeLast(recentFull.coerceAtLeast(0)).toSet()
         // Results from the current turn (after the latest user message)
         // are never stale: the model is still acting on them, and
-        // shrinking them mid-turn rewrites the warm prefix for output
-        // it may need verbatim. They become eligible next turn, when
-        // the batch can run once at the boundary. Steering messages
-        // are user-role too, so the mid-turn deferral below is the
-        // guard there. tool_search results carry loaded schemas the
-        // model calls from, so they are never truncated either.
+        // shrinking them rewrites the warm prefix for output it may
+        // need verbatim. Older results become eligible only on a
+        // compaction fold or past the hard ceiling. Steering messages
+        // are user-role too, so the fold-only guard below covers them.
+        // tool_search results carry loaded schemas the model calls
+        // from, so they are never truncated either.
         val lastUser = history.indexOfLast { it.role == Role.USER }
         val staleIndices = toolIndices.filter {
             it !in recentIndices && !isExempt(it) &&
@@ -333,7 +339,12 @@ object ContextHygiene {
         }
         val staleExcess = staleIndices.sumOf { staleExcessChars(history[it], maxChars) }
         val highWater = staleHighWaterChars(contextTokens)
-        val removal = if (deferToolTruncation &&
+        // Maximum cache tradeoff: stale-output hygiene never
+        // rewrites a warm turn boundary below the hard ceiling.
+        // The batch runs on the folded tail after compaction, where
+        // the prefix is already cold, or past the hard ceiling,
+        // where context or request size is the binding limit.
+        val removal = if (!imagePressure.policyEvictionAllowed &&
             staleExcess <= highWater * STALE_HARD_WATER_MULTIPLE) 0L
             else batchRemoval(staleExcess, highWater, staleLowWaterChars(contextTokens))
         val truncatedIndices = HashSet<Int>()
@@ -682,10 +693,9 @@ object ContextHygiene {
      * fixed thresholds apply only when it is 0 (unknown window), so a
      * caller that knows the window must pass it or a large-window chat
      * batches truncation far more often than the scaled policy intends.
-     * [deferImageEviction] and [deferToolTruncation] thread the mid-turn
-     * deferral through unchanged: a mid-turn caller passes true so this
-     * slice cannot rewrite the prefix the current turn is reusing below
-     * the hard ceilings.
+     * Policy hygiene is fold-only below the hard ceilings, so this
+     * slice cannot rewrite a warm prefix on a schedule. Callers pass
+     * policyEvictionAllowed only for a folded tail after compaction.
      */
     fun forModel(
         history: List<ChatMessage>,
