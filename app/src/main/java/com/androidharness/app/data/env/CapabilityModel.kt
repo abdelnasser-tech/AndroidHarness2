@@ -145,7 +145,7 @@ data class CapabilitySnapshot(
             !jadxEnabled -> "installed $jadxVersion but the Enable APK Analysis toggle is off"
             jadxRunning -> "installed $jadxVersion, server running"
             else -> "installed $jadxVersion, enabled, starts on demand in Code chats"
-        }).append(". CodeGraph: ").append(codeGraphVersion?.let { "installed $it" + if (codeGraphUpdate) " (update available, install is manual)" else "" } ?: "not installed").append(".\n")
+        }).append(". CodeGraph: ").append(codeGraphVersion?.let { "installed $it" + if (codeGraphUpdate) " (update available; auto-update installs it when enabled and no run is active)" else "" } ?: "not installed").append(".\n")
         append("- 9Router: ").append(nineRouterPhase?.let { "$it" + (nineRouterVersion?.let { v -> ", version $v" } ?: "") + ", auto-update " + if (nineRouterAutoUpdate) "on" else "off" } ?: "not set up")
             .append(". GPU runtime: ").append(gpuPhase ?: "unknown")
             .append(". Local models installed: ").append(localModelsInstalled)

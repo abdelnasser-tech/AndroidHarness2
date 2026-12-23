@@ -874,6 +874,7 @@ private fun CodeIntelligenceSection(
         // Ask GitHub once per visit so the buttons can say what is actually
         // available instead of offering a blind "Update".
         container.codeGraph.checkForUpdates()
+        container.jadx.checkForUpdates()
     }
 
     SettingsHeader("CodeGraph")
@@ -953,6 +954,25 @@ private fun CodeIntelligenceSection(
                 }
             }
 
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Auto-update", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "When on, an installed CodeGraph updates itself to the newest release " +
+                            "(checked every 6 hours, never during a run). It never installs CodeGraph " +
+                            "for the first time, and the download is about 170 MB.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.codeGraphAutoUpdate,
+                    onCheckedChange = { enabled ->
+                        scope.launch { container.settings.setCodeGraphAutoUpdate(enabled) }
+                    },
+                )
+            }
+
             Text(
                 uiContext.getString(R.string.ui_harness_installs_codegraph_into_its_private_linux),
                 style = MaterialTheme.typography.labelSmall,
@@ -975,7 +995,12 @@ private fun CodeIntelligenceSection(
                     )
                 }
                 StatusText(
-                    jadxState.version?.let { "v$it" } ?: "Not installed",
+                    when {
+                        jadxState.version == null -> "Not installed"
+                        jadxState.updateAvailable -> "v${jadxState.version} → v${jadxState.latest}"
+                        jadxState.latest != null -> "v${jadxState.version} · latest"
+                        else -> "v${jadxState.version}"
+                    },
                     ok = jadxState.version != null,
                 )
             }
@@ -999,6 +1024,24 @@ private fun CodeIntelligenceSection(
                     },
                 )
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Auto-update", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "When on, an installed JADX MCP updates itself to the newest upstream " +
+                            "release (checked every 6 hours, never during a run). It never installs " +
+                            "APK Analysis for the first time.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.jadxAutoUpdate,
+                    onCheckedChange = { enabled ->
+                        scope.launch { container.settings.setJadxAutoUpdate(enabled) }
+                    },
+                )
+            }
             if (jadxState.busy) {
                 ThinLinearProgress(modifier = Modifier.fillMaxWidth())
                 Text(jadxState.action ?: "Working", style = MaterialTheme.typography.bodySmall)
@@ -1012,7 +1055,7 @@ private fun CodeIntelligenceSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (jadxState.failed) jadxState.message?.takeLast(1_200)?.let { message ->
+            jadxState.message?.takeLast(1_200)?.let { message ->
                 Text(
                     message,
                     style = MaterialTheme.typography.bodySmall,
@@ -1042,7 +1085,9 @@ private fun CodeIntelligenceSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                "Pinned jadx-headless-mcp 0.9.0, SHA-256 verified on download, OpenJDK 21, heap capped, stdio only, no HTTP server.",
+                "Updates come only from 1013503897/jadx-headless-mcp on GitHub and are SHA-256 " +
+                    "verified against the digest GitHub publishes (pinned 0.9.0 is the fallback). " +
+                    "OpenJDK 21, heap capped, stdio only, no HTTP server.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
