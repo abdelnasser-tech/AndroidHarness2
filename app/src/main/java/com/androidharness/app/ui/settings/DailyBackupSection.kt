@@ -34,6 +34,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.AppContainer
 import com.androidharness.app.R
+import com.androidharness.app.data.BackupNotificationContentBuilder
+import com.androidharness.app.data.DailyBackupDiagnostics
+import com.androidharness.app.data.DailyBackupSchedule
 import com.androidharness.app.data.EncryptedBackupStream
 import java.text.DateFormat
 import java.util.Date
@@ -74,15 +77,21 @@ internal fun DailyBackupSection(container: AppContainer) {
         }
     }
 
+    var folderGrantFailed by remember { mutableStateOf(false) }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
-            runCatching {
+            // Only store the folder when the grant actually persisted.
+            // Storing a URI without a grant is how the nightly run dies.
+            val granted = runCatching {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
                 )
+            }.isSuccess
+            folderGrantFailed = !granted
+            if (granted) {
+                container.dailyBackup.update { it.copy(folderUri = uri.toString(), repairNeeded = false) }
             }
-            container.dailyBackup.update { it.copy(folderUri = uri.toString()) }
         }
     }
 
@@ -143,9 +152,30 @@ internal fun DailyBackupSection(container: AppContainer) {
                 }
                 if (settings.folderUri != null) {
                     OutlinedButton(onClick = {
-                        container.dailyBackup.update { it.copy(folderUri = null) }
+                        container.dailyBackup.update { it.copy(folderUri = null, repairNeeded = false) }
                     }) { Text(stringResource(R.string.daily_backup_use_default)) }
                 }
+            }
+            if (folderGrantFailed) {
+                Text(
+                    stringResource(R.string.daily_backup_folder_grant_failed),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (settings.repairNeeded) {
+                Text(
+                    stringResource(R.string.daily_backup_repair_needed),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            settings.safetyCopyName?.let { safety ->
+                Text(
+                    stringResource(R.string.daily_backup_safety_copy, safety),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
@@ -244,16 +274,62 @@ internal fun DailyBackupSection(container: AppContainer) {
                     }
                 }
             }
-            Button(onClick = {
-                // Validate first: an invalid keep count blocks the backup and
-                // the error under the field explains why.
-                if (commitKeep()) { if (settings.notify) requestNotificationsIfNeeded(); container.dailyBackup.backupNow() }
-            }) { Text(stringResource(R.string.daily_backup_now)) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    // Validate first: an invalid keep count blocks the backup and
+                    // the error under the field explains why.
+                    if (commitKeep()) { if (settings.notify) requestNotificationsIfNeeded(); container.dailyBackup.backupNow() }
+                }) {
+                    Text(stringResource(
+                        if (settings.repairNeeded) R.string.daily_backup_retry_now
+                        else R.string.daily_backup_now,
+                    ))
+                }
+                OutlinedButton(onClick = {
+                    val diagnostics = DailyBackupDiagnostics.build(
+                        settings,
+                        Build.VERSION.SDK_INT,
+                        if (settings.enabled) DailyBackupSchedule.nextMidnightMillis() else 0,
+                    )
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(
+                        android.content.ClipData.newPlainText("Daily backup diagnostics", diagnostics),
+                    )
+                    android.widget.Toast.makeText(
+                        context, R.string.daily_backup_diagnostics_copied, android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }) { Text(stringResource(R.string.daily_backup_copy_diagnostics)) }
+            }
             if (settings.lastSuccessAt > 0) {
                 Text(
                     stringResource(
                         R.string.daily_backup_last_success,
                         DateFormat.getDateTimeInstance().format(Date(settings.lastSuccessAt)),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            settings.lastFileName?.let { file ->
+                Text(
+                    stringResource(
+                        R.string.daily_backup_last_file, file,
+                        BackupNotificationContentBuilder.formatSize(settings.lastSizeBytes),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            settings.lastDestination?.let { destination ->
+                Text(
+                    stringResource(R.string.daily_backup_last_destination, destination),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (settings.enabled) {
+                Text(
+                    stringResource(
+                        R.string.daily_backup_next_run,
+                        DateFormat.getDateTimeInstance()
+                            .format(Date(DailyBackupSchedule.nextMidnightMillis())),
                     ),
                     style = MaterialTheme.typography.bodySmall,
                 )

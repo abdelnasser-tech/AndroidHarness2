@@ -126,6 +126,82 @@ class DailyBackupTest {
         assertTrue(content.bigText.contains("Size: 12.0 MB"))
     }
 
+    @Test fun `destination selection by sdk and folder`() {
+        assertEquals(DailyBackupDestination.MEDIASTORE_DOWNLOADS,
+            DailyBackupDestinationPolicy.select(36, null))
+        assertEquals(DailyBackupDestination.MEDIASTORE_DOWNLOADS,
+            DailyBackupDestinationPolicy.select(29, ""))
+        assertEquals(DailyBackupDestination.APP_SPECIFIC,
+            DailyBackupDestinationPolicy.select(28, null))
+        assertEquals(DailyBackupDestination.SAF_FOLDER,
+            DailyBackupDestinationPolicy.select(36, "content://tree/x"))
+        assertEquals("Download/AndroidHarness2/backups",
+            DailyBackupDestinationPolicy.label(DailyBackupDestination.MEDIASTORE_DOWNLOADS))
+    }
+
+    @Test fun `eacces at destination is plain repair not retry`() {
+        val error = java.io.FileNotFoundException(
+            "/storage/emulated/0/Download/AndroidHarness2/backups/x: open failed: EACCES (Permission denied)")
+        val info = DailyBackupFailure.classify(error, DailyBackupPhase.DESTINATION)
+        assertTrue(info.repairNeeded)
+        assertFalse(info.retryable)
+        assertTrue(info.plainMessage.contains("denied access"))
+        assertFalse(info.plainMessage.contains("/storage"))
+        val stale = DailyBackupFailure.classify(
+            SecurityException("grant revoked"), DailyBackupPhase.DESTINATION)
+        assertTrue(stale.repairNeeded)
+        val space = DailyBackupFailure.classify(
+            java.io.IOException("ENOSPC No space left"), DailyBackupPhase.STAGE)
+        assertFalse(space.retryable)
+        assertTrue(space.plainMessage.contains("free storage"))
+    }
+
+    @Test fun `unique name and duplicate prune entries`() {
+        val base = "androidharness2-auto-20261223-000100.harnessbackup"
+        assertEquals(base, DailyBackupRetention.uniqueName(base, emptySet()))
+        assertEquals("androidharness2-auto-20261223-000100-2.harnessbackup",
+            DailyBackupRetention.uniqueName(base, setOf(base)))
+        assertEquals("androidharness2-auto-20261223-000100-3.harnessbackup.enc",
+            DailyBackupRetention.uniqueName("$base.enc", setOf("$base.enc",
+                "androidharness2-auto-20261223-000100-2.harnessbackup.enc")))
+        val entries = listOf(
+            DailyBackupRetention.Entry(base, "1", 100),
+            DailyBackupRetention.Entry(base, "2", 200),
+            DailyBackupRetention.Entry("androidharness2-auto-20261222-000100.harnessbackup", "3", 50),
+            DailyBackupRetention.Entry("notes.txt", "4", 999),
+        )
+        val prune = DailyBackupRetention.selectPruneEntries(entries, keep = 2)
+        assertEquals(listOf("3", "1"), prune.map { it.id })
+    }
+
+    @Test fun `failure notification names last success and repair`() {
+        val at = at(2026, 12, 23, 0, 1).toInstant().toEpochMilli()
+        val last = at(2026, 12, 22, 0, 1).toInstant().toEpochMilli()
+        val content = BackupNotificationContentBuilder.build(
+            BackupNotificationKind.DAILY, success = false,
+            destinationName = "Download/AndroidHarness2/backups", sizeBytes = null,
+            atMillis = at, error = "Android denied access to the backup destination.",
+            lastSuccessAt = last, repairNeeded = true, zone = zone,
+        )
+        assertTrue(content.bigText.contains("Last successful backup: Dec 22"))
+        assertTrue(content.bigText.contains("Repair destination"))
+        assertTrue(content.bigText.contains("Retry now"))
+    }
+
+    @Test fun `diagnostics redact folder uri and status secrets`() {
+        val settings = DailyBackupSettings(
+            enabled = true, folderUri = "content://secret/tree",
+            lastStatus = "failed token=abc123 at /storage/emulated/0/private",
+            repairNeeded = true, safetyCopyName = "x.harnessbackup",
+        )
+        val text = DailyBackupDiagnostics.build(settings, 36, 123)
+        assertFalse(text.contains("content://"))
+        assertFalse(text.contains("abc123"))
+        assertFalse(text.contains("/storage"))
+        assertTrue(text.contains("Repair needed: true"))
+        assertTrue(text.contains("SAF_FOLDER"))
+    }
+
     @Test fun `daily backup failure notification sanitizes secrets and paths`() {
         val at = at(2026, 12, 20, 2, 0).toInstant().toEpochMilli()
         val content = BackupNotificationContentBuilder.build(

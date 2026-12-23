@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
@@ -93,7 +94,7 @@ class ChatBackupManager(
         /** Non-null adds the backup-everything extras after the images. */
         val everything: EverythingPayload? = null,
     )
-    data class ExportResult(val sessions: Int, val messages: Int, val memories: Int = 0, val snippets: Int = 0, val images: Int = 0)
+    data class ExportResult(val sessions: Int, val messages: Int, val memories: Int = 0, val snippets: Int = 0, val images: Int = 0, val skippedFiles: Int = 0)
     data class ImportResult(
         val sessions: Int,
         val messages: Int,
@@ -124,6 +125,9 @@ class ChatBackupManager(
         } catch (e: Throwable) {
             // A half-written backup looks restorable but is not, so never leave one behind.
             withContext(NonCancellable) {
+                // MediaStore rows are not documents; try both delete routes so
+                // a pending partial never lingers in Downloads.
+                runCatching { appContext.contentResolver.delete(uri, null, null) }
                 runCatching { DocumentsContract.deleteDocument(appContext.contentResolver, uri) }
             }
             if (e is OutOfMemoryError) {
@@ -133,7 +137,31 @@ class ChatBackupManager(
         }
     }
 
+    /** Writes the archive to a plain file (daily-backup staging). Caller owns the file. */
+    suspend fun exportToFile(
+        file: File,
+        options: ExportOptions = ExportOptions(),
+        onProgress: (BackupProgress) -> Unit = {},
+    ): ExportResult = withContext(Dispatchers.IO) {
+        try {
+            file.outputStream().buffered(256 * 1024).use { write(it, options, onProgress) }
+        } catch (e: Throwable) {
+            withContext(NonCancellable) { runCatching { file.delete() } }
+            if (e is OutOfMemoryError) {
+                throw ChatBackupException("This phone ran out of memory. Try backing up fewer chats at a time.")
+            }
+            throw e
+        }
+    }
+
     private suspend fun write(uri: Uri, options: ExportOptions, onProgress: (BackupProgress) -> Unit): ExportResult {
+        val resolver = appContext.contentResolver
+        val rawOut = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull() ?: resolver.openOutputStream(uri)
+            ?: throw ChatBackupException("Could not open the backup destination for writing")
+        return rawOut.use { write(it, options, onProgress) }
+    }
+
+    private suspend fun write(rawOut: OutputStream, options: ExportOptions, onProgress: (BackupProgress) -> Unit): ExportResult {
         val counts = dao.messageCounts().associate { it.sessionId to it.count }
         val sessions = dao.allSessions().filter { options.chatIds == null || it.id in options.chatIds }
         val memories = if (options.memories) dao.allMemories().toBackupMemories(dao.memoryFolders()) else emptyList()
@@ -141,8 +169,18 @@ class ChatBackupManager(
         val everything = options.everything
         // Only files still on disk are promised in the manifest or written;
         // unsafe or duplicate relative paths fail before the file is opened.
-        val pluginFiles = everything?.pluginFiles.orEmpty().filter { it.second.isFile }
-        val workspaceFiles = everything?.workspaceFiles.orEmpty().filter { it.second.isFile }
+        // A file the app process cannot read (for example one created by a
+        // root shell inside the workspace) must not kill the whole backup.
+        // It is skipped and named in the manifest instead.
+        fun readable(file: File): Boolean =
+            file.isFile && runCatching { file.inputStream().use { it.read() }; true }.getOrDefault(false)
+        val unreadable = mutableListOf<String>()
+        val pluginFiles = everything?.pluginFiles.orEmpty().filter { (relative, file) ->
+            readable(file).also { if (!it && file.isFile) unreadable += "plugins-files/$relative (not readable by the app)" }
+        }
+        val workspaceFiles = everything?.workspaceFiles.orEmpty().filter { (relative, file) ->
+            readable(file).also { if (!it && file.isFile) unreadable += "workspace/$relative (not readable by the app)" }
+        }
         require(pluginFiles.all { ChatBackupArchive.safeEntryPath(ChatBackupArchive.PLUGIN_FILES_PREFIX + it.first) } &&
             pluginFiles.distinctBy { it.first }.size == pluginFiles.size) { "Unsafe plugin file path in backup" }
         require(workspaceFiles.all { ChatBackupArchive.safeEntryPath(ChatBackupArchive.WORKSPACE_PREFIX + it.first) } &&
@@ -165,11 +203,8 @@ class ChatBackupManager(
             workspaceFiles = workspaceFiles.size,
             workspaceBytes = workspaceFiles.sumOf { it.second.length() },
             includesKeys = everything?.includesKeys ?: false,
-            skipped = everything?.skipped ?: emptyList(),
+            skipped = (everything?.skipped.orEmpty() + unreadable.take(50)).distinct(),
         )
-        val resolver = appContext.contentResolver
-        val rawOut = runCatching { resolver.openOutputStream(uri, "wt") }.getOrNull() ?: resolver.openOutputStream(uri)
-            ?: throw ChatBackupException("Could not open the file for writing")
         val out = options.password?.let { EncryptedBackupStream.encrypting(rawOut, it) } ?: rawOut
         var messages = 0
         var images = 0
@@ -195,9 +230,10 @@ class ChatBackupManager(
             for (name in wanted) {
                 coroutineContext.ensureActive()
                 val file = File(imagesDir, name).takeIf { it.isFile } ?: continue
+                if (!readable(file)) continue
                 file.inputStream().use { archive.image(name, original = false, it) }
                 images++
-                File(File(imagesDir, "originals"), name).takeIf { it.isFile }
+                File(File(imagesDir, "originals"), name).takeIf { readable(it) }
                     ?.inputStream()?.use { archive.image(name, original = true, it) }
             }
             if (everything != null) {
@@ -216,7 +252,7 @@ class ChatBackupManager(
                 }
             }
         }
-        return ExportResult(sessions.size, messages, memories.size, snippets.size, images)
+        return ExportResult(sessions.size, messages, memories.size, snippets.size, images, unreadable.size)
     }
 
     suspend fun prepareImport(uri: Uri, password: CharArray? = null): ChatImportPreview = withContext(Dispatchers.IO) {

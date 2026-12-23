@@ -310,6 +310,9 @@ class MainActivity : AppCompatActivity() {
         }
         if (intent?.getStringExtra(com.androidharness.app.data.BackupNotifications.EXTRA_SETTINGS_PAGE) == "backup") {
             container.pendingSettingsScroll.value = "backup"
+            if (intent.getStringExtra(com.androidharness.app.data.BackupNotifications.EXTRA_BACKUP_ACTION) == "retry") {
+                container.dailyBackup.backupNow()
+            }
         }
         val sessionId = intent?.getStringExtra(AgentService.EXTRA_SESSION_ID) ?: return
         intent.getStringExtra(AgentService.EXTRA_SUBAGENT_CALL_ID)?.let { callId ->

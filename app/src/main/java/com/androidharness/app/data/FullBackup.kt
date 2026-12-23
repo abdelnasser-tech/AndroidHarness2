@@ -71,6 +71,10 @@ object FullBackupPolicy {
                         skipped += dir.relativeTo(root).invariantSeparatorsPath + "/ (symlink)"
                         false
                     }
+                    !dir.canRead() -> {
+                        skipped += dir.relativeTo(root).invariantSeparatorsPath + "/ (not readable by the app)"
+                        false
+                    }
                     isSkippedDirName(dir.name) -> {
                         skipped += dir.relativeTo(root).invariantSeparatorsPath + "/"
                         false
@@ -84,6 +88,7 @@ object FullBackupPolicy {
                 when {
                     Files.isSymbolicLink(file.toPath()) -> skipped += "$relative (symlink)"
                     !file.isFile -> skipped += relative
+                    !file.canRead() -> skipped += "$relative (not readable by the app)"
                     isSecretWorkspacePath(relative) -> skipped += relative
                     file.length() > maxFileBytes -> skipped += "$relative (over ${maxFileBytes / (1024 * 1024)} MB)"
                     else -> candidates += relative to file

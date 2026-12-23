@@ -32,6 +32,8 @@ object BackupNotificationContentBuilder {
         sizeBytes: Long?,
         atMillis: Long,
         error: String? = null,
+        lastSuccessAt: Long = 0,
+        repairNeeded: Boolean = false,
         zone: ZoneId = ZoneId.systemDefault(),
     ): BackupNotificationContent {
         val label = if (kind == BackupNotificationKind.DAILY) "Daily backup" else "Manual backup"
@@ -53,10 +55,20 @@ object BackupNotificationContentBuilder {
             )
         } else {
             val safeError = sanitizeError(error)
+            val lastSuccess = if (lastSuccessAt > 0) {
+                DateTimeFormatter.ofPattern("MMM d, h:mm a", Locale.US)
+                    .format(Instant.ofEpochMilli(lastSuccessAt).atZone(zone))
+            } else "none recorded"
             BackupNotificationContent(
                 title = title,
                 text = "$safeError • $time",
-                bigText = "Destination: $destination\nFailed: $time\n$safeError",
+                bigText = buildString {
+                    append("Destination: ").append(destination)
+                    append("\nFailed: ").append(time)
+                    append("\n").append(safeError)
+                    append("\nLast successful backup: ").append(lastSuccess)
+                    if (repairNeeded) append("\nTap Repair destination to fix access, or Retry now.")
+                },
             )
         }
     }
@@ -88,6 +100,7 @@ object BackupNotificationContentBuilder {
 
 object BackupNotifications {
     const val EXTRA_SETTINGS_PAGE = "backup_settings_page"
+    const val EXTRA_BACKUP_ACTION = "backup_action"
     private const val CHANNEL = "backups"
     private const val NOTIFICATION_ID = 0xBA11
 
@@ -98,6 +111,8 @@ object BackupNotifications {
         destinationName: String?,
         sizeBytes: Long?,
         error: String? = null,
+        lastSuccessAt: Long = 0,
+        repairNeeded: Boolean = false,
         enabledSetting: Boolean = true,
         atMillis: Long = System.currentTimeMillis(),
     ): Boolean {
@@ -114,7 +129,7 @@ object BackupNotifications {
             },
         )
         if (manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return false
-        val content = BackupNotificationContentBuilder.build(kind, success, destinationName, sizeBytes, atMillis, error)
+        val content = BackupNotificationContentBuilder.build(kind, success, destinationName, sizeBytes, atMillis, error, lastSuccessAt, repairNeeded)
         val open = PendingIntent.getActivity(
             context,
             NOTIFICATION_ID,
@@ -123,7 +138,15 @@ object BackupNotifications {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val notification = Notification.Builder(context, CHANNEL)
+        fun actionIntent(action: String, requestCode: Int): PendingIntent = PendingIntent.getActivity(
+            context, requestCode,
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_SETTINGS_PAGE, "backup")
+                .putExtra(EXTRA_BACKUP_ACTION, action)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val builder = Notification.Builder(context, CHANNEL)
             .setSmallIcon(if (success) android.R.drawable.stat_sys_download_done else android.R.drawable.stat_notify_error)
             .setContentTitle(content.title)
             .setContentText(content.text)
@@ -134,7 +157,13 @@ object BackupNotifications {
             .setShowWhen(true)
             .setCategory(Notification.CATEGORY_STATUS)
             .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .build()
+        if (!success) {
+            if (repairNeeded) {
+                builder.addAction(Notification.Action.Builder(null, "Repair destination", actionIntent("repair", NOTIFICATION_ID + 1)).build())
+            }
+            builder.addAction(Notification.Action.Builder(null, "Retry now", actionIntent("retry", NOTIFICATION_ID + 2)).build())
+        }
+        val notification = builder.build()
         AppNotifications.post(context, NOTIFICATION_ID, notification)
         return true
     }

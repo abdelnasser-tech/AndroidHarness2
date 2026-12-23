@@ -154,9 +154,13 @@ object ChatBackupArchive {
         /** A generic file entry, streamed so large workspace files stay flat in memory. */
         fun file(name: String, file: File) {
             require(safeEntryPath(name)) { "Unsafe backup entry name" }
-            zip.putNextEntry(ZipEntry(name))
-            file.inputStream().use { it.copyTo(zip, 64 * 1024) }
-            zip.closeEntry()
+            // Open before starting the entry: an unreadable source must not
+            // leave a half-written zip entry behind.
+            file.inputStream().use { input ->
+                zip.putNextEntry(ZipEntry(name))
+                input.copyTo(zip, 64 * 1024)
+                zip.closeEntry()
+            }
         }
 
         fun image(name: String, original: Boolean, input: InputStream) {
