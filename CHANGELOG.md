@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (AndroidHarness2)
+
+### Fixed
+
+- **Typed agent run status and collision-free notification ids (unreleased)**: the Live Update chip label was chosen by matching English prefixes of the status sentence, so any wording change or localization would silently degrade it to truncated free text; producers now publish a typed AgentRunStatus state and the chip label maps from the state, with displayed copy byte-identical. Per-session result notification ids and PendingIntent request codes were derived from sessionId.hashCode(), so two sessions whose ids hash-collide overwrote each other's notifications and answer buttons; ids now come from a persistent monotonic allocator (LRU-bounded to 256 sessions, survives restart) and each session PendingIntent carries a distinct data URI, since extras are not part of PendingIntent identity. Existing posted result notifications keep their old ids until dismissed. No new or renamed settings; no prompt, tool, schema, or cache-prefix change.
+
 ## 4.1-72 (versionCode 112)
 
 ### Fixed

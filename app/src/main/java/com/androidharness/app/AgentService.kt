@@ -10,6 +10,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -33,11 +34,37 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
+/**
+ * Typed run status for the live notification. Producers publish a state,
+ * never a sentence: wording lives in [displayText] and the short chip label
+ * maps from the state, so a copy change or localization cannot silently
+ * break label matching the way English-prefix switching did.
+ */
+sealed interface AgentRunStatus {
+    /** Full status line shown on the ongoing notification; unchanged copy. */
+    val displayText: String
+
+    data object Idle : AgentRunStatus { override val displayText = "Running in background" }
+    data object WaitingApproval : AgentRunStatus { override val displayText = "Waiting for your approval" }
+    data object WaitingAnswer : AgentRunStatus { override val displayText = "Waiting for your answer" }
+    data object InstallingEnvironment : AgentRunStatus { override val displayText = "Installing Linux environment" }
+    data object EnvironmentAttention : AgentRunStatus { override val displayText = "Linux environment needs your attention" }
+    data object Thinking : AgentRunStatus { override val displayText = "Thinking\u2026" }
+    data object WritingResponse : AgentRunStatus { override val displayText = "Writing response\u2026" }
+    data object GeneratingCode : AgentRunStatus { override val displayText = "Generating code\u2026" }
+    data object Working : AgentRunStatus { override val displayText = "Working\u2026" }
+
+    /** Retry line carries attempt/delay detail in its display text. */
+    data class Retrying(override val displayText: String) : AgentRunStatus
+
+    /** Tool actions, activity lines, compaction and subagent steps. */
+    data class FreeForm(override val displayText: String) : AgentRunStatus
+}
+
 /** Pushes the agent's live status for the notification to display. */
 object RuntimeNotifier {
-    const val IDLE_STATUS = "Running in background"
-    private val _status = MutableStateFlow(IDLE_STATUS)
-    val status: StateFlow<String> = _status
+    private val _status = MutableStateFlow<AgentRunStatus>(AgentRunStatus.Idle)
+    val status: StateFlow<AgentRunStatus> = _status
 
     /** True while active task work holds keepalive; passive services are not promoted. */
     private val _active = MutableStateFlow(false)
@@ -60,8 +87,8 @@ object RuntimeNotifier {
     private val _pendingPrompts = MutableStateFlow<List<PendingPrompt>>(emptyList())
     val pendingPrompts: StateFlow<List<PendingPrompt>> = _pendingPrompts
 
-    fun update(text: String) {
-        _status.value = text
+    fun update(status: AgentRunStatus) {
+        _status.value = status
     }
 
     /** Replaces the waiting prompts of one session and republishes the union. */
@@ -82,25 +109,22 @@ object RuntimeNotifier {
  * Live Update chips have room for a glance, not a sentence. Known run states
  * get a short localized label; tool actions fall back to a truncated line.
  */
-internal fun Context.liveUpdateShortText(status: String): String =
-    liveUpdateShortLabel(status)?.let(::getString) ?: liveUpdateFallbackText(status)
+internal fun Context.liveUpdateShortText(status: AgentRunStatus): String =
+    liveUpdateShortLabel(status)?.let(::getString) ?: liveUpdateFallbackText(status.displayText)
 
-/** Resource for a known run state, or null when [status] is free-form tool text. */
-internal fun liveUpdateShortLabel(status: String): Int? {
-    val line = status.lineSequence().firstOrNull()?.trim().orEmpty()
-    return when {
-        line.startsWith("Waiting for your approval") -> R.string.ui_live_short_approval
-        line.startsWith("Waiting for your answer") -> R.string.ui_live_short_answer
-        line.startsWith("Installing Linux environment") -> R.string.ui_live_short_installing
-        line.startsWith("Linux environment needs") -> R.string.ui_live_short_attention
-        line.startsWith("Retrying") -> R.string.ui_live_short_retrying
-        line.startsWith("Thinking") -> R.string.ui_live_short_thinking
-        line.startsWith("Writing response") -> R.string.ui_live_short_writing
-        line.startsWith("Generating code") -> R.string.ui_live_short_generating
-        line.startsWith("Working") -> R.string.ui_live_short_working
-        line.startsWith("Running in background") || line.isEmpty() -> R.string.ui_live_short_running
-        else -> null
-    }
+/** Resource for a known run state, or null for free-form tool/activity text. */
+internal fun liveUpdateShortLabel(status: AgentRunStatus): Int? = when (status) {
+    AgentRunStatus.WaitingApproval -> R.string.ui_live_short_approval
+    AgentRunStatus.WaitingAnswer -> R.string.ui_live_short_answer
+    AgentRunStatus.InstallingEnvironment -> R.string.ui_live_short_installing
+    AgentRunStatus.EnvironmentAttention -> R.string.ui_live_short_attention
+    is AgentRunStatus.Retrying -> R.string.ui_live_short_retrying
+    AgentRunStatus.Thinking -> R.string.ui_live_short_thinking
+    AgentRunStatus.WritingResponse -> R.string.ui_live_short_writing
+    AgentRunStatus.GeneratingCode -> R.string.ui_live_short_generating
+    AgentRunStatus.Working -> R.string.ui_live_short_working
+    AgentRunStatus.Idle -> R.string.ui_live_short_running
+    is AgentRunStatus.FreeForm -> null
 }
 
 internal fun liveUpdateFallbackText(status: String): String =
@@ -135,13 +159,128 @@ data class RunResultNotification(
     val subagentCallId: String? = null,
 )
 
+/**
+ * Persistent monotonic slot allocator for per-session notification ids and
+ * PendingIntent request codes. Hash-derived ids collide across sessions
+ * (distinct session ids, same hashCode, one notification overwriting the
+ * other); allocated slots never collide while remembered. State survives
+ * restart via [persist]; the map is LRU-bounded to [maxEntries] so it
+ * cannot grow without limit, and an evicted session simply allocates a
+ * fresh slot next time (its old notification, if still posted, is orphaned
+ * rather than overwritten by another session).
+ */
+internal class NotificationIdAllocator(
+    private val maxEntries: Int = 256,
+    initialState: String? = null,
+    private val persist: (String) -> Unit = {},
+) {
+    // Access-ordered: eldest first.
+    private val slots = LinkedHashMap<String, Int>()
+    private var nextSlot = 1
+
+    init {
+        initialState?.lineSequence()?.forEach { line ->
+            when {
+                line.startsWith("next=") -> line.removePrefix("next=").toIntOrNull()?.let { nextSlot = it }
+                line.contains('\t') -> {
+                    val (key, slot) = line.split('\t', limit = 2)
+                    slot.toIntOrNull()?.let { slots[decodeKey(key)] = it }
+                }
+            }
+        }
+        if (nextSlot < 1) nextSlot = 1
+        evictOverflow()
+    }
+
+    @Synchronized
+    fun slotFor(key: String): Int {
+        slots.remove(key)?.let { existing ->
+            slots[key] = existing
+            persist(encode())
+            return existing
+        }
+        if (nextSlot > MAX_SLOT) {
+            // Practically unreachable; resetting clears remembered slots so
+            // reused numbers cannot collide with a remembered session.
+            slots.clear()
+            nextSlot = 1
+        }
+        val slot = nextSlot++
+        slots[key] = slot
+        evictOverflow()
+        persist(encode())
+        return slot
+    }
+
+    @Synchronized
+    internal fun rememberedCount(): Int = slots.size
+
+    private fun evictOverflow() {
+        while (slots.size > maxEntries) slots.remove(slots.keys.first())
+    }
+
+    private fun encode(): String = buildString {
+        append("next=").append(nextSlot)
+        slots.forEach { (key, slot) -> append('\n').append(encodeKey(key)).append('\t').append(slot) }
+    }
+
+    private fun encodeKey(key: String): String =
+        java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(key.toByteArray(Charsets.UTF_8))
+
+    private fun decodeKey(encoded: String): String =
+        runCatching { String(java.util.Base64.getUrlDecoder().decode(encoded), Charsets.UTF_8) }.getOrDefault(encoded)
+
+    companion object {
+        /** Keeps slot * 32 + index request codes comfortably inside Int. */
+        const val MAX_SLOT = 10_000_000
+    }
+}
+
+/** Process-wide allocator backed by SharedPreferences. */
+internal object SessionNotificationIds {
+    @Volatile private var allocator: NotificationIdAllocator? = null
+
+    fun slotFor(context: Context, key: String): Int {
+        val existing = allocator
+        if (existing != null) return existing.slotFor(key)
+        return synchronized(this) {
+            allocator?.slotFor(key) ?: run {
+                val prefs = context.applicationContext
+                    .getSharedPreferences("notification_ids", Context.MODE_PRIVATE)
+                val created = NotificationIdAllocator(
+                    initialState = prefs.getString("state", null),
+                    persist = { state -> prefs.edit().putString("state", state).apply() },
+                )
+                allocator = created
+                created.slotFor(key)
+            }
+        }
+    }
+
+    /** Notification id for a session (or session:subagent) result. */
+    fun notificationId(context: Context, key: String): Int =
+        AgentService.RESULT_NOTIFICATION_ID + 1000 + slotFor(context, key)
+
+    /** Request code for one of a session's PendingIntents; [index] < 32. */
+    fun requestCode(context: Context, key: String, index: Int): Int =
+        slotFor(context, key) * 32 + (index and 31)
+
+    /**
+     * Distinct data URI per session+purpose: PendingIntent identity ignores
+     * extras, so this (not the request code alone) is what stops two
+     * sessions' identical actions overwriting each other.
+     */
+    fun intentData(key: String, purpose: String): Uri =
+        Uri.parse("ah2-notif://session/" + Uri.encode(key) + "/" + Uri.encode(purpose))
+}
+
 /** Posts completed-run notifications even when [AgentService] has already stopped. */
 object RunResultNotifications {
     fun post(context: Context, result: RunResultNotification) {
         if (!AppNotifications.enabled(context)) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         createChannels(context, manager)
-        AppNotifications.post(context, notificationId(result.subagentCallId?.let { "${result.sessionId}:$it" } ?: result.sessionId), build(context, result))
+        AppNotifications.post(context, SessionNotificationIds.notificationId(context, resultKey(result)), build(context, result))
     }
 
     /**
@@ -172,12 +311,13 @@ object RunResultNotifications {
         val preview = result.summary.trim().ifBlank { context.getString(R.string.ui_run_finished) }
         val compactPreview = preview.replace('\n', ' ').take(180)
         val intent = Intent(context, MainActivity::class.java)
+            .setData(SessionNotificationIds.intentData(resultKey(result), "result"))
             .putExtra(AgentService.EXTRA_SESSION_ID, result.sessionId)
             .putExtra(AgentService.EXTRA_SUBAGENT_CALL_ID, result.subagentCallId)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pendingIntent = PendingIntent.getActivity(
             context,
-            (result.subagentCallId?.let { "${result.sessionId}:$it" } ?: result.sessionId).hashCode(),
+            SessionNotificationIds.requestCode(context, resultKey(result), INDEX_RESULT),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -194,8 +334,10 @@ object RunResultNotifications {
             .build()
     }
 
-    internal fun notificationId(sessionId: String): Int =
-        AgentService.RESULT_NOTIFICATION_ID + (sessionId.hashCode() and 0x0fffffff)
+    internal fun resultKey(result: RunResultNotification): String =
+        result.subagentCallId?.let { "${result.sessionId}:$it" } ?: result.sessionId
+
+    private const val INDEX_RESULT = 17
 }
 
 /**
@@ -232,9 +374,9 @@ class AgentService : Service() {
         }
         startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
         scope.launch {
-            RuntimeNotifier.status.collect { text ->
+            RuntimeNotifier.status.collect { status ->
                 runCatching {
-                    AppNotifications.post(this@AgentService, NOTIFICATION_ID, buildNotification(text))
+                    AppNotifications.post(this@AgentService, NOTIFICATION_ID, buildNotification(status))
                 }.onFailure { logCollectorFailure("status notification", it) }
             }
         }
@@ -378,15 +520,17 @@ class AgentService : Service() {
 
     private fun contentIntent(sessionId: String): PendingIntent {
         val intent = Intent(this, MainActivity::class.java)
+            .setData(SessionNotificationIds.intentData(sessionId, "open"))
             .putExtra(EXTRA_SESSION_ID, sessionId)
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
         return PendingIntent.getActivity(
-            this, sessionId.hashCode(), intent,
+            this, SessionNotificationIds.requestCode(this, sessionId, INDEX_OPEN), intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
     }
 
-    private fun buildNotification(text: String): Notification {
+    private fun buildNotification(status: AgentRunStatus): Notification {
+        val text = status.displayText
         val alertsEnabled = AppNotifications.enabled(this)
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("AndroidHarness")
@@ -421,14 +565,14 @@ class AgentService : Service() {
             }
         }
         if (alertsEnabled && liveUpdatesEnabled && RuntimeNotifier.active.value &&
-            text.isNotBlank() && text != RuntimeNotifier.IDLE_STATUS &&
+            text.isNotBlank() && status != AgentRunStatus.Idle &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
             // Android 16 promotes this ongoing notification to a Live Update, which
             // the OEM surfaces in its status bar, lock screen and live activity area
             // (Now Bar on One UI, Live updates on Pixel and near-stock builds).
             builder
                 .setRequestPromotedOngoing(true)
-                .setShortCriticalText(liveUpdateShortText(text))
+                .setShortCriticalText(liveUpdateShortText(status))
                 .setStyle(NotificationCompat.ProgressStyle().setProgressIndeterminate(true))
         }
         return builder.build()
@@ -539,10 +683,10 @@ class AgentService : Service() {
     }
 
     /**
-     * Broadcast [PendingIntent] for one notification button. Request codes are
-     * keyed per session+slot because extras are not part of PendingIntent
-     * identity, two sessions' identical actions would otherwise overwrite
-     * each other.
+     * Broadcast [PendingIntent] for one notification button. Identity is
+     * per session+action via a distinct data URI plus an allocated request
+     * code, because extras are not part of PendingIntent identity and two
+     * sessions' identical actions would otherwise overwrite each other.
      */
     private fun button(action: String, label: String, sessionId: String): Notification.Action =
         Notification.Action.Builder(null as Icon?, label, actionPendingIntent(action, sessionId)).build()
@@ -553,9 +697,10 @@ class AgentService : Service() {
     private fun actionPendingIntent(action: String, sessionId: String): PendingIntent =
         PendingIntent.getBroadcast(
             this,
-            requestCode(sessionId, action.hashCode()),
+            SessionNotificationIds.requestCode(this, sessionId, actionIndex(action)),
             Intent(this, NotificationActionReceiver::class.java)
                 .setAction(action)
+                .setData(SessionNotificationIds.intentData(sessionId, action))
                 .putExtra(EXTRA_SESSION_ID, sessionId),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -568,9 +713,10 @@ class AgentService : Service() {
     private fun answerPendingIntent(sessionId: String, slot: Int, optionText: String?): PendingIntent =
         PendingIntent.getBroadcast(
             this,
-            requestCode(sessionId, slot),
+            SessionNotificationIds.requestCode(this, sessionId, slot),
             Intent(this, NotificationActionReceiver::class.java)
                 .setAction(NotificationActionReceiver.ACTION_ANSWER)
+                .setData(SessionNotificationIds.intentData(sessionId, "answer:$slot"))
                 .putExtra(EXTRA_SESSION_ID, sessionId)
                 .apply { optionText?.let { putExtra(NotificationActionReceiver.EXTRA_ANSWER_TEXT, it) } },
             if (optionText == null) {
@@ -580,8 +726,15 @@ class AgentService : Service() {
             },
         )
 
-    private fun requestCode(sessionId: String, slot: Int): Int =
-        31 * sessionId.hashCode() + slot
+    /** Fixed request-code index per notification action; answers use 0..3. */
+    private fun actionIndex(action: String): Int = when (action) {
+        ACTION_APPROVE -> 8
+        ACTION_DENY -> 9
+        ACTION_APPROVE_ALWAYS -> 10
+        ACTION_ENV_INSTALL -> 11
+        ACTION_ENV_SKIP -> 12
+        else -> 13
+    }
 
     companion object {
         const val CHANNEL_ID = "agent_runs"
@@ -610,6 +763,7 @@ class AgentService : Service() {
         private const val ACTION_ACQUIRE_WAKELOCK = "com.androidharness.app.action.ACQUIRE_WAKELOCK"
         private const val ACTION_RELEASE_WAKELOCK = "com.androidharness.app.action.RELEASE_WAKELOCK"
         private const val ACTION_STOP = "com.androidharness.app.action.STOP_APP"
+        private const val INDEX_OPEN = 16
         private const val OPEN_APP_REQUEST_CODE = 9104
         private const val STOP_REQUEST_CODE = 9105
 

@@ -34,14 +34,14 @@ class LiveUpdateDeviceTest {
     fun returnToIdle() {
         RuntimeNotifier.setSessionPrompts("live-test", emptyList())
         RuntimeNotifier.setActive(false)
-        RuntimeNotifier.update(RuntimeNotifier.IDLE_STATUS)
+        RuntimeNotifier.update(AgentRunStatus.Idle)
         AgentService.startPersistent(target)
     }
 
     @Test
     fun idleServiceIsNotPromoted() {
         RuntimeNotifier.setActive(false)
-        RuntimeNotifier.update(RuntimeNotifier.IDLE_STATUS)
+        RuntimeNotifier.update(AgentRunStatus.Idle)
         AgentService.startPersistent(target)
         assertTrue(!awaitNotification(promoted = false).hasPromotionRequest())
     }
@@ -52,7 +52,7 @@ class LiveUpdateDeviceTest {
         // and NotificationManager rate-limits bursts.
         Thread.sleep(1_500)
         RuntimeNotifier.setActive(true)
-        RuntimeNotifier.update("Working…")
+        RuntimeNotifier.update(AgentRunStatus.Working)
         AgentService.startPersistent(target)
         assertTrue(awaitNotification(promoted = true).hasPromotionRequest())
     }
@@ -60,7 +60,7 @@ class LiveUpdateDeviceTest {
     @Test
     fun pendingApprovalExposesAllowAndDenyActions() {
         RuntimeNotifier.setActive(true)
-        RuntimeNotifier.update("Waiting for your approval")
+        RuntimeNotifier.update(AgentRunStatus.WaitingApproval)
         RuntimeNotifier.setSessionPrompts(
             "live-test",
             listOf(PendingPrompt("live-test", PendingPrompt.Kind.APPROVAL, "Chat", "Run a command")),
@@ -74,7 +74,7 @@ class LiveUpdateDeviceTest {
     @Test
     fun genericBackgroundStatusIsNeverPromoted() {
         RuntimeNotifier.setActive(true)
-        RuntimeNotifier.update(RuntimeNotifier.IDLE_STATUS)
+        RuntimeNotifier.update(AgentRunStatus.Idle)
         AgentService.startPersistent(target)
         assertTrue(!awaitNotification(promoted = false).hasPromotionRequest())
     }
@@ -90,12 +90,12 @@ class LiveUpdateDeviceTest {
             Thread.sleep(1_500)
             runs.acquireKeepalive()
             try {
-                RuntimeNotifier.update("Working…")
+                RuntimeNotifier.update(AgentRunStatus.Working)
                 awaitNotification(promoted = true)
             } finally { runs.releaseKeepalive() }
             // 9Router is still holding its background lease, but the task is done.
             assertTrue(!RuntimeNotifier.active.value)
-            assertTrue(RuntimeNotifier.status.value == RuntimeNotifier.IDLE_STATUS)
+            assertTrue(RuntimeNotifier.status.value == AgentRunStatus.Idle)
             awaitNotification(promoted = false)
         } finally { runs.releaseBackgroundKeepalive() }
     }
