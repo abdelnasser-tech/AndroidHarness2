@@ -426,6 +426,9 @@ class HarnessUserService() : IHarnessService.Stub() {
         val limit = maxBytes.coerceIn(1024, 512_000)
         val stdout = StringBuffer()
         val stderr = StringBuffer()
+        // Close stdin immediately: a command reading stdin must get EOF,
+        // not hang until the idle watchdog kills it.
+        runCatching { process.outputStream.close() }
         val watchdog = HangWatchdog(timeoutMs.toLong(), { pidOf(process) })
         val onChars: (Int) -> Unit = { n ->
             watchdog.onOutput(n)

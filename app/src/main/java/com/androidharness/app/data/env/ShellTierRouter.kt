@@ -326,6 +326,9 @@ class ShellTierRouter(
                 process.javaClass.getDeclaredField("pid").apply { isAccessible = true }.getInt(process)
             }.getOrNull()
         }
+        // Close stdin immediately: a command reading stdin must get EOF,
+        // not hang until the idle watchdog kills it.
+        runCatching { process.outputStream.close() }
         val watchdog = HangWatchdog(timeoutMs.toLong(), pidOf)
         val out = Thread { gobble(process.inputStream, stdout, maxOutput) { watchdog.onOutput(it) } }
         val err = Thread { gobble(process.errorStream, stderr, maxOutput) { watchdog.onOutput(it) } }

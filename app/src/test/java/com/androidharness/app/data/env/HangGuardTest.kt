@@ -59,11 +59,31 @@ class HangGuardTest {
         val watchdog = HangWatchdog(120_000L, pid = { 10 }, cpuTicks = { 500L }, nowMs = { now })
         watchdog.hung()
         now = 50_000L
-        watchdog.onOutput()
+        watchdog.onOutput(600)
         now = 109_000L
         assertFalse(watchdog.hung())
         now = 110_000L
         assertTrue(watchdog.hung())
+    }
+
+    @Test fun trickleOutputDoesNotResetWatchdog() {
+        // Device pattern: sleep/poll loop printing 42 chars every 30s,
+        // CPU flat. Any-output-resets let it run to the 10m total timeout;
+        // meaningful-output bar kills it at the 3m idle window.
+        var now = 0L
+        val watchdog = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L }, nowMs = { now })
+        watchdog.hung()
+        for (t in 30_000L..150_000L step 30_000L) {
+            now = t
+            watchdog.onOutput(42)
+            assertFalse("t=$t", watchdog.hung())
+        }
+        now = 180_000L
+        watchdog.onOutput(42)
+        assertTrue(watchdog.hung())
+        // Diagnostics still see the trickle: last output is recent.
+        assertEquals(180_000L, watchdog.lastOutputAtMs())
+        assertEquals(252L, watchdog.outputChars())
     }
 
     @Test fun silentCpuWorkIsNotHungButSleepWakeupsAre() {

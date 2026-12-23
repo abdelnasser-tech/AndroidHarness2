@@ -66,6 +66,7 @@ class HangWatchdog(
     private val lastOutputAt = AtomicLong(startedAt)
     private val outputChars = AtomicLong(0)
     private var lastProgressAt = startedAt
+    private var outputAtProgress = 0L
     private var cpuAtProgress: Long? = null
     private var cpuAtStart: Long? = null
     private var lastCpuTicks: Long? = null
@@ -76,6 +77,17 @@ class HangWatchdog(
     companion object {
         /** About half a second of CPU time at the usual 100 ticks/s. */
         const val MIN_CPU_PROGRESS_TICKS = 50L
+
+        /**
+         * Output chars that must accumulate since the last progress mark
+         * before output alone resets the idle window. A sleep/poll loop
+         * printing one short line every 30s (42 chars on device) trickled
+         * forever under any-output-resets: 512 chars takes it ~6 minutes,
+         * past the 3m idle window, so it is killed as waiting, not working.
+         * Real progress output (build logs, test runs) clears 512 quickly,
+         * and CPU advance still proves silent work independently.
+         */
+        const val MIN_OUTPUT_PROGRESS_CHARS = 512L
     }
 
     fun onOutput(chars: Int = 1) {
@@ -85,7 +97,7 @@ class HangWatchdog(
 
     fun lastOutputAtMs(): Long = lastOutputAt.get()
     fun outputChars(): Long = outputChars.get()
-    fun lastProgressAtMs(): Long = maxOf(lastProgressAt, lastOutputAt.get())
+    fun lastProgressAtMs(): Long = lastProgressAt
     /** When CPU last advanced by a meaningful amount, or null if never proven. */
     fun lastCpuProgressAtMs(): Long? = lastCpuProgressAt
     /** True once a CPU sample succeeded; false means CPU state is unknown, not flat. */
@@ -101,7 +113,10 @@ class HangWatchdog(
     /** True when the command has made no progress for the whole idle window. */
     fun hung(): Boolean {
         val now = nowMs()
-        if (lastOutputAt.get() > lastProgressAt) lastProgressAt = lastOutputAt.get()
+        if (outputChars.get() - outputAtProgress >= MIN_OUTPUT_PROGRESS_CHARS) {
+            outputAtProgress = outputChars.get()
+            lastProgressAt = maxOf(lastProgressAt, lastOutputAt.get())
+        }
         val ticks = pid()?.takeIf { it > 0 }?.let(cpuTicks)
         if (ticks != null) {
             lastCpuTicks = ticks
@@ -114,6 +129,7 @@ class HangWatchdog(
                 // sleep/poll loop wakes briefly and burns a tick or two;
                 // that must not reset the watchdog forever.
                 cpuAtProgress = ticks
+                outputAtProgress = outputChars.get()
                 lastProgressAt = now
                 lastCpuProgressAt = now
             }
