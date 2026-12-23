@@ -292,6 +292,10 @@ class FrozenSystemCache(
                 readDisk(sessionId, lastUsed.key)?.let { return@withContext it }
                 // Last-used entry evicted by bounds; fall through to the
                 // newest surviving entry instead of giving up.
+            } else if (readLastUsed(session, !isChat) != null) {
+                // Only the other kind was ever served here. Refuse
+                // instead of falling back to a wrong-kind entry.
+                return@withContext null
             }
             entryFiles(session).maxByOrNull { it.lastModified() }
                 ?.let { readDiskFile(it) }
@@ -561,7 +565,7 @@ class FrozenSystemCache(
         var sessions = sessionDirs(root)
         while (sessions.size > maxSessions) {
             val victim = sessions
-                .filter { session -> entryFiles(session).none { isProtected(it) } }
+                .filter { keep.parentFile != it }
                 .minByOrNull { session -> entryFiles(session).maxOfOrNull { it.lastModified() } ?: session.lastModified() }
                 ?: break
             victim.deleteRecursively()
