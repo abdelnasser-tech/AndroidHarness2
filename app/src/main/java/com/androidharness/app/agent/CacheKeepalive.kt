@@ -531,32 +531,37 @@ internal data class KeepaliveRecord(
     }
     companion object {
         fun fromJson(o: org.json.JSONObject): KeepaliveRecord? {
-            val sessionId = o.optString("sessionId").takeIf { it.isNotBlank() } ?: return null
-            fun str(name: String): String? = if (o.isNull(name)) null else o.optString(name).takeIf { it.isNotBlank() }
+            // optString on an explicit JSON null yields the string
+            // "null", so legacy/null fields go through isNull guards.
+            fun raw(name: String): String = if (o.isNull(name)) "" else o.optString(name)
+            fun rawOr(name: String, fallback: String): String =
+                if (o.isNull(name)) fallback else o.optString(name, fallback)
+            val sessionId = raw("sessionId").takeIf { it.isNotBlank() } ?: return null
+            fun str(name: String): String? = raw(name).takeIf { it.isNotBlank() }
             return KeepaliveRecord(
-                sessionId = sessionId, generation = o.optString("generation"),
-                state = o.optString("state", "idle"), model = str("model"),
+                sessionId = sessionId, generation = raw("generation"),
+                state = rawOr("state", "idle"), model = str("model"),
                 providerId = str("providerId"), baseUrl = str("baseUrl"), protocol = str("protocol"),
                 keyId = str("keyId"), keySlot = o.optInt("keySlot", -1), keyHash = str("keyHash"),
                 maxOutputTokens = o.optInt("maxOutputTokens", 32768),
-                thinking = o.optString("thinking", "OFF"),
-                metaReasoningSummary = o.optString("metaReasoningSummary", "DETAILED"),
-                cacheClass = o.optString("cacheClass", "main"),
-                cacheRoutingClass = o.optString("cacheRoutingClass", "main"),
+                thinking = rawOr("thinking", "OFF"),
+                metaReasoningSummary = rawOr("metaReasoningSummary", "DETAILED"),
+                cacheClass = rawOr("cacheClass", "main"),
+                cacheRoutingClass = rawOr("cacheRoutingClass", "main"),
                 hasTemperature = o.optBoolean("hasTemperature"), temperature = o.optDouble("temperature", 0.0).toFloat(),
                 forceThinkingOff = o.optBoolean("forceThinkingOff"), cacheStrip = o.optInt("cacheStrip"),
                 exactOptions = o.optBoolean("exactOptions"), chat = o.optBoolean("chat"),
                 systemHash = str("systemHash"), systemSha256 = str("systemSha256"), toolsHash = str("toolsHash"),
-                messageHashes = o.optString("messageHashes"),
-                wireMessageHashes = o.optString("wireMessageHashes"),
-                capturedUserIds = o.optString("capturedUserIds"),
+                messageHashes = raw("messageHashes"),
+                wireMessageHashes = raw("wireMessageHashes"),
+                capturedUserIds = raw("capturedUserIds"),
                 contextLimit = o.optInt("contextLimit"), capturedAt = o.optLong("capturedAt"),
                 lastMainAt = o.optLong("lastMainAt"), startedAt = o.optLong("startedAt"),
                 contextTokens = o.optInt("contextTokens"), pingsSent = o.optInt("pingsSent"),
                 lastPingAt = o.optLong("lastPingAt"), lastInputTokens = o.optInt("lastInputTokens"),
                 lastCachedTokens = o.optInt("lastCachedTokens"), lastCostUsd = o.optDouble("lastCostUsd"),
                 totalCostUsd = o.optDouble("totalCostUsd"), nextPingAt = o.optLong("nextPingAt"),
-                detail = o.optString("detail"), priorDetail = o.optString("priorDetail"),
+                detail = raw("detail"), priorDetail = raw("priorDetail"),
             )
         }
     }

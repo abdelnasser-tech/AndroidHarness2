@@ -335,6 +335,7 @@ dependencies {
     implementation(libs.sora.editor)
 
     testImplementation(libs.junit)
+    testImplementation(libs.json)
 
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.core)

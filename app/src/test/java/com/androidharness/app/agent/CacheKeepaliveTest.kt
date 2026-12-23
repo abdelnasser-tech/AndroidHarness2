@@ -430,6 +430,17 @@ class CacheKeepaliveTest {
         val restored = KeepaliveRecord.fromJson(
             gated.copy(priorDetail = prior).toJson())!!
         assertEquals(prior, restored.priorDetail)
+        // Legacy records predate priorDetail: missing or explicit-null
+        // fields load as empty, never crash or the string "null".
+        val legacy = gated.toJson().apply { remove("priorDetail") }
+        assertEquals("", KeepaliveRecord.fromJson(legacy)!!.priorDetail)
+        val nulled = gated.toJson().apply {
+            put("priorDetail", org.json.JSONObject.NULL)
+            put("detail", org.json.JSONObject.NULL)
+        }
+        val fromNull = KeepaliveRecord.fromJson(nulled)!!
+        assertEquals("", fromNull.priorDetail)
+        assertEquals("", fromNull.detail)
         val identity = CacheDiagnostics.sanitizeIdentityDetail(
             "keepaliveStop=newUserTurn;keepalivePriorStop=pingOverdue36mWith0PingsSent")!!
         assertTrue(identity, identity.contains("keepalivePriorStop=pingOverdue36mWith0PingsSent"))
