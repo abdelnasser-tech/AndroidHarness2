@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import java.io.IOException
 import java.security.GeneralSecurityException
 
 /** API keys are stored in EncryptedSharedPreferences backed by the Android Keystore. */
@@ -13,7 +14,7 @@ class KeyStoreManager(context: Context) {
 
     fun chatGptCredentials(): String? = prefs.getString("chatgpt_accounts", null)
 
-    fun putChatGptCredentials(value: String) {
+    @Synchronized fun putChatGptCredentials(value: String) {
         check(prefs.edit().putString("chatgpt_accounts", value).commit()) { "Could not securely save ChatGPT connection." }
     }
 
@@ -28,10 +29,20 @@ class KeyStoreManager(context: Context) {
         try {
             createPrefs(context)
         } catch (e: GeneralSecurityException) {
-            Log.w("KeyStoreManager", "Encrypted prefs are undecryptable (keystore reset?); resetting them", e)
-            context.deleteSharedPreferences(PREFS_NAME)
-            createPrefs(context)
+            resetPrefs(context, e)
+        } catch (e: IOException) {
+            // EncryptedSharedPreferences.create also surfaces IO failures
+            // from the underlying prefs file. Same recovery: the stored
+            // secrets are unreadable either way, and crashing from
+            // Application.onCreate would crash-loop the app.
+            resetPrefs(context, e)
         }
+
+    private fun resetPrefs(context: Context, cause: Exception): android.content.SharedPreferences {
+        Log.w("KeyStoreManager", "Encrypted prefs are unreadable (keystore reset?); resetting them", cause)
+        context.deleteSharedPreferences(PREFS_NAME)
+        return createPrefs(context)
+    }
 
     private fun createPrefs(context: Context) = EncryptedSharedPreferences.create(
         context,
@@ -118,10 +129,14 @@ class KeyStoreManager(context: Context) {
 
     fun providerHeaders(providerId: String): List<com.androidharness.app.llm.ProviderHeader> =
         prefs.getString("provider_headers:$providerId", null)?.let {
-            kotlinx.serialization.json.Json.decodeFromString<List<com.androidharness.app.llm.ProviderHeader>>(it)
+            try {
+                kotlinx.serialization.json.Json.decodeFromString<List<com.androidharness.app.llm.ProviderHeader>>(it)
+            } catch (_: Exception) {
+                throw IllegalStateException("Saved provider headers could not be read. Reopen connection controls.")
+            }
         }.orEmpty()
 
-    fun putProviderHeaders(providerId: String, headers: List<com.androidharness.app.llm.ProviderHeader>) {
+    @Synchronized fun putProviderHeaders(providerId: String, headers: List<com.androidharness.app.llm.ProviderHeader>) {
         val clean = com.androidharness.app.llm.ProviderHeaders.normalized(headers)
         val editor = prefs.edit()
         if (clean.isEmpty()) editor.remove("provider_headers:$providerId")
@@ -130,24 +145,30 @@ class KeyStoreManager(context: Context) {
         check(editor.commit()) { "Could not securely save provider headers." }
     }
 
-    fun removeKey(providerId: String) {
+    @Synchronized fun removeKey(providerId: String) {
         check(prefs.edit().remove(providerId).remove("provider_keys:$providerId").remove("provider_proxy:$providerId").commit()) { "Could not securely remove provider credentials." }
     }
 
     /** GitHub access token used for push/PR/private-repo access from the toolchain. */
-    fun putGitHubToken(token: String) {
-        prefs.edit().remove("github_connection").putString(KEY_GITHUB, token.trim()).apply()
+    @Synchronized fun putGitHubToken(token: String) {
+        check(prefs.edit().remove("github_connection").putString(KEY_GITHUB, token.trim()).commit()) {
+            "Could not securely save the GitHub token."
+        }
     }
 
     fun githubToken(): String? = prefs.getString(KEY_GITHUB, null)?.trim()?.ifBlank { null }
 
-    fun removeGitHubToken() {
-        prefs.edit().remove("github_connection").remove(KEY_GITHUB).apply()
+    @Synchronized fun removeGitHubToken() {
+        check(prefs.edit().remove("github_connection").remove(KEY_GITHUB).commit()) {
+            "Could not securely remove the GitHub token."
+        }
     }
 
     /** GitHub login name captured when a token was verified against /user. */
-    fun putGitHubLogin(login: String) {
-        prefs.edit().putString(KEY_GITHUB_LOGIN, login.trim()).apply()
+    @Synchronized fun putGitHubLogin(login: String) {
+        check(prefs.edit().putString(KEY_GITHUB_LOGIN, login.trim()).commit()) {
+            "Could not securely save the GitHub login."
+        }
     }
 
     fun githubLogin(): String? = prefs.getString(KEY_GITHUB_LOGIN, null)?.trim()?.ifBlank { null }
@@ -160,7 +181,7 @@ class KeyStoreManager(context: Context) {
         return githubToken()?.let { com.androidharness.app.github.GitHubCredential(it, githubLogin().orEmpty()) }
     }
 
-    fun putGitHubCredential(value: com.androidharness.app.github.GitHubCredential?) {
+    @Synchronized fun putGitHubCredential(value: com.androidharness.app.github.GitHubCredential?) {
         val editor = prefs.edit()
         if (value == null) editor.remove("github_connection").remove(KEY_GITHUB).remove(KEY_GITHUB_LOGIN)
         else editor.putString("github_connection", kotlinx.serialization.json.Json.encodeToString(
@@ -169,8 +190,10 @@ class KeyStoreManager(context: Context) {
         check(editor.commit()) { "Could not securely save the GitHub connection." }
     }
 
-    fun removeGitHubLogin() {
-        prefs.edit().remove(KEY_GITHUB_LOGIN).apply()
+    @Synchronized fun removeGitHubLogin() {
+        check(prefs.edit().remove(KEY_GITHUB_LOGIN).commit()) {
+            "Could not securely remove the GitHub login."
+        }
     }
 
     /**
@@ -238,15 +261,19 @@ class KeyStoreManager(context: Context) {
      * blob, kept in the app's KeyStore-encrypted prefs like every other
      * credential.
      */
-    fun putMcpOAuthState(server: String, stateJson: String) {
-        prefs.edit().putString(mcpOAuthSlot(server), stateJson).apply()
+    @Synchronized fun putMcpOAuthState(server: String, stateJson: String) {
+        check(prefs.edit().putString(mcpOAuthSlot(server), stateJson).commit()) {
+            "Could not securely save the MCP connection."
+        }
     }
 
     fun mcpOAuthState(server: String): String? =
         prefs.getString(mcpOAuthSlot(server), null)?.trim()?.ifBlank { null }
 
-    fun removeMcpOAuthState(server: String) {
-        prefs.edit().remove(mcpOAuthSlot(server)).apply()
+    @Synchronized fun removeMcpOAuthState(server: String) {
+        check(prefs.edit().remove(mcpOAuthSlot(server)).commit()) {
+            "Could not securely remove the MCP connection."
+        }
     }
 
     private fun mcpOAuthSlot(server: String) =
@@ -289,20 +316,24 @@ class KeyStoreManager(context: Context) {
         "${KEY_VOICE_API}_${McpServerNameSanitizer.sanitize(providerId)}"
 
     /** Groq API key used for high-speed Whisper speech-to-text transcriptions. */
-    fun putGroqApiKey(key: String) {
-        prefs.edit().putString(KEY_GROQ_API, key.trim()).apply()
+    @Synchronized fun putGroqApiKey(key: String) {
+        check(prefs.edit().putString(KEY_GROQ_API, key.trim()).commit()) {
+            "Could not securely save the Groq API key."
+        }
     }
 
     fun groqApiKey(): String? = prefs.getString(KEY_GROQ_API, null)?.trim()?.ifBlank { null }
 
-    fun removeGroqApiKey() {
-        prefs.edit().remove(KEY_GROQ_API).apply()
+    @Synchronized fun removeGroqApiKey() {
+        check(prefs.edit().remove(KEY_GROQ_API).commit()) {
+            "Could not securely remove the Groq API key."
+        }
     }
 
     /** Telegram setup and bot token share one encrypted record; excluded from portable backups. */
     fun telegramConnection(): String? = prefs.getString("telegram_connection", null)
 
-    fun putTelegramConnection(value: String?) {
+    @Synchronized fun putTelegramConnection(value: String?) {
         val editor = prefs.edit()
         if (value == null) editor.remove("telegram_connection") else editor.putString("telegram_connection", value)
         check(editor.commit()) { "Could not securely save Telegram setup." }
