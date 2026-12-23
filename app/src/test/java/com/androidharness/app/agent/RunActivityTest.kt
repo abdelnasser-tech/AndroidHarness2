@@ -106,4 +106,98 @@ class RunActivityTest {
         assertFalse(activity.possiblyStuck(60_000))
         assertTrue(activity.possiblyStuck(130_000))
     }
+
+    private fun shellActivity(now: Long = 1_000L): RunActivity {
+        val call = ToolCallData("s1", "shell", """{"command":"sleep 300","access":"root","timeout_seconds":600}""")
+        return RunActivity(turnStartedAt = now)
+            .toolStarted(now, call, "Running shell", RunActivity.toolMetadata(call, now))
+    }
+
+    @Test fun heartbeatAloneDoesNotResetQuietClockOrHideHangGuardExpiry() {
+        var activity = shellActivity()
+        // Silent root shell heartbeats every second with no output/CPU proof.
+        for (t in 2_000L..200_000L step 1_000L) {
+            activity = activity.toolProgress(t, ToolProgressInfo(
+                label = "Root shell running", outputBytes = 0, cpuProgress = null,
+                processAlive = true, pid = 4242, heartbeat = true,
+                limitation = "runner does not report output/CPU progress (older runner build)",
+            ), "s1")
+        }
+        assertEquals(1_000L, activity.lastProgressAt)
+        assertTrue(activity.possiblyStuck(200_000))
+        val reason = activity.stuckReason(200_000)!!
+        assertTrue(reason, reason.contains("CPU unknown"))
+        assertTrue(reason, reason.contains("older runner build"))
+        val copy = activity.copyText(200_000)
+        assertTrue(copy, copy.contains("Watchdog basis: tool timeout (root shell)"))
+        assertTrue(copy, copy.contains("HangGuard remaining: 0s"))
+        assertTrue(copy, copy.contains("Tool pid: 4242"))
+    }
+
+    @Test fun cpuAdvancingSilentShellIsWorkingNotStuck() {
+        var activity = shellActivity()
+        activity = activity.toolProgress(100_000, ToolProgressInfo(
+            label = "Root shell running", outputBytes = 0, cpuProgress = true,
+            processAlive = true, pid = 4242, heartbeat = true), "s1")
+        // 100s after proven CPU advance, still inside the 180s idle window.
+        assertFalse(activity.possiblyStuck(200_000))
+        assertEquals(RunVerdict.HEALTHY, activity.verdict(200_000))
+    }
+
+    @Test fun cpuFlatSilentShellNamesStrongerStuckEvidence() {
+        var activity = shellActivity()
+        activity = activity.toolProgress(50_000, ToolProgressInfo(
+            label = "Root shell running", outputBytes = 0, cpuProgress = false,
+            processAlive = true, pid = 4242, heartbeat = true), "s1")
+        assertTrue(activity.possiblyStuck(200_000))
+        val reason = activity.stuckReason(200_000)!!
+        assertTrue(reason, reason.contains("no output and CPU flat"))
+        assertTrue(reason, reason.contains("HangGuard idle window expired"))
+    }
+
+    @Test fun outputGrowthCountsAsProgress() {
+        var activity = shellActivity()
+        activity = activity.toolProgress(150_000, ToolProgressInfo(
+            label = "Root shell running", outputBytes = 4096, cpuProgress = false,
+            processAlive = true, heartbeat = true), "s1")
+        assertEquals(150_000L, activity.lastProgressAt)
+        assertFalse(activity.possiblyStuck(200_000))
+    }
+
+    @Test fun parallelShellsDiagnosedPerTool() {
+        val first = ToolCallData("s1", "shell", """{"command":"a","access":"root","timeout_seconds":600}""")
+        val second = ToolCallData("s2", "shell", """{"command":"b","access":"root","timeout_seconds":600}""")
+        var activity = RunActivity(turnStartedAt = 1_000)
+            .toolStarted(1_000, first, "Running shell", RunActivity.toolMetadata(first, 1_000))
+            .toolStarted(5_000, second, "Running shell", RunActivity.toolMetadata(second, 5_000))
+        // Second shell keeps producing output; first stays silent and flat.
+        activity = activity.toolProgress(190_000, ToolProgressInfo(
+            label = "Root shell running", outputBytes = 8192, cpuProgress = true,
+            processAlive = true, pid = 222, heartbeat = true), "s2")
+        activity = activity.toolProgress(190_000, ToolProgressInfo(
+            label = "Root shell running", outputBytes = 0, cpuProgress = false,
+            processAlive = true, pid = 111, heartbeat = true), "s1")
+        assertTrue(activity.possiblyStuck(190_000))
+        val reason = activity.stuckReason(190_000)!!
+        assertTrue(reason, reason.contains("2 tools running"))
+        val copy = activity.copyText(190_000)
+        assertTrue(copy, copy.contains("Tool 1: shell via root shell"))
+        assertTrue(copy, copy.contains("pid 111"))
+        assertTrue(copy, copy.contains("Tool 2: shell via root shell"))
+        assertTrue(copy, copy.contains("pid 222"))
+        // Finishing the quiet tool clears the stuck verdict.
+        activity = activity.toolFinished(191_000, "s1", "Running shell")
+        assertFalse(activity.possiblyStuck(191_000))
+        assertEquals(1, activity.tools.size)
+    }
+
+    @Test fun watchdogBasisNamesThresholdSource() {
+        val request = requestActivity()
+        assertTrue(request.copyText(2_000).contains("Watchdog basis: first-token threshold"))
+        val streaming = request.stream(2_000, "thinking delta", thinkingChars = 10,
+            streamGapThresholdMs = 75_000)
+        assertTrue(streaming.copyText(3_000).contains("Watchdog basis: stream-gap threshold"))
+        assertTrue(shellActivity().copyText(2_000)
+            .contains("Watchdog basis: tool timeout (root shell)"))
+    }
 }

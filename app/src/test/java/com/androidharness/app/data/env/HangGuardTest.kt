@@ -86,4 +86,35 @@ class HangGuardTest {
         sleepTicks = 3L
         assertTrue(sleeper.hung())
     }
+
+    @Test fun watchdogTracksOutputCharsAndCpuProgress() {
+        var now = 0L
+        var ticks = 1_000L
+        val watchdog = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { ticks }, nowMs = { now })
+        assertFalse(watchdog.cpuSampled())
+        assertFalse(watchdog.hung())
+        assertTrue(watchdog.cpuSampled())
+        assertNull(watchdog.lastCpuProgressAtMs())
+        now = 10_000L
+        watchdog.onOutput(1234)
+        watchdog.onOutput(766)
+        assertEquals(2_000L, watchdog.outputChars())
+        assertEquals(10_000L, watchdog.lastOutputAtMs())
+        now = 20_000L
+        ticks = 1_400L
+        assertFalse(watchdog.hung())
+        assertEquals(20_000L, watchdog.lastCpuProgressAtMs())
+        assertEquals(400L, watchdog.cpuDeltaTicks())
+        assertEquals(1_400L, watchdog.totalCpuTicks())
+    }
+
+    @Test fun serviceProgressFormatRoundTrips() {
+        val progress = ServiceCommandProgress(pid = 4242, outputBytes = 8192,
+            lastOutputAgeMs = 3_000, cpuTicks = 12_345, alive = true)
+        assertEquals(progress, ServiceCommandProgress.parse(progress.format()))
+        assertNull(ServiceCommandProgress.parse(""))
+        assertNull(ServiceCommandProgress.parse(null))
+        assertEquals(ServiceCommandProgress(pid = 7),
+            ServiceCommandProgress.parse("pid=7;bogus"))
+    }
 }

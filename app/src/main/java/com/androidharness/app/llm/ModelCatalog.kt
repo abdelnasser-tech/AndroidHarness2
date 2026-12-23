@@ -70,7 +70,8 @@ fun reasoningCapable(modelId: String): Boolean {
             "|deepseek-(r1|reasoner)|deepseek-v[4-9]" +   // DeepSeek reasoners / v4+
             "|claude" +                                   // Claude 3.7+ all support thinking
             "|gemini-[23]\\.[0-9]" +                      // Gemini 2.x/3.x flash/pro
-            "|qwen3|glm-[45]|minimax-m2|nemotron|hy3|kimi-latest|k2",
+            "|qwen3|glm-[45]|minimax-m2|nemotron|hy3|kimi-latest|k2" +
+            "|muse-(ember|spark|wonder)", // Meta Muse chat families think
     ).containsMatchIn(m)
 }
 

@@ -128,4 +128,16 @@ class ModelCapabilitiesTest {
         assertTrue(hint.promptLine().contains("Thinking is unconfirmed, not confirmed"))
         assertFalse(hint.toolsAdvertisedUsable)
     }
+
+    @Test fun summaryNamesUnconfirmedSourceAndMuseFamilyThinks() {
+        val listed = ModelCapabilities.of(ModelEntry("muse-ember-1.1"),
+            ProviderType.OPENAI_COMPAT, directory())
+        assertTrue(listed.summary(), listed.summary().contains("thinking=unconfirmed(directory)"))
+        assertTrue(listed.summary(), listed.summary().contains("tools=unconfirmed(directory)"))
+        val family = ModelCapabilities.of(ModelEntry("muse-ember-1.1"),
+            ProviderType.OPENAI_COMPAT, null)
+        assertEquals(ModelCapabilities.Source.FAMILY, family.thinking.source)
+        assertTrue(family.summary(), family.summary().contains("thinking=unconfirmed(family-hint)"))
+        assertTrue(family.summary(), family.summary().contains("images=unconfirmed(family-hint)"))
+    }
 }

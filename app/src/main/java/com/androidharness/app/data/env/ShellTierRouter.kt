@@ -65,6 +65,45 @@ data class ShellRunResult(
     val idleTimedOut: Boolean = false,
 )
 
+/**
+ * Converts service progress polls into diagnostics heartbeats for one shell
+ * run. CPU progress is proven only by tick advance between polls; equal
+ * ticks across polls is proven flat; a missing sample stays unknown.
+ */
+internal class ShellProgressReporter(
+    private val label: String,
+    private val onProgress: (com.androidharness.app.agent.ToolProgressInfo) -> Unit,
+) {
+    private var lastCpuTicks: Long? = null
+    private var firstCpuTicks: Long? = null
+
+    fun accept(poll: ServiceProgressPoll) {
+        val progress = poll.progress
+        val ticks = progress?.cpuTicks
+        val cpuProgress = when {
+            ticks == null || lastCpuTicks == null -> null
+            ticks > lastCpuTicks!! -> true
+            else -> false
+        }
+        if (ticks != null) {
+            if (firstCpuTicks == null) firstCpuTicks = ticks
+            lastCpuTicks = ticks
+        }
+        onProgress(com.androidharness.app.agent.ToolProgressInfo(
+            label = label,
+            outputBytes = progress?.outputBytes,
+            cpuProgress = cpuProgress,
+            processAlive = progress?.alive,
+            cpuDeltaTicks = if (ticks != null && firstCpuTicks != null)
+                (ticks - firstCpuTicks!!).coerceAtLeast(0) else null,
+            pid = progress?.pid,
+            heartbeat = true,
+            limitation = poll.limitation,
+            lastOutputAgeMs = progress?.lastOutputAgeMs,
+        ))
+    }
+}
+
     /**
      * Decides which execution tier runs each shell command, based on where the
      * working directory lives and which privileges are currently available:
@@ -149,8 +188,9 @@ class ShellTierRouter(
                     shizukuRun = { runPrivileged(command, cwd, timeoutMs, maxOutput, allowFallback = false, onProgress = onProgress) },
                     rootRun = {
                         onProgress(com.androidharness.app.agent.ToolProgressInfo(
-                            "Root shell running, no progress signal from runner", processAlive = null))
-                        access.runRoot(command, cwd, timeoutMs, maxOutput)
+                            "Root shell running", processAlive = null, heartbeat = true))
+                        val reporter = ShellProgressReporter("Root shell running", onProgress)
+                        access.runRoot(command, cwd, timeoutMs, maxOutput, reporter::accept)
                     },
                 )
             }
@@ -202,7 +242,7 @@ class ShellTierRouter(
         onProgress: (com.androidharness.app.agent.ToolProgressInfo) -> Unit = {},
     ): ShellRunResult? {
         onProgress(com.androidharness.app.agent.ToolProgressInfo(
-            "Privileged shell running, no progress signal from runner", processAlive = null))
+            "Privileged shell running", processAlive = null, heartbeat = true))
         // Self-heal: catch a stale or vanished deployed copy even when nothing
         // in-process changed the staging state (throttled internally).
         linuxEnv.verifyDeployedCopyThrottled(shizuku)
@@ -225,7 +265,8 @@ class ShellTierRouter(
         val route = PrivilegedShellPlan.decide(
             linuxEnv.isReady, toolchain, deviceAccess?.shizukuUid?.value)
         val (cmd, env) = linuxEnv.privilegedArgv(command, toolchain, deviceAccess?.shizukuUid?.value)
-        val r = shizuku.runPrivileged(cmd, env, cwd.absolutePath, timeoutMs, maxOutput)
+        val reporter = ShellProgressReporter("Privileged shell running", onProgress)
+        val r = shizuku.runPrivileged(cmd, env, cwd.absolutePath, timeoutMs, maxOutput, reporter::accept)
         if (r == null) {
             if (!allowFallback) return null
             // No dispatch began: fall back to the app uid tier.
@@ -282,8 +323,8 @@ class ShellTierRouter(
             }.getOrNull()
         }
         val watchdog = HangWatchdog(timeoutMs.toLong(), pidOf)
-        val out = Thread { gobble(process.inputStream, stdout, maxOutput, watchdog) }
-        val err = Thread { gobble(process.errorStream, stderr, maxOutput, watchdog) }
+        val out = Thread { gobble(process.inputStream, stdout, maxOutput) { watchdog.onOutput(it) } }
+        val err = Thread { gobble(process.errorStream, stderr, maxOutput) { watchdog.onOutput(it) } }
         listOf(out, err).forEach { it.isDaemon = true; it.start() }
 
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -310,13 +351,20 @@ class ShellTierRouter(
                 val nowMs = System.currentTimeMillis()
                 if (nowMs - lastProgressEmitAt >= 1_000) {
                     lastProgressEmitAt = nowMs
-                    val bytes = synchronized(stdout) { stdout.length } + synchronized(stderr) { stderr.length }
                     onProgress(com.androidharness.app.agent.ToolProgressInfo(
                         label = "Shell running",
-                        outputBytes = bytes.toLong(),
-                        cpuProgress = nowMs - watchdog.lastProgressAtMs() < 2_000,
+                        outputBytes = watchdog.outputChars(),
+                        // Proven advance vs proven flat vs never sampled.
+                        cpuProgress = when {
+                            !watchdog.cpuSampled() -> null
+                            watchdog.lastCpuProgressAtMs()?.let { nowMs - it < 2_000 } == true -> true
+                            else -> false
+                        },
                         processAlive = process.isAlive,
                         cpuDeltaTicks = watchdog.cpuDeltaTicks(),
+                        pid = pidOf(),
+                        heartbeat = true,
+                        lastOutputAgeMs = (nowMs - watchdog.lastOutputAtMs()).coerceAtLeast(0),
                     ))
                 }
             }
@@ -368,14 +416,14 @@ class ShellTierRouter(
         )
     }
 
-    private fun gobble(stream: java.io.InputStream, into: StringBuffer, max: Int, watchdog: HangWatchdog? = null) {
+    private fun gobble(stream: java.io.InputStream, into: StringBuffer, max: Int, onChars: ((Int) -> Unit)? = null) {
         try {
             val buf = CharArray(4096)
             stream.bufferedReader().use { reader ->
                 while (true) {
                     val n = reader.read(buf)
                     if (n <= 0) break
-                    watchdog?.onOutput()
+                    onChars?.invoke(n)
                     synchronized(into) {
                         if (into.length < max) {
                             val toAppend = minOf(n, max - into.length)

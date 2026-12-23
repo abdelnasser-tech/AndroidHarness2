@@ -64,8 +64,12 @@ class HangWatchdog(
 ) {
     private val startedAt = nowMs()
     private val lastOutputAt = AtomicLong(startedAt)
+    private val outputChars = AtomicLong(0)
     private var lastProgressAt = startedAt
     private var cpuAtProgress: Long? = null
+    private var cpuAtStart: Long? = null
+    private var lastCpuTicks: Long? = null
+    @Volatile private var lastCpuProgressAt: Long? = null
 
     val idleLimitMs: Long = HangGuard.idleLimitMs(totalMs)
 
@@ -74,15 +78,23 @@ class HangWatchdog(
         const val MIN_CPU_PROGRESS_TICKS = 50L
     }
 
-    fun onOutput() {
+    fun onOutput(chars: Int = 1) {
+        if (chars > 0) outputChars.addAndGet(chars.toLong())
         lastOutputAt.set(nowMs())
     }
 
     fun lastOutputAtMs(): Long = lastOutputAt.get()
+    fun outputChars(): Long = outputChars.get()
     fun lastProgressAtMs(): Long = maxOf(lastProgressAt, lastOutputAt.get())
+    /** When CPU last advanced by a meaningful amount, or null if never proven. */
+    fun lastCpuProgressAtMs(): Long? = lastCpuProgressAt
+    /** True once a CPU sample succeeded; false means CPU state is unknown, not flat. */
+    fun cpuSampled(): Boolean = cpuAtStart != null
+    /** Latest sampled group CPU ticks, or null if never sampled. */
+    fun totalCpuTicks(): Long? = lastCpuTicks
     fun cpuDeltaTicks(): Long? {
-        val ticks = pid()?.takeIf { it > 0 }?.let(cpuTicks) ?: return null
-        val baseline = cpuAtProgress ?: return 0
+        val ticks = lastCpuTicks ?: pid()?.takeIf { it > 0 }?.let(cpuTicks) ?: return null
+        val baseline = cpuAtStart ?: return 0
         return (ticks - baseline).coerceAtLeast(0)
     }
 
@@ -92,6 +104,8 @@ class HangWatchdog(
         if (lastOutputAt.get() > lastProgressAt) lastProgressAt = lastOutputAt.get()
         val ticks = pid()?.takeIf { it > 0 }?.let(cpuTicks)
         if (ticks != null) {
+            lastCpuTicks = ticks
+            if (cpuAtStart == null) cpuAtStart = ticks
             val baseline = cpuAtProgress
             if (baseline == null) {
                 cpuAtProgress = ticks
@@ -101,6 +115,7 @@ class HangWatchdog(
                 // that must not reset the watchdog forever.
                 cpuAtProgress = ticks
                 lastProgressAt = now
+                lastCpuProgressAt = now
             }
         }
         return now - lastProgressAt >= idleLimitMs

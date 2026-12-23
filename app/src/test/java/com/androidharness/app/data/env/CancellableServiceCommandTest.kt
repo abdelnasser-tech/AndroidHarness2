@@ -15,6 +15,8 @@ class CancellableServiceCommandTest {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
         val cancelled = AtomicInteger()
+        @Volatile var progressFailure = false
+        val progressPolls = AtomicInteger()
         val globalStops = AtomicInteger()
         val commands = ConcurrentHashMap<String, Thread>()
         private val ids = AtomicInteger()
@@ -31,6 +33,11 @@ class CancellableServiceCommandTest {
                     finally { commands.remove(id); Thread.interrupted() }
                 }
                 "cancelCommand" -> { cancelled.incrementAndGet(); commands[args!![0]]?.interrupt(); null }
+                "commandProgress" -> {
+                    progressPolls.incrementAndGet()
+                    if (progressFailure) error("unknown transaction")
+                    "pid=4242;outputBytes=1024;lastOutputAgeMs=500;cpuTicks=${1000 + progressPolls.get() * 100};alive=1"
+                }
                 "cancelActive" -> { globalStops.incrementAndGet(); 0 }
                 else -> error("Unexpected service call: ${method.name}")
             }
@@ -59,5 +66,43 @@ class CancellableServiceCommandTest {
         assertTrue(runner.commands.isEmpty())
         assertTrue(runner.cancelled.get() > 0)
         assertEquals(0, runner.globalStops.get())
+    }
+
+    @Test(timeout = 10_000) fun `progress polls report pid output and cpu while exec blocks`() = runBlocking {
+        val runner = Runner()
+        val polls = java.util.Collections.synchronizedList(mutableListOf<ServiceProgressPoll>())
+        val job = launch(Dispatchers.Default) {
+            runner.service.execCancellable(arrayOf("sh"), null, null, 1024, 60_000,
+                onProgress = { polls += it }, progressIntervalMs = 50)
+        }
+        try {
+            assertTrue(runner.started.await(3, TimeUnit.SECONDS))
+            val deadline = System.currentTimeMillis() + 3_000
+            while (polls.size < 2 && System.currentTimeMillis() < deadline) delay(25)
+            assertTrue("expected progress polls, got $polls", polls.size >= 2)
+            assertEquals(4242, polls.first().progress?.pid)
+            assertEquals(1024L, polls.first().progress?.outputBytes)
+            assertTrue(polls.last().progress!!.cpuTicks!! > polls.first().progress!!.cpuTicks!!)
+            assertNull(polls.first().limitation)
+        } finally { runner.release.countDown(); job.join() }
+    }
+
+    @Test(timeout = 10_000) fun `old runner progress failure names the limitation once`() = runBlocking {
+        val runner = Runner()
+        runner.progressFailure = true
+        val polls = java.util.Collections.synchronizedList(mutableListOf<ServiceProgressPoll>())
+        val job = launch(Dispatchers.Default) {
+            runner.service.execCancellable(arrayOf("sh"), null, null, 1024, 60_000,
+                onProgress = { polls += it }, progressIntervalMs = 50)
+        }
+        try {
+            assertTrue(runner.started.await(3, TimeUnit.SECONDS))
+            val deadline = System.currentTimeMillis() + 3_000
+            while (polls.isEmpty() && System.currentTimeMillis() < deadline) delay(25)
+            delay(200)
+            assertEquals(1, polls.size)
+            assertNull(polls.single().progress)
+            assertTrue(polls.single().limitation!!.contains("older runner"))
+        } finally { runner.release.countDown(); job.join() }
     }
 }

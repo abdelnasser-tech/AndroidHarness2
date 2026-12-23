@@ -79,6 +79,17 @@ data class ToolProgressInfo(
     val networkRollbackState: String? = null,
     val processAlive: Boolean? = null,
     val cpuDeltaTicks: Long? = null,
+    val pid: Int? = null,
+    /**
+     * Periodic diagnostics heartbeat. A heartbeat alone is not progress:
+     * it only counts when output bytes grew or CPU advanced, so a silent
+     * shell still crosses the HangGuard quiet threshold in diagnostics.
+     */
+    val heartbeat: Boolean = false,
+    /** Why output/CPU cannot be measured on this route, when it cannot. */
+    val limitation: String? = null,
+    /** Age of the last output as measured by the runner, when reported. */
+    val lastOutputAgeMs: Long? = null,
 )
 
 data class StallRetryInfo(
@@ -99,6 +110,27 @@ data class ToolRunMetadata(
     val backgroundState: String? = null,
     val networkChanging: Boolean = false,
     val networkRollbackState: String? = null,
+)
+
+/** Per-call tool state so parallel tools are diagnosed individually, not blended. */
+data class ToolRunState(
+    val callId: String,
+    val name: String,
+    val route: String?,
+    val startedAt: Long,
+    val lastProgressAt: Long,
+    val lastOutputAt: Long? = null,
+    val outputBytes: Long? = null,
+    val cpuProgressKnown: Boolean? = null,
+    val cpuProgressAt: Long? = null,
+    val cpuDeltaTicks: Long? = null,
+    val pid: Int? = null,
+    val limitation: String? = null,
+    val quietThresholdMs: Long? = null,
+    val timeoutMs: Long? = null,
+    val label: String = name,
+    val lastTimelineAt: Long = startedAt,
+    val expectedWaitUntil: Long? = null,
 )
 
 /**
@@ -172,6 +204,9 @@ data class RunActivity(
     val repeatedToolFailureCount: Int = 0,
     val loopBreakerState: String? = null,
     val lastToolErrorClass: String? = null,
+    val tools: Map<String, ToolRunState> = emptyMap(),
+    /** Why the watchdog threshold has its current value (tool timeout, first-token, ...). */
+    val watchdogBasis: String? = null,
 ) {
     fun record(now: Long, kind: String, detail: String): RunActivity {
         val safeKind = sanitizeLabel(kind).take(48)
@@ -256,6 +291,8 @@ data class RunActivity(
         keySlot = info.keySlot ?: keySlot,
         capabilitySummary = info.capabilitySummary.takeIf { it.isNotBlank() }?.let(::sanitizeLabel) ?: capabilitySummary,
         hardTimeoutAt = info.firstTokenThresholdMs?.takeIf { it < StreamRetrier.NO_STALL_LIMIT_MS / 2 }?.let { now + it },
+        tools = emptyMap(),
+        watchdogBasis = info.firstTokenThresholdMs?.let { "first-token threshold" },
     ).record(now, "request sent", "${info.requestClass} ${info.model} ${info.wire} ${sanitizeHost(info.endpointHost) ?: "host unknown"} attempt ${info.attempt}")
 
     fun networkPhase(now: Long, phase: RunPhaseKind, event: String): RunActivity {
@@ -308,6 +345,7 @@ data class RunActivity(
             expectedWaitUntil = null,
             hardTimeoutAt = (streamGapThresholdMs ?: watchdogThresholdMs)
                 ?.takeIf { it < StreamRetrier.NO_STALL_LIMIT_MS / 2 }?.let { now + it } ?: hardTimeoutAt,
+            watchdogBasis = if (streamGapThresholdMs != null) "stream-gap threshold" else watchdogBasis,
         ).let { next ->
             if (firstEventAt == null || firstTokenAt == null && next.firstTokenAt != null || next.phase != phase)
                 next.record(now, event, next.activityLabel) else next
@@ -341,21 +379,103 @@ data class RunActivity(
         cpuDeltaTicks = null,
         hangGuardIdleMs = metadata.quietThresholdMs,
         hardTimeoutAt = metadata.timeoutMs?.let { now + it },
+        tools = tools + (call.id to ToolRunState(
+            callId = call.id, name = call.name, route = metadata.route,
+            startedAt = now, lastProgressAt = now,
+            quietThresholdMs = metadata.quietThresholdMs,
+            timeoutMs = metadata.timeoutMs, label = label,
+            expectedWaitUntil = metadata.expectedWaitUntil,
+        )),
+        watchdogBasis = metadata.timeoutMs?.let { "tool timeout (${metadata.route})" },
     ).record(now, "tool start", "${call.name} via ${metadata.route}")
 
-    fun toolProgress(now: Long, info: ToolProgressInfo): RunActivity = copy(
-        activityLabel = info.label,
-        lastProgressAt = now,
-        lastEvent = "tool progress",
-        toolLastOutputAt = if (info.outputBytes != null) now else toolLastOutputAt,
-        toolOutputBytes = info.outputBytes ?: toolOutputBytes,
-        cpuProgressKnown = info.cpuProgress ?: cpuProgressKnown,
-        cpuProgressAt = if (info.cpuProgress == true) now else cpuProgressAt,
-        backgroundState = info.backgroundState ?: backgroundState,
-        networkRollbackState = info.networkRollbackState ?: networkRollbackState,
-        processAlive = info.processAlive ?: processAlive,
-        cpuDeltaTicks = info.cpuDeltaTicks ?: cpuDeltaTicks,
-    ).record(now, "tool progress", info.label)
+    fun toolProgress(now: Long, info: ToolProgressInfo, callId: String? = null): RunActivity {
+        val existing = callId?.let { tools[it] }
+        val outputGrew = info.outputBytes != null &&
+            (existing?.outputBytes == null && info.outputBytes > 0 ||
+                existing?.outputBytes != null && info.outputBytes > existing.outputBytes)
+        // A heartbeat is not progress by itself: only output growth or
+        // proven CPU advance resets the quiet clock. Non-heartbeat
+        // progress (package install phases etc.) still counts.
+        val realProgress = !info.heartbeat || outputGrew || info.cpuProgress == true
+        val updatedTool = existing?.copy(
+            lastProgressAt = if (realProgress) now else existing.lastProgressAt,
+            lastOutputAt = when {
+                info.lastOutputAgeMs != null -> now - info.lastOutputAgeMs
+                outputGrew -> now
+                else -> existing.lastOutputAt
+            },
+            outputBytes = info.outputBytes ?: existing.outputBytes,
+            cpuProgressKnown = info.cpuProgress ?: existing.cpuProgressKnown,
+            cpuProgressAt = if (info.cpuProgress == true) now else existing.cpuProgressAt,
+            cpuDeltaTicks = info.cpuDeltaTicks ?: existing.cpuDeltaTicks,
+            pid = info.pid ?: existing.pid,
+            limitation = info.limitation ?: existing.limitation,
+            label = info.label,
+        )
+        val next = copy(
+            activityLabel = info.label,
+            lastProgressAt = if (realProgress) now else lastProgressAt,
+            lastEvent = if (realProgress) "tool progress" else lastEvent,
+            toolLastOutputAt = updatedTool?.lastOutputAt
+                ?: if (info.outputBytes != null) now else toolLastOutputAt,
+            toolOutputBytes = info.outputBytes ?: toolOutputBytes,
+            cpuProgressKnown = info.cpuProgress ?: cpuProgressKnown,
+            cpuProgressAt = if (info.cpuProgress == true) now else cpuProgressAt,
+            backgroundState = info.backgroundState ?: backgroundState,
+            networkRollbackState = info.networkRollbackState ?: networkRollbackState,
+            processAlive = info.processAlive ?: processAlive,
+            cpuDeltaTicks = info.cpuDeltaTicks ?: cpuDeltaTicks,
+            tools = if (updatedTool != null) tools + (updatedTool.callId to updatedTool) else tools,
+        )
+        // Timeline: real progress always; heartbeats at most every 30s per
+        // tool so a long silent shell does not flood the 20-event window.
+        val recordHeartbeat = existing != null && now - existing.lastTimelineAt >= 30_000
+        return when {
+            // Heartbeat-origin progress (output/CPU) updates state every
+            // poll but only enters the timeline every 30s per tool.
+            realProgress && info.heartbeat && !recordHeartbeat -> next
+            realProgress -> next.copy(
+                tools = updatedTool?.let {
+                    next.tools + (it.callId to it.copy(lastTimelineAt = now))
+                } ?: next.tools,
+            ).record(now, "tool progress", info.label)
+            recordHeartbeat -> next.copy(
+                tools = updatedTool?.let {
+                    next.tools + (it.callId to it.copy(lastTimelineAt = now))
+                } ?: next.tools,
+            ).record(now, "tool heartbeat", heartbeatDetail(now, updatedTool!!))
+            else -> next
+        }
+    }
+
+    private fun heartbeatDetail(now: Long, tool: ToolRunState): String {
+        val parts = mutableListOf("${tool.name} running ${formatDuration(now - tool.startedAt)}")
+        tool.outputBytes?.let { parts += "$it output bytes" }
+        parts += when (tool.cpuProgressKnown) {
+            true -> "CPU advancing"
+            false -> "CPU flat"
+            null -> tool.limitation ?: "CPU unknown"
+        }
+        return parts.joinToString(", ")
+    }
+
+    fun toolFinished(now: Long, callId: String, remainingLabel: String?): RunActivity {
+        val remaining = tools - callId
+        val next = copy(
+            tools = remaining,
+            lastProgressAt = now,
+            lastEvent = "tool finished",
+            activityLabel = remainingLabel ?: activityLabel,
+        ).record(now, "tool finished", tools[callId]?.name ?: toolName ?: "tool")
+        return if (remaining.isEmpty())
+            next.copy(
+                watchdogThresholdMs = null, stuckAfterMs = null, watchdogBasis = null,
+                hangGuardIdleMs = null, hardTimeoutAt = null, expectedWaitUntil = null,
+            ).withPhase(now, RunPhaseKind.WAITING_FIRST_TOKEN, "Waiting for model", "tool finished",
+                watchdogThresholdMs = null, stuckAfterMs = null)
+        else next
+    }
 
     fun toolLoopState(
         now: Long,
@@ -415,6 +535,7 @@ data class RunActivity(
         cacheIdentity = stall?.identitySummary?.let(::sanitizeIdentitySummary) ?: cacheIdentity,
         problemObserved = true,
         hardTimeoutAt = now + delayMs,
+        watchdogBasis = "retry delay",
     ).record(now, "retry scheduled", "attempt ${attempt + 1} in ${formatDuration(delayMs)}")
 
     fun failed(now: Long, message: String, kind: NetworkFailureKind): RunActivity = copy(
@@ -494,15 +615,44 @@ data class RunActivity(
     fun markRecovered(now: Long): RunActivity =
         if (problemObserved && failedAt == null) copy(recoveredAt = now).record(now, "recovered", "progress resumed") else this
 
+    /** The quietest running tool past its HangGuard idle window, if any. */
+    fun quietTool(now: Long): ToolRunState? {
+        if (phase == RunPhaseKind.WAITING_USER || phase == RunPhaseKind.RETRYING) return null
+        return tools.values
+            .filter { tool ->
+                if (tool.expectedWaitUntil != null && now < tool.expectedWaitUntil) return@filter false
+                val threshold = tool.quietThresholdMs ?: stuckAfterMs ?: return@filter false
+                // Proven recent CPU advance is working, not stuck, however
+                // silent the output is. Silence alone never proves a hang.
+                val cpuWorking = tool.cpuProgressAt?.let { now - it < threshold } == true
+                !cpuWorking && now - tool.lastProgressAt >= threshold
+            }
+            .maxByOrNull { now - it.lastProgressAt }
+    }
+
     fun possiblyStuck(now: Long): Boolean {
         if (phase == RunPhaseKind.WAITING_USER || phase == RunPhaseKind.RETRYING) return false
         if (expectedWaitUntil != null && now < expectedWaitUntil) return false
+        if (tools.isNotEmpty()) return quietTool(now) != null
         val threshold = stuckAfterMs ?: return false
         return now - lastProgressAt >= threshold
     }
 
     fun stuckReason(now: Long): String? {
         if (!possiblyStuck(now)) return null
+        val tool = quietTool(now)
+        if (tool != null) {
+            val quiet = formatDuration(now - tool.lastProgressAt)
+            val evidence = when (tool.cpuProgressKnown) {
+                false -> "no output and CPU flat for $quiet (HangGuard idle window expired; " +
+                    "stronger stuck evidence, hard timeout still applies)"
+                true -> "no output for $quiet; CPU advanced earlier but not recently"
+                null -> "no output for $quiet; CPU unknown" +
+                    (tool.limitation?.let { " ($it)" } ?: " from this runner")
+            }
+            val parallel = if (tools.size > 1) " (${tools.size} tools running)" else ""
+            return "possibly stuck: ${tool.name} via ${tool.route ?: "tool"} $evidence$parallel"
+        }
         val quiet = formatDuration(now - lastProgressAt)
         return when (phase) {
             RunPhaseKind.DNS_LOOKUP -> "possibly stuck: DNS lookup quiet for $quiet"
@@ -598,7 +748,9 @@ data class RunActivity(
         add("CPU progress", when (cpuProgressKnown) {
             true -> "yes${cpuProgressAt?.let { ", last ${formatDuration(now - it)} ago" } ?: ""}"
             false -> "no"
-            null -> if (toolName != null) "unknown from this runner" else null
+            null -> if (toolName != null)
+                tools.values.firstOrNull { it.limitation != null }?.limitation
+                    ?: "unknown from this runner" else null
         })
         add("Repeated tool failures", if (repeatedToolFailureCount > 0) repeatedToolFailureCount else null)
         add("Loop breaker", loopBreakerState)
@@ -610,6 +762,7 @@ data class RunActivity(
         add("Network phase elapsed", networkPhaseElapsedMs?.let(::formatDuration))
         add("Cache identity", cacheIdentity)
         add("Watchdog threshold", watchdogThresholdMs?.takeIf { it < StreamRetrier.NO_STALL_LIMIT_MS / 2 }?.let(::formatDuration))
+        add("Watchdog basis", watchdogBasis)
         add("Watchdog remaining", watchdogRemainingMs(now)?.let(::formatDuration))
         add("Possibly stuck", stuckReason(now))
         add("Stall kind", stallKind)
@@ -629,7 +782,30 @@ data class RunActivity(
         add("Process alive", processAlive)
         add("CPU delta ticks", cpuDeltaTicks)
         add("HangGuard idle window", hangGuardIdleMs?.let(::formatDuration))
-        add("HangGuard remaining", hangGuardIdleMs?.let { formatDuration(it - (now - lastProgressAt)) })
+        // With parallel tools the binding window is the quietest tool's.
+        val hangGuardRemaining = tools.values.mapNotNull { tool ->
+            tool.quietThresholdMs?.let { it - (now - tool.lastProgressAt) }
+        }.minOrNull() ?: hangGuardIdleMs?.let { it - (now - lastProgressAt) }
+        add("HangGuard remaining", hangGuardRemaining?.let(::formatDuration))
+        if (tools.size > 1) {
+            tools.values.sortedBy { it.startedAt }.forEachIndexed { index, tool ->
+                val cpu = when (tool.cpuProgressKnown) {
+                    true -> "CPU advancing${tool.cpuProgressAt?.let { ", last ${formatDuration(now - it)} ago" } ?: ""}"
+                    false -> "CPU flat"
+                    null -> tool.limitation ?: "CPU unknown from this runner"
+                }
+                add("Tool ${index + 1}", "${tool.name} via ${tool.route ?: "tool"}, " +
+                    "elapsed ${formatDuration(now - tool.startedAt)}, " +
+                    "last progress ${formatDuration(now - tool.lastProgressAt)} ago, " +
+                    "output ${tool.outputBytes?.toString() ?: "unknown"} bytes, $cpu" +
+                    (tool.pid?.let { ", pid $it" } ?: ""))
+            }
+        } else {
+            tools.values.singleOrNull()?.let { tool ->
+                add("Tool pid", tool.pid)
+                add("Progress limitation", tool.limitation)
+            }
+        }
         add("App state", appState)
         add("Service state", serviceState)
         add("Wake lock", wakeLockState)
