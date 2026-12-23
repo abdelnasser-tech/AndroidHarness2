@@ -137,4 +137,101 @@ class HangGuardTest {
         assertEquals(ServiceCommandProgress(pid = 7),
             ServiceCommandProgress.parse("pid=7;bogus"))
     }
+
+    @Test fun repeatedIdenticalLinesDoNotCountTowardOutputBar() {
+        var now = 0L
+        val watchdog = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L }, nowMs = { now })
+        watchdog.hung()
+        // Same 42-char status line every 30s: aggregate passes 512 chars
+        // by ~6m, but only the first occurrence is novel.
+        val line = "waiting for lock holder to release........\n"
+        for (t in 30_000L..570_000L step 30_000L) {
+            now = t
+            watchdog.onOutputText(line)
+        }
+        assertTrue(watchdog.outputChars() > 512)
+        assertTrue("repeated lines must not reset the idle window", watchdog.hung())
+    }
+
+    @Test fun novelLinesCountTowardOutputBar() {
+        var now = 0L
+        val watchdog = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L }, nowMs = { now })
+        watchdog.hung()
+        now = 100_000L
+        watchdog.onOutputText((1..20).joinToString("\n") { "compiled module number $it ok" } + "\n")
+        now = 200_000L
+        assertFalse(watchdog.hung())
+        // Partial line split across chunks completes and counts once.
+        watchdog.onOutputText("split across ")
+        watchdog.onOutputText("chunks here\n", stream = 1)
+        watchdog.onOutputText("split across chunks here\n", stream = 1)
+        now = 270_000L
+        assertFalse(watchdog.hung())
+    }
+
+    @Test fun groupHasLiveSkipsZombies() {
+        val root = Files.createTempDirectory("proc").toFile()
+        try {
+            fun stat(pid: Int, state: String, pgrp: Int) {
+                val dir = File(root, pid.toString()).apply { mkdirs() }
+                File(dir, "stat").writeText("$pid (sh) $state 1 $pgrp $pgrp 0 -1 0 0 0 0 0 10 5 0 0")
+            }
+            stat(10, "Z", 10)
+            assertFalse(HangGuard.groupHasLive(10, root))
+            stat(11, "S", 10)
+            assertTrue(HangGuard.groupHasLive(10, root))
+            assertFalse(HangGuard.groupHasLive(77, root))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun killEscalationTermsFirstAndKillsOnlySurvivors() {
+        val signals = mutableListOf<Int>()
+        var alive = true
+        var now = 0L
+        // TERM-responsive: dies during grace, no KILL.
+        val neededKill = KillEscalation.terminate(
+            graceMs = 2_000,
+            signalAll = { signals += it; if (it == android.system.OsConstants.SIGTERM) alive = false },
+            alive = { alive },
+            nowMs = { now },
+            sleepMs = { now += it },
+        )
+        assertFalse(neededKill)
+        assertEquals(listOf(android.system.OsConstants.SIGTERM), signals)
+
+        // TERM-ignoring: grace elapses, then KILL.
+        signals.clear(); alive = true; now = 0L
+        val neededKill2 = KillEscalation.terminate(
+            graceMs = 2_000,
+            signalAll = { signals += it },
+            alive = { alive },
+            nowMs = { now },
+            sleepMs = { now += it },
+        )
+        assertTrue(neededKill2)
+        assertEquals(
+            listOf(android.system.OsConstants.SIGTERM, android.system.OsConstants.SIGKILL),
+            signals,
+        )
+        assertEquals(2_000L, now)
+
+        // Already dead: no signals at all.
+        signals.clear()
+        assertFalse(KillEscalation.terminate(
+            signalAll = { signals += it }, alive = { false },
+            nowMs = { now }, sleepMs = { now += it },
+        ))
+        assertTrue(signals.isEmpty())
+    }
+
+    @Test fun nonInteractiveEnvFailsPromptsFast() {
+        val env = LinuxEnvironmentManager.NON_INTERACTIVE_ENV
+        assertEquals("0", env["GIT_TERMINAL_PROMPT"])
+        assertEquals("cat", env["PAGER"])
+        assertEquals("cat", env["GIT_PAGER"])
+        assertEquals("dumb", env["TERM"])
+        assertTrue(env["GIT_SSH_COMMAND"]!!.contains("BatchMode=yes"))
+    }
 }

@@ -330,8 +330,8 @@ class ShellTierRouter(
         // not hang until the idle watchdog kills it.
         runCatching { process.outputStream.close() }
         val watchdog = HangWatchdog(timeoutMs.toLong(), pidOf)
-        val out = Thread { gobble(process.inputStream, stdout, maxOutput) { watchdog.onOutput(it) } }
-        val err = Thread { gobble(process.errorStream, stderr, maxOutput) { watchdog.onOutput(it) } }
+        val out = Thread { gobble(process.inputStream, stdout, maxOutput) { watchdog.onOutputText(it, 0) } }
+        val err = Thread { gobble(process.errorStream, stderr, maxOutput) { watchdog.onOutputText(it, 1) } }
         listOf(out, err).forEach { it.isDaemon = true; it.start() }
 
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -423,14 +423,14 @@ class ShellTierRouter(
         )
     }
 
-    private fun gobble(stream: java.io.InputStream, into: StringBuffer, max: Int, onChars: ((Int) -> Unit)? = null) {
+    private fun gobble(stream: java.io.InputStream, into: StringBuffer, max: Int, onText: ((String) -> Unit)? = null) {
         try {
             val buf = CharArray(4096)
             stream.bufferedReader().use { reader ->
                 while (true) {
                     val n = reader.read(buf)
                     if (n <= 0) break
-                    onChars?.invoke(n)
+                    onText?.invoke(String(buf, 0, n))
                     synchronized(into) {
                         if (into.length < max) {
                             val toAppend = minOf(n, max - into.length)
@@ -443,41 +443,50 @@ class ShellTierRouter(
         }
     }
 
-    private fun killGroup(pid: Int) {
-        runCatching { android.system.Os.kill(-pid, android.system.OsConstants.SIGKILL) }
+    /** Every kill mechanism we have, for one signal: group, session, children, leader. */
+    private fun signalGroup(pid: Int, signal: Int) {
+        val sig = "-$signal"
+        runCatching { android.system.Os.kill(-pid, signal) }
         val killBin = if (File("/system/bin/kill").exists()) "/system/bin/kill" else "kill"
         runCatching {
-            val k = Runtime.getRuntime().exec(arrayOf(killBin, "-9", "-$pid"))
+            val k = Runtime.getRuntime().exec(arrayOf(killBin, sig, "-$pid"))
             k.waitFor(100, TimeUnit.MILLISECONDS)
         }
         val pkillBin = if (File("/system/bin/pkill").exists()) "/system/bin/pkill" else "pkill"
         runCatching {
-            val pkillS = Runtime.getRuntime().exec(arrayOf(pkillBin, "-9", "-s", pid.toString()))
+            val pkillS = Runtime.getRuntime().exec(arrayOf(pkillBin, sig, "-s", pid.toString()))
             pkillS.waitFor(100, TimeUnit.MILLISECONDS)
         }
         runCatching {
-            val pkillP = Runtime.getRuntime().exec(arrayOf(pkillBin, "-9", "-P", pid.toString()))
+            val pkillP = Runtime.getRuntime().exec(arrayOf(pkillBin, sig, "-P", pid.toString()))
             pkillP.waitFor(100, TimeUnit.MILLISECONDS)
         }
-        runCatching { android.system.Os.kill(pid, android.system.OsConstants.SIGKILL) }
+        runCatching { android.system.Os.kill(pid, signal) }
         runCatching {
-            val k = Runtime.getRuntime().exec(arrayOf(killBin, "-9", pid.toString()))
+            val k = Runtime.getRuntime().exec(arrayOf(killBin, sig, pid.toString()))
             k.waitFor(100, TimeUnit.MILLISECONDS)
         }
     }
 
+    /**
+     * SIGTERM the group, bounded grace, then SIGKILL what remains. A zombie
+     * leader does not count as live (groupHasLive skips state Z), so a
+     * TERM-responsive command returns immediately instead of burning the
+     * whole grace waiting for a reap only the caller can do.
+     */
+    private fun killGroup(pid: Int, graceMs: Long = KillEscalation.DEFAULT_GRACE_MS) {
+        KillEscalation.terminate(
+            graceMs = graceMs,
+            signalAll = { signal -> signalGroup(pid, signal) },
+            alive = { HangGuard.groupHasLive(pid) },
+        )
+    }
+
     private fun cleanOrphanGroup(pid: Int) {
-        runCatching { android.system.Os.kill(-pid, android.system.OsConstants.SIGKILL) }
-        val killBin = if (File("/system/bin/kill").exists()) "/system/bin/kill" else "kill"
-        runCatching {
-            val k = Runtime.getRuntime().exec(arrayOf(killBin, "-9", "-$pid"))
-            k.waitFor(100, TimeUnit.MILLISECONDS)
-        }
-        val pkillBin = if (File("/system/bin/pkill").exists()) "/system/bin/pkill" else "pkill"
-        runCatching {
-            val pkillS = Runtime.getRuntime().exec(arrayOf(pkillBin, "-9", "-s", pid.toString()))
-            pkillS.waitFor(100, TimeUnit.MILLISECONDS)
-        }
+        // Leader finished normally; any group member left is an orphan.
+        // Shorter grace: this runs on the happy path of every command, and
+        // only elapses when an orphan actually ignores TERM.
+        killGroup(pid, graceMs = 500)
     }
 
     private val waitpidMethod by lazy {

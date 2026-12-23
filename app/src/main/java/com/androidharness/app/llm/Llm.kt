@@ -406,7 +406,13 @@ interface LlmProvider {
 object ProviderFactory {
     val json: Json = Json { ignoreUnknownKeys = true }
 
-    private val client = OkHttpClient.Builder()
+    /** HTTP/2 ping cadence for streaming clients: a dead NAT/firewall
+     *  mapping otherwise looks like a silent-but-open socket until the
+     *  stall guard fires minutes later; pings surface it in ~2 intervals. */
+    internal const val STREAM_PING_INTERVAL_SECONDS = 25L
+
+    internal val client = OkHttpClient.Builder()
+        .pingInterval(STREAM_PING_INTERVAL_SECONDS, TimeUnit.SECONDS)
         // Network interceptor, not application interceptor: only here does the
         // request already carry Host, Content-Length, Content-Type, User-Agent and
         // Accept-Encoding, which is exactly where compatibility bugs live.
