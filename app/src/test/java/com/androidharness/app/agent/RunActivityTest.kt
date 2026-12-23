@@ -200,4 +200,34 @@ class RunActivityTest {
         assertTrue(shellActivity().copyText(2_000)
             .contains("Watchdog basis: tool timeout (root shell)"))
     }
+
+    @Test fun deviceFixtureFinishedSiblingsDoNotPoisonVerdict() {
+        // Device 2026-12-23 14:52: skill_view + two root shells in one
+        // batch; skill_view and the first shell finished quickly but
+        // their state lingered until batch commit, so at turn 1m42 the
+        // verdict read possibly-stuck on a finished shell (86s silence
+        // past its 60s idle window) while the live shell had output 5s
+        // ago. With finish-at-execution only the live shell remains.
+        val skill = ToolCallData("t1", "skill_view", "{}")
+        val shellA = ToolCallData("t2", "shell", """{"command":"a","access":"root","timeout_seconds":120}""")
+        val shellB = ToolCallData("t3", "shell", """{"command":"b","access":"root","timeout_seconds":600}""")
+        var activity = RunActivity(turnStartedAt = 0)
+            .toolStarted(14_000, skill, "Running skill_view", RunActivity.toolMetadata(skill, 14_000))
+            .toolStarted(15_000, shellA, "Running shell", RunActivity.toolMetadata(shellA, 15_000))
+            .toolStarted(18_000, shellB, "Running shell", RunActivity.toolMetadata(shellB, 18_000))
+            .toolFinished(16_000, "t1", "Running shell")
+            .toolFinished(20_000, "t2", "Running shell")
+        activity = activity.toolProgress(97_000, ToolProgressInfo(
+            label = "Root shell running", outputBytes = 464, cpuProgress = false,
+            cpuDeltaTicks = 5, processAlive = true, pid = 30340, heartbeat = true), "t3")
+        val now = 102_000L
+        assertEquals(1, activity.tools.size)
+        assertFalse(activity.possiblyStuck(now))
+        assertTrue(activity.verdict(now) != RunVerdict.POSSIBLY_STUCK)
+        val copy = activity.copyText(now)
+        assertTrue(copy, copy.contains("HangGuard idle window: 3m 0s"))
+        assertFalse(copy, copy.contains("HangGuard remaining: 0s"))
+        assertTrue(copy, copy.contains("CPU progress: no (flat between recent polls; +5 ticks since start"))
+        assertTrue(copy, copy.contains("No-progress duration: 5s"))
+    }
 }

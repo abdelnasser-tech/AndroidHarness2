@@ -454,7 +454,9 @@ data class RunActivity(
         tool.outputBytes?.let { parts += "$it output bytes" }
         parts += when (tool.cpuProgressKnown) {
             true -> "CPU advancing"
-            false -> "CPU flat"
+            false -> tool.cpuDeltaTicks?.takeIf { it > 0 }
+                ?.let { "CPU flat between polls (+$it ticks since start, below meaningful-progress threshold)" }
+                ?: "CPU flat"
             null -> tool.limitation ?: "CPU unknown"
         }
         return parts.joinToString(", ")
@@ -747,7 +749,9 @@ data class RunActivity(
         add("Tool output bytes", toolOutputBytes)
         add("CPU progress", when (cpuProgressKnown) {
             true -> "yes${cpuProgressAt?.let { ", last ${formatDuration(now - it)} ago" } ?: ""}"
-            false -> "no"
+            false -> cpuDeltaTicks?.takeIf { it > 0 }
+                ?.let { "no (flat between recent polls; +$it ticks since start, below meaningful-progress threshold)" }
+                ?: "no"
             null -> if (toolName != null)
                 tools.values.firstOrNull { it.limitation != null }?.limitation
                     ?: "unknown from this runner" else null
@@ -774,24 +778,31 @@ data class RunActivity(
         add("Network rollback", networkRollbackState)
         add("Verdict", verdict(now).label)
         add("Verdict reason", verdictReason(now))
-        add("No-progress duration", formatDuration(now - lastProgressAt))
+        add("No-progress duration", formatDuration(
+            tools.values.maxOfOrNull { now - it.lastProgressAt } ?: (now - lastProgressAt)))
         add("Watchdog fires in", watchdogRemainingMs(now)?.let(::formatDuration))
         add("Hard timeout in", hardTimeoutAt?.let { formatDuration(it - now) })
         add("Reasoning chars", thinkingChars)
         add("Visible output chars", outputChars)
         add("Process alive", processAlive)
         add("CPU delta ticks", cpuDeltaTicks)
-        add("HangGuard idle window", hangGuardIdleMs?.let(::formatDuration))
-        // With parallel tools the binding window is the quietest tool's.
-        val hangGuardRemaining = tools.values.mapNotNull { tool ->
-            tool.quietThresholdMs?.let { it - (now - tool.lastProgressAt) }
-        }.minOrNull() ?: hangGuardIdleMs?.let { it - (now - lastProgressAt) }
+        // With parallel tools the binding window is the tool with the
+        // least remaining idle allowance; name that tool's window, not
+        // the last-started tool's global value.
+        val bindingTool = tools.values
+            .filter { it.quietThresholdMs != null }
+            .minByOrNull { it.quietThresholdMs!! - (now - it.lastProgressAt) }
+        add("HangGuard idle window", (bindingTool?.quietThresholdMs ?: hangGuardIdleMs)?.let(::formatDuration))
+        val hangGuardRemaining = bindingTool?.let {
+            it.quietThresholdMs!! - (now - it.lastProgressAt)
+        } ?: hangGuardIdleMs?.let { it - (now - lastProgressAt) }
         add("HangGuard remaining", hangGuardRemaining?.let(::formatDuration))
         if (tools.size > 1) {
             tools.values.sortedBy { it.startedAt }.forEachIndexed { index, tool ->
                 val cpu = when (tool.cpuProgressKnown) {
                     true -> "CPU advancing${tool.cpuProgressAt?.let { ", last ${formatDuration(now - it)} ago" } ?: ""}"
-                    false -> "CPU flat"
+                    false -> tool.cpuDeltaTicks?.takeIf { it > 0 }
+                        ?.let { "CPU flat between polls (+$it ticks since start)" } ?: "CPU flat"
                     null -> tool.limitation ?: "CPU unknown from this runner"
                 }
                 add("Tool ${index + 1}", "${tool.name} via ${tool.route ?: "tool"}, " +

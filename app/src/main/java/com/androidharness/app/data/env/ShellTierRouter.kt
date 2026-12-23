@@ -74,20 +74,24 @@ internal class ShellProgressReporter(
     private val label: String,
     private val onProgress: (com.androidharness.app.agent.ToolProgressInfo) -> Unit,
 ) {
-    private var lastCpuTicks: Long? = null
+    private var baselineCpuTicks: Long? = null
     private var firstCpuTicks: Long? = null
 
     fun accept(poll: ServiceProgressPoll) {
         val progress = poll.progress
         val ticks = progress?.cpuTicks
+        // Same meaningful-progress bar as HangWatchdog: a tick or two from
+        // a sleep/poll loop is flat, not progress. Accumulate against a
+        // baseline so slow-but-real work eventually proves itself.
         val cpuProgress = when {
-            ticks == null || lastCpuTicks == null -> null
-            ticks > lastCpuTicks!! -> true
+            ticks == null -> null
+            baselineCpuTicks == null -> null
+            ticks - baselineCpuTicks!! >= HangWatchdog.MIN_CPU_PROGRESS_TICKS -> true
             else -> false
         }
         if (ticks != null) {
             if (firstCpuTicks == null) firstCpuTicks = ticks
-            lastCpuTicks = ticks
+            if (baselineCpuTicks == null || cpuProgress == true) baselineCpuTicks = ticks
         }
         onProgress(com.androidharness.app.agent.ToolProgressInfo(
             label = label,

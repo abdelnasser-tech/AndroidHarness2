@@ -2556,7 +2556,7 @@ class AgentEngine(
         for (call in calls) {
             val result = results.getValue(call.id)
             working += toolMessage(call, result).withImagesResolved().let { if (visionAvailable) it else it.withImageText() }
-            emit(AgentEvent.ToolFinished(call.id, result))
+            // ToolFinished already emitted at execution completion.
         }
         var turnFoundImage = turnFoundImageIn; var imageReminders = imageRemindersIn
         if (calls.any { results[it.id]?.output?.hasImageCandidate() == true }) turnFoundImage = true
@@ -2802,6 +2802,7 @@ class AgentEngine(
                     toolName = first.name, isError = true,
                 )))
                 results[first.id] = result
+                emit(AgentEvent.ToolFinished(first.id, result))
                 publishResults()
                 continue
             }
@@ -2832,6 +2833,7 @@ class AgentEngine(
                                 subagentRuns = subagentRuns,
                             )
                             android.util.Log.d("HarnessSpawn", "task ${call.id} END ${System.currentTimeMillis()}")
+                            serialEmit(AgentEvent.ToolFinished(call.id, result))
                             call.id to result
                         }
                     }.awaitAll().forEach { (id, result) -> results[id] = result }
@@ -2848,11 +2850,16 @@ class AgentEngine(
                 coroutineScope {
                     group.map { call ->
                         async {
-                            call.id to executeWithFailureGuard(
+                            val result = executeWithFailureGuard(
                                 call, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
                                 sessionId, turnId, mode, requestOptions, config, apiKey,
                                 roundRegistry, resolveSubagentModel, serialEmit,
                             )
+                            // Finished at execution completion, not batch
+                            // commit: a fast local tool must not linger as
+                            // a stale quiet tool while siblings still run.
+                            serialEmit(AgentEvent.ToolFinished(call.id, result))
+                            call.id to result
                         }
                     }.awaitAll().forEach { (id, result) -> results[id] = result }
                 }
@@ -2860,11 +2867,13 @@ class AgentEngine(
             } else {
                 ordinaryIndex++
                 emit(AgentEvent.ToolStarted(first))
-                results[first.id] = executeWithFailureGuard(
+                val result = executeWithFailureGuard(
                     first, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
                     sessionId, turnId, mode, requestOptions, config, apiKey,
                     roundRegistry, resolveSubagentModel, emit,
                 )
+                results[first.id] = result
+                emit(AgentEvent.ToolFinished(first.id, result))
                 publishResults()
             }
         }
