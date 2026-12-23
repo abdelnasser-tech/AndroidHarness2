@@ -1087,7 +1087,11 @@ class McpManager(
      * verifies state, exchanges the code with PKCE, stores the tokens, and
      * reconnects so the status flips to connected. Returns the server name.
      */
-    suspend fun completeAuthentication(stateParam: String?, code: String?): Result<String> =
+    suspend fun completeAuthentication(
+        stateParam: String?,
+        code: String?,
+        error: String? = null,
+    ): Result<String> =
         withContext(Dispatchers.IO) {
             val pending = pendingAuth
                 ?: return@withContext Result.failure(IllegalStateException(
@@ -1096,6 +1100,13 @@ class McpManager(
             if (stateParam != pending.state) {
                 return@withContext Result.failure(IllegalStateException(
                     "The authentication response did not match this app (state mismatch). " +
+                        "Start over with Authenticate.",
+                ))
+            }
+            if (error != null) {
+                pendingAuth = null
+                return@withContext Result.failure(IllegalStateException(
+                    "The provider returned an error (${error.take(64)}). " +
                         "Start over with Authenticate.",
                 ))
             }

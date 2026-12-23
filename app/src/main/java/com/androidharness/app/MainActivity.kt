@@ -338,11 +338,15 @@ class MainActivity : AppCompatActivity() {
     /** Completes the MCP OAuth browser round-trip (androidharness2://mcp/oauth?code=…). */
     private fun handleMcpOAuth(intent: Intent?) {
         val data = intent?.data ?: return
-        if (data.scheme != "androidharness2" || data.host != "mcp" || data.path != "/oauth") return
+        // Strict shape check: exact registered URI, single state, single
+        // code-or-error, no extra parameters (see McpOAuth.parseRedirect).
+        val redirect = com.androidharness.app.tools.mcp.McpOAuth
+            .parseRedirect(data.toString()) ?: return
         kotlinx.coroutines.MainScope().launch {
             container.mcp.completeAuthentication(
-                stateParam = data.getQueryParameter("state"),
-                code = data.getQueryParameter("code"),
+                stateParam = redirect.state,
+                code = redirect.code,
+                error = redirect.error,
             ).fold(
                 onSuccess = { name -> android.util.Log.i("McpOAuth", "authenticated '$name'") },
                 onFailure = { e -> android.util.Log.w("McpOAuth", "auth failed: ${e.message}") },

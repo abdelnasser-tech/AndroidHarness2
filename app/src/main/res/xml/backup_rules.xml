@@ -19,6 +19,10 @@
        model-shortcuts.xml for the same reason. linux/, linux-deploy/ and
        plugins/ are also re-deployable, so excluding them keeps huge
        toolchains out of the 25 MB cloud backup quota.
+     - config-bindings.json/config (plaintext config variables and folder
+       grants), mass-backups (exported memories), github-projects (clones
+       whose .git/config can embed a token in the remote URL), and
+       shared-tools/package-cache (re-deployable toolchains, quota).
      Chats (harness.db), images, skills, todos and the app workspace are
      deliberately NOT excluded: PRIVACY.md tells the user app data may be
      included in device/Google backups and that they can turn that off,
@@ -53,4 +57,10 @@
     <exclude domain="file" path="daily-backup-safety" />
     <exclude domain="file" path="bg-processes.json" />
     <exclude domain="file" path="task-controls" />
+    <exclude domain="file" path="config-bindings.json" />
+    <exclude domain="file" path="config" />
+    <exclude domain="file" path="mass-backups" />
+    <exclude domain="file" path="github-projects" />
+    <exclude domain="file" path="shared-tools" />
+    <exclude domain="file" path="package-cache" />
 </full-backup-content>

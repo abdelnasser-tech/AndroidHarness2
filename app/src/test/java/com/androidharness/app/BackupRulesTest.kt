@@ -42,6 +42,12 @@ class BackupRulesTest {
         "file" to "provider-debug-traces.enc",
         "file" to "cache-prefix-snapshots",
         "file" to "workspace-file-history",
+        "file" to "config-bindings.json",
+        "file" to "config",
+        "file" to "mass-backups",
+        "file" to "github-projects",
+        "file" to "shared-tools",
+        "file" to "package-cache",
     )
 
     @Test
