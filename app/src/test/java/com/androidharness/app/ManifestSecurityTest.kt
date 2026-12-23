@@ -16,8 +16,10 @@ import org.w3c.dom.Element
  */
 class ManifestSecurityTest {
     private fun parse(path: String): Element =
-        DocumentBuilderFactory.newInstance().newDocumentBuilder()
-            .parse(File(path)).documentElement
+        // Namespace-aware: getAttributeNS returns "" otherwise, which made
+        // every android:* attribute read as missing.
+        DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(File(path)).documentElement
 
     private fun Element.children(tag: String): List<Element> {
         val nodes = getElementsByTagName(tag)

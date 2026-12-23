@@ -72,7 +72,10 @@ class ProviderNetworkTest {
                 proxy.enqueue(TestResponse().setHeader("Content-Type", "text/event-stream").setBody(success))
                 ProviderNetwork.settings = { ProviderProxy(ProviderProxyMode.CUSTOM, host = proxy.hostName, port = proxy.port) }
                 RotatingKeyProvider.pools = { ProviderKeyPool(listOf(ProviderApiKey("a", value = "first-key"), ProviderApiKey("b", value = "second-key")), rotate = false) }
-                val config = ProviderConfig("proxy-$type", "Fixture", type, "http://provider.invalid/v1", "fixture-model")
+                // Loopback origin: production refuses real keys over
+                // plaintext http to non-local hosts; the proxy still
+                // intercepts the absolute-form request.
+                val config = ProviderConfig("proxy-$type", "Fixture", type, "http://127.0.0.1/v1", "fixture-model")
                 val events = kotlinx.coroutines.withTimeout(8000) {
                     ProviderFactory.create(config).streamChat(config, "stale-key", "", emptyList(), emptyList(), RequestOptions()).toList()
                 }

@@ -31,7 +31,10 @@ class PromptCacheCompatibilityTest {
                 "http://localhost:1234/v1",
                 "http://192.168.1.2:8080/v1",
             )) {
-                request(baseUrl, type, "chat-session", rejectCacheFields = true).also { body ->
+                // Plain-http URL: production refuses a real key to
+                // non-local hosts, so send none; hints are what's pinned.
+                request(baseUrl, type, "chat-session", rejectCacheFields = true,
+                    apiKey = if (baseUrl.startsWith("http://")) "" else "fixture-key").also { body ->
                     assertFalse(baseUrl, body.containsKey("prompt_cache_key"))
                     assertFalse(baseUrl, body.containsKey("prompt_cache_retention"))
                     assertFalse(baseUrl, body.containsKey("user"))
@@ -85,7 +88,10 @@ class PromptCacheCompatibilityTest {
                 "https://gateway.example.com/api.meta.ai/v1",
                 "https://api.meta.ai@gateway.example.com/v1",
             )) {
-                request(baseUrl, type, "chat-session", rejectCacheFields = true)
+                // Plain-http remote URL: production refuses a real key
+                // there, so send none; cache-hint absence is what's pinned.
+                request(baseUrl, type, "chat-session", rejectCacheFields = true,
+                    apiKey = if (baseUrl.startsWith("http://")) "" else "fixture-key")
             }
         }
     }
@@ -166,6 +172,7 @@ class PromptCacheCompatibilityTest {
         model: String = "test-model",
         cacheClass: String = "main",
         metaCacheRetention24h: Boolean = true,
+        apiKey: String = "fixture-key",
     ): JsonObject {
         val json = ProviderFactory.json
         var sentBody: JsonObject? = null
@@ -195,7 +202,7 @@ class PromptCacheCompatibilityTest {
             else -> error("Unexpected test protocol")
         }
         val events = provider.streamChat(
-            ProviderConfig("test", "Test", type, baseUrl, model), "fixture-key", "Help with coding.",
+            ProviderConfig("test", "Test", type, baseUrl, model), apiKey, "Help with coding.",
             listOf(ChatMessage(Role.USER, "Hello")), emptyList(), RequestOptions(cacheKey = cacheKey, cacheClass = cacheClass, metaCacheRetention24h = metaCacheRetention24h),
         ).toList()
         assertEquals("$type $baseUrl", 1, attempts)
