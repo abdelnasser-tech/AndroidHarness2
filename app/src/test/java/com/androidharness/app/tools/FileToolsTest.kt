@@ -620,4 +620,24 @@ class FileToolsTest {
         assertTrue("In-scope oversized files must still be reported: ${r.output}", r.output.contains("large.txt"))
         assertTrue(r.output.contains("Skipped"))
     }
+
+    @Test
+    fun `image magic bytes sniffed regardless of extension`() {
+        // Handoff guard G4 / fixture T4: extension can lie, bytes cannot.
+        assertEquals("PNG", ImageTextReadGuard.sniffImageFormat(
+            byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A)))
+        assertEquals("JPEG", ImageTextReadGuard.sniffImageFormat(
+            byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())))
+        assertEquals("WebP", ImageTextReadGuard.sniffImageFormat(
+            "RIFF....WEBP".toByteArray(Charsets.US_ASCII)))
+        assertEquals("GIF", ImageTextReadGuard.sniffImageFormat(
+            "GIF89a".toByteArray(Charsets.US_ASCII)))
+        assertEquals("BMP", ImageTextReadGuard.sniffImageFormat(
+            "BM....".toByteArray(Charsets.US_ASCII)))
+        assertNull(ImageTextReadGuard.sniffImageFormat(
+            "plain text\n".toByteArray(Charsets.US_ASCII)))
+        assertNull(ImageTextReadGuard.sniffImageFormat(byteArrayOf()))
+        assertNull(ImageTextReadGuard.sniffImageFormat(
+            "RIFF....WAVE".toByteArray(Charsets.US_ASCII)))
+    }
 }
