@@ -75,10 +75,10 @@ class AutoCompactionTest {
     }
 
     @Test fun decideUsesRatioOnly() {
-        val d = AutoCompaction.decide(SummarySettings(tokenThreshold = 0.5f), 499_999, 1_000_000, 32_768, 0, false) { it }
+        val d = AutoCompaction.decide(SummarySettings(tokenThreshold = 0.5f), 499_999, 1_000_000, 32_768, 0, false, scale = { it })
         assertEquals(500_000, d.threshold)
         assertTrue(!d.needsCompaction)
-        val d2 = AutoCompaction.decide(SummarySettings(tokenThreshold = 0.5f), 500_000, 1_000_000, 32_768, 0, false) { it }
+        val d2 = AutoCompaction.decide(SummarySettings(tokenThreshold = 0.5f), 500_000, 1_000_000, 32_768, 0, false, scale = { it })
         assertTrue(d2.needsCompaction)
     }
 
