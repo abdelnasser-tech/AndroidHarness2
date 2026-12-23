@@ -189,6 +189,20 @@ internal object BoundedChoiceGuard {
     fun parse(text: String): Parsed? = parseInternal(text, relaxed = false)
 
     /**
+     * Whether a confident choice may card beside this round's tool
+     * calls, given each call's name and per-call read-only verdict.
+     * A final todo_write never bypasses the card. Read-only calls
+     * cannot enact any of the options, so the question the model
+     * posed is still genuinely pending and the synthetic ask_user,
+     * appended after them, executes after they finish. Any mutating
+     * call means the model is already acting: narration beside it is
+     * plan or preamble, and carding would ask after the fact, so the
+     * guard skips. Unknown tools are not read-only.
+     */
+    fun eligibleBesideCalls(calls: List<Pair<String, Boolean>>): Boolean =
+        calls.all { (name, readOnly) -> name == "todo_write" || readOnly }
+
+    /**
      * Second-pass parse after one reprompt. The model repeating a bounded
      * list is itself the confidence signal, so short explained options
      * card here even when the first pass was too conservative. Code,

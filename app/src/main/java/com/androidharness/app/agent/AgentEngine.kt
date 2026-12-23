@@ -1368,9 +1368,19 @@ class AgentEngine(
                 // discarded and never committed; the answer appends as the
                 // tool result. No attached ask_user schema is required, so
                 // an existing chat keeps its frozen tool list exactly. A
-                // final todo_write beside the question does not bypass it.
+                // final todo_write beside the question does not bypass it,
+                // and neither do read-only calls: they cannot enact any
+                // option, so the posed question is still pending and the
+                // synthetic ask_user appended after them executes once
+                // they finish. A mutating call beside the text means the
+                // model is already acting, so the guard skips.
                 if (failure == null && nudge == Nudge.NONE &&
-                    calls.all { it.name == "todo_write" }) {
+                    BoundedChoiceGuard.eligibleBesideCalls(calls.map { call ->
+                        call.name to (roundRegistry.get(call.name)?.isReadOnlyCall(
+                            runCatching { json.parseToJsonElement(call.argumentsJson).jsonObject }
+                                .getOrElse { kotlinx.serialization.json.JsonObject(emptyMap()) },
+                        ) ?: false)
+                    })) {
                     val parsedChoice = BoundedChoiceGuard.parse(text.toString())
                         ?: if (choiceGuardUsed) BoundedChoiceGuard.parseRelaxed(text.toString()) else null
                     if (parsedChoice != null) {
