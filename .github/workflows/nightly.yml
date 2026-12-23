@@ -69,18 +69,37 @@ jobs:
           cp app/build/outputs/gpuRuntime/debug/*.gz dist/
           echo "name=${NAME}" >> "$GITHUB_OUTPUT"
 
+      # Publish to AH2-GPU-Runtime main, where the app downloads from,
+      # never to the upstream Sanuu7/AH-GPU-Runtime repo. Same mechanism
+      # as androidharness2-build.yml: packages are content-addressed,
+      # so a file already on main is skipped. Needs a token with
+      # contents write on that repo, stored as AH2_GPU_PUBLISH_TOKEN.
       - name: Publish matching optional GPU packages
         env:
-          GH_TOKEN: ${{ secrets.GPU_RUNTIME_PUBLISH_TOKEN }}
+          GH_TOKEN: ${{ secrets.AH2_GPU_PUBLISH_TOKEN }}
         run: |
+          set -euo pipefail
           if [ -z "${GH_TOKEN:-}" ]; then
-            echo 'GPU packages are included in the build artifact. Publish them from AH-GPU-Runtime, or configure GPU_RUNTIME_PUBLISH_TOKEN for automatic cross-repository uploads.'
+            echo "::warning::AH2_GPU_PUBLISH_TOKEN not set; GPU packages stay in the build artifact, not published to AH2-GPU-Runtime main."
             exit 0
           fi
-          if ! gh release view 1 --repo Sanuu7/AH-GPU-Runtime >/dev/null 2>&1; then
-            gh release create 1 --repo Sanuu7/AH-GPU-Runtime --title 'Optional local GPU runtime' --notes 'Verified GPU packages downloaded by AndroidHarness when requested.' --latest=false
+          shopt -s nullglob
+          packages=(app/build/outputs/gpuRuntime/debug/*.gz)
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "No GPU packages to publish."
+            exit 0
           fi
-          gh release upload 1 --repo Sanuu7/AH-GPU-Runtime app/build/outputs/gpuRuntime/debug/*.gz --clobber
+          for pkg in "${packages[@]}"; do
+            name=$(basename "${pkg}")
+            if gh api "repos/abdelnasser-tech/AH2-GPU-Runtime/contents/${name}" >/dev/null 2>&1; then
+              echo "${name} already on AH2-GPU-Runtime main"
+              continue
+            fi
+            gh api -X PUT "repos/abdelnasser-tech/AH2-GPU-Runtime/contents/${name}" \
+              -f message="AH2 GPU runtime ${name}" \
+              -f content="$(base64 -w0 "${pkg}")" \
+              --jq .content.name
+          done
 
       - name: Upload artifact (Actions tab, kept 30 days)
         uses: actions/upload-artifact@v7
