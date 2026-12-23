@@ -27,8 +27,17 @@ data class ManagedComponentLine(
 
     fun render(nowMs: Long): String = buildString {
         append(name).append(": ")
-        append(installed?.let { "installed $it" } ?: "not installed")
-        latest?.takeIf { it.isNotBlank() }?.let { append(", latest known $it") }
+        // T7: a blank or placeholder 0.0.0 version is not a version.
+        // env_status must say the version is unrecorded, never invent
+        // one (PluginIdentity applies the same rule to plugins).
+        append(when {
+            installed == null -> "not installed"
+            installed.isBlank() || installed.trim() == "0.0.0" ->
+                "installed (version not recorded)"
+            else -> "installed ${installed.trim()}"
+        })
+        latest?.trim()?.takeIf { it.isNotEmpty() && it != "0.0.0" }
+            ?.let { append(", latest known $it") }
         if (updateAvailable) append(", update available")
         append(", updates: ").append(when (mode) {
             Mode.AUTO -> "automatic"

@@ -29,6 +29,8 @@ internal object SelfAwarenessGuard {
         var memoryChecked = false
         var incidentUsed = false
         var userAuthorizedUi = false
+        var modulePropChecked = false
+        var moduleUsed = false
     }
 
     fun finalReprompt(text: String, state: TurnState, availableTools: Set<String>): String? {
@@ -41,6 +43,10 @@ internal object SelfAwarenessGuard {
                 state.incidentUsed = true
                 return it
             }
+        }
+        if (!state.moduleUsed && moduleClaimWithoutEvidence(text, state.modulePropChecked)) {
+            state.moduleUsed = true
+            return moduleReprompt()
         }
         if (!state.nextStepUsed) {
             pendingSafeNextStep(text, availableTools)?.let {
@@ -107,6 +113,10 @@ internal object SelfAwarenessGuard {
         state: TurnState,
     ) {
         if (calls.any { it.name == "env_status" }) state.envChecked = true
+        if (calls.any { call ->
+                val args = call.argumentsJson.lowercase()
+                "module.prop" in args || "/data/adb/modules" in args
+            }) state.modulePropChecked = true
         if (calls.any { it.name in memoryTools }) state.memoryChecked = true
         if (calls.any { it.name in evidenceTools }) state.alternateRouteUsed = true
         if (calls.any {
@@ -238,6 +248,38 @@ internal object SelfAwarenessGuard {
         if (!limitPatterns.any { it.containsMatchIn(text) }) return false
         return !envChecked && !alternateRouteUsed
     }
+
+    /**
+     * T6: root-module claims were prompt-only. A final that names a
+     * module version, or claims no modules are installed, without any
+     * module.prop / /data/adb/modules read this turn is sent back once:
+     * an empty pm path for one manager package proves only that package
+     * is absent, and a manager app version is not the module version.
+     */
+    fun moduleClaimWithoutEvidence(finalText: String, modulePropChecked: Boolean): Boolean {
+        if (modulePropChecked) return false
+        val text = ownVoice(finalText).lowercase()
+        if (text.isBlank()) return false
+        if ("module.prop" in text) return false
+        val absence = Regex(
+            """\b(no|zero|none of the)\b[^.\n]{0,40}\b(root )?modules?\b[^.\n]{0,30}\b(installed|present|found)\b"""
+        ).containsMatchIn(text) || Regex(
+            """\bmodules?\b[^.\n]{0,20}\b(not installed|absent|missing)\b"""
+        ).containsMatchIn(text)
+        val versionClaim = Regex(
+            """\b(kernelsu|ksud|magisk|lsposed|vector|zygisk|module)\b[^.\n]{0,40}\b(version|v)\s*\d"""
+        ).containsMatchIn(text)
+        return absence || versionClaim
+    }
+
+    fun moduleReprompt(): String =
+        "\n\nYour previous draft claims a root-module version or absence without module evidence. " +
+            "Do not send it. With root, read /data/adb/modules/*/module.prop for every module " +
+            "(id, name, version, versionCode, author, description) and check manager package " +
+            "alternatives: an empty pm path for one manager proves only that package is absent, " +
+            "ksud version is not the KernelSU driver version, and a module version is not its " +
+            "manager app version. Never report a module version not obtained while its " +
+            "module.prop is readable; if root cannot read it, say exactly that."
 
     fun reprompt(): String =
         "\n\nYour previous draft claimed a limit without capability evidence. Do not send it. " +

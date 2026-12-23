@@ -34,6 +34,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+      - name: Version guard (monotonic versionCode, changelog head)
+        run: |
+          git fetch --depth=1 origin main
+          git show origin/main:app/build.gradle.kts > /tmp/main-build.gradle.kts
+          git show origin/main:CHANGELOG.md > /tmp/main-CHANGELOG.md
+          AH2_MAIN_GRADLE_FILE=/tmp/main-build.gradle.kts \
+          AH2_MAIN_CHANGELOG=/tmp/main-CHANGELOG.md \
+            bash .github/scripts/version-guard.sh
       - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
