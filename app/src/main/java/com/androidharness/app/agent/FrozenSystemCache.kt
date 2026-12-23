@@ -128,9 +128,20 @@ class FrozenSystemCache(
             // still read current state.
             enabledSkillNames = emptyList(),
             cavemanInstalled = false,
-            // Template bumps ship with app updates. Existing sessions
-            // keep exact bytes and routing across update; new sessions
-            // and intentional rebuilds adopt the new template.
+            // Template bumps ship with app updates, and deferring them
+            // here is intentional: existing sessions keep exact bytes
+            // and routing across update, so a long-lived chat can
+            // serve an older build's template until a non-volatile
+            // input changes, the session is deleted, or a new chat
+            // starts (new chats and intentional rebuilds adopt the
+            // new template immediately). That is the cache trade,
+            // chosen deliberately: silently rebuilding system[0] on
+            // update re-bills the whole warm prefix. A prompt fix
+            // critical enough to break warm chats must therefore ship
+            // with a non-volatile key change or an explicit
+            // invalidation, never by relying on the template bump
+            // alone; compaction fold adopts pending tool schemas but
+            // deliberately does not rebuild the frozen system.
             templateVersion = "",
         )
         // Inputs that never enter this kind's system text must not
@@ -631,34 +642,67 @@ class FrozenSystemCache(
     private fun entryFiles(session: File): List<File> =
         session.listFiles()?.filter { it.isFile && ENTRY_NAME.matches(it.name) }.orEmpty()
 
-    /** Bounded eviction. Caller holds [lock]. [keep] is never evicted. */
+    /**
+     * Bounded eviction. Caller holds [lock]. [keep] is never evicted.
+     *
+     * Protection ranking, strongest first: [keep], then the last-used
+     * entry of every session active in this process (pinned, in-memory
+     * entries, or pins), then any session's last-used entry, then
+     * everything else by least-recent use. The global session/byte
+     * loops used to protect only [keep], so writing one chat could
+     * evict an older active chat's last-used bytes and force its next
+     * request to rebuild (and possibly diverge from) the prefix the
+     * provider cached. Bounds stay hard: when only protected entries
+     * remain and a bound is still exceeded, the oldest protected
+     * entry goes, because unbounded disk is worse than one rebuild.
+     */
     private fun pruneDisk(root: File, keep: File) {
-        val protected = sessionDirs(root).flatMap { session ->
+        val activeSessionDirs = (pinned.keys + entries.keys + pins.keys)
+            .map { sessionDir(root, it).absolutePath }.toSet()
+        fun lastUsedFiles(session: File): List<File> =
             listOf(true, false).mapNotNull { kind ->
                 readLastUsed(session, kind)?.let { File(session, "${it.key}.frozen") }
             }
-        }.map { it.absolutePath }.toSet() + keep.absolutePath
-        fun isProtected(file: File): Boolean = file.absolutePath in protected
+        val allLastUsed = sessionDirs(root).flatMap { lastUsedFiles(it) }
+            .map { it.absolutePath }.toSet()
+        val activeLastUsed = sessionDirs(root)
+            .filter { it.absolutePath in activeSessionDirs }
+            .flatMap { lastUsedFiles(it) }
+            .map { it.absolutePath }.toSet()
+        fun protectionRank(file: File): Int = when {
+            file.absolutePath == keep.absolutePath -> 3
+            file.absolutePath in activeLastUsed -> 2
+            file.absolutePath in allLastUsed -> 1
+            else -> 0
+        }
         // Stale temp files from a process death mid-write.
         sessionDirs(root).forEach { session ->
             session.listFiles()?.filter { it.name.contains(".tmp-") }?.forEach { it.delete() }
         }
-        // Entries per session, least recently used first.
+        // Entries per session, least protected / least recently used first.
         sessionDirs(root).forEach { session ->
-            val files = entryFiles(session).sortedBy { it.lastModified() }.toMutableList()
+            val files = entryFiles(session).toMutableList()
             while (files.size > maxEntriesPerSession) {
-                val victim = files.firstOrNull { !isProtected(it) } ?: break
+                val victim = files
+                    .filter { it.absolutePath != keep.absolutePath }
+                    .minWithOrNull(compareBy({ protectionRank(it) }, { it.lastModified() }))
+                    ?: break
                 victim.delete()
                 files.remove(victim)
             }
         }
-        // Sessions, by most recent entry in each.
+        // Sessions, inactive before active, then by most recent entry.
         var sessions = sessionDirs(root)
         while (sessions.size > maxSessions) {
             val victim = sessions
                 .filter { keep.parentFile != it }
-                .minByOrNull { session -> entryFiles(session).maxOfOrNull { it.lastModified() } ?: session.lastModified() }
-                ?: break
+                .minWithOrNull(compareBy(
+                    { if (it.absolutePath in activeSessionDirs) 1 else 0 },
+                    { session ->
+                        entryFiles(session).maxOfOrNull { it.lastModified() }
+                            ?: session.lastModified()
+                    },
+                )) ?: break
             victim.deleteRecursively()
             sessions = sessionDirs(root)
         }
@@ -666,8 +710,10 @@ class FrozenSystemCache(
         while (true) {
             val files = sessionDirs(root).flatMap { entryFiles(it) }
             if (files.sumOf { it.length() } <= maxTotalBytes) break
-            // Hard storage bound wins over last-used protection.
-            val victim = files.filter { it != keep }.minByOrNull { it.lastModified() } ?: break
+            val victim = files
+                .filter { it.absolutePath != keep.absolutePath }
+                .minWithOrNull(compareBy({ protectionRank(it) }, { it.lastModified() }))
+                ?: break
             victim.delete()
         }
         sessionDirs(root).forEach { session ->
@@ -691,7 +737,11 @@ class FrozenSystemCache(
          * Frozen prompt template version, passed in SystemKeyInputs.
          * Bump on any change to the frozen system text or its section
          * structure. Existing sessions defer the bump and keep exact
-         * bytes across update; new sessions adopt it.
+         * bytes across update (intentional template drift; see
+         * blankVolatile); new sessions and intentional non-volatile
+         * rebuilds adopt it. A critical prompt fix must pair the
+         * bump with a non-volatile key change or explicit
+         * invalidation to reach warm chats.
          */
         // 4: project prompt gains the enabled-plugin inventory section.
         const val TEMPLATE_VERSION = "4"
