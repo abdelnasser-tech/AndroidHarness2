@@ -20,7 +20,6 @@ class CacheEconomicsStressTest {
         val lastPingMinute: Int,
         val budgetUsd: Double,
         val coldMissExtraUsd: Double,
-        val hardCapUsd: Double,
     )
 
     private fun simulate(
@@ -29,18 +28,18 @@ class CacheEconomicsStressTest {
         baseInterval: Int = 10,
         maxPings: Int = 24,
         idleMinutes: Int = 24 * 60,
-        maxOutputTokens: Int = 32_768,
-        outputTokens: Int = 2,
+        finalTurnBoundTokens: Int = 0,
+        outputTokens: Int = 1,
     ): Run? {
         val economics = CacheKeepalivePolicy.economics(
-            "muse-ember-1.1", tokens, maxOutputTokens) ?: return null
+            "muse-ember-1.1", tokens, finalTurnBoundTokens) ?: return null
         val budget = CacheKeepalivePolicy.maxTotalCostUsd(economics)
         var spent = 0.0
         var lastCost = 0.0
         var pings = 0
         var minute = 0
         var streak = 0
-        var gap = CacheKeepalivePolicy.intervalMinutes(baseInterval)
+        var gap = CacheKeepalivePolicy.startingIntervalMinutes(baseInterval)
         var lastPing = 0
         while (true) {
             val reserve = CacheKeepalivePolicy.nextPingReserveUsd(economics, lastCost)
@@ -48,8 +47,6 @@ class CacheEconomicsStressTest {
                     pings, maxPings, 0L,
                     (minute + gap).toLong() * 60_000L,
                     spent, reserve, budget,
-                    worstCaseNextPingCostUsd = economics.coldPingCostUsd,
-                    hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
                 ) != null) break
             if (minute + gap > idleMinutes) break
             minute += gap
@@ -66,10 +63,10 @@ class CacheEconomicsStressTest {
             gap = CacheKeepalivePolicy.backoffIntervalMinutes(baseInterval, streak)
         }
         return Run(pings, spent, lastPing, budget,
-            economics.coldMissExtraUsd, CacheKeepalivePolicy.hardCapUsd(economics))
+            economics.coldMissExtraUsd)
     }
 
-    @Test fun `keepalive never outspends the saving it protects across the matrix`() {
+    @Test fun `option C matrix spends within half the saving or stops on eviction`() {
         for (tokens in listOf(50_000, 100_000, 200_000, 365_854, 443_820, 650_000, 850_000, 900_000)) {
             for (hit in listOf(1.0, 0.995, 0.95, 0.90, 0.75, 0.50, 0.0)) {
                 val run = simulate(tokens, hit)
@@ -78,54 +75,47 @@ class CacheEconomicsStressTest {
                     continue
                 }
                 run!!
-                // Absolute bound: cold-miss extra plus one worst
-                // cached ping (exactly one cold ping).
-                assertTrue("$tokens/$hit spent ${run.spentUsd} > hard ${run.hardCapUsd}",
-                    run.spentUsd <= run.hardCapUsd + 1e-9)
-                if (hit >= 0.50) {
-                    // Any ping that at least half-hit repopulated or kept
-                    // the prefix; total spend stays within the budget and
-                    // therefore under the cold-miss saving.
+                if (hit >= 0.95) {
+                    // Continuing pings stay within the 50 percent
+                    // budget (plus one output token per ping, which
+                    // the input-only reserve does not price).
                     assertTrue("$tokens/$hit spent ${run.spentUsd} > budget ${run.budgetUsd}",
-                        run.spentUsd <= run.budgetUsd + 1e-9)
+                        run.spentUsd <= run.budgetUsd + run.pings * 0.35 / 1_000_000.0 + 1e-9)
                     assertTrue(run.spentUsd < run.coldMissExtraUsd)
                 }
-                if (hit < 0.90) assertEquals("$tokens/$hit must stop after eviction proof",
+                if (hit < 0.95) assertEquals("$tokens/$hit must stop after eviction proof",
                     1, run.pings)
             }
         }
     }
 
-    @Test fun `worst case bound permits one guaranteed ping per idle period`() {
-        // Strict bound arithmetic: a cold ping costs exactly
-        // coldMissExtra + worstCachedPing, so spent + cold fits the
-        // bound only at spent = 0. One ping per idle period is the
-        // guarantee; coverage beyond that was bought by risking
-        // budget + cold (1.59x the saving at 400k after 19 hits).
+    @Test fun `option C coverage is 16 pings to 475 minutes at default base`() {
+        // Scale-invariant: 50 percent of a 34x saving buys 16
+        // full-hit pings at every prefix size once the one-token
+        // output is reserved; 25m then 30m spacing lands the last
+        // at 475 idle minutes (7.9h), inside the 10h duration cap,
+        // at half the old budget spend.
         for (tokens in listOf(100_000, 443_820, 850_000)) {
             val run = simulate(tokens, 1.0)!!
-            assertEquals(1, run.pings)
-            assertEquals(10, run.lastPingMinute)
-            assertTrue(run.spentUsd <= run.hardCapUsd + 1e-9)
-            assertTrue(run.spentUsd < run.coldMissExtraUsd)
+            assertEquals("$tokens pings", 16, run.pings)
+            assertEquals(475, run.lastPingMinute)
+            assertTrue(run.spentUsd <= run.budgetUsd + 1e-9)
         }
-        // Idle span does not buy more pings under the bound.
-        assertEquals(1, simulate(443_820, 1.0, idleMinutes = 10)!!.pings)
-        assertEquals(1, simulate(443_820, 1.0, idleMinutes = 604)!!.pings)
-        assertEquals(1, simulate(443_820, 1.0, idleMinutes = 24 * 60)!!.pings)
-        // A larger base interval lands the one ping later.
+        // Short idle spans only buy the pings that fit.
+        assertEquals(0, simulate(443_820, 1.0, idleMinutes = 10)!!.pings)
+        assertEquals(1, simulate(443_820, 1.0, idleMinutes = 35)!!.pings)
+        assertEquals(16, simulate(443_820, 1.0, idleMinutes = 604)!!.pings)
+        // A longer configured base is kept, never shortened.
         val base60 = simulate(850_000, 1.0, baseInterval = 60)!!
-        assertEquals(1, base60.pings)
-        assertEquals(60, base60.lastPingMinute)
-        // Backoff coverage arithmetic itself is unchanged; it now
-        // describes spacing the bound no longer lets spend reach.
-        assertEquals(640, CacheKeepalivePolicy.backoffCoverageMinutes(10, 24))
+        assertEquals(60, CacheKeepalivePolicy.backoffCoverageMinutes(60, 1))
+        assertTrue(base60.lastPingMinute % 60 == 0)
+        assertEquals(475, CacheKeepalivePolicy.backoffCoverageMinutes(10, 16))
     }
 
     @Test fun `global spend ledger survives record replacement and prunes by window`() {
         val now = 100L * 60L * 60L * 1_000L
         var entries = emptyList<Pair<Long, Double>>()
-        // Three chats cycling idle periods inside one 12h window: every
+        // Three chats cycling idle periods inside one 10h window: every
         // ping lands in the ledger even though records get overwritten.
         repeat(3) { entries = appendKeepaliveSpend(entries, now, 0.04) }
         assertEquals(0.12, keepaliveGlobalSpendUsd(entries, now), 1e-9)

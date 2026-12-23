@@ -338,6 +338,7 @@ data class CacheDiagnostics(
             "strip", "wire", "endpoint", "model", "headers", "headersOrder", "safety",
             "fieldOrder", "metadataUserId", "keyIdentity",
             "retention", "idleMin", "lastMainAgeMin", "processAgeMin",
+            "telemetryEvent", "idleSinceLastTouchMin", "appVersionChanged",
             "appVersion", "keepaliveState", "keepalivePings", "keepaliveLastAgeMin",
             "keepaliveLastHit", "keepaliveLastCost", "keepaliveNextMin",
             "keepaliveStop", "keepalivePriorStop", "keepaliveChats", "keepaliveCoveredNow",

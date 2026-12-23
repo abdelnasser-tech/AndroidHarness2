@@ -1203,6 +1203,17 @@ object CachePrefixLogger {
             val idleMin = ((now - previous.sentAt).coerceAtLeast(0L) / 60_000L).toInt()
             fields += "idleMin=$idleMin"
             fields += "lastMainAgeMin=$idleMin"
+            // Compact eviction-curve telemetry row: this request is
+            // a return (or a ping), idle-since-last-touch is the
+            // gap the cached prefix had to survive, and the usage
+            // row beside this identity carries prefix/cached/output
+            // tokens. Numbers/enums only, sanitizer-allowlisted.
+            fields += "telemetryEvent=" +
+                if (requestClass.equals("keepalive", ignoreCase = true)) "ping" else "return"
+            fields += "idleSinceLastTouchMin=$idleMin"
+            fields += "appVersionChanged=" + if (
+                previous.appVersionCode > 0 && current.appVersionCode > 0 &&
+                previous.appVersionCode != current.appVersionCode) 1 else 0
         }
         fields += "processAgeMin=${((now - processStartedAt).coerceAtLeast(0L) / 60_000L).toInt()}"
         if (previous != null && previous.appVersionCode > 0 && current.appVersionCode > 0) {

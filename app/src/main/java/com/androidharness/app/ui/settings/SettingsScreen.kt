@@ -2575,8 +2575,8 @@ private fun PrivacySection(container: AppContainer, settings: AppSettings, scope
             ) {
                 Text(stringResource(R.string.cache_keepalive_interval), style = MaterialTheme.typography.titleMedium)
                 SettingsChoiceGroup(
-                    options = listOf(10, 15, 25, 30, 45, 60).map { it to "${it}m" },
-                    selected = { it == settings.cacheKeepaliveIntervalMinutes },
+                    options = listOf(25, 30, 45, 60).map { it to "${it}m" },
+                    selected = { it == maxOf(settings.cacheKeepaliveIntervalMinutes, 25) },
                     onSelect = { mins -> scope.launch { container.settings.setCacheKeepaliveIntervalMinutes(mins) } },
                 )
                 Text(stringResource(R.string.cache_keepalive_max_pings), style = MaterialTheme.typography.titleMedium)
