@@ -575,7 +575,8 @@ class FrozenSystemCache(
         while (true) {
             val files = sessionDirs(root).flatMap { entryFiles(it) }
             if (files.sumOf { it.length() } <= maxTotalBytes) break
-            val victim = files.filter { !isProtected(it) }.minByOrNull { it.lastModified() } ?: break
+            // Hard storage bound wins over last-used protection.
+            val victim = files.filter { it != keep }.minByOrNull { it.lastModified() } ?: break
             victim.delete()
         }
         sessionDirs(root).forEach { session ->
