@@ -495,7 +495,15 @@ internal object SecretPathGuard {
         if (root.isEmpty() || ownPackage.isBlank()) return false
         val pkg = Regex.escape(ownPackage)
         return Regex("""^/data/(data|user/\d+|user_de/\d+)/$pkg(/|$)""").containsMatchIn(root) ||
-            Regex("""^(/storage/[^/]+|/sdcard)/Android/data/$pkg/files(/|$)""").containsMatchIn(root)
+            // External-files roots carry a volume segment, and the emulated
+            // volume carries the profile id too: /storage/emulated/0/... is
+            // what getExternalFilesDir() returns, /storage/<uuid>/... is a
+            // removable card, /sdcard is the legacy alias. The /mnt/user and
+            // /data/media spellings name the same emulated volume.
+            Regex(
+                """^(/storage/[^/]+(/\d+)?|/sdcard|/mnt/user/\d+/emulated/\d+|/data/media/\d+)""" +
+                    """/Android/data/$pkg/files(/|$)""",
+            ).containsMatchIn(root)
     }
 
     fun failure(
