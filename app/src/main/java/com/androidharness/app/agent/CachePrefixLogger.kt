@@ -121,6 +121,7 @@ object CachePrefixLogger {
         val wireMessageHashes: List<String> = emptyList(),
         /** Bounded per-message shape: role,textChars,imageRefs,imageData,toolCalls. */
         val messageMeta: List<String> = emptyList(),
+        val prefixFloorChars: Int = 0,
     ) {
         val paramsHash: String get() = requestHashes.paramsHash
         val keyHash: String get() = requestHashes.keyHash
@@ -237,6 +238,7 @@ object CachePrefixLogger {
             ).joinToString(","),
             snap.wireMessageHashes.take(2000).joinToString(","),
             snap.messageMeta.take(2000).joinToString(","),
+            snap.prefixFloorChars.toString(),
         ).joinToString("\t")
 
     /**
@@ -252,7 +254,7 @@ object CachePrefixLogger {
      */
     internal fun decodePersisted(line: String): Pair<String, Snapshot>? {
         val parts = line.split("\t")
-        if (parts.size !in 7..11) return null
+        if (parts.size !in 7..12) return null
         val sessionHash = parts[0].takeIf { it.matches(Regex("[0-9a-f]{16}")) } ?: return null
         val hashes = if (parts.size >= 8) {
             val fields = parts[7].split(",")
@@ -299,6 +301,7 @@ object CachePrefixLogger {
                     it.matches(Regex("[A-Z]+:\\d+:\\d+:\\d+:\\d+"))
                 }.take(2000)
             } else emptyList(),
+            prefixFloorChars = if (parts.size >= 12) parts[11].toIntOrNull() ?: 0 else 0,
         )
     }
 
@@ -660,7 +663,7 @@ object CachePrefixLogger {
                 "responsesDedupe=${dedupe.duplicateCount}->${dedupe.firstDuplicateMessageIndex}"
             },
         ).joinToString(";").takeIf(String::isNotBlank)
-        val identityDetail = identityDetail(baseline ?: firstBaseline, current, identityExtra)
+        val identityDetail = identityDetail(baseline ?: firstBaseline, current, identityExtra, requestClass = kind)
         val pendingFirstLabel = slot?.firstLabel
             ?: CacheDiagnostics.firstDiffComponents(sanitized).firstOrNull()
                 ?.takeIf { it in CacheDiagnostics.FIRST_REQUEST_LABELS }
@@ -901,6 +904,8 @@ object CachePrefixLogger {
             messageMeta = messages.filterNot { it.ephemeral }.map {
                 "${it.role.name}:${it.text.length}:${it.images.size}:${it.imageData.size}:${it.toolCalls.size}"
             },
+            prefixFloorChars = systemPrompt.length +
+                tools.sumOf { it.name.length + it.description.length + it.parametersJson.toString().length },
         )
     }
 
@@ -1000,6 +1005,7 @@ object CachePrefixLogger {
         current: Snapshot,
         extraDetail: String? = null,
         now: Long = System.currentTimeMillis(),
+        requestClass: String = "main",
     ): String? {
         fun state(previousValue: String, currentValue: String): String = when {
             previous == null || previousValue.isBlank() || currentValue.isBlank() -> "unknown"
@@ -1078,6 +1084,15 @@ object CachePrefixLogger {
         if (previous != null && previous.appVersionCode > 0 && current.appVersionCode > 0) {
             fields += "appVersion=${previous.appVersionCode}->${current.appVersionCode}"
         }
+        fields += "requestClass=" + requestClass.lowercase().take(32)
+        if (current.prefixFloorChars > 0) fields += "prefixFloorChars=${current.prefixFloorChars}"
+        fields += "divergenceClass=" + when {
+            mutation != null -> "localMutation"
+            history == "changed" -> "localMutation"
+            history.startsWith("append") || history == "same" -> "appendOnly"
+            else -> "legacyUnknown"
+        }
+        if (current.keySlot >= 0) fields += "keySlot=${current.keySlot}"
         mutation?.let { fields += it }
         extraDetail?.takeIf { it.isNotBlank() }?.let { fields += it }
         return CacheDiagnostics.sanitizeIdentityDetail(fields.joinToString(";"))

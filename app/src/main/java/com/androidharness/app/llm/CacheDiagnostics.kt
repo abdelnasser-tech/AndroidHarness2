@@ -237,7 +237,8 @@ data class CacheDiagnostics(
             "keepaliveLastHit", "keepaliveLastCost", "keepaliveNextMin",
             "keepaliveStop", "keepaliveChats",
             "stallKind", "stallMs", "stallRetry", "stallIdentity", "networkKind",
-            "responsesDedupe", "msgMutation",
+            "responsesDedupe", "msgMutation", "requestClass",
+            "prefixFloorChars", "divergenceClass", "keySlot",
         )
         private val IDENTITY_VALUE = Regex(
             "same|changed|unknown|append\\(\\+\\d{1,6}\\)|sent|notSent|" +

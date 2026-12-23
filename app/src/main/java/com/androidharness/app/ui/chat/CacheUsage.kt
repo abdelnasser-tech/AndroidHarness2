@@ -121,7 +121,15 @@ internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): Str
     val reason = cacheMissReasonCore(row, force) ?: return null
     val identity = row.cacheIdentity?.takeIf { it.isNotBlank() } ?: return reason
     val lowOrCold = row.cachedTokens * 100 < row.inputTokens * 90
-    return if (lowOrCold) "$reason Identity: $identity." else reason
+    if (!lowOrCold) return reason
+    val divergence = when {
+        "divergenceClass=localMutation" in identity ->
+            " Proven local mutation: the recorded prefix changed at the named index."
+        "divergenceClass=appendOnly" in identity ->
+            " No proven local mutation: identity is append-only, so a hit far below the system and tools floor points at provider eviction or cold routing, not a local rewrite."
+        else -> ""
+    }
+    return "$reason$divergence Identity: $identity."
 }
 
 private fun cacheMissReasonCore(row: UsageEventEntity, force: Boolean = false): String? {

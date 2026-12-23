@@ -702,6 +702,7 @@ class AgentEngine(
         var lastFinishReason: String? = null
         var answerNudges = 0
         var choiceGuardUsed = false
+        var latestInputGuardUsed = false
         var researchNudges = 0
         var imageNudges = 0
         var imageReminders = 0
@@ -722,7 +723,8 @@ class AgentEngine(
         // the next request instead of being appended to a persisted tool
         // result or added as unpersisted history rows, either of which
         // made working history differ from the DB bytes.
-        var pendingTailNotes = ""
+        var pendingTailNotes = LatestInputGuard.envelope(
+            history.lastOrNull { it.role == Role.USER }?.text.orEmpty(), turnId)
         var pendingNudgeTail = ""
         suspend fun takeSteering(): Boolean {
             val messages = steering?.take().orEmpty()
@@ -730,6 +732,9 @@ class AgentEngine(
             for (message in messages) {
                 working += Steering.forModel(message)
                 emit(AgentEvent.UserMessageInjected(message))
+            }
+            if (messages.isNotEmpty()) {
+                pendingTailNotes += LatestInputGuard.envelope(messages.last().text, turnId)
             }
             return messages.isNotEmpty()
         }
@@ -1366,6 +1371,15 @@ class AgentEngine(
                     todoItems, text.toString(), userRequest, hadPriorSubstantiveReport)
             if (failure == null && nudge == Nudge.NONE && TodoClosure.isSubstantiveReport(
                     text.toString(), calls.all { it.name == "todo_write" })) priorSubstantiveReport = true
+            val latestUserText = working.lastOrNull { it.role == Role.USER }?.text.orEmpty()
+            if (failure == null && nudge == Nudge.NONE && calls.isEmpty() &&
+                !latestInputGuardUsed &&
+                LatestInputGuard.isStaleRecap(latestUserText, text.toString())) {
+                latestInputGuardUsed = true
+                pendingNudgeTail = LatestInputGuard.reprompt(latestUserText)
+                emit(AgentEvent.DraftDiscarded)
+                continue
+            }
             val boundedChoice = if (failure == null && nudge == Nudge.NONE && calls.isEmpty() &&
                 !choiceGuardUsed && roundRegistry.get("ask_user") != null) {
                 BoundedChoiceGuard.parse(text.toString())

@@ -647,7 +647,7 @@ data class RunActivity(
     }
 
     fun copyText(now: Long): String = buildString {
-        appendLine("AH2 run diagnostics")
+        appendLine("AH2 run diagnostics (freeze diagnostics: CPU, memory, wake lock, service, network, cache identity)")
         appendLine("Copied at epoch ms: $now")
         detailLines(now).forEach { (name, value) -> appendLine("$name: $value") }
     }.trimEnd()
