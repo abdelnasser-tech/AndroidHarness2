@@ -2643,7 +2643,9 @@ class AgentEngine(
     /** Dynamic worldbook matches and hook one-shots: ephemeral tail only. */
     private fun tailBlock(worldBookTail: String, hookText: String): String = buildString {
         if (worldBookTail.isNotBlank()) append("\n\n").append(worldBookTail)
-        append(hookText)
+        // HookTailText returns separator-free text; this block owns
+        // the separator from whatever tail text precedes it.
+        if (hookText.isNotBlank()) append("\n\n").append(hookText.trimStart('\n'))
     }
 
     private fun providerMessages(working: List<ChatMessage>,

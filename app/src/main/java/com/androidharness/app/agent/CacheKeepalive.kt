@@ -235,6 +235,21 @@ internal object CacheKeepalivePolicy {
     fun nextPingReserveUsd(economics: Economics, lastPingCostUsd: Double): Double =
         maxOf(economics.cachedPingCostUsd, lastPingCostUsd.coerceAtLeast(0.0))
 
+    /**
+     * What one ping must reserve against the global 12h cap: the
+     * worst case, not the optimistic cached price. The global check
+     * used to add only the cached/last-ping reserve, so several
+     * chats missing or emitting thinking output in the same window
+     * could overshoot [MAX_GLOBAL_CACHED_COST_USD] before any check
+     * noticed. Reserving the cold ping (full input plus captured
+     * max output, which also covers the worst cached ping) makes
+     * the global cap a true bound on actual spend; the price is
+     * stopping earlier when the window is nearly spent, which is
+     * what a hard cap means.
+     */
+    fun globalReserveUsd(economics: Economics, lastPingCostUsd: Double): Double =
+        maxOf(nextPingReserveUsd(economics, lastPingCostUsd), economics.coldPingCostUsd)
+
     fun shouldContinue(
         pingsSent: Int,
         maxPings: Int,
@@ -1512,7 +1527,7 @@ class CacheKeepaliveManager(
         )?.let { return stop(it, sessionId, record.generation) }
         val globalSpent = keepaliveGlobalSpendUsd(
             loadGlobalSpend(), System.currentTimeMillis())
-        if (globalSpent + CacheKeepalivePolicy.nextPingReserveUsd(
+        if (globalSpent + CacheKeepalivePolicy.globalReserveUsd(
                 economics, status.lastCostUsd) >
             CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD) {
             return stop("global keepalive cost cap reached", sessionId, record.generation)
@@ -1572,7 +1587,14 @@ class CacheKeepaliveManager(
         val firstDiff = pending.label
         var usage: StreamEvent.Usage? = null
         var failure: String? = null
-        CachePrefixLogger.commit(pending)
+        // Commit only once usage proves the ping landed (below). A
+        // failed ping used to commit its keepalive snapshot before
+        // streaming, leaving a committed record of a request that
+        // may never have reached the provider. The keepalive slot
+        // never overwrites the main baseline either way; this keeps
+        // its request count and last-diff honest too. The label and
+        // identity detail come from prepare(), so nothing is lost
+        // by waiting.
         var attempt = 0
         while (true) {
             attempt++
@@ -1620,6 +1642,7 @@ class CacheKeepaliveManager(
                     failure ?: "no usage returned", dedupedCount, recoveredDuplicate),
                 sessionId, record.generation)
         }
+        CachePrefixLogger.commit(pending)
 
         val prices = ModelsDev.metaCachePrices(current.model, observed.inputTokens.toLong())
         val cost = if (prices == null) 0.0 else {
@@ -1668,27 +1691,61 @@ class CacheKeepaliveManager(
             settings.cacheKeepaliveIntervalMinutes)
         val nextInterval = CacheKeepalivePolicy.backoffIntervalMinutes(
             baseInterval, fullHitStreak)
+        val pingDetail = keepalivePingDetail(
+            status.pingsSent + 1, idleGapMinutes, hit, dedupedCount, recoveredDuplicate,
+            nextIntervalMinutes = nextInterval,
+            baseIntervalMinutes = baseInterval,
+            fullHitStreak = fullHitStreak)
+        val totalCostUsd = status.totalCostUsd + cost
+        // Evaluate every stop condition BEFORE persisting. This used
+        // to write state="scheduled" first and overwrite it with
+        // "stopped" after the eviction/cap checks, so a process kill
+        // or UI read in between showed a stopped chat as scheduled
+        // (and a restart could act on that schedule). One write,
+        // final state only.
+        val stopDetail = when {
+            hit < CacheKeepalivePolicy.EVICTION_STOP_HIT_PERCENT ->
+                // The ping itself repopulated the prefix. Stop this
+                // idle period rather than paying repeatedly after
+                // proven eviction.
+                "cache had evicted, ping repopulated it"
+            else -> CacheKeepalivePolicy.shouldContinueReason(
+                status.pingsSent + 1,
+                settings.cacheKeepaliveMaxPings,
+                startedAt,
+                System.currentTimeMillis(),
+                totalCostUsd,
+                CacheKeepalivePolicy.nextPingReserveUsd(economics, cost),
+                CacheKeepalivePolicy.maxTotalCostUsd(economics),
+                worstCaseNextPingCostUsd = economics.coldPingCostUsd,
+                hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
+            ) ?: if (keepaliveGlobalSpendUsd(
+                    loadGlobalSpend(), System.currentTimeMillis()) +
+                CacheKeepalivePolicy.globalReserveUsd(
+                    economics, cost) >
+                CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD) {
+                "global keepalive cost cap reached"
+            } else null
+        }
         val updatedStatus = status.copy(
-            state = "scheduled",
+            state = if (stopDetail == null) "scheduled" else "stopped",
             pingsSent = status.pingsSent + 1,
             lastPingAt = pingFinishedAt,
             lastInputTokens = observed.inputTokens,
             lastCachedTokens = observed.cachedInputTokens,
             lastCostUsd = cost,
-            totalCostUsd = status.totalCostUsd + cost,
-            detail = keepalivePingDetail(
-                status.pingsSent + 1, idleGapMinutes, hit, dedupedCount, recoveredDuplicate,
-                nextIntervalMinutes = nextInterval,
-                baseIntervalMinutes = baseInterval,
-                fullHitStreak = fullHitStreak),
+            totalCostUsd = totalCostUsd,
+            detail = stopDetail ?: pingDetail,
         )
         record = record.copy(
             state = updatedStatus.state, pingsSent = updatedStatus.pingsSent,
             lastPingAt = updatedStatus.lastPingAt, lastInputTokens = updatedStatus.lastInputTokens,
             lastCachedTokens = updatedStatus.lastCachedTokens, lastCostUsd = updatedStatus.lastCostUsd,
             totalCostUsd = updatedStatus.totalCostUsd, detail = updatedStatus.detail,
-            nextPingAt = pingFinishedAt + TimeUnit.MINUTES.toMillis(
-                nextInterval.toLong()),
+            nextPingAt = if (stopDetail == null) {
+                pingFinishedAt + TimeUnit.MINUTES.toMillis(nextInterval.toLong())
+            } else 0L,
+            stoppedAt = if (stopDetail == null) record.stoppedAt else pingFinishedAt,
             consecutiveFullHits = fullHitStreak,
             currentIntervalMinutes = nextInterval,
         )
@@ -1702,31 +1759,6 @@ class CacheKeepaliveManager(
                     "ratio=${"%.1f".format(hit)}% costUsd=${"%.6f".format(cost)} totalCostUsd=${"%.6f".format(updatedStatus.totalCostUsd)} " +
                     "hardCapUsd=${"%.6f".format(CacheKeepalivePolicy.hardCapUsd(economics))} keySlot=$keySlot",
             )
-        }
-        if (hit < CacheKeepalivePolicy.EVICTION_STOP_HIT_PERCENT) {
-            // The ping itself repopulated the prefix. Stop this idle period
-            // rather than paying repeatedly after proven eviction.
-            record = record.copy(state = "stopped", nextPingAt = 0L, detail = "cache had evicted, ping repopulated it", stoppedAt = pingFinishedAt)
-            updateRecord(record, onlyIfGeneration = true)
-            promoteQueued()
-            return
-        }
-        val capReason = CacheKeepalivePolicy.shouldContinueReason(
-            updatedStatus.pingsSent,
-            settings.cacheKeepaliveMaxPings,
-            startedAt,
-            System.currentTimeMillis(),
-            updatedStatus.totalCostUsd,
-            CacheKeepalivePolicy.nextPingReserveUsd(economics, cost),
-            CacheKeepalivePolicy.maxTotalCostUsd(economics),
-            worstCaseNextPingCostUsd = economics.coldPingCostUsd,
-            hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
-        )
-        if (capReason != null) {
-            record = record.copy(state = "stopped", nextPingAt = 0L, detail = capReason, stoppedAt = pingFinishedAt)
-            updateRecord(record, onlyIfGeneration = true)
-            promoteQueued()
-            return
         }
         promoteQueued()
     }

@@ -58,5 +58,14 @@ class PrefixStabilityTest {
         val round3 = HookTailText.build("\n\nstart", "drain2", "", firstRound = false)
         assertFalse(round3.contains("start"))
         assertTrue(round3.contains("drain2"))
+        // No leading blank line when start notes are absent or not
+        // first-round; present parts join with exactly one separator.
+        assertEquals("drain2", round3)
+        assertEquals("drain", HookTailText.build("", "drain", "", firstRound = true))
+        assertEquals("prompt", HookTailText.build("", "", "prompt", firstRound = false))
+        assertEquals(
+            "start\n\ndrain1\n\nprompt1",
+            HookTailText.build("\n\nstart", "drain1", "prompt1", firstRound = true))
+        assertEquals("", HookTailText.build("", "", "", firstRound = true))
     }
 }

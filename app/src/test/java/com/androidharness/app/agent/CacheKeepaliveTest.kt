@@ -303,6 +303,57 @@ class CacheKeepaliveTest {
     }
 
     @Test
+    fun `global cap reserves worst case ping cost not optimistic cached`() {
+        val economics = CacheKeepalivePolicy.economics("muse-ember-1.1", 443_820, 128)!!
+        // Worst case is the cold ping, which covers worst cached.
+        assertEquals(
+            economics.coldPingCostUsd,
+            CacheKeepalivePolicy.globalReserveUsd(economics, lastPingCostUsd = 0.0),
+            1e-12)
+        assertTrue(economics.coldPingCostUsd >= economics.worstCachedPingCostUsd)
+        assertTrue(
+            CacheKeepalivePolicy.globalReserveUsd(economics, 0.0) >
+                CacheKeepalivePolicy.nextPingReserveUsd(economics, 0.0))
+        // A last ping pricier than the cold bound still reserves itself.
+        assertEquals(
+            0.20,
+            CacheKeepalivePolicy.globalReserveUsd(economics, lastPingCostUsd = 0.20),
+            1e-12)
+        // Window nearly spent: optimistic reserve would send, worst
+        // case reserve stops, so actual spend cannot overshoot.
+        val globalSpent = CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD - 0.01
+        assertTrue(globalSpent +
+            CacheKeepalivePolicy.nextPingReserveUsd(economics, 0.0) <=
+            CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD)
+        assertTrue(globalSpent +
+            CacheKeepalivePolicy.globalReserveUsd(economics, 0.0) >
+            CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD)
+    }
+
+    @Test
+    fun `ping persists final state once and commits snapshot only on success`() {
+        // Source-shape pin (same pattern as ManifestSecurityTest):
+        // the manager needs Android/WorkManager to run live, so pin
+        // the ordering that caused the bug. Stop conditions are
+        // evaluated before the single record write, and the
+        // keepalive snapshot commits after the failure check.
+        val source = java.io.File(
+            "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt")
+            .takeIf { it.isFile }
+            ?: java.io.File(
+                "app/src/main/java/com/androidharness/app/agent/CacheKeepalive.kt")
+        val text = source.readText()
+        val stopEval = text.indexOf("val stopDetail = when {")
+        val recordWrite = text.indexOf("updateRecord(record, onlyIfGeneration = true)", stopEval)
+        assertTrue(stopEval >= 0 && recordWrite > stopEval)
+        assertFalse(text.contains("state = \"scheduled\",\n            pingsSent"))
+        val failureCheck = text.indexOf("if (failure != null || observed == null)")
+        val commit = text.indexOf("CachePrefixLogger.commit(pending)")
+        assertTrue(failureCheck >= 0 && commit > failureCheck)
+        assertEquals(1, text.split("CachePrefixLogger.commit(pending)").size - 1)
+    }
+
+    @Test
     fun `durable record state survives process recreation shape`() {
         val record = KeepaliveRecord(
             sessionId = "session", generation = "generation", state = "scheduled",
