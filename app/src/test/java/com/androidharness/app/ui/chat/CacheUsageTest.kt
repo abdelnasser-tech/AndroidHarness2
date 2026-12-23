@@ -804,6 +804,41 @@ class CacheUsageTest {
         assertEquals(listOf("system"), cacheProblemKinds(row(384386, 371060).copy(
             cacheClass = "main",
             firstDiff = "system[1]+msg[312](TOOL)+msgCount(319->322)")))
+
+        // Device row Dec 23 (restart): 431,220 of 437,348 cached
+        // (98.6%), first request since restart, history changed at
+        // msg[341](TOOL), count 350->354, 6,128 uncached (1.4%).
+        // Distance 9 is one past the old last-8 window, and the
+        // prefix-changed restart label headlined restart/provider
+        // switch even though the restart plainly did not cold-miss.
+        // The bound is the re-billed share: wide tail at 95%+ hit
+        // with uncached at most 2% of input is tail mechanics, and
+        // the warm restart beside it is not a problem.
+        val restartDevice = row(437348, 431220).copy(
+            cacheClass = "main",
+            firstDiff = "firstRequestPrefixChanged+msg[341](TOOL)+msgCount(350->354)")
+        assertTrue(cacheProblemKinds(restartDevice).isEmpty())
+        assertNull(problemCacheCopyText(listOf(restartDevice)))
+        val restartReason = cacheMissReason(restartDevice, force = true)!!
+        assertTrue(restartReason, restartReason.contains("cached prefix survived the restart"))
+        assertTrue(restartReason, restartReason.contains(
+            "msg[341](TOOL), 9 messages from the previous tail (350->354)"))
+        assertTrue(restartReason, restartReason.contains("6,128 uncached"))
+        // Wide distance with a material uncached share still flags,
+        // as does wide distance below a 95% hit, and a deep change
+        // beside the restart label keeps both kinds.
+        assertEquals(listOf("restart", "history"), cacheProblemKinds(row(437348, 420000).copy(
+            cacheClass = "main",
+            firstDiff = "firstRequestPrefixChanged+msg[341](TOOL)+msgCount(350->354)")))
+        assertEquals(listOf("history"), cacheProblemKinds(row(437348, 410000).copy(
+            cacheClass = "main", firstDiff = "msg[341](TOOL)+msgCount(350->354)")))
+        assertEquals(listOf("restart", "history"), cacheProblemKinds(row(437348, 431220).copy(
+            cacheClass = "main",
+            firstDiff = "firstRequestPrefixChanged+msg[100](TOOL)+msgCount(350->354)")))
+        // A real problem beside the warm tail restart still counts.
+        assertEquals(listOf("system"), cacheProblemKinds(row(437348, 431220).copy(
+            cacheClass = "main",
+            firstDiff = "firstRequestPrefixChanged+system[1]+msg[341](TOOL)+msgCount(350->354)")))
     }
 
     @Test fun `drop explained by recorded local change is not provider blame`() {
