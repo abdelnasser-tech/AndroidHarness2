@@ -103,4 +103,18 @@ class VisionDegradationTest {
 
         assertFalse(AgentEngine.isVisionError(unrelatedError))
     }
+
+    @Test
+    fun `image count cap errors are distinct from vision loss`() {
+        assertTrue(AgentEngine.isImageCountError(
+            "400: too many images in request"))
+        assertTrue(AgentEngine.isImageCountError(
+            "400: maximum of 50 images per request"))
+        assertTrue(AgentEngine.isImageCountError(
+            "400: image limit exceeded"))
+        assertFalse(AgentEngine.isImageCountError(
+            "400: model does not support image input"))
+        assertFalse(AgentEngine.isImageCountError(
+            "HTTP 401: Unauthorized API key"))
+    }
 }

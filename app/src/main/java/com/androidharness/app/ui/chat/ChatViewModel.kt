@@ -925,8 +925,13 @@ class ChatViewModel(
                 if (argument.isBlank()) {
                     val override = sessionId?.let { c.runManager.controls.flow(it).value.autoCompactRatio }
                     val ratio = override ?: _state.value.summaryTokenThreshold
-                    val threshold = com.androidharness.app.agent.AutoCompaction.threshold(ratio,
-                        contextLimit, _state.value.maxOutputTokens)
+                    val threshold = com.androidharness.app.agent.AutoCompaction.economicsThreshold(
+                        com.androidharness.app.agent.SummarySettings(tokenThreshold = ratio),
+                        contextLimit, _state.value.maxOutputTokens,
+                        _state.value.activeProvider?.let {
+                            com.androidharness.app.agent.AutoCompaction
+                                .cacheEconomics(it.baseUrl, it.model, contextLimit)
+                        })
                     _state.update { it.copy(error = null, modeToast = c.appContext.getString(R.string.auto_compact_status,
                         java.text.NumberFormat.getIntegerInstance().format(threshold))) }
                     return true
@@ -949,8 +954,13 @@ class ChatViewModel(
                             }
                         }
                         val effective = ratio ?: c.settings.settings.first().summaryTokenThreshold
-                        val threshold = com.androidharness.app.agent.AutoCompaction.threshold(effective,
-                            contextLimit, _state.value.maxOutputTokens)
+                        val threshold = com.androidharness.app.agent.AutoCompaction.economicsThreshold(
+                            com.androidharness.app.agent.SummarySettings(tokenThreshold = effective),
+                            contextLimit, _state.value.maxOutputTokens,
+                            _state.value.activeProvider?.let {
+                                com.androidharness.app.agent.AutoCompaction
+                                    .cacheEconomics(it.baseUrl, it.model, contextLimit)
+                            })
                         _state.update { it.copy(error = null, modeToast = c.appContext.getString(
                             if (inherit) R.string.auto_compact_reset else R.string.auto_compact_saved,
                             java.text.NumberFormat.getIntegerInstance().format(threshold))) }

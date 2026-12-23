@@ -709,6 +709,39 @@ internal object PromptCachePolicy {
     /** Test-only: clear every downgrade entry. */
     internal fun clearDowngradesForTest() = CacheStateStore.removePrefix("downgrade|")
 
+    /** One live recorded cache-field downgrade, for Troubleshooting. */
+    data class DowngradeStatus(
+        val model: String,
+        val api: String,
+        val baseUrl: String,
+        val level: Int,
+        val expiresAtMs: Long,
+    )
+
+    /**
+     * Live downgrades (strip level above 0, TTL not yet run out).
+     * A strip above 0 means cache routing key and/or retention are
+     * being withheld after a provider rejection, which cold-routes
+     * requests that would otherwise hit; surfacing it beats silently
+     * paying uncached rates until the 6h re-probe.
+     */
+    fun activeDowngrades(nowMs: Long = System.currentTimeMillis()): List<DowngradeStatus> =
+        downgradeEntries()
+            .filter { it.level > 0 && nowMs - it.atMs < DOWNGRADE_TTL_MS }
+            .map {
+                DowngradeStatus(it.model, it.api, it.baseUrl, it.level,
+                    it.atMs + DOWNGRADE_TTL_MS)
+            }
+            .sortedWith(compareByDescending<DowngradeStatus> { it.level }
+                .thenBy { it.model })
+
+    /**
+     * Forget every recorded downgrade now instead of at TTL expiry:
+     * the next main request re-probes the full cache field set, and
+     * a still-rejecting endpoint simply re-records the strip.
+     */
+    fun resetDowngrades() = CacheStateStore.removePrefix("downgrade|")
+
     // Meta deprecates the legacy "user" routing field in favor of
     // prompt_cache_key, so it is only sent to OpenAI/OpenRouter.
     fun supportsLegacyUserField(baseUrl: String): Boolean =

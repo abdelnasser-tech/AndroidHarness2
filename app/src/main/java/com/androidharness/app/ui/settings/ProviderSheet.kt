@@ -435,7 +435,8 @@ internal fun ProviderSheetContent(
                             // Documented Messages base is the host root; this
                             // wire uses cache_control 5m breakpoints only and
                             // never prompt_cache_key / retention.
-                            Text("Meta Messages endpoint recognized; cache_control breakpoints use the 5m TTL on this wire.",
+                            Text("Meta Messages endpoint recognized; cache_control breakpoints use the 5m TTL on this wire. " +
+                                "For prompt_cache_key routing and 24h retention, prefer the Responses or Chat Completions protocol at ${MetaCacheOrigin.CANONICAL}.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {

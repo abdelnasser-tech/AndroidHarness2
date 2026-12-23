@@ -84,6 +84,86 @@ internal object AutoCompaction {
     }
 
     /**
+     * Cache prices for the economics-aware trigger, USD per 1M tokens.
+     * [longContextPremium] is true when the same model bills more per
+     * token at large input than at small input (muse-ember-1.0 above
+     * 200k), which is exactly when deferring a fold stops being cheap.
+     */
+    data class CacheEconomics(
+        val inputPerMillion: Double,
+        val cacheReadPerMillion: Double,
+        val longContextPremium: Boolean,
+    )
+
+    /**
+     * Economics for a Meta-origin model from the in-code price table,
+     * or null off the exact Meta origin / for unpriced models. The
+     * premium flag compares the price at the full window against the
+     * price at 200k input, so a tiered model can never read as flat.
+     */
+    fun cacheEconomics(baseUrl: String, model: String, contextLimit: Int): CacheEconomics? {
+        if (!com.androidharness.app.llm.PromptCachePolicy.isMeta(baseUrl) &&
+            !com.androidharness.app.llm.PromptCachePolicy.isMetaMessages(baseUrl)) return null
+        val atLimit = com.androidharness.app.llm.ModelsDev
+            .metaCachePrices(model, contextLimit.toLong()) ?: return null
+        val at200k = com.androidharness.app.llm.ModelsDev
+            .metaCachePrices(model, 200_000L) ?: return null
+        val read = atLimit.read ?: return null
+        return CacheEconomics(atLimit.input, read, atLimit != at200k)
+    }
+
+    /**
+     * Fold trigger with cache economics. On a large window with no
+     * long-context premium and a cache read at most 3.5 percent of the
+     * uncached price (muse-ember-1.1: $0.002 vs $0.07 per 1M, 35x),
+     * carrying the warm prefix is nearly free — about $0.0019 per
+     * request at 943k tokens — while one fold pays summary output
+     * plus a cold rebuild of the post-fold request (about $0.013 at
+     * Ember rates). The default 0.75 ratio folds at 786k of a
+     * 1,048,576 window and re-folds every ~636k tokens of growth;
+     * deferring to 0.90 folds at 943k and re-folds every ~794k,
+     * about 20 percent fewer folds (15.7 -> 12.6 per 10M growth
+     * tokens) for about $0.0002 per request of extra cached carry.
+     * A user ratio below the 0.75 default is an explicit earlier-fold
+     * choice and is never raised; premium-priced and smaller-window
+     * models keep the ratio trigger exactly. Headroom is preserved:
+     * the deferred trigger never passes the hard ceiling and always
+     * leaves at least the output budget (or 64k) below the window.
+     */
+    fun economicsThreshold(
+        summary: SummarySettings,
+        contextLimit: Int,
+        outputTokens: Int,
+        economics: CacheEconomics?,
+    ): Int {
+        val settings = summary.validated()
+        val base = threshold(settings.tokenThreshold, contextLimit, outputTokens)
+        if (economics == null || contextLimit < ECONOMICS_MIN_CONTEXT_TOKENS ||
+            settings.tokenThreshold < 0.75f || economics.longContextPremium ||
+            economics.inputPerMillion <= 0.0 ||
+            economics.cacheReadPerMillion / economics.inputPerMillion >
+                ECONOMICS_MAX_CACHE_READ_RATIO) return base
+        val deferred = minOf(
+            (contextLimit * ECONOMICS_DEFERRED_RATIO).toInt(),
+            contextLimit - maxOf(outputTokens.coerceAtLeast(0), ECONOMICS_MIN_HEADROOM_TOKENS),
+            ChatContextPolicy.compactAt(contextLimit, outputTokens),
+        )
+        return maxOf(base, deferred).coerceAtLeast(1)
+    }
+
+    /** Economics deferral only on windows where fold frequency dominates. */
+    const val ECONOMICS_MIN_CONTEXT_TOKENS = 512_000
+
+    /** Deferred fold point on a flat-priced, cheap-cache window. */
+    const val ECONOMICS_DEFERRED_RATIO = 0.90
+
+    /** Cache read must be at most this share of uncached input price. */
+    const val ECONOMICS_MAX_CACHE_READ_RATIO = 0.035
+
+    /** Minimum tokens left below the window at the deferred trigger. */
+    const val ECONOMICS_MIN_HEADROOM_TOKENS = 65_536
+
+    /**
      * [retainBasisTokens] sizes the retained tail. It is the smaller of
      * the ratio threshold and the estimate that actually fired: a count
      * trigger at 411K against a 750K threshold retained toward half of
@@ -96,9 +176,10 @@ internal object AutoCompaction {
         val retainBasisTokens: Int = threshold)
 
     fun decide(summary: SummarySettings, estimateTokens: Int, contextLimit: Int,
-        outputTokens: Int, messageCount: Int, force: Boolean, scale: (Int) -> Int): Decision {
+        outputTokens: Int, messageCount: Int, force: Boolean, scale: (Int) -> Int,
+        economics: CacheEconomics? = null): Decision {
         val settings = summary.validated()
-        val threshold = scale(threshold(settings.tokenThreshold, contextLimit, outputTokens))
+        val threshold = scale(economicsThreshold(settings, contextLimit, outputTokens, economics))
         return Decision(threshold, shouldCompact(settings, estimateTokens, threshold, messageCount, force),
             retainBasisTokens = minOf(threshold, estimateTokens.coerceAtLeast(1)))
     }
@@ -156,6 +237,7 @@ internal object AutoCompaction {
         charsPerToken: Double?,
         anchor: ContextEstimator.Anchor?,
         anchorKey: String,
+        economics: CacheEconomics? = null,
     ): Boolean {
         if (!summary.validated().enabled) return false
         if (force) return true
@@ -168,7 +250,7 @@ internal object AutoCompaction {
             !it.ephemeral && it.role != com.androidharness.app.core.Role.SYSTEM
         }
         return decide(summary, estimate, contextLimit, outputTokens,
-            messageCount, force, scale).needsCompaction
+            messageCount, force, scale, economics).needsCompaction
     }
 
     /**
