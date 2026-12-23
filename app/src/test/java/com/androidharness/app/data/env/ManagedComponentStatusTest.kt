@@ -60,4 +60,23 @@ class ManagedComponentStatusTest {
         assertEquals("3h ago", ManagedComponentLine.age(now - 3 * 60 * 60_000, now))
         assertEquals("2d ago", ManagedComponentLine.age(now - 2 * 24 * 60 * 60_000, now))
     }
+
+    @Test
+    fun `env_status never invents a 0_0_0 or blank version`() {
+        for (placeholder in listOf("0.0.0", " 0.0.0 ", "", "  ")) {
+            val text = ManagedComponentLine(
+                name = "CodeGraph", installed = placeholder, latest = "0.0.0",
+                mode = ManagedComponentLine.Mode.AUTO,
+            ).render(now)
+            assertFalse(text, text.contains("0.0.0"))
+            assertTrue(text, text.contains("installed (version not recorded)"))
+            assertFalse(text, text.contains("latest known"))
+        }
+        // A real version still renders exactly.
+        val real = ManagedComponentLine(
+            name = "CodeGraph", installed = "1.6.7", latest = "1.7.0",
+            mode = ManagedComponentLine.Mode.AUTO,
+        ).render(now)
+        assertTrue(real.contains("installed 1.6.7, latest known 1.7.0"))
+    }
 }

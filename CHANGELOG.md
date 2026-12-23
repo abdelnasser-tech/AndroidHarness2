@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Release guard, cache canary, module.prop evidence guard, env_status version honesty (G14/G15/T6/T7)**: CI now runs a version guard before building — versionCode below main fails (Android refuses downgrade installs), a release changelog head that does not match the Gradle versionName/versionCode fails, and claiming a new release head at main's versionCode (forgotten bump) fails; developing under Unreleased at main's code still builds. A cache canary unit fixture replays a synthetic frozen prefix (system + tool schemas + history) twice while volatile inputs move and asserts byte-identical prefix bytes, tail-only append growth, and the hit-ratio arithmetic of device-shaped rows, with no network. Root-module claims were prompt-only: a final naming a module version or claiming no modules are installed, without any module.prop or /data/adb/modules read that turn, is now sent back once by SelfAwarenessGuard with the inventory procedure. env_status managed-component lines never invent a version: a blank or placeholder 0.0.0 installed/latest value renders as version not recorded or is omitted, matching the plugin identity rule. No new or renamed settings; no prompt, tool, schema, or cache-prefix change.
+
 ## 4.1-73 (versionCode 113) (AndroidHarness2)
 
 ### Fixed

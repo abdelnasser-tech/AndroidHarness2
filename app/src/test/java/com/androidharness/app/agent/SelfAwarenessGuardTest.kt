@@ -176,4 +176,21 @@ class SelfAwarenessGuardTest {
         assertEquals(null, SelfAwarenessGuard.pendingSafeNextStep(
             "> Next step: read_image.\nAll verified.", setOf("read_image")))
     }
+
+    @Test fun `module version or absence claims need module prop evidence`() {
+        assertTrue(SelfAwarenessGuard.moduleClaimWithoutEvidence(
+            "No root modules are installed on this phone.", modulePropChecked = false))
+        assertTrue(SelfAwarenessGuard.moduleClaimWithoutEvidence(
+            "KernelSU version 1.0.1 is running.", modulePropChecked = false))
+        // Evidence this turn, or module.prop cited, passes.
+        assertFalse(SelfAwarenessGuard.moduleClaimWithoutEvidence(
+            "KernelSU version 1.0.1 is running.", modulePropChecked = true))
+        assertFalse(SelfAwarenessGuard.moduleClaimWithoutEvidence(
+            "module.prop shows KernelSU version 1.0.1.", modulePropChecked = false))
+        // Quoted/fenced claims are not own-voice claims.
+        assertFalse(SelfAwarenessGuard.moduleClaimWithoutEvidence(
+            "> No modules installed, the user said.\nDone.", modulePropChecked = false))
+        assertFalse(SelfAwarenessGuard.moduleClaimWithoutEvidence(
+            "All tests pass.", modulePropChecked = false))
+    }
 }
