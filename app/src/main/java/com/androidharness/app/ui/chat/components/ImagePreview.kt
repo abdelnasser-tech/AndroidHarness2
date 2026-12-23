@@ -2,7 +2,7 @@ package com.androidharness.app.ui.chat.components
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -41,7 +41,6 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -190,10 +189,11 @@ private fun GalleryTile(
     Box(
         modifier
             .background(scheme.surfaceContainerHigh)
-            .combinedClickable(onClick = { onOpen(index) }, onLongClick = {
+            .messageLongPress {
                 haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                 menuOpen = true
-            }),
+            }
+            .clickable(onClick = { onOpen(index) }),
         contentAlignment = Alignment.Center,
     ) {
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
