@@ -68,6 +68,7 @@ data class RunRequestInfo(
     val firstTokenThresholdMs: Long? = null,
     val streamGapThresholdMs: Long? = null,
     val keySlot: Int? = null,
+    val capabilitySummary: String = "",
 )
 
 data class ToolProgressInfo(
@@ -150,6 +151,7 @@ data class RunActivity(
     val partialThinkingChars: Int = 0,
     val partialToolCalls: Int = 0,
     val keySlot: Int? = null,
+    val capabilitySummary: String? = null,
     val networkRollbackState: String? = null,
     val timeline: List<RunTimelineEvent> = emptyList(),
     val problemObserved: Boolean = false,
@@ -252,6 +254,7 @@ data class RunActivity(
         stuckAfterMs = info.firstTokenThresholdMs?.let { minOf(it, 60_000L) },
         expectedWaitUntil = null,
         keySlot = info.keySlot ?: keySlot,
+        capabilitySummary = info.capabilitySummary.takeIf { it.isNotBlank() }?.let(::sanitizeLabel) ?: capabilitySummary,
         hardTimeoutAt = info.firstTokenThresholdMs?.takeIf { it < StreamRetrier.NO_STALL_LIMIT_MS / 2 }?.let { now + it },
     ).record(now, "request sent", "${info.requestClass} ${info.model} ${info.wire} ${sanitizeHost(info.endpointHost) ?: "host unknown"} attempt ${info.attempt}")
 
@@ -571,6 +574,7 @@ data class RunActivity(
         add("Model", model)
         add("Wire", wire)
         add("Endpoint host", endpointHost)
+        add("Capabilities", capabilitySummary)
         add("Attempt", if (attempt > 0) attempt else null)
         add("Retry count", retryCount)
         add("Key slot", keySlot?.plus(1))

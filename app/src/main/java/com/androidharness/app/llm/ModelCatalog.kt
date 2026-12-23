@@ -39,6 +39,9 @@ data class ModelEntry(
     /** Explicit catalog metadata only. Null means this connection did not report it. */
     val tools: Boolean? = null,
     val imageInput: Boolean? = null,
+    val audioInput: Boolean? = null,
+    val fileInput: Boolean? = null,
+    val outputModalities: List<String>? = null,
     /**
      * Set by catalog auto-sync when the provider listing no longer reports
      * this model. The entry is kept, never silently deleted, so configured
@@ -75,6 +78,15 @@ fun reasoningCapable(modelId: String): Boolean {
  * Family-based vision-capability heuristic.
  * Returns false for models known to reject multimodal/image input payloads.
  */
+/** Strict known-vision family hint. Unknown models are unknown, not vision by default. */
+fun visionFamilyHint(modelId: String): Boolean {
+    val m = modelId.lowercase()
+    if (Regex("deepseek-v[0-9.]+-pro").containsMatchIn(m)) return false
+    return listOf("muse-ember", "-vl", "vision", "omni", "4o", "gemini", "claude", "gpt-4-turbo", "gpt-5",
+        "llama-3.2-11b", "llama-3.2-90b", "llama-4", "qwen2.5-vl", "qwen-2.5-vl", "deepseek-v4-flash",
+        "deepseek-v4.1-flash", "pixtral", "llava", "internvl", "molmo").any { it in m }
+}
+
 fun visionCapable(modelId: String): Boolean {
     val m = modelId.lowercase()
     if (m.contains("-vl") || m.contains("vision") || m.contains("omni") || m.contains("4o") ||
@@ -203,7 +215,9 @@ object ModelCatalog {
                     ModelEntry(id, reasoning, ctx,
                         reasoningEfforts = efforts, defaultReasoningEffort = defaultEffort,
                         reasoningReported = efforts != null,
-                        tools = reportedTools(obj), imageInput = reportedImageInput(obj))
+                        tools = reportedTools(obj), imageInput = reportedImageInput(obj),
+                        audioInput = reportedModality(obj, "audio"), fileInput = reportedModality(obj, "file"),
+                        outputModalities = reportedOutputModalities(obj))
                 } ?: emptyList()
 
             ProviderType.GEMINI ->
@@ -242,6 +256,18 @@ object ModelCatalog {
         (obj["architecture"] as? JsonObject)?.get("input_modalities"),
     )
 
+    internal fun reportedModality(obj: JsonObject, name: String): Boolean? = modalityPresent(
+        (obj["architecture"] as? JsonObject)?.get("input_modalities"), name)
+    internal fun reportedOutputModalities(obj: JsonObject): List<String>? {
+        val values = ((obj["architecture"] as? JsonObject)?.get("output_modalities") as? JsonArray) ?: return null
+        if (values.any { it !is JsonPrimitive || !it.isString }) return null
+        return values.mapNotNull { (it as JsonPrimitive).contentOrNull }.takeIf { it.isNotEmpty() }
+    }
+    internal fun modalityPresent(value: JsonElement?, name: String): Boolean? {
+        val modalities = value as? JsonArray ?: return null
+        if (modalities.any { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content == name }) return true
+        return false.takeIf { modalities.all { it is JsonPrimitive && it.isString } }
+    }
     internal fun inputImages(value: JsonElement?): Boolean? {
         val modalities = value as? JsonArray ?: return null
         if (modalities.any { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content == "image" }) return true

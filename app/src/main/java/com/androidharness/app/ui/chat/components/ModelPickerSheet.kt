@@ -475,6 +475,10 @@ private fun ModelCapabilityLabels(capabilities: ModelCapabilities) {
         Label(if (inferred) uiContext.getString(R.string.ui_thinking_unconfirmed) else uiContext.getString(R.string.ui_thinking_2), painterResource(R.drawable.ic_brain), capabilities.thinking)
         Label(uiContext.getString(R.string.ui_tools), rememberVectorPainter(Icons.Outlined.Build), capabilities.tools)
         Label(uiContext.getString(R.string.ui_images), rememberVectorPainter(Icons.Outlined.Image), capabilities.images)
+        if (!capabilities.modelType.chatLike) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Icon(Icons.Outlined.Info, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.error)
+            Text(capabilities.modelType.label + " · not a normal chat model", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+        }
     }
 }
 
@@ -496,7 +500,9 @@ private fun ModelDetailsDialog(entry: ModelEntry, provider: ProviderConfig, onDi
     AlertDialog(onDismissRequest = onDismiss, title = { Text(entry.displayName ?: entry.id) }, text = {
         Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(provider.name, style = MaterialTheme.typography.bodyMedium)
-            listOf(uiContext.getString(R.string.ui_thinking_2) to capabilities.thinking, uiContext.getString(R.string.ui_tools) to capabilities.tools, uiContext.getString(R.string.ui_images) to capabilities.images).forEach { (label, value) ->
+            Text("Type: " + capabilities.modelType.label + if (capabilities.modelType.chatLike) "" else " (not a normal chat model)", style = MaterialTheme.typography.bodyMedium)
+            capabilities.contextTokens?.let { Text("Context: $it tokens", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            listOf(uiContext.getString(R.string.ui_thinking_2) to capabilities.thinking, uiContext.getString(R.string.ui_tools) to capabilities.tools, uiContext.getString(R.string.ui_images) to capabilities.images, "Audio" to capabilities.audio, "Files" to capabilities.files).forEach { (label, value) ->
                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(label, style = MaterialTheme.typography.labelLarge)
                     Text(value.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

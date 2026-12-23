@@ -1,22 +1,111 @@
 package com.androidharness.app.llm
 
-/** A badge is presentation metadata, never a runtime permission or a promise of working tools. */
-data class ModelCapabilities(val thinking: Capability, val tools: Capability, val images: Capability) {
+/**
+ * One capability manifest for picker badges, runtime routing, model
+ * self-awareness and run diagnostics. A badge is not a promise: every
+ * capability keeps whether it is confirmed by this connection, listed in
+ * the directory, set by the user, only a family hint, or unknown.
+ */
+data class ModelCapabilities(
+    val thinking: Capability,
+    val tools: Capability,
+    val images: Capability,
+    val audio: Capability = Capability(null, Source.UNKNOWN),
+    val files: Capability = Capability(null, Source.UNKNOWN),
+    val contextTokens: Long? = null,
+    val modelType: ModelType = ModelType.CHAT,
+    val modelId: String = "",
+    val providerName: String = "",
+    val wire: String = "",
+) {
     enum class Source { PROVIDER, DIRECTORY, CUSTOM, FAMILY, UNKNOWN }
+    enum class State { CONFIRMED, UNCONFIRMED, UNSUPPORTED, UNKNOWN }
+    enum class ModelType(val label: String, val chatLike: Boolean) {
+        CHAT("Chat", true),
+        EMBEDDING("Embedding", false),
+        RETRIEVER("Retriever", false),
+        RERANKER("Reranker", false),
+        IMAGE_GENERATION("Image generation", false),
+        AUDIO("Audio", false),
+        MODERATION("Moderation", false),
+    }
     data class Capability(val supported: Boolean?, val source: Source) {
+        val state: State get() = when {
+            supported == false -> State.UNSUPPORTED
+            supported == true && source in setOf(Source.PROVIDER, Source.CUSTOM) -> State.CONFIRMED
+            supported == true -> State.UNCONFIRMED
+            else -> State.UNKNOWN
+        }
         val description: String get() = when (source) {
-            Source.PROVIDER -> if (supported == true) "Reported by this provider" else "Reported as unsupported by this provider"
+            Source.PROVIDER -> if (supported == true) "Confirmed by this provider" else "Reported as unsupported by this provider"
             Source.DIRECTORY -> if (supported == true) "Listed in the model directory; this connection has not confirmed it" else "Listed as unsupported in the model directory"
             Source.CUSTOM -> if (supported == true) "Set by you for this custom model" else "Marked as unsupported for this custom model"
             Source.FAMILY -> "Unconfirmed model-family hint"
             Source.UNKNOWN -> "Not reported"
         }
+        fun stateLabel(): String = when (state) {
+            State.CONFIRMED -> "confirmed"
+            State.UNCONFIRMED -> "unconfirmed"
+            State.UNSUPPORTED -> "unsupported"
+            State.UNKNOWN -> "unknown"
+        }
     }
-    companion object {
-        fun of(entry: ModelEntry, provider: ProviderConfig): ModelCapabilities = of(entry, provider.type,
-            ModelsDev.entry(ModelsDev.providerKeyFor(provider.baseUrl), entry.id))
 
-        internal fun of(entry: ModelEntry, type: ProviderType?, directory: ModelsDev.Entry?): ModelCapabilities {
+    /** Native image blocks only when confirmed, directory-listed, or a known vision family. Unknown never pretends. */
+    val nativeImages: Boolean get() = images.supported == true
+    val imageRouting: String get() = when (images.state) {
+        State.CONFIRMED -> "native image blocks, directly visible, no file or text read needed"
+        State.UNCONFIRMED -> "native image blocks attempted from unconfirmed metadata; if not visible, use OCR or a vision tool"
+        State.UNSUPPORTED -> "no native images; route attachments through OCR, caption, or a vision tool, or switch model"
+        State.UNKNOWN -> "image support unknown; do not assume the model sees attachments, route through OCR, caption, or a vision tool, or switch model"
+    }
+    val toolsAdvertisedUsable: Boolean get() = tools.state == State.CONFIRMED
+    fun summary(): String = listOf(
+        "type=${modelType.label}",
+        "thinking=${thinking.stateLabel()}",
+        "tools=${tools.stateLabel()}",
+        "images=${images.stateLabel()}",
+        "audio=${audio.stateLabel()}",
+        "files=${files.stateLabel()}",
+        contextTokens?.let { "context=$it" },
+    ).filterNotNull().joinToString(", ")
+    fun promptLine(): String =
+        "Capability manifest for ${modelId.ifBlank { "the selected model" }}" +
+            (if (providerName.isNotBlank()) " via $providerName" else "") +
+            (if (wire.isNotBlank()) " ($wire)" else "") + ": " + summary() + ". " +
+            "Images: $imageRouting. " +
+            when (tools.state) {
+                State.CONFIRMED -> "Tools are confirmed for this connection."
+                State.UNCONFIRMED -> "Tools are unconfirmed for this connection; do not claim they are guaranteed to work."
+                State.UNSUPPORTED -> "Tools are reported unsupported for this connection; do not call tools."
+                State.UNKNOWN -> "Tool support is unknown for this connection; do not claim tools are guaranteed to work."
+            } + " " +
+            when (thinking.state) {
+                State.CONFIRMED -> "Thinking is confirmed."
+                State.UNCONFIRMED -> "Thinking is unconfirmed, not confirmed."
+                State.UNSUPPORTED -> "Thinking is reported unsupported."
+                State.UNKNOWN -> "Thinking support is unknown."
+            } +
+            if (!modelType.chatLike) " This is a ${modelType.label.lowercase()} model, not a normal chat model; warn before using it for chat." else ""
+
+    companion object {
+        fun of(entry: ModelEntry, provider: ProviderConfig): ModelCapabilities = of(
+            entry, provider.type,
+            ModelsDev.entry(ModelsDev.providerKeyFor(provider.baseUrl), entry.id),
+            providerName = provider.name,
+        )
+
+        fun of(config: ProviderConfig, catalogs: Map<String, List<ModelEntry>>): ModelCapabilities {
+            val entry = catalogs[config.id]?.firstOrNull { it.id == config.model } ?: ModelEntry(config.model)
+            return of(entry, config)
+        }
+
+        internal fun of(
+            entry: ModelEntry,
+            type: ProviderType?,
+            directory: ModelsDev.Entry?,
+            providerName: String = "",
+        ): ModelCapabilities {
             fun reported(value: Boolean?, listed: Boolean?): Capability = when {
                 value != null -> Capability(value, Source.PROVIDER)
                 listed != null -> Capability(listed, Source.DIRECTORY)
@@ -33,7 +122,40 @@ data class ModelCapabilities(val thinking: Capability, val tools: Capability, va
                     else -> Capability(null, Source.UNKNOWN)
                 }
             }
-            return ModelCapabilities(thinking, reported(entry.tools, directory?.tools), reported(entry.imageInput, directory?.imageInput))
+            val images = when {
+                entry.imageInput != null -> Capability(entry.imageInput, Source.PROVIDER)
+                directory?.imageInput != null -> Capability(directory.imageInput, Source.DIRECTORY)
+                visionFamilyHint(entry.id) -> Capability(true, Source.FAMILY)
+                else -> Capability(null, Source.UNKNOWN)
+            }
+            return ModelCapabilities(
+                thinking = thinking,
+                tools = reported(entry.tools, directory?.tools),
+                images = images,
+                audio = reported(entry.audioInput, directory?.audioInput),
+                files = reported(entry.fileInput, directory?.fileInput),
+                contextTokens = entry.contextTokens ?: directory?.contextTokens,
+                modelType = modelType(entry.id, entry.outputModalities, directory?.outputModalities),
+                modelId = entry.id,
+                providerName = providerName,
+                wire = type?.name?.lowercase()?.replace('_', '-') ?: "",
+            )
+        }
+
+        fun modelType(modelId: String, outputModalities: List<String>? = null, directoryOutput: List<String>? = null): ModelType {
+            val id = modelId.lowercase()
+            val outputs = (outputModalities ?: directoryOutput).orEmpty().map { it.lowercase() }
+            return when {
+                "rerank" in id -> ModelType.RERANKER
+                "embed" in id -> ModelType.EMBEDDING
+                "retriev" in id || "nemoretriever" in id -> ModelType.RETRIEVER
+                "moderation" in id -> ModelType.MODERATION
+                Regex("(^|[/_-])(muse-image|dall-e|imagen|flux|stable-diffusion|sdxl|midjourney|ideogram|recraft|image-generation)").containsMatchIn(id) ||
+                    (outputs.isNotEmpty() && "image" in outputs && "text" !in outputs) -> ModelType.IMAGE_GENERATION
+                Regex("(^|[/_-])(whisper|tts|text-to-speech|speech-to-text|transcribe|audio-generation)").containsMatchIn(id) ||
+                    (outputs.isNotEmpty() && "audio" in outputs && "text" !in outputs) -> ModelType.AUDIO
+                else -> ModelType.CHAT
+            }
         }
     }
 }

@@ -69,4 +69,32 @@ class ModelCapabilitiesTest {
         val entry = ModelEntry("new", tools = true, imageInput = false)
         assertEquals(entry, json.decodeFromString<ModelEntry>(json.encodeToString(ModelEntry.serializer(), entry)))
     }
+
+    @Test fun emberConfirmedImagesRouteNativeAndUnknownDoesNotPretend() {
+        val ember = ModelCapabilities.of(
+            ModelEntry("muse-ember-1.1", reasoning = true, contextTokens = 1_000_000, tools = true, imageInput = true),
+            ProviderType.OPENAI_COMPAT, null, providerName = "Meta")
+        assertEquals(ModelCapabilities.State.CONFIRMED, ember.images.state)
+        assertTrue(ember.nativeImages)
+        assertTrue(ember.promptLine().contains("directly visible"))
+        assertTrue(ember.toolsAdvertisedUsable)
+        val unknown = ModelCapabilities.of(ModelEntry("prime-intellect/intellect-4:free", reasoning = true, tools = true),
+            ProviderType.OPENAI_COMPAT, null)
+        assertEquals(ModelCapabilities.State.UNKNOWN, unknown.images.state)
+        assertFalse(unknown.nativeImages)
+        assertTrue(unknown.imageRouting.contains("do not assume"))
+    }
+
+    @Test fun nonChatTypesAndUnconfirmedThinkingStayLabeled() {
+        assertEquals(ModelCapabilities.ModelType.EMBEDDING,
+            ModelCapabilities.modelType("llama-3.2-nv-embedqa-1b"))
+        assertEquals(ModelCapabilities.ModelType.RETRIEVER,
+            ModelCapabilities.modelType("llama-3.2-nemoretriever-1b-vlm"))
+        assertEquals(ModelCapabilities.ModelType.IMAGE_GENERATION,
+            ModelCapabilities.modelType("muse-image-2.0"))
+        val hint = ModelCapabilities.of(ModelEntry("deepseek-r1"), ProviderType.OPENAI_COMPAT, null)
+        assertEquals(ModelCapabilities.State.UNCONFIRMED, hint.thinking.state)
+        assertTrue(hint.promptLine().contains("Thinking is unconfirmed, not confirmed"))
+        assertFalse(hint.toolsAdvertisedUsable)
+    }
 }

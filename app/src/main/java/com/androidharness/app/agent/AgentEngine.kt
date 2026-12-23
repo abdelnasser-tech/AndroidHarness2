@@ -1187,6 +1187,7 @@ class AgentEngine(
                         firstTokenThresholdMs = if (recoveryEnabled) recoveryFirst else firstOutputWindow,
                         streamGapThresholdMs = if (recoveryEnabled) recoveryGap else stallWindow,
                         keySlot = attemptKeySlot,
+                        capabilitySummary = com.androidharness.app.llm.ModelCapabilities.of(config, requestOptions.modelCatalogs).summary(),
                     )))
                 },
                 hasOutput = { responseStarted || text.isNotEmpty() || thinking.isNotEmpty() || calls.isNotEmpty() },
@@ -1698,8 +1699,8 @@ class AgentEngine(
                 ?.forBudget(scopedSearch?.budget())
         } else null
         // The provider's catalog knows best in both modes; the name heuristic only fills in when it is silent.
-        val imageCapable = options.modelCatalogs[config.id]?.firstOrNull { it.id == config.model }?.imageInput
-            ?: com.androidharness.app.llm.visionCapable(config.model)
+        val capabilities = com.androidharness.app.llm.ModelCapabilities.of(config, options.modelCatalogs)
+        val imageCapable = capabilities.nativeImages
         val chatHistory = if (agentContextEnabled) history else com.androidharness.app.local.LocalChatCodec.plainChatMessages(history)
         // Resolve first; delivery status is reconciled with the actual request bytes below.
         val resolvedHistory = chatHistory.map { it.withImagesResolved() }
@@ -2176,6 +2177,7 @@ class AgentEngine(
             "environment" to runtimeEnvironment(workspace, sessionId, mode, effectiveMode, tools, conversation.isChat),
             "deferred-tools" to (snapshot?.index ?: ""),
             "identity" to (modelIdentity(config, options.modelCatalogs) +
+                "\n" + com.androidharness.app.llm.ModelCapabilities.of(config, options.modelCatalogs).promptLine() + "\n" +
                 (if (!settings.subagentsEnabled) "\nSubagents are turned off by the user: task and subagent tools cannot run. Explore and do the work yourself, and do not offer to delegate.\n" else "") +
                 (if (settings.autoContinueQuestions) "\nQuestions auto-continue: if nobody answers ask_user within 5 minutes the app continues with the recommended option.\n" else "") +
                 searchConfiguration?.let { "\n## Current web research configuration\n$it\n" }.orEmpty()),
@@ -2214,6 +2216,10 @@ class AgentEngine(
         val blockedTools = buildMap {
             putAll(snapshot?.blockedTools.orEmpty())
             putAll(settingsBlockedTools(settings))
+            val capabilityManifest = com.androidharness.app.llm.ModelCapabilities.of(config, options.modelCatalogs)
+            if (capabilityManifest.tools.state == com.androidharness.app.llm.ModelCapabilities.State.UNSUPPORTED) {
+                tools.forEach { put(it.name, "Tools are reported unsupported for ${config.model} on this connection, so ${it.name} cannot run. Switch to a model with confirmed tool support.") }
+            }
             snapshot?.blockedTools?.keys?.forEach { name ->
                 val tool = runRegistry.get(name)
                 if (tool != null && (runContext.denies(tool) ||

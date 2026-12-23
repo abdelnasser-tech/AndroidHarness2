@@ -75,6 +75,9 @@ object ModelsDev {
         val tools: Boolean? = null,
         val imageInput: Boolean? = null,
         val outputTokens: Int? = null,
+        val audioInput: Boolean? = null,
+        val fileInput: Boolean? = null,
+        val outputModalities: List<String>? = null,
         val budgetMin: Int? = null,
     )
 
@@ -412,9 +415,15 @@ object ModelsDev {
                     CachePrices(it, explicitRate("cache_read"), explicitRate("cache_write"), explicitRate("output"))
                 }
                 val tools = (obj["tool_call"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
-                val images = ModelCatalog.inputImages((obj["modalities"] as? JsonObject)?.get("input"))
+                val modalities = obj["modalities"] as? JsonObject
+                val images = ModelCatalog.inputImages(modalities?.get("input"))
+                val audio = ModelCatalog.modalityPresent(modalities?.get("input"), "audio")
+                val files = ModelCatalog.modalityPresent(modalities?.get("input"), "file")
+                val outputModalities = (modalities?.get("output") as? kotlinx.serialization.json.JsonArray)
+                    ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull }
+                    ?.takeIf { it.isNotEmpty() }
                 val output = obj["limit"]?.jsonObject?.get("output")?.jsonPrimitive?.intOrNull?.takeIf { it > 0 }
-                models[modelId] = Entry(reasoning, effort, budget, budgetMax, toggle, ctx, cost, cachePrices, tools, images, output, budgetMin)
+                models[modelId] = Entry(reasoning, effort, budget, budgetMax, toggle, ctx, cost, cachePrices, tools, images, output, budgetMin, audio, files, outputModalities)
             }
             entriesMap[providerId] = models
             providersList += ProviderInfo(
