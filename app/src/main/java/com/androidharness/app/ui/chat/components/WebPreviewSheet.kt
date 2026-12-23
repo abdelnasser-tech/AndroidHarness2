@@ -785,6 +785,11 @@ private fun WebPageView(
                     workspace?.let { browserController?.prepareWorkspacePreview(relative, it) }
                     currentUrl = BrowserController.localFileUrl(relative) + BrowserController.splitLocalTarget(t).second
                     view.post {
+                        // Untrusted repo HTML: no network loads (fetch/XHR/
+                        // WebSocket/beacon exfiltration). Workspace assets
+                        // are served locally by interception; see
+                        // WorkspacePreviewPolicy.
+                        view.settings.blockNetworkLoads = true
                         view.loadUrl(currentUrl)
                     }
                 } else if (workspace == null) {
@@ -795,9 +800,12 @@ private fun WebPageView(
                     errorMessage = "File '$t' not found in active workspace."
                 }
             } else {
+                // Explicit remote/dev-server target: full network, as before.
+                browserController?.prepareRemotePreview()
                 val norm = LocalPortProbe.normalizeLocalUrl(t)
                 currentUrl = norm
                 view.post {
+                    view.settings.blockNetworkLoads = false
                     view.loadUrl(norm)
                 }
             }
@@ -1109,6 +1117,8 @@ private fun WebPageView(
                             }
 
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                view?.settings?.blockNetworkLoads =
+                                    com.androidharness.app.browser.WorkspacePreviewPolicy.isWorkspaceOrigin(url)
                                 isLoading = true
                                 // The agent waits on these for the navigation it
                                 // triggered; this client is not the controller's,
@@ -1144,6 +1154,20 @@ private fun WebPageView(
                                 }
                             }
 
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                            ): Boolean {
+                                // A workspace page cannot navigate itself
+                                // off-origin (link/form/location exfiltration
+                                // in the target URL). Explicit loads through
+                                // the hub/agent use loadUrl and bypass this.
+                                val target = request?.url?.toString()
+                                return browserController?.shouldBlockNavigation(view?.url, target)
+                                    ?: com.androidharness.app.browser.WorkspacePreviewPolicy
+                                        .shouldBlockNavigation(view?.url, target)
+                            }
+
                             override fun shouldInterceptRequest(
                                 view: WebView?,
                                 request: WebResourceRequest?,
@@ -1176,9 +1200,27 @@ private fun WebPageView(
                                         }
                                         val stream = node.openInputStream()
                                         if (stream != null) {
-                                            return WebResourceResponse(mime, "UTF-8", stream)
+                                            return WebResourceResponse(
+                                                mime, "UTF-8", 200, "OK",
+                                                mapOf(
+                                                    "Content-Security-Policy" to
+                                                        com.androidharness.app.browser.WorkspacePreviewPolicy.CONTENT_SECURITY_POLICY,
+                                                    "Cache-Control" to "no-store",
+                                                ),
+                                                stream,
+                                            )
                                         }
                                     }
+                                }
+                                // Workspace page: deny every non-workspace
+                                // load not served locally above (including
+                                // localhost ports that are not workspace
+                                // files). Remote/dev pages fall through.
+                                browserController?.interceptRequest(view?.url, uri)?.let { return it }
+                                if (com.androidharness.app.browser.WorkspacePreviewPolicy
+                                        .shouldBlockRequest(view?.url, uri.toString())
+                                ) {
+                                    return com.androidharness.app.browser.WorkspacePreviewPolicy.blockedResponse()
                                 }
                                 return super.shouldInterceptRequest(view, request)
                             }
