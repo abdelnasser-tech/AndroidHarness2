@@ -11,6 +11,10 @@ import java.security.MessageDigest
 import java.util.Base64
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.coroutineContext
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
 
 data class ResolvedPluginDownload(val origin: PluginOrigin, val revision: String, val url: String,
     val integrity: String? = null, val headers: Map<String, String> = emptyMap())
@@ -32,15 +36,41 @@ class PluginDownloads(
         .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS).readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
         // A slow-drip source resets the read timeout forever; the whole
         // call is bounded so an update pass cannot hang on it.
-        .callTimeout(10, java.util.concurrent.TimeUnit.MINUTES).build()
+        .callTimeout(10, java.util.concurrent.TimeUnit.MINUTES)
+        .eventListenerFactory { call ->
+            val tracker = call.request().tag(PluginUpdateTracker::class.java)
+            val host = call.request().url.host
+            object : EventListener() {
+                override fun dnsStart(call: Call, domainName: String) { tracker?.network("dnsStart", host) }
+                override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<InetAddress>) {
+                    tracker?.network("dnsEnd", host)
+                }
+                override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+                    tracker?.network("tcpConnectStart", host)
+                }
+                override fun secureConnectStart(call: Call) { tracker?.network("tlsStart", host) }
+                override fun secureConnectEnd(call: Call, handshake: Handshake?) { tracker?.network("tlsEnd", host) }
+                override fun connectEnd(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?) {
+                    tracker?.network("tcpConnectEnd", host)
+                }
+                override fun responseHeadersStart(call: Call) { tracker?.network("headersStart", host) }
+                override fun responseHeadersEnd(call: Call, response: Response) { tracker?.network("headersEnd", host) }
+                override fun callFailed(call: Call, ioe: IOException) {
+                    tracker?.network("callFailed:${ioe.javaClass.simpleName}", host)
+                }
+            }
+        }
+        .build()
 
     private fun checked(url: String): HttpUrl = url.toHttpUrl().also {
         require(it.scheme == "https" || allowLocalHttp && it.host == "127.0.0.1") { "Plugin downloads require HTTPS." }
         require(it.username.isEmpty() && it.password.isEmpty()) { "Do not include credentials in plugin URLs." }
     }
-    private suspend fun <T> request(url: String, headers: Map<String, String> = emptyMap(), read: (Response) -> T): T =
-        suspendCancellableCoroutine { continuation ->
+    private suspend fun <T> request(url: String, headers: Map<String, String> = emptyMap(), read: (Response) -> T): T {
+        val tracker = coroutineContext[PluginUpdateContext]?.tracker
+        return suspendCancellableCoroutine { continuation ->
             val request = Request.Builder().url(checked(url)).header("User-Agent", "AndroidHarness-Plugins")
+            tracker?.let { request.tag(PluginUpdateTracker::class.java, it) }
             headers.forEach { (key, value) -> request.header(key, value) }
             val call = client.newCall(request.build())
             continuation.invokeOnCancellation { call.cancel() }
@@ -59,6 +89,7 @@ class PluginDownloads(
                 }
             })
         }
+    }
     /** Why GitHub refused, when the refusal is its rate limit rather than a missing or private repository. */
     private fun rateLimit(response: Response): String? {
         if (response.code != 403 && response.code != 429) return null
@@ -77,7 +108,32 @@ class PluginDownloads(
         val bytes = requireNotNull(response.body).byteStream().use { PluginArchives.readLimited(it, 256L * 1024 * 1024) }
         Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject
     }
-    suspend fun resolve(origin: PluginOrigin): ResolvedPluginDownload = when (origin.kind) {
+    /**
+     * Lightweight remote-revision check before any download. GitHub signed-out
+     * uses git info/refs, signed-in uses the commit API, npm uses version
+     * metadata. Bounded separately so a DNS/connect hang during the check
+     * cannot consume the whole 10-minute update budget.
+     */
+    suspend fun resolveRevision(origin: PluginOrigin): ResolvedPluginDownload {
+        coroutineContext[PluginUpdateContext]?.tracker?.phase(
+            "checking remote revision",
+            "lightweight revision check ${pluginSourceHost(origin) ?: "host unknown"}",
+        )
+        return try {
+            kotlinx.coroutines.withTimeout(45_000) { resolve(origin) }
+        } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+            throw IllegalStateException(
+                "Remote revision check timed out after 45 seconds from " +
+                    "${pluginSourceHost(origin) ?: "source host unknown"}; no download was started.",
+                e,
+            )
+        }
+    }
+
+    suspend fun resolve(origin: PluginOrigin): ResolvedPluginDownload {
+        coroutineContext[PluginUpdateContext]?.tracker?.phase(
+            "resolving source", "resolve ${origin.kind} ${pluginSourceHost(origin) ?: "host unknown"}")
+        return when (origin.kind) {
         "npm" -> {
             val (name, requestedVersion) = npmTarget(origin.target)
             val version = origin.ref.ifBlank { requestedVersion }.also { npmTarget("$name@$it") }
@@ -112,6 +168,7 @@ class PluginDownloads(
         "url" -> ResolvedPluginDownload(origin, origin.target, checked(origin.target).toString())
         "git" -> resolveGit(origin)
         else -> error("Choose npm, GitHub or a local plugin bundle.")
+        }
     }
     private fun codeload(repo: String, sha: String) =
         checked(githubCodeload).newBuilder().addPathSegments(repo).addPathSegment("zip").addPathSegment(sha).build().toString()
@@ -222,15 +279,23 @@ class PluginDownloads(
         catch (e: IllegalStateException) { throw IllegalStateException("${source.repo} has no readable .claude-plugin/marketplace.json.", e) }
     }
     suspend fun download(resolved: ResolvedPluginDownload, destination: File, progress: (Long, Long?) -> Unit = { _, _ -> }) {
+        val tracker = coroutineContext[PluginUpdateContext]?.tracker
+        tracker?.phase("downloading", "download ${sanitizeUpdateHost(resolved.url) ?: "host unknown"}")
         request(resolved.url, resolved.headers) { response ->
             val body = requireNotNull(response.body)
             val total = body.contentLength().takeIf { it >= 0 }
             require(total == null || total <= PluginArchives.MAX_DOWNLOAD) { "Plugin download is larger than ${PluginArchives.MAX_DOWNLOAD shr 30} GiB." }
             body.byteStream().use { input -> destination.outputStream().use { out ->
-                PluginArchives.copyLimited(input, out, PluginArchives.MAX_DOWNLOAD) { progress(it, total) }
+                PluginArchives.copyLimited(input, out, PluginArchives.MAX_DOWNLOAD) {
+                    tracker?.progress("downloading", it, total, "download progress")
+                    progress(it, total)
+                }
             } }
         }
-        resolved.integrity?.let { verifyIntegrity(destination, it) }
+        resolved.integrity?.let {
+            tracker?.phase("verifying download", "integrity check")
+            verifyIntegrity(destination, it)
+        }
     }
     /** Any npm package can be checked; plugin, skill and MCP keywords rank first. */
     suspend fun searchNpm(query: String, page: Int = 0): List<PluginListing> {

@@ -220,6 +220,8 @@ data class ChatUiState(
     val catalogs: Map<String, List<com.androidharness.app.llm.ModelEntry>> = emptyMap(),
     /** Precomputed human-readable activity line (computed in the ViewModel, never in composition). */
     val currentAction: String? = null,
+    val runActivity: com.androidharness.app.agent.RunActivity? = null,
+    val stallReport: com.androidharness.app.agent.RunActivity? = null,
     val retryStatus: String? = null,
     val pendingEnvironment: com.androidharness.app.agent.EnvironmentRequest? = null,
     val envState: com.androidharness.app.data.env.EnvState =
@@ -750,6 +752,8 @@ class ChatViewModel(
                 thinkingTiming = if (committed) st.thinkingTiming.stop(com.androidharness.app.agent.ThinkingTiming.now()) else live.thinkingTiming,
                 reasoningTokens = if (committed) st.reasoningTokens else live.reasoningTokens,
                 turnStartedAt = live.turnStartedAt,
+                runActivity = live.activity,
+                stallReport = live.stallReport,
                 retryStatus = live.retryStatus,
                 queuedMessage = live.queuedMessage,
                 pendingPlan = live.pendingPlan,
@@ -841,6 +845,7 @@ class ChatViewModel(
      * Computed once per state emission, not per recomposition.
      */
     private fun ChatUiState.computeCurrentAction(): String? = when {
+        runActivity != null && busy -> runActivity.compactLine(System.currentTimeMillis())
         // The compaction banner is the status row while it runs; a
         // second Writing or Working line under it is duplicate noise.
         compactionNote != null -> null

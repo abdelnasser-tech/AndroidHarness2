@@ -705,6 +705,7 @@ class AppContainer(val appContext: Context) {
         chatBackup.onChatCopied = { from, to -> engine.copyPrefixSnapshots(from, to) }
         runManager.cacheKeepaliveCancel = { reason, sessionId -> cacheKeepalive.cancel(reason, sessionId) }
         engine.cacheKeepaliveDiagnostic = cacheKeepalive::diagnosticDetail
+        engine.activityEventSink = runManager::handleActivityEvent
         runCatching { cacheKeepalive.recoverOnForeground() }
         runManager.cacheKeepaliveSchedule = { sessionId, config, inputTokens ->
             cacheKeepalive.scheduleAfterMainTurn(sessionId, config, inputTokens)

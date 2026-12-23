@@ -30,6 +30,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -109,6 +111,7 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
     var editing by remember { mutableStateOf<Pair<InstalledPlugin, List<PluginSetting>>?>(null) }
     var settingCounts by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     val failed = stringResource(R.string.pm_failed)
+    val clipboard = LocalClipboardManager.current
 
     LaunchedEffect(manager, revision) {
         loading = true
@@ -193,6 +196,8 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                 }
                 if (result.updated.isNotEmpty())
                     notice = container.appContext.getString(R.string.pm_auto_updated, result.updated.joinToString(", "))
+                else if (result.unchanged.isNotEmpty())
+                    notice = "Up to date: " + result.unchanged.joinToString(", ")
                 if (result.failures.isNotEmpty())
                     error = result.failures.joinToString("\n") { "${it.first}: ${it.second}" }
                 installed = withContext(Dispatchers.IO) { runCatching { manager.store.list() }.getOrDefault(installed) }
@@ -223,6 +228,10 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
         operation = scope.launch {
             try { block() }
             catch (e: CancellationException) { throw e }
+            catch (e: PluginUpToDate) {
+                notice = e.message
+                installed = withContext(Dispatchers.IO) { runCatching { manager.store.list() }.getOrDefault(installed) }
+            }
             catch (e: MarketplaceChoices) { choices = e.listings }
             catch (e: InstallerNeeded) { installer = PluginRequest.RunInstaller(e.command, "", e.message.orEmpty()) }
             catch (e: Exception) { error = e.message ?: failed }
@@ -330,6 +339,8 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                                 notice = container.appContext.getString(R.string.pm_update_running)
                                             if (result.updated.isNotEmpty())
                                                 notice = container.appContext.getString(R.string.pm_auto_updated, result.updated.joinToString(", "))
+                                            else if (result.unchanged.isNotEmpty())
+                                                notice = "Up to date: " + result.unchanged.joinToString(", ")
                                             if (result.failures.isNotEmpty())
                                                 error = result.failures.joinToString("\n") { "${it.first}: ${it.second}" }
                                             installed = withContext(Dispatchers.IO) { runCatching { manager.store.list() }.getOrDefault(installed) }
@@ -460,11 +471,27 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                         .format(java.util.Date(nextAt)) else "now"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.error,
-                                    maxLines = 4, overflow = TextOverflow.Ellipsis)
+                                    maxLines = 8, overflow = TextOverflow.Ellipsis)
+                                if (record.lastUpdateDiagnostics.isNotBlank()) {
+                                    TextButton(onClick = {
+                                        clipboard.setText(AnnotatedString(record.lastUpdateDiagnostics))
+                                        notice = "Update diagnostics copied."
+                                    }) { Text(stringResource(R.string.pm_copy_update_diagnostics)) }
+                                }
                             }
                             if (record.description.isNotBlank()) Text(if (record.origin.kind == "builtin") starterDescription(record.name) else record.description,
                                 style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
                             Text(pluginOriginLabel(record.origin), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (record.origin.kind in PluginAutoUpdatePolicy.updatableKinds) {
+                                val nextAt = PluginAutoUpdatePolicy.nextAttemptAt(
+                                    record, System.currentTimeMillis(), 60 * 60 * 1000L)
+                                PluginAutoUpdatePolicy.updateStatusLines(record, nextAt)
+                                    .filter { it.first in setOf("Remote revision", "Last checked", "Last update result", "Next retry") }
+                                    .forEach { (name, value) ->
+                                        Text("$name: $value", style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                            }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(onClick = { scope.launch {
                                     try { details = record to withContext(Dispatchers.IO) { manager.store.contents(record) } }
@@ -698,7 +725,24 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(record.version, style = MaterialTheme.typography.labelLarge)
             Text(pluginOriginLabel(record.origin), style = MaterialTheme.typography.bodyMedium)
-            Text(record.revision, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            val nextAt = PluginAutoUpdatePolicy.nextAttemptAt(
+                record, System.currentTimeMillis(), 60 * 60 * 1000L)
+            PluginAutoUpdatePolicy.updateStatusLines(record, nextAt).forEach { (name, value) ->
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(name, style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(value, style = MaterialTheme.typography.bodySmall,
+                        fontFamily = if (name.contains("revision")) FontFamily.Monospace else FontFamily.Default)
+                }
+            }
+            if (record.lastUpdateDiagnostics.isNotBlank()) {
+                val clipboard = LocalClipboardManager.current
+                var copied by remember(record.lastUpdateDiagnostics) { mutableStateOf(false) }
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(record.lastUpdateDiagnostics))
+                    copied = true
+                }) { Text(if (copied) "Copied" else stringResource(R.string.pm_copy_update_diagnostics)) }
+            }
             PluginContentsView(contents)
             if (contents.tools.isNotEmpty()) PluginToolsStatus(contents.tools, record.tools, toolProgress, enabled = !busy) { tool ->
                 busy = true; error = null; toolProgress = tool.name to PluginProgress()

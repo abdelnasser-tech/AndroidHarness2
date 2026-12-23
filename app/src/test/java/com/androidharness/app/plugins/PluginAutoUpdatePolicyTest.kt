@@ -127,6 +127,26 @@ class PluginAutoUpdatePolicyTest {
         assertEquals("rea", unpinned.name)
     }
 
+    @Test fun sameRevisionShortCircuitsAndDetailsFieldsAreComplete() {
+        val sha = "719bc4d770751e89b8937629f83a2f87bcdef070"
+        assertTrue(PluginAutoUpdatePolicy.sameRevision(sha, sha))
+        assertFalse(PluginAutoUpdatePolicy.sameRevision(sha, sha.dropLast(1) + "1"))
+        assertFalse(PluginAutoUpdatePolicy.sameRevision("", sha))
+        val academy = record("academy-guide", checkedAt = 1_000_000L).copy(
+            version = "0.0.0", revision = sha, remoteRevision = sha,
+            lastUpdateAttemptAt = 1_000_000L, lastUpdateResult = "up to date",
+            lastUpdatePhase = "checking remote revision",
+        )
+        val lines = PluginAutoUpdatePolicy.updateStatusLines(academy, 2_000_000L).toMap()
+        assertEquals(sha, lines["Installed revision"])
+        assertEquals(sha, lines["Remote revision"])
+        assertTrue(lines["Last checked"]!!.isNotBlank())
+        assertTrue(lines["Last update attempt"]!!.isNotBlank())
+        assertEquals("up to date", lines["Last update result"])
+        assertEquals("checking remote revision", lines["Last update phase"])
+        assertTrue(lines["Next retry"]!!.isNotBlank())
+    }
+
     @Test fun branchTrackedPromptUpdateAndNextAttempt() {
         val every = 6 * 60 * 60 * 1000L
         val rea = record("rea", checkedAt = 1_000_000L).copy(

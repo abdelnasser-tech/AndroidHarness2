@@ -77,8 +77,10 @@ class ShellTool(
             }
 
             val piped = ShellPipefail.wrap(command)
-            val res = if (remote != null) remote.run(piped, cwd.path, timeoutSec * 1000, MAX_OUTPUT_CHARS * 2)
-                else router.run(PluginBinPath.prefix(ctx, piped), cwd, timeoutSec * 1000, MAX_OUTPUT_CHARS * 2)
+            ctx.onToolProgress(com.androidharness.app.agent.ToolProgressInfo(
+                if (remote != null) "SSH shell starting" else "Shell starting", processAlive = null))
+            val res = if (remote != null) remote.run(piped, cwd.path, timeoutSec * 1000, MAX_OUTPUT_CHARS * 2, ctx.onToolProgress)
+                else router.run(PluginBinPath.prefix(ctx, piped), cwd, timeoutSec * 1000, MAX_OUTPUT_CHARS * 2, ctx.onToolProgress)
 
             val isSymlink = rawCommand.contains("ln ") && (rawCommand.contains("-s") || rawCommand.contains("--symbolic"))
             val hasSymlinkError = isSymlink && (res.exitCode != 0 || res.rawOutput.contains("Permission denied", true) || res.rawStderr.contains("Permission denied", true) || res.rawOutput.contains("Operation not permitted", true) || res.rawStderr.contains("Operation not permitted", true))

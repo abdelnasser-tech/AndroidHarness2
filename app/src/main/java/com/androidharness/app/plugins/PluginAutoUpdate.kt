@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit
 /** Outcome of one automatic-update pass: what changed, and what failed and why. */
 data class PluginAutoUpdateResult(
     val updated: List<String> = emptyList(),
+    val unchanged: List<String> = emptyList(),
     val failures: List<Pair<String, String>> = emptyList(),
     /** True when another pass held the lock and this pass checked nothing. */
     val skippedBusy: Boolean = false,
@@ -62,6 +63,32 @@ object PluginAutoUpdatePolicy {
      * whose toggle is on: opening the manager updates these promptly
      * instead of waiting out the interval gate.
      */
+    /** Exact revision identity; short labels are display only and never compared. */
+    fun sameRevision(installed: String, remote: String): Boolean =
+        installed.isNotBlank() && remote.isNotBlank() && installed.trim() == remote.trim()
+
+    fun updateStatusLines(record: InstalledPlugin, nextAttemptAt: Long): List<Pair<String, String>> {
+        fun time(at: Long): String = if (at <= 0) "never" else
+            java.text.DateFormat.getDateTimeInstance(
+                java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+                .format(java.util.Date(at))
+        val lines = mutableListOf<Pair<String, String>>()
+        lines += "Installed revision" to record.revision.ifBlank { "unknown" }
+        lines += "Remote revision" to record.remoteRevision.ifBlank { "not checked yet" }
+        lines += "Last checked" to time(record.checkedAt)
+        lines += "Last update attempt" to time(record.lastUpdateAttemptAt)
+        lines += "Last update result" to record.lastUpdateResult.ifBlank { "never attempted" }
+        if (record.lastUpdatePhase.isNotBlank()) lines += "Last update phase" to record.lastUpdatePhase
+        if (record.lastUpdateError.isNotBlank()) lines += "Last update error" to record.lastUpdateError
+        lines += "Next retry" to when {
+            !record.autoUpdate -> "automatic update off"
+            record.origin.kind !in updatableKinds -> "manual only"
+            nextAttemptAt > 0 -> time(nextAttemptAt)
+            else -> "now"
+        }
+        return lines
+    }
+
     /** Short revision label for branch-tracked plugins whose version may not bump. */
     fun shortRevision(revision: String): String =
         if (revision.length >= 12 && revision.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' })

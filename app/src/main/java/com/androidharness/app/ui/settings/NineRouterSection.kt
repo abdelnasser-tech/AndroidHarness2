@@ -13,7 +13,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -96,6 +98,14 @@ internal fun NineRouterPanel(
                             if ('\n' in error) {
                                 TextButton(onClick = { expanded = !expanded }) { Text(stringResource(if (expanded) R.string.nine_router_hide_details else R.string.nine_router_show_details)) }
                                 AnimatedVisibility(expanded) { androidx.compose.foundation.text.selection.SelectionContainer { Text(error.substringAfter('\n'), style = MaterialTheme.typography.bodySmall) } }
+                            }
+                            state.updateDiagnostics?.let { diagnostics ->
+                                val clipboard = LocalClipboardManager.current
+                                var copied by remember(diagnostics) { mutableStateOf(false) }
+                                TextButton(onClick = {
+                                    clipboard.setText(AnnotatedString(diagnostics))
+                                    copied = true
+                                }) { Text(if (copied) "Copied" else "Copy update diagnostics") }
                             }
                         }
                     }

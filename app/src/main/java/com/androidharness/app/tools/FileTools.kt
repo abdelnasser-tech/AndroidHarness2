@@ -135,6 +135,17 @@ class ListDirTool : Tool {
         }
 }
 
+internal object ImageTextReadGuard {
+    private val extensions = setOf("png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "bmp", "avif", "tif", "tiff")
+    fun isImagePath(path: String): Boolean =
+        path.substringBefore('?').substringAfterLast('.', "").lowercase() in extensions
+    fun failure(path: String): String =
+        "Image file, not text: $path is an image, so read_file cannot read it. " +
+            "If this image is attached in the conversation, it is already visible in context and no read is needed. " +
+            "Otherwise call read_image with this path to attach it for vision, or view_image_ocr only for OCR text. " +
+            "Do not retry read_file on this image."
+}
+
 class ReadFileTool : Tool {
     override val name = "read_file"
     override val description =
@@ -163,8 +174,15 @@ class ReadFileTool : Tool {
                     throw ToolFailure("File does not exist: $path")
                 }
                 if (!file.isFile) throw ToolFailure("Not a file: $path")
+                if (ImageTextReadGuard.isImagePath(path)) {
+                    throw ToolFailure(ImageTextReadGuard.failure(path))
+                }
                 if (file.isBinary()) {
-                    throw ToolFailure("Cannot read $path: binary file (not text).")
+                    throw ToolFailure(
+                        "Binary file, not text: $path cannot be read with read_file. " +
+                            "Use file_info or a format-specific tool. If it is an image, call read_image instead. " +
+                            "Do not retry read_file unchanged."
+                    )
                 }
                 if (file.length > 2_000_000 && args["offset"] == null) {
                     throw ToolFailure("File is ${file.length} bytes; use offset/limit to read it in chunks.")

@@ -30,8 +30,10 @@ object ImageWorkspaceNotes {
      * [modelSeesImages] is kept for call-site compatibility and ignored.
      */
     fun note(name: String, path: String, modelSeesImages: Boolean): String =
-        "[Attached image $name is also saved in the workspace at $path. If the image itself is visible to you, read it directly; " +
-            "if it is not, call view_image_ocr with this path to read its text. Use the file itself only to edit, convert or pass it to another tool.]"
+        "[Attached image $name is included directly in this message when its image content is visible to you, and is also saved in the workspace at $path. " +
+            "If you can see the image, use it directly and do not call read_file or another text reader on the workspace copy to view it. " +
+            "If it is not visible, call read_image with this path to attach it for vision, or view_image_ocr only for OCR text. " +
+            "Use the file itself only to edit, convert or pass it to another tool.]"
 
     /**
      * Stable note for an attachment whose bytes are not included in this

@@ -17,6 +17,7 @@
     <string name="pm_empty_hint">"Pazara göz atın veya Ekle\'ye bir npx komutunu, GitHub bağlantısını veya Claude eklenti komutunu yapıştırın."</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
+    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">"%1$s\'yi kaldırın"</string>
     <string name="pm_next_run">"Değişiklikler sonraki Code çalıştırmasına uygulanır. Mevcut çalıştırmalar, yakalanan yapılandırmalarını korur."</string>

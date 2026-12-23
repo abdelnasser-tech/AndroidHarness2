@@ -25,8 +25,10 @@ import kotlin.coroutines.CoroutineContext
  * provider that is still reasoning but sends only pings is not mistaken for
  * a dead one. Nested guards share the signal through [parent].
  */
-internal class StreamActivity(private val parent: StreamActivity?) :
-    AbstractCoroutineContextElement(Key) {
+internal class StreamActivity(
+    private val parent: StreamActivity?,
+    private val onNetworkPhase: ((StreamEvent.NetworkPhase) -> Unit)? = null,
+) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<StreamActivity>
 
     internal val signals = Channel<Unit>(Channel.CONFLATED)
@@ -35,10 +37,19 @@ internal class StreamActivity(private val parent: StreamActivity?) :
         signals.trySend(Unit)
         parent?.touch()
     }
+
+    fun networkPhase(phase: StreamEvent.NetworkPhase) {
+        touch()
+        onNetworkPhase?.invoke(phase)
+        parent?.networkPhase(phase)
+    }
 }
 
 /** Thrown by [stallGuard] when the connection went quiet for the whole window. */
-internal class StreamStalledException(val silentMs: Long) : IOException(stalledMessage(silentMs))
+internal class StreamStalledException(
+    val silentMs: Long,
+    val firstOutput: Boolean = false,
+) : IOException(stalledMessage(silentMs))
 
 internal fun stalledMessage(silentMs: Long): String =
     "Stream stalled - no data received for ${StreamRetrier.formatStall(silentMs)} (timed out)"
@@ -58,15 +69,20 @@ internal fun stalledMessage(silentMs: Long): String =
  * those as output used to drop every reasoning request back to the plain
  * window at t=0.
  */
-internal fun <T> Flow<T>.stallGuard(timeoutMs: Long = StreamRetrier.DEFAULT_STALL_TIMEOUT_MS, firstOutputTimeoutMs: Long = timeoutMs): Flow<T> {
+internal fun <T> Flow<T>.stallGuard(
+    timeoutMs: Long = StreamRetrier.DEFAULT_STALL_TIMEOUT_MS,
+    firstOutputTimeoutMs: Long = timeoutMs,
+    onNetworkPhase: ((StreamEvent.NetworkPhase) -> Unit)? = null,
+): Flow<T> {
     val upstream = this
     return channelFlow {
-        val activity = StreamActivity(currentCoroutineContext()[StreamActivity])
+        val activity = StreamActivity(currentCoroutineContext()[StreamActivity], onNetworkPhase)
         val produced = AtomicBoolean(false)
         val watchdog = launch {
             while (true) {
                 val limit = if (produced.get()) timeoutMs else maxOf(timeoutMs, firstOutputTimeoutMs)
-                withTimeoutOrNull(limit) { activity.signals.receive() } ?: throw StreamStalledException(limit)
+                withTimeoutOrNull(limit) { activity.signals.receive() }
+                    ?: throw StreamStalledException(limit, firstOutput = !produced.get())
             }
         }
         withContext(activity) {
@@ -83,7 +99,8 @@ internal fun <T> Flow<T>.stallGuard(timeoutMs: Long = StreamRetrier.DEFAULT_STAL
 
 /** Events this client emits itself, before the provider has sent anything. */
 private fun StreamEvent.isLocalNotice(): Boolean = when (this) {
-    is StreamEvent.ThinkingConfigured, is StreamEvent.ProviderChanged, is StreamEvent.Retrying -> true
+    is StreamEvent.ThinkingConfigured, is StreamEvent.ProviderChanged, is StreamEvent.Retrying,
+    is StreamEvent.KeySelected, is StreamEvent.NetworkPhase -> true
     is StreamEvent.Batch -> events.all { it.isLocalNotice() }
     else -> false
 }
@@ -234,7 +251,7 @@ internal object StreamRetrier {
      */
     internal suspend fun run(
         streamFor: () -> Flow<StreamEvent>,
-        onAttemptStart: () -> Unit,
+        onAttemptStart: suspend () -> Unit,
         hasOutput: () -> Boolean,
         handleEvent: suspend (StreamEvent) -> Unit,
         retryReason: (String) -> String,
@@ -245,8 +262,17 @@ internal object StreamRetrier {
         allowRetries: Boolean = true,
         retryStalls: Boolean = true,
         onTerminalFailure: (recoverable: Boolean) -> Unit = {},
+        allowStallRecovery: Boolean = false,
+        recoveryFirstOutputMs: Long = firstOutputTimeoutMs,
+        recoveryGapMs: Long = stallTimeoutMs,
+        partialCounts: () -> Triple<Int, Int, Int> = { Triple(0, 0, 0) },
+        identitySummary: () -> String = { "prefix=same;history=same;model=same;wire=same;endpoint=same;params=same;routingKey=same;retention=same;keySlot=unknown" },
+        onNetworkPhase: (StreamEvent.NetworkPhase) -> Unit = {},
+        onFailure: (String, NetworkFailureKind) -> Unit = { _, _ -> },
     ): String? {
         var attempt = 0
+        var stallRetryUsed = false
+        var localNetworkRetries = 0
         while (true) {
             kotlin.coroutines.coroutineContext[TaskBudget]?.check()
             onAttemptStart()
@@ -256,8 +282,12 @@ internal object StreamRetrier {
             var retryAfterSeconds: Long? = null
             var retryAllowed = true
             var cause: Throwable? = null
+            var stallSilentMs: Long? = null
+            var stallFirstOutput = false
             try {
-                streamFor().stallGuard(stallTimeoutMs, firstOutputTimeoutMs).takeWhile { event ->
+                val guardFirst = if (allowStallRecovery) recoveryFirstOutputMs else firstOutputTimeoutMs
+                val guardGap = if (allowStallRecovery) recoveryGapMs else stallTimeoutMs
+                streamFor().stallGuard(guardGap, guardFirst, onNetworkPhase).takeWhile { event ->
                     when (event) {
                         is StreamEvent.Failure -> {
                             // Providers that flatten a connection failure into an
@@ -280,6 +310,9 @@ internal object StreamRetrier {
                 // stallGuard: a silent gateway kept the socket open, treat
                 // like any transient failure so retries can kick in.
                 failure = stalledMessage(stall.silentMs)
+                stallSilentMs = stall.silentMs
+                stallFirstOutput = stall.firstOutput
+                cause = stall
                 if (!retryStalls) retryAllowed = false
             } catch (ce: CancellationException) {
                 throw ce
@@ -301,19 +334,59 @@ internal object StreamRetrier {
                         "possible-duplicate-bill attempt=$attempt limit=$retryLimit code=$failureCode failure=${failure.take(120)}")
                 }
             }
-            val retryable = allowRetries && (retryAllowed || RetryPolicy.isSafetyScreeningUnavailable(failure, failureCode)) && failure != null &&
-                attempt < retryLimit &&
-                !hasOutput() &&
-                RetryPolicy.isRetryable(cause, failure, failureCode)
+            val outputBeforeFailure = hasOutput()
+            val networkKind = RunActivity.classifyNetworkFailure(
+                cause, failure, failureCode, outputBeforeFailure, stall = stallSilentMs != null)
+            val localNetwork = networkKind == NetworkFailureKind.DNS ||
+                networkKind == NetworkFailureKind.TCP_CONNECT ||
+                networkKind == NetworkFailureKind.LOCAL_NETWORK
+            val stallRecovery = stallSilentMs != null && allowStallRecovery && retryStalls &&
+                !stallRetryUsed && attempt < RetryPolicy.MAX_TOTAL_SENDS
+            val localNetworkRecovery = localNetwork && !outputBeforeFailure && localNetworkRetries < 3 &&
+                attempt < RetryPolicy.MAX_TOTAL_SENDS
+            val retryable = allowRetries && failure != null &&
+                (retryAllowed || RetryPolicy.isSafetyScreeningUnavailable(failure, failureCode)) &&
+                RetryPolicy.isRetryable(cause, failure, failureCode) &&
+                (stallRecovery || localNetworkRecovery ||
+                    (attempt < retryLimit && !outputBeforeFailure))
             if (!retryable) {
-                if (failure != null) onTerminalFailure(allowRetries && (retryAllowed || RetryPolicy.isSafetyScreeningUnavailable(failure, failureCode)) && RetryPolicy.isRetryable(cause, failure, failureCode))
+                if (failure != null) {
+                    onFailure(failure, networkKind)
+                    onTerminalFailure(allowRetries && (retryAllowed || RetryPolicy.isSafetyScreeningUnavailable(failure, failureCode)) && RetryPolicy.isRetryable(cause, failure, failureCode))
+                }
                 return failure
             }
 
             attempt++
-            val delayMs = when { freeRate -> RetryPolicy.freeRateDelayMs(attempt, retryAfterSeconds); RetryPolicy.isSafetyScreeningUnavailable(failure, failureCode) -> RetryPolicy.safetyScreeningDelayMs(attempt); else -> RetryPolicy.delayMs(attempt) }
+            if (stallRecovery) stallRetryUsed = true
+            if (localNetworkRecovery) localNetworkRetries++
+            val delayMs = when {
+                freeRate -> RetryPolicy.freeRateDelayMs(attempt, retryAfterSeconds)
+                RetryPolicy.isSafetyScreeningUnavailable(failure, failureCode) -> RetryPolicy.safetyScreeningDelayMs(attempt)
+                localNetwork -> when (localNetworkRetries) { 1 -> 5_000L; 2 -> 15_000L; else -> 30_000L }
+                else -> RetryPolicy.delayMs(attempt)
+            }
+            val stallInfo = stallSilentMs?.let { silent ->
+                val partial = partialCounts()
+                StallRetryInfo(
+                    kind = if (stallFirstOutput || !outputBeforeFailure) "first-token" else "midstream",
+                    silentMs = silent,
+                    retryCount = 1,
+                    identitySummary = identitySummary(),
+                    partialOutputChars = partial.first,
+                    partialThinkingChars = partial.second,
+                    partialToolCalls = partial.third,
+                )
+            }
+            val reason = when {
+                stallInfo != null -> "Stream stalled (${stallInfo.kind}) for ${formatStall(stallInfo.silentMs)}. Retrying once with the exact same request."
+                networkKind == NetworkFailureKind.DNS -> "Local DNS lookup failed. Backing off before exact retry; check device DNS or recent network rules."
+                networkKind == NetworkFailureKind.TCP_CONNECT -> "TCP connect failed. Backing off before exact retry; local network may be broken."
+                networkKind == NetworkFailureKind.TLS -> "TLS handshake failed. Backing off before retry."
+                else -> retryReason(if (freeRate) failure.orEmpty().lineSequence().first() else failure)
+            }
             // The free-limit notice also says "Try again in N seconds"; the status line already counts down.
-            emitEvent(AgentEvent.Retrying(attempt, delayMs, retryReason(if (freeRate) failure.orEmpty().lineSequence().first() else failure)))
+            emitEvent(AgentEvent.Retrying(attempt, delayMs, reason, stallInfo, networkKind))
             sleep(delayMs)
         }
     }

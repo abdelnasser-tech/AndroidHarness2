@@ -63,7 +63,12 @@ sealed interface SideEvent {
     data class ToolStarted(val call: ToolCallData) : SideEvent
     data class ToolFinished(val message: ChatMessage) : SideEvent
     data class Usage(val usage: AgentEvent.Usage) : SideEvent
-    data class Retrying(val attempt: Int, val reason: String) : SideEvent
+    data class Retrying(
+        val attempt: Int,
+        val reason: String,
+        val stall: StallRetryInfo? = null,
+        val networkKind: NetworkFailureKind = NetworkFailureKind.NONE,
+    ) : SideEvent
     data class ProviderChanged(val config: ProviderConfig) : SideEvent
     data class Failed(val message: String) : SideEvent
     data class Finished(val reason: String? = null) : SideEvent

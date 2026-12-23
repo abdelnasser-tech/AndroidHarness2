@@ -17,6 +17,7 @@
     <string name="pm_empty_hint">"Parcourez le marché ou collez une commande npx, un lien GitHub ou une commande de plug-in Claude dans Ajouter."</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
+    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">"Désinstaller %1$s"</string>
     <string name="pm_next_run">"Les modifications s\'appliquent à la prochaine exécution de Code. Les exécutions existantes conservent leur configuration capturée."</string>

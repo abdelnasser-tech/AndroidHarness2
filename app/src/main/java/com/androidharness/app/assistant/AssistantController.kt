@@ -82,6 +82,8 @@ internal data class AssistantUiState(
     val question: QuestionRequest? = null,
     val questionAutoAt: Long? = null,
     val retryStatus: String? = null,
+    val runActivity: com.androidharness.app.agent.RunActivity? = null,
+    val stallReport: com.androidharness.app.agent.RunActivity? = null,
     val error: String? = null,
     /** Short name of the model that answers here. */
     val modelLabel: String? = null,
@@ -177,6 +179,8 @@ internal class AssistantController(private val context: Context, private val c: 
                 question = live.pendingQuestion,
                 questionAutoAt = live.questionAutoAt,
                 retryStatus = live.retryStatus,
+                runActivity = live.activity,
+                stallReport = live.stallReport,
                 error = live.error?.takeIf { !running && it != dismissed } ?: st.error,
             )
         }

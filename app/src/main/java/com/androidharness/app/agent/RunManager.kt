@@ -116,6 +116,12 @@ class RunManager(
         val estimate: ContextEstimate? = null,
         /** While a compaction is in flight ("Context near 90K, summarizing…"). */
         val compactionNote: String? = null,
+        val activity: RunActivity? = null,
+        val stallReport: RunActivity? = null,
+        val preservedStreamingText: String = "",
+        val preservedStreamingThinking: String = "",
+        val lastTokensPerSecond: Double? = null,
+        val lastCacheHitPercent: Double? = null,
     )
 
     /** Pending streamed deltas, published to the UI at frame cadence by the flusher. */
@@ -389,6 +395,95 @@ class RunManager(
     private fun buffer(sessionId: String): DeltaBuffers? =
         synchronized(lock) { deltaBuffers[sessionId] }
 
+    private val deviceStateCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, RunActivity>>()
+
+    private fun deviceState(sessionId: String, activity: RunActivity, now: Long): RunActivity {
+        val cached = deviceStateCache[sessionId]
+        if (cached != null && now - cached.first < 5_000) {
+            val c = cached.second
+            return activity.withDeviceState(c.appState, c.serviceState, c.wakeLockState, c.memoryPressure, c.networkType)
+        }
+        val runtime = Runtime.getRuntime()
+        val usedMb = (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)
+        val maxMb = runtime.maxMemory() / (1024 * 1024)
+        val network = runCatching {
+            val manager = context.getSystemService(android.net.ConnectivityManager::class.java)
+            val caps = manager?.getNetworkCapabilities(manager.activeNetwork)
+            when {
+                caps == null -> "no active network"
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+                else -> "other"
+            } + if (caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true) ", validated" else ", not validated"
+        }.getOrNull()
+        val enriched = activity.withDeviceState(
+            appState = if (RuntimeNotifier.active.value) "background service active or foreground" else "foreground or idle",
+            serviceState = if (RuntimeNotifier.active.value) "foreground service active" else "foreground service idle",
+            wakeLockState = if (RuntimeNotifier.active.value) "held while run active" else "not held",
+            memoryPressure = "${usedMb}MB used of ${maxMb}MB heap",
+            networkType = network,
+        )
+        deviceStateCache[sessionId] = now to enriched
+        return enriched
+    }
+
+    private fun updateActivity(sessionId: String, transform: (RunActivity, Long) -> RunActivity) {
+        val now = System.currentTimeMillis()
+        stateOf(sessionId).update { st ->
+            if (!st.running && st.activity == null) return@update st
+            val base = st.activity ?: RunActivity.start(st.turnStartedAt ?: now, st.lastTokensPerSecond)
+                .copy(lastCacheHitPercent = st.lastCacheHitPercent)
+            var next = transform(base, now)
+            next = next.queue(now, runCatching { controls.flow(sessionId).value.queue.size }.getOrDefault(next.queuedCount))
+            if (next.possiblyStuck(now) && !next.problemObserved) next = next.copy(problemObserved = true)
+            if (next.problemObserved && next.recoveredAt == null && next.failedAt == null &&
+                next.phase != RunPhaseKind.RETRYING && now - next.lastProgressAt < 2_000 &&
+                (next.stallKind != null || next.retryCount > 0)) {
+                // Recovery is marked when a later request/tool actually progresses;
+                // the transform callers that represent progress set lastProgressAt.
+            }
+            st.copy(activity = deviceState(sessionId, next, now))
+        }
+    }
+
+    /** Thread-safe diagnostics events from OkHttp/tool runner threads. */
+    fun handleActivityEvent(sessionId: String, event: AgentEvent) {
+        val live = synchronized(lock) { states[sessionId] } ?: return
+        if (!live.value.running && live.value.activity == null) return
+        when (event) {
+            is AgentEvent.NetworkPhase -> updateActivity(sessionId) { activity, now ->
+                when (event.phase) {
+                    "dnsStart" -> activity.networkPhase(now, RunPhaseKind.DNS_LOOKUP, "DNS start")
+                    "dnsEnd" -> activity.progress(now, "DNS done", "DNS lookup done")
+                        .withPhase(now, RunPhaseKind.TCP_CONNECT, "TCP connect", "DNS done")
+                    "tcpConnectStart" -> activity.networkPhase(now, RunPhaseKind.TCP_CONNECT, "TCP connect start")
+                    "tcpConnectEnd" -> activity.progress(now, "TCP connected", "TCP connected")
+                    "tlsStart" -> activity.networkPhase(now, RunPhaseKind.TLS_HANDSHAKE, "TLS start")
+                    "tlsEnd" -> activity.progress(now, "TLS done", "TLS handshake done")
+                        .withPhase(now, RunPhaseKind.WAITING_FIRST_TOKEN, "Waiting for first token", "TLS done")
+                    "headersStart" -> activity.withPhase(
+                        now, RunPhaseKind.WAITING_FIRST_TOKEN, "Waiting for HTTP headers", "headers start")
+                    "headersEnd" -> activity.progress(now, "headers received", "HTTP headers received")
+                    else -> activity.progress(now, event.phase, activity.activityLabel)
+                }.copy(endpointHost = RunActivity.sanitizeHost(event.host) ?: activity.endpointHost)
+            }
+            is AgentEvent.ToolProgress -> updateActivity(sessionId) { activity, now ->
+                activity.toolProgress(now, event.progress)
+            }
+            is AgentEvent.ToolLoopState -> updateActivity(sessionId) { activity, now ->
+                activity.toolLoopState(now, event.toolName, event.repeatedFailureCount,
+                    event.loopBreakerState, event.lastToolErrorClass)
+            }
+            is AgentEvent.RequestFailed -> updateActivity(sessionId) { activity, now ->
+                activity.failed(now, event.message, event.kind)
+            }
+            else -> Unit
+        }
+        actionText(live.value)?.let { RuntimeNotifier.update(it) }
+    }
+
     /**
      * Publishes buffered stream deltas into [LiveRunState]; a no-op when nothing
      * is pending. Batching deltas here keeps the UI near display cadence no matter
@@ -415,6 +510,15 @@ class RunManager(
         if (text == null && thinking == null) return
         stateOf(sessionId).update { st ->
             st.copy(
+                activity = st.activity?.let { activity ->
+                    val now = System.currentTimeMillis()
+                    activity.stream(
+                        now,
+                        if (text != null) "text delta" else "thinking delta",
+                        outputChars = ((st.streamingText ?: "") + (text ?: "")).length,
+                        thinkingChars = ((st.streamingThinking ?: "") + (thinking ?: "")).length,
+                    ).queue(now, runCatching { controls.flow(sessionId).value.queue.size }.getOrDefault(activity.queuedCount))
+                },
                 // An iteration that starts streaming gets a stable id up front;
                 // the commit reuses it so the UI's live bubble becomes the row.
                 liveMessageId = st.liveMessageId ?: UUID.randomUUID().toString(),
@@ -437,6 +541,7 @@ class RunManager(
 
     /** What the run notification should say right now. */
     fun actionText(s: LiveRunState): String? = when {
+        s.activity != null && s.running -> s.activity.compactLine(System.currentTimeMillis())
         s.pendingQuestion != null -> "Waiting for your answer"
         s.pendingApproval != null -> "Waiting for your approval"
         s.installingEnvironment != null -> "Installing Linux environment"
@@ -703,6 +808,15 @@ class RunManager(
                 codeDrafts = emptyMap(), packageProgress = emptyMap(),
                 liveMessageId = UUID.randomUUID().toString(), lastCommittedId = null,
                 queuedMessage = null, pendingPlan = null,
+                activity = RunActivity.start(ThinkingTiming.now(), it.lastTokensPerSecond)
+                    .copy(lastCacheHitPercent = it.lastCacheHitPercent)
+                    .queue(ThinkingTiming.now(), controls.flow(sid).value.queue.size),
+                stallReport = null,
+                preservedStreamingText = "",
+                preservedStreamingThinking = "",
+                retryStatus = null,
+                compactionNote = null,
+                currentToolAction = null,
             )
         }
         mainRunningSessionIds.update { it + sid }
@@ -912,7 +1026,20 @@ class RunManager(
                 // survive process death, not just this app scope.
                 runCatching { sessions.setPendingPlan(sid, pendingPlan) }
                 live.update {
+                    val now = System.currentTimeMillis()
+                    val report = it.activity?.takeIf { activity ->
+                        activity.problemObserved || activity.verdict(now) != RunVerdict.HEALTHY
+                    }?.let { activity ->
+                        val ended = if (it.error != null && activity.failedAt == null)
+                            activity.failed(now, it.error, activity.networkFailureKind)
+                        else activity.withPhase(now, RunPhaseKind.FINISHING, "Turn ended", "turn ended")
+                        ended.record(now, "turn ended", ended.verdict(now).label)
+                    }
                     it.copy(
+                        activity = null,
+                        stallReport = report,
+                        preservedStreamingText = "",
+                        preservedStreamingThinking = "",
                         running = false,
                         turnId = null,
                         streamingText = null,
@@ -930,6 +1057,7 @@ class RunManager(
                         currentToolAction = null,
                         subagentSteps = emptyMap(),
                         retryStatus = null,
+                        compactionNote = null,
                         queuedMessage = null,
                         pendingPlan = pendingPlan,
                     )
@@ -1027,7 +1155,22 @@ class RunManager(
         val live = stateOf(sessionId)
         val turnId = persistedTurnId ?: synchronized(lock) { turnIds[sessionId] }
         when (event) {
-            is AgentEvent.ThinkingProgress -> live.update { it.copy(thinkingTiming = event.timing) }
+            is AgentEvent.ThinkingProgress -> {
+                live.update { it.copy(thinkingTiming = event.timing) }
+                updateActivity(sessionId) { activity, now -> activity.progress(now, "thinking progress") }
+            }
+            is AgentEvent.RequestStarted -> updateActivity(sessionId) { activity, now ->
+                activity.request(now, event.info)
+            }
+            is AgentEvent.StreamProgress -> updateActivity(sessionId) { activity, now ->
+                activity.stream(now, event.eventType, event.outputChars, event.thinkingChars,
+                    event.outputTokens, event.streamGapThresholdMs)
+                    .let { if (it.problemObserved && it.recoveredAt == null) it.markRecovered(now) else it }
+            }
+            is AgentEvent.NetworkPhase -> handleActivityEvent(sessionId, event)
+            is AgentEvent.ToolProgress -> handleActivityEvent(sessionId, event)
+            is AgentEvent.ToolLoopState -> handleActivityEvent(sessionId, event)
+            is AgentEvent.RequestFailed -> handleActivityEvent(sessionId, event)
             is AgentEvent.Text -> {
                 val buf = buffer(sessionId) ?: return
                 synchronized(buf) {
@@ -1042,6 +1185,11 @@ class RunManager(
                         it.copy(retryStatus = null)
                     } else it
                 }
+                updateActivity(sessionId) { activity, now ->
+                    activity.stream(now, "text delta",
+                        outputChars = maxOf(activity.outputChars, (live.value.streamingText ?: "").length + event.delta.length),
+                        thinkingChars = activity.thinkingChars)
+                }
             }
 
             is AgentEvent.Thinking -> {
@@ -1055,6 +1203,11 @@ class RunManager(
                         thinkingTiming = if (event.delta.isNotEmpty()) it.thinkingTiming.start(ThinkingTiming.now()) else it.thinkingTiming,
                         retryStatus = null,
                     )
+                }
+                updateActivity(sessionId) { activity, now ->
+                    activity.stream(now, "thinking delta",
+                        outputChars = activity.outputChars,
+                        thinkingChars = maxOf(activity.thinkingChars, (live.value.streamingThinking ?: "").length + event.delta.length))
                 }
             }
 
@@ -1071,14 +1224,25 @@ class RunManager(
                         liveMessageId = null, lastCommittedId = id,
                         thinkingTiming = ThinkingTiming(), reasoningTokens = null,
                         codeDrafts = it.codeDrafts.filterValues { draft -> draft.stage != CodeDraftStage.GENERATING },
+                        preservedStreamingText = "",
+                        preservedStreamingThinking = "",
                     )
+                }
+                updateActivity(sessionId) { activity, now ->
+                    val next = if (event.message.toolCalls.isEmpty())
+                        activity.withPhase(now, RunPhaseKind.FINISHING, "Finishing response", "assistant committed")
+                    else activity.withPhase(now, RunPhaseKind.TOOL_EXECUTION, "Preparing tools", "assistant committed")
+                    if (next.problemObserved && next.recoveredAt == null) next.markRecovered(now) else next
                 }
             }
 
-            is AgentEvent.CodeDraft -> live.update { st ->
+            is AgentEvent.CodeDraft -> {
+                updateActivity(sessionId) { activity, now -> activity.progress(now, "code draft", "Generating code") }
+                live.update { st ->
                 val current = st.codeDrafts.filterValues { it.stage != CodeDraftStage.SAVED && it.stage != CodeDraftStage.FAILED }
                 st.copy(codeDrafts = (current + (event.draft.id to event.draft)).entries.toList().takeLast(8).associate { it.toPair() },
                     thinkingTiming = st.thinkingTiming.stop(ThinkingTiming.now()), retryStatus = null)
+                }
             }
             AgentEvent.DraftDiscarded -> {
                 buffer(sessionId)?.let { buf -> synchronized(buf) { buf.text.setLength(0) } }
@@ -1108,21 +1272,51 @@ class RunManager(
                                 (event.call.id to preview.copy(stage = CodeDraftStage.WRITING)),
                     )
                 }
+                updateActivity(sessionId) { activity, now ->
+                    activity.toolStarted(now, event.call, describeToolCall(event.call),
+                        RunActivity.toolMetadata(event.call, now))
+                }
             }
 
-            is AgentEvent.PackageProgress -> live.update { st ->
-                if (st.runningCalls.any { it.id == event.callId })
-                    st.copy(packageProgress = st.packageProgress + (event.callId to event.status)) else st
+            is AgentEvent.PackageProgress -> {
+                live.update { st ->
+                    if (st.runningCalls.any { it.id == event.callId })
+                        st.copy(packageProgress = st.packageProgress + (event.callId to event.status)) else st
+                }
+                updateActivity(sessionId) { activity, now ->
+                    activity.toolProgress(now, ToolProgressInfo(
+                        label = "Installing packages: ${event.status.phase.name.lowercase()}",
+                        outputBytes = event.status.downloadedBytes,
+                        backgroundState = event.status.currentPackage?.let { "package $it" },
+                        processAlive = true,
+                    ))
+                }
             }
-            is AgentEvent.ApprovalNeeded -> live.update { it.copy(pendingApproval = event.request) }
+            is AgentEvent.ApprovalNeeded -> {
+                live.update { it.copy(pendingApproval = event.request) }
+                updateActivity(sessionId) { activity, now ->
+                    activity.withPhase(now, RunPhaseKind.WAITING_USER, "Waiting for your approval", "approval needed",
+                        watchdogThresholdMs = null, stuckAfterMs = null)
+                }
+            }
             is AgentEvent.QuestionNeeded -> {
                 live.update { it.copy(pendingQuestion = event.request, questionAutoAt = null) }
+                updateActivity(sessionId) { activity, now ->
+                    activity.withPhase(now, RunPhaseKind.WAITING_USER, "Waiting for your answer", "question needed",
+                        watchdogThresholdMs = null, stuckAfterMs = null)
+                }
                 // Only Code questions continue on their own, and only when there is something to recommend.
                 if (QuestionAutoContinue.answer(event.request) != null &&
                     !com.androidharness.app.data.ConversationConfig.decode(sessions.session(sessionId)?.conversationJson).isChat)
                     watchQuestion(sessionId, event.request)
             }
-            is AgentEvent.EnvironmentNeeded -> live.update { it.copy(pendingEnvironment = event.request) }
+            is AgentEvent.EnvironmentNeeded -> {
+                live.update { it.copy(pendingEnvironment = event.request) }
+                updateActivity(sessionId) { activity, now ->
+                    activity.withPhase(now, RunPhaseKind.WAITING_USER, "Linux environment needs your attention",
+                        "environment needed", watchdogThresholdMs = null, stuckAfterMs = null)
+                }
+            }
 
             is AgentEvent.ToolMessageCommitted -> sessions.addMessage(sessionId, event.message, turnId)
 
@@ -1174,6 +1368,12 @@ class RunManager(
                         },
                     )
                 }
+                updateActivity(sessionId) { activity, now ->
+                    val next = activity.progress(now, "tool finished",
+                        if (remaining.isEmpty()) "Waiting for model" else describeToolCall(remaining.last()))
+                    if (remaining.isEmpty()) next.withPhase(now, RunPhaseKind.WAITING_FIRST_TOKEN,
+                        "Waiting for model", "tool finished") else next
+                }
                 if (remaining.isEmpty()) {
                     // linger the last action briefly so fast edits are perceptible
                     lingerJobs[sessionId] = appScope.launch {
@@ -1184,13 +1384,34 @@ class RunManager(
             }
 
             // Already saved by the steering inbox, before it left the queue.
-            is AgentEvent.UserMessageInjected -> live.update { it.copy(queuedMessage = null) }
+            is AgentEvent.UserMessageInjected -> {
+                live.update { it.copy(queuedMessage = null) }
+                updateActivity(sessionId) { activity, now -> activity.progress(now, "queued message injected") }
+            }
 
             is AgentEvent.Usage -> {
-                if (event.parentCallId == null) live.update { st -> st.copy(reasoningTokens = event.reasoningTokens, codeDrafts = st.codeDrafts.mapValues { (_, draft) ->
+                if (event.parentCallId == null) {
+                    val cacheHit = if (event.inputTokens > 0)
+                        event.cachedInputTokens.toDouble() * 100.0 / event.inputTokens.toDouble() else null
+                    live.update { st -> st.copy(
+                        reasoningTokens = event.reasoningTokens,
+                        lastCacheHitPercent = cacheHit ?: st.lastCacheHitPercent,
+                        codeDrafts = st.codeDrafts.mapValues { (_, draft) ->
                     if (draft.stage == CodeDraftStage.SAVED || draft.stage == CodeDraftStage.FAILED) draft
                     else draft.copy(responseOutputTokens = event.outputTokens.takeIf { it > 0 })
-                }) }
+                        }) }
+                    val rate = live.value.activity?.currentTokensPerSecond(System.currentTimeMillis())
+                    if (rate != null && rate > 0) live.update { it.copy(lastTokensPerSecond = rate) }
+                    updateActivity(sessionId) { activity, now ->
+                        activity.stream(now, "usage", activity.outputChars, activity.thinkingChars,
+                            event.outputTokens.takeIf { it > 0 })
+                            .copy(
+                                recentTokensPerSecond = rate ?: activity.recentTokensPerSecond,
+                                lastCacheHitPercent = cacheHit ?: activity.lastCacheHitPercent,
+                            )
+                            .let { if (it.problemObserved && it.recoveredAt == null) it.markRecovered(now) else it }
+                    }
+                }
                 sessions.addUsage(
                     sessionId,
                     event.inputTokens.toLong(),
@@ -1226,19 +1447,38 @@ class RunManager(
                     compactionSnapshots[sessionId] = snapshot.copy(messageIds = snapshot.messageIds + noticeId)
                 }
                 live.update { it.copy(retryStatus = event.reason) }
+                updateActivity(sessionId) { activity, now ->
+                    activity.progress(now, "provider changed", "Provider changed")
+                        .copy(model = event.config.model, wire = event.config.type.name,
+                            endpointHost = RunActivity.sanitizeHost(event.config.baseUrl))
+                }
             }
 
             is AgentEvent.ProviderUsed -> controls.update(sessionId) { it.copy(usedProviderIds = it.usedProviderIds + event.providerId) }
 
             is AgentEvent.Notice -> {
+                updateActivity(sessionId) { activity, now -> activity.progress(now, "notice") }
                 val noticeId = sessions.addMessage(sessionId, ChatMessage(role = Role.SYSTEM, text = HarnessContext.NOTICE_PREFIX + event.text, turnId = turnId))
                 compactionSnapshots[sessionId]?.let { snapshot -> compactionSnapshots[sessionId] = snapshot.copy(messageIds = snapshot.messageIds + noticeId) }
             }
 
             is AgentEvent.Retrying -> {
+                flushDeltas(sessionId)
                 val seconds = (event.delayMs / 1000.0).let { if (it < 1) "<1" else "%.0f".format(it) }
-                live.update {
-                    it.copy(retryStatus = "Retrying in ${seconds}s (attempt ${event.attempt}): ${StreamRetrier.describeStall(event.reason, forStatusLine = true)}", codeDrafts = emptyMap())
+                live.update { st ->
+                    val preserve = event.stall != null &&
+                        ((st.streamingText ?: "").isNotEmpty() || (st.streamingThinking ?: "").isNotEmpty())
+                    st.copy(
+                        retryStatus = "Retrying in ${seconds}s (attempt ${event.attempt}): ${StreamRetrier.describeStall(event.reason, forStatusLine = true)}",
+                        codeDrafts = emptyMap(),
+                        preservedStreamingText = if (preserve) st.streamingText ?: "" else st.preservedStreamingText,
+                        preservedStreamingThinking = if (preserve) st.streamingThinking ?: "" else st.preservedStreamingThinking,
+                        streamingText = if (preserve) "" else st.streamingText,
+                        streamingThinking = if (preserve) null else st.streamingThinking,
+                    )
+                }
+                updateActivity(sessionId) { activity, now ->
+                    activity.retrying(now, event.attempt, event.delayMs, event.reason, event.stall, event.networkKind)
                 }
             }
 
@@ -1247,6 +1487,11 @@ class RunManager(
                 if (!compactionSnapshots.containsKey(sessionId)) compactionSnapshots[sessionId] = sessions.compactionSnapshot(sessionId)
                 RuntimeNotifier.update(event.reason)
                 live.update { it.copy(compactionNote = event.reason) }
+                updateActivity(sessionId) { activity, now ->
+                    activity.withPhase(now, RunPhaseKind.COMPACTING, "Compacting context", "compaction progress",
+                        stuckAfterMs = 60_000)
+                        .copy(compactionState = RunActivity.sanitizeLabel(event.reason))
+                }
             }
 
             is AgentEvent.Compacted -> {
@@ -1255,26 +1500,68 @@ class RunManager(
                 compactionSnapshots.remove(sessionId)
                 controls.update(sessionId) { it.copy(summaryOverride = event.summary, contextAfter = before) }
                 live.update { it.copy(compactionNote = null) }
+                updateActivity(sessionId) { activity, now ->
+                    activity.withPhase(now, RunPhaseKind.WAITING_FIRST_TOKEN, "Waiting for model", "compaction done")
+                        .copy(compactionState = "done")
+                }
             }
 
             is AgentEvent.Error -> {
+                flushDeltas(sessionId)
                 if (compactionSnapshots.remove(sessionId) != null) {
                     sessions.addMessage(sessionId, ChatMessage(role = Role.SYSTEM, text = event.message, isError = true))
                 }
-                live.update { it.copy(error = event.message, compactionNote = null, codeDrafts = emptyMap()) }
+                val preserved = live.value.preservedStreamingText
+                val preservedThinking = live.value.preservedStreamingThinking
+                if (preserved.isNotBlank() && live.value.streamingText.isNullOrBlank()) {
+                    sessions.addMessage(sessionId, ChatMessage(
+                        role = Role.ASSISTANT, text = preserved, thinking = preservedThinking, turnId = turnId), turnId)
+                }
+                live.update { it.copy(error = event.message, compactionNote = null, codeDrafts = emptyMap(),
+                    preservedStreamingText = "", preservedStreamingThinking = "") }
+                updateActivity(sessionId) { activity, now ->
+                    if (activity.failedAt == null) activity.failed(now, event.message, activity.networkFailureKind)
+                    else activity
+                }
             }
 
-            is AgentEvent.SubagentStep -> live.update { st ->
-                st.copy(
-                    subagentSteps = st.subagentSteps +
-                        (event.toolCallId to st.subagentSteps[event.toolCallId].orEmpty() + event.line),
-                )
+            is AgentEvent.SubagentStep -> {
+                live.update { st ->
+                    st.copy(
+                        subagentSteps = st.subagentSteps +
+                            (event.toolCallId to st.subagentSteps[event.toolCallId].orEmpty() + event.line),
+                    )
+                }
+                updateActivity(sessionId) { activity, now ->
+                    activity.withPhase(now, RunPhaseKind.SUBAGENT, "Waiting for subagent", "subagent step",
+                        stuckAfterMs = 180_000)
+                        .copy(backgroundState = "subagent running")
+                }
             }
-            is AgentEvent.SubagentPreview -> Unit
-            is AgentEvent.Finished -> event.reason?.let { reason ->
-                // Abnormal end (no visible answer), show why instead of
-                // ending the run silently.
-                live.update { it.copy(error = reason) }
+            is AgentEvent.SubagentPreview -> updateActivity(sessionId) { activity, now ->
+                activity.progress(now, "subagent preview", "Waiting for subagent")
+            }
+            is AgentEvent.Finished -> {
+                flushDeltas(sessionId)
+                val preserved = live.value.preservedStreamingText
+                if (preserved.isNotBlank() && live.value.streamingText.isNullOrBlank()) {
+                    sessions.addMessage(sessionId, ChatMessage(
+                        role = Role.ASSISTANT, text = preserved,
+                        thinking = live.value.preservedStreamingThinking, turnId = turnId), turnId)
+                }
+                live.update { it.copy(preservedStreamingText = "", preservedStreamingThinking = "",
+                    retryStatus = null, compactionNote = null) }
+                updateActivity(sessionId) { activity, now ->
+                    activity.withPhase(now, RunPhaseKind.FINISHING, "Finishing", "finished")
+                }
+                event.reason?.let { reason ->
+                    // Abnormal end (no visible answer), show why instead of
+                    // ending the run silently.
+                    live.update { it.copy(error = reason) }
+                    updateActivity(sessionId) { activity, now ->
+                        activity.failed(now, reason, activity.networkFailureKind)
+                    }
+                }
             }
         }
         actionText(live.value)?.let { RuntimeNotifier.update(it) }

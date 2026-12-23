@@ -22,6 +22,7 @@ data class NineRouterState(
     val hasFiles: Boolean = false, val notice: String? = null,
     val checkingUpdate: Boolean = false, val autoStart: Boolean = false, val providerAdded: Boolean = false,
     val autoUpdate: Boolean = true, val pendingUpdate: String? = null,
+    val updateDiagnostics: String? = null,
 ) {
     val busy get() = phase !in setOf(NineRouterPhase.SETUP_LINUX, NineRouterPhase.INSTALL, NineRouterPhase.READY, NineRouterPhase.RUNNING)
     val updateAvailable: Boolean get() {
@@ -332,7 +333,16 @@ class NineRouterManager(
     fun update() = update(automatic = false, knownLatest = null)
 
     private fun update(automatic: Boolean, knownLatest: String?) = work(NineRouterPhase.UPDATING) {
+        val tracker = com.androidharness.app.plugins.PluginUpdateTracker(
+            plugin = "9Router",
+            installedVersion = installedVersion() ?: "unknown",
+            sourceKind = "npm",
+            sourceHost = "registry.npmjs.org",
+            timeoutMs = 15 * 60 * 1000L,
+        )
         try {
+            tracker.phase("resolving latest version", sourceHost = "registry.npmjs.org")
+            mutable.update { it.copy(detail = tracker.snapshot().summary(), updateDiagnostics = null) }
             val latest = knownLatest ?: NineRouterRelease.latest()
             prefs.edit().putString("latestVersion", latest).apply()
             mutable.update { it.copy(latestVersion = latest) }
@@ -340,11 +350,16 @@ class NineRouterManager(
             // Download beside the live server first: the router keeps
             // serving during the slow part, and a failed download changes
             // nothing. Only the swap needs the router idle and stopped.
+            tracker.phase("downloading and verifying staged package with npm", sourceHost = "registry.npmjs.org")
+            mutable.update { it.copy(detail = tracker.snapshot().summary()) }
             val stage = stagePayload(latest)
+            tracker.phase("staged package verified", sourceHost = "registry.npmjs.org")
             if (automatic && routerInUse()) {
                 deferUpdate(latest)
                 return@work
             }
+            tracker.phase("installing staged update")
+            mutable.update { it.copy(detail = tracker.snapshot().summary()) }
             val wasRunning = process?.isAlive == true
             stopServer()
             try { activatePayload(stage, latest) }
@@ -357,14 +372,24 @@ class NineRouterManager(
             mutable.update { it.copy(latestVersion = latest,
                 notice = if (automatic) "9Router updated to $latest automatically." else "9Router updated to $latest.") }
             if (wasRunning || state.value.autoStart) {
+                tracker.phase("restarting updated component")
                 startServer()
                 refreshProviderCatalog()
             }
+            tracker.phase("update complete")
+            mutable.update { it.copy(updateDiagnostics = null) }
         } catch (e: Exception) {
+            val message = SecretRedactor.redact(e.message ?: "unknown error")
+            val timedOut = message.contains("timed out", ignoreCase = true)
+            val diagnostic = tracker.fail(e, message, timedOut)
+            val summary = diagnostic.summary()
             if (automatic) {
                 prefs.edit().putLong("lastAutoUpdateFailure", System.currentTimeMillis()).apply()
-                mutable.update { it.copy(error = "Automatic 9Router update failed: ${SecretRedactor.redact(e.message ?: "unknown error")}") }
             }
+            mutable.update { it.copy(
+                error = (if (automatic) "Automatic 9Router update failed: " else "9Router update failed: ") + summary,
+                updateDiagnostics = diagnostic.copyText(),
+            ) }
             throw e
         }
     }

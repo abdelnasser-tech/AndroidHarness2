@@ -9,7 +9,7 @@ import org.junit.Test
 class ToolFailurePolicyTest {
     @Test fun `missing assets dependencies and stale edits remain retryable after repair`() {
         for (failure in listOf("exit code: 1\nstderr: ENOENT: no such file site/base.css",
-            "exit code: 127\nstderr: vite: command not found", "File does not exist: site.js",
+            "exit code: 127\nstderr: vite: command not found",
             "old_string does not match current contents", "Shizuku is unavailable")) {
             assertNull(failure, immutableToolFailureHint(ToolResult(false, failure)))
         }
@@ -20,6 +20,30 @@ class ToolFailurePolicyTest {
         assertNotNull(immutableToolFailureHint(ToolResult(false, "Missing required argument: path")))
         assertNull(immutableToolFailureHint(ToolResult(false, "exit code: 1\nstdout: Invalid tool arguments: fixture")))
         assertNull(immutableToolFailureHint(ToolResult(true, "Unknown tool: fixture")))
+    }
+
+    @Test fun `image text read and deterministic loop breaker`() {
+        val image = ToolResult(false,
+            "Image file, not text: shot.png is an image. Do not retry read_file on this image.")
+        assertEquals("image_text_read", toolErrorClass(image))
+        assertTrue(deterministicToolFailureHint(image)!!.contains("read_image"))
+        val loop = DeterministicToolFailureLoop()
+        val signature = "read_file:{\"path\":\"shot.png\"}"
+        assertEquals(1, loop.record(signature, image)?.count)
+        assertEquals(null, loop.blocked(signature))
+        assertEquals(2, loop.record(signature, image)?.count)
+        val blocked = loop.blocked(signature)!!
+        assertTrue(DeterministicToolFailureLoop.blockedResult("read_file", blocked).output
+            .contains("Loop breaker"))
+        // A changed argument is a different signature, and a state change clears counts.
+        assertEquals(null, loop.blocked("read_file:{\"path\":\"other.png\"}"))
+        loop.invalidate()
+        assertEquals(null, loop.blocked(signature))
+        // A different deterministic error resets the count for that call.
+        loop.record(signature, image)
+        val changed = loop.record(signature, ToolResult(false, "Not a file: shot.png"))
+        assertEquals(1, changed?.count)
+        assertEquals("not_a_file", changed?.errorClass)
     }
 
     @Test fun `empty arguments name the required fields and stay retryable`() {

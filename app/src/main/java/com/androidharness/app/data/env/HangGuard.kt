@@ -78,6 +78,14 @@ class HangWatchdog(
         lastOutputAt.set(nowMs())
     }
 
+    fun lastOutputAtMs(): Long = lastOutputAt.get()
+    fun lastProgressAtMs(): Long = maxOf(lastProgressAt, lastOutputAt.get())
+    fun cpuDeltaTicks(): Long? {
+        val ticks = pid()?.takeIf { it > 0 }?.let(cpuTicks) ?: return null
+        val baseline = cpuAtProgress ?: return 0
+        return (ticks - baseline).coerceAtLeast(0)
+    }
+
     /** True when the command has made no progress for the whole idle window. */
     fun hung(): Boolean {
         val now = nowMs()

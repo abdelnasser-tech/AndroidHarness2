@@ -172,6 +172,7 @@ class LiveModeSession(
         _state.update { it.copy(phase = LivePhase.THINKING, asking = text, streaming = "", tool = null, error = null, notice = null) }
         turn = scope.launch {
             var reply = ""
+            var preservedStreaming = ""
             var failure: String? = null
             try {
                 // Re-read the toggle per reply so flipping it in settings
@@ -187,12 +188,20 @@ class LiveModeSession(
                             if (event.message.toolCalls.isEmpty()) reply = event.message.text.trim()
                             _state.update { it.copy(streaming = "") }
                         }
+                        is SideEvent.Retrying -> if (event.stall != null) {
+                            preservedStreaming = _state.value.streaming
+                            _state.update { it.copy(streaming = "", notice = event.reason) }
+                        }
                         is SideEvent.ToolStarted -> _state.update { it.copy(tool = event.call.name) }
                         is SideEvent.ToolFinished -> {
                             conversation += event.message
                             _state.update { it.copy(tool = null) }
                         }
-                        is SideEvent.Failed -> failure = event.message
+                        is SideEvent.Failed -> {
+                            failure = event.message
+                            if (_state.value.streaming.isBlank() && preservedStreaming.isNotBlank())
+                                _state.update { it.copy(streaming = preservedStreaming) }
+                        }
                         is SideEvent.Finished -> if (reply.isEmpty()) failure = event.reason
                         else -> Unit
                     }

@@ -128,7 +128,13 @@ class ShellTierRouter(
     )
 
     /** Executes [command] with cwd [cwd] and returns a uniform result. */
-    suspend fun run(command: String, cwd: File, timeoutMs: Int, maxOutput: Int): ShellRunResult =
+    suspend fun run(
+        command: String,
+        cwd: File,
+        timeoutMs: Int,
+        maxOutput: Int,
+        onProgress: (com.androidharness.app.agent.ToolProgressInfo) -> Unit = {},
+    ): ShellRunResult =
         // Both tiers block for the whole run: they poll the child every 50ms,
         // join the reader threads and, in the privileged tier, make binder
         // calls. Callers include Compose scopes on the main dispatcher, which
@@ -139,17 +145,21 @@ class ShellTierRouter(
                 return@withContext access.execute(
                     appWorkspace = access.pinsAppUser(cwd),
                     command = command,
-                    normal = { runApp(command, cwd, timeoutMs, maxOutput, if (linuxEnv.isReady) ExecutionTier.APP_LINUX else ExecutionTier.TOYBOX) },
-                    shizukuRun = { runPrivileged(command, cwd, timeoutMs, maxOutput, allowFallback = false) },
-                    rootRun = { access.runRoot(command, cwd, timeoutMs, maxOutput) },
+                    normal = { runApp(command, cwd, timeoutMs, maxOutput, if (linuxEnv.isReady) ExecutionTier.APP_LINUX else ExecutionTier.TOYBOX, onProgress) },
+                    shizukuRun = { runPrivileged(command, cwd, timeoutMs, maxOutput, allowFallback = false, onProgress = onProgress) },
+                    rootRun = {
+                        onProgress(com.androidharness.app.agent.ToolProgressInfo(
+                            "Root shell running, no progress signal from runner", processAlive = null))
+                        access.runRoot(command, cwd, timeoutMs, maxOutput)
+                    },
                 )
             }
             when (val tier = resolveTier(cwd)) {
                 ExecutionTier.ROOT -> error("Root requires device access routing")
                 ExecutionTier.TERMUX_SSH -> error("SSH requires a captured workspace")
-                ExecutionTier.PRIVILEGED -> requireNotNull(runPrivileged(command, cwd, timeoutMs, maxOutput))
-                ExecutionTier.APP_LINUX -> runApp(command, cwd, timeoutMs, maxOutput, ExecutionTier.APP_LINUX)
-                ExecutionTier.TOYBOX -> runApp(command, cwd, timeoutMs, maxOutput, ExecutionTier.TOYBOX)
+                ExecutionTier.PRIVILEGED -> requireNotNull(runPrivileged(command, cwd, timeoutMs, maxOutput, onProgress = onProgress))
+                ExecutionTier.APP_LINUX -> runApp(command, cwd, timeoutMs, maxOutput, ExecutionTier.APP_LINUX, onProgress)
+                ExecutionTier.TOYBOX -> runApp(command, cwd, timeoutMs, maxOutput, ExecutionTier.TOYBOX, onProgress)
             }
         }
 
@@ -189,7 +199,10 @@ class ShellTierRouter(
         timeoutMs: Int,
         maxOutput: Int,
         allowFallback: Boolean = true,
+        onProgress: (com.androidharness.app.agent.ToolProgressInfo) -> Unit = {},
     ): ShellRunResult? {
+        onProgress(com.androidharness.app.agent.ToolProgressInfo(
+            "Privileged shell running, no progress signal from runner", processAlive = null))
         // Self-heal: catch a stale or vanished deployed copy even when nothing
         // in-process changed the staging state (throttled internally).
         linuxEnv.verifyDeployedCopyThrottled(shizuku)
@@ -216,7 +229,7 @@ class ShellTierRouter(
         if (r == null) {
             if (!allowFallback) return null
             // No dispatch began: fall back to the app uid tier.
-            val fb = runApp(command, cwd, timeoutMs, maxOutput, ExecutionTier.APP_LINUX)
+            val fb = runApp(command, cwd, timeoutMs, maxOutput, ExecutionTier.APP_LINUX, onProgress)
             return ShellRunResult(
                 exitCode = fb.exitCode,
                 timedOut = fb.timedOut,
@@ -246,6 +259,7 @@ class ShellTierRouter(
         timeoutMs: Int,
         maxOutput: Int,
         tier: ExecutionTier,
+        onProgress: (com.androidharness.app.agent.ToolProgressInfo) -> Unit = {},
     ): ShellRunResult {
         val process = try {
             linuxEnv.startShell(command, cwd).first
@@ -273,6 +287,7 @@ class ShellTierRouter(
         listOf(out, err).forEach { it.isDaemon = true; it.start() }
 
         val deadline = System.currentTimeMillis() + timeoutMs
+        var lastProgressEmitAt = 0L
         var timedOut = false
         var idleTimedOut = false
         var exitCode = -1
@@ -291,6 +306,18 @@ class ShellTierRouter(
                     timedOut = true
                     idleTimedOut = true
                     break
+                }
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastProgressEmitAt >= 1_000) {
+                    lastProgressEmitAt = nowMs
+                    val bytes = synchronized(stdout) { stdout.length } + synchronized(stderr) { stderr.length }
+                    onProgress(com.androidharness.app.agent.ToolProgressInfo(
+                        label = "Shell running",
+                        outputBytes = bytes.toLong(),
+                        cpuProgress = nowMs - watchdog.lastProgressAtMs() < 2_000,
+                        processAlive = process.isAlive,
+                        cpuDeltaTicks = watchdog.cpuDeltaTicks(),
+                    ))
                 }
             }
 

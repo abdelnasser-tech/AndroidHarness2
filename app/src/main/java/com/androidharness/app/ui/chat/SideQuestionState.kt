@@ -41,6 +41,8 @@ data class SideQuestionUi(
     val messages: List<ChatMessage> = emptyList(),
     val streamingText: String = "",
     val streamingThinking: String = "",
+    val preservedText: String = "",
+    val preservedThinking: String = "",
     val runningCalls: List<ToolCallData> = emptyList(),
     val thinkingTiming: ThinkingTiming = ThinkingTiming(),
     val usage: List<UsageEventEntity> = emptyList(),
@@ -70,7 +72,8 @@ internal object SideQuestionReducer {
         is SideEvent.Thinking -> state.copy(streamingThinking = state.streamingThinking + event.text, retrying = null)
         is SideEvent.ThinkingProgress -> state.copy(thinkingTiming = event.timing)
         is SideEvent.AssistantCommitted -> state.copy(messages = state.messages + event.message,
-            streamingText = "", streamingThinking = "", thinkingTiming = ThinkingTiming())
+            streamingText = "", streamingThinking = "", preservedText = "", preservedThinking = "",
+            thinkingTiming = ThinkingTiming())
         is SideEvent.ToolStarted -> state.copy(runningCalls = state.runningCalls + event.call)
         is SideEvent.ToolFinished -> state.copy(messages = state.messages + event.message,
             runningCalls = state.runningCalls.filterNot { it.id == event.message.toolCallId })
@@ -83,7 +86,13 @@ internal object SideQuestionReducer {
                 inputPrice = cachePrices?.input, cacheReadPrice = cachePrices?.read, cacheWritePrice = cachePrices?.write,
             ))
         }
-        is SideEvent.Retrying -> state.copy(retrying = event.reason)
+        is SideEvent.Retrying -> if (event.stall != null) state.copy(
+            retrying = event.reason,
+            preservedText = state.streamingText,
+            preservedThinking = state.streamingThinking,
+            streamingText = "",
+            streamingThinking = "",
+        ) else state.copy(retrying = event.reason)
         is SideEvent.ProviderChanged -> state.copy(model = event.config.model)
         is SideEvent.Failed -> finish(state, now).copy(error = event.message)
         is SideEvent.Finished -> finish(state, now).copy(notice = event.reason)
@@ -92,12 +101,14 @@ internal object SideQuestionReducer {
     /** Text still streaming when the run ends is kept as the answer instead of vanishing. */
     fun finish(state: SideQuestionUi, now: Long = System.currentTimeMillis()): SideQuestionUi {
         if (!state.running) return state
-        val partial = state.streamingText.takeIf { it.isNotBlank() && state.runningCalls.isEmpty() }
+        val partial = state.streamingText.ifBlank { state.preservedText }
+            .takeIf { it.isNotBlank() && state.runningCalls.isEmpty() }
         return state.copy(
             running = false, finishedAt = now, retrying = null, runningCalls = emptyList(),
             messages = if (partial == null) state.messages else state.messages + ChatMessage(
-                role = Role.ASSISTANT, text = partial, thinking = state.streamingThinking),
-            streamingText = "", streamingThinking = "",
+                role = Role.ASSISTANT, text = partial,
+                thinking = state.streamingThinking.ifBlank { state.preservedThinking }),
+            streamingText = "", streamingThinking = "", preservedText = "", preservedThinking = "",
         )
     }
 }

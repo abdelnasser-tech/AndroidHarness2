@@ -40,6 +40,14 @@ data class InstalledPlugin(
     /** Last automatic-update failure, shown in the manager until a check succeeds. */
     val lastUpdateError: String = "",
     val lastUpdateErrorAt: Long = 0,
+    /** Redacted copyable diagnostics for the last failed update attempt. */
+    val lastUpdateDiagnostics: String = "",
+    /** Last remote revision seen by a lightweight update check; empty when never checked. */
+    val remoteRevision: String = "",
+    val lastUpdateAttemptAt: Long = 0,
+    /** up to date, plugin unchanged, updated, failed, or empty when never attempted. */
+    val lastUpdateResult: String = "",
+    val lastUpdatePhase: String = "",
     /** Where each of the plugin's command-line tools stands, so a skill whose tool is missing is never shown as ready. */
     val tools: List<PluginToolStatus> = emptyList(),
 ) {

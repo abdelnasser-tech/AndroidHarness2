@@ -20,6 +20,8 @@ data class ToolContext(
     val sessionId: String? = null,
     /** Scoped to this call by the engine; never shared across chats or concurrent installs. */
     val onPackageProgress: suspend (com.androidharness.app.data.env.PackageInstallStatus) -> Unit = {},
+    /** Diagnostics only progress; label must not contain tool output contents. */
+    val onToolProgress: (com.androidharness.app.agent.ToolProgressInfo) -> Unit = {},
     val imageInputAllowed: Boolean = true,
     val configuration: com.androidharness.app.config.HarnessConfig? = null,
     val skills: com.androidharness.app.skills.SkillStore? = null,

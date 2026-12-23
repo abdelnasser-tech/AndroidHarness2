@@ -18,6 +18,8 @@ data class PluginProgress(val stage: String = "", val bytes: Long = 0, val total
     val packages: PackageInstallStatus? = null)
 
 /** A marketplace or repository holds several plugins; the user picks which one to install. */
+class PluginUpToDate(message: String) : IllegalStateException(message)
+
 class MarketplaceChoices(val listings: List<PluginListing>) : IllegalStateException("Choose which plugin to install.")
 
 /** What a pasted request turned into before anything is downloaded. */
@@ -125,60 +127,102 @@ class PluginManager(
                 now, every, force,
             ).filter { onlyIds == null || it.id in onlyIds }
             val updated = mutableListOf<String>()
+            val unchanged = mutableListOf<String>()
             val failures = mutableListOf<Pair<String, String>>()
             for (record in due) {
                 var completed = false
+                val tracker = PluginUpdateTracker(
+                    plugin = record.name,
+                    installedVersion = record.version,
+                    sourceKind = record.origin.kind,
+                    sourceHost = pluginSourceHost(PluginAutoUpdatePolicy.updateOrigin(record.origin)),
+                    timeoutMs = AUTO_UPDATE_PLUGIN_TIMEOUT_MS,
+                )
+                var remoteRevision = ""
                 try {
+                  withContext(PluginUpdateContext(tracker)) {
                   withTimeout(AUTO_UPDATE_PLUGIN_TIMEOUT_MS) {
                     // An exact-version install pin resolves to itself
                     // forever; track the moving target instead.
                     val updateOrigin = PluginAutoUpdatePolicy.updateOrigin(record.origin)
-                    val latest = downloads.resolve(updateOrigin)
-                    if (latest.revision != record.revision) {
-                        val prepared = prepare(updateOrigin, record)
+                    tracker.phase("checking remote revision", "lightweight check ${updateOrigin.kind}")
+                    val latest = downloads.resolveRevision(updateOrigin)
+                    remoteRevision = latest.revision
+                    tracker.phase("checking revision", "remote revision ${PluginAutoUpdatePolicy.shortRevision(latest.revision)}")
+                    if (PluginAutoUpdatePolicy.sameRevision(record.revision, latest.revision)) {
+                        withContext(Dispatchers.IO) {
+                            store.markCurrent(record.id, latest.revision, result = "up to date")
+                        }
+                        unchanged += record.name
+                    } else {
+                        val prepared = prepare(updateOrigin, record, resolvedOverride = latest) { progress ->
+                            val phase = when (progress.stage) {
+                                "Resolving source" -> "resolving source"
+                                "Downloading" -> "downloading"
+                                "Checking bundle" -> "verifying and extracting bundle"
+                                else -> progress.stage.lowercase()
+                            }
+                            tracker.progress(phase, progress.bytes, progress.total, phase)
+                        }
                         if (prepared.digest == record.digest) {
-                            // Branch moved outside the plugin folder: record
-                            // the new revision so the badge clears.
+                            // Repo HEAD moved but this plugin bundle did not:
+                            // record the new repo revision, skip reinstall.
                             withContext(Dispatchers.IO) {
                                 discard(prepared)
-                                store.markCurrent(record.id, latest.revision)
+                                store.markCurrent(
+                                    record.id, latest.revision,
+                                    result = "plugin unchanged at new repo revision",
+                                )
                             }
+                            unchanged += record.name
                         } else {
                             // Installing a tool runs its build, which the user approves; an update in the background never does.
-                            val (_, runtimeProblem) = install(prepared, record.scope, record.scopeLabel, runTools = false)
+                            tracker.phase("installing plugin", "install prepared bundle")
+                            val (_, runtimeProblem) = install(prepared, record.scope, record.scopeLabel, runTools = false) { progress ->
+                                tracker.progress(progress.stage, progress.bytes, progress.total, progress.stage)
+                            }
                             if (runtimeProblem != null) {
-                                failures += record.name to runtimeProblem
+                                val diagnostic = tracker.runtimeProblem(runtimeProblem)
+                                val message = diagnostic.summary()
+                                failures += record.name to message
                                 withContext(Dispatchers.IO) {
-                                    runCatching { store.setUpdateFailure(record.id, runtimeProblem) }
+                                    runCatching { store.setUpdateFailure(record.id, message, diagnostics = diagnostic.copyText(),
+                                        remoteRevision = remoteRevision, phase = diagnostic.phase) }
                                 }
-                            } else updated += record.name
+                            } else {
+                                tracker.phase("update complete", "installed new version")
+                                updated += record.name
+                            }
                         }
-                    } else {
-                        // Resolve is authoritative: same revision means the
-                        // catalog push was outside this plugin. Mark current
-                        // so the pushed-after-install badge clears.
-                        withContext(Dispatchers.IO) { runCatching { store.markCurrent(record.id, latest.revision) } }
                     }
                     completed = true
+                  }
                   }
                 } catch (e: TimeoutCancellationException) {
                     // A parent cancel also lands here; only a timeout of
                     // this plugin alone becomes a recorded failure.
                     if (!currentCoroutineContext().isActive) throw e
-                    val message = "Update timed out after ${AUTO_UPDATE_PLUGIN_TIMEOUT_MS / 60_000} minutes. " +
-                        "The installed version still works; retry from Plugins."
+                    val diagnostic = tracker.fail(
+                        e,
+                        "Update timed out after ${AUTO_UPDATE_PLUGIN_TIMEOUT_MS / 60_000} minutes",
+                        timedOut = true,
+                    )
+                    val message = diagnostic.summary()
                     failures += record.name to message
                     completed = true
                     withContext(NonCancellable + Dispatchers.IO) {
-                        runCatching { store.setUpdateFailure(record.id, message) }
+                        runCatching { store.setUpdateFailure(record.id, message, diagnostics = diagnostic.copyText(),
+                            remoteRevision = remoteRevision, phase = diagnostic.phase) }
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
-                    val message = e.message ?: "Update failed."
+                    val diagnostic = tracker.fail(e, e.message ?: "Update failed.")
+                    val message = diagnostic.summary()
                     failures += record.name to message
                     completed = true
                     withContext(NonCancellable + Dispatchers.IO) {
-                        runCatching { store.setUpdateFailure(record.id, message) }
+                        runCatching { store.setUpdateFailure(record.id, message, diagnostics = diagnostic.copyText(),
+                            remoteRevision = remoteRevision, phase = diagnostic.phase) }
                     }
                 } finally {
                     // A cancelled pass checked nothing, so it must not stamp
@@ -189,7 +233,7 @@ class PluginManager(
                     }
                 }
             }
-            return PluginAutoUpdateResult(updated, failures, checkedIds = due.map { it.id }.toSet())
+            return PluginAutoUpdateResult(updated, unchanged, failures, checkedIds = due.map { it.id }.toSet())
         } finally {
             autoUpdateMutex.unlock()
         }
@@ -324,10 +368,76 @@ class PluginManager(
     }
     fun removeMarketplace(repo: String) { marketplaces.remove(repo); catalogCache.keys.removeAll { it.startsWith("market:${repo.lowercase()}@") } }
 
-    suspend fun prepare(origin: PluginOrigin, update: InstalledPlugin? = null, progress: (PluginProgress) -> Unit = {}): PreparedPlugin {
+    suspend fun prepare(
+        origin: PluginOrigin,
+        update: InstalledPlugin? = null,
+        resolvedOverride: ResolvedPluginDownload? = null,
+        progress: (PluginProgress) -> Unit = {},
+    ): PreparedPlugin {
+        val existingTracker = currentCoroutineContext()[PluginUpdateContext]?.tracker
+        if (update == null || existingTracker != null) {
+            return prepareInternal(origin, update, resolvedOverride, progress)
+        }
+        val tracker = PluginUpdateTracker(
+            plugin = update.name,
+            installedVersion = update.version,
+            sourceKind = origin.kind,
+            sourceHost = pluginSourceHost(origin),
+            timeoutMs = AUTO_UPDATE_PLUGIN_TIMEOUT_MS,
+        )
+        var remoteRevision = ""
+        return try {
+            withContext(PluginUpdateContext(tracker)) {
+                val resolved = if (resolvedOverride != null) resolvedOverride
+                    else if (origin.kind in PluginAutoUpdatePolicy.updatableKinds) {
+                        progress(PluginProgress("Checking remote revision"))
+                        downloads.resolveRevision(origin)
+                    } else null
+                remoteRevision = resolved?.revision.orEmpty()
+                if (resolved != null && PluginAutoUpdatePolicy.sameRevision(update.revision, resolved.revision)) {
+                    withContext(Dispatchers.IO) {
+                        store.markCurrent(update.id, resolved.revision, result = "up to date")
+                    }
+                    throw PluginUpToDate(
+                        "${update.name} is up to date at revision " +
+                            "${PluginAutoUpdatePolicy.shortRevision(resolved.revision)}. No download was started."
+                    )
+                }
+                prepareInternal(origin, update, resolved) { item ->
+                    val phase = when (item.stage) {
+                        "Resolving source" -> "resolving source"
+                        "Downloading" -> "downloading"
+                        "Checking bundle" -> "verifying and extracting bundle"
+                        else -> item.stage.lowercase()
+                    }
+                    tracker.progress(phase, item.bytes, item.total, phase)
+                    progress(item)
+                }
+            }
+        } catch (e: PluginUpToDate) { throw e }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            val diagnostic = tracker.fail(e, e.message ?: "Update failed.")
+            val message = diagnostic.summary()
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching {
+                    store.setUpdateFailure(update.id, message, diagnostics = diagnostic.copyText(),
+                        remoteRevision = remoteRevision, phase = diagnostic.phase)
+                }
+            }
+            throw IllegalStateException(message, e)
+        }
+    }
+
+    private suspend fun prepareInternal(
+        origin: PluginOrigin,
+        update: InstalledPlugin? = null,
+        resolvedOverride: ResolvedPluginDownload? = null,
+        progress: (PluginProgress) -> Unit = {},
+    ): PreparedPlugin {
         val temporary = withContext(Dispatchers.IO) { File(previews, UUID.randomUUID().toString()).apply { mkdirs() } }
         try {
-            val resolved = if (origin.kind in setOf("npm", "github", "url", "git")) {
+            val resolved = resolvedOverride ?: if (origin.kind in setOf("npm", "github", "url", "git")) {
                 progress(PluginProgress("Resolving source")); downloads.resolve(origin)
             } else null
             val revision = resolved?.revision ?: when (origin.kind) { "mcp" -> origin.ref.ifBlank { "config" }; "installer" -> "installer"; else -> "local" }
@@ -422,6 +532,58 @@ class PluginManager(
      * A runtime failure keeps the plugin and is returned; each tool's state is saved on the returned record.
      */
     suspend fun install(prepared: PreparedPlugin, scope: String, label: String, runTools: Boolean = true,
+        progress: (PluginProgress) -> Unit = {}): Pair<InstalledPlugin, String?> {
+        val existingTracker = currentCoroutineContext()[PluginUpdateContext]?.tracker
+        val replacing = prepared.replacing?.let { id ->
+            withContext(Dispatchers.IO) { runCatching { store.list().firstOrNull { it.id == id } }.getOrNull() }
+        }
+        if (replacing == null || existingTracker != null) {
+            return installInternal(prepared, scope, label, runTools, progress)
+        }
+        val tracker = PluginUpdateTracker(
+            plugin = replacing.name,
+            installedVersion = replacing.version,
+            sourceKind = prepared.origin.kind,
+            sourceHost = pluginSourceHost(prepared.origin),
+            timeoutMs = AUTO_UPDATE_PLUGIN_TIMEOUT_MS,
+        )
+        tracker.phase("installing plugin", "install prepared bundle")
+        return try {
+            val result = withContext(PluginUpdateContext(tracker)) {
+                installInternal(prepared, scope, label, runTools) { item ->
+                    tracker.progress(item.stage.lowercase(), item.bytes, item.total, item.stage)
+                    progress(item)
+                }
+            }
+            val runtimeProblem = result.second
+            if (runtimeProblem != null) {
+                val diagnostic = tracker.runtimeProblem(runtimeProblem)
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching {
+                        store.setUpdateFailure(result.first.id, diagnostic.summary(),
+                            diagnostics = diagnostic.copyText(),
+                            remoteRevision = prepared.revision, phase = diagnostic.phase)
+                    }
+                }
+            } else {
+                tracker.phase("update complete", "installed new version")
+            }
+            result
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            val diagnostic = tracker.fail(e, e.message ?: "Update failed.")
+            val message = diagnostic.summary()
+            withContext(NonCancellable + Dispatchers.IO) {
+                runCatching {
+                    store.setUpdateFailure(replacing.id, message, diagnostics = diagnostic.copyText(),
+                        remoteRevision = prepared.revision, phase = diagnostic.phase)
+                }
+            }
+            throw IllegalStateException(message, e)
+        }
+    }
+
+    private suspend fun installInternal(prepared: PreparedPlugin, scope: String, label: String, runTools: Boolean = true,
         progress: (PluginProgress) -> Unit = {}): Pair<InstalledPlugin, String?> {
         try {
             var runtimeProblem: String? = null

@@ -2941,7 +2941,7 @@ private fun ChatScreenContent(
                     CompactionBanner(note, Modifier.padding(bottom = 6.dp))
                 }
 
-                if (!state.conversation.isChat) {
+                run {
                     // The last tool's outline lingers while its "Editing…" line does, instead of snapping back.
                     var lastToolShape by remember { mutableStateOf<com.androidharness.app.ui.common.LogoShape?>(null) }
                     val runningCall = state.runningCalls.lastOrNull()
@@ -2957,7 +2957,14 @@ private fun ChatScreenContent(
                         writing = state.streamingText != null,
                         lastTool = lastToolShape.takeIf { state.currentToolAction != null },
                     )
-                    AgentStatusBar(action = state.currentAction, busy = state.busy, shape = statusShape)
+                    AgentStatusBar(
+                        action = state.currentAction,
+                        busy = state.busy,
+                        shape = statusShape,
+                        activity = state.runActivity,
+                        stallReport = state.stallReport,
+                        stateKey = "run-status:${state.sessionId}:${state.currentTurnId ?: state.stallReport?.turnStartedAt ?: "idle"}",
+                    )
                 }
                 com.androidharness.app.ui.automation.ScheduledMessageRow(chatSchedules, scheduleConnection, scheduleNow) {
                     if (chatSchedules.size == 1) scheduleDraft = chatSchedules.first() else showScheduledList = true

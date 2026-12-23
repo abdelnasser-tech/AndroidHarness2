@@ -17,6 +17,7 @@
     <string name="pm_empty_hint">Durchstöbern Sie den Marketplace, oder fügen Sie unter Hinzufügen einen npx-Befehl, einen GitHub-Link oder einen Claude-Plugin-Befehl ein.</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
+    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">%1$s deinstallieren</string>
     <string name="pm_next_run">Änderungen gelten beim nächsten Code-Lauf. Aktive Läufe behalten ihre erfasste Konfiguration.</string>

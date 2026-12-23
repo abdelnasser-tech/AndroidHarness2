@@ -52,6 +52,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,30 +83,109 @@ import com.androidharness.app.ui.common.TextButton
  * while writing) and the line of text beside it rolls up to each new step.
  */
 @Composable
-internal fun AgentStatusBar(action: String?, busy: Boolean, shape: LogoShape = LogoShape.Monogram) {
+internal fun AgentStatusBar(
+    action: String?,
+    busy: Boolean,
+    shape: LogoShape = LogoShape.Monogram,
+    activity: com.androidharness.app.agent.RunActivity? = null,
+    stallReport: com.androidharness.app.agent.RunActivity? = null,
+    stateKey: String = "run-status",
+) {
+    val shown = activity ?: stallReport
     AnimatedVisibility(
-        visible = busy && action != null,
+        visible = (busy && (action != null || activity != null)) || stallReport != null,
         enter = fadeIn(tween(150)) + expandVertically(animationSpec = fastSpatialSpec()),
         exit = fadeOut(tween(120)) + shrinkVertically(animationSpec = fastSpatialSpec()),
     ) {
-        val scheme = MaterialTheme.colorScheme
-        val context = androidx.compose.ui.platform.LocalContext.current
-        val motion = remember(context) { android.provider.Settings.Global.getFloat(context.contentResolver,
-            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(scheme.surface)
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-        ) {
-            HarnessActivityLogo(shape, scheme.primary, Modifier.size(18.dp), animate = motion)
+        if (shown == null) {
+            val scheme = MaterialTheme.colorScheme
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().background(scheme.surface)
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            ) {
+                HarnessActivityLogo(shape, scheme.primary, Modifier.size(18.dp), animate = busy)
+                Spacer(Modifier.width(10.dp))
+                Text(action.orEmpty(), style = MaterialTheme.typography.labelMedium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        } else {
+            RunDiagnosticsBar(
+                activity = shown,
+                busy = busy,
+                shape = shape,
+                stateKey = stateKey,
+                report = stallReport != null && activity == null,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun RunDiagnosticsBar(
+    activity: com.androidharness.app.agent.RunActivity,
+    busy: Boolean,
+    shape: LogoShape = LogoShape.Monogram,
+    stateKey: String,
+    report: Boolean = false,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
+    var now by remember(activity.turnStartedAt, busy) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(busy, activity.turnStartedAt) {
+        while (busy) {
+            now = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1_000)
+        }
+        now = System.currentTimeMillis()
+    }
+    val expansion = ThinkingExpansionStore.shared.state(stateKey, autoExpand = false, expandable = true)
+    val expanded = expansion.expanded
+    var copied by remember(stateKey) { mutableStateOf(false) }
+    Column(
+        modifier = Modifier.fillMaxWidth().background(scheme.surface)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            HarnessActivityLogo(shape, scheme.primary, Modifier.size(18.dp), animate = busy)
             Spacer(Modifier.width(10.dp))
-            androidx.compose.animation.AnimatedContent(action.orEmpty(), transitionSpec = {
-                (androidx.compose.animation.slideInVertically(tween(240)) { it } + fadeIn(tween(200))) togetherWith
-                    (androidx.compose.animation.slideOutVertically(tween(180)) { -it } + fadeOut(tween(120)))
-            }, label = "Agent status line", modifier = Modifier.weight(1f)) { text ->
-                ChatShimmerText(text, running = motion, style = MaterialTheme.typography.labelMedium)
+            Text(
+                activity.compactLine(now),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (activity.verdict(now) == com.androidharness.app.agent.RunVerdict.HEALTHY)
+                    scheme.onSurface else scheme.error,
+                modifier = Modifier.weight(1f),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            IconButton(onClick = {
+                ThinkingExpansionStore.shared.toggle(stateKey, autoExpand = false, expandable = true)
+            }, modifier = Modifier.size(40.dp)) {
+                Icon(
+                    if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = if (expanded) "Collapse run diagnostics" else "Expand run diagnostics",
+                )
+            }
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp)
+                    .verticalScroll(rememberScrollState()).padding(top = 6.dp),
+            ) {
+                activity.detailLines(now).forEach { (name, value) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                        Text(name, style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant, modifier = Modifier.width(150.dp))
+                        Text(value, style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurface, modifier = Modifier.weight(1f))
+                    }
+                }
+                TextButton(onClick = {
+                    clipboard.setText(AnnotatedString(activity.copyText(System.currentTimeMillis())))
+                    copied = true
+                }) {
+                    Text(if (copied) "Copied" else if (report) "Copy stall diagnostics" else "Copy run diagnostics")
+                }
             }
         }
     }

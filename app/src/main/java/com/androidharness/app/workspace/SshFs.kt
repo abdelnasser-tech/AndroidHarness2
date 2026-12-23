@@ -29,8 +29,13 @@ class SshFs(val connections: SshConnections, val location: SshLocation) : Worksp
         }
         visit(resolve(path))
     }
-    suspend fun run(command: String, cwd: String = root, timeoutMs: Int = 120_000, maxOutput: Int = 100_000) =
-        connections.run(location.connectionId, command, cwd, timeoutMs, maxOutput)
+    suspend fun run(
+        command: String,
+        cwd: String = root,
+        timeoutMs: Int = 120_000,
+        maxOutput: Int = 100_000,
+        onProgress: (com.androidharness.app.agent.ToolProgressInfo) -> Unit = {},
+    ) = connections.run(location.connectionId, command, cwd, timeoutMs, maxOutput, onProgress)
 
     private fun missing(e: SftpException) = e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE
     private fun attrs(s: ChannelSftp, path: String): SftpATTRS? = try { s.lstat(path) }

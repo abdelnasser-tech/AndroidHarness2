@@ -17,6 +17,7 @@
     <string name="pm_empty_hint">تصفّح السوق، أو الصق أمر npx أو رابط GitHub أو أمر مكوّن إضافي لـ Claude في إضافة.</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
+    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">إلغاء تثبيت %1$s</string>
     <string name="pm_next_run">تسري التغييرات على تشغيل Code التالي. تحتفظ عمليات التشغيل الحالية بإعداداتها المحفوظة.</string>

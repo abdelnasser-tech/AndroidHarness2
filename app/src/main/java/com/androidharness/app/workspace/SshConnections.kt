@@ -177,7 +177,14 @@ class SshConnections(private val keys: KeyStoreManager) {
         }
     }
 
-    suspend fun run(id: String, command: String, cwd: String, timeoutMs: Int, maxOutput: Int): ShellRunResult = withContext(Dispatchers.IO) {
+    suspend fun run(
+        id: String,
+        command: String,
+        cwd: String,
+        timeoutMs: Int,
+        maxOutput: Int,
+        onProgress: (com.androidharness.app.agent.ToolProgressInfo) -> Unit = {},
+    ): ShellRunResult = withContext(Dispatchers.IO) {
         val out = LimitedSshOutput(maxOutput)
         val err = LimitedSshOutput(maxOutput)
         var channel: ChannelExec? = null
@@ -195,8 +202,19 @@ class SshConnections(private val keys: KeyStoreManager) {
             // No CPU signal over SSH, so the silence window is doubled.
             val idleLimitMs = (com.androidharness.app.data.env.HangGuard.idleLimitMs(timeoutMs.toLong()) * 2)
                 .coerceAtMost(timeoutMs.toLong())
+            var lastProgressEmitAt = 0L
             while (!channel.isClosed && s.isConnected) {
                 val lastOutput = maxOf(out.lastWriteAtMs, err.lastWriteAtMs)
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastProgressEmitAt >= 1_000) {
+                    lastProgressEmitAt = nowMs
+                    onProgress(com.androidharness.app.agent.ToolProgressInfo(
+                        label = "SSH shell running",
+                        outputBytes = (out.size() + err.size()).toLong(),
+                        cpuProgress = null,
+                        processAlive = !channel.isClosed,
+                    ))
+                }
                 if (System.currentTimeMillis() - lastOutput >= idleLimitMs &&
                     System.nanoTime() < deadline) {
                     failed(id, "Command produced no output for ${idleLimitMs / 1000}s and was stopped. Check command status before retrying.", true)

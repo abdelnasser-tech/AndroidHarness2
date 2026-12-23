@@ -96,7 +96,11 @@ class DhizukuManager internal constructor(
         }
     }
 
-    internal suspend fun run(command: String, timeoutMs: Long): PrivilegedResult = withContext(Dispatchers.IO) {
+    internal suspend fun run(
+        command: String,
+        timeoutMs: Long,
+        onProgress: (com.androidharness.app.agent.ToolProgressInfo) -> Unit = {},
+    ): PrivilegedResult = withContext(Dispatchers.IO) {
         check(!paused) { "Privileged access is paused" }
         check(api.init() && api.granted()) { "Connect and grant Dhizuku access in Settings first" }
         // Dispatch exactly once. Any subsequent failure is an uncertain result, never a fallback.
@@ -116,9 +120,20 @@ class DhizukuManager internal constructor(
             val errThread = err.read(stderr)
             var idleTimedOut = false
             val idleLimitMs = HangGuard.idleLimitMs(timeoutMs)
+            var lastProgressEmitAt = 0L
             val finished = withTimeoutOrNull(timeoutMs) {
                 while (process.isAlive) {
                     val lastOutput = maxOf(out.lastWriteAtMs, err.lastWriteAtMs)
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - lastProgressEmitAt >= 1_000) {
+                        lastProgressEmitAt = nowMs
+                        onProgress(com.androidharness.app.agent.ToolProgressInfo(
+                            label = "Dhizuku shell running",
+                            outputBytes = (out.size() + err.size()).toLong(),
+                            cpuProgress = null,
+                            processAlive = process.isAlive,
+                        ))
+                    }
                     if (System.currentTimeMillis() - lastOutput >= idleLimitMs) {
                         idleTimedOut = true
                         break
@@ -166,6 +181,7 @@ class DhizukuManager internal constructor(
                 }
             }
         }
+        fun size(): Int = synchronized(bytes) { bytes.size() }
         fun text(): String = synchronized(bytes) { bytes.toString(Charsets.UTF_8.name()) }
     }
 }

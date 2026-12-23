@@ -136,7 +136,8 @@ class ImageWorkspaceNotesTest {
     @Test
     fun visionModelIsToldToReadTheImageNotToRunOcr() {
         val out = ImageWorkspaceNotes.annotate(listOf(ChatMessage(Role.USER, "x", images = listOf(saved), imageData = visible)), modelSeesImages = true).single()
-        assertTrue(out.text.contains("If the image itself is visible to you"))
+        assertTrue(out.text.contains("included directly in this message"))
+        assertTrue(out.text.contains("do not call read_file"))
         assertTrue(out.text.contains("view_image_ocr"))
         assertFalse(out.text.contains("tesseract"))
     }
@@ -144,7 +145,8 @@ class ImageWorkspaceNotesTest {
     @Test
     fun textOnlyModelIsPointedAtTheOcrTool() {
         val out = ImageWorkspaceNotes.annotate(listOf(ChatMessage(Role.USER, "x", images = listOf(saved), imageData = visible)), modelSeesImages = false).single()
-        assertTrue(out.text.contains("If the image itself is visible to you"))
+        assertTrue(out.text.contains("included directly in this message"))
+        assertTrue(out.text.contains("do not call read_file"))
         assertTrue(out.text.contains("view_image_ocr"))
     }
 }

@@ -17,6 +17,7 @@
     <string name="pm_empty_hint">"마켓플레이스를 탐색하거나 추가에 npx 명령, GitHub 링크 또는 Claude 플러그인 명령을 붙여넣습니다."</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
+    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">"%1$s 제거"</string>
     <string name="pm_next_run">"변경 사항은 다음 Code 실행에 적용됩니다. 기존 실행은 캡처된 구성을 유지합니다."</string>

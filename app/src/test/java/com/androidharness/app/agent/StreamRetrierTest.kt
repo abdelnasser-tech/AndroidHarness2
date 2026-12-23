@@ -485,4 +485,71 @@ class StreamRetrierTest {
         assertEquals("HTTP 500 boom", StreamRetrier.describeStall("HTTP 500 boom"))
         assertTrue(com.androidharness.app.ui.chat.PausedReason.summary(main)!!.contains("never counts"))
     }
+
+    @Test fun `midstream stall recovery retries once and preserves partial counts`() = runBlocking {
+        var builds = 0
+        var output = false
+        val retries = mutableListOf<AgentEvent.Retrying>()
+        val seen = mutableListOf<StreamEvent>()
+        val result = StreamRetrier.run(
+            streamFor = {
+                builds++
+                if (builds == 1) flow { emit(StreamEvent.TextDelta("partial")); awaitCancellation() }
+                else flowOf(StreamEvent.TextDelta("recovered"))
+            },
+            onAttemptStart = { if (builds > 1) output = false },
+            hasOutput = { output },
+            handleEvent = { seen += it; if (it is StreamEvent.TextDelta) output = true },
+            retryReason = { it }, emitEvent = { retries += it }, sleep = {},
+            stallTimeoutMs = 150, firstOutputTimeoutMs = 150,
+            allowStallRecovery = true, recoveryFirstOutputMs = 150, recoveryGapMs = 150,
+            partialCounts = { Triple(7, 0, 1) },
+            identitySummary = { "prefix=same;history=same;keySlot=same;strip=unknown" },
+        )
+        assertEquals(null, result)
+        assertEquals(2, builds)
+        assertEquals(1, retries.size)
+        assertEquals("midstream", retries[0].stall?.kind)
+        assertEquals(7, retries[0].stall?.partialOutputChars)
+        assertEquals(1, retries[0].stall?.partialToolCalls)
+        assertTrue(retries[0].stall!!.identitySummary.contains("keySlot=same"))
+    }
+
+    @Test fun `stall recovery is bounded after one retry`() = runBlocking {
+        var builds = 0
+        val retries = mutableListOf<AgentEvent.Retrying>()
+        val result = StreamRetrier.run(
+            streamFor = { builds++; flow<StreamEvent> { awaitCancellation() } },
+            onAttemptStart = {}, hasOutput = { false }, handleEvent = {},
+            retryReason = { it }, emitEvent = { retries += it }, sleep = {},
+            stallTimeoutMs = 100, firstOutputTimeoutMs = 100,
+            allowStallRecovery = true, recoveryFirstOutputMs = 100, recoveryGapMs = 100,
+        )
+        assertEquals(2, builds)
+        assertEquals(1, retries.size)
+        assertEquals("first-token", retries[0].stall?.kind)
+        assertTrue(result!!.contains("Stream stalled"))
+    }
+
+    @Test fun `dns failure backs off and labels local network`() = runBlocking {
+        var builds = 0
+        val waits = mutableListOf<Long>()
+        val retries = mutableListOf<AgentEvent.Retrying>()
+        val result = StreamRetrier.run(
+            streamFor = {
+                builds++
+                if (builds < 3) flow { throw java.net.UnknownHostException("api.meta.ai") }
+                else flowOf(StreamEvent.TextDelta("recovered"))
+            },
+            onAttemptStart = {}, hasOutput = { false }, handleEvent = {},
+            retryReason = { it }, emitEvent = { retries += it }, sleep = { waits += it },
+            stallTimeoutMs = 150, allowStallRecovery = true,
+            recoveryFirstOutputMs = 150, recoveryGapMs = 150,
+        )
+        assertEquals(null, result)
+        assertEquals(3, builds)
+        assertEquals(listOf(5_000L, 15_000L), waits)
+        assertTrue(retries.all { it.networkKind == NetworkFailureKind.DNS })
+        assertTrue(retries.all { it.reason.contains("Local DNS/network likely broken") })
+    }
 }

@@ -79,6 +79,7 @@ internal class LimitedSshOutput(private val limit: Int) : OutputStream() {
         bytes.write(b, off, count)
         if (count < len) truncated = true
     }
+    @Synchronized fun size(): Int = bytes.size()
     @Synchronized fun text() = bytes.toString("UTF-8") + if (truncated) "\n[output truncated]" else ""
 }
 

@@ -166,6 +166,7 @@ import com.androidharness.app.ui.chat.GroqRecordState
 import com.androidharness.app.ui.chat.LocalChatImagesEnabled
 import com.androidharness.app.ui.chat.SpeakIconButton
 import com.androidharness.app.ui.chat.VoiceInputController
+import com.androidharness.app.ui.chat.components.RunDiagnosticsBar
 import com.androidharness.app.ui.chat.components.ApprovalCard
 import com.androidharness.app.ui.chat.components.AssistantText
 import com.androidharness.app.ui.chat.RumbleDirector
@@ -1012,8 +1013,17 @@ private fun PanelBody(
                             )
                         }
                     }
-                    if (running) state.retryStatus?.let { status ->
-                        Text(status, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                    if (running) {
+                        val activity = state.runActivity
+                        if (activity != null) {
+                            RunDiagnosticsBar(
+                                activity = activity,
+                                busy = true,
+                                stateKey = "assistant-run-status:${state.sessionId}:${state.currentTurnId}",
+                            )
+                        } else state.retryStatus?.let { status ->
+                            Text(status, style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
@@ -1027,6 +1037,25 @@ private fun PanelBody(
             }
             if (state.busy && (state.currentTurnId == null || state.currentTurnId !in turns.keys)) {
                 key("live-activity") { TurnActivity(state, settings, emptyList(), running = true, onOpenUrl, onStep) }
+                state.runActivity?.let { activity ->
+                    key("live-run-status") {
+                        RunDiagnosticsBar(
+                            activity = activity,
+                            busy = true,
+                            stateKey = "assistant-run-status:${state.sessionId}:${state.currentTurnId ?: activity.turnStartedAt}",
+                        )
+                    }
+                }
+            }
+            if (!state.busy) state.stallReport?.let { report ->
+                key("stall-report") {
+                    RunDiagnosticsBar(
+                        activity = report,
+                        busy = false,
+                        stateKey = "assistant-stall-report:${state.sessionId}:${report.turnStartedAt}",
+                        report = true,
+                    )
+                }
             }
 
             state.approval?.let { approval ->

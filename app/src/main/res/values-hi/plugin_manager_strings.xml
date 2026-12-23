@@ -17,6 +17,7 @@
     <string name="pm_empty_hint">"बाज़ार ब्राउज़ करें, या ऐड में npx कमांड, GitHub लिंक या Claude प्लगइन कमांड पेस्ट करें।"</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
+    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">"%1$s को अनइंस्टॉल करें"</string>
     <string name="pm_next_run">"परिवर्तन अगले Code रन पर लागू होते हैं। मौजूदा रन अपने कैप्चर किए गए कॉन्फ़िगरेशन को बनाए रखते हैं।"</string>

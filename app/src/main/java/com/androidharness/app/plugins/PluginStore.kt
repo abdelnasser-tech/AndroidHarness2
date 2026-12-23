@@ -102,7 +102,11 @@ class PluginStore(private val root: File, private val onChanged: () -> Unit = {}
         val record = InstalledPlugin(old?.id ?: UUID.randomUUID().toString(), checked.name, checked.version, checked.description,
             prepared.origin, prepared.revision, scope, scopeLabel, dirName, prepared.digest, old?.enabled ?: true, format = checked.format,
             projectOverrides = old?.projectOverrides.orEmpty(), autoUpdate = old?.autoUpdate ?: true,
-            checkedAt = if (old != null) System.currentTimeMillis() else 0, tools = old?.tools.orEmpty())
+            checkedAt = if (old != null) System.currentTimeMillis() else 0, tools = old?.tools.orEmpty(),
+            remoteRevision = prepared.revision,
+            lastUpdateAttemptAt = if (old != null) System.currentTimeMillis() else 0,
+            lastUpdateResult = if (old != null) "updated" else "",
+            lastUpdatePhase = if (old != null) "update complete" else "")
         try { write(records.filterNot { it.id == old?.id } + record) }
         catch (e: Exception) { destination.deleteRecursively(); throw e }
         record
@@ -229,34 +233,79 @@ class PluginStore(private val root: File, private val onChanged: () -> Unit = {}
         write(records.map { if (it.id == id) it.copy(checkedAt = at) else it })
     }
 
+    fun recordUpdateCheck(
+        id: String,
+        remoteRevision: String,
+        result: String,
+        phase: String = "",
+        at: Long = System.currentTimeMillis(),
+    ) = synchronized(lock) {
+        val records = read()
+        if (records.none { it.id == id }) return@synchronized
+        write(records.map {
+            if (it.id == id) it.copy(
+                checkedAt = at,
+                remoteRevision = sanitizeUpdateText(remoteRevision).take(200),
+                lastUpdateAttemptAt = at,
+                lastUpdateResult = sanitizeUpdateText(result).take(80),
+                lastUpdatePhase = sanitizeUpdateText(phase).take(120),
+            ) else it
+        })
+    }
+
     /**
      * The source moved but the plugin files did not (a branch push outside
      * the plugin folder). Record the new revision and check time so the
      * update badge clears instead of offering the same update forever.
      */
-    fun markCurrent(id: String, revision: String, at: Long = System.currentTimeMillis()) = synchronized(lock) {
+    fun markCurrent(
+        id: String,
+        revision: String,
+        at: Long = System.currentTimeMillis(),
+        result: String = "up to date",
+    ) = synchronized(lock) {
         val records = read()
         if (records.none { it.id == id }) return@synchronized
         write(records.map {
-            if (it.id == id) it.copy(revision = revision, installedAt = at, checkedAt = at,
-                lastUpdateError = "", lastUpdateErrorAt = 0) else it
+            if (it.id == id) it.copy(revision = revision, checkedAt = at,
+                lastUpdateError = "", lastUpdateErrorAt = 0, lastUpdateDiagnostics = "",
+                remoteRevision = revision, lastUpdateAttemptAt = at,
+                lastUpdateResult = result, lastUpdatePhase = "checking remote revision") else it
         })
     }
 
-    fun setUpdateFailure(id: String, message: String, at: Long = System.currentTimeMillis()) = synchronized(lock) {
+    fun setUpdateFailure(
+        id: String,
+        message: String,
+        at: Long = System.currentTimeMillis(),
+        diagnostics: String = "",
+        remoteRevision: String = "",
+        phase: String = "",
+    ) = synchronized(lock) {
         val records = read()
         if (records.none { it.id == id }) return@synchronized
         write(records.map {
-            if (it.id == id) it.copy(checkedAt = at, lastUpdateError = message.take(300),
-                lastUpdateErrorAt = at) else it
+            if (it.id == id) it.copy(
+                checkedAt = at,
+                lastUpdateError = sanitizeUpdateText(message).take(600),
+                lastUpdateErrorAt = at,
+                lastUpdateDiagnostics = diagnostics.take(8_000),
+                remoteRevision = sanitizeUpdateText(remoteRevision).take(200)
+                    .ifBlank { it.remoteRevision },
+                lastUpdateAttemptAt = at,
+                lastUpdateResult = "failed",
+                lastUpdatePhase = sanitizeUpdateText(phase).take(120).ifBlank { it.lastUpdatePhase },
+            ) else it
         })
     }
 
     fun clearUpdateFailure(id: String) = synchronized(lock) {
         val records = read()
-        if (records.none { it.id == id && it.lastUpdateError.isNotBlank() }) return@synchronized
+        if (records.none { it.id == id && (it.lastUpdateError.isNotBlank() || it.lastUpdateDiagnostics.isNotBlank()) }) return@synchronized
         write(records.map {
-            if (it.id == id) it.copy(lastUpdateError = "", lastUpdateErrorAt = 0) else it
+            if (it.id == id) it.copy(lastUpdateError = "", lastUpdateErrorAt = 0, lastUpdateDiagnostics = "",
+                lastUpdateResult = if (it.lastUpdateResult == "failed") "" else it.lastUpdateResult,
+                lastUpdatePhase = "") else it
         })
     }
 }

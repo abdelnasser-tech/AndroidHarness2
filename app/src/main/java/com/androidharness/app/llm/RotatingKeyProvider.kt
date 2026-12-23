@@ -41,7 +41,12 @@ class RotatingKeyProvider(
             delegate.streamChat(config, apiKey, systemPrompt, messages, tools, options).collect { emit(it) }
             return@flow
         }
-        val enabled = pool.keys.filter { it.enabled }
+        val allEnabled = pool.keys.filter { it.enabled }
+        val enabled = if (options.pinnedKeyId != null) allEnabled.filter { it.id == options.pinnedKeyId } else allEnabled
+        if (options.pinnedKeyId != null && enabled.isEmpty()) {
+            emit(StreamEvent.Failure("The saved API key used by the stalled request is no longer enabled, so the exact retry cannot run.", retryable = false))
+            return@flow
+        }
         if (enabled.isEmpty()) {
             if (pool.keys.isNotEmpty()) emit(StreamEvent.Failure("Enable an API key in provider controls before using this connection.", retryable = false))
             else delegate.streamChat(config, config.effectiveApiKey(null), systemPrompt, messages, tools, options).collect { emit(it) }
@@ -90,9 +95,12 @@ class RotatingKeyProvider(
         }
         // One group per turn keeps every rotated attempt together in the debug console.
         val debugGroup = options.debugGroup ?: java.util.UUID.randomUUID().toString()
-        for (attempt in enabled.indices) {
-            val slot = (start + attempt) % enabled.size
-            val key = enabled[slot]
+        val attemptCount = if (options.disableKeyFailover || options.pinnedKeyId != null) 1 else enabled.size
+        for (attempt in 0 until attemptCount) {
+            val slot = if (options.pinnedKeyId != null) allEnabled.indexOfFirst { it.id == options.pinnedKeyId }.coerceAtLeast(0)
+                else (start + attempt) % enabled.size
+            val key = if (options.pinnedKeyId != null) enabled.single() else enabled[slot]
+            emit(StreamEvent.KeySelected(key.id, slot))
             val attemptOptions = options.copy(debugGroup = debugGroup, debugAttempt = attempt + 1,
                 debugKeySlot = slot)
             var output = false
@@ -138,7 +146,7 @@ class RotatingKeyProvider(
             }
             val canRotate = rejected.code in setOf(401, 402, 403, 429) ||
                 rejected.errorCode?.lowercase() in setOf("rate_limit_exceeded", "rate_limit_error", "insufficient_quota", "quota_exceeded", "resource_exhausted", "credit_balance_too_low")
-            if (output || !canRotate || attempt == enabled.lastIndex) {
+            if (output || !canRotate || attempt == attemptCount - 1) {
                 var message = rejected.message
                 pool.keys.forEach { if (it.value.isNotEmpty()) message = message.replace(it.value, "[redacted]") }
                 emit(rejected.copy(message = message))

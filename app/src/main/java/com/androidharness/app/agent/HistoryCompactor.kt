@@ -388,7 +388,13 @@ internal object HistoryCompactor {
             var toolCallsSeen = false
             val managedFallback = coroutineContext[FallbackRun]?.policy()?.enabled == true
             var requestOptions = req.options
+            var summaryKeyId: String? = null
             val stallWindow = if (managedFallback) maxOf(stallTimeoutMs, 600_000) + 10_000 else stallTimeoutMs
+            val firstWindow = StreamRetrier.firstOutputWindow(stallWindow, requestOptions, cfg)
+            val recovery = !managedFallback && !StreamRetrier.selfHosted(cfg) &&
+                stallWindow < StreamRetrier.NO_STALL_LIMIT_MS / 2
+            val (recoveryFirst, recoveryGap) = StreamRetrier.recoveryWindows(
+                stallWindow, firstWindow, thinking = false, enabled = recovery)
             suspend fun runSummary(): String? = StreamRetrier.run(
                 streamFor = {
                     provider.streamChat(cfg, apiKey, req.systemPrompt, req.messages, req.tools, requestOptions)
@@ -432,6 +438,7 @@ internal object HistoryCompactor {
                             // stream announce the next send the same way.
                             countAttempt()
                         }
+                        is StreamEvent.KeySelected -> summaryKeyId = e.keyId
                         is StreamEvent.ToolCallReady, is StreamEvent.ToolCallBatch -> {
                             toolCallsSeen = true
                             throw SummaryToolCalls()
@@ -441,11 +448,20 @@ internal object HistoryCompactor {
                     event(e, cfg)
                 },
                 retryReason = { it },
-                emitEvent = { progress("Retrying summary · attempt ${it.attempt}") },
+                emitEvent = { retry ->
+                    if (retry.stall != null || retry.networkKind != NetworkFailureKind.NONE) {
+                        requestOptions = req.options.copy(pinnedKeyId = summaryKeyId, disableKeyFailover = true)
+                    }
+                    progress("Retrying summary · attempt ${retry.attempt}: ${retry.reason}")
+                },
                 stallTimeoutMs = stallWindow,
-                firstOutputTimeoutMs = StreamRetrier.firstOutputWindow(stallWindow, requestOptions, cfg),
+                firstOutputTimeoutMs = firstWindow,
                 allowRetries = !managedFallback,
                 retryStalls = !StreamRetrier.selfHosted(cfg),
+                allowStallRecovery = recovery,
+                recoveryFirstOutputMs = recoveryFirst,
+                recoveryGapMs = recoveryGap,
+                partialCounts = { Triple(text.length, 0, 0) },
             )
             var failure = runSummary()
             // A strict server that rejects the thinking-off dial as an unknown field

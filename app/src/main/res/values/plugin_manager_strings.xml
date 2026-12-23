@@ -17,6 +17,7 @@
     <string name="pm_empty_hint">Browse the marketplace, or paste an npx command, GitHub link or Claude plugin command in Add.</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
+    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">Uninstall %1$s</string>
     <string name="pm_next_run">Changes apply to the next Code run. Existing runs keep their captured configuration.</string>

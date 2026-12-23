@@ -18,6 +18,11 @@ import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.EventListener
+import okhttp3.Protocol
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -215,6 +220,10 @@ data class RequestOptions(
     val debugGroup: String? = null,
     val debugAttempt: Int = 1,
     val debugKeySlot: Int = 0,
+    /** Exact saved-key id for a stall retry; never sent to the provider. */
+    val pinnedKeyId: String? = null,
+    /** Stall retry only: do not fail over to another saved key/model route. */
+    val disableKeyFailover: Boolean = false,
     /** The same provider catalog snapshot used by the chat controls, also available to model overrides. */
     val modelCatalogs: Map<String, List<ModelEntry>> = emptyMap(),
     val customReasoning: Map<String, com.androidharness.app.agent.CustomReasoningConfig> = emptyMap(),
@@ -320,6 +329,10 @@ sealed interface StreamEvent {
     /** A consented account/model change before any response output. */
     data class ProviderChanged(val config: ProviderConfig, val reason: String, val persistSelection: Boolean = true) : StreamEvent
     data class Retrying(val attempt: Int, val delayMs: Long, val reason: String) : StreamEvent
+    /** Local notice: saved key selected for this attempt. Id/slot only, never key value. */
+    data class KeySelected(val keyId: String?, val keySlot: Int?) : StreamEvent
+    /** Local notice from OkHttp EventListener: dns/tcp/tls/headers phase. Host only. */
+    data class NetworkPhase(val phase: String, val host: String?) : StreamEvent
 
     /**
      * Emitted once per request when the stream terminates. [finishReason] is
@@ -359,6 +372,9 @@ fun JsonElement?.jsonObjectOrAbsent(): JsonObject? = this as? JsonObject
 /** [JsonArray] accessor treating an explicit JSON `null` like an absent field. */
 fun JsonElement?.jsonArrayOrAbsent(): JsonArray? = this as? JsonArray
 
+/** Sink installed by ProviderFactory.sseJson for OkHttp network phase notices. */
+class NetworkPhaseSink(val emit: (StreamEvent.NetworkPhase) -> Unit)
+
 interface LlmProvider {
     fun streamChat(
         config: ProviderConfig,
@@ -381,6 +397,39 @@ object ProviderFactory {
         .connectTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS) // SSE streams are long-lived
+        .eventListenerFactory { call ->
+            val sink = call.request().tag(NetworkPhaseSink::class.java)
+            val host = call.request().url.host
+            object : EventListener() {
+                override fun dnsStart(call: Call, domainName: String) {
+                    sink?.emit(StreamEvent.NetworkPhase("dnsStart", host))
+                }
+                override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<InetAddress>) {
+                    sink?.emit(StreamEvent.NetworkPhase("dnsEnd", host))
+                }
+                override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+                    sink?.emit(StreamEvent.NetworkPhase("tcpConnectStart", host))
+                }
+                override fun secureConnectStart(call: Call) {
+                    sink?.emit(StreamEvent.NetworkPhase("tlsStart", host))
+                }
+                override fun secureConnectEnd(call: Call, handshake: okhttp3.Handshake?) {
+                    sink?.emit(StreamEvent.NetworkPhase("tlsEnd", host))
+                }
+                override fun connectEnd(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?) {
+                    sink?.emit(StreamEvent.NetworkPhase("tcpConnectEnd", host))
+                }
+                override fun responseHeadersStart(call: Call) {
+                    sink?.emit(StreamEvent.NetworkPhase("headersStart", host))
+                }
+                override fun responseHeadersEnd(call: Call, response: Response) {
+                    sink?.emit(StreamEvent.NetworkPhase("headersEnd", host))
+                }
+                override fun callFailed(call: Call, ioe: IOException) {
+                    sink?.emit(StreamEvent.NetworkPhase("callFailed:${ioe.javaClass.simpleName}", host))
+                }
+            }
+        }
         .build()
 
     @Volatile var localProvider: LlmProvider? = null
@@ -417,9 +466,12 @@ object ProviderFactory {
      * collector cancels the underlying HTTP call.
      */
     fun sseJson(request: Request, httpClient: OkHttpClient = client, onDone: () -> Unit = {}): Flow<JsonElement> = callbackFlow {
-        val call = httpClient.newCall(request)
         // Every line counts as proof of life, keep-alive comments included.
         val activity = coroutineContext[com.androidharness.app.agent.StreamActivity]
+        val taggedRequest = request.newBuilder()
+            .tag(NetworkPhaseSink::class.java, NetworkPhaseSink { phase -> activity?.networkPhase(phase) })
+            .build()
+        val call = httpClient.newCall(taggedRequest)
         val reader = launch(Dispatchers.IO) {
             try {
                 val response = kotlinx.coroutines.suspendCancellableCoroutine<Response> { continuation ->

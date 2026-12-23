@@ -270,6 +270,23 @@ sealed interface AgentEvent {
     /** A live preview that turned out not to be a separate call (a streamed file block now filled into one). */
     data class CodeDraftRemoved(val id: String) : AgentEvent
     data class ToolStarted(val call: ToolCallData) : AgentEvent
+    data class ToolProgress(val callId: String, val progress: ToolProgressInfo) : AgentEvent
+    data class ToolLoopState(
+        val toolName: String,
+        val repeatedFailureCount: Int,
+        val loopBreakerState: String,
+        val lastToolErrorClass: String?,
+    ) : AgentEvent
+    data class RequestStarted(val info: RunRequestInfo) : AgentEvent
+    data class StreamProgress(
+        val eventType: String,
+        val outputChars: Int,
+        val thinkingChars: Int,
+        val outputTokens: Int? = null,
+        val streamGapThresholdMs: Long? = null,
+    ) : AgentEvent
+    data class NetworkPhase(val phase: String, val host: String?) : AgentEvent
+    data class RequestFailed(val message: String, val kind: NetworkFailureKind) : AgentEvent
     data class PackageProgress(val callId: String, val status: com.androidharness.app.data.env.PackageInstallStatus) : AgentEvent
     data class ToolFinished(val callId: String, val result: ToolResult) : AgentEvent
     data class ApprovalNeeded(val request: ApprovalRequest) : AgentEvent
@@ -299,7 +316,13 @@ sealed interface AgentEvent {
         val diagnostics: com.androidharness.app.llm.CacheDiagnostics? = null,
     ) : AgentEvent
     /** A transient provider failure will be retried after [delayMs]. */
-    data class Retrying(val attempt: Int, val delayMs: Long, val reason: String) : AgentEvent
+    data class Retrying(
+        val attempt: Int,
+        val delayMs: Long,
+        val reason: String,
+        val stall: StallRetryInfo? = null,
+        val networkKind: NetworkFailureKind = NetworkFailureKind.NONE,
+    ) : AgentEvent
     data class EstimatedContext(val estimate: ContextEstimate) : AgentEvent
     data class Compacting(val reason: String) : AgentEvent
     data class Compacted(val summary: String, val retainedMessageCount: Int = 0, val retainedBoundaryId: String? = null) : AgentEvent
@@ -396,6 +419,9 @@ class AgentEngine(
 
     /** Bounded keepalive timing detail for cache identity proof, installed by AppContainer. */
     @Volatile var cacheKeepaliveDiagnostic: ((String) -> String?)? = null
+
+    /** Thread-safe diagnostics sink for OkHttp network phases, installed by AppContainer. */
+    @Volatile var activityEventSink: ((String, AgentEvent) -> Unit)? = null
 
     private fun requestIdentity(
         sessionId: String,
@@ -662,7 +688,7 @@ class AgentEngine(
         val requestOptions = prepared.requestOptions
         val catalogComplete = prepared.catalogComplete
         var iterations = 0
-        val deterministicFailures = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val deterministicFailures = DeterministicToolFailureLoop()
         val toolCallCache = TurnToolCallCache()
         val loopGuard = LoopGuard()
         var loopStage = LoopGuardStage.NONE
@@ -975,6 +1001,11 @@ class AgentEngine(
                 fileBlocks?.let { blockPreviews(it) }
             }
 
+            var attemptKeyId: String? = null
+            var attemptKeySlot: Int? = null
+            var stallInfoForUsage: StallRetryInfo? = null
+            var networkKindForUsage: NetworkFailureKind = NetworkFailureKind.NONE
+            var lastStreamProgressEmitNs = 0L
             val streamEventHandler: suspend (StreamEvent) -> Unit = { event ->
                 val previousTiming = thinkingTiming
                 thinkingTiming = thinkingTiming.observe(event, ThinkingTiming.now())
@@ -985,6 +1016,11 @@ class AgentEngine(
                         emit(AgentEvent.ProviderChanged(event.config, event.reason, event.persistSelection))
                     }
                     is StreamEvent.Retrying -> emit(AgentEvent.Retrying(event.attempt, event.delayMs, event.reason))
+                    is StreamEvent.KeySelected -> {
+                        attemptKeyId = event.keyId
+                        attemptKeySlot = event.keySlot
+                    }
+                    is StreamEvent.NetworkPhase -> emit(AgentEvent.NetworkPhase(event.phase, event.host))
                     is StreamEvent.TextDelta -> answerText(event.text)
                     is StreamEvent.ResponseState -> responseState = event.state
                     is StreamEvent.ThinkingConfigured -> reasoningSetting = event.label
@@ -1015,6 +1051,11 @@ class AgentEngine(
                             is StreamEvent.ToolCallDelta -> codeDelta(nested)
                             is StreamEvent.ToolCallReady -> codeReady(nested.call)
                             is StreamEvent.ToolCallBatch -> nested.calls.forEach { codeReady(it) }
+                            is StreamEvent.KeySelected -> {
+                                attemptKeyId = nested.keyId
+                                attemptKeySlot = nested.keySlot
+                            }
+                            is StreamEvent.NetworkPhase -> emit(AgentEvent.NetworkPhase(nested.phase, nested.host))
                             else -> {}
                         }
                     }
@@ -1052,12 +1093,32 @@ class AgentEngine(
                                 cachePrices = if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(config.id)) null else com.androidharness.app.llm.ModelsDev.exactCachePrices(config.baseUrl, config.model),
                                 diagnostics = cacheDiagnosticsFor(config, requestOptions, event.inputTokens,
                                     pendingPrefix.label,
-                                    pendingPrefix.identityDetailWithKey(event.keyId, event.keySlot)),
+                                    listOfNotNull(
+                                        pendingPrefix.identityDetailWithKey(event.keyId, event.keySlot),
+                                        stallInfoForUsage?.let { stall ->
+                                            "stallKind=${if (stall.kind == "first-token") "firstToken" else "midstream"}" +
+                                                ";stallMs=${stall.silentMs};stallRetry=${stall.retryCount}" +
+                                                ";stallIdentity=${if ("changed" in stall.identitySummary) "changed" else if ("unknown" in stall.identitySummary) "unknown" else "same"}" +
+                                                ";networkKind=${networkKindForUsage.name.lowercase()}"
+                                        },
+                                    ).joinToString(";").ifBlank { null }),
                             )
                         )
                     }
                     is StreamEvent.Done -> lastFinishReason = event.finishReason
                     else -> {}
+                }
+                if (event.hasResponseOutput()) {
+                    val nowNs = System.nanoTime()
+                    if (nowNs - lastStreamProgressEmitNs >= 250_000_000L) {
+                        lastStreamProgressEmitNs = nowNs
+                        emit(AgentEvent.StreamProgress(
+                            eventType = event.javaClass.simpleName,
+                            outputChars = text.length,
+                            thinkingChars = thinking.length,
+                            outputTokens = outputTokens.takeIf { it > 0 },
+                        ))
+                    }
                 }
                 if (thinkingTiming != previousTiming) emit(AgentEvent.ThinkingProgress(thinkingTiming))
             }
@@ -1075,18 +1136,31 @@ class AgentEngine(
             val firstOutputWindow = StreamRetrier.firstOutputWindow(stallWindow, requestOptions, config)
 
             // One request with its retries; the image fallback below sends it again.
-            suspend fun requestRound(allowRetries: Boolean) = StreamRetrier.run(
+            suspend fun requestRound(allowRetries: Boolean): String? {
+                val recoveryEnabled = allowRetries && !managedFallback && !localChat &&
+                    !StreamRetrier.selfHosted(config) &&
+                    userStall < StreamRetrier.NO_STALL_LIMIT_MS / 2
+                val (recoveryFirst, recoveryGap) = StreamRetrier.recoveryWindows(
+                    userStallMs = userStall,
+                    firstOutputMs = firstOutputWindow,
+                    thinking = requestOptions.thinking != ThinkingLevel.OFF,
+                    enabled = recoveryEnabled,
+                )
+                var attemptOptions = requestOptions
+                var attemptNumber = 0
+                return StreamRetrier.run(
                 streamFor = {
                     publishSide()
                     lastSentCapture = config to HistoryCompactor.WarmPrefix(
-                        requestSystemPrompt, tools, workingForProvider.toList(), requestOptions)
+                        requestSystemPrompt, tools, workingForProvider.toList(), attemptOptions)
                     val sent = estimateContext(workingForProvider, requestSystemPrompt, tools)
                     pendingRequestChars = sent.serializedChars
                     pendingImageTokens = sent.imageTokens
                     CachePrefixLogger.commit(pendingPrefix)
-                    provider.streamChat(config, apiKey, requestSystemPrompt, workingForProvider, tools, requestOptions)
+                    provider.streamChat(config, apiKey, requestSystemPrompt, workingForProvider, tools, attemptOptions)
                 },
                 onAttemptStart = {
+                    attemptNumber++
                     codeTracker.clear()
                     fileBlocks?.reset()
                     argumentFragments.clear()
@@ -1103,17 +1177,66 @@ class AgentEngine(
                     thinking = StringBuilder()
                     calls = mutableListOf()
                     lastFinishReason = null
+                    emit(AgentEvent.RequestStarted(RunRequestInfo(
+                        requestClass = requestOptions.cacheClass,
+                        model = config.model,
+                        wire = config.type.name,
+                        endpointHost = config.baseUrl,
+                        attempt = attemptNumber,
+                        cacheIdentity = pendingPrefix.identityDetailWithKey(attemptKeyId, attemptKeySlot),
+                        firstTokenThresholdMs = if (recoveryEnabled) recoveryFirst else firstOutputWindow,
+                        streamGapThresholdMs = if (recoveryEnabled) recoveryGap else stallWindow,
+                        keySlot = attemptKeySlot,
+                    )))
                 },
                 hasOutput = { responseStarted || text.isNotEmpty() || thinking.isNotEmpty() || calls.isNotEmpty() },
                 handleEvent = streamEventHandler,
                 retryReason = { f -> f.take(200) },
-                emitEvent = { emit(it) },
+                emitEvent = { retry ->
+                    if (retry.stall != null) {
+                        stallInfoForUsage = retry.stall
+                        networkKindForUsage = retry.networkKind
+                        attemptOptions = requestOptions.copy(
+                            pinnedKeyId = attemptKeyId,
+                            disableKeyFailover = true,
+                        )
+                    } else if (retry.networkKind != NetworkFailureKind.NONE) {
+                        networkKindForUsage = retry.networkKind
+                        attemptOptions = requestOptions.copy(
+                            pinnedKeyId = attemptKeyId,
+                            disableKeyFailover = true,
+                        )
+                    }
+                    emit(retry)
+                },
                 stallTimeoutMs = stallWindow,
                 firstOutputTimeoutMs = firstOutputWindow,
                 allowRetries = allowRetries,
                 retryStalls = !StreamRetrier.selfHosted(config),
                 onTerminalFailure = { recoverableFailure = it },
-            )
+                allowStallRecovery = recoveryEnabled,
+                recoveryFirstOutputMs = recoveryFirst,
+                recoveryGapMs = recoveryGap,
+                partialCounts = {
+                    Triple(
+                        text.length,
+                        thinking.length,
+                        calls.size + argumentFragments.keys.count { id -> calls.none { it.id == id } },
+                    )
+                },
+                identitySummary = {
+                    "prefix=same;history=same;system=same;tools=same;model=same;wire=same;endpoint=same;" +
+                        "params=same;routingKey=same;retention=same;keySlot=${if (attemptKeyId != null) "same" else "unknown"};strip=unknown"
+                },
+                onNetworkPhase = { phase ->
+                    activityEventSink?.invoke(sessionId, AgentEvent.NetworkPhase(phase.phase, phase.host))
+                },
+                onFailure = { message, kind ->
+                    networkKindForUsage = kind
+                    activityEventSink?.invoke(sessionId, AgentEvent.RequestFailed(message, kind))
+                },
+                )
+            }
             var failure = requestRound(allowRetries = !localChat && !managedFallback)
 
             // Dynamic vision degradation fallback: if provider rejected image input,
@@ -2403,7 +2526,7 @@ class AgentEngine(
     private suspend fun executeCalls(
         calls: List<ToolCallData>,
         results: MutableMap<String, ToolResult>,
-        deterministicFailures: MutableMap<String, String>,
+        deterministicFailures: DeterministicToolFailureLoop,
         toolCallCache: TurnToolCallCache,
         effectiveMode: PermissionMode,
         sessionAllowedTools: MutableSet<String>,
@@ -2537,6 +2660,7 @@ class AgentEngine(
             val imageInput = context.options.modelCatalogs[config.id]?.firstOrNull { it.id == config.model }?.imageInput
                 ?: com.androidharness.app.llm.visionCapable(config.model)
             val working = initial.toMutableList()
+            val asideFailureLoop = DeterministicToolFailureLoop()
             for (round in 1..SideQuestion.MAX_ROUNDS) {
                 val lastRound = round == SideQuestion.MAX_ROUNDS
                 if (lastRound) working += ChatMessage(role = Role.USER, text = SideQuestion.ROUND_LIMIT_NOTE)
@@ -2550,6 +2674,15 @@ class AgentEngine(
                 var reasoningTokens: Int? = null
                 var started = false
                 var requestStartedNs = System.nanoTime()
+                var asideKeyId: String? = null
+                var asideOptions = context.options
+                val asideStallWindow = if (local) 600_000 else stallSettingMs()
+                val asideFirstWindow = StreamRetrier.firstOutputWindow(asideStallWindow, context.options, config)
+                val asideRecovery = !local && !StreamRetrier.selfHosted(config) &&
+                    asideStallWindow < StreamRetrier.NO_STALL_LIMIT_MS / 2
+                val (asideRecoveryFirst, asideRecoveryGap) = StreamRetrier.recoveryWindows(
+                    asideStallWindow, asideFirstWindow,
+                    context.options.thinking != ThinkingLevel.OFF, asideRecovery)
 
                 suspend fun observe(event: StreamEvent) {
                     if (event.hasResponseOutput()) started = true
@@ -2562,6 +2695,9 @@ class AgentEngine(
                         is StreamEvent.ResponseState -> responseState = event.state
                         is StreamEvent.ProviderChanged -> { config = event.config; send(SideEvent.ProviderChanged(event.config)) }
                         is StreamEvent.Retrying -> send(SideEvent.Retrying(event.attempt, event.reason))
+                        is StreamEvent.KeySelected -> asideKeyId = event.keyId
+                        is StreamEvent.NetworkPhase -> activityEventSink?.invoke(
+                            context.sessionId, AgentEvent.NetworkPhase(event.phase, event.host))
                         is StreamEvent.Usage -> {
                             outputTokens = event.outputTokens
                             reasoningTokens = event.reasoningTokens
@@ -2581,7 +2717,7 @@ class AgentEngine(
                 }
 
                 val failure = StreamRetrier.run(
-                    streamFor = { provider.streamChat(config, context.apiKey, context.systemPrompt, working.toList(), context.tools, context.options) },
+                    streamFor = { provider.streamChat(config, context.apiKey, context.systemPrompt, working.toList(), context.tools, asideOptions) },
                     onAttemptStart = {
                         text = StringBuilder(); thinking = StringBuilder(); calls = mutableListOf()
                         responseState = null; timing = ThinkingTiming(); finishReason = null
@@ -2596,12 +2732,26 @@ class AgentEngine(
                         if (timing != previous) send(SideEvent.ThinkingProgress(timing))
                     },
                     retryReason = { it.take(200) },
-                    emitEvent = { send(SideEvent.Retrying(it.attempt, it.reason)) },
-                    stallTimeoutMs = if (local) 600_000 else stallSettingMs(),
-                    firstOutputTimeoutMs = StreamRetrier.firstOutputWindow(
-                        if (local) 600_000 else stallSettingMs(), context.options, config),
+                    emitEvent = { retry ->
+                        if (retry.stall != null || retry.networkKind != NetworkFailureKind.NONE) {
+                            asideOptions = context.options.copy(pinnedKeyId = asideKeyId, disableKeyFailover = true)
+                        }
+                        send(SideEvent.Retrying(retry.attempt, retry.reason, retry.stall, retry.networkKind))
+                    },
+                    stallTimeoutMs = asideStallWindow,
+                    firstOutputTimeoutMs = asideFirstWindow,
                     allowRetries = !local,
                     retryStalls = !StreamRetrier.selfHosted(config),
+                    allowStallRecovery = asideRecovery,
+                    recoveryFirstOutputMs = asideRecoveryFirst,
+                    recoveryGapMs = asideRecoveryGap,
+                    partialCounts = { Triple(text.length, thinking.length, calls.size) },
+                    onNetworkPhase = { phase ->
+                        activityEventSink?.invoke(context.sessionId, AgentEvent.NetworkPhase(phase.phase, phase.host))
+                    },
+                    onFailure = { message, kind ->
+                        activityEventSink?.invoke(context.sessionId, AgentEvent.RequestFailed(message, kind))
+                    },
                 )
                 if (failure != null) {
                     send(SideEvent.Failed(failure))
@@ -2632,7 +2782,7 @@ class AgentEngine(
                     calls.map { call ->
                         async {
                             call to if (lastRound) ToolResult(false, SideQuestion.ROUND_LIMIT_NOTE)
-                                else intercept?.invoke(call) ?: executeAside(call, context, imageInput, allows, refusal)
+                                else intercept?.invoke(call) ?: executeAside(call, context, imageInput, allows, refusal, asideFailureLoop)
                         }
                     }.awaitAll()
                 }
@@ -2660,7 +2810,14 @@ class AgentEngine(
         imageInput: Boolean,
         allows: (com.androidharness.app.tools.Tool) -> Boolean,
         refusal: (String) -> String,
+        failureLoop: DeterministicToolFailureLoop = DeterministicToolFailureLoop(),
     ): ToolResult {
+        val signature = ReadOnlyToolCallPolicy.signature(call)
+        failureLoop.blocked(signature)?.let { previous ->
+            activityEventSink?.invoke(context.sessionId, AgentEvent.ToolLoopState(
+                call.name, previous.count, "blocked third identical deterministic failure", previous.errorClass))
+            return DeterministicToolFailureLoop.blockedResult(call.name, previous)
+        }
         val scoped = context.registry.get(call.name) ?: return ToolResult(false,
             com.androidharness.app.tools.ToolNameAliases.unknownMessage(call.name, context.registry.names()))
         if (!allows(scoped)) return ToolResult(false, refusal(call.name))
@@ -2682,7 +2839,17 @@ class AgentEngine(
         val result = try { tool.execute(args, toolContext) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { ToolResult(false, e.message ?: "${call.name} failed.") }
-        return result.redacted().let { it.copy(output = runConfig?.redact(it.output) ?: it.output) }
+        val cleaned = result.redacted().let { it.copy(output = runConfig?.redact(it.output) ?: it.output) }
+        val loopState = failureLoop.record(signature, cleaned)
+        if (loopState != null) {
+            activityEventSink?.invoke(context.sessionId, AgentEvent.ToolLoopState(
+                call.name, loopState.count,
+                if (loopState.count >= 2) "armed: next identical deterministic failure blocked"
+                else "tracking repeated deterministic failure",
+                loopState.errorClass))
+        } else if (cleaned.ok) failureLoop.clear(signature)
+        if (!tool.isReadOnly) failureLoop.invalidate()
+        return cleaned
     }
 
     private fun parallelSafeReadOnly(
@@ -2696,7 +2863,7 @@ class AgentEngine(
 
     private suspend fun executeWithFailureGuard(
         call: ToolCallData,
-        deterministicFailures: MutableMap<String, String>,
+        deterministicFailures: DeterministicToolFailureLoop,
         toolCallCache: TurnToolCallCache,
         mode: PermissionMode,
         sessionAllowedTools: MutableSet<String>,
@@ -2717,12 +2884,10 @@ class AgentEngine(
             emitEvent(AgentEvent.ToolMessageCommitted(ChatMessage(role = Role.TOOL, text = result.output,
                 toolCallId = call.id, toolName = call.name, isError = !result.ok)))
         }
-        deterministicFailures[signature]?.let { previous ->
-            val blocked = ToolResult(
-                false,
-                "Blocked unchanged retry: this exact ${call.name} call already failed deterministically. " +
-                    "$previous Change the inputs or inspect current state before retrying.",
-            )
+        deterministicFailures.blocked(signature)?.let { previous ->
+            val blocked = DeterministicToolFailureLoop.blockedResult(call.name, previous)
+            activityEventSink?.invoke(sessionId, AgentEvent.ToolLoopState(
+                call.name, previous.count, "blocked third identical deterministic failure", previous.errorClass))
             emitResult(blocked)
             return blocked
         }
@@ -2765,13 +2930,24 @@ class AgentEngine(
                 call, mode, sessionAllowedTools, workspace, sessionId, turnId, agentMode,
                 requestOptions, config, apiKey, registry, resolveSubagentModel, emitEvent,
             )
-            immutableToolFailureHint(result)?.let { deterministicFailures[signature] = it }
+            val loopState = deterministicFailures.record(signature, result)
+            if (loopState != null) {
+                activityEventSink?.invoke(sessionId, AgentEvent.ToolLoopState(
+                    call.name, loopState.count,
+                    if (loopState.count >= 2) "armed: next identical deterministic failure blocked"
+                    else "tracking repeated deterministic failure",
+                    loopState.errorClass))
+            } else if (result.ok) {
+                deterministicFailures.clear(signature)
+            }
             if (result.ok && skillKey != null && skillFingerprint != null) {
                 sessionSkillLoads[skillKey] = skillFingerprint
             }
             if (!eligible && tool?.isReadOnly == false) {
-                // State may have changed; earlier reads are stale.
+                // State may have changed; earlier reads and deterministic
+                // failure counts are stale, so a retry is legitimate again.
                 toolCallCache.invalidate()
+                deterministicFailures.invalidate()
                 if (call.name == "skill_manage") {
                     sessionSkillLoads.keys.removeIf { it.startsWith("$skillScope|") }
                 }
@@ -2995,7 +3171,7 @@ class AgentEngine(
         val call = before?.updatedInput?.let { call.copy(argumentsJson = it.toString()) } ?: call
         val ledger = kotlin.coroutines.coroutineContext[RecoveryLedger]
         val cached = if (registry.get(call.name)?.isReadOnly == false) ledger?.result(call) else null
-        val result = (if (before?.denied != null) ToolResult(false, "Plugin hook blocked ${call.name}: ${before.denied}") else cached ?: performWithPermission(
+        val rawResult = (if (before?.denied != null) ToolResult(false, "Plugin hook blocked ${call.name}: ${before.denied}") else cached ?: performWithPermission(
             call, mode, sessionAllowedTools, workspace, sessionId, turnId, agentMode,
             requestOptions, config, apiKey, registry, resolveSubagentModel, emitEvent,
             subagentRuns = subagentRuns, hookAsk = before?.ask, hookAllow = before?.allow == true,
@@ -3020,6 +3196,16 @@ class AgentEngine(
                 },
             )
         }
+        val resultWithNetworkGuidance = run {
+            val metadata = RunActivity.toolMetadata(call, System.currentTimeMillis())
+            if (metadata.networkChanging && "Network-change safety:" !in rawResult.output) {
+                rawResult.copy(output = rawResult.output + "\n\nNetwork-change safety: snapshot rules before changing them, " +
+                    "use a timed automatic rollback, and verify AH2 model endpoint DNS/TCP, YouTube DNS/TCP, and the " +
+                    "user-critical allowlist before committing. Distinguish intentional block, DNS failure, TCP drop, " +
+                    "TLS failure, and possible site down. Never leave device-wide DNS/TCP broken.")
+            } else rawResult
+        }
+        val result = resultWithNetworkGuidance
         if (hooked && before?.denied == null) {
             val after = runConfig!!.fire(if (result.ok) com.androidharness.app.config.HookEvents.TOOL_AFTER else com.androidharness.app.config.HookEvents.TOOL_FAILED,
                 hookEvent(call) { put("ok", result.ok); put("output", result.output) })
@@ -3084,6 +3270,9 @@ class AgentEngine(
         val sandboxOff = mode == PermissionMode.FULL_ACCESS && checkpointWorkspace !is ChatWorkspaceFs
         val toolContext = ToolContext(workspace, sandboxOff, sessionId,
             onPackageProgress = { emitEvent(AgentEvent.PackageProgress(call.id, it)) },
+            onToolProgress = { info ->
+                activityEventSink?.invoke(sessionId, AgentEvent.ToolProgress(call.id, info))
+            },
             configuration = runConfig?.config,
             skills = runConfig?.skills,
             imageInputAllowed = requestOptions.modelCatalogs[config.id]?.firstOrNull { it.id == config.model }?.imageInput
@@ -3801,7 +3990,7 @@ class AgentEngine(
         )
         var iteration = 0
         var nudged = false
-        val subDeterministicFailures = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val subDeterministicFailures = DeterministicToolFailureLoop()
         val subToolCallCache = TurnToolCallCache()
         // No step cap (user decision): a subagent runs until it answers, fails
         // structurally, or its provider stops responding. long research
@@ -3827,13 +4016,21 @@ class AgentEngine(
             val subTools = frozenSubTools
             val liveSystem = frozenSubSystem
             val managedFallback = kotlin.coroutines.coroutineContext[com.androidharness.app.llm.FallbackRun]?.policy()?.enabled == true
+            var subKeyId: String? = null
+            var subAttemptOptions = subOptions
+            val subStallWindow = if (managedFallback) maxOf(stallSettingMs(), 600_000) + 10_000 else stallSettingMs()
+            val subFirstWindow = StreamRetrier.firstOutputWindow(subStallWindow, requestOptions, config)
+            val subRecovery = !managedFallback && !StreamRetrier.selfHosted(config) &&
+                subStallWindow < StreamRetrier.NO_STALL_LIMIT_MS / 2
+            val (subRecoveryFirst, subRecoveryGap) = StreamRetrier.recoveryWindows(
+                subStallWindow, subFirstWindow, requestOptions.thinking != ThinkingLevel.OFF, subRecovery)
 
             // Same transient-failure retry policy as the main loop. Unlike the
             // main loop, thinking output does not block a retry here: the
             // subagent streams no deltas to the UI, so nothing can duplicate.
             val failure = StreamRetrier.run(
                 streamFor = {
-                    provider.streamChat(config, apiKey, liveSystem, history, subTools, subOptions)
+                    provider.streamChat(config, apiKey, liveSystem, history, subTools, subAttemptOptions)
                 },
                 onAttemptStart = {
                     text.clear()
@@ -3854,6 +4051,8 @@ class AgentEngine(
                             step(event.reason)
                         }
                         is StreamEvent.Retrying -> emitEvent(AgentEvent.Retrying(event.attempt, event.delayMs, event.reason))
+                        is StreamEvent.KeySelected -> subKeyId = event.keyId
+                        is StreamEvent.NetworkPhase -> emitEvent(AgentEvent.NetworkPhase(event.phase, event.host))
                         is StreamEvent.TextDelta -> { text.append(event.text); preview() }
                         is StreamEvent.ThinkingDelta -> subThinking.append(event.text)
                         is StreamEvent.ResponseState -> subState = event.state
@@ -3885,12 +4084,22 @@ class AgentEngine(
                     }
                 },
                 retryReason = { f -> "subagent: ${f.take(160)}" },
-                emitEvent = { emitEvent(it) },
-                stallTimeoutMs = if (managedFallback) maxOf(stallSettingMs(), 600_000) + 10_000 else stallSettingMs(),
-                firstOutputTimeoutMs = StreamRetrier.firstOutputWindow(
-                    if (managedFallback) maxOf(stallSettingMs(), 600_000) + 10_000 else stallSettingMs(), requestOptions, config),
+                emitEvent = { retry ->
+                    if (retry.stall != null || retry.networkKind != NetworkFailureKind.NONE) {
+                        subAttemptOptions = subOptions.copy(pinnedKeyId = subKeyId, disableKeyFailover = true)
+                    }
+                    emitEvent(retry)
+                },
+                stallTimeoutMs = subStallWindow,
+                firstOutputTimeoutMs = subFirstWindow,
                 allowRetries = !managedFallback,
                 retryStalls = !StreamRetrier.selfHosted(config),
+                allowStallRecovery = subRecovery,
+                recoveryFirstOutputMs = subRecoveryFirst,
+                recoveryGapMs = subRecoveryGap,
+                partialCounts = { Triple(text.length, subThinking.length, calls.size) },
+                onNetworkPhase = { phase -> activityEventSink?.invoke(sessionId, AgentEvent.NetworkPhase(phase.phase, phase.host)) },
+                onFailure = { message, kind -> activityEventSink?.invoke(sessionId, AgentEvent.RequestFailed(message, kind)) },
             )
 
             if (text.isBlank() && calls.isEmpty()) {
