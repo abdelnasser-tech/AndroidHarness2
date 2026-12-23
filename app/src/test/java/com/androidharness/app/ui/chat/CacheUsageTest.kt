@@ -892,4 +892,67 @@ class CacheUsageTest {
             firstDiff = "firstRequestRestart+compaction+msgCount(694->297)",
             cacheClass = "main"), previousMainCached = 641012).isEmpty())
     }
+
+    @Test fun `cold after idle names exact keepalive cap not restart switch`() {
+        // Device fixture: 604 idle minutes, 26 full-hit keepalive
+        // pings spent the cached-spend budget, stop 341 minutes
+        // before return, identity all same and append-only, then
+        // 0 of 365,854 cached. Headline must name the idle event
+        // and exact cap, not "restart/provider switch".
+        val identity = "system=same;tools=same;history=append(+2);tail=same;" +
+            "params=same;routingKey=same;strip=same;wire=same;endpoint=same;" +
+            "model=same;headers=same;keyIdentity=same;retention=sent;" +
+            "idleMin=604;divergenceClass=appendOnly;" +
+            "keepaliveState=stopped;keepalivePings=26;keepaliveLastAgeMin=341;" +
+            "keepaliveLastHit=100.0;keepaliveStop=newUserTurn;" +
+            "keepalivePriorStop=keepaliveCachedSpendBudgetReached;" +
+            "keepaliveStopCap=cachedSpendBudget;keepaliveStoppedAgeMin=341;" +
+            "keepaliveIntervalMin=10;keepaliveFullHitStreak=26"
+        val cold = row(365854, 0, model = "muse-ember-1.1").copy(
+            firstDiff = "firstRequestRestart+append(+2)", cacheClass = "main",
+            cacheIdentity = identity)
+        assertEquals(listOf("coldAfterIdle", "cold"), cacheProblemKinds(cold))
+        val summary = cacheProblemSummary(listOf(cold))!!
+        assertTrue(summary, summary.contains("cold after idle"))
+        assertFalse(summary, summary.contains("restart/provider switch"))
+        val reason = cacheMissReason(cold, force = true)!!
+        assertTrue(reason, reason.contains("Cold after idle (604 idle minutes)"))
+        assertTrue(reason, reason.contains("identity same and history append-only"))
+        assertTrue(reason, reason.contains(
+            "keepalive stopped on the cached-spend budget 341 min before this request"))
+        assertTrue(reason, reason.contains("inferred, not proven"))
+        assertTrue(reason, reason.contains("24h retention is a hint, not a guarantee"))
+        val text = problemCacheCopyText(listOf(cold))!!
+        assertTrue(text, text.contains("Problems: cold after idle, cold cache"))
+        assertTrue(text, text.contains("0 of 365,854 input tokens cached"))
+
+        // Each exact cap names itself in the wording.
+        for ((cap, label) in listOf(
+            "durationCap" to "the 12h duration cap",
+            "maxPingsCap" to "the max-pings cap",
+            "hardCostCap" to "the hard cost cap",
+            "globalCostCap" to "the global cost cap",
+        )) {
+            val capped = cold.copy(cacheIdentity =
+                identity.replace("cachedSpendBudget", cap))
+            assertTrue(cacheProblemKinds(capped).contains("coldAfterIdle"))
+            assertTrue(cacheMissReason(capped, force = true)!!
+                .contains("keepalive stopped on $label 341 min"))
+        }
+
+        // Identity not proven same, or no recorded cap: the restart
+        // kind stays and no cold-after-idle claim is invented.
+        val changed = cold.copy(cacheIdentity =
+            identity.replace("divergenceClass=appendOnly", "divergenceClass=systemChanged"))
+        assertEquals(listOf("restart", "cold"), cacheProblemKinds(changed))
+        val noCap = cold.copy(cacheIdentity = identity
+            .replace("keepaliveStopCap=cachedSpendBudget;", "")
+            .replace("keepalivePriorStop=keepaliveCachedSpendBudgetReached;",
+                "keepalivePriorStop=newUserTurn;"))
+        assertEquals(listOf("restart", "cold"), cacheProblemKinds(noCap))
+        // Provider switch is never relabeled cold-after-idle.
+        val switched = cold.copy(
+            firstDiff = "firstRequestProviderSwitch+append(+2)")
+        assertEquals(listOf("restart", "cold"), cacheProblemKinds(switched))
+    }
 }
