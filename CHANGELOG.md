@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Press feedback uniform over the whole message bubble**: on 4.1-76 long-press worked everywhere, but holding the bottom of a long user message opened the dialog without the red tint and slight shrink that holding the top had — the dialog observer runs in the Initial pointer pass while clickable's press emission (ripple + expressive scale) runs in the Main pass and lost at some positions. The observer now emits Press/Release/Cancel into the feedback interaction source itself: tint and shrink start on finger-down anywhere on the bubble, clear immediately when a scroll drag wins touch slop, complete as a normal release on a tap up, stay while holding after the dialog opens, and can never stick if the gesture is cancelled. Clickable keeps tap semantics only, on a separate source with no indication, so presses never double. Sent-image gallery tiles get the same treatment; assistant text deliberately keeps no tint/shrink, since hold-drag there is text selection and scaling under the finger would fight the selection handles. No new or renamed settings; no prompt, tool, schema, or cache-prefix change.
+
 ## 4.1-76 (versionCode 116)
 
 ### Fixed

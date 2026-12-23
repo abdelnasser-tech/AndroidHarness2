@@ -11,7 +11,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -84,6 +86,7 @@ internal fun UserBubble(
     onLongPress: (() -> Unit)? = null,
 ) {
     val press = remember { MutableInteractionSource() }
+    val clickSource = remember { MutableInteractionSource() }
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val bubbleShape = RoundedCornerShape(18.dp, 18.dp, 5.dp, 18.dp)
@@ -115,13 +118,23 @@ internal fun UserBubble(
                 // lands, so holding a long bubble opened the dialog at
                 // some positions and did nothing at others (device video,
                 // 4.1-75). The observer consumes nothing until the timeout
-                // passes inside touch slop; clickable keeps ripple/press.
+                // passes inside touch slop; press feedback rides the same
+                // observer (below), clickable keeps tap semantics only.
                 modifier = Modifier.widthIn(max = bubbleMaxWidth)
-                    .messageLongPress(onLongPress).let { m ->
+                    .messageLongPress(onLongPress, pressInteractions = press).let { m ->
                     if (onLongPress != null) {
+                        // Tint (ripple) + shrink are driven by the Initial-pass
+                        // observer emitting Press/Release/Cancel into `press`,
+                        // uniformly over the whole bubble. Clickable's own
+                        // Main-pass press emission lost at some positions in a
+                        // long bubble (4.1-76: dialog opened at the bottom with
+                        // no red tint or shrink, both present at the top), so
+                        // clickable keeps only tap semantics, on a separate
+                        // source with no indication to avoid double presses.
                         m.expressivePressFeedback(press).clip(bubbleShape)
-                            .clickable(interactionSource = press, indication = ripple(color = scheme.primary),
-                                onClick = {})
+                            .indication(press, ripple(color = scheme.primary))
+                            .clickable(interactionSource = clickSource,
+                                indication = null, onClick = {})
                     } else m
                 },
             ) {
@@ -221,6 +234,10 @@ internal fun AssistantText(
 
     val granular = LocalGranularColors.current
     val assistantBubble = granular.assistantBubble
+    // No press tint/shrink here on purpose: assistant text is un-bubbled
+    // and hold-drag is text selection — scaling the text under the finger
+    // would fight selection handles. Feedback nuance applies to the
+    // bubbled/tiled surfaces (user bubble, gallery) only.
     Column(modifier = modifier.messageLongPress(if (streaming) null else onLongPress).then(
         // Assistant text is un-bubbled by default; an explicit override opts
         // into a bubble surface with padding, unset renders exactly as before.
@@ -381,7 +398,10 @@ internal fun RewindButton(
  * long press and selection never starts, so holding an assistant
  * message did nothing at all.
  */
-internal fun Modifier.messageLongPress(onLongPress: (() -> Unit)?): Modifier =
+internal fun Modifier.messageLongPress(
+    onLongPress: (() -> Unit)?,
+    pressInteractions: MutableInteractionSource? = null,
+): Modifier =
     if (onLongPress == null) this else this.then(
         Modifier.pointerInput(onLongPress) {
             // awaitEachGesture, not awaitPointerEventScope: the latter is a
@@ -393,39 +413,80 @@ internal fun Modifier.messageLongPress(onLongPress: (() -> Unit)?): Modifier =
                     requireUnconsumed = false,
                     pass = PointerEventPass.Initial,
                 )
-                val deadline = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
-                var cancelled = false
-                var fired = false
-                while (true) {
-                    val remaining = deadline - android.os.SystemClock.uptimeMillis()
-                    if (remaining <= 0L) {
-                        fired = true
-                        break
-                    }
-                    val event = withTimeoutOrNull(remaining) {
-                        awaitPointerEvent(PointerEventPass.Initial)
-                    }
-                    if (event == null) {
-                        fired = true
-                        break
-                    }
-                    val change = event.changes.firstOrNull { it.id == down.id }
-                    if (change == null || !change.pressed ||
-                        (change.position - down.position).getDistance() > viewConfiguration.touchSlop
-                    ) {
-                        cancelled = true
-                        break
+                // Press feedback rides this same Initial-pass observer:
+                // Press on down anywhere on the surface, Release on a tap
+                // up or after a fired long-press is released, Cancel when
+                // slop/scroll or gesture cancellation wins. Driving it
+                // from clickable's Main-pass emission left positions in a
+                // long bubble with a working dialog but no tint/shrink.
+                val press = pressInteractions?.let { source ->
+                    PressInteraction.Press(down.position).also { source.tryEmit(it) }
+                }
+                var pressEnded = false
+                fun endPress(released: Boolean) {
+                    if (press != null && !pressEnded) {
+                        pressEnded = true
+                        pressInteractions.tryEmit(
+                            if (released) PressInteraction.Release(press)
+                            else PressInteraction.Cancel(press),
+                        )
                     }
                 }
-                if (fired && !cancelled) {
-                    onLongPress()
-                    // Swallow the rest of this gesture so the release
-                    // does not also tap a link or button underneath.
+                try {
+                    val deadline = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+                    var cancelled = false
+                    var fired = false
                     while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        event.changes.forEach { it.consume() }
-                        if (event.changes.all { !it.pressed }) break
+                        val remaining = deadline - android.os.SystemClock.uptimeMillis()
+                        if (remaining <= 0L) {
+                            fired = true
+                            break
+                        }
+                        val event = withTimeoutOrNull(remaining) {
+                            awaitPointerEvent(PointerEventPass.Initial)
+                        }
+                        if (event == null) {
+                            fired = true
+                            break
+                        }
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null) {
+                            cancelled = true
+                            break
+                        }
+                        if (!change.pressed) {
+                            // Tap up inside slop: release, not cancel, so
+                            // the ripple completes like a normal press.
+                            endPress(released = true)
+                            cancelled = true
+                            break
+                        }
+                        if ((change.position - down.position).getDistance() >
+                            viewConfiguration.touchSlop
+                        ) {
+                            // Scroll drag wins: feedback clears immediately.
+                            endPress(released = false)
+                            cancelled = true
+                            break
+                        }
                     }
+                    if (fired && !cancelled) {
+                        onLongPress()
+                        // Feedback stays while the finger holds after the
+                        // dialog opens; swallow the rest of this gesture so
+                        // the release does not also tap a link or button
+                        // underneath, then release the press.
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            event.changes.forEach { it.consume() }
+                            if (event.changes.all { !it.pressed }) break
+                        }
+                        endPress(released = true)
+                    }
+                } finally {
+                    // Gesture cancelled / composition left: never leave a
+                    // stuck tint or shrink behind.
+                    endPress(released = false)
                 }
             }
         },
