@@ -469,8 +469,7 @@ class FileInfoTool : Tool {
  */
 internal object SecretPathGuard {
     private val secretName = Regex(
-        "(?i)(^|/)(\.env(\..*)?|credentials?.*|.*secret.*|id_rsa.*|id_ed25519.*|" +
-            ".*\.keystore|.*\.jks|.*\.pem|.*\.key|.*password.*)$")
+        """(?i)(^|/)(\.env(\..*)?|credentials?.*|.*secret.*|id_rsa.*|id_ed25519.*|.*\.keystore|.*\.jks|.*\.pem|.*\.key|.*password.*)$""")
     fun failure(path: String, workspaceRoot: String?): ToolFailure? {
         if (!secretName.containsMatchIn(path.replace('\\', '/'))) return null
         val root = workspaceRoot.orEmpty()
