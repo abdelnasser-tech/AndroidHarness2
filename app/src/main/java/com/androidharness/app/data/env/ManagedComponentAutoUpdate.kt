@@ -12,7 +12,12 @@ package com.androidharness.app.data.env
  *   is active, so a swap cannot land under a tool that is using it;
  * - attempts are throttled, and the caller records the attempt timestamp
  *   *before* trying, so a failing source is retried at most once per
- *   interval instead of on every foreground.
+ *   interval instead of on every foreground;
+ * - large downloads never start on a metered network. The toggles are
+ *   consent to update, not consent to spend a capped data plan on a
+ *   ~170 MB bundle; the update defers to an unmetered network and the
+ *   deferral is recorded where env_status can name it. Small update
+ *   *checks* are not gated, so badges stay current on any network.
  */
 internal object ManagedComponentAutoUpdate {
     const val INTERVAL_MS = 6L * 60 * 60 * 1000
@@ -23,7 +28,8 @@ internal object ManagedComponentAutoUpdate {
         autoUpdateEnabled: Boolean,
         busy: Boolean,
         runsActive: Boolean,
-    ): Boolean = installed && autoUpdateEnabled && !busy && !runsActive
+        meteredNetwork: Boolean = false,
+    ): Boolean = installed && autoUpdateEnabled && !busy && !runsActive && !meteredNetwork
 
     fun due(
         installed: Boolean,
@@ -33,8 +39,9 @@ internal object ManagedComponentAutoUpdate {
         lastAttemptMs: Long,
         nowMs: Long,
         intervalMs: Long = INTERVAL_MS,
+        meteredNetwork: Boolean = false,
     ): Boolean =
-        allowed(installed, autoUpdateEnabled, busy, runsActive) &&
+        allowed(installed, autoUpdateEnabled, busy, runsActive, meteredNetwork) &&
             nowMs - lastAttemptMs >= intervalMs
 
     /**
@@ -54,6 +61,7 @@ internal object ManagedComponentAutoUpdate {
         lastAttemptMs: Long,
         nowMs: Long,
         intervalMs: Long = INTERVAL_MS,
+        meteredNetwork: Boolean = false,
     ): Boolean = due(
         installed = staleInstallPresent,
         autoUpdateEnabled = true,
@@ -62,5 +70,6 @@ internal object ManagedComponentAutoUpdate {
         lastAttemptMs = lastAttemptMs,
         nowMs = nowMs,
         intervalMs = intervalMs,
+        meteredNetwork = meteredNetwork,
     )
 }

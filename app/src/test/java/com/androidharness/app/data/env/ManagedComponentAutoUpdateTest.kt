@@ -58,12 +58,26 @@ class ManagedComponentAutoUpdateTest {
         assertTrue(converge(lastAttemptMs = now - ManagedComponentAutoUpdate.INTERVAL_MS))
     }
 
+    @Test
+    fun `large downloads defer on a metered network`() {
+        assertFalse(due(meteredNetwork = true))
+        assertFalse(ManagedComponentAutoUpdate.allowed(
+            installed = true, autoUpdateEnabled = true, busy = false,
+            runsActive = false, meteredNetwork = true))
+        assertFalse(ManagedComponentAutoUpdate.convergeDue(
+            staleInstallPresent = true, busy = false, runsActive = false,
+            lastAttemptMs = 0, nowMs = now, meteredNetwork = true))
+        // Unmetered keeps the old behavior exactly.
+        assertTrue(due(meteredNetwork = false))
+    }
+
     private fun due(
         installed: Boolean = true,
         autoUpdateEnabled: Boolean = true,
         busy: Boolean = false,
         runsActive: Boolean = false,
         lastAttemptMs: Long = 0,
+        meteredNetwork: Boolean = false,
     ): Boolean = ManagedComponentAutoUpdate.due(
         installed = installed,
         autoUpdateEnabled = autoUpdateEnabled,
@@ -71,5 +85,6 @@ class ManagedComponentAutoUpdateTest {
         runsActive = runsActive,
         lastAttemptMs = lastAttemptMs,
         nowMs = now,
+        meteredNetwork = meteredNetwork,
     )
 }
