@@ -462,16 +462,21 @@ class WorldBookNameMigrationTest {
             ),
         ))
         val out = WorldBook.migrateNames(book)
+        // The carryover fixtures' content opens with the full phrase,
+        // so the generated name shrinks below the copy-the-opening
+        // threshold ("Output Completion Carryover" as a title would
+        // itself fail validation against that content).
         assertEquals(
             listOf(
                 "No Outbound Messages Without Explicit Permission",
-                "Output Completion Carryover",
-                "Output-completion Carryover",
+                "Output Completion",
+                "Output-completion",
                 "Never Send Without Permission",
             ),
             out.entries.map { it.title },
         )
         out.entries.forEach {
+            assertEquals(emptyList<String>(), WorldBook.validateEntry(it))
             assertTrue(!WorldBook.isPoorGeneratedName(it.title))
             assertEquals(
                 it.title,
@@ -526,7 +531,9 @@ class WorldBookNameMigrationTest {
                 "New User Rule Output-Completion Carr",
                 "Output-completion carryover: when a response is cut " +
                     "off, resume from the cut point.",
-                "Output-completion Carryover",
+                // Full phrase would copy the content opening; the
+                // generated name shrinks below that threshold.
+                "Output-completion",
             ),
             Triple("", "# Dragon Hoard\n\nGold.", "Dragon"),
         )
@@ -540,6 +547,7 @@ class WorldBookNameMigrationTest {
                 now = "2026-12-23T00:00:00Z")
             val saved = book.entries.single()
             assertEquals("upsert title <$title>", expected, saved.title)
+            assertEquals(emptyList<String>(), WorldBook.validateEntry(saved))
             assertTrue(!WorldBook.isPoorGeneratedName(saved.title))
             assertEquals(
                 saved.title,
@@ -601,7 +609,8 @@ class WorldBookNameMigrationTest {
             "lookup" to "Look Up Reference Data First",
             "banana" to "Remove Custom Performance Work",
             "images" to "Read Image Attachment",
-            "truncated" to "Output-completion Carryover",
+            // Full phrase would copy the content opening (see above).
+            "truncated" to "Output-completion",
             "mistake" to "Mistake Learning Tool Prevention",
         )
         val merged = WorldBook.merge(WorldBook.Book(), imported)
@@ -611,6 +620,7 @@ class WorldBookNameMigrationTest {
             merged.groups.single().name,
         )
         merged.entries.forEach {
+            assertEquals(emptyList<String>(), WorldBook.validateEntry(it))
             assertTrue(!WorldBook.isPoorGeneratedName(it.title))
             assertTrue(it.extra.containsKey(WorldBook.ORIGINAL_TITLE_KEY))
             assertTrue(it.extra.containsKey(WorldBook.GENERATED_TITLE_KEY))
@@ -659,7 +669,7 @@ class WorldBookNameMigrationTest {
             WorldBook.suggestedName(
                 "High Priority",
                 "Reference data lookup rules for every build.",
-                fallback = "Worldbook Group"),
+                fallback = "Worldbook Group", contentIsDescription = true),
         )
         val groupBook = WorldBook.upsertGroup(
             WorldBook.Book(),

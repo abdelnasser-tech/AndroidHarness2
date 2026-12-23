@@ -682,7 +682,7 @@ private fun GroupDialog(initial: WorldBook.Group?, groups: List<WorldBook.Group>
                     modifier = Modifier.fillMaxWidth())
                 val suggestedGroupName = WorldBook.suggestedName(
                     name.trim(), description.trim().ifBlank { null },
-                    fallback = "Worldbook Group")
+                    fallback = "Worldbook Group", contentIsDescription = true)
                 if (suggestedGroupName != null) {
                     TextButton(onClick = { name = suggestedGroupName }) {
                         Text("Use suggested name: \"$suggestedGroupName\"")

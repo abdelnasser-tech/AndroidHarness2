@@ -555,14 +555,21 @@ object WorldBook {
         content: String? = null,
         fallback: String = "Worldbook Entry",
         keywords: List<String> = emptyList(),
+        // A group's description is not injected entry content, so the
+        // copy-the-opening rule does not apply to a name derived from
+        // it (validateGroup likewise checks the name alone).
+        contentIsDescription: Boolean = false,
     ): String? {
-        if (raw.isNotBlank() && nameProblems(raw, content).isEmpty() &&
+        if (raw.isNotBlank() &&
+            nameProblems(raw, if (contentIsDescription) null else content)
+                .isEmpty() &&
             !isPoorCreationName(raw)
         ) {
             return null
         }
         val suggestion = generateRealName(
-            raw, content, fallback = fallback, keywords = keywords)
+            raw, content, fallback = fallback, keywords = keywords,
+            copyCheckContent = !contentIsDescription)
         return suggestion.takeIf {
             it != raw.trim() && !isPoorGeneratedName(it)
         }
@@ -651,13 +658,19 @@ object WorldBook {
         fallback: String = "Worldbook Entry",
         keywords: List<String> = emptyList(),
         forceSuffixOnCollision: Boolean = false,
+        // False when [content] is a group description rather than
+        // injected entry content: deriving a group name from its
+        // description is not copying an entry opening.
+        copyCheckContent: Boolean = true,
     ): String {
         val takenLower = taken.map { it.trim().lowercase(Locale.ROOT) }.toSet()
+        val checkedContent = if (copyCheckContent) content else null
         val trimmed = raw.trim()
-        if (trimmed.isNotEmpty() && nameProblems(trimmed, content).isEmpty() &&
+        if (trimmed.isNotEmpty() &&
+            nameProblems(trimmed, checkedContent).isEmpty() &&
             !isPoorGeneratedName(trimmed)
         ) {
-            return uniquifyName(trimmed, content, takenLower)
+            return uniquifyName(trimmed, checkedContent, takenLower)
         }
         // Candidate strategies in preference order. A cleaned title that
         // is descriptive wins; a poor one (generic label, time, fragment,
@@ -667,7 +680,7 @@ object WorldBook {
         val candidates = mutableListOf<Pair<String, Int>>()
         fun offer(candidate: String?, baseScore: Int) {
             if (candidate != null && candidates.none { it.first == candidate } &&
-                nameProblems(candidate, content).isEmpty()
+                nameProblems(candidate, checkedContent).isEmpty()
             ) {
                 candidates += candidate to baseScore + nameQualityScore(candidate, keywords)
             }
@@ -682,11 +695,11 @@ object WorldBook {
                     .replace(Regex("\\s+"), " ").trim()
                     .startsWith("$prefix ")
             }
-            offer(cleanNameCandidate(trimmed, content), if (labelPrefixed) 60 else 100)
+            offer(cleanNameCandidate(trimmed, checkedContent),
+                if (labelPrefixed) 60 else 100)
         }
-        derivedNameCandidates(content, keywords).forEach { (candidate, score) ->
-            offer(candidate, score)
-        }
+        derivedNameCandidates(content, keywords, copyCheckContent)
+            .forEach { (candidate, score) -> offer(candidate, score) }
         // Highest score wins, ties keep strategy order: a descriptive
         // cleaned title beats content derivation, but a temporal or
         // filler cleaning ("Before Any Response", "Remove All Custom
@@ -707,9 +720,9 @@ object WorldBook {
                     it.lowercase(Locale.ROOT) !in takenLower && descriptiveQuality(it)
                 }?.let { return it }
             }
-            return uniquifyName(primary, content, takenLower)
+            return uniquifyName(primary, checkedContent, takenLower)
         }
-        return uniquifyName(fallback, content, takenLower)
+        return uniquifyName(fallback, checkedContent, takenLower)
     }
 
     /** Quality adjustments on top of a candidate strategy's base score. */
@@ -783,15 +796,28 @@ object WorldBook {
         return base
     }
 
-    /** One cleaned candidate from [source], or null when nothing usable. */
-    private fun cleanNameCandidate(source: String, content: String?): String? {
+    /**
+     * One cleaned candidate from [source], or null when nothing usable.
+     * [titleCaseWords] is for candidates derived from content prose (a
+     * sentence-case opening or group description), which should read
+     * as a name, not a sentence fragment; a cleaned authored title
+     * keeps its own casing.
+     */
+    private fun cleanNameCandidate(
+        source: String,
+        content: String?,
+        titleCaseWords: Boolean = false,
+    ): String? {
         var text = source.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: return null
         val truncated = text.endsWith("…") || text.endsWith("...")
         text = text.removeSuffix("…").removeSuffix("...").trim()
         // Emoji and symbol decoration ("⛔ HIGH PRIORITY") is not a name.
+        // Underscores survive: they join snake_case words (below), and
+        // stripping them first would collapse the identifier into one
+        // long word before it can be split.
         text = text.filter { ch ->
             ch.isLetterOrDigit() || ch.isWhitespace() ||
-                ch in "#>-*=:'’\"“”‘’.,;!?()[]{}|/\\&+—–-…"
+                ch in "#>-*=:'’\"“”‘’.,;!?()[]{}|/\\&+—–-_…"
         }.trim()
         // A snake_case / SCREAMING_SNAKE identifier is words joined by
         // underscores: "MISTAKE_LEARNING_AND_TOOL_PREVENTION" names the
@@ -868,6 +894,21 @@ object WorldBook {
             words = words.dropLast(marker.size)
         }
         if (truncated && words.size > 2) words = words.dropLast(1)
+        // A trailing section marker is structure, not name: an opening
+        // "... (canonical all-in-one). PART A — ..." names the entry,
+        // not its Part A.
+        while (words.size > 2 &&
+            words[words.lastIndex - 1].lowercase(Locale.ROOT) in
+                setOf("part", "section") &&
+            (words.last().length == 1 || words.last().all { it.isDigit() })
+        ) {
+            words = words.dropLast(2)
+        }
+        if (words.size > 2 &&
+            words.last().lowercase(Locale.ROOT) in setOf("part", "section")
+        ) {
+            words = words.dropLast(1)
+        }
         if (words.isEmpty()) return null
         if (words.size == 1 && words.single().length > MAX_NAME_CHARS) return null
         words = words.take(MAX_NAME_WORDS)
@@ -886,10 +927,16 @@ object WorldBook {
             val joined = words.joinToString(" ")
             // Capitalize a plain lowercase opening ("the dragon ..." ->
             // "The dragon ..."); mixed-case brands keep their shape.
-            val candidate = if (words.first().none { it.isUpperCase() }) {
-                joined.replaceFirstChar { it.titlecase(Locale.ROOT) }
-            } else {
-                joined
+            // A candidate derived from content prose title-cases every
+            // word instead, so a sentence-case opening or description
+            // reads as a name.
+            val candidate = when {
+                titleCaseWords -> words.joinToString(" ") { word ->
+                    word.replaceFirstChar { it.titlecase(Locale.ROOT) }
+                }
+                words.first().none { it.isUpperCase() } ->
+                    joined.replaceFirstChar { it.titlecase(Locale.ROOT) }
+                else -> joined
             }
             // Shrinking to beat the copy rule must not leave a fragment
             // ("Whenever the user's", "Close the distance to"): keep
@@ -920,7 +967,9 @@ object WorldBook {
     private fun derivedNameCandidates(
         content: String?,
         keywords: List<String>,
+        copyCheckContent: Boolean = true,
     ): List<Pair<String, Int>> {
+        val checkedContent = if (copyCheckContent) content else null
         val candidates = mutableListOf<Pair<String, Int>>()
         fun offer(candidate: String?, baseScore: Int) {
             if (candidate != null && candidates.none { it.first == candidate }) {
@@ -935,11 +984,14 @@ object WorldBook {
             // The opening line alone names it; joining later lines in
             // would glue the body onto the heading ("Dragon Hoard Gold").
             val firstLine = content?.lineSequence()?.firstOrNull { it.isNotBlank() }
-            offer(firstLine?.let { cleanNameCandidate(it, content) }, 80)
+            offer(firstLine?.let {
+                cleanNameCandidate(it, checkedContent, titleCaseWords = true)
+            }, 80)
             // Later clauses often carry the descriptive half:
             // "BEFORE ANY RESPONSE: Address every element ...".
             text.split(Regex("""[:;—–]| - """)).drop(1).forEach { segment ->
-                val cleaned = cleanNameCandidate(segment, content)
+                val cleaned = cleanNameCandidate(
+                    segment, checkedContent, titleCaseWords = true)
                 if (cleaned != null && !isPoorGeneratedName(cleaned) &&
                     descriptiveQuality(cleaned)
                 ) {
@@ -1318,6 +1370,7 @@ object WorldBook {
                     source, group.description.ifBlank { null },
                     groupTaken, fallback = "Worldbook Group",
                     forceSuffixOnCollision = duplicate,
+                    copyCheckContent = false,
                 )
                 groupTaken += name.lowercase(Locale.ROOT)
                 if (name == group.name &&
@@ -1942,6 +1995,7 @@ object WorldBook {
                         (it.name == group.name ||
                             extraString(it.extra, ORIGINAL_NAME_KEY) == source)
                 },
+                copyCheckContent = false,
             )
             group.copy(
                 name = name,
