@@ -375,12 +375,35 @@ internal object PromptCachePolicy {
             (supportsMetaCacheFields(config.type, config.baseUrl) ||
                 sendsOpenAiCacheLifetime(config.type, config.baseUrl, config.model, options.copy(cacheStrip = 0)))
 
-    /** Hash-only provider header identity; header names/values never persist. */
-    fun headersHash(config: ProviderConfig): String = diagnosticHash(
-        "headers",
-        config.headers.filter { it.enabled }.sortedBy { it.name.lowercase() }
-            .joinToString("\u0000") { it.name.lowercase() + "=" + sha256Hex(it.value) },
-    )
+    /**
+     * Hash-only provider header identity; header names/values never
+     * persist. Covers the built-in headers each wire adds beside the
+     * custom set (anthropic-version, OpenRouter referer/title,
+     * opencode client/project/user-agent), so an app update changing
+     * one diffs instead of reading headers=same. Authorization is the
+     * keyIdentity component, and the per-request x-opencode-request
+     * UUID is deliberately excluded: it is fresh by design.
+     */
+    fun headersHash(config: ProviderConfig): String {
+        val builtIn = buildList {
+            if (config.type == ProviderType.ANTHROPIC) add("anthropic-version=2023-06-01")
+            if (isOpenRouter(config.baseUrl)) {
+                add("http-referer=https://github.com/Sanuu7/AndroidHarness")
+                add("x-title=Android Harness")
+            }
+            if (HarnessProvider.isOpenCode(config.baseUrl)) {
+                add("x-opencode-client=harness")
+                add("x-opencode-project=default")
+                add("user-agent=" + HarnessProvider.USER_AGENT)
+            }
+        }
+        return diagnosticHash(
+            "headers",
+            (builtIn + config.headers.filter { it.enabled }.sortedBy { it.name.lowercase() }
+                .map { it.name.lowercase() + "=" + sha256Hex(it.value) })
+                .joinToString("\u0000"),
+        )
+    }
 
     fun diagnosticHashes(
         config: ProviderConfig,
@@ -396,6 +419,13 @@ internal object PromptCachePolicy {
             (isOpenAi(config.baseUrl) || isOpenRouter(config.baseUrl))
         val api = if (config.type == ProviderType.OPENAI_RESPONSES) "responses" else "chat"
         val effectiveKey = when {
+            // The opencode session header is the routing identity on
+            // that wire; without this a session change there read
+            // routingKey=same. Blank falls back to the stable derived
+            // identity withSession actually sends.
+            HarnessProvider.isOpenCode(config.baseUrl) ->
+                options.cacheKey?.takeIf { it.isNotBlank() }
+                    ?: derivedSessionIdentity("opencode-session", "", "main")
             strip >= 2 -> null
             meta -> metaKey(
                 config.model, api, options.cacheRoutingClass ?: options.cacheClass,
@@ -460,16 +490,29 @@ internal object PromptCachePolicy {
                 sha256Hex(it.levels.joinToString(",") + "\u0000" + it.mapping)
             }.orEmpty(),
             options.forceThinkingOff.toString(),
-            // Normalize -0.0 so the two spellings of zero hash alike;
-            // absent temperature is distinct from any sent value.
-            options.temperature?.let { (it + 0.0).toString() }.orEmpty(),
+            // Exact bits: -0.0 and 0.0 serialize to different wire
+            // bytes, so they must not hash alike; absent temperature
+            // is distinct from any sent value.
+            options.temperature?.toRawBits()?.toString().orEmpty(),
             thinking.maxOutputTokens.toString(),
             summary,
             routingClass(options),
             retention,
         )
+        // Safety identity this wire actually sends: Meta compat and
+        // Responses carry safety_identifier below strip 2; the
+        // Anthropic wire carries metadata.user_id only to the exact
+        // Meta Messages / Anthropic origins. Everywhere else the
+        // absent sentinel, so appearing or disappearing diffs.
+        val safetySent = (meta && strip < 2) ||
+            (config.type == ProviderType.ANTHROPIC && sendsSafetyUserId(config.baseUrl))
+        val safetyHash = diagnosticHash(
+            "safety",
+            if (safetySent) safetyIdentifier else "ah2-safety-absent-v1",
+        )
         return CacheDiagnostics.RequestHashes(
             paramsHash = paramsHash, keyHash = keyHash, stripHash = stripHash,
+            safetyHash = safetyHash,
         )
     }
 
