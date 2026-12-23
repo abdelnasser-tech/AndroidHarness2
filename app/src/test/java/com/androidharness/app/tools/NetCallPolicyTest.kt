@@ -89,10 +89,17 @@ class NetCallPolicyTest {
 
     @Test fun `local host classification`() {
         for (host in listOf("localhost", "a.localhost", "nas.local", "router.lan", "127.0.0.1",
-            "192.168.0.1", "172.16.0.1", "169.254.169.254", "::1", "fe80::1", "fd00::1", "intranet")) {
+            "192.168.0.1", "172.16.0.1", "169.254.169.254", "100.64.0.1", "intranet",
+            // IPv6: loopback, unspecified, unique-local fc00::/7, link-local
+            // fe80::/10 (incl. zoned), documentation, v4-mapped private.
+            "::1", "[::1]", "::", "fc00::1", "fd12:3456::1", "fe80::1", "febf::1",
+            "fe80::1%eth0", "2001:db8::1", "::ffff:127.0.0.1", "ff02::1")) {
             assertTrue(host, NetCallPolicy.isLocalOrPrivateHost(host))
         }
-        for (host in listOf("example.com", "api.github.com", "8.8.8.8", "2606:4700:4700::1111")) {
+        for (host in listOf("example.com", "api.github.com", "8.8.8.8",
+            // Public IPv6 global unicast has no dot; it is not a bare
+            // intranet name and must not classify as local.
+            "2606:4700:4700::1111", "[2606:4700:4700::1111]", "2001:4860:4860::8888")) {
             assertFalse(host, NetCallPolicy.isLocalOrPrivateHost(host))
         }
     }

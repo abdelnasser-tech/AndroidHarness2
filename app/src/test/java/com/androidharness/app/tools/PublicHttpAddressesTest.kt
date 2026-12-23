@@ -27,4 +27,36 @@ class PublicHttpAddressesTest {
     fun `mixed public private DNS answers are rejected`() {
         PublicHttpAddresses.validate(listOf(InetAddress.getByName("8.8.8.8"), InetAddress.getByName("127.0.0.1")))
     }
+
+    @Test
+    fun `injected resolver answers are validated and pinned`() {
+        val public = InetAddress.getByName("93.184.216.34")
+        val resolver = okhttp3.Dns { host ->
+            when (host) {
+                "rebinding.example.com" -> listOf(InetAddress.getByName("192.168.1.1"))
+                else -> listOf(public)
+            }
+        }
+        // Fake public answer passes validation through the seam.
+        org.junit.Assert.assertEquals(listOf(public),
+            PublicHttpAddresses.resolvePublic(resolver, "page.example.com"))
+        // A private answer through the same seam is still rejected.
+        try {
+            PublicHttpAddresses.resolvePublic(resolver, "rebinding.example.com")
+            org.junit.Assert.fail("private resolver answer must be rejected")
+        } catch (expected: java.io.IOException) {
+            // expected
+        }
+        // Pinned host answers from the validated set without re-resolving;
+        // other hosts (redirect hops) resolve + validate through the seam.
+        val pinned = PublicHttpAddresses.pinnedDns(resolver, "page.example.com", listOf(public))
+        org.junit.Assert.assertEquals(listOf(public), pinned.lookup("page.example.com"))
+        org.junit.Assert.assertEquals(listOf(public), pinned.lookup("cdn.example.com"))
+        try {
+            pinned.lookup("rebinding.example.com")
+            org.junit.Assert.fail("redirect to a private answer must be rejected")
+        } catch (expected: java.io.IOException) {
+            // expected
+        }
+    }
 }

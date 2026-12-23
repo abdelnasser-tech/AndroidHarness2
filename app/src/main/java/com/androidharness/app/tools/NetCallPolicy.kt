@@ -42,11 +42,15 @@ internal object NetCallPolicy {
         val h = host?.lowercase()?.trimEnd('.')?.trim('[', ']') ?: return true
         if (h.isEmpty()) return true
         if (h == "localhost" || h.endsWith(".localhost")) return true
+        // IP literals first: an IPv6 literal contains no dot, so the
+        // bare-name rule below would call every public IPv6 address local.
+        // A zone id (fe80::1%eth0) names a local interface; classify the
+        // address part, which is link-local in every zoned case that matters.
+        ipLiteral(h.substringBefore('%'))?.let { return !PublicHttpAddresses.isPublic(it) }
         if (listOf(".local", ".lan", ".internal", ".home", ".intranet", ".test", ".invalid", ".example")
             .any(h::endsWith)) return true
         if (!h.contains('.')) return true // bare intranet name, never a public FQDN
-        val literal = ipLiteral(h) ?: return false
-        return !PublicHttpAddresses.isPublic(literal)
+        return false
     }
 
     /** Parses [host] only when it is written as an IP literal; never does DNS. */

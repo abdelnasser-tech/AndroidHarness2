@@ -18,7 +18,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class ResearchReadingTest {
     private val ctx = ToolContext(FileFs(File("/tmp")))
-    private fun url() = "https://${UUID.randomUUID()}.test/article"
+    // Fake public host: .test is a reserved local-only suffix web_fetch now
+    // blocks outright, so fixtures use .com + fakePublicDns instead.
+    private fun url() = "https://${UUID.randomUUID()}.com/article"
     private fun args(url: String, offset: Int = 0) = buildJsonObject { put("url", url); put("offset", offset) }
     private fun client(block: (Request) -> Response) = OkHttpClient.Builder().addInterceptor { block(it.request()) }.build()
     private fun response(req: Request, text: String, code: Int = 200, retryAfter: String? = null): Response =
@@ -31,7 +33,7 @@ class ResearchReadingTest {
         val requests = AtomicInteger()
         val client = client { requests.incrementAndGet(); response(it, "<article>Actual useful page content.</article>") }
         val budget = SearchSourceBudget(100, 1, 8)
-        val reader = WebFetchTool(client).forBudget(budget)
+        val reader = WebFetchTool(client, dnsResolver = fakePublicDns).forBudget(budget)
         val url = url()
         val first = reader.execute(args(url), ctx)
         val again = reader.execute(args("$url?utm_source=feed#top", 5), ctx)
@@ -44,7 +46,7 @@ class ResearchReadingTest {
         for (body in listOf("<html><body></body></html>", "<html><body>Please enable JavaScript to continue.</body></html>")) {
             val url = url()
             val budget = SearchSourceBudget(100, 40, 8)
-            val result = WebFetchTool(client { response(it, body) }, budget).execute(args(url), ctx)
+            val result = WebFetchTool(client { response(it, body) }, budget, dnsResolver = fakePublicDns).execute(args(url), ctx)
             assertFalse(result.ok); assertEquals(0, budget.pagesRead)
             assertNull(WebResultCache.getPage(url))
         }
@@ -55,7 +57,7 @@ class ResearchReadingTest {
         val client = client { requests.incrementAndGet(); response(it, "Too many requests", 429, "120") }
         val url = url()
         val budget = SearchSourceBudget(100, 40, 8)
-        val reader = WebFetchTool(client, budget)
+        val reader = WebFetchTool(client, budget, dnsResolver = fakePublicDns)
         val first = reader.execute(args(url), ctx)
         val other = reader.execute(args("$url/other"), ctx)
         assertFalse(first.ok); assertFalse(other.ok)
@@ -68,14 +70,14 @@ class ResearchReadingTest {
         val requests = AtomicInteger()
         val client = client { if (requests.incrementAndGet() == 1) response(it, "Busy", 429, "0") else response(it, "<article>Recovered article content.</article>") }
         val budget = SearchSourceBudget(20, 10, 2)
-        assertTrue(WebFetchTool(client, budget).execute(args(url()), ctx).ok)
+        assertTrue(WebFetchTool(client, budget, dnsResolver = fakePublicDns).execute(args(url()), ctx).ok)
         assertEquals(2, requests.get()); assertEquals(1, budget.pagesRead)
     }
 
     @Test fun accessCheckPagesReturnedWith200AreNotCachedAsArticles() = runBlocking {
         val url = url()
         val result = WebFetchTool(client { response(it, "<html><title>Just a moment...</title><body>Verify you are human</body></html>") },
-            SearchSourceBudget(20, 10, 2)).execute(args(url), ctx)
+            SearchSourceBudget(20, 10, 2), dnsResolver = fakePublicDns).execute(args(url), ctx)
         assertFalse(result.ok); assertNull(WebResultCache.getPage(url))
         assertNull(result.research)
         assertNull(ReadableWebPage.problem("This article explains HTTP 429 rate limits and how to handle them."))
@@ -96,7 +98,7 @@ class ResearchReadingTest {
             response(request, """{"results":[{"url":"$source","raw_content":"The actual public discussion text and replies.","images":[]}],"failed_results":[]}""")
         }
         val budget = SearchSourceBudget(100, 40, 8)
-        val reader = WebFetchTool(client, searchApi = { SearchApiConfig("tavily", key) }).forBudget(budget)
+        val reader = WebFetchTool(client, searchApi = { SearchApiConfig("tavily", key) }, dnsResolver = fakePublicDns).forBudget(budget)
         val read = reader.execute(args(source), ctx)
         assertTrue(read.output, read.ok)
         assertEquals("Tavily Extract", read.research?.backend)
@@ -118,7 +120,7 @@ class ResearchReadingTest {
         val search = WebSearchTool(client, { config }).forDepth(SearchDepth.MAX_RESEARCH)
         val result = search.execute(buildJsonObject { put("query", "unique ${UUID.randomUUID()}") }, ctx)
         assertTrue(result.ok); assertEquals(0, search.budget()!!.pagesRead)
-        val read = WebFetchTool(client, searchApi = { config }).forBudget(search.budget()).execute(args(source), ctx)
+        val read = WebFetchTool(client, searchApi = { config }, dnsResolver = fakePublicDns).forBudget(search.budget()).execute(args(source), ctx)
         assertTrue(read.ok); assertTrue(read.output.contains("Full extracted discussion"))
         assertEquals(1, search.budget()!!.pagesRead); assertEquals(1, calls.get())
     }

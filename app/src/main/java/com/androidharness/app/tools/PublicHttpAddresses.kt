@@ -2,8 +2,30 @@ package com.androidharness.app.tools
 
 import java.net.InetAddress
 import java.io.IOException
+import okhttp3.Dns
 
 internal object PublicHttpAddresses {
+    /**
+     * Resolves [host] through [resolver] and rejects the answer unless every
+     * address is public. The resolver is the seam tests inject a fake into;
+     * production passes the HTTP client's resolver (the system resolver),
+     * so a public name that resolves privately (DNS rebinding) is blocked
+     * exactly like a private literal.
+     */
+    fun resolvePublic(resolver: Dns, host: String): List<InetAddress> =
+        validate(resolver.lookup(host))
+
+    /**
+     * A [Dns] that answers [host] with the already-validated [pinned]
+     * addresses — the fetch connects to what was checked, not to a second
+     * resolution — and resolves every other host (redirect hops, extraction
+     * services) through [resolver] with the same public-only validation.
+     */
+    fun pinnedDns(resolver: Dns, host: String, pinned: List<InetAddress>): Dns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> =
+            if (hostname == host) pinned else resolvePublic(resolver, hostname)
+    }
+
     fun validate(addresses: List<InetAddress>): List<InetAddress> {
         if (addresses.isEmpty() || addresses.any { !isPublic(it) }) {
             throw IOException("http_request blocks localhost, private and non-public addresses")
