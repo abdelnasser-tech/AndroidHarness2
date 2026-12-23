@@ -487,7 +487,12 @@ class HttpRequestTool(
         ),
         required = listOf("url"),
     )
+    // Tool-level flag only keeps plain GETs available to read-only agents;
+    // approval is per call (see NetCallPolicy). A mutating or authenticated
+    // request is never read-only.
     override val isReadOnly = true
+    override fun isReadOnlyCall(args: JsonObject): Boolean = NetCallPolicy.httpRequestIsReadOnly(args)
+    override fun grantKeyFor(args: JsonObject): String = NetCallPolicy.exactCallGrantKey(name, args)
 
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult =
         withContext(Dispatchers.IO) {

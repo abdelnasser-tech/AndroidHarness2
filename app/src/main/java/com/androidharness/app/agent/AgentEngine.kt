@@ -3058,7 +3058,11 @@ class AgentEngine(
         registry: com.androidharness.app.tools.ToolRegistry,
     ): Boolean {
         val tool = registry.get(call.name) ?: return false
-        if (!tool.isReadOnly) return false
+        // Per call: a mutating http_request must not ride along in a
+        // parallel batch of reads just because plain GETs are read-only.
+        val args = runCatching { json.parseToJsonElement(call.argumentsJson).jsonObject }.getOrNull()
+            ?: return false
+        if (!tool.isReadOnlyCall(args)) return false
         return call.name !in PARALLEL_READ_EXCLUSIONS && !call.name.startsWith("browser_")
     }
 
@@ -3144,7 +3148,9 @@ class AgentEngine(
             if (result.ok && skillKey != null && skillFingerprint != null) {
                 sessionSkillLoads[skillKey] = skillFingerprint
             }
-            if (!eligible && tool?.isReadOnly == false) {
+            if (!eligible && tool != null && !tool.isReadOnlyCall(
+                    runCatching { json.parseToJsonElement(call.argumentsJson).jsonObject }
+                        .getOrElse { kotlinx.serialization.json.JsonObject(emptyMap()) })) {
                 // State may have changed; earlier reads and deterministic
                 // failure counts are stale, so a retry is legitimate again.
                 toolCallCache.invalidate()
@@ -3481,7 +3487,7 @@ class AgentEngine(
 
         // The model sometimes tries to modify files in plan mode, refuse cleanly.
         // Settings and plugin changes touch no project files, so Plan mode does not block them; their own approvals still apply.
-        if (agentMode == AgentMode.PLAN && !tool.isReadOnly && tool !is com.androidharness.app.tools.AppSettingsChangeTool &&
+        if (agentMode == AgentMode.PLAN && !tool.isReadOnlyCall(parsedArgs) && tool !is com.androidharness.app.tools.AppSettingsChangeTool &&
             tool !is com.androidharness.app.tools.AppPluginsTool) {
             return ToolResult(
                 false,
@@ -3643,7 +3649,8 @@ class AgentEngine(
                 }
             }
         }
-        val baseGrantKey = com.androidharness.app.tools.ShellPolicy.grantKey(call.name, command)
+        val baseGrantKey = tool.grantKeyFor(parsedArgs)
+            ?: com.androidharness.app.tools.ShellPolicy.grantKey(call.name, command)
         val grantKey = route.binding?.let { "workspace:${it.id}:$baseGrantKey" } ?: baseGrantKey
         val isSdkInstall = call.name == com.androidharness.app.tools.AndroidSdkInstallTool.NAME
         val isPkgInstall = call.name == "pkg_install" || isSdkInstall
@@ -3729,12 +3736,13 @@ class AgentEngine(
             }
             mode == PermissionMode.FULL_ACCESS -> true
             hookAllow -> true
-            (if (route.binding != null) grantKey in sessionAllowedTools else com.androidharness.app.tools.ShellPolicy.isGranted(call.name, command, sessionAllowedTools)) -> true
+            (grantKey in sessionAllowedTools || (route.binding == null && tool.grantKeyFor(parsedArgs) == null &&
+                com.androidharness.app.tools.ShellPolicy.isGranted(call.name, command, sessionAllowedTools))) -> true
             mode == PermissionMode.FULL_AUTO -> true
             // Saving a short memory touches only the app's memory table, never
             // the workspace. It should not interrupt a normal conversation.
             call.name == "remember" -> true
-            mode == PermissionMode.CONFIRM_RISKY && tool.isReadOnly -> true
+            mode == PermissionMode.CONFIRM_RISKY && tool.isReadOnlyCall(parsedArgs) -> true
             else -> {
                 val preview = computeDiffPreview(call, workspace)
                     ?: command?.take(400)
@@ -4374,7 +4382,11 @@ class AgentEngine(
                     !WorkspaceToolRouting.available(tool, ctx) ->
                         "${call.name} is not available to subagents."
                     else -> SubagentPrefix.refusal(
-                        call.name, tool.isReadOnly, actionTools, caveman.storageAccessCards)
+                        call.name,
+                        tool.isReadOnlyCall(runCatching {
+                            json.parseToJsonElement(call.argumentsJson).jsonObject
+                        }.getOrElse { kotlinx.serialization.json.JsonObject(emptyMap()) }),
+                        actionTools, caveman.storageAccessCards)
                 }
                 val result = if (refusal != null) {
                     ToolResult(false, refusal)
