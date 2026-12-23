@@ -80,6 +80,23 @@ internal object LatestInputGuard {
             (final.trimStart().startsWith("all set") && actionHits <= 1)
     }
 
+    /** One send-back per guard; returns reprompt tail and guard id 1 or 2. */
+    fun finalReprompt(
+        latest: String,
+        finalText: String,
+        latestUsed: Boolean,
+        choiceUsed: Boolean,
+        askAvailable: Boolean,
+    ): Pair<String, Int>? {
+        if (!latestUsed && isStaleRecap(latest, finalText)) return reprompt(latest) to 1
+        if (!choiceUsed && askAvailable) {
+            BoundedChoiceGuard.parse(finalText)?.let {
+                return BoundedChoiceGuard.reprompt(it) to 2
+            }
+        }
+        return null
+    }
+
     fun reprompt(latest: String): String =
         "\n\nYour previous draft only recapped completed work and did not address the newest user input. " +
             "Do not send that recap. Address this input first, verbatim: \"" + latest.take(2000) + "\". " +

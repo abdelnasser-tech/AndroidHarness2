@@ -1328,22 +1328,13 @@ class AgentEngine(
                     todoItems, text.toString(), userRequest, hadPriorSubstantiveReport)
             if (failure == null && nudge == Nudge.NONE && TodoClosure.isSubstantiveReport(
                     text.toString(), calls.all { it.name == "todo_write" })) priorSubstantiveReport = true
-            val latestUserText = working.lastOrNull { it.role == Role.USER }?.text.orEmpty()
-            if (failure == null && nudge == Nudge.NONE && calls.isEmpty() &&
-                !latestInputGuardUsed &&
-                LatestInputGuard.isStaleRecap(latestUserText, text.toString())) {
-                latestInputGuardUsed = true
-                pendingNudgeTail = LatestInputGuard.reprompt(latestUserText)
-                emit(AgentEvent.DraftDiscarded)
-                continue
-            }
-            val boundedChoice = if (failure == null && nudge == Nudge.NONE && calls.isEmpty() &&
-                !choiceGuardUsed && roundRegistry.get("ask_user") != null) {
-                BoundedChoiceGuard.parse(text.toString())
+            val guard = if (failure == null && nudge == Nudge.NONE && calls.isEmpty()) {
+                LatestInputGuard.finalReprompt(userRequest, text.toString(),
+                    latestInputGuardUsed, choiceGuardUsed, roundRegistry.get("ask_user") != null)
             } else null
-            if (boundedChoice != null) {
-                choiceGuardUsed = true
-                pendingNudgeTail = BoundedChoiceGuard.reprompt(boundedChoice)
+            if (guard != null) {
+                if (guard.second == 1) latestInputGuardUsed = true else choiceGuardUsed = true
+                pendingNudgeTail = guard.first
                 emit(AgentEvent.DraftDiscarded)
                 continue
             }
