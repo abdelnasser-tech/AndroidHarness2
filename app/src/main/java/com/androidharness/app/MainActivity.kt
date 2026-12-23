@@ -193,9 +193,13 @@ class MainActivity : AppCompatActivity() {
                     com.androidharness.app.ui.common.StorageAccessPrompt()
                 }
 
-                // The one global update dialog, above everything else.
+                // The one global update dialog, above everything else — but
+                // never above the biometric lock: it names the pending
+                // release and its Update button starts a download/install,
+                // neither of which an unauthenticated holder of the phone
+                // should reach. It appears once unlocked.
                 val step by container.updates.step.collectAsStateWithLifecycle()
-                UpdateDialog(
+                if (!currentSettings.biometricLockEnabled || isUnlocked) UpdateDialog(
                     step = step,
                     onDismiss = { container.updates.dismiss() },
                     onUpdate = {
@@ -314,8 +318,16 @@ class MainActivity : AppCompatActivity() {
                 container.dailyBackup.backupNow()
             }
         }
-        val sessionId = intent?.getStringExtra(AgentService.EXTRA_SESSION_ID) ?: return
-        intent.getStringExtra(AgentService.EXTRA_SUBAGENT_CALL_ID)?.let { callId ->
+        // MainActivity is exported (launcher, share target, OAuth return),
+        // so any app can send these extras. Ids are only ever deep links,
+        // but bound their shape so a crafted intent cannot smuggle an
+        // oversized or control-character value into navigation state.
+        val sessionId = intent?.getStringExtra(AgentService.EXTRA_SESSION_ID)
+            ?.takeIf { it.length in 1..128 && it.all { c -> c.isLetterOrDigit() || c in "._:-" } }
+            ?: return
+        intent.getStringExtra(AgentService.EXTRA_SUBAGENT_CALL_ID)
+            ?.takeIf { it.length in 1..128 && it.all { c -> c.isLetterOrDigit() || c in "._:-" } }
+            ?.let { callId ->
             container.pendingSubagentChat.value = sessionId to callId
             return
         }

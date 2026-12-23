@@ -155,6 +155,7 @@ class MoveFileTool : Tool {
             val destination = args["destination"]?.jsonPrimitive?.content
                 ?: throw ToolFailure("Missing required argument: destination")
             val overwrite = args["overwrite"]?.jsonPrimitive?.booleanOrNull ?: false
+            SecretPathGuard.failure(destination, ctx.workspace.shellRoot?.absolutePath)?.let { throw it }
 
             try {
                 val from = ctx.workspace.resolve(source)

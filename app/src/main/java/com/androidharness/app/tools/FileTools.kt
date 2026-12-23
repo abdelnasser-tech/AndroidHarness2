@@ -463,19 +463,48 @@ class FileInfoTool : Tool {
 }
 
 /**
- * Secret-shaped writes outside app-private storage are refused with a
+ * Secret-shaped writes outside this app's own storage are refused with a
  * private 0600 alternative. Names only, never content inspection of
- * ordinary files.
+ * ordinary files. Template files (.env.example and friends) are the
+ * documented way to share a secret's shape without the secret, so they
+ * pass; the real file next to them does not.
  */
 internal object SecretPathGuard {
     private val secretName = Regex(
-        """(?i)(^|/)(\.env(\..*)?|credentials?.*|.*secret.*|id_rsa.*|id_ed25519.*|.*\.keystore|.*\.jks|.*\.pem|.*\.key|.*password.*)$""")
-    fun failure(path: String, workspaceRoot: String?): ToolFailure? {
-        if (!secretName.containsMatchIn(path.replace('\\', '/'))) return null
-        val root = workspaceRoot.orEmpty()
-        val appPrivate = root.contains("/data/data/com.androidharness") ||
-            root.contains("/data/user/0/com.androidharness")
-        if (appPrivate) return null
+        """(?i)(^|/)(\.env(\..*)?|\.envrc|\.npmrc|\.pypirc|\.netrc|\.dockercfg|credentials?.*|.*secret.*|id_(rsa|dsa|ecdsa|ed25519).*|.*\.(keystore|jks|p12|pfx|pem|key)|.*password.*|service[-_]?account.*\.json|auth\.json|key\.properties|signing\.properties)$""")
+    private val secretDir = Regex("""(?i)(^|/)(\.ssh|\.gnupg|\.aws)(/|$)""")
+    private val templateSuffix = Regex("""(?i)\.(example|sample|template|dist)(\..*)?$""")
+
+    fun isSecretPath(path: String): Boolean {
+        val normalized = path.replace('\\', '/')
+        val base = normalized.substringAfterLast('/')
+        if (templateSuffix.containsMatchIn(base)) return false
+        return secretName.containsMatchIn(normalized) || secretDir.containsMatchIn(normalized)
+    }
+
+    /**
+     * This app's own storage: its private data dir for any user profile,
+     * and its external-files dir (where the default app workspace lives).
+     * The package segment must match exactly — the original app
+     * (com.androidharness.app) and lookalikes (…app2evil) are somebody
+     * else's storage, not ours. [ownPackage] is derived from the build,
+     * so side-by-side and benchmark variants recognise themselves.
+     */
+    fun isOwnStorage(workspaceRoot: String?, ownPackage: String): Boolean {
+        val root = workspaceRoot?.replace('\\', '/')?.trimEnd('/').orEmpty()
+        if (root.isEmpty() || ownPackage.isBlank()) return false
+        val pkg = Regex.escape(ownPackage)
+        return Regex("""^/data/(data|user/\d+|user_de/\d+)/$pkg(/|$)""").containsMatchIn(root) ||
+            Regex("""^(/storage/[^/]+|/sdcard)/Android/data/$pkg/files(/|$)""").containsMatchIn(root)
+    }
+
+    fun failure(
+        path: String,
+        workspaceRoot: String?,
+        ownPackage: String = com.androidharness.app.BuildConfig.APPLICATION_ID,
+    ): ToolFailure? {
+        if (!isSecretPath(path)) return null
+        if (isOwnStorage(workspaceRoot, ownPackage)) return null
         return ToolFailure(
             "Secret-shaped path refused outside app-private storage: $path. " +
                 "Write it under the app-private files directory with mode 0600 instead, " +
@@ -561,6 +590,7 @@ class EditFileTool : Tool {
             val replaceAll = args["replace_all"]?.jsonPrimitive?.booleanOrNull ?: false
 
             protectedPathFailure(path)?.let { throw it }
+            SecretPathGuard.failure(path, ctx.workspace.shellRoot?.absolutePath)?.let { throw it }
             val file = ctx.workspace.resolve(path)
             if (!file.exists || !file.isFile) throw ToolFailure("File does not exist: $path")
 

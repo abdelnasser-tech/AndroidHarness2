@@ -39,7 +39,7 @@ object PhoneControlPreview {
             append(action?.let { ": $it." } ?: ".")
             append("\n\nIf you allow it, the agent can read and change phone files, install apps, ")
             append("tap, type and swipe on screen, and change settings for the rest of this chat without asking again. ")
-            append("Uninstalling apps, wiping data and restarting the phone still ask every time.")
+            append("Uninstalling apps, wiping data, restarting the phone and running scripts still ask every time.")
             command?.trim()?.takeIf { it.isNotEmpty() }?.let { append("\n\nFirst command:\n").append(it.take(400)) }
         }
     }
@@ -76,6 +76,12 @@ object PhoneControlPreview {
             }
             "settings" in words -> if (after("settings") == "put") "change a system setting" else "read system settings"
             "reboot" in words -> "restart the phone"
+            words.firstOrNull()?.substringAfterLast('/') in setOf(
+                "sh", "bash", "ash", "mksh", "zsh", "dash", "python", "python3", "node", "nodejs",
+                "perl", "ruby", "php", "lua", "tclsh",
+            ) || command.trim().substringBefore(' ').let { it.contains('/') || it.contains('.') } &&
+                words.firstOrNull() !in setOf("pm", "am", "cmd", "settings", "dumpsys", "svc", "input") ->
+                "run a script or program file"
             "rm" in words || "rmdir" in words -> "delete files"
             command.contains("FACTORY_RESET") || command.contains("MASTER_CLEAR") -> "factory reset the phone"
             "svc" in words -> "change Wi-Fi, data or power settings"
