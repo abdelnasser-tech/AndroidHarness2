@@ -353,6 +353,51 @@ class CacheKeepaliveTest {
     }
 
     @Test
+    fun `ineligibility reason names the exact gate`() {
+        // 0 pings in 46 idle minutes must be explainable: every gate
+        // names itself instead of collapsing into "not eligible".
+        assertNull(CacheKeepalivePolicy.ineligibilityReason(config(), 850_183))
+        assertTrue(CacheKeepalivePolicy.ineligibilityReason(
+            config(baseUrl = "https://api.meta.ai.evil.example/v1"), 850_183)!!
+            .contains("exact Meta endpoint"))
+        assertTrue(CacheKeepalivePolicy.ineligibilityReason(
+            config(type = ProviderType.ANTHROPIC), 850_183)!!
+            .contains("protocol ANTHROPIC"))
+        assertTrue(CacheKeepalivePolicy.ineligibilityReason(
+            config(model = "muse-spark-1.3"), 850_183)!!
+            .contains("muse-ember-1.1 only"))
+        assertTrue(CacheKeepalivePolicy.ineligibilityReason(config(), 99_999)!!
+            .contains("below the 100000 token"))
+        // eligible() and the reason never disagree.
+        for (candidate in listOf(
+            config(), config(model = "muse-wonder-1.0"),
+            config(baseUrl = "https://example.invalid/v1"),
+            config(type = ProviderType.OPENAI_RESPONSES),
+        )) {
+            assertEquals(
+                CacheKeepalivePolicy.eligible(candidate, 850_183),
+                CacheKeepalivePolicy.ineligibilityReason(candidate, 850_183) == null)
+        }
+    }
+
+    @Test
+    fun `cap reason names which cap stopped the idle period`() {
+        assertNull(CacheKeepalivePolicy.shouldContinueReason(
+            1, 12, 0L, 1_000L, 0.0, 0.002))
+        assertTrue(CacheKeepalivePolicy.shouldContinueReason(
+            12, 12, 0L, 1_000L, 0.0, 0.002)!!.contains("max pings cap"))
+        assertTrue(CacheKeepalivePolicy.shouldContinueReason(
+            1, 12, 0L, CacheKeepalivePolicy.MAX_DURATION_MS + 1, 0.0, 0.002)!!
+            .contains("duration cap"))
+        assertTrue(CacheKeepalivePolicy.shouldContinueReason(
+            1, 12, 0L, 1_000L, 0.049, 0.002)!!.contains("budget"))
+        assertTrue(CacheKeepalivePolicy.shouldContinueReason(
+            1, 12, 0L, 1_000L, 0.0, 0.002,
+            worstCaseNextPingCostUsd = 0.06, hardCapUsd = 0.05)!!
+            .contains("hard cost cap"))
+    }
+
+    @Test
     fun `stale duplicate stop is recoverable and plain stops are not`() {
         assertTrue(isRecoverableStaleStop(
             "ping failed, not retried: HTTP 400 duplicate item found"))

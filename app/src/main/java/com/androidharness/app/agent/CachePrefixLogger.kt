@@ -1087,23 +1087,49 @@ object CachePrefixLogger {
         }
         fields += "requestClass=" + requestClass.lowercase().take(32)
         if (current.prefixFloorChars > 0) fields += "prefixFloorChars=${current.prefixFloorChars}"
-        // Tools sit before history in the prefix. A tools change with
-        // append-only history is a tools divergence, never appendOnly
-        // and never provider eviction.
+        // Earliest proven divergence wins, in wire order: system, then
+        // tools, then history. A system/tools change with append-only
+        // history is that change, never appendOnly and never provider
+        // eviction. Routing, provider, and parameter changes are proven
+        // local/config changes too, so they also outrank appendOnly.
+        // appendOnly is a proof, not a default: it requires system and
+        // tools proven same; a legacy snapshot that cannot prove them
+        // reads legacyUnknown instead of inventing an append-only
+        // prefix (and with it, provider blame).
         val toolsState = state(previous?.toolsHash.orEmpty(), current.toolsHash)
         val systemState = state(previous?.systemHash.orEmpty(), current.systemHash)
         val tailState = state(previous?.tailHash.orEmpty(), current.tailHash)
+        val routingChanged = listOf(
+            state(previous?.keyHash.orEmpty(), current.keyHash),
+            state(previous?.keyIdentityHash.orEmpty(), current.keyIdentityHash),
+            if (previous == null || previous.stripLevel < 0 || current.stripLevel < 0) {
+                state(previous?.stripHash.orEmpty(), current.stripHash)
+            } else if (previous.stripLevel == current.stripLevel) "same" else "changed",
+        ).any { it == "changed" }
+        val providerChanged = listOf(
+            state(previous?.endpointHash.orEmpty(), current.endpointHash),
+            state(previous?.modelHash.orEmpty(), current.modelHash),
+            state(previous?.wireHash.orEmpty(), current.wireHash),
+        ).any { it == "changed" }
+        val paramsChanged = listOf(
+            state(previous?.paramsHash.orEmpty(), current.paramsHash),
+            state(previous?.headersHash.orEmpty(), current.headersHash),
+        ).any { it == "changed" }
         fields += "tailEffect=" + when (tailState) {
             "changed" -> "ephemeralTailOnly"
             "same" -> "none"
             else -> "unknown"
         }
         fields += "divergenceClass=" + when {
-            toolsState == "changed" -> "toolsChanged"
             systemState == "changed" -> "systemChanged"
-            mutation != null -> "localMutation"
-            history == "changed" -> "localMutation"
-            history.startsWith("append") || history == "same" -> "appendOnly"
+            toolsState == "changed" -> "toolsChanged"
+            mutation != null || history == "changed" || images == "changed" ->
+                "localMutation"
+            providerChanged -> "providerChanged"
+            routingChanged -> "routingChanged"
+            paramsChanged -> "paramsChanged"
+            (history.startsWith("append") || history == "same") &&
+                systemState == "same" && toolsState == "same" -> "appendOnly"
             else -> "legacyUnknown"
         }
         if (current.keySlot >= 0) fields += "keySlot=${current.keySlot}"

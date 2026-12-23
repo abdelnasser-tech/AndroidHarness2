@@ -207,6 +207,13 @@ class CacheDiagnosticsTest {
             CacheDiagnostics.sanitizeIdentityDetail(raw))
         assertNull(CacheDiagnostics.sanitizeIdentityDetail("prompt text only"))
         assertNull(CacheDiagnostics.sanitizeIdentityDetail(null))
+        // New divergence classes and keepalive overdue survive sanitizing.
+        assertEquals(
+            "divergenceClass=routingChanged;keepaliveOverdueMin=36;" +
+                "keepaliveState=scheduled",
+            CacheDiagnostics.sanitizeIdentityDetail(
+                "divergenceClass=routingChanged;keepaliveOverdueMin=36;" +
+                    "keepaliveState=scheduled"))
     }
 
     @Test
