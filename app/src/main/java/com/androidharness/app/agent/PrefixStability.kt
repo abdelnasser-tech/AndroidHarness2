@@ -84,9 +84,14 @@ object HookTailText {
         drain: String,
         promptInstructions: String,
         firstRound: Boolean,
-    ): String = buildString {
-        if (firstRound && startNotes.isNotBlank()) append(startNotes)
-        if (drain.isNotBlank()) append("\n\n").append(drain)
-        if (promptInstructions.isNotBlank()) append("\n\n").append(promptInstructions)
-    }
+    ): String = listOfNotNull(
+        startNotes.takeIf { firstRound },
+        drain,
+        promptInstructions,
+    ).filter { it.isNotBlank() }
+        // Start notes arrive with a leading separator for the old
+        // append-into-tail shape; joining owns separators now, so a
+        // missing start note never leaves a leading blank line and
+        // present parts are separated exactly once.
+        .joinToString("\n\n") { it.trimStart('\n') }
 }

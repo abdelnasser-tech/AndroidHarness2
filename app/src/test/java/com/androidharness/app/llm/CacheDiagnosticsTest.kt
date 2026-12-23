@@ -1,6 +1,7 @@
 package com.androidharness.app.llm
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -236,5 +237,39 @@ class CacheDiagnosticsTest {
         assertEquals(32, migration.endVersion)
         migration.migrate(db)
         assertEquals(listOf("ALTER TABLE usage_events ADD COLUMN cacheIdentity TEXT"), statements)
+    }
+
+    @Test
+    fun `shared tail adjacent predicate bounds device shapes`() {
+        // Device case 1: msg[312](TOOL) of 319->322 at 96.53% hit.
+        assertEquals(7, CacheDiagnostics.tailDistance(319, 312))
+        assertTrue(CacheDiagnostics.isTailAdjacentCandidate(312, 319, 322))
+        assertTrue(CacheDiagnostics.isTailAdjacentHistory(
+            312, 319, 322, cachedTokens = 371_060, inputTokens = 384_386))
+        // Device case 2: msg[341](TOOL) of 350->354 at 98.6% hit,
+        // 6,128 of 437,348 uncached (1.4% share), distance 9.
+        assertEquals(9, CacheDiagnostics.tailDistance(350, 341))
+        assertTrue(CacheDiagnostics.isTailAdjacentHistory(
+            341, 350, 354, cachedTokens = 431_220, inputTokens = 437_348))
+        // Wide distance with a material uncached share never qualifies.
+        assertFalse(CacheDiagnostics.isTailAdjacentHistory(
+            341, 350, 354, cachedTokens = 400_000, inputTokens = 437_348))
+        // Deep mutation, shrinking count, and low hit never qualify.
+        assertFalse(CacheDiagnostics.isTailAdjacentCandidate(100, 319, 322))
+        assertFalse(CacheDiagnostics.isTailAdjacentHistory(
+            312, 319, 318, cachedTokens = 371_060, inputTokens = 384_386))
+        assertFalse(CacheDiagnostics.isTailAdjacentHistory(
+            312, 319, 322, cachedTokens = 100_000, inputTokens = 384_386))
+        // Narrow window needs only 90% hit; wide needs 95% + share.
+        assertTrue(CacheDiagnostics.isTailAdjacentHistory(
+            312, 319, 322, cachedTokens = 90, inputTokens = 100))
+        assertFalse(CacheDiagnostics.isTailAdjacentHistory(
+            341, 350, 354, cachedTokens = 94, inputTokens = 100))
+        // New identity fields survive sanitizing; raw values do not.
+        assertEquals(
+            "fieldOrder=changed;metadataUserId=notSent;tailAdjacentCandidate=1",
+            CacheDiagnostics.sanitizeIdentityDetail(
+                "fieldOrder=changed;metadataUserId=notSent;" +
+                    "tailAdjacentCandidate=1;fieldOrder=sk-secret"))
     }
 }

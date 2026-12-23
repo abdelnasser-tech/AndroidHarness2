@@ -370,7 +370,7 @@ class FrozenSystemCacheTest {
         val snap = CachePrefixLogger.snapshot(
             "# Rules\nstable", emptyList(), history, identity = "id1", hashes = hashes)
         val line = CachePrefixLogger.encodePersisted("0123456789abcdef", snap)
-        assertEquals(12, line.split("\t").size)
+        assertEquals(13, line.split("\t").size)
         val (sessionHash, decoded) = CachePrefixLogger.decodePersisted(line)!!
         assertEquals("0123456789abcdef", sessionHash)
         assertEquals(hashes, decoded.requestHashes)
@@ -536,6 +536,49 @@ class FrozenSystemCacheTest {
         byteCache.getOrBuild("s1", inputs()) { "x".repeat(100) }
         byteCache.getOrBuild("s2", inputs()) { "y".repeat(100) }
         assertEquals(1, byteCache.diskEntryCount())
+    }
+
+    @Test
+    fun `global eviction protects active session last used over inactive newer`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-system-test").toFile()
+        // Inactive session written by a previous process instance.
+        FrozenSystemCache(dir, maxSessions = 2).getOrBuild("inactive", inputs()) { "inactive" }
+        val cache = FrozenSystemCache(dir, maxSessions = 2)
+        // Active session served from disk (pinned in this process),
+        // then backdated so plain LRU would evict it first.
+        assertEquals("active", cache.getOrBuild("active", inputs()) { "active" })
+        dir.walkTopDown()
+            .filter { it.isFile && it.parentFile.name == FrozenSystemCache.sha256("active") }
+            .forEach { it.setLastModified(1_000L) }
+        // Third session forces global session eviction: the inactive
+        // session goes, even though the active one is older on disk.
+        cache.getOrBuild("newest", inputs()) { "newest" }
+        assertEquals(2, cache.diskEntryCount())
+        var builds = 0
+        val restarted = FrozenSystemCache(dir, maxSessions = 2)
+        assertEquals("active", restarted.getOrBuild("active", inputs()) { builds++; "rebuilt" })
+        assertEquals("newest", restarted.getOrBuild("newest", inputs()) { builds++; "rebuilt" })
+        assertEquals(0, builds)
+
+        // Total-bytes bound: same ranking. Inactive last-used is
+        // newer, active last-used is older; the byte cap evicts the
+        // inactive entry first.
+        val byteDir = Files.createTempDirectory("frozen-system-test").toFile()
+        FrozenSystemCache(byteDir, maxTotalBytes = 400)
+            .getOrBuild("inactive", inputs()) { "i".repeat(100) }
+        val byteCache = FrozenSystemCache(byteDir, maxTotalBytes = 400)
+        // Cap holds two ~175-byte entries; the third write forces
+        // exactly one eviction.
+        byteCache.getOrBuild("active", inputs()) { "a".repeat(100) }
+        byteDir.walkTopDown()
+            .filter { it.isFile && it.parentFile.name == FrozenSystemCache.sha256("active") }
+            .forEach { it.setLastModified(1_000L) }
+        byteCache.getOrBuild("newest", inputs()) { "n".repeat(100) }
+        val survivors = FrozenSystemCache(byteDir, maxTotalBytes = 400)
+        var byteBuilds = 0
+        assertEquals("a".repeat(100),
+            survivors.getOrBuild("active", inputs()) { byteBuilds++; "rebuilt" })
+        assertEquals(0, byteBuilds)
     }
 
     @Test

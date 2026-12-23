@@ -566,6 +566,7 @@ private fun ChatScreenContent(
     // Set while the retry choice (same model or another) is open; runs the chosen retry.
     var retryRequest by remember { mutableStateOf<((com.androidharness.app.data.ModelShortcut?) -> Unit)?>(null) }
     var confirmingEdit by remember { mutableStateOf<Pair<ChatMessage, String>?>(null) }
+    var confirmingDelete by remember { mutableStateOf<ChatMessage?>(null) }
     var showUndoDialog by remember { mutableStateOf(false) }
     // Chosen checkpoint awaiting confirmation with a per-file preview.
     var confirmRewindTurn by remember { mutableStateOf<String?>(null) }
@@ -1057,6 +1058,14 @@ private fun ChatScreenContent(
                         },
                         enabled = !state.busy,
                     ) { Text(uiContext.getString(R.string.ui_retry)) }
+                    TextButton(
+                        onClick = {
+                            actionsMessage = null
+                            confirmingDelete = msg
+                        },
+                        enabled = !state.busy,
+                    ) { Text(uiContext.getString(R.string.settings_action_delete),
+                        color = MaterialTheme.colorScheme.error) }
                 }
             },
             dismissButton = {
@@ -1113,6 +1122,21 @@ private fun ChatScreenContent(
                 }) { Text(if (retry) uiContext.getString(R.string.ui_retry) else uiContext.getString(R.string.ui_edit_resend)) }
             },
             dismissButton = { TextButton(onClick = { confirmingEdit = null }) { Text(uiContext.getString(R.string.settings_action_cancel)) } },
+        )
+    }
+
+    confirmingDelete?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { confirmingDelete = null },
+            title = { Text(uiContext.getString(R.string.ui_delete_this_message)) },
+            text = { Text(uiContext.getString(R.string.ui_delete_message_body)) },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.deleteFromMessage(msg)
+                    confirmingDelete = null
+                }) { Text(uiContext.getString(R.string.settings_action_delete)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmingDelete = null }) { Text(uiContext.getString(R.string.settings_action_cancel)) } },
         )
     }
 

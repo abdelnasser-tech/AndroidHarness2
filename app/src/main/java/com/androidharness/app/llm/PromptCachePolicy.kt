@@ -1,5 +1,9 @@
 package com.androidharness.app.llm
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
@@ -375,17 +379,304 @@ internal object PromptCachePolicy {
             (supportsMetaCacheFields(config.type, config.baseUrl) ||
                 sendsOpenAiCacheLifetime(config.type, config.baseUrl, config.model, options.copy(cacheStrip = 0)))
 
-    /** Hash-only provider header identity; header names/values never persist. */
-    fun headersHash(config: ProviderConfig): String = diagnosticHash(
-        "headers",
-        config.headers.filter { it.enabled }.sortedBy { it.name.lowercase() }
-            .joinToString("\u0000") { it.name.lowercase() + "=" + sha256Hex(it.value) },
+    /**
+     * Hash-only provider header identity; header names/values never
+     * persist. Covers the built-in headers each wire adds beside the
+     * custom set (anthropic-version, OpenRouter referer/title,
+     * opencode client/project/user-agent), so an app update changing
+     * one diffs instead of reading headers=same. Authorization is the
+     * keyIdentity component, and the per-request x-opencode-request
+     * UUID is deliberately excluded: it is fresh by design.
+     */
+    fun headersHash(config: ProviderConfig): String {
+        val builtIn = buildList {
+            if (config.type == ProviderType.ANTHROPIC) add("anthropic-version=2023-06-01")
+            if (isOpenRouter(config.baseUrl)) {
+                add("http-referer=https://github.com/Sanuu7/AndroidHarness")
+                add("x-title=Android Harness")
+            }
+            if (HarnessProvider.isOpenCode(config.baseUrl)) {
+                add("x-opencode-client=harness")
+                add("x-opencode-project=default")
+                add("user-agent=" + HarnessProvider.USER_AGENT)
+            }
+        }
+        return diagnosticHash(
+            "headers",
+            (builtIn + config.headers.filter { it.enabled }.sortedBy { it.name.lowercase() }
+                .map { it.name.lowercase() + "=" + sha256Hex(it.value) })
+                .joinToString("\u0000"),
+        )
+    }
+
+    /**
+     * Header order as sent. [headersHash] sorts by name, so a reorder of
+     * the same enabled headers read headers=same while the wire bytes
+     * changed; this hash keeps list order. Separate field, not a change
+     * to headersHash, so the first request after this ships reads
+     * headersOrder=unknown against a legacy snapshot instead of a false
+     * headers change.
+     */
+    fun headersOrderHash(config: ProviderConfig): String = diagnosticHash(
+        "headersOrder",
+        config.headers.filter { it.enabled }
+            .joinToString("\u0000") { it.name.lowercase() },
     )
+
+    /**
+     * Hash of the safety identifier actually sent, or of the absent
+     * sentinel where this wire sends none. The identifier is wire-visible
+     * on Meta (safety_identifier, strip < 2) and on the exact Meta
+     * Messages / Anthropic origins (metadata.user_id), but no identity
+     * hash covered it: a credential-store migration or keystore reset
+     * that reminted the install secret changed the wire while identity
+     * read all-same. Hash only; the identifier itself never persists.
+     */
+    fun safetyHash(config: ProviderConfig, options: RequestOptions): String {
+        val sent = when {
+            supportsMetaCacheFields(config.type, config.baseUrl) ->
+                effectiveCacheStrip(config, options) < 2
+            config.type == ProviderType.ANTHROPIC -> sendsSafetyUserId(config.baseUrl)
+            else -> false
+        }
+        return diagnosticHash(
+            "safety", if (sent) safetyIdentifier else "ah2-safety-absent-v1",
+        )
+    }
+
+    /**
+     * Hash of metadata.user_id actually sent on the Anthropic wire,
+     * or of the absent sentinel where that wire/origin sends none.
+     * The value is the same per-install safety identifier
+     * [safetyHash] covers on the OpenAI wires; this names the field
+     * that carries it here so identity reads metadataUserId=
+     * same/changed/notSent instead of leaving the Anthropic-wire
+     * identity unnamed. Hash only; the identifier never persists.
+     */
+    fun metadataUserIdHash(config: ProviderConfig, options: RequestOptions): String {
+        val sent = config.type == ProviderType.ANTHROPIC &&
+            sendsSafetyUserId(config.baseUrl)
+        return diagnosticHash(
+            "metadataUserId",
+            if (sent) safetyIdentifier else "ah2-metadata-user-id-absent-v1",
+        )
+    }
+
+    /**
+     * Hash of the JSON field-order shape this request sends:
+     * canonical top-level order for the fields present on this wire
+     * (head list, then alphabetical tail — see
+     * [CanonicalRequestOrder]), nested object templates in provider
+     * construction order (metadata, reasoning, thinking,
+     * generationConfig, message/content/tool wrappers), and
+     * deep-sorted tool-schema key paths. Built as a shape-only body
+     * (dummy values, real schema key structure) run through the same
+     * canonical ordering the providers apply, then signed by
+     * [CanonicalRequestOrder.orderSignature]. A serializer reorder,
+     * a field appearing/disappearing, or a nested template change
+     * diffs as fieldOrder=changed instead of reading all-same while
+     * every wire byte after the moved field shifted. Appending a
+     * message of an already-seen shape does not move it. A custom
+     * reasoning mapping can add fields this shape does not model;
+     * the params hash covers the mapping text itself.
+     */
+    fun fieldOrderHash(
+        config: ProviderConfig,
+        options: RequestOptions,
+        systemPrompt: String,
+        tools: List<ToolSchema> = emptyList(),
+    ): String {
+        val strip = effectiveCacheStrip(config, options)
+        val meta = supportsMetaCacheFields(config.type, config.baseUrl)
+        val thinking = options.resolveThinking(config)
+        val dummy = JsonPrimitive(0)
+        fun obj(vararg pairs: Pair<String, JsonElement>) =
+            JsonObject(linkedMapOf(*pairs))
+        fun arr(vararg items: JsonElement) = JsonArray(items.toList())
+        val fields = linkedMapOf<String, JsonElement>()
+        fun put(name: String, value: JsonElement = dummy) {
+            fields[name] = value
+        }
+        when (config.type) {
+            ProviderType.OPENAI_RESPONSES -> {
+                put("model"); put("stream"); put("store")
+                put("max_output_tokens")
+                if (options.temperature != null) put("temperature")
+                put("instructions")
+                if (strip < 2 && (meta || supportsKey(config.baseUrl))) {
+                    put("prompt_cache_key")
+                    if (!meta && supportsLegacyUserField(config.baseUrl)) put("user")
+                }
+                if (retentionSent(config, options)) {
+                    if (openAiCacheOptionsTtl(
+                            config.type, config.baseUrl, config.model) != null &&
+                        !meta) {
+                        put("prompt_cache_options", obj("ttl" to dummy))
+                    } else {
+                        put("prompt_cache_retention")
+                    }
+                }
+                if (meta && strip < 2) put("safety_identifier")
+                val metaSummary = meta && thinking.effort != "none"
+                val summaryStripped = meta && strip >= 3
+                if (thinking.effort != null || (metaSummary && !summaryStripped)) {
+                    put("reasoning", obj(
+                        *listOfNotNull(
+                            thinking.effort?.let { "effort" to dummy },
+                            if (thinking.effort != "none" && !summaryStripped) {
+                                "summary" to dummy
+                            } else null,
+                        ).toTypedArray(),
+                    ))
+                    if (thinking.effort != "none") put("include", arr(dummy))
+                }
+                put("input", arr(obj(
+                    "type" to dummy, "role" to dummy,
+                    "content" to arr(obj("type" to dummy, "text" to dummy)),
+                )))
+                if (tools.isNotEmpty()) put("tools", arr(*tools.map { tool ->
+                    obj(
+                        "type" to dummy, "name" to dummy,
+                        "description" to dummy,
+                        "parameters" to tool.parametersJson,
+                        "strict" to dummy,
+                    )
+                }.toTypedArray()))
+            }
+            ProviderType.OPENAI_COMPAT -> {
+                put("model"); put("stream")
+                if (options.temperature != null) put("temperature")
+                put("max_tokens")
+                if (thinking.effort != null || thinking.budget != null ||
+                    thinking.spec.toggleField != null) {
+                    put("reasoning", obj(
+                        "effort" to dummy, "enabled" to dummy,
+                        "max_tokens" to dummy,
+                    ))
+                }
+                if (options.forceThinkingOff) {
+                    put("chat_template_kwargs", obj("enable_thinking" to dummy))
+                }
+                if (strip < 2 && (meta || supportsKey(config.baseUrl))) {
+                    put("prompt_cache_key")
+                    if (isOpenRouter(config.baseUrl)) put("session_id")
+                    if (!meta && supportsLegacyUserField(config.baseUrl)) put("user")
+                }
+                if (retentionSent(config, options)) {
+                    if (openAiCacheOptionsTtl(
+                            config.type, config.baseUrl, config.model) != null &&
+                        !meta) {
+                        put("prompt_cache_options", obj("ttl" to dummy))
+                    } else {
+                        put("prompt_cache_retention")
+                    }
+                }
+                if (meta && strip < 2) put("safety_identifier")
+                put("stream_options", obj("include_usage" to dummy))
+                put("messages", arr(obj(
+                    "role" to dummy, "content" to dummy,
+                    "tool_calls" to arr(obj(
+                        "id" to dummy, "type" to dummy,
+                        "function" to obj(
+                            "name" to dummy, "arguments" to dummy),
+                    )),
+                    "tool_call_id" to dummy,
+                )))
+                if (tools.isNotEmpty()) put("tools", arr(*tools.map { tool ->
+                    obj(
+                        "type" to dummy,
+                        "function" to obj(
+                            "name" to dummy, "description" to dummy,
+                            "parameters" to tool.parametersJson,
+                        ),
+                    )
+                }.toTypedArray()))
+            }
+            ProviderType.ANTHROPIC -> {
+                put("model"); put("max_tokens"); put("stream")
+                if (options.temperature != null) put("temperature")
+                if (thinking.effort != null || thinking.budget != null) {
+                    put("thinking", obj(
+                        "type" to dummy, "display" to dummy,
+                        "budget_tokens" to dummy,
+                    ))
+                    if (thinking.effort != null) {
+                        put("output_config", obj("effort" to dummy))
+                    }
+                }
+                if (systemPrompt.isNotBlank()) put("system", arr(obj(
+                    "type" to dummy, "text" to dummy,
+                    "cache_control" to obj("type" to dummy, "ttl" to dummy),
+                )))
+                put("messages", arr(obj(
+                    "role" to dummy,
+                    "content" to arr(obj(
+                        "type" to dummy, "text" to dummy,
+                        "source" to obj(
+                            "type" to dummy, "media_type" to dummy,
+                            "data" to dummy),
+                        "cache_control" to obj("type" to dummy, "ttl" to dummy),
+                    )),
+                )))
+                if (tools.isNotEmpty()) put("tools", arr(*tools.map { tool ->
+                    obj(
+                        "name" to dummy, "description" to dummy,
+                        "input_schema" to tool.parametersJson,
+                    )
+                }.toTypedArray()))
+                if (sendsSafetyUserId(config.baseUrl)) {
+                    put("metadata", obj("user_id" to dummy))
+                }
+            }
+            ProviderType.GEMINI -> {
+                if (systemPrompt.isNotBlank()) put("systemInstruction", obj(
+                    "parts" to arr(obj("text" to dummy)),
+                ))
+                put("contents", arr(obj(
+                    "role" to dummy,
+                    "parts" to arr(obj(
+                        "text" to dummy,
+                        "inlineData" to obj("mimeType" to dummy, "data" to dummy),
+                        "functionCall" to obj("name" to dummy, "args" to dummy),
+                        "functionResponse" to obj(
+                            "name" to dummy, "response" to dummy),
+                    )),
+                )))
+                if (tools.isNotEmpty()) put("tools", arr(obj(
+                    "functionDeclarations" to arr(*tools.map { tool ->
+                        obj(
+                            "name" to dummy, "description" to dummy,
+                            "parametersJsonSchema" to tool.parametersJson,
+                        )
+                    }.toTypedArray()),
+                )))
+                put("generationConfig", obj(
+                    *listOfNotNull(
+                        "maxOutputTokens" to dummy,
+                        options.temperature?.let { "temperature" to dummy },
+                        if (thinking.effort != null || thinking.budget != null) {
+                            "thinkingConfig" to obj(
+                                "thinkingLevel" to dummy,
+                                "thinkingBudget" to dummy,
+                                "includeThoughts" to dummy,
+                            )
+                        } else null,
+                    ).toTypedArray(),
+                ))
+            }
+        }
+        val shape = CanonicalRequestOrder.apply(JsonObject(fields))
+        return diagnosticHash(
+            "fieldOrder", config.type.name,
+            CanonicalRequestOrder.orderSignature(shape),
+        )
+    }
 
     fun diagnosticHashes(
         config: ProviderConfig,
         options: RequestOptions,
         systemPrompt: String,
+        tools: List<ToolSchema> = emptyList(),
     ): CacheDiagnostics.RequestHashes {
         val strip = effectiveCacheStrip(config, options)
         val meta = supportsMetaCacheFields(config.type, config.baseUrl)
@@ -396,6 +687,13 @@ internal object PromptCachePolicy {
             (isOpenAi(config.baseUrl) || isOpenRouter(config.baseUrl))
         val api = if (config.type == ProviderType.OPENAI_RESPONSES) "responses" else "chat"
         val effectiveKey = when {
+            // The opencode session header is the routing identity on
+            // that wire; without this a session change there read
+            // routingKey=same. Blank falls back to the stable derived
+            // identity withSession actually sends.
+            HarnessProvider.isOpenCode(config.baseUrl) ->
+                options.cacheKey?.takeIf { it.isNotBlank() }
+                    ?: derivedSessionIdentity("opencode-session", "", "main")
             strip >= 2 -> null
             meta -> metaKey(
                 config.model, api, options.cacheRoutingClass ?: options.cacheClass,
@@ -460,16 +758,31 @@ internal object PromptCachePolicy {
                 sha256Hex(it.levels.joinToString(",") + "\u0000" + it.mapping)
             }.orEmpty(),
             options.forceThinkingOff.toString(),
-            // Normalize -0.0 so the two spellings of zero hash alike;
-            // absent temperature is distinct from any sent value.
-            options.temperature?.let { (it + 0.0).toString() }.orEmpty(),
+            // Exact bits: -0.0 and 0.0 serialize to different wire
+            // bytes, so they must not hash alike; absent temperature
+            // is distinct from any sent value.
+            options.temperature?.toRawBits()?.toString().orEmpty(),
             thinking.maxOutputTokens.toString(),
             summary,
             routingClass(options),
             retention,
         )
+        // Safety identity this wire actually sends: Meta compat and
+        // Responses carry safety_identifier below strip 2; the
+        // Anthropic wire carries metadata.user_id only to the exact
+        // Meta Messages / Anthropic origins. Everywhere else the
+        // absent sentinel, so appearing or disappearing diffs.
+        val safetySent = (meta && strip < 2) ||
+            (config.type == ProviderType.ANTHROPIC && sendsSafetyUserId(config.baseUrl))
+        val safetyHash = diagnosticHash(
+            "safety",
+            if (safetySent) safetyIdentifier else "ah2-safety-absent-v1",
+        )
         return CacheDiagnostics.RequestHashes(
             paramsHash = paramsHash, keyHash = keyHash, stripHash = stripHash,
+            safetyHash = safetyHash,
+            fieldOrderHash = fieldOrderHash(config, options, systemPrompt, tools),
+            metadataUserIdHash = metadataUserIdHash(config, options),
         )
     }
 
@@ -630,6 +943,39 @@ internal object PromptCachePolicy {
 
     /** Test-only: clear every downgrade entry. */
     internal fun clearDowngradesForTest() = CacheStateStore.removePrefix("downgrade|")
+
+    /** One live recorded cache-field downgrade, for Troubleshooting. */
+    data class DowngradeStatus(
+        val model: String,
+        val api: String,
+        val baseUrl: String,
+        val level: Int,
+        val expiresAtMs: Long,
+    )
+
+    /**
+     * Live downgrades (strip level above 0, TTL not yet run out).
+     * A strip above 0 means cache routing key and/or retention are
+     * being withheld after a provider rejection, which cold-routes
+     * requests that would otherwise hit; surfacing it beats silently
+     * paying uncached rates until the 6h re-probe.
+     */
+    fun activeDowngrades(nowMs: Long = System.currentTimeMillis()): List<DowngradeStatus> =
+        downgradeEntries()
+            .filter { it.level > 0 && nowMs - it.atMs < DOWNGRADE_TTL_MS }
+            .map {
+                DowngradeStatus(it.model, it.api, it.baseUrl, it.level,
+                    it.atMs + DOWNGRADE_TTL_MS)
+            }
+            .sortedWith(compareByDescending<DowngradeStatus> { it.level }
+                .thenBy { it.model })
+
+    /**
+     * Forget every recorded downgrade now instead of at TTL expiry:
+     * the next main request re-probes the full cache field set, and
+     * a still-rejecting endpoint simply re-records the strip.
+     */
+    fun resetDowngrades() = CacheStateStore.removePrefix("downgrade|")
 
     // Meta deprecates the legacy "user" routing field in favor of
     // prompt_cache_key, so it is only sent to OpenAI/OpenRouter.

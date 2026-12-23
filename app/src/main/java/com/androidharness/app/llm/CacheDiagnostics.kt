@@ -44,12 +44,43 @@ data class CacheDiagnostics(
         val paramsHash: String = "",
         val keyHash: String = "",
         val stripHash: String = "",
+        /**
+         * Hash of the safety identity actually sent (Meta
+         * safety_identifier, Anthropic metadata.user_id), or of the
+         * absent sentinel where the wire sends none. Empty only on
+         * legacy snapshots. Without this a changed per-install secret
+         * (keystore reset, credential-migration failure, per-process
+         * fallback) changed the wire while identity read all-same.
+         */
+        val safetyHash: String = "",
+        /**
+         * Hash of the JSON field-order shape actually sent: canonical
+         * top-level order for the fields present, nested object
+         * templates in construction order, and deep-sorted tool-schema
+         * key paths. Values never enter it. Empty only on legacy
+         * snapshots. Without this a serializer reorder changed every
+         * wire byte after the first moved field while identity read
+         * all-same.
+         */
+        val fieldOrderHash: String = "",
+        /**
+         * Hash of metadata.user_id actually sent on the Anthropic
+         * wire (the same per-install safety value, named for the
+         * field that carries it), or of the absent sentinel where
+         * that wire/origin sends none. Empty only on legacy
+         * snapshots.
+         */
+        val metadataUserIdHash: String = "",
     ) {
         /** Only bounded lowercase hex survives; anything else reads as unknown. */
         fun sanitized(): RequestHashes = RequestHashes(
             paramsHash = paramsHash.takeIf { HASH.matches(it) }.orEmpty(),
             keyHash = keyHash.takeIf { HASH.matches(it) }.orEmpty(),
             stripHash = stripHash.takeIf { HASH.matches(it) }.orEmpty(),
+            safetyHash = safetyHash.takeIf { HASH.matches(it) }.orEmpty(),
+            fieldOrderHash = fieldOrderHash.takeIf { HASH.matches(it) }.orEmpty(),
+            metadataUserIdHash =
+                metadataUserIdHash.takeIf { HASH.matches(it) }.orEmpty(),
         )
 
         companion object {
@@ -241,10 +272,73 @@ data class CacheDiagnostics(
             return digest.digest().joinToString("") { "%02x".format(it) }
         }
 
+        /**
+         * Tail-adjacent history divergence: the single shared
+         * predicate for CachePrefixLogger (which emits the distance
+         * and candidate flag at prepare time, before usage exists)
+         * and CacheUsage (which applies the hit/share bound once
+         * usage lands). The two used to encode the window separately
+         * — logger distance only, usage constants private — so the
+         * bound could drift between the row that records a mutation
+         * and the report that classifies it.
+         *
+         * Shape: first differing message within the recent tail of
+         * the previous history beside append growth. The bound is
+         * the re-billed share, not message count alone: within the
+         * last [TAIL_ADJACENT_MESSAGES] at a 90%+ hit, or within
+         * [TAIL_ADJACENT_MESSAGES_WIDE] at a 95%+ hit with the whole
+         * uncached share at most 2% of input. Device shapes:
+         * msg[312](TOOL) of 319->322 at 96.53% (distance 7) and
+         * msg[341](TOOL) of 350->354 at 98.6%, 6,128 of 437,348
+         * uncached (distance 9, 1.4% share). A deep mutation, a
+         * shrinking count, a low hit, or a wide divergence with a
+         * material uncached share never qualifies.
+         */
+        const val TAIL_ADJACENT_MESSAGES = 8
+        const val TAIL_ADJACENT_MESSAGES_WIDE = 16
+
+        /** Messages from the divergence to the previous tail; 1 is last. */
+        fun tailDistance(previousCount: Int, index: Int): Int =
+            previousCount - index
+
+        /**
+         * Distance/count shape only, decidable before usage: the
+         * logger's candidate flag. [isTailAdjacentHistory] adds the
+         * hit/share bound and is the classification of record.
+         */
+        fun isTailAdjacentCandidate(
+            index: Int,
+            previousCount: Int,
+            currentCount: Int,
+        ): Boolean = currentCount > previousCount &&
+            tailDistance(previousCount, index) in 1..TAIL_ADJACENT_MESSAGES_WIDE
+
+        fun isTailAdjacentHistory(
+            index: Int,
+            previousCount: Int,
+            currentCount: Int,
+            cachedTokens: Long,
+            inputTokens: Long,
+        ): Boolean {
+            if (inputTokens <= 0 || cachedTokens * 100 < inputTokens * 90) {
+                return false
+            }
+            if (!isTailAdjacentCandidate(index, previousCount, currentCount)) {
+                return false
+            }
+            val distance = tailDistance(previousCount, index)
+            val uncached = inputTokens - cachedTokens
+            return distance in 1..TAIL_ADJACENT_MESSAGES ||
+                (cachedTokens * 100 >= inputTokens * 95 &&
+                    uncached * 50 <= inputTokens)
+        }
+
         private val IDENTITY_FIELDS = setOf(
             "system", "tools", "history", "tail", "images", "params", "routingKey",
-            "strip", "wire", "endpoint", "model", "headers", "keyIdentity",
+            "strip", "wire", "endpoint", "model", "headers", "headersOrder", "safety",
+            "fieldOrder", "metadataUserId", "keyIdentity",
             "retention", "idleMin", "lastMainAgeMin", "processAgeMin",
+            "telemetryEvent", "idleSinceLastTouchMin", "appVersionChanged",
             "appVersion", "keepaliveState", "keepalivePings", "keepaliveLastAgeMin",
             "keepaliveLastHit", "keepaliveLastCost", "keepaliveNextMin",
             "keepaliveStop", "keepalivePriorStop", "keepaliveChats", "keepaliveCoveredNow",
@@ -252,7 +346,8 @@ data class CacheDiagnostics(
             "keepaliveIntervalMin", "keepaliveFullHitStreak",
             "keepaliveOverdueMin", "keepaliveLastMainAgeMin", "tailEffect",
             "stallKind", "stallMs", "stallRetry", "stallIdentity", "networkKind",
-            "responsesDedupe", "msgMutation", "msgTailDistance", "requestClass",
+            "responsesDedupe", "msgMutation", "msgTailDistance",
+            "tailAdjacentCandidate", "requestClass",
             "prefixFloorChars", "divergenceClass", "keySlot",
             "toolSchemaPendingFold", "toolSchemaPendingFoldNames",
         )

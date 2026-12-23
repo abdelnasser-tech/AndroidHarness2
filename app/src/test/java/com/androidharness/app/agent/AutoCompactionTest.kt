@@ -75,10 +75,10 @@ class AutoCompactionTest {
     }
 
     @Test fun decideUsesRatioOnly() {
-        val d = AutoCompaction.decide(SummarySettings(tokenThreshold = 0.5f), 499_999, 1_000_000, 32_768, 0, false) { it }
+        val d = AutoCompaction.decide(SummarySettings(tokenThreshold = 0.5f), 499_999, 1_000_000, 32_768, 0, false, scale = { it })
         assertEquals(500_000, d.threshold)
         assertTrue(!d.needsCompaction)
-        val d2 = AutoCompaction.decide(SummarySettings(tokenThreshold = 0.5f), 500_000, 1_000_000, 32_768, 0, false) { it }
+        val d2 = AutoCompaction.decide(SummarySettings(tokenThreshold = 0.5f), 500_000, 1_000_000, 32_768, 0, false, scale = { it })
         assertTrue(d2.needsCompaction)
     }
 
@@ -208,7 +208,7 @@ class AutoCompactionTest {
         // the firing estimate so the post target is near 205K.
         val settings = SummarySettings(enabled = true, tokenThreshold = 0.75f,
             byMessageCount = true, messageCountThreshold = 25)
-        val d = AutoCompaction.decide(settings, 411_000, 1_000_000, 32_768, 25, false) { it }
+        val d = AutoCompaction.decide(settings, 411_000, 1_000_000, 32_768, 25, false, scale = { it })
         assertEquals(750_000, d.threshold)
         assertEquals(411_000, d.retainBasisTokens)
         // Half the firing estimate minus overhead would be 181K;
@@ -216,7 +216,7 @@ class AutoCompactionTest {
         assertEquals(AutoCompaction.MAX_RETAINED_TAIL_TOKENS,
             AutoCompaction.retainedBudgetTokens(d.retainBasisTokens, 20_000, 4_500))
         // A ratio triggered fold keeps the threshold as its basis.
-        val d2 = AutoCompaction.decide(settings, 800_000, 1_000_000, 32_768, 0, false) { it }
+        val d2 = AutoCompaction.decide(settings, 800_000, 1_000_000, 32_768, 0, false, scale = { it })
         assertTrue(d2.needsCompaction)
         assertEquals(750_000, d2.retainBasisTokens)
     }
@@ -239,6 +239,43 @@ class AutoCompactionTest {
         // Summary off never defers; overflow force always does.
         assertFalse(likely(2_100_000, enabled = false))
         assertTrue(likely(10_000, force = true))
+    }
+
+    @Test fun `economics defers fold only on flat cheap-cache large windows`() {
+        val ember11 = AutoCompaction.CacheEconomics(0.07, 0.002, longContextPremium = false)
+        val settings = SummarySettings(tokenThreshold = 0.75f)
+        // 1M window: 0.75 ratio (786,432) defers to 0.90 (943,718).
+        assertEquals(943_718, AutoCompaction.economicsThreshold(
+            settings, 1_048_576, 32_768, ember11))
+        // Output headroom binds when the reply budget is large.
+        assertEquals(1_048_576 - 131_072, AutoCompaction.economicsThreshold(
+            settings, 1_048_576, 131_072, ember11))
+        // Premium tier (ember-1.0 shape) never defers.
+        assertEquals(786_432, AutoCompaction.economicsThreshold(
+            settings, 1_048_576, 32_768,
+            AutoCompaction.CacheEconomics(0.30, 0.012, longContextPremium = true)))
+        // Expensive cache read (spark shape, 12 percent) never defers.
+        assertEquals(150_000, AutoCompaction.economicsThreshold(
+            settings, 200_000, 32_768,
+            AutoCompaction.CacheEconomics(1.25, 0.15, longContextPremium = false)))
+        // Explicit earlier user ratio is never raised.
+        assertEquals(524_288, AutoCompaction.economicsThreshold(
+            SummarySettings(tokenThreshold = 0.5f), 1_048_576, 32_768, ember11))
+        // No economics (off-origin/unpriced) keeps the ratio trigger.
+        assertEquals(786_432, AutoCompaction.economicsThreshold(
+            settings, 1_048_576, 32_768, null))
+        // decide() carries the deferred trigger; count floor follows it.
+        val d = AutoCompaction.decide(settings, 800_000, 1_048_576, 32_768,
+            0, false, { it }, ember11)
+        assertEquals(943_718, d.threshold)
+        assertFalse(d.needsCompaction)
+        // Meta price table: ember-1.1 flat, ember-1.0 premium, off-origin null.
+        assertEquals(false, AutoCompaction.cacheEconomics(
+            "https://api.meta.ai/v1", "muse-ember-1.1", 1_048_576)?.longContextPremium)
+        assertEquals(true, AutoCompaction.cacheEconomics(
+            "https://api.meta.ai/v1", "muse-ember-1.0", 1_048_576)?.longContextPremium)
+        assertEquals(null, AutoCompaction.cacheEconomics(
+            "https://example.com/v1", "muse-ember-1.1", 1_048_576))
     }
 
     @Test fun `truncate at or after the boundary keeps the summary`() {

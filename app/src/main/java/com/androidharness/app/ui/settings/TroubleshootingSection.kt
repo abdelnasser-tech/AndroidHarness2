@@ -168,6 +168,30 @@ internal fun TroubleshootingSection(container: AppContainer, onOpen: (SettingsPa
         TextButton(onClick = { onOpen(if (local) SettingsPage.LOCAL_MODELS else SettingsPage.MODELS) }) { Text(stringResource(R.string.settings_troubleshooting_manage_provider)) }
     }
     ProviderDebugCard(container, onOpen)
+    // Recorded cache-field downgrades (strip level above 0) withhold
+    // the routing key and/or retention after a provider rejection and
+    // cold-route otherwise-warm requests until the 6h re-probe. Name
+    // the level and offer the reset here instead of leaving it silent.
+    val downgrades = remember(revision) {
+        com.androidharness.app.llm.PromptCachePolicy.activeDowngrades()
+    }
+    if (downgrades.isNotEmpty()) {
+        DiagnosticCard("Prompt cache downgrade", DiagnosticState.ISSUE,
+            downgrades.joinToString("\n") { d ->
+                val hoursLeft = ((d.expiresAtMs - System.currentTimeMillis())
+                    .coerceAtLeast(0L) / 3_600_000L)
+                "Strip level ${d.level} for ${d.model} (${d.api}) at ${d.baseUrl}: " +
+                    "cache routing/retention fields are withheld after a provider " +
+                    "rejection, so requests may bill uncached. Automatic re-probe " +
+                    "in about ${hoursLeft}h, or reset now to re-probe on the " +
+                    "next request."
+            }) {
+            TextButton(onClick = {
+                com.androidharness.app.llm.PromptCachePolicy.resetDowngrades()
+                revision++
+            }) { Text("Reset cache downgrade") }
+        }
+    }
     DiagnosticCard(uiContext.getString(R.string.ui_storage_access_required), states.getValue(DiagnosticArea.STORAGE),
         if (storage.granted) uiContext.getString(R.string.ui_the_app_has_storage_permission) else uiContext.getString(R.string.ui_grant_storage_access_to_complete_setup_and)) {
         if (!storage.granted) TextButton(onClick = storage.request) { Text(stringResource(R.string.settings_troubleshooting_grant)) }

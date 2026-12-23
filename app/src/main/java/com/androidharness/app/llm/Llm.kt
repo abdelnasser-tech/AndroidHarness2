@@ -165,6 +165,31 @@ internal object CanonicalRequestOrder {
         return JsonObject((head + tail).toMap())
     }
 
+    /** Top-level keys in canonical wire order: head list, then alphabetical. */
+    fun orderedKeys(keys: Collection<String>): List<String> {
+        val present = keys.toSet()
+        return HEAD.filter { it in present } +
+            present.filter { it !in HEAD }.sorted()
+    }
+
+    /**
+     * Field-order signature of a request body: every object's keys
+     * in order, recursively, values excluded. Array elements
+     * contribute each distinct shape once, in first-appearance
+     * order, so appending another message of an already-seen shape
+     * does not move the signature while a new nested shape or any
+     * key reorder does. Diagnostics only; the signature itself is
+     * hashed before it persists, and no value ever enters it.
+     */
+    fun orderSignature(element: JsonElement): String = when (element) {
+        is JsonObject -> element.entries.joinToString(",", "{", "}") { (key, value) ->
+            key + ":" + orderSignature(value)
+        }
+        is JsonArray -> element.map { orderSignature(it) }.distinct()
+            .joinToString(",", "[", "]")
+        else -> "."
+    }
+
     /** Recursive key sort for schema objects; array order is preserved. */
     fun deepSort(element: JsonElement): JsonElement = when (element) {
         is JsonObject -> JsonObject(

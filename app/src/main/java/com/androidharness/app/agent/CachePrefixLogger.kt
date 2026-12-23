@@ -59,6 +59,10 @@ object CachePrefixLogger {
     /** Hash-only request identity inputs that are not in the prefix bytes. */
     data class RequestIdentity(
         val headersHash: String = "",
+        val headersOrderHash: String = "",
+        val safetyHash: String = "",
+        /** True only on the Anthropic wire to an origin that receives metadata.user_id. */
+        val metadataUserIdSent: Boolean? = null,
         val retentionSent: Boolean? = null,
         val stripLevel: Int = -1,
         val keyIdentityHash: String = "",
@@ -122,10 +126,20 @@ object CachePrefixLogger {
         /** Bounded per-message shape: role,textChars,imageRefs,imageData,toolCalls. */
         val messageMeta: List<String> = emptyList(),
         val prefixFloorChars: Int = 0,
+        /** Hash of sent header order; empty = legacy unknown. */
+        val headersOrderHash: String = "",
+        /** 1 metadata.user_id sent, 0 not sent, -1 legacy unknown. */
+        val metadataUserIdSent: Int = -1,
     ) {
+        // Single source of truth: requestHashes. A separate
+        // constructor field let copy(requestHashes = ...) rotate
+        // safety invisibly to identityDetail.
+        val safetyHash: String get() = requestHashes.safetyHash
         val paramsHash: String get() = requestHashes.paramsHash
         val keyHash: String get() = requestHashes.keyHash
         val stripHash: String get() = requestHashes.stripHash
+        val fieldOrderHash: String get() = requestHashes.fieldOrderHash
+        val metadataUserIdHash: String get() = requestHashes.metadataUserIdHash
     }
 
     /**
@@ -228,7 +242,8 @@ object CachePrefixLogger {
             snap.messageHashes.take(2000).joinToString(","),
             snap.systemHash,
             snap.toolHashes.take(2000).joinToString(","),
-            listOf(snap.paramsHash, snap.keyHash, snap.stripHash).joinToString(","),
+            listOf(snap.paramsHash, snap.keyHash, snap.stripHash, snap.safetyHash,
+                snap.fieldOrderHash, snap.metadataUserIdHash).joinToString(","),
             listOf(
                 snap.sentAt.toString(), snap.appVersionCode.toString(), snap.tailHash,
                 snap.tailCount.toString(), snap.tailChars.toString(), snap.headersHash,
@@ -239,11 +254,13 @@ object CachePrefixLogger {
             snap.wireMessageHashes.take(2000).joinToString(","),
             snap.messageMeta.take(2000).joinToString(","),
             snap.prefixFloorChars.toString(),
+            listOf(snap.headersOrderHash, snap.safetyHash,
+                snap.metadataUserIdSent.toString()).joinToString(","),
         ).joinToString("\t")
 
     /**
      * Parses a persisted row, or null for anything unrecognized. The
-     * current 10-column format and legacy 7 to 9 column formats load:
+     * current 13-column format and legacy 7 to 12 column formats load:
      * a legacy row's system, tool, and message hashes are still exact,
      * and its missing request hashes read as unknown, which suppresses
      * params/key/strip diff components instead of inventing changes
@@ -254,7 +271,7 @@ object CachePrefixLogger {
      */
     internal fun decodePersisted(line: String): Pair<String, Snapshot>? {
         val parts = line.split("\t")
-        if (parts.size !in 7..12) return null
+        if (parts.size !in 7..13) return null
         val sessionHash = parts[0].takeIf { it.matches(Regex("[0-9a-f]{16}")) } ?: return null
         val hashes = if (parts.size >= 8) {
             val fields = parts[7].split(",")
@@ -262,6 +279,9 @@ object CachePrefixLogger {
                 paramsHash = fields.getOrElse(0) { "" },
                 keyHash = fields.getOrElse(1) { "" },
                 stripHash = fields.getOrElse(2) { "" },
+                safetyHash = fields.getOrElse(3) { "" },
+                fieldOrderHash = fields.getOrElse(4) { "" },
+                metadataUserIdHash = fields.getOrElse(5) { "" },
             ).sanitized()
         } else {
             CacheDiagnostics.RequestHashes()
@@ -279,7 +299,15 @@ object CachePrefixLogger {
             identityHash = parts[1],
             systemHash = parts[5],
             toolHashes = parts[6].split(",").filter { it.isNotBlank() }.take(2000),
-            requestHashes = hashes,
+            // Column 13 carries the identity-input safety hash; rows
+            // written before it (or with it blank) fall back to the
+            // request-hashes safety hash in column 8, which is the
+            // same value from diagnosticHashes.
+            requestHashes = if (hashes.safetyHash.isNotEmpty()) hashes else hashes.copy(
+                safetyHash = if (parts.size >= 13) {
+                    parts[12].split(",").getOrNull(1)
+                        ?.takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty()
+                } else ""),
             sentAt = metaLong(0),
             appVersionCode = metaInt(1),
             tailHash = metaHash(2),
@@ -302,6 +330,14 @@ object CachePrefixLogger {
                 }.take(2000)
             } else emptyList(),
             prefixFloorChars = if (parts.size >= 12) parts[11].toIntOrNull() ?: 0 else 0,
+            headersOrderHash = if (parts.size >= 13) {
+                parts[12].split(",").getOrNull(0)
+                    ?.takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty()
+            } else "",
+            metadataUserIdSent = if (parts.size >= 13) {
+                parts[12].split(",").getOrNull(2)?.toIntOrNull()
+                    ?.takeIf { it in -1..1 } ?: -1
+            } else -1,
         )
     }
 
@@ -897,7 +933,15 @@ object CachePrefixLogger {
         // Wire order, names included: diagnostic hash, see class doc.
         val toolHashes = tools.map { tool ->
             hash(buildString {
-                field(tool.name); field(tool.description); field(tool.parametersJson.toString())
+                field(tool.name); field(tool.description)
+                // The wire deep-sorts schema keys (CanonicalRequestOrder),
+                // so hash the sorted form: a reload that only permutes
+                // schema key order is the same wire bytes and must not
+                // read tools=changed.
+                field(
+                    com.androidharness.app.llm.CanonicalRequestOrder
+                        .deepSort(tool.parametersJson).toString(),
+                )
             })
         }
         val tail = messages.withIndex().filter { it.value.ephemeral }
@@ -911,7 +955,15 @@ object CachePrefixLogger {
             toolHashes = toolHashes,
             // Bounded hex only: a caller that handed over a raw key or
             // session id by mistake stores unknown, never the raw value.
-            requestHashes = hashes.sanitized(),
+            // Identity-input safety hash wins; diagnosticHashes
+            // carries the same value, so a caller that supplied
+            // only hashes still proves safety same/changed.
+            requestHashes = hashes.sanitized().let { sanitized ->
+                val identitySafety = identityInputs.safetyHash
+                    .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }
+                if (identitySafety != null) sanitized.copy(safetyHash = identitySafety)
+                else sanitized
+            },
             evictedImageKeys = ContextHygiene.evictedImageKeys(messages).toList(),
             sentAt = sentAt,
             appVersionCode = appVersionCode,
@@ -944,6 +996,13 @@ object CachePrefixLogger {
             },
             prefixFloorChars = systemPrompt.length +
                 tools.sumOf { it.name.length + it.description.length + it.parametersJson.toString().length },
+            headersOrderHash = identityInputs.headersOrderHash
+                .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty(),
+            metadataUserIdSent = when (identityInputs.metadataUserIdSent) {
+                true -> 1
+                false -> 0
+                null -> -1
+            },
         )
     }
 
@@ -1008,11 +1067,18 @@ object CachePrefixLogger {
             field(state?.format)
             field(state?.contentDigest)
             field(state?.items?.size?.toString())
-            state?.items?.forEach { field(hash(it.toString())) }
+            // Deep-sorted: replayed reasoning state re-parsed from the
+            // DB may permute object keys without changing semantics;
+            // hash the canonical form the wire comparison cares about.
+            state?.items?.forEach {
+                field(hash(com.androidharness.app.llm.CanonicalRequestOrder.deepSort(it).toString()))
+            }
             for (call in m.toolCalls) {
                 field(call.responseProviderId)
                 field(call.responseReasoning.size.toString())
-                call.responseReasoning.forEach { field(hash(it.toString())) }
+                call.responseReasoning.forEach {
+                    field(hash(com.androidharness.app.llm.CanonicalRequestOrder.deepSort(it).toString()))
+                }
             }
         })
     }
@@ -1092,7 +1158,11 @@ object CachePrefixLogger {
                 // rewrite. On device msg[312](TOOL) of 319 read as a
                 // headline history change at 96.53% hit with no way
                 // to tell tail-adjacent from deep.
-                ";msgTailDistance=${previousHistory.size - index}"
+                ";msgTailDistance=" +
+                CacheDiagnostics.tailDistance(previousHistory.size, index) +
+                ";tailAdjacentCandidate=" +
+                if (CacheDiagnostics.isTailAdjacentCandidate(
+                        index, previousHistory.size, currentHistory.size)) 1 else 0
         }
         val images = when {
             previous == null || previous.sentAt <= 0L -> "unknown"
@@ -1103,6 +1173,14 @@ object CachePrefixLogger {
             1 -> "sent"
             0 -> "notSent"
             else -> "unknown"
+        }
+        val metadataUserIdState = when {
+            previous == null || previous.metadataUserIdSent < 0 ||
+                current.metadataUserIdSent < 0 -> "unknown"
+            previous.metadataUserIdSent == 0 &&
+                current.metadataUserIdSent == 0 -> "notSent"
+            previous.metadataUserIdSent != current.metadataUserIdSent -> "changed"
+            else -> state(previous.metadataUserIdHash, current.metadataUserIdHash)
         }
         val fields = mutableListOf(
             "system=${state(previous?.systemHash.orEmpty(), current.systemHash)}",
@@ -1119,6 +1197,10 @@ object CachePrefixLogger {
             "endpoint=${state(previous?.endpointHash.orEmpty(), current.endpointHash)}",
             "model=${state(previous?.modelHash.orEmpty(), current.modelHash)}",
             "headers=${state(previous?.headersHash.orEmpty(), current.headersHash)}",
+            "headersOrder=${state(previous?.headersOrderHash.orEmpty(), current.headersOrderHash)}",
+            "safety=${state(previous?.safetyHash.orEmpty(), current.safetyHash)}",
+            "fieldOrder=${state(previous?.fieldOrderHash.orEmpty(), current.fieldOrderHash)}",
+            "metadataUserId=$metadataUserIdState",
             "keyIdentity=${state(previous?.keyIdentityHash.orEmpty(), current.keyIdentityHash)}",
             "retention=$retention",
         )
@@ -1126,6 +1208,17 @@ object CachePrefixLogger {
             val idleMin = ((now - previous.sentAt).coerceAtLeast(0L) / 60_000L).toInt()
             fields += "idleMin=$idleMin"
             fields += "lastMainAgeMin=$idleMin"
+            // Compact eviction-curve telemetry row: this request is
+            // a return (or a ping), idle-since-last-touch is the
+            // gap the cached prefix had to survive, and the usage
+            // row beside this identity carries prefix/cached/output
+            // tokens. Numbers/enums only, sanitizer-allowlisted.
+            fields += "telemetryEvent=" +
+                if (requestClass.equals("keepalive", ignoreCase = true)) "ping" else "return"
+            fields += "idleSinceLastTouchMin=$idleMin"
+            fields += "appVersionChanged=" + if (
+                previous.appVersionCode > 0 && current.appVersionCode > 0 &&
+                previous.appVersionCode != current.appVersionCode) 1 else 0
         }
         fields += "processAgeMin=${((now - processStartedAt).coerceAtLeast(0L) / 60_000L).toInt()}"
         if (previous != null && previous.appVersionCode > 0 && current.appVersionCode > 0) {
@@ -1145,9 +1238,15 @@ object CachePrefixLogger {
         val toolsState = state(previous?.toolsHash.orEmpty(), current.toolsHash)
         val systemState = state(previous?.systemHash.orEmpty(), current.systemHash)
         val tailState = state(previous?.tailHash.orEmpty(), current.tailHash)
+        // Safety identity is routing only: it used to also count as
+        // paramsChanged, so a simultaneous params change was masked
+        // behind routingChanged with no field naming it. The params
+        // field itself still reads changed beside it.
         val routingChanged = listOf(
             state(previous?.keyHash.orEmpty(), current.keyHash),
             state(previous?.keyIdentityHash.orEmpty(), current.keyIdentityHash),
+            state(previous?.safetyHash.orEmpty(), current.safetyHash),
+            metadataUserIdState,
             if (previous == null || previous.stripLevel < 0 || current.stripLevel < 0) {
                 state(previous?.stripHash.orEmpty(), current.stripHash)
             } else if (previous.stripLevel == current.stripLevel) "same" else "changed",
@@ -1160,6 +1259,8 @@ object CachePrefixLogger {
         val paramsChanged = listOf(
             state(previous?.paramsHash.orEmpty(), current.paramsHash),
             state(previous?.headersHash.orEmpty(), current.headersHash),
+            state(previous?.headersOrderHash.orEmpty(), current.headersOrderHash),
+            state(previous?.fieldOrderHash.orEmpty(), current.fieldOrderHash),
         ).any { it == "changed" }
         fields += "tailEffect=" + when (tailState) {
             "changed" -> "ephemeralTailOnly"

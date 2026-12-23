@@ -1017,4 +1017,44 @@ class CacheUsageTest {
             firstDiff = "firstRequestProviderSwitch+append(+2)")
         assertEquals(listOf("restart", "cold"), cacheProblemKinds(switched))
     }
+
+    @Test fun `cold after update names keepalive gap candidates unproven`() {
+        // Exact device row, first request on 4.1-73: 0 of 443,820
+        // cached, append(+6), identity all same, appVersion 112->113,
+        // keepalive prior stop exactPrefixUnavailableAfterProcessRestart.
+        val identity = "system=same;tools=same;history=append(+6);tail=changed;" +
+            "images=same;params=same;routingKey=same;strip=same;wire=same;" +
+            "endpoint=same;model=same;headers=same;retention=sent;idleMin=35;" +
+            "lastMainAgeMin=35;processAgeMin=0;appVersion=112->113;" +
+            "requestClass=main;prefixFloorChars=91788;tailEffect=ephemeralTailOnly;" +
+            "divergenceClass=appendOnly;keepaliveState=stopped;keepalivePings=1;" +
+            "keepaliveLastAgeMin=151;keepaliveLastHit=99.4;keepaliveLastCost=0.0011;" +
+            "keepaliveNextMin=-1;keepaliveOverdueMin=0;keepaliveLastMainAgeMin=161;" +
+            "keepaliveStop=newUserTurn;" +
+            "keepalivePriorStop=exactPrefixUnavailableAfterProcessRestart;" +
+            "keepaliveStopCap=none;keepaliveStoppedAgeMin=36;" +
+            "keepaliveIntervalMin=0;keepaliveFullHitStreak=0;keepaliveChats=0;" +
+            "keepaliveCoveredNow=0;toolSchemaPendingFold=9;" +
+            "toolSchemaPendingFoldNames=bg_kill,bg_list,env_status,recall," +
+            "recent_chats,remember,search_chats,shell;keyIdentity=same"
+        val cold = row(443820, 0, model = "muse-ember-1.1").copy(
+            firstDiff = "firstRequestRestart+append(+6)", cacheClass = "main",
+            cacheIdentity = identity)
+        val reason = cacheMissReason(cold, force = true)!!
+        assertTrue(reason, reason.contains("Cold after update (112->113)"))
+        assertTrue(reason, reason.contains(
+            "keepalive could not ping after the restart because the exact " +
+                "prefix was unavailable (stopped 36 min before this request)"))
+        assertTrue(reason, reason.contains("candidates, not a proven cause"))
+        assertTrue(reason, reason.contains("No proven local change"))
+        // Same version, or no keepalive gap: no update claim invented.
+        val sameVersion = cold.copy(cacheIdentity =
+            identity.replace("appVersion=112->113", "appVersion=113->113"))
+        assertFalse(cacheMissReason(sameVersion, force = true)!!
+            .contains("Cold after update"))
+        val noGap = cold.copy(cacheIdentity = identity.replace(
+            "exactPrefixUnavailableAfterProcessRestart", "newUserTurn"))
+        assertFalse(cacheMissReason(noGap, force = true)!!
+            .contains("Cold after update"))
+    }
 }

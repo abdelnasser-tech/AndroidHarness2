@@ -42,7 +42,20 @@ class WorkspacePathHandler(
         } ?: return notFound("Not found: /$rel")
         val stream = runCatching { file.openInputStream() }.getOrNull()
             ?: return notFound("Read failed: /$rel")
-        return WebResourceResponse(mimeFor(rel), null, stream)
+        // CSP confines the (untrusted) workspace page to same-origin and
+        // inline resources even if a load path bypasses request
+        // interception (WebSocket, beacons); see WorkspacePreviewPolicy.
+        return WebResourceResponse(
+            mimeFor(rel),
+            null,
+            200,
+            "OK",
+            mapOf(
+                "Content-Security-Policy" to WorkspacePreviewPolicy.CONTENT_SECURITY_POLICY,
+                "Cache-Control" to "no-store",
+            ),
+            stream,
+        )
     }
 
     companion object {

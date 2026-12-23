@@ -48,20 +48,27 @@ class CacheKeepaliveTest {
 
     @Test
     fun `interval ping duration and cost caps are bounded`() {
-        assertEquals(10, CacheKeepalivePolicy.intervalMinutes(31))
+        assertEquals(25, CacheKeepalivePolicy.intervalMinutes(31))
         assertEquals(10, CacheKeepalivePolicy.intervalMinutes(10))
         assertEquals(25, CacheKeepalivePolicy.intervalMinutes(25))
+        // Option C floor: shorter configured intervals start at 25,
+        // a longer configured base is kept.
+        assertEquals(25, CacheKeepalivePolicy.startingIntervalMinutes(10))
+        assertEquals(25, CacheKeepalivePolicy.startingIntervalMinutes(15))
+        assertEquals(45, CacheKeepalivePolicy.startingIntervalMinutes(45))
         assertEquals(24, CacheKeepalivePolicy.maxPings(99))
         assertTrue(CacheKeepalivePolicy.shouldContinue(11, 12, 0L, 1_000L, 0.02, 0.002))
         assertFalse(CacheKeepalivePolicy.shouldContinue(12, 12, 0L, 1_000L, 0.02, 0.002))
-        // A ping landing exactly on the 12 hour boundary is inside
+        // A ping landing exactly on the 10 hour boundary is inside
         // the duration cap; one millisecond past it is not.
-        assertEquals(12L * 60L * 60L * 1_000L, CacheKeepalivePolicy.MAX_DURATION_MS)
+        assertEquals(10L * 60L * 60L * 1_000L, CacheKeepalivePolicy.MAX_DURATION_MS)
         assertTrue(CacheKeepalivePolicy.shouldContinue(35, 36, 0L, CacheKeepalivePolicy.MAX_DURATION_MS, 0.0, 0.002))
         assertFalse(CacheKeepalivePolicy.shouldContinue(1, 12, 0L, CacheKeepalivePolicy.MAX_DURATION_MS + 1, 0.0, 0.002))
         assertFalse(CacheKeepalivePolicy.shouldContinue(1, 12, 0L, 1_000L, 0.049, 0.002))
         val economics = CacheKeepalivePolicy.economics("muse-ember-1.1", 850_183)!!
-        assertEquals(0.0433, CacheKeepalivePolicy.maxTotalCostUsd(economics), 0.0002)
+        // 50 percent of the cold-miss extra at 850k: $0.0289.
+        assertEquals(0.0289, CacheKeepalivePolicy.maxTotalCostUsd(economics), 0.0002)
+        assertEquals(95.0, CacheKeepalivePolicy.EVICTION_STOP_HIT_PERCENT, 0.0)
     }
 
     @Test
@@ -89,10 +96,14 @@ class CacheKeepaliveTest {
         val options = cacheKeepaliveOptions(captured, keySlot = 2)
         assertEquals("keepalive", options.cacheClass)
         assertEquals("main", options.cacheRoutingClass)
-        // Captured generation params replay exactly, never current settings
-        // or a thinking-off small-output variant.
-        assertEquals(32_768, options.maxOutputTokens)
-        assertEquals(ThinkingLevel.MAX, options.thinking)
+        // Generation params do NOT replay: one output token,
+        // thinking off, custom reasoning cleared. Thinking bills at
+        // the output rate, 175x cached input.
+        assertEquals(1, options.maxOutputTokens)
+        assertEquals(ThinkingLevel.OFF, options.thinking)
+        assertTrue(options.forceThinkingOff)
+        assertTrue(options.customReasoning.isEmpty())
+        assertTrue(options.customThinkingLevels.isEmpty())
         assertEquals(MetaReasoningSummary.CONCISE, options.metaReasoningSummary)
         assertEquals(0.2, options.temperature!!, 0.0)
         assertTrue(options.metaCacheRetention24h)
@@ -105,36 +116,66 @@ class CacheKeepaliveTest {
     }
 
     @Test
-    fun `cold ping reserve bounds total spend at the explicit hard cap`() {
-        val economics = CacheKeepalivePolicy.economics("muse-ember-1.1", 850_183, maxOutputTokens = 32_768)!!
-        // Full input price on main input plus the bounded final reply,
-        // plus captured max output at the output price.
-        assertEquals(0.07327537, economics.coldPingCostUsd, 0.0000001)
-        assertEquals(0.0114688, economics.maxOutputCostUsd, 0.0000001)
-        assertEquals(economics.cachedPingCostUsd + economics.maxOutputCostUsd,
-            economics.worstCachedPingCostUsd, 0.0000001)
-        val budget = CacheKeepalivePolicy.maxTotalCostUsd(economics)
-        val hardCap = CacheKeepalivePolicy.hardCapUsd(economics)
-        assertEquals(budget + economics.coldPingCostUsd, hardCap, 0.0000001)
-        // The cold cost alone exceeds the cached budget, so the allowance
-        // is explicit: at the most spent the budget check allows, one cold
-        // ping still cannot pass the hard cap.
-        assertTrue(economics.coldPingCostUsd > budget)
-        val maxSpent = budget - economics.cachedPingCostUsd
-        assertTrue(maxSpent + economics.coldPingCostUsd <= hardCap)
-        assertTrue(CacheKeepalivePolicy.shouldContinue(
-            1, 24, 0L, 1_000L, maxSpent, economics.cachedPingCostUsd, budget,
-            worstCaseNextPingCostUsd = economics.coldPingCostUsd, hardCapUsd = hardCap))
-        // A tighter hard cap binds on the reserve even when the cached
-        // budget check would pass.
-        assertFalse(CacheKeepalivePolicy.shouldContinue(
-            1, 24, 0L, 1_000L, 0.0, economics.cachedPingCostUsd, budget,
-            worstCaseNextPingCostUsd = economics.coldPingCostUsd,
-            hardCapUsd = economics.coldPingCostUsd - 0.001))
-        // Past the cached budget no ping runs, reserve or not.
-        assertFalse(CacheKeepalivePolicy.shouldContinue(
-            1, 24, 0L, 1_000L, budget, economics.cachedPingCostUsd, budget,
-            worstCaseNextPingCostUsd = economics.coldPingCostUsd, hardCapUsd = hardCap))
+    fun `option C budget buys 16 pings covering 475 idle minutes at any size`() {
+        // Scale invariance: cold extra / cached ping = 34 at every
+        // prefix size, so a 50 percent budget buys 16 full-hit
+        // pings once output is reserved; 25m then 30m spacing
+        // lands the last at 475m.
+        for (tokens in listOf(100_000, 365_854, 400_000, 443_820, 850_183, 900_000)) {
+            val economics = CacheKeepalivePolicy.economics(
+                "muse-ember-1.1", tokens, finalTurnBoundTokens = 0)!!
+            val budget = CacheKeepalivePolicy.maxTotalCostUsd(economics)
+            assertEquals(economics.coldMissExtraUsd * 0.50, budget, 1e-12)
+            var spent = 0.0
+            var lastCost = 0.0
+            var pings = 0
+            while (CacheKeepalivePolicy.shouldContinue(
+                    pings, 24, 0L, CacheKeepalivePolicy.backoffCoverageMinutes(10, pings + 1) * 60_000L,
+                    spent, CacheKeepalivePolicy.nextPingReserveUsd(economics, lastCost), budget)) {
+                lastCost = economics.cachedPingCostUsd + economics.maxOutputCostUsd
+                spent += lastCost
+                pings++
+            }
+            assertEquals("$tokens pings", 16, pings)
+            assertEquals(475, CacheKeepalivePolicy.backoffCoverageMinutes(10, pings))
+            assertTrue(spent <= budget + 1e-12)
+        }
+        // 400k fixture, output priced at the one-token ping cap.
+        val economics = CacheKeepalivePolicy.economics(
+            "muse-ember-1.1", 400_000, finalTurnBoundTokens = 128)!!
+        assertEquals(0.00080026, economics.cachedPingCostUsd, 1e-8)
+        assertEquals(0.02720870, economics.coldMissExtraUsd, 1e-8)
+        assertEquals(0.00000035, economics.maxOutputCostUsd, 1e-12)
+        assertEquals(0.02800931, economics.coldPingCostUsd, 1e-8)
+        // Accepted tail risk, named: 16 cached pings then an
+        // eviction cold ping totals ~1.53x the extra. Bounding that
+        // worst case collapsed coverage to one ping and lost more
+        // in expectation; the 50 percent budget is the compromise.
+        val tailTotal = 16 * economics.cachedPingCostUsd + economics.coldPingCostUsd
+        assertTrue(tailTotal > economics.coldMissExtraUsd * 1.5)
+        assertTrue(tailTotal < economics.coldMissExtraUsd * 1.6)
+    }
+
+    @Test
+    fun `telemetry row is compact and sanitized by construction`() {
+        assertEquals(
+            "event=ping idleSinceLastTouchMin=30 prefixTokens=400000 " +
+                "cachedTokens=399000 outputTokens=1 intervalMin=30 appVersionChanged=0",
+            keepaliveTelemetryRow("ping", 30, 400_000, 399_000, 1, 30, false))
+        assertEquals(
+            "event=return idleSinceLastTouchMin=604 prefixTokens=365854 " +
+                "cachedTokens=0 outputTokens=1200 intervalMin=0 appVersionChanged=1",
+            keepaliveTelemetryRow("return", 604, 365_854, 0, 1_200, 0, true))
+        // Unknown events and negatives cannot inject free text.
+        val row = keepaliveTelemetryRow("session-secret", -5, -1, -1, -1, -1, false)
+        assertTrue(row, row.startsWith("event=ping idleSinceLastTouchMin=0"))
+        assertFalse(row.contains("secret"))
+        // Identity allowlist carries the return telemetry fields.
+        val identity = CacheDiagnostics.sanitizeIdentityDetail(
+            "telemetryEvent=return;idleSinceLastTouchMin=604;appVersionChanged=1")!!
+        assertTrue(identity, identity.contains("telemetryEvent=return"))
+        assertTrue(identity, identity.contains("idleSinceLastTouchMin=604"))
+        assertTrue(identity, identity.contains("appVersionChanged=1"))
     }
 
     @Test
@@ -204,6 +245,12 @@ class CacheKeepaliveTest {
             },
         )
         assertNull(keepalive["tool_choice"])
+        // Ping generation is minimal: one output token, minimal
+        // effort. Ember cannot turn reasoning off ("none" is a 400
+        // and omitting effort inherits the server-side max), so an
+        // explicit Off resolves to minimal, the cheapest accepted.
+        assertEquals("1", keepalive["max_tokens"]!!.jsonPrimitive.content)
+        assertEquals("minimal", keepalive["reasoning_effort"]!!.jsonPrimitive.content)
     }
 
     @Test
@@ -281,11 +328,13 @@ class CacheKeepaliveTest {
     @Test
     fun `next ping is anchored to last activity not restart time`() {
         val last = 1_000_000L
-        assertEquals(8 * 60_000L, keepaliveDelayMs(last, 10, last + 2 * 60_000L))
-        assertEquals(0L, keepaliveDelayMs(last, 10, last + 10 * 60_000L))
+        // Option C floor: a configured 10 still lands first at 25.
+        assertEquals(23 * 60_000L, keepaliveDelayMs(last, 10, last + 2 * 60_000L))
+        assertEquals(0L, keepaliveDelayMs(last, 10, last + 25 * 60_000L))
         assertEquals(0L, keepaliveDelayMs(last, 10, last + 60 * 60_000L))
-        // Invalid intervals fall back to the existing 10 minute option.
-        assertEquals(10 * 60_000L, keepaliveDelayMs(last, 11, last))
+        // A longer configured base is kept; invalid falls back to 25.
+        assertEquals(45 * 60_000L, keepaliveDelayMs(last, 45, last))
+        assertEquals(25 * 60_000L, keepaliveDelayMs(last, 11, last))
     }
 
     @Test
@@ -300,6 +349,52 @@ class CacheKeepaliveTest {
         assertEquals(listOf("largest", "middle-recent", "middle-old"), selected)
         assertEquals(3, CacheKeepalivePolicy.MAX_COVERED_CHATS)
         assertEquals(0.15, CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD, 0.0)
+    }
+
+    @Test
+    fun `global cap reserves expected ping cost not cold worst case`() {
+        val economics = CacheKeepalivePolicy.economics("muse-ember-1.1", 443_820, 128)!!
+        // Expected-cost reserve: cached price, or last ping actual.
+        assertEquals(
+            CacheKeepalivePolicy.nextPingReserveUsd(economics, 0.0),
+            CacheKeepalivePolicy.globalReserveUsd(economics, lastPingCostUsd = 0.0),
+            1e-12)
+        assertTrue(
+            CacheKeepalivePolicy.globalReserveUsd(economics, 0.0) <
+                economics.coldPingCostUsd)
+        assertEquals(
+            0.20,
+            CacheKeepalivePolicy.globalReserveUsd(economics, lastPingCostUsd = 0.20),
+            1e-12)
+        // Window nearly spent: the expected reserve still stops the
+        // ping; actual spend lands in the ledger after every ping.
+        val globalSpent = CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD - 0.0005
+        assertTrue(globalSpent +
+            CacheKeepalivePolicy.globalReserveUsd(economics, 0.0) >
+            CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD)
+    }
+
+    @Test
+    fun `ping persists final state once and commits snapshot only on success`() {
+        // Source-shape pin (same pattern as ManifestSecurityTest):
+        // the manager needs Android/WorkManager to run live, so pin
+        // the ordering that caused the bug. Stop conditions are
+        // evaluated before the single record write, and the
+        // keepalive snapshot commits after the failure check.
+        val source = java.io.File(
+            "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt")
+            .takeIf { it.isFile }
+            ?: java.io.File(
+                "app/src/main/java/com/androidharness/app/agent/CacheKeepalive.kt")
+        val text = source.readText()
+        val stopEval = text.indexOf("val stopDetail = when {")
+        val recordWrite = text.indexOf("updateRecord(record, onlyIfGeneration = true)", stopEval)
+        assertTrue(stopEval >= 0 && recordWrite > stopEval)
+        assertFalse(text.contains("state = \"scheduled\",\n            pingsSent"))
+        val failureCheck = text.indexOf("if (failure != null || observed == null)")
+        val commit = text.indexOf("CachePrefixLogger.commit(pending)")
+        assertTrue(failureCheck >= 0 && commit > failureCheck)
+        assertEquals(1, text.split("CachePrefixLogger.commit(pending)").size - 1)
     }
 
     @Test
@@ -392,10 +487,6 @@ class CacheKeepaliveTest {
             .contains("duration cap"))
         assertTrue(CacheKeepalivePolicy.shouldContinueReason(
             1, 12, 0L, 1_000L, 0.049, 0.002)!!.contains("budget"))
-        assertTrue(CacheKeepalivePolicy.shouldContinueReason(
-            1, 12, 0L, 1_000L, 0.0, 0.002,
-            worstCaseNextPingCostUsd = 0.06, hardCapUsd = 0.05)!!
-            .contains("hard cost cap"))
         // Structured identity naming: exact cap, never a merged
         // duration-or-cost label (device read
         // keepalivePriorStop=pingDurationOrCostCapReached when the
@@ -410,10 +501,9 @@ class CacheKeepaliveTest {
         assertEquals("maxPingsCap", keepaliveStopCap(
             CacheKeepalivePolicy.shouldContinueReason(
                 36, 36, 0L, 1_000L, 0.0, 0.002)!!))
+        // Legacy hard-cap detail from the one-ping build still names.
         assertEquals("hardCostCap", keepaliveStopCap(
-            CacheKeepalivePolicy.shouldContinueReason(
-                1, 36, 0L, 1_000L, 0.0, 0.002,
-                worstCaseNextPingCostUsd = 0.06, hardCapUsd = 0.05)!!))
+            "keepalive hard cost cap reached (cold-ping reserve)"))
         assertEquals("globalCostCap",
             keepaliveStopCap("global keepalive cost cap reached"))
         assertEquals("none", keepaliveStopCap("new user turn"))
@@ -428,20 +518,21 @@ class CacheKeepaliveTest {
     }
 
     @Test
-    fun `backoff stretches after consecutive full hits and reverts on partial`() {
-        // Default base 10: two full hits per ladder step, cap 30.
-        val progression = (0..8).map {
-            CacheKeepalivePolicy.backoffIntervalMinutes(10, it)
+    fun `option C interval starts at 25 and steps to 30 after one full hit`() {
+        // No dense warmup: configured 10/15/25 all start at 25 and
+        // step to 30 after the first full hit.
+        for (base in listOf(10, 15, 25)) {
+            assertEquals(25, CacheKeepalivePolicy.backoffIntervalMinutes(base, 0))
+            assertEquals(30, CacheKeepalivePolicy.backoffIntervalMinutes(base, 1))
+            assertEquals(30, CacheKeepalivePolicy.backoffIntervalMinutes(base, 26))
         }
-        assertEquals(listOf(10, 10, 15, 15, 25, 25, 30, 30, 30), progression)
-        // User base is the starting point and the floor: a 25 base
-        // stretches only to 30, a 45 base never stretches or shortens.
-        assertEquals(25, CacheKeepalivePolicy.backoffIntervalMinutes(25, 0))
-        assertEquals(30, CacheKeepalivePolicy.backoffIntervalMinutes(25, 2))
+        // A longer configured base never stretches or shortens.
+        assertEquals(45, CacheKeepalivePolicy.backoffIntervalMinutes(45, 0))
         assertEquals(45, CacheKeepalivePolicy.backoffIntervalMinutes(45, 26))
         assertEquals(60, CacheKeepalivePolicy.backoffIntervalMinutes(60, 26))
         // Streak: full hits accumulate, a partial or miss resets to
-        // base. The tiny uncached ping tail still counts as full.
+        // the start interval. The tiny uncached ping tail still
+        // counts as full.
         var streak = 0
         repeat(6) {
             streak = CacheKeepalivePolicy.nextFullHitStreak(streak, 365_854, 365_854)
@@ -451,23 +542,21 @@ class CacheKeepaliveTest {
         assertEquals(7, CacheKeepalivePolicy.nextFullHitStreak(streak, 365_000, 365_854))
         assertEquals(0, CacheKeepalivePolicy.nextFullHitStreak(streak, 300_000, 365_854))
         assertEquals(0, CacheKeepalivePolicy.nextFullHitStreak(streak, 0, 365_854))
-        assertEquals(10, CacheKeepalivePolicy.backoffIntervalMinutes(10, 0))
-        // Device fixture: 604 idle minutes, 26 full-hit pings spent
-        // the budget at a fixed 10 minutes (last ping ~260m, stop
-        // 341m before return). Same 26 pings with backoff land the
-        // last ping at 700m, covering the 604m return; the 12h
-        // duration cap does not cut it off first.
-        assertEquals(260, 26 * 10)
-        assertEquals(700, CacheKeepalivePolicy.backoffCoverageMinutes(10, 26))
-        assertTrue(CacheKeepalivePolicy.backoffCoverageMinutes(10, 26) > 604)
-        assertTrue(CacheKeepalivePolicy.shouldContinue(
-            25, 36, 0L, 700 * 60_000L, 0.0175, 0.0007,
-            maxTotalCostUsd = 0.0188))
+        assertEquals(25, CacheKeepalivePolicy.backoffIntervalMinutes(10, 0))
+        // Coverage: 16 budget pings land last at 475m; the 604m
+        // device return would still be past the last ping, but at
+        // half the old budget spend, and a return any time up to
+        // ~7.9h stays warm if pinging resets the TTL.
+        assertEquals(475, CacheKeepalivePolicy.backoffCoverageMinutes(10, 16))
+        assertEquals(505, CacheKeepalivePolicy.backoffCoverageMinutes(10, 17))
+        assertEquals(25, CacheKeepalivePolicy.backoffCoverageMinutes(10, 1))
+        assertEquals(55, CacheKeepalivePolicy.backoffCoverageMinutes(10, 2))
+        assertEquals(60, CacheKeepalivePolicy.backoffCoverageMinutes(60, 1))
         // Ping detail names the stretched interval and why.
         val detail = keepalivePingDetail(
             ping = 7, idleMinutes = 30, hitPercent = 100.0,
             dedupedCount = 0, recovered = false,
-            nextIntervalMinutes = 30, baseIntervalMinutes = 10,
+            nextIntervalMinutes = 30, baseIntervalMinutes = 25,
             fullHitStreak = 7)
         assertTrue(detail, detail.contains("next ping in 30m"))
         assertTrue(detail, detail.contains("backoff after 7 consecutive full hits"))
@@ -552,5 +641,65 @@ class CacheKeepaliveTest {
         assertTrue(isRecoverableStaleStop("HTTP 400 Duplicate item"))
         assertFalse(isRecoverableStaleStop("not eligible"))
         assertFalse(isRecoverableStaleStop("waiting for idle interval"))
+    }
+
+    @Test
+    fun `exact prefix store round trips generation bound and bounded`() {
+        val dir = java.nio.file.Files.createTempDirectory("keepalive-prefix").toFile()
+        try {
+            val store = KeepalivePrefixStore(dir, maxFileBytes = 4096, maxFiles = 2)
+            val tools = listOf(ToolSchema(
+                "shell", "Run", Json.parseToJsonElement("{\"type\":\"object\"}").jsonObject))
+            val messages = listOf(
+                ChatMessage(Role.USER, "goal", id = "u1"),
+                ChatMessage(
+                    Role.ASSISTANT, "working", id = "a1",
+                    toolCalls = listOf(com.androidharness.app.core.ToolCallData(
+                        "c1", "shell", "{\"command\":\"ls\"}"))),
+                ChatMessage(Role.TOOL, "out", toolCallId = "c1", toolName = "shell"),
+                ChatMessage(Role.USER, "volatile", ephemeral = true),
+            )
+            val stored = KeepalivePrefixStore.Stored("gen-1", "frozen system", tools, messages)
+            assertTrue(store.save("s1", stored))
+            val loaded = store.load("s1", "gen-1")!!
+            assertEquals("frozen system", loaded.systemPrompt)
+            assertEquals(tools, loaded.tools)
+            // Ephemeral tail never persists; stable bytes round-trip exact.
+            assertEquals(messages.filterNot { it.ephemeral }, loaded.messages)
+            // A prefix from an older idle period never replays.
+            assertNull(store.load("s1", "gen-old"))
+            // Hash verification against the schedule record passes.
+            val record = KeepalivePrefixRecord(
+                systemHash = CachePrefixLogger.snapshot(
+                    "frozen system", tools, messages, "id").systemHash,
+                toolsHash = CachePrefixLogger.snapshot(
+                    "frozen system", tools, messages, "id").toolsHash,
+                messageHashes = CachePrefixLogger.snapshot(
+                    "frozen system", tools, messages, "id").messageHashes,
+                chat = false,
+                wireMessageHashes = CachePrefixLogger.snapshot(
+                    "frozen system", tools, messages, "id").wireMessageHashes,
+            )
+            assertTrue(keepalivePrefixMatches(
+                record, loaded.systemPrompt, loaded.tools, loaded.messages, "id"))
+            assertEquals("none", keepalivePrefixMismatch(
+                record, loaded.systemPrompt, loaded.tools, loaded.messages, "id"))
+            assertEquals("system", keepalivePrefixMismatch(
+                record, "rebuilt", loaded.tools, loaded.messages, "id"))
+            assertEquals("tools", keepalivePrefixMismatch(
+                record, loaded.systemPrompt, emptyList(), loaded.messages, "id"))
+            assertEquals("msg[0]", keepalivePrefixMismatch(
+                record, loaded.systemPrompt, loaded.tools,
+                listOf(loaded.messages[0].copy(text = "edited")) +
+                    loaded.messages.drop(1), "id"))
+            // Oversized prefixes are not stored; reconstruction is fallback.
+            val big = stored.copy(systemPrompt = "x".repeat(8192))
+            assertFalse(store.save("s2", big))
+            assertNull(store.load("s2", "gen-1"))
+            store.delete("s1")
+            assertNull(store.load("s1", "gen-1"))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

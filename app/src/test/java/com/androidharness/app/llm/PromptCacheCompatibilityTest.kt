@@ -718,6 +718,33 @@ class PromptCacheCompatibilityTest {
         }
     }
 
+    @Test fun `active downgrades surface level and reset clears them`() {
+        PromptCachePolicy.clearDowngradesForTest()
+        try {
+            val model = "strip-status-model-${System.nanoTime()}"
+            val now = System.currentTimeMillis()
+            PromptCachePolicy.recordDowngrade(model, "responses",
+                "https://api.meta.ai/v1", 2, nowMs = now)
+            val active = PromptCachePolicy.activeDowngrades(now + 1)
+                .filter { it.model == model }
+            assertEquals(1, active.size)
+            assertEquals(2, active.single().level)
+            assertEquals(now + PromptCachePolicy.DOWNGRADE_TTL_MS,
+                active.single().expiresAtMs)
+            // Expired entries do not surface.
+            assertTrue(PromptCachePolicy.activeDowngrades(
+                now + PromptCachePolicy.DOWNGRADE_TTL_MS)
+                .none { it.model == model })
+            PromptCachePolicy.resetDowngrades()
+            assertTrue(PromptCachePolicy.activeDowngrades(now + 1)
+                .none { it.model == model })
+            assertEquals(0, PromptCachePolicy.downgradeLevel(
+                model, "responses", "https://api.meta.ai/v1", nowMs = now + 1))
+        } finally {
+            PromptCachePolicy.clearDowngradesForTest()
+        }
+    }
+
     @Test fun `diagnostic hashes meta key never derives from the session`() {
         PromptCachePolicy.clearDowngradesForTest()
         try {
@@ -832,7 +859,9 @@ class PromptCacheCompatibilityTest {
                 params(base.copy(thinking = com.androidharness.app.agent.ThinkingLevel.MINIMAL)))
             assertNotEquals(baseParams, params(base.copy(temperature = null)))
             assertNotEquals(baseParams, params(base.copy(temperature = 0.3)))
-            assertEquals(params(base.copy(temperature = -0.0)),
+            // -0.0 and 0.0 serialize to different wire bytes, so
+            // they must not hash alike.
+            assertNotEquals(params(base.copy(temperature = -0.0)),
                 params(base.copy(temperature = 0.0)))
             assertNotEquals(baseParams, params(base.copy(maxOutputTokens = 8_192)))
             assertNotEquals(baseParams, params(base.copy(

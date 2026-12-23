@@ -123,23 +123,40 @@ class HarnessUserService() : IHarnessService.Stub() {
             if (android.os.Process.myUid() == 0 && expected == null) return@runCatching false
             if (expected != null && processStart(pid)?.let { it != expected } == true) return@runCatching false
             val logPath = pidToLog.remove(pid)
-            val dir = pidToDir.remove(pid)
+            pidToDir.remove(pid)
             pidStart.remove(pid)
 
-            // 1. Kill process group
-            runCatching { android.system.Os.kill(-pid, android.system.OsConstants.SIGKILL) }
-            // 2. Kill all child processes by parent pid
-            runCatching {
-                val pkill = Runtime.getRuntime().exec(arrayOf("/system/bin/pkill", "-9", "-P", pid.toString()))
-                pkill.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)
-            }
-            // 3. Recursively kill all descendant processes and processes holding log fds
-            killProcessesAssociatedWith(pid, logPath, dir)
-            // 4. Kill the target pid
-            runCatching { android.system.Os.kill(pid, android.system.OsConstants.SIGKILL) }
+            // Explicit stop escalates like every other kill path: SIGTERM
+            // the group, children, log-fd holders and leader, bounded
+            // grace for trap/cleanup handlers, SIGKILL only survivors.
+            // Was SIGKILL-first, denying cleanup and risking half-applied
+            // device state from a routine bg_kill.
+            val associated = associatedPids(pid, logPath)
+            KillEscalation.terminate(
+                signalAll = { signal ->
+                    runCatching { android.system.Os.kill(-pid, signal) }
+                    runCatching {
+                        val pkill = Runtime.getRuntime().exec(
+                            arrayOf("/system/bin/pkill", "-$signal", "-P", pid.toString()))
+                        pkill.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)
+                    }
+                    for (targetPid in associated) signalTree(targetPid, signal)
+                    runCatching { android.system.Os.kill(pid, signal) }
+                },
+                alive = {
+                    HangGuard.groupHasLive(pid) ||
+                        associated.any { HangGuard.groupHasLive(it) || processLive(it) }
+                },
+            )
             reapZombies()
             true
         }.getOrDefault(false)
+
+    /** Live and not a zombie (a zombie leader must not burn the grace). */
+    private fun processLive(pid: Int): Boolean = runCatching {
+        val stat = File("/proc/$pid/stat").readText()
+        stat.substringAfterLast(") ").split(' ').firstOrNull() != "Z"
+    }.getOrDefault(false)
 
     fun stopDetachedCommands(): Int = pidToLog.keys.toList().count { killProcess(it) }
 
@@ -158,9 +175,10 @@ class HarnessUserService() : IHarnessService.Stub() {
         File("/proc/$pid/stat").readText().substringAfterLast(") ").split(' ')[19]
     }.getOrNull()
 
-    private fun killProcessesAssociatedWith(rootPid: Int, logPath: String?, dir: String?) {
+    /** Descendants-by-parent and log-fd holders of [rootPid], discovered once before signalling. */
+    private fun associatedPids(rootPid: Int, logPath: String?): Set<Int> {
         val proc = File("/proc")
-        val pidDirs = proc.listFiles { f -> f.isDirectory && f.name.all { it.isDigit() } } ?: return
+        val pidDirs = proc.listFiles { f -> f.isDirectory && f.name.all { it.isDigit() } } ?: return emptySet()
         val matchedPids = mutableSetOf<Int>()
 
         for (pDir in pidDirs) {
@@ -199,16 +217,17 @@ class HarnessUserService() : IHarnessService.Stub() {
                 }
             }
         }
-
-        // Kill all discovered processes (and their process groups if they called setsid)
-        for (targetPid in matchedPids) {
-            runCatching { killDescendants(targetPid) }
-            runCatching { android.system.Os.kill(-targetPid, android.system.OsConstants.SIGKILL) }
-            runCatching { android.system.Os.kill(targetPid, android.system.OsConstants.SIGKILL) }
-        }
+        return matchedPids
     }
 
-    private fun killDescendants(rootPid: Int) {
+    /** Signal [targetPid]'s descendants, its process group, and itself, with [signal]. */
+    private fun signalTree(targetPid: Int, signal: Int) {
+        runCatching { signalDescendants(targetPid, signal) }
+        runCatching { android.system.Os.kill(-targetPid, signal) }
+        runCatching { android.system.Os.kill(targetPid, signal) }
+    }
+
+    private fun signalDescendants(rootPid: Int, signal: Int) {
         val proc = File("/proc")
         val pidDirs = proc.listFiles { f -> f.isDirectory && f.name.all { it.isDigit() } } ?: return
         val allProcs = mutableListOf<Triple<Int, Int, Pair<Int, Int>>>()
@@ -229,36 +248,36 @@ class HarnessUserService() : IHarnessService.Stub() {
                 }
             }
         }
-        val toKill = mutableSetOf<Int>()
+        val toSignal = mutableSetOf<Int>()
         val targetRoots = mutableSetOf(rootPid)
         var changed = true
         while (changed) {
             changed = false
             for ((p, ppid, pgSid) in allProcs) {
                 val (pgrp, session) = pgSid
-                if (p !in toKill && (ppid in targetRoots || pgrp in targetRoots || session in targetRoots)) {
-                    toKill.add(p)
+                if (p !in toSignal && (ppid in targetRoots || pgrp in targetRoots || session in targetRoots)) {
+                    toSignal.add(p)
                     targetRoots.add(p)
                     changed = true
                 }
             }
         }
-        for (child in toKill) {
+        for (child in toSignal) {
             // Explicit numeric validation: refuse to ever signal PID 0/1 or a
-            // negative value, even though `toKill` is already built solely
+            // negative value, even though `toSignal` is already built solely
             // from confirmed descendants of rootPid.
             if (child <= 1) continue
             val killBin = if (File("/system/bin/kill").exists()) "/system/bin/kill" else "kill"
             runCatching {
-                val k1 = Runtime.getRuntime().exec(arrayOf(killBin, "-9", "-$child"))
+                val k1 = Runtime.getRuntime().exec(arrayOf(killBin, "-$signal", "-$child"))
                 k1.waitFor(200, TimeUnit.MILLISECONDS)
             }
             runCatching {
-                val k2 = Runtime.getRuntime().exec(arrayOf(killBin, "-9", child.toString()))
+                val k2 = Runtime.getRuntime().exec(arrayOf(killBin, "-$signal", child.toString()))
                 k2.waitFor(200, TimeUnit.MILLISECONDS)
             }
-            runCatching { android.system.Os.kill(-child, android.system.OsConstants.SIGKILL) }
-            runCatching { android.system.Os.kill(child, android.system.OsConstants.SIGKILL) }
+            runCatching { android.system.Os.kill(-child, signal) }
+            runCatching { android.system.Os.kill(child, signal) }
         }
     }
 
