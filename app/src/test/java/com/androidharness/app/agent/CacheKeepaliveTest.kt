@@ -398,6 +398,44 @@ class CacheKeepaliveTest {
     }
 
     @Test
+    fun `new turn stop preserves why the idle period did not ping`() {
+        val now = 100 * 60_000L
+        // Gate-stopped idle period: the gate reason survives the
+        // overwriting new-user-turn stop instead of stop=newUserTurn
+        // standing alone after 46 silent minutes.
+        val gated = KeepaliveRecord(
+            sessionId = "s", state = "stopped", pingsSent = 0,
+            detail = "not eligible: context under 100k minimum",
+        )
+        assertEquals(
+            "not eligible: context under 100k minimum",
+            keepalivePriorDetail(gated, "new user turn", now))
+        // Scheduled but overdue with 0 pings: background work never
+        // ran, and that overdue trace is preserved with its age.
+        val overdue = KeepaliveRecord(
+            sessionId = "s", state = "scheduled", pingsSent = 0,
+            nextPingAt = now - 36 * 60_000L, detail = "waiting for idle interval",
+        )
+        val prior = keepalivePriorDetail(overdue, "new user turn", now)
+        assertTrue(prior, prior.contains("ping overdue 36m with 0 pings sent"))
+        // Nothing distinct to preserve stays empty; an existing prior
+        // trace is not erased by a repeat stop.
+        assertEquals("", keepalivePriorDetail(
+            gated.copy(detail = "new user turn"), "new user turn", now))
+        assertEquals("earlier gate", keepalivePriorDetail(
+            gated.copy(detail = "new user turn", priorDetail = "earlier gate"),
+            "new user turn", now))
+        // The preserved reason round-trips the durable record and the
+        // identity allowlist carries it beside keepaliveStop.
+        val restored = KeepaliveRecord.fromJson(
+            gated.copy(priorDetail = prior).toJson())!!
+        assertEquals(prior, restored.priorDetail)
+        val identity = CacheDiagnostics.sanitizeIdentityDetail(
+            "keepaliveStop=newUserTurn;keepalivePriorStop=pingOverdue36mWith0PingsSent")!!
+        assertTrue(identity, identity.contains("keepalivePriorStop=pingOverdue36mWith0PingsSent"))
+    }
+
+    @Test
     fun `stale duplicate stop is recoverable and plain stops are not`() {
         assertTrue(isRecoverableStaleStop(
             "ping failed, not retried: HTTP 400 duplicate item found"))

@@ -243,7 +243,10 @@ class CacheUsageTest {
         assertTrue(prefixChanged.contains("system section count changed (2->3;"))
         val compaction = cacheMissReason(low("compaction+msg[0](SYSTEM)+msgCount(3->2)"))!!
         assertTrue(compaction.contains("compacted into a summary"))
-        assertTrue(compaction.contains("history got shorter (3->2"))
+        assertTrue(compaction, compaction.contains("history got shorter at the fold (3->2)"))
+        assertTrue(compaction, compaction.contains(
+            "fold summary replaced the earlier history head at msg[0](SYSTEM)"))
+        assertTrue(compaction, compaction.contains("not the system prompt"))
         val toolsAppend = cacheMissReason(low("toolsAppend(4->7)+params"))!!
         assertTrue(toolsAppend.contains("appended to the tool list (4->7)"))
         assertTrue(toolsAppend.contains("request parameters changed"))
@@ -754,9 +757,22 @@ class CacheUsageTest {
             cacheClass = "compaction", firstDiff = "compactionWarm+system[1]")))
         // First main request after the fold: expected cold rebuild, no
         // compaction/cold/drop problem even against a huge warm prefix.
+        // The fold-shaped history change beside it (summary head +
+        // shrinking count) is the fold itself, not a second problem:
+        // counting it made the headline flag an expected rebuild.
         val postFold = row(360000, 13536).copy(
             cacheClass = "main", firstDiff = "compaction+msg[0](SYSTEM)+msgCount(297->12)")
-        assertEquals(listOf("history"), cacheProblemKinds(postFold, previousMainCached = 353000))
+        assertTrue(cacheProblemKinds(postFold, previousMainCached = 353000).isEmpty())
+        // A non-fold-shaped change beside a fold still flags: a user
+        // message rewrite or a growing count is not explained by it.
+        assertEquals(listOf("history"), cacheProblemKinds(row(360000, 13536).copy(
+            cacheClass = "main", firstDiff = "compaction+msg[3](USER)")))
+        assertEquals(listOf("history"), cacheProblemKinds(row(360000, 13536).copy(
+            cacheClass = "main", firstDiff = "compaction+msgCount(12->297)")))
+        // A history edit with no fold recorded always flags, including
+        // a history system message.
+        assertEquals(listOf("history"), cacheProblemKinds(row(360000, 13536).copy(
+            cacheClass = "main", firstDiff = "msg[0](SYSTEM)+msgCount(694->297)")))
         val postFoldOnly = row(360000, 0).copy(cacheClass = "main", firstDiff = "compaction")
         assertTrue(cacheProblemKinds(postFoldOnly, previousMainCached = 353000).isEmpty())
         assertTrue(cacheMissReason(postFoldOnly, force = true)!!
@@ -814,7 +830,7 @@ class CacheUsageTest {
         assertFalse(appendOnly, appendOnly.contains("points at provider"))
     }
 
-    @Test fun `dec 23 warm compaction healthy, folded request problem without restart or expiry blame`() {
+    @Test fun `dec 23 warm compaction and folded request both expected, no problem kinds`() {
         // Exact device evidence Dec 23, 2026 2:44 AM CST, appVersion 108.
         val warm = row(650300, 641012, model = "muse-ember-1.1").copy(
             firstDiff = "compactionWarm", cacheClass = "compaction")
@@ -835,21 +851,25 @@ class CacheUsageTest {
                 "keepaliveState=stopped;keepalivePings=0;keepaliveLastHit=0.0;" +
                 "keepaliveStop=newUserTurn;keepaliveChats=1")
         // Drop from 641,012 is explained by the local fold, not expiry.
-        // The fold itself is the expected cold rebuild, so only the
-        // recorded history mutation beside it is a problem kind; the
-        // compaction kind does not pile onto its own rebuild.
-        assertEquals(listOf("history"),
-            cacheProblemKinds(folded, previousMainCached = 641012))
-        val text = problemCacheCopyText(listOf(warm, folded))!!
-        assertTrue(text.contains("problems on 1 of 2 requests"))
-        assertFalse(text.contains("Request 1"))
-        assertTrue(text.contains("13,300 of 353,579 input tokens cached (3.76% this request)"))
-        assertTrue(text.contains("340,279 not cached: 340,279 uncached, 0 cache write"))
-        assertFalse(text.contains("restart or provider switch"))
-        assertFalse(text.contains("first request since restart"))
-        assertFalse(text.contains("provider expiry"))
-        assertTrue(text.contains("chars13330->14131"))
-        assertTrue(text.contains("keepalivePings=0"))
+        // The fold is the expected cold rebuild and its fold-shaped
+        // history change (summary head msg[0](SYSTEM), count
+        // 694->297) is the fold itself: no problem kinds at all, so
+        // the headline no longer counts an expected rebuild as a
+        // problem while its own detail says "not a cache failure".
+        assertTrue(cacheProblemKinds(folded, previousMainCached = 641012).isEmpty())
+        assertEquals(null, problemCacheCopyText(listOf(warm, folded)))
+        val reason = cacheMissReason(folded, force = true)!!
+        assertTrue(reason, reason.contains("expected cold rebuild"))
+        assertTrue(reason, reason.contains("not a cache failure"))
+        assertTrue(reason, reason.contains("history got shorter at the fold (694->297)"))
+        // msg[0](SYSTEM) is the summary head history message, not the
+        // system prompt: growth is named as expected at the fold and
+        // system=same is stated, resolving the apparent contradiction.
+        assertTrue(reason, reason.contains("13,330->14,131 chars (+801)"))
+        assertTrue(reason, reason.contains("expected at the fold"))
+        assertTrue(reason, reason.contains("system prompt itself is unchanged"))
+        assertFalse(reason.contains("restart or provider switch"))
+        assertFalse(reason.contains("provider expiry"))
     }
 
     @Test fun `unknown component, dedupe repair, cold keepalive, restart beside fold`() {
@@ -866,9 +886,10 @@ class CacheUsageTest {
         assertTrue(cacheProblemKinds(
             row(5000, 0).copy(cacheClass = "vision")).isEmpty())
         // A restart label beside a recorded fold does not add the
-        // restart kind on top of the expected cold rebuild.
-        assertEquals(listOf("history"), cacheProblemKinds(row(360000, 0).copy(
+        // restart kind on top of the expected cold rebuild, and the
+        // fold-shaped count shrink is not a history problem either.
+        assertTrue(cacheProblemKinds(row(360000, 0).copy(
             firstDiff = "firstRequestRestart+compaction+msgCount(694->297)",
-            cacheClass = "main"), previousMainCached = 641012))
+            cacheClass = "main"), previousMainCached = 641012).isEmpty())
     }
 }

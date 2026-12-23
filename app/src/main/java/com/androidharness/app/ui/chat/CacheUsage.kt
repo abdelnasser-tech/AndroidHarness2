@@ -367,6 +367,46 @@ private fun appendPhrase(added: String?, row: UsageEventEntity?): String {
     }
 }
 
+/**
+ * A msg[N](SYSTEM) change is a history system message (the fold
+ * summary head, harness context, a notice), not the system prompt:
+ * the prompt is the separate system component / identity field, and
+ * the two can legitimately read system=same beside msg[0](SYSTEM).
+ * Beside a recorded fold the summary head replacing the earlier head
+ * is the fold itself; name its recorded char growth as expected at
+ * the fold instead of reading as unexplained system growth.
+ */
+private fun msgChangePhrase(
+    component: String,
+    components: List<String>,
+    row: UsageEventEntity?,
+): String {
+    if (!component.endsWith("(SYSTEM)")) return "History changed at $component"
+    if ("compaction" !in components) {
+        return "History changed at $component (a history system message, " +
+            "not the system prompt)"
+    }
+    val mutation = row?.cacheIdentity?.let {
+        Regex("""msgMutation=(\d+):[a-zA-Z]+:chars(\d+)->(\d+):count\d+->\d+""")
+            .find(it)
+    }
+    val index = component.removePrefix("msg[").substringBefore(']')
+    val growth = mutation?.takeIf { it.groupValues[1] == index }?.let {
+        val before = it.groupValues[2].toLong()
+        val after = it.groupValues[3].toLong()
+        val delta = after - before
+        val signed = if (delta >= 0) "+${cacheTokenCount(delta)}"
+            else "-${cacheTokenCount(-delta)}"
+        "; the summary head is ${cacheTokenCount(before)}->" +
+            "${cacheTokenCount(after)} chars ($signed), expected at the fold"
+    }.orEmpty()
+    val prompt = if (row?.cacheIdentity?.contains("system=same") == true) {
+        "; the system prompt itself is unchanged (system=same)"
+    } else ""
+    return "The fold summary replaced the earlier history head at $component " +
+        "(a history system message, not the system prompt)$growth$prompt"
+}
+
 private fun componentPhrase(
     component: String,
     components: List<String>,
@@ -438,8 +478,12 @@ private fun componentPhrase(
             "Older images were evicted or stripped, rewriting early history"
         component.startsWith("imageEvict(") -> imageEvictionPhrase(component)
         component == "msgCount" ->
-            "History got shorter (compaction, shrink or edit)"
+            if ("compaction" in components) "History got shorter at the fold"
+            else "History got shorter (compaction, shrink or edit)"
         component.startsWith("msgCount(") -> when {
+            from != null && to != null && to.toInt() < from.toInt() &&
+                "compaction" in components ->
+                "History got shorter at the fold ($from->$to)"
             from != null && to != null && to.toInt() < from.toInt() ->
                 "History got shorter ($from->$to; compaction, shrink or edit)"
             from != null && to != null && to.toInt() > from.toInt() ->
@@ -469,8 +513,7 @@ private fun componentPhrase(
             else ->
                 "Only the new tail changed; the uncached share is the new tail and cache-block rounding"
         }
-        component.startsWith("msg[") ->
-            "History changed at $component"
+        component.startsWith("msg[") -> msgChangePhrase(component, components, row)
         component == "params" ->
             "Request parameters changed since the previous request (thinking, " +
                 "temperature, output limit, summary, routing or retention)"
@@ -580,6 +623,26 @@ internal fun cacheRequestDetailLine(row: UsageEventEntity): String? {
  * prefix unchanged, keep the restart kind. Returns stable kind ids,
  * empty for a healthy row.
  */
+/**
+ * True when [component] is the history change a recorded compaction
+ * fold itself makes: the summary head system message, or the message
+ * count shrinking. Anything else beside a fold (a user/tool message
+ * rewrite, a growing count) is not explained by the fold.
+ */
+private fun foldExplainsHistory(component: String, components: List<String>): Boolean {
+    if ("compaction" !in components) return false
+    return when {
+        component.startsWith("msg[") -> component.endsWith("(SYSTEM)")
+        component == "msgCount" -> true
+        component.startsWith("msgCount(") -> {
+            val counts = Regex("""msgCount\((\d+)->(\d+)\)""").matchEntire(component)
+            counts != null &&
+                counts.groupValues[2].toInt() < counts.groupValues[1].toInt()
+        }
+        else -> false
+    }
+}
+
 internal fun cacheProblemKinds(
     row: UsageEventEntity,
     previousMainCached: Long? = null,
@@ -662,8 +725,20 @@ internal fun cacheProblemKinds(
             // and invite restart/expiry blame for the cold rebuild.
             component in CacheDiagnostics.FIRST_REQUEST_LABELS ->
                 if ("compaction" !in components) kinds += "restart"
+            // Fold-shaped history change beside a recorded compaction
+            // is the fold itself, not a second problem: the summary
+            // head (msg[N](SYSTEM)) replacing the earlier head and
+            // the message count shrinking are exactly what a fold
+            // does, and the detail text already calls the rebuild
+            // expected. Counting "history" beside it made the
+            // headline flag an expected rebuild as a problem (Dec 23
+            // device row: compaction+msg[0](SYSTEM)+msgCount(694->297)
+            // at 3.76%). A non-system message change, or a count that
+            // grows, beside a fold is not fold-shaped and still flags;
+            // a history change with no fold recorded always flags.
             component.startsWith("msg[") || component == "msgCount" ||
-                component.startsWith("msgCount(") -> kinds += "history"
+                component.startsWith("msgCount(") ->
+                if (!foldExplainsHistory(component, components)) kinds += "history"
             // Unknown component: name it as unknown, never invent a
             // history change. responsesDedupe is a known no-op repair.
             component.startsWith("responsesDedupe") -> Unit

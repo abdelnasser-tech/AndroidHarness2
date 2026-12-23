@@ -490,6 +490,14 @@ internal data class KeepaliveRecord(
     val totalCostUsd: Double = 0.0,
     val nextPingAt: Long = 0L,
     val detail: String = "",
+    /**
+     * Why the previous idle period did not ping (gate stop, overdue
+     * schedule), preserved when a newer stop reason overwrites
+     * [detail]. A new user turn arriving after 46 silent minutes used
+     * to replace the gate/overdue trace with stop=newUserTurn alone,
+     * so the silence itself became unexplainable.
+     */
+    val priorDetail: String = "",
 ) {
     fun status(): CacheKeepaliveStatus = CacheKeepaliveStatus(
         state = state, sessionId = sessionId, model = model, pingsSent = pingsSent,
@@ -519,6 +527,7 @@ internal data class KeepaliveRecord(
         put("lastPingAt", lastPingAt); put("lastInputTokens", lastInputTokens)
         put("lastCachedTokens", lastCachedTokens); put("lastCostUsd", lastCostUsd)
         put("totalCostUsd", totalCostUsd); put("nextPingAt", nextPingAt); put("detail", detail)
+        put("priorDetail", priorDetail)
     }
     companion object {
         fun fromJson(o: org.json.JSONObject): KeepaliveRecord? {
@@ -547,7 +556,7 @@ internal data class KeepaliveRecord(
                 lastPingAt = o.optLong("lastPingAt"), lastInputTokens = o.optInt("lastInputTokens"),
                 lastCachedTokens = o.optInt("lastCachedTokens"), lastCostUsd = o.optDouble("lastCostUsd"),
                 totalCostUsd = o.optDouble("totalCostUsd"), nextPingAt = o.optLong("nextPingAt"),
-                detail = o.optString("detail"),
+                detail = o.optString("detail"), priorDetail = o.optString("priorDetail"),
             )
         }
     }
@@ -700,12 +709,16 @@ class CacheKeepaliveManager(
 
     fun cancel(reason: String = "cancelled", sessionId: String? = null) {
         val records = loadRecords()
+        val now = System.currentTimeMillis()
         if (sessionId == null) {
             WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
             records.keys.forEach { WorkManager.getInstance(context).cancelUniqueWork(workName(it)) }
             val updated = records.mapValues { (_, record) ->
                 if (record.state == "scheduled" || record.state == "pinging" || record.state == "queued") {
-                    record.copy(state = "stopped", nextPingAt = 0L, detail = reason)
+                    record.copy(
+                        state = "stopped", nextPingAt = 0L, detail = reason,
+                        priorDetail = keepalivePriorDetail(record, reason, now),
+                    )
                 } else record
             }
             saveRecords(updated)
@@ -714,7 +727,13 @@ class CacheKeepaliveManager(
             records[sessionId]?.let { record ->
                 // Always refresh the stop reason: a stale pre-update
                 // duplicate-item failure must not outlive a newer main turn.
-                records[sessionId] = record.copy(state = "stopped", nextPingAt = 0L, detail = reason)
+                // The reason the idle period before it did not ping
+                // (gate stop, overdue schedule) is preserved beside it
+                // instead of being overwritten by the new turn.
+                records[sessionId] = record.copy(
+                    state = "stopped", nextPingAt = 0L, detail = reason,
+                    priorDetail = keepalivePriorDetail(record, reason, now),
+                )
                 saveRecords(records)
             }
             promoteQueued()
@@ -729,12 +748,13 @@ class CacheKeepaliveManager(
         if (record == null) return "keepaliveState=none;keepaliveChats=$active;keepaliveCoveredNow=$active"
         val now = System.currentTimeMillis()
         fun ageMin(at: Long): Int = if (at > 0) ((now - at).coerceAtLeast(0L) / 60_000L).toInt() else -1
-        val stop = if (record.state == "scheduled" || record.state == "pinging") "none"
-        else record.detail.lowercase()
+        fun camel(text: String): String = text.lowercase()
             .replace(Regex("[^a-z0-9]+"), " ").trim().split(" ")
             .filter { it.isNotBlank() }
             .mapIndexed { index, word -> if (index == 0) word else word.replaceFirstChar { it.uppercase() } }
             .joinToString("").take(48).ifBlank { "none" }
+        val stop = if (record.state == "scheduled" || record.state == "pinging") "none"
+        else camel(record.detail)
         return listOf(
             "keepaliveState=${record.state}",
             "keepalivePings=${record.pingsSent}",
@@ -752,6 +772,9 @@ class CacheKeepaliveManager(
                 record.nextPingAt in 1 until now) ((now - record.nextPingAt) / 60_000L).toInt() else 0}",
             "keepaliveLastMainAgeMin=${ageMin(record.lastMainAt)}",
             "keepaliveStop=$stop",
+            // Why the idle period before this stop did not ping,
+            // preserved across the overwriting stop reason.
+            "keepalivePriorStop=${camel(record.priorDetail)}",
             // Current scheduled/pinging chats, not ping history. After a
             // stop for a new user turn this is 0 while pings/last hit
             // above still describe the finished idle period.
@@ -868,6 +891,8 @@ class CacheKeepaliveManager(
             contextTokens = inputTokens,
             nextPingAt = 0L,
             detail = reason,
+            priorDetail = prior?.let { keepalivePriorDetail(it, reason, now) }
+                ?: "",
         )
         saveRecords(records)
         promoteQueued()
@@ -1409,7 +1434,11 @@ class CacheKeepaliveManager(
         }
         WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
         existing?.let { record ->
-            records[sessionId] = record.copy(state = "stopped", nextPingAt = 0L, detail = reason)
+            records[sessionId] = record.copy(
+                state = "stopped", nextPingAt = 0L, detail = reason,
+                priorDetail = keepalivePriorDetail(
+                    record, reason, System.currentTimeMillis()),
+            )
             saveRecords(records)
         }
         promoteQueued()
@@ -1418,6 +1447,31 @@ class CacheKeepaliveManager(
     companion object {
         const val WORK_NAME = "meta-cache-keepalive"
     }
+}
+
+/**
+ * The trace of why the idle period before a stop did not ping,
+ * preserved when [newReason] overwrites the record detail: a gate
+ * stop's own reason, or a live schedule that was already overdue
+ * (background work never ran) / still waiting when the stop landed.
+ * Empty when there is nothing distinct to preserve.
+ */
+internal fun keepalivePriorDetail(
+    record: KeepaliveRecord,
+    newReason: String,
+    now: Long,
+): String {
+    val prior = when {
+        record.state == "stopped" -> record.detail
+        (record.state == "scheduled" || record.state == "queued" ||
+            record.state == "pinging") && record.nextPingAt in 1 until now ->
+            "ping overdue ${(now - record.nextPingAt) / 60_000L}m with " +
+                "${record.pingsSent} pings sent; ${record.detail}"
+        record.state == "scheduled" || record.state == "queued" ->
+            "ping was ${record.state}; ${record.detail}"
+        else -> record.detail
+    }.trim().trim(';').trim()
+    return if (prior.isBlank() || prior == newReason) record.priorDetail else prior
 }
 
 internal fun isRecoverableStaleStop(detail: String): Boolean {
