@@ -82,9 +82,7 @@ object ImageWorkspaceNotes {
         // Normalize any legacy attached-image note wording before
         // re-deriving: stacked old and new notes rewrite deep history
         // on restart. Desired notes are re-added once, at the end.
-        var text = m.text.replace(
-            Regex("""\n*\[Attached image [^\]]*\]"""), "",
-        ).replace(Regex("\n{3,}"), "\n\n").trimEnd('\n')
+        var text = m.text
         val notes = mutableListOf<String>()
         for (ref in refs) {
             val name = ref.caption?.takeIf { it.isNotBlank() }
@@ -108,6 +106,13 @@ object ImageWorkspaceNotes {
         else if (text.contains(SOME_UNAVAILABLE_NOTE)) {
             text = text.replace(SOME_UNAVAILABLE_NOTE, "").replace(Regex("\n{3,}"), "\n\n").trimEnd('\n')
         }
+        // Strip legacy attached-image notes that are not a current
+        // desired note, so old wording cannot stack with new wording.
+        val known = notes.toSet() + SOME_UNAVAILABLE_NOTE
+        text = Regex("""\n*\[Attached image [^\]]*\]""").replace(text) { match ->
+            val noteText = match.value.trimStart('\n')
+            if (noteText in known) match.value else ""
+        }.replace(Regex("\n{3,}"), "\n\n").trimEnd('\n')
         val fresh = notes.distinct().filterNot { text.contains(it) }
         if (fresh.isEmpty()) {
             if (text == m.text) m else m.copy(text = text)

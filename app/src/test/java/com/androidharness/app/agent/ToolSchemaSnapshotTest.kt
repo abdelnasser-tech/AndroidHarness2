@@ -151,8 +151,8 @@ class ToolSchemaSnapshotTest {
         // New tools append index lines; earlier index bytes are a prefix.
         assertTrue(grown.index.startsWith(first.index))
         assertTrue(grown.index.contains("- alarm_set: Does alarm_set things."))
-        // Newly appearing tools append as one name-sorted batch.
-        assertTrue(grown.index.trimEnd().endsWith("- ask_user: Does ask_user things."))
+        // ask_user attached, so only alarm_set joins the deferred index.
+        assertTrue(grown.index.trimEnd().endsWith("- alarm_set: Does alarm_set things."))
         assertEquals(
             listOf("git_diff", "git_log", "github_api", "alarm_set"),
             names(grown.deferred),

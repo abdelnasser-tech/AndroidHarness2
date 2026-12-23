@@ -286,6 +286,6 @@ class CachePrefixLoggerTest {
             sentAt = 2_000L)
         val detail = CachePrefixLogger.identityDetail(before, after, now = 2_000L)!!
         assertTrue(detail, detail.contains("history=changed"))
-        assertTrue(detail, detail.contains("msgMutation=0:textChanged:chars5->32:count2->4"))
+        assertTrue(detail, detail.contains("msgMutation=0:textChanged:chars5->33:count2->4"))
     }
 }

@@ -1014,10 +1014,11 @@ object CachePrefixLogger {
         }
         // Legacy snapshots have message hashes but no wire hashes; those
         // still prove append versus mutation exactly.
-        val previousHistory = previous?.wireMessageHashes?.takeIf { it.isNotEmpty() }
-            ?: previous?.messageHashes.orEmpty()
-        val currentHistory = current.wireMessageHashes.takeIf { it.isNotEmpty() }
-            ?: current.messageHashes
+        val useWire = previous?.wireMessageHashes?.isNotEmpty() == true &&
+            current.wireMessageHashes.isNotEmpty()
+        val previousHistory = if (useWire) previous!!.wireMessageHashes
+            else previous?.messageHashes.orEmpty()
+        val currentHistory = if (useWire) current.wireMessageHashes else current.messageHashes
         val history = when {
             previous == null || previousHistory.isEmpty() || currentHistory.isEmpty() -> "unknown"
             previousHistory == currentHistory -> "same"

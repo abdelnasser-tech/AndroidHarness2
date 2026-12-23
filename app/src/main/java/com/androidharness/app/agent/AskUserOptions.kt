@@ -157,7 +157,6 @@ internal object BoundedChoiceGuard {
             }
             if (firstOptionLine < 0) firstOptionLine = index
             var body = match.groupValues[2].trim()
-                .removePrefix("**").removeSuffix("**").trim()
             val recommended = recommendedMarker.containsMatchIn(body)
             body = recommendedMarker.replace(body, " ").replace(Regex("\\s+"), " ").trim()
             // Label and description split on a bold label, colon, or dash.
