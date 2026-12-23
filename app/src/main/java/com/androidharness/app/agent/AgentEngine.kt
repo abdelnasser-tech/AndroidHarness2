@@ -793,7 +793,8 @@ class AgentEngine(
                 budget.limit, requestOptions.maxOutputTokens,
                 budget.recovery.forceCompaction, { budget.recovery.scaled(it) },
                 learnedRatios[TextFileWrites.modelKey(config.id, config.model)],
-                estimateAnchor, TextFileWrites.modelKey(config.id, config.model))
+                estimateAnchor, TextFileWrites.modelKey(config.id, config.model),
+                AutoCompaction.cacheEconomics(config.baseUrl, config.model, budget.limit))
             // Images evict only under real pressure. With summaries
             // on, context pressure folds through compaction instead:
             // evicting at the boundary first would re-bill the suffix
@@ -1281,6 +1282,35 @@ class AgentEngine(
             }
             var failure = requestRound(allowRetries = !localChat && !managedFallback)
 
+            // Image-count rejection is not vision loss: the provider
+            // caps images per request (Meta 50), so evict the oldest
+            // half in one batch and retry with vision intact instead
+            // of stripping every image from early history and paying
+            // a vision-model description pass. Hygiene hard-cap
+            // eviction normally prevents this; it is the backstop for
+            // caps the policy table does not know.
+            if (!localChat && !responseStarted && failure != null &&
+                isImageCountError(failure) && working.any { it.imageData.isNotEmpty() }) {
+                val present = working.sumOf { it.imageData.size }
+                val shrunk = ContextHygiene.shrinkToolResults(working,
+                    maxChars = Int.MAX_VALUE,
+                    contextTokens = maxContextTokens,
+                    // Hygiene evicts to half the stated cap, so a cap
+                    // one below the present count lands near half.
+                    imagePressure = ContextHygiene.ImagePressure(
+                        hardMaxImages = (present - 1).coerceAtLeast(1)))
+                working.clear()
+                working.addAll(shrunk)
+                workingForProvider = providerMessages()
+                pendingPrefix = CachePrefixLogger.prepare(sessionId, requestSystemPrompt, tools,
+                    providerMessages(),
+                    identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
+                    changeLabel = "imageEvicted",
+                    hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
+                        config, requestOptions, requestSystemPrompt),
+                    identityInputs = requestIdentity(sessionId, config, requestOptions))
+                failure = requestRound(allowRetries = !managedFallback)
+            }
             // Dynamic vision degradation fallback: if provider rejected image input,
             // strip images from working history and retry without failing the turn.
             if (!localChat && !responseStarted && failure != null && isVisionError(failure) && working.any { it.imageData.isNotEmpty() }) {
@@ -2120,7 +2150,8 @@ class AgentEngine(
             working.drop(working.indexOfLast { it.role == Role.SYSTEM &&
                 it.text.startsWith(COMPACTION_PREFIX) } + 1)
                 .count { !it.ephemeral && it.role != Role.SYSTEM },
-            budget.recovery.forceCompaction) { budget.recovery.scaled(it) }
+            budget.recovery.forceCompaction, { budget.recovery.scaled(it) },
+            AutoCompaction.cacheEconomics(config.baseUrl, config.model, budget.limit))
         // Hysteresis: a compaction a few rounds ago already paid for a
         // summary and a cold prefix. Folding again in the same turn is
         // held off unless the provider rejected the request as too
@@ -5094,6 +5125,16 @@ Rules:
 
         fun isVisionError(error: String): Boolean =
             VISION_ERROR_REGEX.containsMatchIn(error)
+
+        private val IMAGE_COUNT_ERROR_REGEX = Regex(
+            "too many images|image limit|maximum (of )?[0-9]+ images|" +
+                "exceeds? (the )?(maximum )?(number of )?images|images? per request",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** Provider image-count cap rejection, distinct from vision loss. */
+        fun isImageCountError(error: String): Boolean =
+            IMAGE_COUNT_ERROR_REGEX.containsMatchIn(error)
     }
 }
 

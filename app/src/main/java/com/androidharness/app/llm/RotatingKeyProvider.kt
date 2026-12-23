@@ -55,7 +55,9 @@ class RotatingKeyProvider(
             else delegate.streamChat(config, config.effectiveApiKey(null), systemPrompt, messages, tools, options).collect { emit(it) }
             return@flow
         }
-        if (pool.rotate && enabled.size > 1 && PromptCachePolicy.isMeta(config.baseUrl)) {
+        if (pool.rotate && enabled.size > 1 &&
+            (PromptCachePolicy.isMeta(config.baseUrl) ||
+                PromptCachePolicy.isMetaMessages(config.baseUrl))) {
             // Cache isolation scope per key/team is undocumented at Meta;
             // rotating keys may split the prompt cache. Never disable
             // rotation silently, just make the risk visible in logcat.
