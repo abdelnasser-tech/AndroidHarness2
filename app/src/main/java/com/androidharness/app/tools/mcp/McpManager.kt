@@ -416,7 +416,7 @@ class McpManager(
 
     /** Everything this workspace can run: its servers, plugins, language servers and bin folders. */
     fun trustItems(workspace: WorkspaceFs, snapshot: com.androidharness.app.config.HarnessConfig = configuration(workspace)): List<TrustItem> =
-        WorkspaceTrust.items(workspaceConfigs(workspace, snapshot), snapshot)
+        WorkspaceTrust.items(workspaceConfigs(workspace, snapshot), snapshot, workspace.shellRoot)
 
     /** The trust mode and approvals saved for this workspace. */
     fun trustRecord(workspace: WorkspaceFs, snapshot: com.androidharness.app.config.HarnessConfig = configuration(workspace)): WorkspaceTrustRecord {
