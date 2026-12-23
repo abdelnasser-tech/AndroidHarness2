@@ -44,12 +44,22 @@ data class CacheDiagnostics(
         val paramsHash: String = "",
         val keyHash: String = "",
         val stripHash: String = "",
+        /**
+         * Hash of the safety identity actually sent (Meta
+         * safety_identifier, Anthropic metadata.user_id), or of the
+         * absent sentinel where the wire sends none. Empty only on
+         * legacy snapshots. Without this a changed per-install secret
+         * (keystore reset, credential-migration failure, per-process
+         * fallback) changed the wire while identity read all-same.
+         */
+        val safetyHash: String = "",
     ) {
         /** Only bounded lowercase hex survives; anything else reads as unknown. */
         fun sanitized(): RequestHashes = RequestHashes(
             paramsHash = paramsHash.takeIf { HASH.matches(it) }.orEmpty(),
             keyHash = keyHash.takeIf { HASH.matches(it) }.orEmpty(),
             stripHash = stripHash.takeIf { HASH.matches(it) }.orEmpty(),
+            safetyHash = safetyHash.takeIf { HASH.matches(it) }.orEmpty(),
         )
 
         companion object {
@@ -245,6 +255,8 @@ data class CacheDiagnostics(
             "system", "tools", "history", "tail", "images", "params", "routingKey",
             "strip", "wire", "endpoint", "model", "headers", "headersOrder", "safety",
             "keyIdentity",
+
+            "strip", "wire", "endpoint", "model", "headers", "keyIdentity", "safety",
             "retention", "idleMin", "lastMainAgeMin", "processAgeMin",
             "appVersion", "keepaliveState", "keepalivePings", "keepaliveLastAgeMin",
             "keepaliveLastHit", "keepaliveLastCost", "keepaliveNextMin",

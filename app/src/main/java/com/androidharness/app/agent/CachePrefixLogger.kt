@@ -131,6 +131,7 @@ object CachePrefixLogger {
         val paramsHash: String get() = requestHashes.paramsHash
         val keyHash: String get() = requestHashes.keyHash
         val stripHash: String get() = requestHashes.stripHash
+        val safetyHash: String get() = requestHashes.safetyHash
     }
 
     /**
@@ -233,7 +234,7 @@ object CachePrefixLogger {
             snap.messageHashes.take(2000).joinToString(","),
             snap.systemHash,
             snap.toolHashes.take(2000).joinToString(","),
-            listOf(snap.paramsHash, snap.keyHash, snap.stripHash).joinToString(","),
+            listOf(snap.paramsHash, snap.keyHash, snap.stripHash, snap.safetyHash).joinToString(","),
             listOf(
                 snap.sentAt.toString(), snap.appVersionCode.toString(), snap.tailHash,
                 snap.tailCount.toString(), snap.tailChars.toString(), snap.headersHash,
@@ -268,6 +269,7 @@ object CachePrefixLogger {
                 paramsHash = fields.getOrElse(0) { "" },
                 keyHash = fields.getOrElse(1) { "" },
                 stripHash = fields.getOrElse(2) { "" },
+                safetyHash = fields.getOrElse(3) { "" },
             ).sanitized()
         } else {
             CacheDiagnostics.RequestHashes()
@@ -911,7 +913,15 @@ object CachePrefixLogger {
         // Wire order, names included: diagnostic hash, see class doc.
         val toolHashes = tools.map { tool ->
             hash(buildString {
-                field(tool.name); field(tool.description); field(tool.parametersJson.toString())
+                field(tool.name); field(tool.description)
+                // The wire deep-sorts schema keys (CanonicalRequestOrder),
+                // so hash the sorted form: a reload that only permutes
+                // schema key order is the same wire bytes and must not
+                // read tools=changed.
+                field(
+                    com.androidharness.app.llm.CanonicalRequestOrder
+                        .deepSort(tool.parametersJson).toString(),
+                )
             })
         }
         val tail = messages.withIndex().filter { it.value.ephemeral }
@@ -1026,11 +1036,18 @@ object CachePrefixLogger {
             field(state?.format)
             field(state?.contentDigest)
             field(state?.items?.size?.toString())
-            state?.items?.forEach { field(hash(it.toString())) }
+            // Deep-sorted: replayed reasoning state re-parsed from the
+            // DB may permute object keys without changing semantics;
+            // hash the canonical form the wire comparison cares about.
+            state?.items?.forEach {
+                field(hash(com.androidharness.app.llm.CanonicalRequestOrder.deepSort(it).toString()))
+            }
             for (call in m.toolCalls) {
                 field(call.responseProviderId)
                 field(call.responseReasoning.size.toString())
-                call.responseReasoning.forEach { field(hash(it.toString())) }
+                call.responseReasoning.forEach {
+                    field(hash(com.androidharness.app.llm.CanonicalRequestOrder.deepSort(it).toString()))
+                }
             }
         })
     }
@@ -1140,6 +1157,7 @@ object CachePrefixLogger {
             "headersOrder=${state(previous?.headersOrderHash.orEmpty(), current.headersOrderHash)}",
             "safety=${state(previous?.safetyHash.orEmpty(), current.safetyHash)}",
             "keyIdentity=${state(previous?.keyIdentityHash.orEmpty(), current.keyIdentityHash)}",
+            "safety=${state(previous?.safetyHash.orEmpty(), current.safetyHash)}",
             "retention=$retention",
         )
         if (previous != null && previous.sentAt > 0L) {
@@ -1168,6 +1186,7 @@ object CachePrefixLogger {
         val routingChanged = listOf(
             state(previous?.keyHash.orEmpty(), current.keyHash),
             state(previous?.keyIdentityHash.orEmpty(), current.keyIdentityHash),
+            state(previous?.safetyHash.orEmpty(), current.safetyHash),
             if (previous == null || previous.stripLevel < 0 || current.stripLevel < 0) {
                 state(previous?.stripHash.orEmpty(), current.stripHash)
             } else if (previous.stripLevel == current.stripLevel) "same" else "changed",

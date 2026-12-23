@@ -399,5 +399,44 @@ class CachePrefixLoggerTest {
         assertTrue(legacyDetail, legacyDetail.contains("safety=unknown"))
         assertTrue(legacyDetail, legacyDetail.contains("headersOrder=unknown"))
         assertTrue(legacyDetail, legacyDetail.contains("divergenceClass=appendOnly"))
+
+    @Test fun `tool schema key permutation and safety rotation identity`() {
+        fun schemaTool(schema: String) = ToolSchema(
+            "shell", "desc", Json.parseToJsonElement(schema).jsonObject)
+        val a = CachePrefixLogger.snapshot(
+            "sys", listOf(schemaTool(
+                """{"type":"object","properties":{"zeta":{},"alpha":{}}}""")),
+            history(), identity = "id1",
+            hashes = CacheDiagnostics.RequestHashes(
+                "a".repeat(16), "b".repeat(16), "c".repeat(16), "d".repeat(16)))
+        val permuted = CachePrefixLogger.snapshot(
+            "sys", listOf(schemaTool(
+                """{"properties":{"alpha":{},"zeta":{}},"type":"object"}""")),
+            history(), identity = "id1",
+            hashes = CacheDiagnostics.RequestHashes(
+                "a".repeat(16), "b".repeat(16), "c".repeat(16), "d".repeat(16)))
+        // Wire deep-sorts schema keys, so the diagnostic hash must too.
+        assertEquals(a.toolsHash, permuted.toolsHash)
+        val same = CachePrefixLogger.identityDetail(a, permuted)!!
+        assertTrue(same, same.contains("tools=same"))
+        assertTrue(same, same.contains("safety=same"))
+        // Safety rotation beside an otherwise identical prefix is a
+        // proven routing-identity change, never appendOnly.
+        val rotated = permuted.copy(requestHashes = permuted.requestHashes.copy(
+            safetyHash = "e".repeat(16)))
+        val detail = CachePrefixLogger.identityDetail(a, rotated)!!
+        assertTrue(detail, detail.contains("safety=changed"))
+        assertTrue(detail, detail.contains("divergenceClass=routingChanged"))
+        // Safety hash survives the persisted snapshot round-trip, and
+        // a legacy row without it reads unknown, not same.
+        val decoded = CachePrefixLogger.decodePersisted(
+            CachePrefixLogger.encodePersisted("0123456789abcdef", a))!!.second
+        assertEquals("d".repeat(16), decoded.safetyHash)
+        val legacyRow = CachePrefixLogger.encodePersisted("0123456789abcdef", a)
+            .replace("," + "d".repeat(16) + "\t", "\t")
+        val legacy = CachePrefixLogger.decodePersisted(legacyRow)!!.second
+        assertEquals("", legacy.safetyHash)
+        val legacyDetail = CachePrefixLogger.identityDetail(legacy, a)!!
+        assertTrue(legacyDetail, legacyDetail.contains("safety=unknown"))
     }
 }
