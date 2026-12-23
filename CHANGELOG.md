@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.1-76 (versionCode 116)
 
 ### Fixed
 - **Long-press reliable anywhere on a message**: on 4.1-75 holding a long user bubble opened the dialog at some positions and did nothing at others. The user bubble (and sent-image gallery tiles) used combinedClickable, whose detector runs in the Main pointer pass where the list's scroll detector and child gestures can win depending on where the finger lands; both now use the same Initial-pass long-press observer as assistant messages, consuming nothing until the timeout passes inside touch slop (scroll drag still cancels, taps/ripple unchanged, release swallowed so no tap fires underneath). No new or renamed settings; no prompt, tool, schema, or cache-prefix change.
