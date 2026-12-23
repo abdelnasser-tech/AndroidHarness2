@@ -42,12 +42,17 @@ class WorldBookManagerTest {
     }
 
     @Test fun mergeImportWinsByIdAndKeepsCurrent() {
+        // Contents are sentences, not copies of the titles: a title that
+        // exactly restates the content opening ("New" / "new") is not a
+        // real name and merge would generate one instead (see
+        // WorldBookNameTest.titleMustNotCopyContentOpening). Valid short
+        // titles must survive merge exactly as authored.
         val current = WorldBook.parse("""{"version":2,"groups":[{"id":"a","name":"A","entries":[
-            {"id":"x","title":"Old","content":"old"},{"id":"y","title":"Keep","content":"keep"}]}]}""")
-        val imported = WorldBook.parse("""{"entries":[{"id":"x","title":"New","content":"new"}]}""")
+            {"id":"x","title":"Old","content":"old content"},{"id":"y","title":"Keep","content":"keep content"}]}]}""")
+        val imported = WorldBook.parse("""{"entries":[{"id":"x","title":"New","content":"new content"}]}""")
         val merged = WorldBook.merge(current, imported)
         assertEquals("New", merged.entries.first { it.id == "x" }.title)
-        assertTrue(merged.entries.any { it.id == "y" })
+        assertEquals("Keep", merged.entries.first { it.id == "y" }.title)
     }
 
     @Test fun fallbackResolutionAppWorkspaceThenGlobalSkills() {

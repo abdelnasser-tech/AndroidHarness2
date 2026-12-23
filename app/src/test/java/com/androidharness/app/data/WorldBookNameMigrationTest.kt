@@ -44,8 +44,9 @@ class WorldBookNameMigrationTest {
             Triple(screenshotTitle, screenshotContent, "Repo-First Coding"),
             Triple("CORE RULES DOCTRINE - ALWAYS ACTIVE (2026-11-11, user order)",
                 null, "Core Rules Doctrine"),
+            // Activation phrase stripped, then the full 8-word budget kept.
             Triple("Always active user order close the distance to Claude on app fork work",
-                "x", "Close the distance to Claude on app"),
+                "x", "Close the distance to Claude on app fork"),
             Triple("One two three four five six seven eight nine",
                 "x", "One two three four five six seven eight"),
             Triple("Coding rules (2026-11-11)", "x", "Coding rules"),
@@ -71,7 +72,13 @@ class WorldBookNameMigrationTest {
             Triple("12345", "# Dragon Hoard\n\nGold.", "Dragon"),
             Triple("", null, "Worldbook Entry"),
             Triple("   ", "", "Worldbook Entry"),
-            // Already a real name: returned exactly as authored.
+            // Already a real name: returned exactly as authored, even a
+            // one-word name that merely starts the first sentence.
+            Triple("New", "new content", "New"),
+            // But a title exactly restating the whole content opening
+            // is a copy, not a name, however short; nothing usable
+            // remains, so the generic fallback applies.
+            Triple("New", "new", "Worldbook Entry"),
             Triple("Mum's house rules", "x", "Mum's house rules"),
             Triple("Dragon (red) guards", "x", "Dragon (red) guards"),
         )
