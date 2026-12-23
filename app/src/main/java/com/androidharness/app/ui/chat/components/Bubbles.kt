@@ -9,6 +9,8 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -50,7 +52,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
@@ -375,47 +376,47 @@ internal fun RewindButton(
 private fun Modifier.messageLongPress(onLongPress: (() -> Unit)?): Modifier =
     if (onLongPress == null) this else this.then(
         Modifier.pointerInput(onLongPress) {
-            awaitPointerEventScope {
+            // awaitEachGesture, not awaitPointerEventScope: the latter is a
+            // restricted suspending scope and rejects withTimeoutOrNull
+            // (run 51456548147). Same shape as MessageComposer's hold
+            // detector, which compiles.
+            awaitEachGesture {
+                val down = awaitFirstDown(
+                    requireUnconsumed = false,
+                    pass = PointerEventPass.Initial,
+                )
+                val deadline = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
+                var cancelled = false
+                var fired = false
                 while (true) {
-                    val down = awaitPointerEvent(PointerEventPass.Initial)
-                        .changes.firstOrNull { it.changedToDown() } ?: continue
-                    // Deadline loop (same shape as MessageComposer's hold
-                    // detector): AwaitPointerEventScope is a restricted
-                    // suspending scope, so the timeout wraps a single
-                    // awaitPointerEvent call, never a whole loop.
-                    val deadline = down.uptimeMillis + viewConfiguration.longPressTimeoutMillis
-                    var cancelled = false
-                    var fired = false
-                    while (true) {
-                        val remaining = deadline - android.os.SystemClock.uptimeMillis()
-                        if (remaining <= 0L) {
-                            fired = true
-                            break
-                        }
-                        val event = kotlinx.coroutines.withTimeoutOrNull(remaining) {
-                            awaitPointerEvent(PointerEventPass.Initial)
-                        }
-                        if (event == null) {
-                            fired = true
-                            break
-                        }
-                        val change = event.changes.firstOrNull { it.id == down.id }
-                        if (change == null || !change.pressed ||
-                            (change.position - down.position).getDistance() > viewConfiguration.touchSlop
-                        ) {
-                            cancelled = true
-                            break
-                        }
+                    val remaining = deadline - android.os.SystemClock.uptimeMillis()
+                    if (remaining <= 0L) {
+                        fired = true
+                        break
                     }
-                    if (fired && !cancelled) {
-                        onLongPress()
-                        // Swallow the rest of this gesture so the release
-                        // does not also tap a link or button underneath.
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            event.changes.forEach { it.consume() }
-                            if (event.changes.all { !it.pressed }) break
-                        }
+                    val event = kotlinx.coroutines.withTimeoutOrNull(remaining) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                    }
+                    if (event == null) {
+                        fired = true
+                        break
+                    }
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                    if (change == null || !change.pressed ||
+                        (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                    ) {
+                        cancelled = true
+                        break
+                    }
+                }
+                if (fired && !cancelled) {
+                    onLongPress()
+                    // Swallow the rest of this gesture so the release
+                    // does not also tap a link or button underneath.
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        event.changes.forEach { it.consume() }
+                        if (event.changes.all { !it.pressed }) break
                     }
                 }
             }
