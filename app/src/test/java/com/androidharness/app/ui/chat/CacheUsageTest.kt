@@ -465,7 +465,7 @@ class CacheUsageTest {
         val lowRestart = row(300000, 4084).copy(
             firstDiff = "firstRequestRestart+append(+2)", cacheClass = "main")
         assertEquals(listOf("restart"), cacheProblemKinds(lowRestart))
-        assertTrue(cacheMissReason(lowRestart)!!.contains("provider expiry or cold routing is possible"))
+        assertTrue(cacheMissReason(lowRestart)!!.contains("provider-side expiry or routing is possible"))
         assertTrue(cacheMissReason(lowRestart)!!.contains("identity proof"))
         val lowSwitch = row(300000, 4084).copy(
             firstDiff = "firstRequestProviderSwitch+append(+2)", cacheClass = "main")

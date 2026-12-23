@@ -378,7 +378,7 @@ class FrozenSystemCacheTest {
         // Legacy 7-column row: exact prefix hashes, unknown request
         // hashes, so the first hashed request invents no params, key,
         // or strip change against it.
-        val legacyLine = line.substringBeforeLast("\t")
+        val legacyLine = line.split("\t").take(7).joinToString("\t")
         assertEquals(7, legacyLine.split("\t").size)
         val legacy = CachePrefixLogger.decodePersisted(legacyLine)!!.second
         assertEquals(CacheDiagnostics.RequestHashes(), legacy.requestHashes)
