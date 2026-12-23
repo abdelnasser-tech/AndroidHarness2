@@ -423,7 +423,7 @@ object ModelsDev {
                     ?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull }
                     ?.takeIf { it.isNotEmpty() }
                 val output = obj["limit"]?.jsonObject?.get("output")?.jsonPrimitive?.intOrNull?.takeIf { it > 0 }
-                models[modelId] = Entry(reasoning, effort, budget, budgetMax, toggle, ctx, cost, cachePrices, tools, images, output, budgetMin, audio, files, outputModalities)
+                models[modelId] = Entry(reasoning, effort, budget, budgetMax, toggle, ctx, cost, cachePrices, tools, images, output, audio, files, outputModalities, budgetMin)
             }
             entriesMap[providerId] = models
             providersList += ProviderInfo(

@@ -200,6 +200,26 @@ internal object StreamRetrier {
         firstOutputWindow(stallTimeoutMs, resolvedThinking(options, config), config)
 
     /**
+     * Shorter proven-stall windows for the one exact-prefix recovery retry.
+     * Healthy Ember streams run hundreds of tokens per second and provider
+     * heartbeat or comment lines reset the wire watchdog, so 75 seconds with
+     * no wire event after output, or 180 seconds before a first reasoning
+     * event, is far outside normal. A lower user setting always wins. Never,
+     * self-hosted, local, and managed-fallback routes pass enabled=false and
+     * keep their existing windows with no automatic stall recovery.
+     */
+    fun recoveryWindows(
+        userStallMs: Long,
+        firstOutputMs: Long,
+        thinking: Boolean,
+        enabled: Boolean,
+    ): Pair<Long, Long> {
+        if (!enabled || userStallMs >= NO_STALL_LIMIT_MS / 2) return firstOutputMs to userStallMs
+        val firstCap = if (thinking) 180_000L else 90_000L
+        return minOf(firstOutputMs, firstCap) to minOf(userStallMs, 75_000L)
+    }
+
+    /**
      * The reasoning work this request may actually cause. Always-on models
      * turn an Off selection into a real level, so that wins. Models with no
      * reasoning control get the plain window. Unknown or self-managed models
