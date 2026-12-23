@@ -2563,10 +2563,13 @@ class ChatViewModel(
      */
     fun deleteFromMessage(message: ChatMessage) {
         val sid = sessionId ?: return
-        if (_state.value.busy || startingRun || message.role != Role.USER || message.id == null) return
-        if (com.androidharness.app.core.ChatTurnActions
-                .deleteFromPlan(_state.value.messages, message.id) == null &&
-            _state.value.messages.any { it.id == message.id }) return
+        if (_state.value.busy || startingRun || message.id == null ||
+            (message.role != Role.USER && message.role != Role.ASSISTANT)) return
+        val plan = if (message.role == Role.USER)
+            com.androidharness.app.core.ChatTurnActions.deleteFromPlan(_state.value.messages, message.id)
+        else
+            com.androidharness.app.core.ChatTurnActions.assistantDeleteFromPlan(_state.value.messages, message.id)
+        if (plan == null && _state.value.messages.any { it.id == message.id }) return
         viewModelScope.launch {
             try {
                 val fs = c.workspace.forSession(sid)

@@ -515,6 +515,7 @@
     <string name="ui_use_default_models">"使用預設值 · %1$s 個模型"</string>
     <string name="ui_use_default_no_chain">"使用預設值 · 無備用鏈"</string>
     <string name="ui_your_message">"你的訊息"</string>
+    <string name="ui_assistant_message">"Assistant message"</string>
     <string name="ui_copy">"複製"</string>
     <string name="ui_edit_message">"編輯訊息"</string>
     <string name="ui_retry_this_message">"重試此訊息？"</string>
