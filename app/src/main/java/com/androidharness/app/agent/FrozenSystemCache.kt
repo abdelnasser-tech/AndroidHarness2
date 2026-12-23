@@ -347,6 +347,93 @@ class FrozenSystemCache(
     private fun generationCurrentLocked(sessionId: String, expected: Pair<Long, Long>): Boolean =
         globalGeneration == expected.first && (generations[sessionId] ?: 0L) == expected.second
 
+    // First-served text per session and pin key (always-active ephemeral
+    // worldbook insertions). Those insertions sit at a fixed anchor
+    // inside history, so a heading rename or content edit changing
+    // their bytes rewrites the sent prefix from the anchor on. Pinning
+    // first-served bytes gives them the same deferral the frozen
+    // system prompt gets from volatile-input blanking: existing chats
+    // keep exact bytes, new chats pin the current text. A changed pin
+    // key (different entry set, target, or depth) is a different
+    // insertion and pins fresh.
+    private val pins = object :
+        LinkedHashMap<String, LinkedHashMap<String, String>>(16, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, LinkedHashMap<String, String>>,
+        ) = size > maxSessions
+    }
+
+    private fun pinFile(root: File, sessionId: String, key: String): File =
+        File(sessionDir(root, sessionId), "pin-${sha256(key)}.frozen")
+
+    /**
+     * First text served for [key] in [sessionId] wins, in memory and
+     * (when [dir] is set) on disk across process death, so a rename
+     * landing while a chat is warm never changes bytes already sent
+     * at a history anchor. Session deletion ([invalidate]) drops pins
+     * with the rest of the session snapshots.
+     */
+    suspend fun pinText(sessionId: String, key: String, text: String): String {
+        synchronized(lock) { pins[sessionId]?.get(key)?.let { return it } }
+        val root = dir
+        if (root != null) {
+            val fromDisk = withContext(Dispatchers.IO) {
+                readDiskFile(pinFile(root, sessionId, key))
+            }
+            if (fromDisk != null) {
+                synchronized(lock) {
+                    val byKey = pins.getOrPut(sessionId) { LinkedHashMap() }
+                    byKey[key]?.let { return it }
+                    byKey[key] = fromDisk
+                    trimPins(byKey)
+                }
+                return fromDisk
+            }
+        }
+        val winner = synchronized(lock) {
+            val byKey = pins.getOrPut(sessionId) { LinkedHashMap() }
+            byKey[key]?.let { return@synchronized it }
+            byKey[key] = text
+            trimPins(byKey)
+            text
+        }
+        if (winner === text && root != null &&
+            text.toByteArray(Charsets.UTF_8).size.toLong() <= maxEntryBytes
+        ) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val session = sessionDir(root, sessionId)
+                    session.mkdirs()
+                    val target = pinFile(root, sessionId, key)
+                    if (!target.isFile) {
+                        val payload = text.toByteArray(Charsets.UTF_8)
+                        val tmp = File(session, "${target.name}.tmp-${System.nanoTime()}")
+                        try {
+                            FileOutputStream(tmp).use { out ->
+                                out.write(
+                                    "$FORMAT ${payload.size} ${sha256(payload)}\n"
+                                        .toByteArray(Charsets.US_ASCII))
+                                out.write(payload)
+                                out.flush()
+                                out.fd.sync()
+                            }
+                            if (!tmp.renameTo(target)) tmp.delete()
+                        } finally {
+                            tmp.delete()
+                        }
+                    }
+                }
+            }
+        }
+        return winner
+    }
+
+    private fun trimPins(byKey: LinkedHashMap<String, String>) {
+        while (byKey.size > maxEntriesPerSession) {
+            byKey.remove(byKey.keys.first())
+        }
+    }
+
     private fun trimMemory(byKey: LinkedHashMap<String, String>) {
         while (byKey.size > maxEntriesPerSession) {
             byKey.remove(byKey.keys.first())
@@ -358,6 +445,7 @@ class FrozenSystemCache(
         synchronized(lock) {
             entries.remove(sessionId)
             pinned.remove(sessionId)
+            pins.remove(sessionId)
             generations[sessionId] = (generations[sessionId] ?: 0L) + 1
         }
         dir?.let { runCatching { sessionDir(it, sessionId).deleteRecursively() } }
@@ -368,6 +456,7 @@ class FrozenSystemCache(
         synchronized(lock) {
             if (entries.containsKey(toId)) return false
             entries[fromId]?.let { entries[toId] = LinkedHashMap(it) }
+            pins[fromId]?.let { pins[toId] = LinkedHashMap(it) }
         }
         val root = dir ?: return entries.containsKey(toId)
         return runCatching {
@@ -376,7 +465,8 @@ class FrozenSystemCache(
             if (!from.isDirectory || to.exists()) return@runCatching entries.containsKey(toId)
             to.mkdirs()
             var copied = false
-            from.listFiles()?.filter { ENTRY_NAME.matches(it.name) || it.name.startsWith("last-used") }
+            from.listFiles()?.filter { ENTRY_NAME.matches(it.name) ||
+                it.name.startsWith("last-used") || it.name.startsWith("pin-") }
                 ?.forEach { src ->
                     val dst = File(to, src.name)
                     if (!dst.exists()) { src.copyTo(dst); copied = true }
@@ -390,6 +480,7 @@ class FrozenSystemCache(
         synchronized(lock) {
             entries.clear()
             pinned.clear()
+            pins.clear()
             generations.clear()
             globalGeneration++
         }
@@ -580,7 +671,9 @@ class FrozenSystemCache(
             victim.delete()
         }
         sessionDirs(root).forEach { session ->
-            if (entryFiles(session).isEmpty() && session != keep.parentFile) session.delete()
+            if (entryFiles(session).isEmpty() && session != keep.parentFile &&
+                session.listFiles()?.none { it.name.startsWith("pin-") } != false
+            ) session.delete()
         }
     }
 

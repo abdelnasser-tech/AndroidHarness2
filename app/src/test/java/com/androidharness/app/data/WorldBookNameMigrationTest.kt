@@ -729,4 +729,53 @@ class WorldBookNameMigrationTest {
         assertEquals(text, file.readText())
         assertTrue(dir.listFiles().orEmpty().none { it.name.contains("backup") })
     }
+
+    @Test fun migrationPreservesOrderAndNeverOscillates() {
+        // Cache: renaming must not reorder injection (a reorder busts
+        // the prefix even with identical content), a second migration
+        // must be a no-op, and re-importing either the renamed book
+        // or the original poor book must land on the same names.
+        fun always(id: String, title: String, groupId: String, content: String) =
+            WorldBook.Entry(
+                id = id, title = title, keywords = listOf("dragon"),
+                always = true, content = content, groupId = groupId,
+                groupPath = groupId,
+                injectionTarget = WorldBook.InjectionTarget.SYSTEM,
+            )
+        val book = WorldBook.Book(
+            groups = listOf(
+                WorldBook.Group("g-zebra", "Zebra"),
+                WorldBook.Group("g-alpha", "Alpha"),
+            ),
+            entries = listOf(
+                always("e1", screenshotTitle, "g-zebra", screenshotContent),
+                always("e2", "CORE RULES DOCTRINE - ALWAYS ACTIVE (2026-11-11, user order)",
+                    "g-alpha", "Core rules body."),
+                // Identical duplicate of e2: suffixes, never reorders.
+                always("e3", "CORE RULES DOCTRINE - ALWAYS ACTIVE (2026-11-11, user order)",
+                    "g-alpha", "Core rules body."),
+                always("e4", "Dragon Hoard", "g-zebra", "Guards gold."),
+            ),
+        )
+        val frozenIds = { b: WorldBook.Book ->
+            val text = WorldBook.match(b, "dragon").frozenAppend
+            listOf("e1", "e2", "e3", "e4")
+                .sortedBy { text.indexOf("(id=$it)") }
+        }
+        val orderBefore = frozenIds(book)
+        val migrated = WorldBook.migrateNames(book)
+        assertEquals(book.groups.map { it.id }, migrated.groups.map { it.id })
+        assertEquals(book.entries.map { it.id }, migrated.entries.map { it.id })
+        assertEquals(orderBefore, frozenIds(migrated))
+        // One batched migration, then stable forever.
+        assertEquals(migrated, WorldBook.migrateNames(migrated))
+        val titles = migrated.entries.associate { it.id to it.title }
+        assertEquals(titles,
+            WorldBook.merge(migrated, migrated).entries.associate { it.id to it.title })
+        assertEquals(titles,
+            WorldBook.merge(migrated, book).entries.associate { it.id to it.title })
+        assertEquals(titles,
+            WorldBook.migrateNames(WorldBook.parse(WorldBook.serialize(migrated)))
+                .entries.associate { it.id to it.title })
+    }
 }

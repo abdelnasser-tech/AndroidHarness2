@@ -24,6 +24,7 @@ class FrozenSystemCacheTest {
         conversationHash: String = "b",
         isChat: Boolean = false,
         templateVersion: String = "",
+        worldBookSystemHash: String = "",
     ) = SystemKeyInputs(
         isChat = isChat,
         cavemanInstalled = false, cavemanIntensity = "OFF", cavemanWenyan = false,
@@ -33,6 +34,7 @@ class FrozenSystemCacheTest {
         imageFrequency = "DEFAULT", conversationHash = conversationHash,
         settingsHash = settingsHash, agentContextEnabled = true,
         bodiesHash = bodiesHash,
+        worldBookSystemHash = worldBookSystemHash,
         templateVersion = templateVersion,
     )
 
@@ -653,5 +655,62 @@ class FrozenSystemCacheTest {
         assertEquals(before, CachePrefixLogger.persistedMain(session))
         CachePrefixLogger.clearSession(session)
         CachePrefixLogger.resetMemoryForTest()
+    }
+
+    @Test
+    fun `worldbook rename defers in existing chat and adopts in new chat`() = runBlocking {
+        // A load/import rename of always-active system entries changes
+        // only worldBookSystemHash (volatile): the existing chat keeps
+        // byte-identical frozen bytes in-process and across restart,
+        // a new chat builds with the renamed heading, and an
+        // intentional input change adopts it once, batched.
+        val dir = Files.createTempDirectory("frozen-worldbook-rename").toFile()
+        val cache = FrozenSystemCache(dir)
+        var builds = 0
+        assertEquals("## High Priority\nbody",
+            cache.getOrBuild("s1", inputs(worldBookSystemHash = "old")) {
+                builds++; "## High Priority\nbody" })
+        assertEquals("## High Priority\nbody",
+            cache.getOrBuild("s1", inputs(worldBookSystemHash = "renamed")) {
+                builds++; "## Look Up Reference Data First\nbody" })
+        assertEquals(1, builds)
+        val restarted = FrozenSystemCache(dir)
+        assertEquals("## High Priority\nbody",
+            restarted.getOrBuild("s1", inputs(worldBookSystemHash = "renamed")) {
+                builds++; "## Look Up Reference Data First\nbody" })
+        assertEquals(1, builds)
+        assertEquals("## Look Up Reference Data First\nbody",
+            restarted.getOrBuild("s2", inputs(worldBookSystemHash = "renamed")) {
+                builds++; "## Look Up Reference Data First\nbody" })
+        assertEquals("## Look Up Reference Data First\nbody",
+            restarted.getOrBuild("s1",
+                inputs(worldBookSystemHash = "renamed", pinned = "x")) {
+                builds++; "## Look Up Reference Data First\nbody" })
+    }
+
+    @Test
+    fun `pinned ephemeral text first wins across restart copy and invalidate`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-pin").toFile()
+        val cache = FrozenSystemCache(dir)
+        val key = "wb-ephemeral|ASSISTANT|1|entry-a"
+        assertEquals("## High Priority\nbody", cache.pinText("s1", key, "## High Priority\nbody"))
+        // Rename lands mid-chat: anchored bytes do not change.
+        assertEquals("## High Priority\nbody",
+            cache.pinText("s1", key, "## Look Up Reference Data First\nbody"))
+        // A different entry set is a different insertion and pins fresh.
+        assertEquals("other", cache.pinText("s1", "wb-ephemeral|ASSISTANT|1|entry-b", "other"))
+        // New chat pins current text.
+        assertEquals("## Look Up Reference Data First\nbody",
+            cache.pinText("s2", key, "## Look Up Reference Data First\nbody"))
+        // Restart: persisted pin wins over renamed text.
+        val restarted = FrozenSystemCache(dir)
+        assertEquals("## High Priority\nbody",
+            restarted.pinText("s1", key, "## Look Up Reference Data First\nbody"))
+        // Fork/copy clones pins; session deletion drops them.
+        assertTrue(restarted.copySession("s1", "s3"))
+        assertEquals("## High Priority\nbody",
+            FrozenSystemCache(dir).pinText("s3", key, "renamed"))
+        restarted.invalidate("s1")
+        assertEquals("renamed", restarted.pinText("s1", key, "renamed"))
     }
 }
