@@ -146,7 +146,7 @@ class CacheKeepaliveTest {
         assertEquals(0.00080026, economics.cachedPingCostUsd, 1e-8)
         assertEquals(0.02720870, economics.coldMissExtraUsd, 1e-8)
         assertEquals(0.00000035, economics.maxOutputCostUsd, 1e-12)
-        assertEquals(0.02800901, economics.coldPingCostUsd, 1e-8)
+        assertEquals(0.02800931, economics.coldPingCostUsd, 1e-8)
         // Accepted tail risk, named: 16 cached pings then an
         // eviction cold ping totals ~1.53x the extra. Bounding that
         // worst case collapsed coverage to one ping and lost more
@@ -245,9 +245,12 @@ class CacheKeepaliveTest {
             },
         )
         assertNull(keepalive["tool_choice"])
-        // Ping generation is minimal: one output token, no effort.
+        // Ping generation is minimal: one output token, minimal
+        // effort. Ember cannot turn reasoning off ("none" is a 400
+        // and omitting effort inherits the server-side max), so an
+        // explicit Off resolves to minimal, the cheapest accepted.
         assertEquals("1", keepalive["max_tokens"]!!.jsonPrimitive.content)
-        assertTrue(keepalive["reasoning_effort"]?.jsonPrimitive?.content in listOf(null, "none"))
+        assertEquals("minimal", keepalive["reasoning_effort"]!!.jsonPrimitive.content)
     }
 
     @Test

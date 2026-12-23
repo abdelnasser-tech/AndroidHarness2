@@ -126,12 +126,15 @@ object CachePrefixLogger {
         /** Bounded per-message shape: role,textChars,imageRefs,imageData,toolCalls. */
         val messageMeta: List<String> = emptyList(),
         val prefixFloorChars: Int = 0,
-        /** Hash of sent header order / safety identifier; empty = legacy unknown. */
+        /** Hash of sent header order; empty = legacy unknown. */
         val headersOrderHash: String = "",
-        val safetyHash: String = "",
         /** 1 metadata.user_id sent, 0 not sent, -1 legacy unknown. */
         val metadataUserIdSent: Int = -1,
     ) {
+        // Single source of truth: requestHashes. A separate
+        // constructor field let copy(requestHashes = ...) rotate
+        // safety invisibly to identityDetail.
+        val safetyHash: String get() = requestHashes.safetyHash
         val paramsHash: String get() = requestHashes.paramsHash
         val keyHash: String get() = requestHashes.keyHash
         val stripHash: String get() = requestHashes.stripHash
@@ -296,7 +299,15 @@ object CachePrefixLogger {
             identityHash = parts[1],
             systemHash = parts[5],
             toolHashes = parts[6].split(",").filter { it.isNotBlank() }.take(2000),
-            requestHashes = hashes,
+            // Column 13 carries the identity-input safety hash; rows
+            // written before it (or with it blank) fall back to the
+            // request-hashes safety hash in column 8, which is the
+            // same value from diagnosticHashes.
+            requestHashes = if (hashes.safetyHash.isNotEmpty()) hashes else hashes.copy(
+                safetyHash = if (parts.size >= 13) {
+                    parts[12].split(",").getOrNull(1)
+                        ?.takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty()
+                } else ""),
             sentAt = metaLong(0),
             appVersionCode = metaInt(1),
             tailHash = metaHash(2),
@@ -323,14 +334,6 @@ object CachePrefixLogger {
                 parts[12].split(",").getOrNull(0)
                     ?.takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty()
             } else "",
-            // Column 13 carries the identity-input safety hash; rows
-            // written before it (or with it blank) fall back to the
-            // request-hashes safety hash in column 8, which is the
-            // same value from diagnosticHashes.
-            safetyHash = (if (parts.size >= 13) {
-                parts[12].split(",").getOrNull(1)
-                    ?.takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty()
-            } else "").ifEmpty { hashes.safetyHash },
             metadataUserIdSent = if (parts.size >= 13) {
                 parts[12].split(",").getOrNull(2)?.toIntOrNull()
                     ?.takeIf { it in -1..1 } ?: -1
@@ -952,7 +955,15 @@ object CachePrefixLogger {
             toolHashes = toolHashes,
             // Bounded hex only: a caller that handed over a raw key or
             // session id by mistake stores unknown, never the raw value.
-            requestHashes = hashes.sanitized(),
+            // Identity-input safety hash wins; diagnosticHashes
+            // carries the same value, so a caller that supplied
+            // only hashes still proves safety same/changed.
+            requestHashes = hashes.sanitized().let { sanitized ->
+                val identitySafety = identityInputs.safetyHash
+                    .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }
+                if (identitySafety != null) sanitized.copy(safetyHash = identitySafety)
+                else sanitized
+            },
             evictedImageKeys = ContextHygiene.evictedImageKeys(messages).toList(),
             sentAt = sentAt,
             appVersionCode = appVersionCode,
@@ -987,12 +998,6 @@ object CachePrefixLogger {
                 tools.sumOf { it.name.length + it.description.length + it.parametersJson.toString().length },
             headersOrderHash = identityInputs.headersOrderHash
                 .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty(),
-            // Identity-input hash wins; diagnosticHashes carries the
-            // same value, so a caller that supplied only hashes still
-            // proves safety same/changed instead of reading unknown.
-            safetyHash = identityInputs.safetyHash
-                .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }
-                ?: hashes.sanitized().safetyHash,
             metadataUserIdSent = when (identityInputs.metadataUserIdSent) {
                 true -> 1
                 false -> 0
