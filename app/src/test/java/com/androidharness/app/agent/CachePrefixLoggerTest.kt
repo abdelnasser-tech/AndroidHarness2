@@ -440,3 +440,4 @@ class CachePrefixLoggerTest {
         assertTrue(legacyDetail, legacyDetail.contains("safety=unknown"))
     }
 }
+}

@@ -208,7 +208,7 @@ class AutoCompactionTest {
         // the firing estimate so the post target is near 205K.
         val settings = SummarySettings(enabled = true, tokenThreshold = 0.75f,
             byMessageCount = true, messageCountThreshold = 25)
-        val d = AutoCompaction.decide(settings, 411_000, 1_000_000, 32_768, 25, false) { it }
+        val d = AutoCompaction.decide(settings, 411_000, 1_000_000, 32_768, 25, false, scale = { it })
         assertEquals(750_000, d.threshold)
         assertEquals(411_000, d.retainBasisTokens)
         // Half the firing estimate minus overhead would be 181K;
@@ -216,7 +216,7 @@ class AutoCompactionTest {
         assertEquals(AutoCompaction.MAX_RETAINED_TAIL_TOKENS,
             AutoCompaction.retainedBudgetTokens(d.retainBasisTokens, 20_000, 4_500))
         // A ratio triggered fold keeps the threshold as its basis.
-        val d2 = AutoCompaction.decide(settings, 800_000, 1_000_000, 32_768, 0, false) { it }
+        val d2 = AutoCompaction.decide(settings, 800_000, 1_000_000, 32_768, 0, false, scale = { it })
         assertTrue(d2.needsCompaction)
         assertEquals(750_000, d2.retainBasisTokens)
     }
