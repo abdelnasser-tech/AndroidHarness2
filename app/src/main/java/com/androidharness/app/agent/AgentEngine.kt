@@ -433,7 +433,13 @@ class AgentEngine(
         headersHash = com.androidharness.app.llm.PromptCachePolicy.headersHash(config),
         retentionSent = com.androidharness.app.llm.PromptCachePolicy.retentionSent(config, options),
         stripLevel = com.androidharness.app.llm.PromptCachePolicy.effectiveCacheStrip(config, options),
-        extraDetail = runCatching { cacheKeepaliveDiagnostic?.invoke(sessionId) }.getOrNull(),
+        extraDetail = listOfNotNull(
+            runCatching { cacheKeepaliveDiagnostic?.invoke(sessionId) }.getOrNull(),
+            pendingToolSchemaChanges[sessionId]?.takeIf { it.isNotEmpty() }?.let { pending ->
+                "toolSchemaPendingFold=" + pending.size +
+                    ";toolSchemaPendingFoldNames=" + pending.take(8).joinToString(",")
+            },
+        ).joinToString(";").takeIf { it.isNotBlank() },
     )
 
     /** The latest request per chat, for side questions that reuse its cached prefix. */
@@ -447,6 +453,10 @@ class AgentEngine(
 
     /** The memory budget each session's last run used, so context estimates match what is sent. */
     private val memoryBudgets = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /** Live tool-schema changes held for a fold, by session, for cache diagnostics. */
+    private val pendingToolSchemaChanges =
+        java.util.concurrent.ConcurrentHashMap<String, List<String>>()
 
     /** Frozen stable system prompt per session; see [FrozenSystemCache]. */
     private val frozenSystemCache = FrozenSystemCache(
@@ -829,8 +839,8 @@ class AgentEngine(
             // Tools stay attached across loop-guard stages, vision loss
             // and mode switches; forbidden calls are gated at execution
             // instead of removing schemas and breaking the prefix.
-            val tools = round.tools
-            val blockedTools = round.blockedTools + buildMap {
+            var tools = round.tools
+            var blockedTools = round.blockedTools + buildMap {
                 if (loopBlockTodo) put("todo_write",
                     "Loop guard: todo_write is blocked this round. Do substantive work or answer instead of updating the task list.")
                 if (!visionAvailable) {
@@ -891,6 +901,40 @@ class AgentEngine(
                 estimateAnchor = null
             }
             if (compactionStep.breakRun) break
+            if (compactionStep.compacted && agentContextEnabled && round.pendingSchemaChanges.isNotEmpty()) {
+                // Fold adoption: history just rewrote, so pending live
+                // schema changes adopt now, before the first post-fold
+                // main request, instead of busting a later warm prefix.
+                val adopted = toolSchemaSnapshots.adoptAtFold(
+                    sessionId = sessionId,
+                    chat = conversation.isChat,
+                    candidates = roundRegistry.schemas(
+                        readOnlyOnly = false,
+                        context = ToolContext(execWorkspace, sandboxOff, sessionId,
+                            configuration = projectConfig, skills = runContext.skills),
+                    ),
+                    loaded = DeferredTools.loaded(working),
+                    searchLoaded = DeferredTools.loadedFromSearch(working),
+                    deferEnabled = replySettings.deferTools,
+                    catalogComplete = catalogComplete,
+                )
+                tools = adopted.attached
+                blockedTools = adopted.blockedTools + blockedTools.filterKeys {
+                    it == "todo_write" || it == "view_chat_image" || it == "zoom_chat_image"
+                }
+                if (replySettings.deferTools && adopted.deferralActive) {
+                    roundRegistry = roundRegistry.withExtra(listOf(
+                        com.androidharness.app.tools.ToolSearchTool(
+                            adopted.deferred,
+                            alreadyLoaded = DeferredTools.loadedWithSchema(working),
+                        )))
+                }
+                if (adopted.pendingSchemaChanges.isEmpty()) {
+                    pendingToolSchemaChanges.remove(sessionId)
+                } else {
+                    pendingToolSchemaChanges[sessionId] = adopted.pendingSchemaChanges
+                }
+            }
             if (compactionStep.compacted) {
                 pendingPrefix = CachePrefixLogger.prepare(sessionId, requestSystemPrompt, tools,
                     workingForProvider,
@@ -1303,6 +1347,25 @@ class AgentEngine(
                     todoItems, text.toString(), userRequest, hadPriorSubstantiveReport)
             if (failure == null && nudge == Nudge.NONE && TodoClosure.isSubstantiveReport(
                     text.toString(), calls.all { it.name == "todo_write" })) priorSubstantiveReport = true
+            // Deterministic bounded-choice card: a confident parse, or a
+            // repeated list after one uncertain reprompt, becomes an
+            // ask_user call in the harness. The numbered draft is
+            // discarded and never committed; the answer appends as the
+            // tool result. No attached ask_user schema is required, so
+            // an existing chat keeps its frozen tool list exactly. A
+            // final todo_write beside the question does not bypass it.
+            if (failure == null && nudge == Nudge.NONE &&
+                calls.all { it.name == "todo_write" }) {
+                val parsedChoice = BoundedChoiceGuard.parse(text.toString())
+                    ?: if (choiceGuardUsed) BoundedChoiceGuard.parseRelaxed(text.toString()) else null
+                if (parsedChoice != null) {
+                    calls = (calls + BoundedChoiceGuard.syntheticCall(
+                        parsedChoice, "ask-user-$turnId-$iterations")).toMutableList()
+                    text = StringBuilder()
+                    blockedTools = blockedTools - "ask_user"
+                    emit(AgentEvent.DraftDiscarded)
+                }
+            }
             val guard = if (failure == null && nudge == Nudge.NONE && calls.isEmpty()) {
                 LatestInputGuard.finalReprompt(userRequest, text.toString(),
                     latestInputGuardUsed, choiceGuardUsed, roundRegistry.get("ask_user") != null)
@@ -2104,6 +2167,7 @@ class AgentEngine(
         val blockedTools: Map<String, String>,
         val bufferKey: String,
         val textWrites: Boolean,
+        val pendingSchemaChanges: List<String> = emptyList(),
     )
 
     /**
@@ -2231,8 +2295,11 @@ class AgentEngine(
                 }
             }
         }
+        val pending = snapshot?.pendingSchemaChanges.orEmpty()
+        if (pending.isEmpty()) pendingToolSchemaChanges.remove(sessionId)
+        else pendingToolSchemaChanges[sessionId] = pending
         return RoundRequest(requestRegistry, tools, requestSystemPrompt, stableSections, tailText,
-            blockedTools, bufferKey, textWrites)
+            blockedTools, bufferKey, textWrites, pending)
     }
 
     /** Where a research turn spends its time: one line per model round. */

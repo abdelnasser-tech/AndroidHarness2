@@ -127,6 +127,11 @@ internal object AskUserOptions {
  * Ordinary lists, instructions, study questions, code, and quoted text do
  * not match: an explicit choose/reply instruction plus 2 to 8 sequential
  * options is required.
+ *
+ * A confident parse is converted by the harness directly into an
+ * ask_user card. It never depends on the model obeying a reprompt, and
+ * it never requires an ask_user schema to be attached in an existing
+ * chat, so converting the draft cannot rewrite the frozen tool prefix.
  */
 internal object BoundedChoiceGuard {
     data class Parsed(val question: String, val options: List<AskUserOption>, val multiSelect: Boolean)
@@ -135,55 +140,81 @@ internal object BoundedChoiceGuard {
     private val chooseCue = Regex(
         """(?i)(reply with|respond with|answer with|choose|pick|select|which (one|option|scope|approach)|let me know which)""",
     )
+    private val replyFooter = Regex(
+        """(?i)^\s*(reply|respond|answer) with (a |the )?(number|option|choice)""",
+    )
     private val recommendedMarker = Regex("""(?i)[(\[]\s*recommended\s*[)\]]|^\s*recommended\s*[:\-]\s*""")
+    private val studyCue = Regex("""(?i)\b(quiz|exam|test question|which is correct|correct answer)\b""")
 
-    fun parse(text: String): Parsed? {
+    fun parse(text: String): Parsed? = parseInternal(text, relaxed = false)
+
+    /**
+     * Second-pass parse after one reprompt. The model repeating a bounded
+     * list is itself the confidence signal, so short explained options
+     * card here even when the first pass was too conservative. Code,
+     * quotes, and study questions still never card.
+     */
+    fun parseRelaxed(text: String): Parsed? = parseInternal(text, relaxed = true)
+
+    /** Bounded list plus cue, but first-pass confidence too low to card. */
+    fun isUncertain(text: String): Boolean =
+        parse(text) == null && parseRelaxed(text) != null
+
+    private fun parseInternal(text: String, relaxed: Boolean): Parsed? {
         if (text.contains("```") || text.lines().any { it.trimStart().startsWith(">") }) return null
+        if (studyCue.containsMatchIn(text)) return null
         if (!chooseCue.containsMatchIn(text)) return null
         val lines = text.lines()
-        val options = mutableListOf<AskUserOption>()
+        val rawOptions = mutableListOf<String>()
         var firstOptionLine = -1
+        var lastOptionLine = -1
         var expected = 1
         var numbered = false
         for ((index, line) in lines.withIndex()) {
-            val match = optionLine.matchEntire(line) ?: continue
+            if (replyFooter.containsMatchIn(line)) break
+            val match = optionLine.matchEntire(line)
+            if (match == null) {
+                // Wrapped continuation of the current option. A blank
+                // line or a new paragraph after options ends the list.
+                if (rawOptions.isNotEmpty() && line.isNotBlank() &&
+                    index == lastOptionLine + 1 && !line.trimStart().startsWith("#")) {
+                    rawOptions[rawOptions.lastIndex] =
+                        rawOptions.last() + " " + line.trim()
+                    lastOptionLine = index
+                }
+                continue
+            }
             val number = match.groupValues[1].toIntOrNull()
             if (number != null) {
                 if (number != expected) {
-                    if (options.isNotEmpty()) break else continue
+                    if (rawOptions.isNotEmpty()) break else continue
                 }
                 numbered = true
                 expected++
             }
             if (firstOptionLine < 0) firstOptionLine = index
-            var body = match.groupValues[2].trim()
-            val recommended = recommendedMarker.containsMatchIn(body)
-            body = recommendedMarker.replace(body, " ").replace(Regex("\\s+"), " ").trim()
-            // Label and description split on a bold label, colon, or dash.
-            val bold = Regex("""^\*\*(.+?)\*\*\s*(?:[:\-–—]\s*)?(.*)$""").matchEntire(body)
-            val split = when {
-                bold != null -> bold.groupValues[1].trim() to bold.groupValues[2].trim()
-                body.contains(": ") && body.substringBefore(": ").length <= 80 ->
-                    body.substringBefore(": ").trim() to body.substringAfter(": ").trim()
-                body.contains(" - ") && body.substringBefore(" - ").length <= 80 ->
-                    body.substringBefore(" - ").trim() to body.substringAfter(" - ").trim()
-                else -> body to ""
-            }
-            if (split.first.isBlank()) return null
-            options += AskUserOption(
-                label = split.first.removeSurrounding("**").trim(),
-                description = split.second.takeIf { it.isNotBlank() },
-                recommended = recommended,
-            )
-            if (options.size > 8) return null
+            lastOptionLine = index
+            rawOptions += match.groupValues[2].trim()
+            if (rawOptions.size > 8) return null
         }
-        if (options.size !in 2..8 || firstOptionLine < 0) return null
+        if (rawOptions.size !in 2..8 || firstOptionLine < 0) return null
+        val options = rawOptions.map { raw ->
+            val recommended = recommendedMarker.containsMatchIn(raw)
+            val body = recommendedMarker.replace(raw, " ")
+                .replace(Regex("\\s+"), " ").trim()
+            option(body, recommended)
+        }
+        if (options.any { it.label.isBlank() }) return null
         // Short bare options are as likely a study question as a decision.
-        // Guard only explained choices: most options carry a description,
-        // or the option text is long enough to be scope descriptions.
+        // Guard only explained choices on the first pass: most options
+        // carry a description, or the option text is long enough to be
+        // scope descriptions, or the footer explicitly asks for a number
+        // for a scope or approach decision.
         val explained = options.count { !it.description.isNullOrBlank() }
         val optionChars = options.sumOf { it.label.length + (it.description?.length ?: 0) }
-        if (explained < 2 && optionChars < 120) return null
+        val explicitScope = Regex("""(?i)which (scope|approach|option)""").containsMatchIn(text) &&
+            replyFooter.containsMatchIn(text)
+        if (!relaxed && explained < 2 && optionChars < 120 && !explicitScope) return null
         if (!numbered && !Regex("""(?i)reply with|choose|pick|select""").containsMatchIn(text)) return null
         val question = lines.take(firstOptionLine).joinToString("\n").trim()
             .ifBlank { "Which option should I use?" }
@@ -191,7 +222,74 @@ internal object BoundedChoiceGuard {
         return Parsed(question.take(600), options, multi)
     }
 
-    /** Tail instruction for the one reprompt; append-only, prefix safe. */
+    private fun option(body: String, recommended: Boolean): AskUserOption {
+        val bold = Regex("""^\*\*(.+?)\*\*\s*(?:[:\-–—]\s*)?(.*)$""").matchEntire(body)
+        val split = when {
+            bold != null -> bold.groupValues[1].trim() to bold.groupValues[2].trim()
+            body.contains(": ") && body.substringBefore(": ").length <= 80 ->
+                body.substringBefore(": ").trim() to body.substringAfter(": ").trim()
+            body.contains(" - ") && body.substringBefore(" - ").length <= 80 ->
+                body.substringBefore(" - ").trim() to body.substringAfter(" - ").trim()
+            body.length > 80 -> shortLabel(body) to body
+            else -> body to ""
+        }
+        return AskUserOption(
+            label = split.first.removeSurrounding("**").trim(),
+            description = split.second.takeIf { it.isNotBlank() },
+            recommended = recommended,
+        )
+    }
+
+    /** First clause or sentence, bounded, without losing the full text. */
+    private fun shortLabel(body: String): String {
+        val clause = listOf(". ", "; ", ", ")
+            .mapNotNull { sep ->
+                body.indexOf(sep).takeIf { it in 12..80 }?.let { body.take(it) }
+            }
+            .minByOrNull { it.length }
+        if (clause != null) return clause.trim()
+        val cut = body.take(80).substringBeforeLast(' ').trimEnd(',', ';', ':')
+        return if (cut.length >= 12) cut else body.take(80).trim()
+    }
+
+    /**
+     * Synthetic ask_user call for a confident parse. The harness executes
+     * it by name through the existing question UI; no attached schema is
+     * required, so existing chats keep their frozen tool list exactly.
+     * Rich option objects preserve full descriptions even when the live
+     * schema in that chat is the old string-only form.
+     */
+    fun syntheticCall(parsed: Parsed, id: String): com.androidharness.app.core.ToolCallData {
+        val args = kotlinx.serialization.json.buildJsonObject {
+            put("question", kotlinx.serialization.json.JsonPrimitive(parsed.question))
+            put("options", kotlinx.serialization.json.buildJsonArray {
+                parsed.options.forEach { option ->
+                    add(kotlinx.serialization.json.buildJsonObject {
+                        put("label", kotlinx.serialization.json.JsonPrimitive(option.label))
+                        option.description?.let {
+                            put("description", kotlinx.serialization.json.JsonPrimitive(it))
+                        }
+                        if (option.recommended) {
+                            put("recommended", kotlinx.serialization.json.JsonPrimitive(true))
+                        }
+                    })
+                }
+            })
+            if (parsed.multiSelect) {
+                put("multi_select", kotlinx.serialization.json.JsonPrimitive(true))
+            }
+            val recommended = parsed.options.withIndex()
+                .filter { it.value.recommended }.map { (it.index + 1).toString() }
+            if (recommended.isNotEmpty()) {
+                put("recommended", kotlinx.serialization.json.buildJsonArray {
+                    recommended.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+                })
+            }
+        }
+        return com.androidharness.app.core.ToolCallData(id, "ask_user", args.toString())
+    }
+
+    /** Tail instruction for the one uncertain-case reprompt; append-only. */
     fun reprompt(parsed: Parsed): String = buildString {
         append("\n\nYour previous draft presented bounded choices as a text list. Do not send that list. ")
         append("Call ask_user now with this question and these exact options, preserving descriptions and the recommended marker. ")

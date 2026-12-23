@@ -239,12 +239,14 @@ data class CacheDiagnostics(
             "stallKind", "stallMs", "stallRetry", "stallIdentity", "networkKind",
             "responsesDedupe", "msgMutation", "requestClass",
             "prefixFloorChars", "divergenceClass", "keySlot",
+            "toolSchemaPendingFold", "toolSchemaPendingFoldNames",
         )
         private val IDENTITY_VALUE = Regex(
             "same|changed|unknown|append\\(\\+\\d{1,6}\\)|sent|notSent|" +
                 "-?\\d{1,9}|\\d{1,3}\\.\\d|\\d{1,3}\\.\\d{4}|" +
                 "[a-z][a-zA-Z0-9]{0,47}|\\d{1,9}->\\d{1,9}|" +
-                "\\d{1,6}:[a-zA-Z]{1,32}:chars[\\d?]{1,9}->[\\d?]{1,9}:count\\d{1,6}->\\d{1,6}"
+                "\\d{1,6}:[a-zA-Z]{1,32}:chars[\\d?]{1,9}->[\\d?]{1,9}:count\\d{1,6}->\\d{1,6}|" +
+                "[a-z][a-zA-Z0-9_\-]{0,63}(,[a-z][a-zA-Z0-9_\-]{0,63}){0,7}"
         )
 
         /**

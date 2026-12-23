@@ -39,9 +39,13 @@ import kotlinx.serialization.json.putJsonObject
  *   first-seen order and load through tool_search, whose result carries
  *   the schema at the end of history. Already-attached schemas from older
  *   builds stay attached; nothing is ever removed or reordered.
- * - Turning deferral off appends every available tool (an explicit user
- *   setting change); turning it back on never removes the ones that
- *   attached while it was off.
+ * - App updates, plugin or MCP catalog changes, and changed live schemas
+ *   never mutate an existing attached list. They are reported as pending
+ *   fold changes and adopt only at a compaction fold or in a new chat.
+ *   A chat already changed by an older build keeps that last-sent list;
+ *   nothing changes it back. Turning deferral off is the one explicit
+ *   user setting change that still appends every available tool;
+ *   turning it back on never removes the ones that attached while off.
  *
  * Chat and code keep separate snapshots for the same session id, matching
  * the frozen system key. Call [invalidate] on session deletion only.
@@ -89,6 +93,8 @@ class ToolSchemaSnapshotStore(
         /** Execution gating for stub tools, by name, with refusal text. */
         val blockedTools: Map<String, String>,
         val deferralActive: Boolean,
+        /** Live schema changes held for the next compaction fold. */
+        val pendingSchemaChanges: List<String> = emptyList(),
     )
 
     private val lock = Any()
@@ -144,7 +150,55 @@ class ToolSchemaSnapshotStore(
                     }
                 }
             }
-            result(merged, candidates, deferEnabled, searchLoaded)
+            result(merged, candidates, deferEnabled, searchLoaded, catalogComplete)
+        }
+    }
+
+
+    /**
+     * Adopt pending live schema changes at a compaction fold. The fold
+     * already rewrites history, so rebuilding the attached list here
+     * does not discard a warm prefix the way a mid-chat promotion does.
+     * With an incomplete catalog nothing adopts: a still-connecting MCP
+     * server must not look like a removed tool.
+     */
+    suspend fun adoptAtFold(
+        sessionId: String,
+        chat: Boolean,
+        candidates: List<ToolSchema>,
+        loaded: List<String>,
+        searchLoaded: List<String>,
+        deferEnabled: Boolean,
+        catalogComplete: Boolean = true,
+    ): Result = withContext(Dispatchers.IO) {
+        synchronized(lock) {
+            val key = memoryKey(sessionId, chat)
+            val fromDisk = if (key in memory) null else loadDisk(sessionId, chat)
+            val existing = memory[key] ?: fromDisk?.also { memory[key] = it }
+            if (fromDisk != null && fromDisk.persistable && key !in lastPersisted) {
+                lastPersisted[key] = checksum(fromDisk)
+            }
+            val merged = if (!catalogComplete) {
+                merge(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools, catalogComplete)
+            } else {
+                mergeFold(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools)
+            }
+            memory[key] = merged
+            resolvedKeys += key
+            if (merged.persistable && dir != null) {
+                val sum = checksum(merged)
+                if (sum != lastPersisted[key] && sum !in oversizedKnown) {
+                    when (persist(sessionId, merged)) {
+                        PersistOutcome.PERSISTED -> lastPersisted[key] = sum
+                        PersistOutcome.OVERSIZED -> oversizedKnown += sum
+                        PersistOutcome.FAILED -> onPersistFailure(
+                            "tool snapshot persist failed session=" +
+                                FrozenSystemCache.sha256(sessionId).take(8) +
+                                " chat=" + chat)
+                    }
+                }
+            }
+            result(merged, candidates, deferEnabled, searchLoaded, catalogComplete)
         }
     }
 
@@ -224,6 +278,7 @@ class ToolSchemaSnapshotStore(
         candidates: List<ToolSchema>,
         deferEnabled: Boolean,
         searchLoaded: List<String> = emptyList(),
+        catalogComplete: Boolean = true,
     ): Result {
         val candidateNames = candidates.mapTo(HashSet()) { it.name }
         val attachedNames = state.attached.mapTo(HashSet()) { it.name }
@@ -250,7 +305,11 @@ class ToolSchemaSnapshotStore(
                 // list. The prompt instructs direct use and the tools are
                 // read-only with simple arguments, so a direct call runs
                 // instead of failing discovery in those sessions.
-                deferring && name !in searchLoaded && name !in DIRECT_CALL_RECALL ->
+                // ask_user also runs direct: the deterministic card
+                // parser and a model call both execute by name through
+                // the question UI, with no attached schema required.
+                deferring && name !in searchLoaded && name !in DIRECT_CALL_RECALL &&
+                    name != "ask_user" ->
                     blocked[name] = loadFirstMessage(name)
             }
         }
@@ -264,7 +323,49 @@ class ToolSchemaSnapshotStore(
             index = if (deferring) DeferredTools.indexOrdered(state.knownDeferred) else "",
             blockedTools = blocked,
             deferralActive = state.deferralActive,
+            pendingSchemaChanges = pendingSchemaChanges(state, candidates, catalogComplete),
         )
+    }
+
+
+    /**
+     * Live changes held for the fold: a changed schema for a known tool,
+     * a core tool that is not attached in this chat, or an attached tool
+     * that is gone from a complete catalog. New non-core tools are not
+     * pending; they already joined the deferred index and load at the
+     * history tail through tool_search.
+     */
+    internal fun pendingSchemaChanges(
+        state: State,
+        candidatesRaw: List<ToolSchema>,
+        catalogComplete: Boolean = true,
+    ): List<String> {
+        val candidates = candidatesRaw
+            .filter { it.name != ToolSearchTool.NAME }
+            .distinctBy { it.name }
+        val candidateByName = candidates.associateBy { it.name }
+        val attachedByName = state.attached.associateBy { it.name }
+        val knownByName = state.knownDeferred.associateBy { it.name }
+        val pending = LinkedHashSet<String>()
+        for (candidate in candidates) {
+            val frozen = attachedByName[candidate.name] ?: knownByName[candidate.name]
+            when {
+                frozen != null && frozen != candidate -> pending += candidate.name
+                frozen == null && DeferredTools.isCore(candidate.name, state.chat) ->
+                    pending += candidate.name
+                candidate.name in knownByName && candidate.name !in attachedByName &&
+                    DeferredTools.isCore(candidate.name, state.chat) ->
+                    pending += candidate.name
+            }
+        }
+        if (catalogComplete) {
+            for (schema in state.attached) {
+                if (schema.name != ToolSearchTool.NAME && schema.name !in candidateByName) {
+                    pending += schema.name
+                }
+            }
+        }
+        return pending.toList()
     }
 
     // -- Persistence -------------------------------------------------------
@@ -518,20 +619,15 @@ class ToolSchemaSnapshotStore(
                     }
             } else {
                 active = true
-                // Legacy snapshots may lack tool_search (deferral had not
-                // activated, or it was off). Appending it once is the one
-                // unavoidable tool-list change; after that the list is
-                // frozen and every later tool loads through it.
-                appendAttached(ToolSearchTool.SCHEMA)
-                // ask_user is core in Chat, Code, and Assistant (Assistant
-                // runs as Chat). Sessions snapshotted while Chat deferred
-                // it promote it once, and its rich-option schema replaces
-                // the old string-only schema in place. This is the one
-                // reported tool-prefix rebuild; after it the list freezes.
-                candidateByName["ask_user"]?.let { ask ->
-                    val at = attached.indexOfFirst { it.name == "ask_user" }
-                    if (at >= 0) attached[at] = ask else appendAttached(ask)
-                }
+                // Maximum cache: an existing attached list never gains,
+                // loses, reorders, or rewrites a schema here. That
+                // includes tool_search and ask_user. A chat snapshotted
+                // before either was core keeps its exact last-sent list;
+                // the deterministic ask_user card needs no schema, a
+                // direct ask_user call executes by name, and every other
+                // new or changed schema is pending until a compaction
+                // fold or a new chat. A chat an older build already
+                // promoted keeps the promoted list; nothing changes back.
                 // Loaded tools never append to the attached list. Their
                 // exact schema is remembered in the deferred index set so
                 // tool_search can return it again after compaction, and a
@@ -559,6 +655,50 @@ class ToolSchemaSnapshotStore(
                 attached = attached,
                 knownDeferred = knownDeferred,
             )
+        }
+
+
+        /**
+         * Fold-time adoption: rebuild the split from live candidates.
+         * Unavailable loaded tools keep gated stubs in the deferred set;
+         * changed schemas adopt their live form only here.
+         */
+        internal fun mergeFold(
+            existing: State?,
+            chat: Boolean,
+            candidatesRaw: List<ToolSchema>,
+            loadedRaw: List<String>,
+            searchLoadedRaw: List<String>,
+            deferEnabled: Boolean,
+            maxTools: Int = MAX_TOOLS,
+        ): State {
+            val candidates = candidatesRaw
+                .filter { it.name != ToolSearchTool.NAME }
+                .distinctBy { it.name }
+            val candidateByName = candidates.associateBy { it.name }
+            val rebuilt = initial(
+                existing, chat, candidates, candidateByName,
+                loadedRaw.distinct(),
+                searchLoadedRaw.distinct().filter {
+                    STUB_NAME.matches(it) && it != ToolSearchTool.NAME
+                },
+                deferEnabled, maxTools, catalogComplete = true,
+            )
+            if (existing == null) return rebuilt
+            val attachedNames = rebuilt.attached.mapTo(HashSet()) { it.name }
+            val known = rebuilt.knownDeferred.toMutableList()
+            val knownNames = known.mapTo(HashSet()) { it.name }
+            // Preserve gated stubs for loaded tools that are gone now.
+            val searchLoaded = searchLoadedRaw.toSet()
+            for (schema in existing.knownDeferred + existing.attached) {
+                if (schema.name in attachedNames || schema.name in knownNames) continue
+                if (schema.name in candidateByName) continue
+                if (schema.name !in searchLoaded && schema.name !in loadedRaw) continue
+                if ((attachedNames + knownNames).size >= maxTools) break
+                known += schema
+                knownNames += schema.name
+            }
+            return rebuilt.copy(knownDeferred = known)
         }
 
         private fun initial(

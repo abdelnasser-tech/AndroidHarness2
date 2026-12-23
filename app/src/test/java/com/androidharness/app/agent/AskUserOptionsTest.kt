@@ -107,4 +107,78 @@ class AskUserOptionsTest {
         assertEquals(null, BoundedChoiceGuard.parse(
             "```\n1. A\n2. B\n```\nReply with a number"))
     }
+
+    @Test fun exactDec23ScreenshotScopeListCardsDeterministically() {
+        val parsed = BoundedChoiceGuard.parse(
+            "Before I change the extension apps, the website list, or the network rules, which scope do you want?\n" +
+                "1. Add the exact source, API, and image-CDN domains extracted from all seven installed " +
+                "adult extension packages to the website blocklist, regenerate the rules excluding all " +
+                "allowlisted IPs, and extend the owner network drops to the manga host app UID. Quetta stays " +
+                "usable, Pornhub stays untouched, general manga extensions stay untouched. Reversible " +
+                "on unlock. (recommended)\n" +
+                "2. Add those domains and also add the seven adult extension packages to the guard lock list " +
+                "so they suspend while locked and unsuspend on unlock.\n" +
+                "3. Also suspend the manga host app behind these screenshots while locked, after I identify its " +
+                "exact package. This blocks all manga and anime in that app while locked, including " +
+                "non-adult sources.\n" +
+                "4. Leave extensions alone and keep only the current domain blocking.\n" +
+                "Reply with a number, the option text, or your own answer.")
+        assertTrue(parsed != null)
+        assertEquals(4, parsed!!.options.size)
+        assertTrue(parsed.options[0].recommended)
+        assertTrue(parsed.options[0].label.length <= 80)
+        assertTrue(parsed.options[0].description!!.contains("image-CDN"))
+        assertTrue(parsed.options[0].description!!.contains("Reversible on unlock"))
+        assertTrue(parsed.question.contains("which scope"))
+        val call = BoundedChoiceGuard.syntheticCall(parsed, "ask-1")
+        assertEquals("ask_user", call.name)
+        assertTrue(call.argumentsJson.contains("image-CDN"))
+        assertTrue(call.argumentsJson.contains("recommended"))
+    }
+
+    @Test fun priorScreenshotVariantCards() {
+        val parsed = BoundedChoiceGuard.parse(
+            "Before I change the extension packages, app list, website list, or guard script, which scope do you want?\n" +
+                "1. Add the exact source domains extracted from those seven installed extension packages to " +
+                "the website blocklist only, regenerate the hosts and network rules, and apply now while locked. " +
+                "Komikku stays locked, Quetta stays usable, general manga extensions stay untouched, " +
+                "Pornhub stays untouched. Reversible on unlock. (recommended)\n" +
+                "2. Do option 1 plus add the seven adult extension packages to the guard lock list so they suspend " +
+                "while locked and unsuspend on unlock.\n" +
+                "3. Also suspend the host manga/anime app behind that screenshot while locked, after I " +
+                "identify its exact package. This blocks all manga and anime in that app while locked, including " +
+                "non-adult sources. Reversible on unlock.\n" +
+                "4. Do nothing to extensions and rely only on the existing Komikku lock.\n" +
+                "Reply with a number, the option text, or your own answer.")
+        assertTrue(parsed != null)
+        assertEquals(4, parsed!!.options.size)
+        assertTrue(parsed.options[0].recommended)
+    }
+
+    @Test fun uncertainListRepromptsOnceThenRelaxedParseCardsRepeat() {
+        val text = "Which approach?\n1. Fast path\n2. Safe path\nReply with a number."
+        assertEquals(null, BoundedChoiceGuard.parse(text))
+        assertTrue(BoundedChoiceGuard.isUncertain(text))
+        val relaxed = BoundedChoiceGuard.parseRelaxed(text)
+        assertTrue(relaxed != null)
+        assertEquals(listOf("Fast path", "Safe path"), relaxed!!.options.map { it.label })
+    }
+
+    @Test fun explicitMultiSelectAndCustomFooterParse() {
+        val parsed = BoundedChoiceGuard.parse(
+            "Which scopes should I apply? Select all that apply.\n" +
+                "1. **Domains** - Add every extracted source and image domain to the blocklist now.\n" +
+                "2. **Packages** - Suspend every adult extension package while the guard is locked.\n" +
+                "Reply with a number, the option text, or your own answer.")
+        assertTrue(parsed != null)
+        assertTrue(parsed!!.multiSelect)
+    }
+
+    @Test fun statusRecapListWithoutChooseCueIsNotGuarded() {
+        assertEquals(null, BoundedChoiceGuard.parse(
+            "Completed:\n1. Backup verified on device\n2. Questions carded in chat\n3. Cache identity recorded"))
+        assertEquals(null, BoundedChoiceGuard.parse(
+            "> 1. Quoted option with a long explanation that would otherwise look like a scope choice\n" +
+                "> 2. Another quoted option with a long explanation for the reader\nReply with a number."))
+    }
 }

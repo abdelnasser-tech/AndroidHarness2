@@ -89,8 +89,13 @@ internal object LatestInputGuard {
         askAvailable: Boolean,
     ): Pair<String, Int>? {
         if (!latestUsed && isStaleRecap(latest, finalText)) return reprompt(latest) to 1
-        if (!choiceUsed && askAvailable) {
-            BoundedChoiceGuard.parse(finalText)?.let {
+        // Confident bounded choices are carded deterministically by the
+        // caller and never reach this reprompt. Only an uncertain list
+        // gets one chance to call ask_user itself; if the model repeats
+        // the list, the caller cards the relaxed parse instead. No
+        // attached ask_user schema is required for either path.
+        if (!choiceUsed && BoundedChoiceGuard.isUncertain(finalText)) {
+            BoundedChoiceGuard.parseRelaxed(finalText)?.let {
                 return BoundedChoiceGuard.reprompt(it) to 2
             }
         }

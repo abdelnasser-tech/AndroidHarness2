@@ -145,18 +145,21 @@ class ToolSchemaSnapshotTest {
             store,
             candidates = base + schema("ask_user") + schema("alarm_set"),
         )
-        // ask_user promotes into the attached list once; it is core in
-        // Chat, Code, and Assistant and never waits behind tool_search.
-        assertEquals(names(first.attached) + "ask_user", names(grown.attached))
+        // Maximum cache: ask_user never promotes into an existing chat.
+        // The deterministic card needs no schema, and the schema change
+        // is pending until a compaction fold or a new chat.
+        assertEquals(names(first.attached), names(grown.attached))
+        assertEquals(first.attached, grown.attached)
+        assertTrue("ask_user" in grown.pendingSchemaChanges)
         // New tools append index lines; earlier index bytes are a prefix.
         assertTrue(grown.index.startsWith(first.index))
         assertTrue(grown.index.contains("- alarm_set: Does alarm_set things."))
-        // ask_user attached, so only alarm_set joins the deferred index.
-        assertTrue(grown.index.trimEnd().endsWith("- alarm_set: Does alarm_set things."))
         assertEquals(
-            listOf("git_diff", "git_log", "github_api", "alarm_set"),
+            listOf("git_diff", "git_log", "github_api", "alarm_set", "ask_user"),
             names(grown.deferred),
         )
+        // A direct ask_user call executes by name without a load.
+        assertFalse("ask_user" in grown.blockedTools)
     }
 
     @Test
@@ -265,8 +268,9 @@ class ToolSchemaSnapshotTest {
         val first = resolve(store)
         assertEquals(listOf("read_file", "shell", "tool_search"), names(first.attached))
         val grown = resolve(store, candidates = base + schema("ask_user"))
-        assertEquals(names(first.attached) + "ask_user", names(grown.attached))
-        assertFalse("ask_user" in names(grown.deferred))
+        assertEquals(names(first.attached), names(grown.attached))
+        assertTrue("ask_user" in names(grown.deferred))
+        assertTrue("ask_user" in grown.pendingSchemaChanges)
         assertEquals("""{"version":99,"future":true}""", file.readText())
     }
 
@@ -433,5 +437,78 @@ class ToolSchemaSnapshotTest {
         assertEquals(first.attached, runBlocking { store.persistedAttached("s2", false) })
         val restarted = resolve(ToolSchemaSnapshotStore(dir), session = "s2")
         assertEquals(first.attached, restarted.attached)
+    }
+
+    @Test
+    fun `existing chat tools freeze across update and changed schemas pend fold`() {
+        val dir = tempDir()
+        val first = resolve(ToolSchemaSnapshotStore(dir), chat = true)
+        val changed = base.map {
+            if (it.name == "read_file") schema(it.name, "Changed read_file schema after update.")
+            else it
+        } + schema("ask_user", "Rich ask_user schema after update.") +
+            schema("plugin_new_tool", "New plugin tool. " + "x".repeat(50_000))
+        val updated = resolve(ToolSchemaSnapshotStore(dir), chat = true, candidates = changed)
+        assertEquals(first.attached, updated.attached)
+        assertTrue("read_file" in updated.pendingSchemaChanges)
+        assertTrue("ask_user" in updated.pendingSchemaChanges)
+        assertFalse("plugin_new_tool" in updated.pendingSchemaChanges)
+        assertTrue(names(updated.deferred).contains("plugin_new_tool"))
+    }
+
+    @Test
+    fun `chat already promoted by older build keeps promoted list`() {
+        val dir = tempDir()
+        val promoted = base + schema("ask_user", "Rich ask_user schema.")
+        val first = resolve(ToolSchemaSnapshotStore(dir), chat = true, candidates = promoted)
+        assertTrue("ask_user" in names(first.attached))
+        val again = resolve(
+            ToolSchemaSnapshotStore(dir), chat = true,
+            candidates = base + schema("ask_user", "Even newer ask_user schema."),
+        )
+        assertEquals(first.attached, again.attached)
+        assertTrue("ask_user" in again.pendingSchemaChanges)
+    }
+
+    @Test
+    fun `new chat gets rich ask_user core and fold adopts pending schema`() {
+        val dir = tempDir()
+        val rich = schema("ask_user", "Rich ask_user schema.")
+        val fresh = resolve(
+            ToolSchemaSnapshotStore(dir), session = "fresh", chat = true,
+            candidates = base + rich,
+        )
+        assertTrue("ask_user" in names(fresh.attached))
+        assertEquals("Rich ask_user schema.",
+            fresh.attached.first { it.name == "ask_user" }.description)
+
+        val existing = resolve(ToolSchemaSnapshotStore(dir), session = "old", chat = true)
+        assertFalse("ask_user" in names(existing.attached))
+        val adopted = runBlocking {
+            ToolSchemaSnapshotStore(dir).adoptAtFold(
+                sessionId = "old", chat = true,
+                candidates = base + rich,
+                loaded = emptyList(), searchLoaded = emptyList(),
+                deferEnabled = true, catalogComplete = true,
+            )
+        }
+        assertTrue("ask_user" in names(adopted.attached))
+        assertFalse("ask_user" in adopted.pendingSchemaChanges)
+    }
+
+    @Test
+    fun `fold with incomplete catalog adopts nothing`() {
+        val dir = tempDir()
+        val first = resolve(ToolSchemaSnapshotStore(dir), chat = true)
+        val adopted = runBlocking {
+            ToolSchemaSnapshotStore(dir).adoptAtFold(
+                sessionId = "s1", chat = true,
+                candidates = base + schema("ask_user", "Rich ask_user schema."),
+                loaded = emptyList(), searchLoaded = emptyList(),
+                deferEnabled = true, catalogComplete = false,
+            )
+        }
+        assertEquals(first.attached, adopted.attached)
+        assertTrue("ask_user" in adopted.pendingSchemaChanges)
     }
 }
