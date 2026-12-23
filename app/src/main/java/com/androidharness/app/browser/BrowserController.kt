@@ -245,11 +245,50 @@ class BrowserController(
         require(workspace.resolve(relative).isFile) { "Workspace preview file is unavailable" }
         currentWorkspace = workspace
         baseUrlPath = relative
+        workspacePreviewActive = true
+    }
+
+    /**
+     * True while the shown page is a workspace preview, from the moment the
+     * load is requested (before view.url commits) until an explicit remote
+     * navigation replaces it. Drives [WorkspacePreviewPolicy] confinement
+     * for untrusted repo HTML; see that policy for the named trades.
+     */
+    @Volatile
+    var workspacePreviewActive: Boolean = false
+        private set
+
+    /** The user/agent explicitly opened a remote or dev-server page: full network, as before. */
+    fun prepareRemotePreview() {
+        workspacePreviewActive = false
+        baseUrlPath = null
     }
 
     fun interceptWorkspaceRequest(url: android.net.Uri?): WebResourceResponse? {
         if (url?.host != WorkspacePathHandler.HOST) return null
         return assetLoader.shouldInterceptRequest(url)
+    }
+
+    /**
+     * Full request policy for both WebViews: workspace assets are served
+     * locally, and while a workspace page is shown every non-workspace
+     * network load is denied (fetch/XHR/img/script exfiltration from
+     * untrusted repo HTML). Null means default loading (explicit remote
+     * or dev-server pages are untouched).
+     */
+    fun interceptRequest(pageUrl: String?, url: android.net.Uri?): WebResourceResponse? {
+        interceptWorkspaceRequest(url)?.let { return it }
+        val confined = workspacePreviewActive || WorkspacePreviewPolicy.isWorkspaceOrigin(pageUrl)
+        if (confined && !WorkspacePreviewPolicy.isAllowedFromWorkspace(url?.toString())) {
+            return WorkspacePreviewPolicy.blockedResponse()
+        }
+        return null
+    }
+
+    /** Page-initiated navigation confinement; programmatic loadUrl never consults this. */
+    fun shouldBlockNavigation(pageUrl: String?, targetUrl: String?): Boolean {
+        val confined = workspacePreviewActive || WorkspacePreviewPolicy.isWorkspaceOrigin(pageUrl)
+        return confined && !WorkspacePreviewPolicy.isAllowedFromWorkspace(targetUrl)
     }
 
     /**
@@ -432,8 +471,18 @@ class BrowserController(
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     super.onPageStarted(view, url, favicon)
+                    // blockNetworkLoads covers WebSocket, which request
+                    // interception never sees; asset-loader responses are
+                    // served locally and unaffected.
+                    view?.settings?.blockNetworkLoads =
+                        WorkspacePreviewPolicy.isWorkspaceOrigin(url)
                     notePageStarted()
                 }
+
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                ): Boolean = shouldBlockNavigation(view?.url, request?.url?.toString())
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
@@ -458,7 +507,7 @@ class BrowserController(
                     view: WebView?,
                     request: WebResourceRequest?,
                 ): WebResourceResponse? {
-                    return request?.let { interceptWorkspaceRequest(it.url) }
+                    return request?.let { interceptRequest(view?.url, it.url) }
                         ?: super.shouldInterceptRequest(view, request)
                 }
             }
@@ -723,9 +772,12 @@ class BrowserController(
             withContext(Dispatchers.Main) {
                 val wv = getOrCreateWebView()
                 if (localUrl != null) {
+                    workspacePreviewActive = true
+                    wv.settings.blockNetworkLoads = true
                     wv.loadUrl(localUrl)
                 } else {
-                    baseUrlPath = null
+                    prepareRemotePreview()
+                    wv.settings.blockNetworkLoads = false
                     wv.loadUrl(LocalPortProbe.normalizeLocalUrl(target))
                 }
             }
