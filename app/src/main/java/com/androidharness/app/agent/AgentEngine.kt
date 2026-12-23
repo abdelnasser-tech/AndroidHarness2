@@ -1338,92 +1338,104 @@ class AgentEngine(
             // Anthropic an empty content array (a 400) and teaches the model
             // that silence was acceptable. Instead, nudge it once to actually
             // answer; if it still won't, end with a visible reason.
-            val nudge = nudgeFor(failure != null, text, thinking, calls.isEmpty(), conversation.isChat, scopedSearch?.budget(),
-                alwaysImages, firstChatAnswer, answerNudges, researchNudges, imageNudges)
-            val todoItems = todoStore?.takeIf { it.owner.value == sessionId }?.todos?.value.orEmpty()
-            val userRequest = working.lastOrNull { it.role == Role.USER }?.text.orEmpty()
-            val hadPriorSubstantiveReport = priorSubstantiveReport
-            // Status-only text beside only a final todo_write is the same
-            // extra: blank it, keep the call, never show list closure as
-            // another final after the substantive report.
-            val suppressStatusExtra = failure == null && nudge == Nudge.NONE && !conversation.isChat &&
-                calls.all { it.name == "todo_write" } && TodoClosure.shouldSuppressStatusOnlyExtra(
-                    todoItems, text.toString(), userRequest, hadPriorSubstantiveReport)
-            if (failure == null && nudge == Nudge.NONE && TodoClosure.isSubstantiveReport(
-                    text.toString(), calls.all { it.name == "todo_write" })) priorSubstantiveReport = true
-            // Deterministic bounded-choice card: a confident parse, or a
-            // repeated list after one uncertain reprompt, becomes an
-            // ask_user call in the harness. The numbered draft is
-            // discarded and never committed; the answer appends as the
-            // tool result. No attached ask_user schema is required, so
-            // an existing chat keeps its frozen tool list exactly. A
-            // final todo_write beside the question does not bypass it.
-            if (failure == null && nudge == Nudge.NONE &&
-                calls.all { it.name == "todo_write" }) {
-                val parsedChoice = BoundedChoiceGuard.parse(text.toString())
-                    ?: if (choiceGuardUsed) BoundedChoiceGuard.parseRelaxed(text.toString()) else null
-                if (parsedChoice != null) {
-                    calls = (calls + BoundedChoiceGuard.syntheticCall(
-                        parsedChoice, "ask-user-$turnId-$iterations")).toMutableList()
-                    text = StringBuilder()
-                    blockedTools = blockedTools - "ask_user"
-                    emit(AgentEvent.DraftDiscarded)
-                }
-            }
-            val guard = if (failure == null && nudge == Nudge.NONE && calls.isEmpty()) {
-                LatestInputGuard.finalReprompt(userRequest, text.toString(),
-                    latestInputGuardUsed, choiceGuardUsed, roundRegistry.get("ask_user") != null)
-            } else null
-            if (guard != null) {
-                if (guard.second == 1) latestInputGuardUsed = true else choiceGuardUsed = true
-                pendingNudgeTail = guard.first
-                emit(AgentEvent.DraftDiscarded)
-                continue
-            }
-            if (failure == null && nudge == Nudge.NONE &&
-                calls.all { it.name == "todo_write" }) {
-                SelfAwarenessGuard.finalReprompt(
-                    text.toString(), guardState, roundRegistry.names() + "tool_search")
-                    ?.let {
-                        pendingNudgeTail = it
+            var nudge = Nudge.NONE
+            var todoItems: List<TodoItem> = emptyList()
+            var userRequest = ""
+            var hadPriorSubstantiveReport = false
+            var suppressStatusExtra = false
+            // Local suspend function: separate bytecode from the run
+            // coroutine, which sits at the JVM 64 KB method limit.
+            // Returns true when the round must continue to a reprompt.
+            suspend fun finalGuardsAndCommit(): Boolean {
+                nudge = nudgeFor(failure != null, text, thinking, calls.isEmpty(), conversation.isChat, scopedSearch?.budget(),
+                    alwaysImages, firstChatAnswer, answerNudges, researchNudges, imageNudges)
+                todoItems = todoStore?.takeIf { it.owner.value == sessionId }?.todos?.value.orEmpty()
+                userRequest = working.lastOrNull { it.role == Role.USER }?.text.orEmpty()
+                hadPriorSubstantiveReport = priorSubstantiveReport
+                // Status-only text beside only a final todo_write is the same
+                // extra: blank it, keep the call, never show list closure as
+                // another final after the substantive report.
+                suppressStatusExtra = failure == null && nudge == Nudge.NONE && !conversation.isChat &&
+                    calls.all { it.name == "todo_write" } && TodoClosure.shouldSuppressStatusOnlyExtra(
+                        todoItems, text.toString(), userRequest, hadPriorSubstantiveReport)
+                if (failure == null && nudge == Nudge.NONE && TodoClosure.isSubstantiveReport(
+                        text.toString(), calls.all { it.name == "todo_write" })) priorSubstantiveReport = true
+                // Deterministic bounded-choice card: a confident parse, or a
+                // repeated list after one uncertain reprompt, becomes an
+                // ask_user call in the harness. The numbered draft is
+                // discarded and never committed; the answer appends as the
+                // tool result. No attached ask_user schema is required, so
+                // an existing chat keeps its frozen tool list exactly. A
+                // final todo_write beside the question does not bypass it.
+                if (failure == null && nudge == Nudge.NONE &&
+                    calls.all { it.name == "todo_write" }) {
+                    val parsedChoice = BoundedChoiceGuard.parse(text.toString())
+                        ?: if (choiceGuardUsed) BoundedChoiceGuard.parseRelaxed(text.toString()) else null
+                    if (parsedChoice != null) {
+                        calls = (calls + BoundedChoiceGuard.syntheticCall(
+                            parsedChoice, "ask-user-$turnId-$iterations")).toMutableList()
+                        text = StringBuilder()
+                        blockedTools = blockedTools - "ask_user"
                         emit(AgentEvent.DraftDiscarded)
-                        continue
                     }
-            }
-            when (nudge) {
-                Nudge.ANSWER -> {
-                    answerNudges++
-                    // Tail, not history: an unpersisted nudge row would
-                    // make working history differ from the DB bytes.
-                    pendingNudgeTail = "\n\n" + ANSWER_NUDGE
                 }
-                Nudge.RESEARCH, Nudge.IMAGE -> {
-                    if (nudge == Nudge.RESEARCH) researchNudges++ else imageNudges++
-                    // The model sees its draft in the tail, so it can
-                    // extend it instead of writing the whole answer again,
-                    // without committing a discarded draft to history.
-                    pendingNudgeTail = "\n\nYour previous draft (not sent to the user):\n" +
-                        text.toString() + "\n\n" +
-                        nudgeRequest(nudge, searchDepth, scopedSearch?.budget()).text
+                val guard = if (failure == null && nudge == Nudge.NONE && calls.isEmpty()) {
+                    LatestInputGuard.finalReprompt(userRequest, text.toString(),
+                        latestInputGuardUsed, choiceGuardUsed, roundRegistry.get("ask_user") != null)
+                } else null
+                if (guard != null) {
+                    if (guard.second == 1) latestInputGuardUsed = true else choiceGuardUsed = true
+                    pendingNudgeTail = guard.first
                     emit(AgentEvent.DraftDiscarded)
+                    return true
                 }
-                Nudge.NONE -> if (suppressStatusExtra && calls.isEmpty()) {
-                    emit(AgentEvent.DraftDiscarded)
-                } else if (text.isNotBlank() || calls.isNotEmpty()) {
-                    if (suppressStatusExtra) emit(AgentEvent.DraftDiscarded)
-                    // Clamp at commit so the working copy matches the
-                    // bytes SessionRepository can persist.
-                    val assistant = assistantMessage(conversation.isChat, if (suppressStatusExtra) "" else text, calls, working, thinking, thinkingTiming, outputTokens,
-                        requestStartedNs, firstTokenNs, lastTokenNs, reasoningTokens, reasoningSetting, suppliedMemories, config.model, responseState)
-                        .let { it.copy(
-                            text = com.androidharness.app.data.clampForStorage(it.text),
-                            thinking = com.androidharness.app.data.clampForStorage(it.thinking),
-                        ) }
-                    working += assistant
-                    publishSide()
-                    emit(AgentEvent.AssistantCommitted(assistant))
+                if (failure == null && nudge == Nudge.NONE &&
+                    calls.all { it.name == "todo_write" }) {
+                    SelfAwarenessGuard.finalReprompt(
+                        text.toString(), guardState, roundRegistry.names() + "tool_search")
+                        ?.let {
+                            pendingNudgeTail = it
+                            emit(AgentEvent.DraftDiscarded)
+                            return true
+                        }
                 }
+                when (nudge) {
+                    Nudge.ANSWER -> {
+                        answerNudges++
+                        // Tail, not history: an unpersisted nudge row would
+                        // make working history differ from the DB bytes.
+                        pendingNudgeTail = "\n\n" + ANSWER_NUDGE
+                    }
+                    Nudge.RESEARCH, Nudge.IMAGE -> {
+                        if (nudge == Nudge.RESEARCH) researchNudges++ else imageNudges++
+                        // The model sees its draft in the tail, so it can
+                        // extend it instead of writing the whole answer again,
+                        // without committing a discarded draft to history.
+                        pendingNudgeTail = "\n\nYour previous draft (not sent to the user):\n" +
+                            text.toString() + "\n\n" +
+                            nudgeRequest(nudge, searchDepth, scopedSearch?.budget()).text
+                        emit(AgentEvent.DraftDiscarded)
+                    }
+                    Nudge.NONE -> if (suppressStatusExtra && calls.isEmpty()) {
+                        emit(AgentEvent.DraftDiscarded)
+                    } else if (text.isNotBlank() || calls.isNotEmpty()) {
+                        if (suppressStatusExtra) emit(AgentEvent.DraftDiscarded)
+                        // Clamp at commit so the working copy matches the
+                        // bytes SessionRepository can persist.
+                        val assistant = assistantMessage(conversation.isChat, if (suppressStatusExtra) "" else text, calls, working, thinking, thinkingTiming, outputTokens,
+                            requestStartedNs, firstTokenNs, lastTokenNs, reasoningTokens, reasoningSetting, suppliedMemories, config.model, responseState)
+                            .let { it.copy(
+                                text = com.androidharness.app.data.clampForStorage(it.text),
+                                thinking = com.androidharness.app.data.clampForStorage(it.thinking),
+                            ) }
+                        working += assistant
+                        publishSide()
+                        emit(AgentEvent.AssistantCommitted(assistant))
+                    }
+                }
+                return false
             }
+            if (finalGuardsAndCommit()) continue
 
             when {
                 failure != null -> {
@@ -1474,43 +1486,49 @@ class AgentEngine(
                 }
             }
 
-            // Answer-only gates every tool except a final todo_write, so
-            // the list can still be closed instead of left open.
-            if (loopStage == LoopGuardStage.ANSWER_ONLY && calls.any { it.name != "todo_write" }) {
-                stopAnswerOnlyIgnored(loopGuard, text.toString(), thinking.toString(), calls) { emit(it) }
-                break
-            }
-            val results = LinkedHashMap<String, ToolResult>()
-            val effectiveBlockedTools = SelfAwarenessGuard.effectiveBlockedTools(
-                calls, blockedTools, guardState)
-            // Capture this round's frozen prefix for subagent reuse. The
-            // context element keeps run() small and rides the background
-            // handoff; eligibility rules live in SubagentPrefixContext.
-            withContext(SubagentPrefixContext(
-                requestSystemPrompt, tools, config.id, config.type.name, config.baseUrl, config.model,
-                eligible = agentContextEnabled && !conversation.isChat &&
-                    round.stableSections.firstOrNull { it.first == "deferred-tools" }?.second.isNullOrBlank(),
-            )) {
-                executeCalls(calls, results, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
-                    sessionId, turnId, mode, requestOptions, config, apiKey, roundRegistry, resolveSubagentModel, subagentRuns,
-                    blockedTools = effectiveBlockedTools,
-                    emit = { emit(it) },
-                    // Side questions see each finished result while the rest still run.
-                    publishResults = { publishSide(working + calls.mapNotNull { call -> results[call.id]?.let { toolMessage(call, it) } }) },
-                )
-            }
+            // Local suspend function: separate bytecode from the run
+            // coroutine, which sits at the JVM 64 KB method limit.
+            suspend fun executeRound(): Boolean {
+                // Answer-only gates every tool except a final todo_write, so
+                // the list can still be closed instead of left open.
+                if (loopStage == LoopGuardStage.ANSWER_ONLY && calls.any { it.name != "todo_write" }) {
+                    stopAnswerOnlyIgnored(loopGuard, text.toString(), thinking.toString(), calls) { emit(it) }
+                    return true
+                }
+                val results = LinkedHashMap<String, ToolResult>()
+                val effectiveBlockedTools = SelfAwarenessGuard.effectiveBlockedTools(
+                    calls, blockedTools, guardState)
+                // Capture this round's frozen prefix for subagent reuse. The
+                // context element keeps run() small and rides the background
+                // handoff; eligibility rules live in SubagentPrefixContext.
+                withContext(SubagentPrefixContext(
+                    requestSystemPrompt, tools, config.id, config.type.name, config.baseUrl, config.model,
+                    eligible = agentContextEnabled && !conversation.isChat &&
+                        round.stableSections.firstOrNull { it.first == "deferred-tools" }?.second.isNullOrBlank(),
+                )) {
+                    executeCalls(calls, results, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
+                        sessionId, turnId, mode, requestOptions, config, apiKey, roundRegistry, resolveSubagentModel, subagentRuns,
+                        blockedTools = effectiveBlockedTools,
+                        emit = { emit(it) },
+                        // Side questions see each finished result while the rest still run.
+                        publishResults = { publishSide(working + calls.mapNotNull { call -> results[call.id]?.let { toolMessage(call, it) } }) },
+                    )
+                }
 
-            SelfAwarenessGuard.recordEvidence(calls, guardState)
-            if (calls.any { it.name == "todo_write" && results[it.id]?.ok == true }) roundsWithoutTodoUpdate = 0
-            else if (calls.any { it.name != "todo_write" }) roundsWithoutTodoUpdate++
+                SelfAwarenessGuard.recordEvidence(calls, guardState)
+                if (calls.any { it.name == "todo_write" && results[it.id]?.ok == true }) roundsWithoutTodoUpdate = 0
+                else if (calls.any { it.name != "todo_write" }) roundsWithoutTodoUpdate++
 
-            val committed = commitToolResults(calls, results, working, visionAvailable,
-                conversation.isChat, scopedSearch, alwaysImages, imageReminders, turnFoundImage) { emit(it) }
-            turnFoundImage = committed.first; imageReminders = committed.second
-            if (committed.third.isNotBlank()) pendingTailNotes += committed.third
-            val loopOutcome = observeLoopRound(loopGuard, loopStage, loopNote, text.toString(), thinking.toString(), calls, results, roundRegistry) { emit(it) }
-            loopStage = loopOutcome.first; loopNote = loopOutcome.second; loopBlockTodo = loopOutcome.third
-            if (loopStage == LoopGuardStage.STOP) break
+                val committed = commitToolResults(calls, results, working, visionAvailable,
+                    conversation.isChat, scopedSearch, alwaysImages, imageReminders, turnFoundImage) { emit(it) }
+                turnFoundImage = committed.first; imageReminders = committed.second
+                if (committed.third.isNotBlank()) pendingTailNotes += committed.third
+                val loopOutcome = observeLoopRound(loopGuard, loopStage, loopNote, text.toString(), thinking.toString(), calls, results, roundRegistry) { emit(it) }
+                loopStage = loopOutcome.first; loopNote = loopOutcome.second; loopBlockTodo = loopOutcome.third
+                if (loopStage == LoopGuardStage.STOP) return true
+                return false
+            }
+            if (executeRound()) break
         }
         }
         } finally {
