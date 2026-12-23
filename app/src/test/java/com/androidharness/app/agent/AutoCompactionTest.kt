@@ -168,7 +168,8 @@ class AutoCompactionTest {
         val d = AutoCompaction.decide(settings, 411_000, 1_000_000, 32_768, 25, false) { it }
         assertEquals(750_000, d.threshold)
         assertEquals(411_000, d.retainBasisTokens)
-        assertEquals(411_000 / 2 - 20_000 - 4_500,
+        // Post target is capped at 160K absolute, below half of 411K.
+        assertEquals(160_000 - 20_000 - 4_500,
             AutoCompaction.retainedBudgetTokens(d.retainBasisTokens, 20_000, 4_500))
         // A ratio triggered fold keeps the threshold as its basis.
         val d2 = AutoCompaction.decide(settings, 800_000, 1_000_000, 32_768, 0, false) { it }

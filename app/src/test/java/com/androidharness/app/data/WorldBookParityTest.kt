@@ -385,14 +385,20 @@ class WorldBookParityTest {
         assertEquals("unknown-id", options.first { it.first == "unknown-id" }.second)
     }
 
-    @Test fun longTitleHasNoDataCap() {
+    @Test fun longTitleMigratesToRealTitlePreservingOriginal() {
+        // 4.1-70: titles are short real names. A doctrine heading title
+        // migrates deterministically, original kept in extra, content
+        // and keywords untouched, round trip stable.
         val longTitle = "ABSOLUTE COMPLIANCE ENFORCER " + "x".repeat(500)
         val parsed = WorldBook.parse(
             """{"entries":[{"id":"t","title":"$longTitle","keywords":["k"],"content":"C"}]}""")
-        assertEquals(longTitle, parsed.entries.single().title)
-        assertEquals(longTitle,
-            WorldBook.parse(WorldBook.serialize(parsed)).entries.single().title)
-        assertTrue(WorldBook.match(parsed, "k").rendered.contains(longTitle))
+        val entry = parsed.entries.single()
+        assertTrue(entry.title.length <= WorldBook.MAX_TITLE_CHARS)
+        assertEquals("C", entry.content)
+        assertEquals(listOf("k"), entry.keywords)
+        val reparsed = WorldBook.parse(WorldBook.serialize(parsed)).entries.single()
+        assertEquals(entry.title, reparsed.title)
+        assertTrue(reparsed.extra.containsKey("original_title"))
     }
 
     @Test fun massExportImportPreservesParityFields() {
