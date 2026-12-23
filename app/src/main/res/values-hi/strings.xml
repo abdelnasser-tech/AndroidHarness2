@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"Code इंटेलिजेंस · CodeGraph इंस्टॉल करें और प्रति कार्यक्षेत्र में सिमेंटिक इंडेक्स सक्षम करें"</string>
     <string name="settings_search_codegraph_index_title">"CodeGraph कार्यक्षेत्र सूचकांक"</string>
     <string name="settings_search_codegraph_index_desc">"Code इंटेलिजेंस · सक्रिय प्रोजेक्ट इंडेक्स को सक्षम, सिंक या पुनर्निर्माण करें"</string>
+    <string name="settings_codegraph_auto_update">"CodeGraph ऑटो-अपडेट"</string>
+    <string name="settings_codegraph_auto_update_desc">"चालू होने पर, इंस्टॉल किया गया CodeGraph खुद को नवीनतम संस्करण में अपडेट करता है (हर 6 घंटे में जाँच, रन के दौरान कभी नहीं)। यह कभी भी पहली बार CodeGraph इंस्टॉल नहीं करता, और डाउनलोड लगभग 170 MB का है।"</string>
+    <string name="settings_jadx_auto_update">"JADX ऑटो-अपडेट"</string>
+    <string name="settings_jadx_auto_update_desc">"चालू होने पर, इंस्टॉल किया गया JADX MCP खुद को नवीनतम अपस्ट्रीम संस्करण में अपडेट करता है (हर 6 घंटे में जाँच, रन के दौरान कभी नहीं)। यह कभी भी पहली बार APK Analysis इंस्टॉल नहीं करता।"</string>
     <string name="settings_search_slash_commands_title">"स्लैश आदेश"</string>
     <string name="settings_search_slash_commands_desc">"Chat और कमांड · कस्टम स्लैश कमांड प्रबंधित करें"</string>
     <string name="settings_search_stt_title">"वाक्-से-पाठ इंजन"</string>

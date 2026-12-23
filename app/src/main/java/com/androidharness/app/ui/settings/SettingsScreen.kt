@@ -874,6 +874,7 @@ private fun CodeIntelligenceSection(
         // Ask GitHub once per visit so the buttons can say what is actually
         // available instead of offering a blind "Update".
         container.codeGraph.checkForUpdates()
+        container.jadx.checkForUpdates()
     }
 
     SettingsHeader("CodeGraph")
@@ -953,10 +954,36 @@ private fun CodeIntelligenceSection(
                 }
             }
 
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.settingsAnchor(R.string.settings_codegraph_auto_update),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.settings_codegraph_auto_update), style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        stringResource(R.string.settings_codegraph_auto_update_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.codeGraphAutoUpdate,
+                    onCheckedChange = { enabled ->
+                        scope.launch { container.settings.setCodeGraphAutoUpdate(enabled) }
+                    },
+                )
+            }
+
             Text(
-                if (codeGraphState.version == null) "Install once; updates then install automatically when idle."
-                else "Auto update on: checks on start, foreground, and hourly; installs when idle, " +
-                    "verified, with rollback. Workspace indexes are kept.",
+                when {
+                    codeGraphState.version == null ->
+                        "Install once first — auto-update never installs CodeGraph for the first time."
+                    settings.codeGraphAutoUpdate ->
+                        "Auto-update on: checks on start, foreground, and hourly (throttled to " +
+                            "every 6 hours); installs when idle, verified, with rollback. " +
+                            "Workspace indexes are kept."
+                    else -> "Auto-update off: updates stay manual. Workspace indexes are kept either way."
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -982,9 +1009,12 @@ private fun CodeIntelligenceSection(
                     )
                 }
                 StatusText(
-                    jadxState.version?.let { v ->
-                        "v$v" + (jadxState.latest?.takeIf { it != v }?.let { " → v$it" } ?: "")
-                    } ?: "Not installed",
+                    when {
+                        jadxState.version == null -> "Not installed"
+                        jadxState.updateAvailable -> "v${jadxState.version} → v${jadxState.latest}"
+                        jadxState.latest != null -> "v${jadxState.version} · latest"
+                        else -> "v${jadxState.version}"
+                    },
                     ok = jadxState.version != null,
                 )
             }
@@ -1008,6 +1038,25 @@ private fun CodeIntelligenceSection(
                     },
                 )
             }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.settingsAnchor(R.string.settings_jadx_auto_update),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.settings_jadx_auto_update), style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        stringResource(R.string.settings_jadx_auto_update_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.jadxAutoUpdate,
+                    onCheckedChange = { enabled ->
+                        scope.launch { container.settings.setJadxAutoUpdate(enabled) }
+                    },
+                )
+            }
             if (jadxState.busy) {
                 ThinLinearProgress(modifier = Modifier.fillMaxWidth())
                 Text(jadxState.action ?: "Working", style = MaterialTheme.typography.bodySmall)
@@ -1021,7 +1070,7 @@ private fun CodeIntelligenceSection(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (jadxState.failed) jadxState.message?.takeLast(1_200)?.let { message ->
+            jadxState.message?.takeLast(1_200)?.let { message ->
                 Text(
                     message,
                     style = MaterialTheme.typography.bodySmall,
@@ -1051,8 +1100,16 @@ private fun CodeIntelligenceSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                "Auto update on: latest jadx-headless-mcp release installs when idle, " +
-                    "checksum verified, start-probed, rollback on failure. Known-good floor 0.9.0, " +
+                (if (settings.jadxAutoUpdate)
+                    "Auto-update on: the latest jadx-headless-mcp release from " +
+                        "1013503897/jadx-headless-mcp on GitHub installs when idle, SHA-256 " +
+                        "verified against the digest GitHub publishes, start-probed before " +
+                        "it counts, and rolled back to the working install on failure. " +
+                        "Pinned 0.9.0 is the known-good floor and fallback. "
+                 else
+                    "Auto-update off: updates stay manual. Releases come only from " +
+                        "1013503897/jadx-headless-mcp on GitHub and are SHA-256 verified " +
+                        "against the digest GitHub publishes (pinned 0.9.0 is the fallback). ") +
                     "OpenJDK 21, heap capped, stdio only, no HTTP server.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

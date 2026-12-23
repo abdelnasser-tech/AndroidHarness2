@@ -107,6 +107,25 @@ class CapabilityModelTest {
         assertTrue(text.contains("not on PATH, wrong UID, permission denied"))
     }
 
+    @Test fun managedComponentsRenderOnlyWhenGathered() {
+        assertFalse(snapshot().render().contains("Managed components and how each updates"))
+        val now = 1_000L * 60 * 60 * 1000
+        val text = snapshot().copy(
+            nowMs = now,
+            managedComponents = listOf(
+                ManagedComponentLine("CodeGraph", installed = "1.6.7", latest = "1.7.0",
+                    updateAvailable = true, mode = ManagedComponentLine.Mode.AUTO,
+                    lastCheckMs = now - 60 * 60_000),
+                ManagedComponentLine("Linux toolchain", installed = "42 packages",
+                    mode = ManagedComponentLine.Mode.MANUAL),
+            ),
+        ).render()
+        assertTrue(text.contains("Managed components and how each updates"))
+        assertTrue(text.contains("never a first install and never during a run"))
+        assertTrue(text.contains("CodeGraph: installed 1.6.7, latest known 1.7.0, update available, updates: automatic, last checked 1h ago"))
+        assertTrue(text.contains("Linux toolchain: installed 42 packages, updates: manual"))
+    }
+
     @Test fun privilegedShellPlanByRoute() {
         assertEquals(PrivilegedShellPlan.Route.DEPLOYED_TMP,
             PrivilegedShellPlan.decide(linuxReady = true, deployed = true, uid = 2000))

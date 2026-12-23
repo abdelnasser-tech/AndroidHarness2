@@ -198,22 +198,47 @@ internal object AutoCompaction {
     const val HYGIENE_OVERHEAD_TOKENS_ALLOWANCE = 30_000
 
     /**
-     * Token budget for the verbatim tail kept after a summary. The post
-     * compaction request lands near half the trigger, capped at
-     * [POST_COMPACTION_TARGET_CAP_TOKENS] in absolute tokens: exact-prefix
-     * caching cannot reuse a retained suffix after a summary, so every
-     * retained token is paid uncached once on the first folded request.
-     * On device a 353,579-token fold paid 340,279 uncached tokens, about
-     * $0.0238 at Ember rates. Versus not compacting, the 296,721 removed
-     * tokens save only their cache-read price (about $0.00059) per later
-     * hit request, so input price alone needs roughly 39 later hit
-     * requests to repay the cold rebuild, before summary cost. A capped fold near 160K cuts that cold
-     * rebuild by more than half while still keeping a large verbatim
-     * tail plus the summary. Fixed overhead (system prompt and tool
-     * schemas, resent every round) and the summary allowance come out of
-     * that target first; what is left is the tail. [deepen] halves the
-     * tail for a repeat or overflow compaction, where the first cut
-     * plainly did not leave enough room.
+     * Hard cap on the verbatim tail, whatever the window. Everything
+     * after the inserted summary is a cold prefix on the first
+     * post-fold request — the tail bytes existed before, but at a
+     * different offset behind different preceding bytes, so the
+     * provider cache cannot serve them. Device evidence: a fold at a
+     * 750K trigger retained toward half the trigger and kept 297
+     * messages / a ~353K-token prefix; the first post-fold request
+     * hit 3.76% cache with 340,279 uncached tokens. Half-the-trigger
+     * sizing optimizes fold frequency and ignores that cold cost,
+     * which scales with the window: those 340,279 uncached tokens cost
+     * about $0.0238 at Ember rates, while the 296,721 removed tokens
+     * save only their cache-read price (about $0.00059) per later hit
+     * request, so input price alone needs roughly 39 later hit
+     * requests to repay the cold rebuild, before summary cost. 64K
+     * tokens of verbatim tail is still an order of magnitude more
+     * than the summary itself, and the smaller post-fold total leaves
+     * more growth room before the next fold, not less. Smaller
+     * windows are unaffected: half the trigger minus overhead is
+     * already below the cap there.
+     */
+    const val MAX_RETAINED_TAIL_TOKENS = 64_000
+
+    /**
+     * Absolute cap on the whole post-compaction request (fixed
+     * overhead, summary, and tail), binding when overhead is large
+     * enough that even a capped tail would leave the folded request
+     * oversized. The tail cap above is normally the stricter bound;
+     * this is the outer bound, and the caller's post-fold acceptance
+     * check derives from it.
+     */
+    const val POST_COMPACTION_TARGET_CAP_TOKENS = 160_000
+
+    /**
+     * Token budget for the verbatim tail kept after a summary: half
+     * the trigger capped at [POST_COMPACTION_TARGET_CAP_TOKENS],
+     * minus fixed overhead (system prompt and tool schemas, resent
+     * every round) and the summary allowance, capped at
+     * [MAX_RETAINED_TAIL_TOKENS] because the retained tail is paid
+     * cold once per fold. [deepen] halves the tail for a repeat or
+     * overflow compaction, where the first cut plainly did not leave
+     * enough room.
      */
     fun retainedBudgetTokens(
         threshold: Int,
@@ -224,7 +249,7 @@ internal object AutoCompaction {
         val postTarget = minOf(threshold.coerceAtLeast(1) / 2, POST_COMPACTION_TARGET_CAP_TOKENS)
         val budget = postTarget - fixedOverheadTokens.coerceAtLeast(0) -
             summaryAllowanceTokens.coerceAtLeast(0)
-        val capped = budget.coerceIn(0, threshold.coerceAtLeast(1) / 2)
+        val capped = budget.coerceIn(0, MAX_RETAINED_TAIL_TOKENS)
         return if (deepen) capped / 2 else capped
     }
 
@@ -235,7 +260,11 @@ internal object AutoCompaction {
      * tool result keeps less. At least the last message always stays,
      * something must remain to summarize, and the tail never starts with
      * a tool result whose call was folded into the summary: the boundary
-     * moves back to include that call instead.
+     * moves back to include that call instead. Pair integrity wins
+     * over the budget, so that inclusion (and a single last message
+     * larger than the whole budget, kept verbatim rather than
+     * truncated) can exceed [budgetTokens]; the caller's post-fold
+     * estimate then decides on a deeper cut or an explicit error.
      */
     fun retainedCount(
         messageTokens: List<Int>,
@@ -268,9 +297,6 @@ internal object AutoCompaction {
         }
         return count
     }
-
-    /** Absolute cap on the post-compaction request size; see retainedBudgetTokens. */
-    const val POST_COMPACTION_TARGET_CAP_TOKENS = 160_000
 
     /** Rounds after a compaction during which another automatic one is held off. */
     const val HYSTERESIS_ROUNDS = 4

@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"Trí thông minh Code · Cài đặt CodeGraph và kích hoạt các chỉ mục ngữ nghĩa cho mỗi không gian làm việc"</string>
     <string name="settings_search_codegraph_index_title">"Chỉ số CodeGraph không gian làm việc"</string>
     <string name="settings_search_codegraph_index_desc">"Trí thông minh Code · Kích hoạt, đồng bộ hóa hoặc xây dựng lại chỉ mục dự án đang hoạt động"</string>
+    <string name="settings_codegraph_auto_update">"Tự động cập nhật CodeGraph"</string>
+    <string name="settings_codegraph_auto_update_desc">"Khi bật, CodeGraph đã cài đặt sẽ tự cập nhật lên bản phát hành mới nhất (kiểm tra mỗi 6 giờ, không bao giờ trong lúc đang chạy). Nó không bao giờ cài đặt CodeGraph lần đầu tiên và dung lượng tải xuống khoảng 170 MB."</string>
+    <string name="settings_jadx_auto_update">"Tự động cập nhật JADX"</string>
+    <string name="settings_jadx_auto_update_desc">"Khi bật, JADX MCP đã cài đặt sẽ tự cập nhật lên bản phát hành upstream mới nhất (kiểm tra mỗi 6 giờ, không bao giờ trong lúc đang chạy). Nó không bao giờ cài đặt APK Analysis lần đầu tiên."</string>
     <string name="settings_search_slash_commands_title">"Lệnh gạch chéo"</string>
     <string name="settings_search_slash_commands_desc">"Chat &amp; lệnh · Quản lý các lệnh gạch chéo tùy chỉnh"</string>
     <string name="settings_search_stt_title">"Công cụ chuyển giọng nói thành văn bản"</string>

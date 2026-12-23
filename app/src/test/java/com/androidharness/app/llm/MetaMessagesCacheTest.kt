@@ -101,7 +101,7 @@ class MetaMessagesCacheTest {
     }
 
     @Test
-    fun `non meta anthropic metadata is safety hash and ttl behavior unchanged`() {
+    fun `exact anthropic origin metadata is safety hash and ttl behavior unchanged`() {
         val body = provider.buildRequestBody(
             ProviderConfig("a", "A", ProviderType.ANTHROPIC,
                 "https://api.anthropic.com", "claude-sonnet-4-6"),
@@ -120,6 +120,37 @@ class MetaMessagesCacheTest {
         val ttls = cacheControls(body).map { it["ttl"]?.jsonPrimitive?.content }
         assertTrue(ttls.contains("1h"))
         assertFalse(ttls.contains("5m"))
+    }
+
+    @Test
+    fun `anthropic wire gateways get no safety user id`() {
+        for (baseUrl in listOf(
+            "https://gateway.example.com",
+            "https://gateway.example.com/v1",
+            "http://api.anthropic.com",
+            "https://api.anthropic.com:8443",
+            "https://api.anthropic.com.example.com",
+            "https://api.anthropic.com@evil.example.com",
+            "https://sub.api.anthropic.com",
+            "https://api.anthropic.com/custom",
+            "http://api.meta.ai",
+            "https://api.meta.ai:8443",
+        )) {
+            assertFalse(baseUrl, body(baseUrl).containsKey("metadata"))
+            assertFalse(baseUrl, PromptCachePolicy.sendsSafetyUserId(baseUrl))
+        }
+        for (baseUrl in listOf(
+            "https://api.anthropic.com",
+            "https://api.anthropic.com/",
+            "https://api.anthropic.com/v1",
+            "https://api.anthropic.com:443",
+            "https://api.meta.ai",
+            "https://api.meta.ai/v1",
+        )) {
+            assertTrue(baseUrl, PromptCachePolicy.sendsSafetyUserId(baseUrl))
+            assertEquals(baseUrl, PromptCachePolicy.safetyIdentifier,
+                body(baseUrl)["metadata"]!!.jsonObject["user_id"]!!.jsonPrimitive.content)
+        }
     }
 
     @Test

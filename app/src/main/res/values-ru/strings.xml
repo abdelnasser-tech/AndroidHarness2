@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"Анализ кода · Установка CodeGraph и семантические индексы рабочих областей"</string>
     <string name="settings_search_codegraph_index_title">"Индекс рабочей области CodeGraph"</string>
     <string name="settings_search_codegraph_index_desc">"Анализ кода · Включение, синхронизация и пересоздание индекса текущего проекта"</string>
+    <string name="settings_codegraph_auto_update">"Автообновление CodeGraph"</string>
+    <string name="settings_codegraph_auto_update_desc">"Когда включено, установленный CodeGraph сам обновляется до новейшего выпуска (проверка каждые 6 часов, никогда во время запуска). Он никогда не устанавливает CodeGraph впервые, а размер загрузки — около 170 MB."</string>
+    <string name="settings_jadx_auto_update">"Автообновление JADX"</string>
+    <string name="settings_jadx_auto_update_desc">"Когда включено, установленный JADX MCP сам обновляется до новейшего выпуска upstream (проверка каждые 6 часов, никогда во время запуска). Он никогда не устанавливает APK Analysis впервые."</string>
     <string name="settings_search_slash_commands_title">"Команды через /"</string>
     <string name="settings_search_slash_commands_desc">"Чат и команды · Управление пользовательскими командами через /"</string>
     <string name="settings_search_stt_title">"Система распознавания речи"</string>

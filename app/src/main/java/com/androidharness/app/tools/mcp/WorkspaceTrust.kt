@@ -54,7 +54,11 @@ object WorkspaceTrust {
      * editing them never asks for approval again. A plugin's language servers and
      * bin folders count as part of that plugin.
      */
-    fun items(servers: List<McpServerConfig>, config: HarnessConfig): List<TrustItem> {
+    fun items(
+        servers: List<McpServerConfig>,
+        config: HarnessConfig,
+        workspaceRoot: java.io.File? = null,
+    ): List<TrustItem> {
         val out = mutableListOf<TrustItem>()
         servers.filter { it.enabled }.distinctBy { it.name.lowercase() }.forEach { server ->
             val source = config.serverSources[server.name]
@@ -66,9 +70,15 @@ object WorkspaceTrust {
                 plugin != null -> plugin
                 else -> source?.name ?: server.name
             }
+            val serverBases = listOfNotNull(
+                server.pluginRoot.takeIf { it.isNotBlank() }?.let { java.io.File(it) },
+                source?.root?.takeIf { it.isNotBlank() }?.let { java.io.File(it) },
+                workspaceRoot,
+            )
             out += TrustItem("server:${server.name}", TrustItemKind.SERVER, displayName,
                 sha256(json.encodeToString(McpServerConfig.serializer(), server) +
-                    if (server.pluginRoot.isBlank()) "" else "\n" + server.pluginRoot),
+                    (if (server.pluginRoot.isBlank()) "" else "\n" + server.pluginRoot) +
+                    codeFilesDigest(listOf(server.command) + server.args, serverBases)),
                 listOfNotNull(plugin?.let { "Plugin $it" },
                     if (server.isRemote) config.redact(server.url.orEmpty()) else config.redact((listOf(server.command) + server.args).joinToString(" ")),
                 ).joinToString(" · "))
@@ -84,18 +94,167 @@ object WorkspaceTrust {
                 lsp.sortedBy { it.name }.forEach { append("lsp ${it.name}\u0000${it.command}\u0000${it.args}\u0000${it.env}\n") }
                 bins.sorted().forEach { append("bin $it\n") }
             }
-            out += TrustItem("plugin:${plugin.name}", TrustItemKind.PLUGIN, plugin.name, sha256(body),
+            val pluginBases = listOfNotNull(
+                plugin.root.takeIf { it.isNotBlank() }?.let { java.io.File(it) },
+                workspaceRoot,
+            )
+            val pluginDigest = codeFilesDigest(
+                plugin.commands.flatMap { tokens(it.command) } +
+                    lsp.flatMap { listOf(it.command) + it.args },
+                pluginBases,
+            ) + bins.sorted().joinToString("") { bin ->
+                val dir = java.io.File(bin)
+                if (dir.isDirectory) "\nbindir:$bin:" + directoryDigest(dir) else ""
+            }
+            out += TrustItem("plugin:${plugin.name}", TrustItemKind.PLUGIN, plugin.name, sha256(body + pluginDigest),
                 listOf(plugin.hooks.sorted().joinToString(", "), lsp.joinToString(", ") { it.name.substringAfter(':') })
                     .filter(String::isNotBlank).joinToString(" · "))
         }
         config.languageServers.filter { it.plugin !in owned }.forEach { lsp ->
             out += TrustItem("lsp:${lsp.name}", TrustItemKind.LANGUAGE_SERVER, lsp.name,
-                sha256("${lsp.command}\u0000${lsp.args}\u0000${lsp.env}"), (listOf(lsp.command) + lsp.args).joinToString(" "))
+                sha256("${lsp.command}\u0000${lsp.args}\u0000${lsp.env}" +
+                    codeFilesDigest(listOf(lsp.command) + lsp.args,
+                        listOfNotNull(lsp.root.takeIf { it.isNotBlank() }?.let { java.io.File(it) }, workspaceRoot))),
+                (listOf(lsp.command) + lsp.args).joinToString(" "))
         }
         config.pluginBins.filter { bin -> config.plugins.none { it.owns(bin) } }.forEach { bin ->
-            out += TrustItem("bin:$bin", TrustItemKind.PLUGIN_BIN, bin.substringAfterLast('/'), sha256(bin), bin)
+            val dir = java.io.File(bin)
+            val digest = if (dir.isDirectory) directoryDigest(dir) else ""
+            out += TrustItem("bin:$bin", TrustItemKind.PLUGIN_BIN, bin.substringAfterLast('/'),
+                sha256(bin + digest), bin)
         }
         return out
+    }
+
+
+    // --- Referenced code files -------------------------------------------------
+    //
+    // Approving a server used to approve only its config text: editing the
+    // server.js it runs never asked again. The hash now also covers the
+    // contents of code files the config references (command/args/hook
+    // tokens that name a file under the workspace or plugin root), bounded
+    // so a huge tree cannot stall the approval check. Files outside those
+    // roots (system binaries, npx packages) are not hashed; a referenced
+    // file that does not exist yet hashes as "missing", so creating it
+    // changes the hash and asks again.
+
+    private const val MAX_CODE_FILES = 32
+    private const val MAX_CODE_FILE_BYTES = 2L * 1024 * 1024
+    private val scriptExtensions = setOf(
+        "js", "mjs", "cjs", "ts", "mts", "cts", "py", "sh", "bash", "zsh", "rb", "pl",
+        "php", "lua", "jar", "json", "toml", "yaml", "yml",
+    )
+
+    private fun tokens(command: String): List<String> =
+        command.split(Regex("\\s+")).map { it.trim('\'', '"', ';', ',') }.filter { it.isNotEmpty() }
+
+    /** Digest of referenced code files, or "" when the config references none we can hash. */
+    internal fun codeFilesDigest(rawTokens: List<String>, bases: List<java.io.File>): String {
+        if (bases.isEmpty()) return ""
+        val canonicalBases = bases.mapNotNull { runCatching { it.canonicalFile }.getOrNull() }
+        if (canonicalBases.isEmpty()) return ""
+        val files = linkedMapOf<String, java.io.File>()
+        for (raw in rawTokens) {
+            val cleaned = raw.trim('\'', '"', ';', ',')
+            // --config=server.js and FOO=server.js both name the file after '='.
+            val token = if ('=' in cleaned && !cleaned.startsWith("/")) cleaned.substringAfter('=') else cleaned
+            val expanded = expandRootVars(token, canonicalBases)
+            if (!looksLikeCodeFile(expanded)) continue
+            val candidate = resolveUnderBases(expanded, canonicalBases) ?: continue
+            files[candidate.path] = candidate
+            if (files.size >= MAX_CODE_FILES) break
+        }
+        if (files.isEmpty()) return ""
+        return files.values.sortedBy { it.path }.joinToString("") { file ->
+            val label = canonicalBases.firstNotNullOfOrNull { base ->
+                file.path.removePrefix(base.path + java.io.File.separator)
+                    .takeIf { it != file.path }
+            } ?: file.name
+            "\nfile:$label:" + fileDigest(file)
+        }
+    }
+
+    private fun expandRootVars(token: String, bases: List<java.io.File>): String {
+        var out = token
+        for (name in listOf("CLAUDE_PLUGIN_ROOT", "PLUGIN_ROOT", "PWD", "WORKSPACE_ROOT")) {
+            out = out.replace("\${$name}", bases.first().path).replace("\$" + name, bases.first().path)
+        }
+        return out
+    }
+
+    private fun looksLikeCodeFile(token: String): Boolean {
+        if (token.isBlank() || token.startsWith("-") || "://" in token) return false
+        val name = token.substringAfterLast('/')
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return '/' in token || ext in scriptExtensions
+    }
+
+    /** The file [token] names, only when it stays under one of [bases] (symlinks included). */
+    private fun resolveUnderBases(token: String, bases: List<java.io.File>): java.io.File? {
+        val candidates = if (token.startsWith("/")) listOf(java.io.File(token))
+            else bases.map { java.io.File(it, token) }
+        for (candidate in candidates) {
+            val canonical = runCatching { candidate.canonicalFile }.getOrNull() ?: continue
+            if (bases.any { canonical.path == it.path || canonical.path.startsWith(it.path + java.io.File.separator) }) {
+                return canonical
+            }
+        }
+        return null
+    }
+
+    private val digestCache = mutableMapOf<String, String>()
+
+    internal fun fileDigest(file: java.io.File): String {
+        if (!file.isFile) return "missing"
+        val length = file.length()
+        // Small files hash fresh every time, so a same-size edit in the same
+        // millisecond still re-prompts; only large files use the cache.
+        val cacheKey = if (length > 256 * 1024) "${file.path}|$length|${file.lastModified()}" else null
+        if (cacheKey != null) synchronized(digestCache) { digestCache[cacheKey]?.let { return it } }
+        val digest = runCatching {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            file.inputStream().use { input ->
+                if (length <= MAX_CODE_FILE_BYTES) {
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        md.update(buf, 0, n)
+                    }
+                } else {
+                    // Bounded sample of a huge file: size plus head and tail.
+                    md.update(length.toString().toByteArray())
+                    val head = ByteArray(64 * 1024)
+                    val headRead = input.read(head)
+                    if (headRead > 0) md.update(head, 0, headRead)
+                    java.io.RandomAccessFile(file, "r").use { raf ->
+                        raf.seek(length - 64 * 1024)
+                        val tail = ByteArray(64 * 1024)
+                        val tailRead = raf.read(tail)
+                        if (tailRead > 0) md.update(tail, 0, tailRead)
+                    }
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        }.getOrDefault("unreadable")
+        if (cacheKey != null) synchronized(digestCache) {
+            if (digestCache.size > 256) digestCache.clear()
+            digestCache[cacheKey] = digest
+        }
+        return digest
+    }
+
+    /** Bounded digest of a bin folder: file names and contents, capped count and depth. */
+    internal fun directoryDigest(dir: java.io.File): String {
+        val files = runCatching {
+            dir.walkTopDown().maxDepth(3).filter { it.isFile }.take(MAX_CODE_FILES + 1).toList()
+        }.getOrDefault(emptyList())
+        if (files.isEmpty()) return ":empty"
+        val capped = files.take(MAX_CODE_FILES)
+        val body = capped.sortedBy { it.path }.joinToString("") { file ->
+            "\n" + file.path.removePrefix(dir.path + java.io.File.separator) + ":" + fileDigest(file)
+        }
+        return body + if (files.size > MAX_CODE_FILES) "\n…more" else ""
     }
 
     /**

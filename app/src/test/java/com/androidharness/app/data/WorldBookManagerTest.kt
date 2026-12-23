@@ -42,12 +42,17 @@ class WorldBookManagerTest {
     }
 
     @Test fun mergeImportWinsByIdAndKeepsCurrent() {
+        // Contents are sentences, not copies of the titles: a title that
+        // exactly restates the content opening ("New" / "new") is not a
+        // real name and merge would generate one instead (see
+        // WorldBookNameTest.titleMustNotCopyContentOpening). Valid short
+        // titles must survive merge exactly as authored.
         val current = WorldBook.parse("""{"version":2,"groups":[{"id":"a","name":"A","entries":[
-            {"id":"x","title":"Old","content":"old"},{"id":"y","title":"Keep","content":"keep"}]}]}""")
-        val imported = WorldBook.parse("""{"entries":[{"id":"x","title":"New","content":"new"}]}""")
+            {"id":"x","title":"Old","content":"old content"},{"id":"y","title":"Keep","content":"keep content"}]}]}""")
+        val imported = WorldBook.parse("""{"entries":[{"id":"x","title":"New","content":"new content"}]}""")
         val merged = WorldBook.merge(current, imported)
         assertEquals("New", merged.entries.first { it.id == "x" }.title)
-        assertTrue(merged.entries.any { it.id == "y" })
+        assertEquals("Keep", merged.entries.first { it.id == "y" }.title)
     }
 
     @Test fun fallbackResolutionAppWorkspaceThenGlobalSkills() {
@@ -179,26 +184,26 @@ class WorldBookManagerTest {
             keywords = listOf("code", "build", "repo", "gradle"),
             content = heading + "\nBody stays exactly as authored.",
             groupId = "ungrouped", groupPath = "Ungrouped", enabled = true)
-        val migrated = WorldBook.migrateTitles(WorldBook.Book(entries = listOf(entry)))
+        val migrated = WorldBook.migrateNames(WorldBook.Book(entries = listOf(entry)))
         val out = migrated.entries.single()
-        assertEquals("Repo-first coding doctrine", out.title)
+        assertEquals("Repo-First Coding", out.title)
         assertEquals(entry.content, out.content)
         assertEquals(entry.keywords, out.keywords)
         assertEquals(entry.id, out.id)
         assertEquals(entry.enabled, out.enabled)
         assertTrue(out.extra.containsKey("original_title"))
         // Idempotent, and round trips through serialize and parse.
-        assertEquals(migrated, WorldBook.migrateTitles(migrated))
+        assertEquals(migrated, WorldBook.migrateNames(migrated))
         val reparsed = WorldBook.parse(WorldBook.serialize(migrated)).entries.single()
-        assertEquals("Repo-first coding doctrine", reparsed.title)
+        assertEquals("Repo-First Coding", reparsed.title)
         assertEquals(entry.content, reparsed.content)
         // Validation rejects the heading as a title, accepts the real one.
-        assertTrue(WorldBook.validateEntry(entry).any { it.contains("short name") })
+        assertTrue(WorldBook.validateEntry(entry).any { it.contains("short real name") })
         assertTrue(WorldBook.validateEntry(out).none { it.contains("Title") })
         // Duplicate derived titles dedupe deterministically.
-        val two = WorldBook.migrateTitles(WorldBook.Book(entries = listOf(
+        val two = WorldBook.migrateNames(WorldBook.Book(entries = listOf(
             entry, entry.copy(id = "wb_other"))))
-        assertEquals(listOf("Repo-first coding doctrine", "Repo-first coding doctrine (2)"),
+        assertEquals(listOf("Repo-First Coding", "Repo-First Coding 2"),
             two.entries.map { it.title }.sorted())
     }
 }

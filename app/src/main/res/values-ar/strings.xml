@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"فهم الكود · تثبيت CodeGraph وتفعيل الفهارس الدلالية لكل مساحة عمل"</string>
     <string name="settings_search_codegraph_index_title">"فهرس CodeGraph لمساحة العمل"</string>
     <string name="settings_search_codegraph_index_desc">"فهم الكود · تفعيل فهرس المشروع النشط أو مزامنته أو إعادة بنائه"</string>
+    <string name="settings_codegraph_auto_update">"التحديث التلقائي لـ CodeGraph"</string>
+    <string name="settings_codegraph_auto_update_desc">"عند التفعيل، يحدّث CodeGraph المثبّت نفسه إلى أحدث إصدار (يتم التحقق كل 6 ساعات، ولا يحدث أبدًا أثناء التشغيل). لا يثبّت CodeGraph لأول مرة أبدًا، وحجم التنزيل حوالي 170 MB."</string>
+    <string name="settings_jadx_auto_update">"التحديث التلقائي لـ JADX"</string>
+    <string name="settings_jadx_auto_update_desc">"عند التفعيل، يحدّث JADX MCP المثبّت نفسه إلى أحدث إصدار من المنبع (يتم التحقق كل 6 ساعات، ولا يحدث أبدًا أثناء التشغيل). لا يثبّت APK Analysis لأول مرة أبدًا."</string>
     <string name="settings_search_slash_commands_title">"أوامر الشرطة المائلة"</string>
     <string name="settings_search_slash_commands_desc">"المحادثة والأوامر · إدارة أوامر الشرطة المائلة المخصصة"</string>
     <string name="settings_search_stt_title">"محرك تحويل الكلام إلى نص"</string>

@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"コードインテリジェンス · CodeGraphをインストールし、ワークスペースごとにセマンティックインデックスを有効化"</string>
     <string name="settings_search_codegraph_index_title">"CodeGraphワークスペースインデックス"</string>
     <string name="settings_search_codegraph_index_desc">"コードインテリジェンス · アクティブなプロジェクトインデックスを有効化、同期、再構築"</string>
+    <string name="settings_codegraph_auto_update">"CodeGraph 自動更新"</string>
+    <string name="settings_codegraph_auto_update_desc">"オンにすると、インストール済みの CodeGraph が最新リリースへ自動更新されます（6 時間ごとに確認し、実行中は更新しません）。CodeGraph を初めてインストールすることはなく、ダウンロードは約 170 MB です。"</string>
+    <string name="settings_jadx_auto_update">"JADX 自動更新"</string>
+    <string name="settings_jadx_auto_update_desc">"オンにすると、インストール済みの JADX MCP が最新のアップストリームリリースへ自動更新されます（6 時間ごとに確認し、実行中は更新しません）。APK Analysis を初めてインストールすることはありません。"</string>
     <string name="settings_search_slash_commands_title">"スラッシュコマンド"</string>
     <string name="settings_search_slash_commands_desc">"チャットとコマンド · カスタムスラッシュコマンドを管理"</string>
     <string name="settings_search_stt_title">"音声認識エンジン"</string>

@@ -614,6 +614,25 @@ class FrozenSystemCacheTest {
 
 
     @Test
+    fun `plugin inventory change defers in existing chat and adopts in new chat`() = runBlocking {
+        // The enabled-plugin section rides projectConfigHash (volatile)
+        // and the template version: enabling a plugin mid-chat must not
+        // rewrite a warm prefix, while a new chat builds with it.
+        val cache = FrozenSystemCache()
+        var builds = 0
+        val before = inputs(templateVersion = "3")
+        assertEquals("no plugins section",
+            cache.getOrBuild("s1", before) { builds++; "no plugins section" })
+        val after = before.copy(projectConfigHash = "with-plugins", templateVersion = "4")
+        assertEquals("no plugins section",
+            cache.getOrBuild("s1", after) { builds++; "plugins section" })
+        assertEquals(1, builds)
+        assertEquals("plugins section",
+            cache.getOrBuild("s2", after) { builds++; "plugins section" })
+        assertEquals(2, builds)
+    }
+
+    @Test
     fun `persisted main identity survives memory reset`() {
         val dir = Files.createTempDirectory("cache-prefix-main").toFile()
         CachePrefixLogger.resetMemoryForTest()

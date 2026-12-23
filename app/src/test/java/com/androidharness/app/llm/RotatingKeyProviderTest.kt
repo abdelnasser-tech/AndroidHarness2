@@ -111,6 +111,45 @@ class RotatingKeyProviderTest {
         assertEquals(listOf("alpha-key", "beta-key", "beta-key"), keys)
     }
 
+    @Test fun metaSingleKeySuccessIsLearnedBeforeASecondKeyExists() = runBlocking {
+        val cfg = config.copy(
+            id = "pool-meta-single-${System.nanoTime()}", baseUrl = "https://api.meta.ai/v1")
+        var currentPool = ProviderKeyPool(
+            listOf(ProviderApiKey("a", value = "alpha-key")), rotate = true)
+        val keys = mutableListOf<String>()
+        val rotating = RotatingKeyProvider(provider { key ->
+            keys += key; emit(StreamEvent.Done())
+        }, { currentPool })
+        val options = RequestOptions(cacheKey = "meta-single-session")
+        rotating.streamChat(cfg, "ignored", "sys", emptyList(), emptyList(), options).toList()
+        // A second key is added ahead of the warmed one; the existing
+        // session must stay on the key that warmed its cache.
+        currentPool = ProviderKeyPool(listOf(
+            ProviderApiKey("b", value = "beta-key"),
+            ProviderApiKey("a", value = "alpha-key"),
+        ), rotate = true)
+        rotating.streamChat(cfg, "ignored", "sys", emptyList(), emptyList(), options).toList()
+        assertEquals(listOf("alpha-key", "alpha-key"), keys)
+    }
+
+    @Test fun metaRotationOffFailoverSuccessIsLearned() = runBlocking {
+        val cfg = config.copy(
+            id = "pool-meta-off-${System.nanoTime()}", baseUrl = "https://api.meta.ai/v1")
+        val keys = mutableListOf<String>()
+        val rotating = RotatingKeyProvider(provider { key ->
+            keys += key
+            if (key == "alpha-key") emit(StreamEvent.Failure("rejected", 401))
+            else emit(StreamEvent.Done())
+        }, { pool(false) })
+        repeat(2) {
+            rotating.streamChat(cfg, "ignored", "sys", emptyList(), emptyList(),
+                RequestOptions(cacheKey = "meta-off-session")).toList()
+        }
+        // Rotation off does not disable Meta failover learning: the second
+        // request starts on the learned key, not dead slot 0.
+        assertEquals(listOf("alpha-key", "beta-key", "beta-key"), keys)
+    }
+
     @Test fun rotationOffStartsAtFirstKeyAndLearnsNothing() = runBlocking {
         val cfg = config.copy(id = "pool-off-${System.nanoTime()}")
         val keys = mutableListOf<String>()

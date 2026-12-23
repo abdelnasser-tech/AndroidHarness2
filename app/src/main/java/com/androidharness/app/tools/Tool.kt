@@ -51,6 +51,21 @@ interface Tool {
     val parametersSchema: JsonObject
     val isReadOnly: Boolean
 
+    /**
+     * Whether this specific call is read-only. Tools whose effect depends on
+     * their arguments (http_request above all: a GET and an authenticated
+     * DELETE are not the same risk) override this; approval and Plan mode
+     * consult it instead of the tool-level flag.
+     */
+    fun isReadOnlyCall(args: JsonObject): Boolean = isReadOnly
+
+    /**
+     * Approval-grant key for this specific call, or null for the default
+     * (tool name, or the shell command key). Network tools return an
+     * exact-call key so remembering one request never pre-approves another.
+     */
+    fun grantKeyFor(args: JsonObject): String? = null
+
     fun isAvailable(ctx: ToolContext): Boolean = true
 
     suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult
@@ -109,7 +124,7 @@ class ToolRegistry(private val tools: List<Tool>) {
             appSettings: com.androidharness.app.data.SettingsRepository? = null,
             automations: AutomationToolHost? = null,
             plugins: com.androidharness.app.plugins.PluginManager? = null,
-            capabilityReport: suspend (String?) -> String = { "" },
+            capabilityReport: suspend (String?, com.androidharness.app.workspace.WorkspaceFs?) -> String = { _, _ -> "" },
         ): ToolRegistry {
             val baseTools = mutableListOf<Tool>(
                 ListDirTool(),
@@ -151,7 +166,7 @@ class ToolRegistry(private val tools: List<Tool>) {
                     WebSearchTool(httpClient, searchApi, refreshApi = searchApiRefresh,
                         pageReader = SearchPageReader(pages::readText), setup = searchSetup, refreshSetup = searchSetupRefresh)
                 },
-                HttpRequestTool(httpClient) { linuxEnv.githubToken() },
+                HttpRequestTool(httpClient, githubToken = { linuxEnv.githubToken() }),
                 AskUserTool(),
                 StorageAccessTool { shellRouter.isAllFilesAccess() },
                 VisualGuideTool(),

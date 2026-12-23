@@ -142,7 +142,7 @@ internal class AppPluginsTool(
                 "Tell them to manage plugins on the Plugins page instead.")
         return try {
             when (val action = action(args)) {
-                "list" -> list(manager)
+                "list" -> list(manager, runCatching { manager.workspaceScope(ctx.workspace) }.getOrNull())
                 "search" -> search(manager, args.text("query").orEmpty())
                 "inspect" -> inspect(manager, args.text("source") ?: return ToolResult(false, "inspect needs a source."))
                 "install" -> install(manager, args, ctx)
@@ -172,14 +172,19 @@ internal class AppPluginsTool(
         }
     }
 
-    private suspend fun list(manager: PluginManager): ToolResult = withContext(Dispatchers.IO) {
+    private suspend fun list(manager: PluginManager, scope: String?): ToolResult = withContext(Dispatchers.IO) {
         val all = manager.store.list()
         if (all.isEmpty()) return@withContext ToolResult(true, "No plugins are installed. Use search or inspect to find one.")
         ToolResult(true, buildString {
-            appendLine("Installed plugins (id · name version · where · on/off · auto-update):")
+            appendLine("Installed plugins (id · name version · where · on/off in this workspace · auto-update):")
             all.forEach { record ->
                 val tools = record.tools.joinToString { "${it.name} ${it.state}" }.takeIf { it.isNotEmpty() }?.let { " · tools: $it" }.orEmpty()
-                appendLine("- ${record.id} · ${PluginIdentity.inventoryLabel(record)} · ${record.scopeLabel} · ${if (record.enabled) "on" else "off"} · auto-update ${if (record.autoUpdate) "on" else "off"}$tools")
+                val here = when {
+                    record.scope != "global" && scope != null && record.scope != scope -> "other project"
+                    record.enabledIn(scope) -> "on here"
+                    else -> "off here"
+                }
+                appendLine("- ${record.id} · ${PluginIdentity.inventoryLabel(record, scope)} · ${record.scopeLabel} · $here · auto-update ${if (record.autoUpdate) "on" else "off"}$tools")
             }
         }.trim())
     }

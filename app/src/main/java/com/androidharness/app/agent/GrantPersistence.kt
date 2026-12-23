@@ -41,26 +41,30 @@ internal object GrantPolicy {
     private val neverSaved = setOf(
         "pkg_install", "android_sdk_install", "device_owner_shell", "github_create_pull_request", "git_push",
         "automation_create", "automation_manage",
-    )
-
-    /** First words that can run anything, or that are destructive no matter what follows. */
-    private val openEnded = setOf(
-        "sh", "bash", "zsh", "dash", "ash", "su", "sudo", "doas", "eval", "exec", "env", "xargs", "nohup", "time",
-        "timeout", "busybox", "python", "python3", "node", "nodejs", "perl", "ruby", "php", "lua",
-        "curl", "wget", "ssh", "scp", "sftp", "nc", "ncat", "adb", "rm", "dd", "chmod", "chown", "kill", "pkill",
-        "killall", "mkfs", "mount",
+        // Network calls are approved per exact request, never as a standing
+        // grant: remembering the tool would pre-approve a different URL,
+        // method, headers or body (and the GitHub token riding on it).
+        "http_request", "web_fetch", "browser_read",
     )
 
     private val workspacePrefix = Regex("^workspace:[^:]+:")
 
     fun canSave(key: String): Boolean {
         if (key.startsWith("config:") || key.startsWith("app_settings:") || key.startsWith(EXPENSIVE_FALLBACK_KEY)) return false
+        if ("#once:" in key) return false
         val base = key.replace(workspacePrefix, "")
         if (base.isBlank() || base in neverSaved || base.startsWith(PHONE_CONTROL_KEY)) return false
         val hash = base.indexOf('#')
         if (hash < 0) return true
         val tool = base.substring(0, hash)
-        val first = base.substring(hash + 1).trim().substringBefore(' ').substringAfterLast('/').lowercase()
-        return tool !in neverSaved && first.isNotEmpty() && first !in openEnded
+        if (tool in neverSaved) return false
+        // Shell grants carry the exact command; it is savable only when the
+        // command itself is grantable (single plain command, not open-ended).
+        // This also drops pre-4.1-70 two-token keys for git/npm/gradle/etc.
+        // on load, and any chained command that was somehow stored.
+        if (com.androidharness.app.tools.ShellPolicy.isShellTool(tool)) {
+            return com.androidharness.app.tools.ShellPolicy.isGrantableCommand(base.substring(hash + 1))
+        }
+        return true
     }
 }

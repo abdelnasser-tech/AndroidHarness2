@@ -4,9 +4,9 @@ import com.androidharness.app.data.env.LinuxEnvironmentManager
 import java.io.File
 
 /**
- * Shell is not one permission. "Always allow" remembers a command *signature*
- * (first two tokens), and a small denylist + sandbox containment always wins,
- * including full auto.
+ * Shell is not one permission. "Always allow" remembers one exact, normalized
+ * command (never a two-token prefix a chained command could ride on), and a
+ * small denylist + sandbox containment always wins, including full auto.
  */
 object ShellPolicy {
 
@@ -616,7 +616,7 @@ object ShellPolicy {
         return tokens
     }
 
-    /** First two tokens, or the only token. */
+    /** First two tokens, or the only token. Display/legacy only; grants never use it. */
     fun signature(command: String): String {
         val tokens = command.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         if (tokens.isEmpty()) return ""
@@ -626,18 +626,135 @@ object ShellPolicy {
 
     fun isShellTool(tool: String): Boolean = tool in setOf("shell", "shell_background", "device_owner_shell")
 
+    /**
+     * Commands that can run arbitrary code, mutate broadly, or whose meaning
+     * depends on files the agent can edit (build scripts, package.json,
+     * .git/config hooks...). Approving one exact invocation must never become
+     * a standing approval, so these are never grantable.
+     */
+    private val openEndedCommands = setOf(
+        "sh", "bash", "zsh", "dash", "ash", "ksh", "fish", "su", "sudo", "doas", "eval", "exec", "env",
+        "xargs", "nohup", "time", "timeout", "busybox", "command", "builtin", "source", ".",
+        "python", "python3", "node", "nodejs", "deno", "bun", "perl", "ruby", "php", "lua", "Rscript",
+        "julia", "groovy", "scala", "kotlin", "kotlinc", "java", "javac", "js", "ts-node",
+        "curl", "wget", "ssh", "scp", "sftp", "ftp", "telnet", "nc", "ncat", "socat", "adb",
+        "rm", "dd", "chmod", "chown", "kill", "pkill", "killall", "mkfs", "mount", "umount",
+        "git", "make", "gmake", "cmake", "ninja", "meson", "bazel", "buck", "buck2",
+        "npm", "npx", "yarn", "pnpm", "pip", "pip3", "gem", "bundle", "composer", "cargo", "go",
+        "gradle", "gradlew", "mvn", "mvnw", "ant", "sbt", "mix", "rebar3", "dotnet", "swift",
+        "find", "tar", "zip", "unzip", "7z", "rsync", "cp", "mv", "install", "ln", "tee", "truncate",
+        "shred", "sed", "awk", "gawk", "mawk", "openssl", "gpg", "crontab", "at", "systemd-run",
+        "systemctl", "service", "docker", "podman", "kubectl", "apt", "apt-get", "pkg", "pacman",
+        "brew", "dnf", "yum", "apk", "gcc", "g++", "cc", "c++", "clang", "clang++", "ld", "as",
+        "gdb", "strace", "ltrace", "nsenter", "chroot", "unshare", "setpriv", "capsh",
+    )
+
+    private val versionedInterpreter = Regex("^(python|perl|ruby|php|lua|node|pypy)[0-9.]*$")
+
+    /** Whitespace runs outside quotes collapse; quoted text is preserved verbatim. */
+    fun normalizeCommand(command: String): String {
+        val out = StringBuilder()
+        var quote: Char? = null
+        var pendingSpace = false
+        var i = 0
+        while (i < command.length) {
+            val c = command[i]
+            when {
+                quote != null -> {
+                    out.append(c)
+                    if (c == '\\' && quote == '"' && i + 1 < command.length) {
+                        out.append(command[i + 1]); i++
+                    } else if (c == quote) quote = null
+                }
+                c == '\'' || c == '"' -> {
+                    if (pendingSpace && out.isNotEmpty()) out.append(' ')
+                    pendingSpace = false
+                    quote = c; out.append(c)
+                }
+                c.isWhitespace() -> pendingSpace = true
+                else -> {
+                    if (pendingSpace && out.isNotEmpty()) out.append(' ')
+                    pendingSpace = false
+                    out.append(c)
+                }
+            }
+            i++
+        }
+        return out.toString()
+    }
+
+    /**
+     * Whether an approval for [command] may be remembered/reused at all.
+     * Only a single, plain command qualifies: no chaining, piping,
+     * redirection, substitution or expansion the approved text could hide
+     * behind, no environment-assignment prefix, no workspace script as the
+     * executable (its contents can change after approval), and no
+     * open-ended command. Anything else asks every time.
+     */
+    fun isGrantableCommand(command: String?): Boolean {
+        val cmd = command?.trim().orEmpty()
+        if (cmd.isEmpty()) return false
+        var quote: Char? = null
+        var i = 0
+        while (i < cmd.length) {
+            val c = cmd[i]
+            when {
+                quote == '\'' -> if (c == '\'') quote = null
+                quote == '"' -> when (c) {
+                    '"' -> quote = null
+                    // Expansion still happens inside double quotes.
+                    '$', '`' -> return false
+                    '\\' -> i++
+                }
+                c == '\'' || c == '"' -> quote = c
+                c in ";|&<>`\n\r" -> return false
+                c == '$' -> return false // $VAR, $(...), ${...}, $((...))
+                c == '\\' -> {
+                    // A backslash can hide an operator or splice lines.
+                    if (i + 1 >= cmd.length || cmd[i + 1] == '\n') return false
+                    i++
+                }
+                c == '(' || c == ')' -> return false // subshell / function / process substitution
+            }
+            i++
+        }
+        if (quote != null) return false
+        val first = cmd.split(Regex("\\s+")).firstOrNull().orEmpty()
+        if (first.isEmpty()) return false
+        if (Regex("^[A-Za-z_][A-Za-z0-9_]*=").containsMatchIn(first)) return false
+        // A relative-path executable is a workspace file whose contents can
+        // change after approval; only bare names and absolute system paths
+        // (still subject to the open-ended list) can be remembered.
+        if ('/' in first && !first.startsWith("/")) return false
+        val base = first.substringAfterLast('/').lowercase()
+        if (base in openEndedCommands || versionedInterpreter.matches(base)) return false
+        if (base.startsWith("mkfs.")) return false
+        return true
+    }
+
+    /**
+     * Grant key for a shell call: the exact normalized command when it is
+     * grantable, otherwise a `once:` key that [isGranted] never matches, so
+     * "for this run"/"Always" cannot turn into reuse of a chained or
+     * open-ended command. Old two-token keys simply stop matching anything
+     * except the identical short command they named, and [GrantPolicy]
+     * drops the open-ended ones on load.
+     */
     fun grantKey(tool: String, command: String?): String =
         if (isShellTool(tool)) {
-            "$tool#${signature(command.orEmpty())}"
+            if (isGrantableCommand(command)) "$tool#${normalizeCommand(command.orEmpty())}"
+            else "$tool#once:${command.orEmpty().hashCode().toUInt().toString(16)}"
         } else {
             tool
         }
 
     fun isGranted(tool: String, command: String?, allowed: Set<String>): Boolean {
-        if (grantKey(tool, command) in allowed) return true
-        // Non-shell tools may still be remembered by name. Never treat a bare
-        // "shell" grant as a blank check.
-        return !isShellTool(tool) && tool in allowed
+        if (isShellTool(tool)) {
+            // Exact-command reuse only, and only for grantable commands.
+            return isGrantableCommand(command) && grantKey(tool, command) in allowed
+        }
+        // Non-shell tools may still be remembered by name.
+        return tool in allowed
     }
 
     fun commandOf(argumentsJson: String): String? = runCatching {

@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"Code 인텔리전스 · CodeGraph 설치 및 작업 공간 당 의미 색인 활성화"</string>
     <string name="settings_search_codegraph_index_title">"CodeGraph 작업공간 인덱스"</string>
     <string name="settings_search_codegraph_index_desc">"Code 지능 · 활성 프로젝트 색인 활성화, 동기화 또는 재구축"</string>
+    <string name="settings_codegraph_auto_update">"CodeGraph 자동 업데이트"</string>
+    <string name="settings_codegraph_auto_update_desc">"켜져 있으면 설치된 CodeGraph가 최신 릴리스로 자동 업데이트됩니다(6시간마다 확인하며, 실행 중에는 업데이트하지 않음). CodeGraph를 처음 설치하는 일은 없으며, 다운로드 크기는 약 170 MB입니다."</string>
+    <string name="settings_jadx_auto_update">"JADX 자동 업데이트"</string>
+    <string name="settings_jadx_auto_update_desc">"켜져 있으면 설치된 JADX MCP가 최신 업스트림 릴리스로 자동 업데이트됩니다(6시간마다 확인하며, 실행 중에는 업데이트하지 않음). APK Analysis를 처음 설치하는 일은 없습니다."</string>
     <string name="settings_search_slash_commands_title">"슬래시 명령"</string>
     <string name="settings_search_slash_commands_desc">"Chat 및 명령 · 사용자 정의 슬래시 명령 관리"</string>
     <string name="settings_search_stt_title">"음성-텍스트 엔진"</string>

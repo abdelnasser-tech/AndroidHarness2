@@ -379,6 +379,40 @@ class PromptCacheCompatibilityTest {
         assertEquals(0, PromptCachePolicy.downgradeLevel(model, "chat"))
     }
 
+    @Test fun `named level then generic 400s persists only the named level`() = runBlocking {
+        // Level-1 named evidence, then unrelated generic 400s exhaust the
+        // strip loop: the persisted downgrade must stay at 1, not latch
+        // the level-3 strip the loop happened to reach.
+        for ((named, expected) in listOf(
+            "Unsupported parameter: prompt_cache_retention" to 1,
+            "Unsupported parameter: prompt_cache_key" to 2,
+        )) {
+            val strips = mutableListOf<Int>()
+            val model = "named-then-generic-$expected-${System.nanoTime()}"
+            val delegate = object : LlmProvider {
+                override fun streamChat(
+                    config: ProviderConfig, apiKey: String, systemPrompt: String,
+                    messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions,
+                ) = kotlinx.coroutines.flow.flow<StreamEvent> {
+                    strips += options.cacheStrip
+                    if (options.cacheStrip == 0) {
+                        emit(StreamEvent.Failure(named, 400))
+                    } else {
+                        emit(StreamEvent.Failure("The request contains invalid parameters.", 400))
+                    }
+                }
+            }
+            val config = ProviderConfig("t", "T", ProviderType.OPENAI_COMPAT,
+                "https://api.meta.ai/v1", model)
+            val events = MetaCacheFallbackProvider(delegate).streamChat(
+                config, "k", "sys", listOf(ChatMessage(Role.USER, "hi")), emptyList(), RequestOptions(),
+            ).toList()
+            assertEquals(if (expected == 1) listOf(0, 1, 2, 3) else listOf(0, 2, 3), strips)
+            assertEquals(1, events.filterIsInstance<StreamEvent.Failure>().size)
+            assertEquals(expected, PromptCachePolicy.downgradeLevel(model, "chat"))
+        }
+    }
+
     @Test fun `generic 400 never retries after output or off exact meta origin`() = runBlocking {
         val strips = mutableListOf<Int>()
         val meta = ProviderConfig("t", "T", ProviderType.OPENAI_COMPAT,

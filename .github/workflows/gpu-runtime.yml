@@ -20,8 +20,24 @@ jobs:
         run: |
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;27.2.12479018'
           sudo apt-get update && sudo apt-get install -y glslc
+      # Same production signing as androidharness2-build.yml: a release
+      # assemble without the app2 keystore now fails instead of silently
+      # producing a debug-signed APK.
+      - name: Restore signing keystore from secret
+        env:
+          APP2_KEYSTORE_BASE64: ${{ secrets.APP2_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p signing-keys
+          printf '%s' "$APP2_KEYSTORE_BASE64" | base64 --decode > signing-keys/app2.keystore
+          test -s signing-keys/app2.keystore
       - name: Build matching APK and GPU packages
+        env:
+          APP2_STORE_PASSWORD: ${{ secrets.APP2_STORE_PASSWORD }}
+          APP2_KEY_PASSWORD: ${{ secrets.APP2_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
+      - name: Remove keystore
+        if: always()
+        run: rm -f signing-keys/app2.keystore
       - name: Upload matching build artifacts
         uses: actions/upload-artifact@v7
         with:

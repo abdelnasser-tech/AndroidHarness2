@@ -132,11 +132,31 @@ internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): Str
                 else ""
         "divergenceClass=systemChanged" in identity ->
             " System changed before tools and history, so the prefix diverged locally, not by provider eviction."
+        "divergenceClass=providerChanged" in identity ->
+            " Provider endpoint, model, or wire protocol changed since the previous " +
+                "request, so a cold prefix is expected from that recorded change, " +
+                "not provider eviction."
+        "divergenceClass=routingChanged" in identity ->
+            " Cache routing key, key identity, or strip level changed since the " +
+                "previous request, so it may have routed to a backend without the " +
+                "warm prefix. That recorded change explains the miss; provider " +
+                "eviction is not proven."
+        "divergenceClass=paramsChanged" in identity ->
+            " Request parameters or headers changed since the previous request. " +
+                "That recorded change, not proven provider eviction, is the " +
+                "first explanation to check."
         "divergenceClass=appendOnly" in identity ->
-            " No proven local mutation: identity is append-only, so a hit far below the system and tools floor points at provider eviction or cold routing, not a local rewrite." +
+            " No proven local change: system and tools are proven same and history " +
+                "is append-only. The cause is not proven by this record; provider " +
+                "expiry or eviction and cold routing are possibilities, not a " +
+                "finding." +
                 if ("tail=changed" in identity)
                     " Tail changed only as ephemeral tail after history, which does not bust the prefix before it."
                 else ""
+        "divergenceClass=legacyUnknown" in identity ->
+            " The previous snapshot cannot prove system, tools, and history were " +
+                "unchanged, so the cause is unknown; this record does not prove " +
+                "provider eviction or a local rewrite."
         else -> ""
     }
     return "$reason$divergence Identity: $identity."
@@ -173,8 +193,9 @@ private fun cacheMissReasonCore(row: UsageEventEntity, force: Boolean = false): 
     if (label == null) {
         if (withStrip == null && force && row.cachedTokens <= 0) {
             return "Cold cache with no recorded prefix diff: the provider served " +
-                "nothing from cache, so the entry had expired or evicted, routing " +
-                "moved to a cold backend, or the prefix diverged before recording."
+                "nothing from cache and the cause is unknown from this record. " +
+                "Expiry or eviction, cold routing, and a prefix change before " +
+                "recording are possibilities, none of them proven."
         }
         return withStrip?.let(::cacheExplanationWithPeriod)
     }
@@ -227,42 +248,52 @@ private fun compactionMissReason(
     // diverged at or near the start, the routing key or parameters
     // moved it to a cold backend, or the whole entry had evicted. A
     // nonzero head hit is the shared system and tools surviving.
-    val served = if (highHit) {
-        "the provider served the warm prefix, so this compaction hit tracks the main prefix"
-    } else if (row.cachedTokens <= 0) {
+    val served = if (row.cachedTokens <= 0) {
         "the provider served nothing from cache, so the prefix diverged at or " +
             "near the start, routing moved it to a cold backend, or the entry " +
             "had fully evicted"
     } else {
         "the provider served only the shared head"
     }
-    val headline = when (warmCold) {
-        "compactionWarm" ->
+    // A high hit is the warm replay working as designed (on device a
+    // 98.57 percent compaction row read like a failure): say so plainly
+    // instead of narrating a miss that did not happen.
+    val headline = when {
+        highHit && warmCold != null && warmCold.startsWith("compactionWarm") ->
+            "Warm compaction replayed the main prefix and hit " +
+                "${cachePercentage(row.cachedTokens, row.inputTokens)}% cached. " +
+                "That is the expected warm result, not a cache failure.$downgrade"
+        highHit && warmCold != null ->
+            "Compaction summarized without replaying the main prefix and hit " +
+                "${cachePercentage(row.cachedTokens, row.inputTokens)}% cached " +
+                "on its own prefix. That is not a main-prefix failure.$downgrade"
+        warmCold == "compactionWarm" ->
             "Warm compaction replayed the exact main prefix and routed with the main " +
-                "cache class, and $served." +
-                (if (highHit) "" else " Likely idle eviction or cold routing.") + downgrade
-        "compactionWarmNoSnapshot" ->
+                "cache class, but $served. The cause is not proven by this row; " +
+                "idle expiry or eviction and cold routing are possibilities.$downgrade"
+        warmCold == "compactionWarmNoSnapshot" ->
             "Warm compaction replayed the main prefix and routed with the main " +
                 "cache class, but $served. No persisted prefix snapshot survived " +
                 "to prove the prefix was unchanged since the last request, so it " +
-                "may have changed while away, or the cache evicted.$downgrade"
-        "compactionWarmPrefixChanged" ->
+                "may have changed while away, or the cache may have expired or " +
+                "evicted; neither is proven.$downgrade"
+        warmCold == "compactionWarmPrefixChanged" ->
             "Warm compaction replayed the current main prefix, but that prefix had " +
                 "already changed since the last request, so $served.$downgrade"
-        "compactionColdDifferentModel" ->
-            "Cold compaction: the summary model differs from the main model, so it " +
+        warmCold == "compactionColdDifferentModel" ->
+            "Expected cold compaction: the summary model differs from the main model, so it " +
                 "summarized from a transcript instead of replaying the main prefix.$downgrade"
-        "compactionColdNoPrefix" ->
-            "Cold compaction: no exact main prefix was available to replay, so it " +
+        warmCold == "compactionColdNoPrefix" ->
+            "Expected cold compaction: no exact main prefix was available to replay, so it " +
                 "summarized from a transcript.$downgrade"
-        "compactionColdTooLarge" ->
-            "Cold compaction: the main prefix was too large for the summary window, " +
+        warmCold == "compactionColdTooLarge" ->
+            "Expected cold compaction: the main prefix was too large for the summary window, " +
                 "so it summarized from a transcript.$downgrade"
-        "compactionColdWarmFailed" ->
+        warmCold == "compactionColdWarmFailed" ->
             "Cold compaction: the warm summary attempt could not be used, so it fell " +
                 "back to a transcript summary.$downgrade"
-        "compactionColdCompression" ->
-            "Cold compaction compression pass over an oversized summary, separate " +
+        warmCold == "compactionColdCompression" ->
+            "Expected cold compaction compression pass over an oversized summary, separate " +
                 "from the main prefix.$downgrade"
         else ->
             "Compaction request: this row predates warm/cold recording, so whether " +
@@ -356,10 +387,16 @@ private fun componentPhrase(
                 "First request since app restart"
             highHit ->
                 "First request since app restart, prefix unchanged"
-            components.size > 1 && "none" !in components ->
-                "First request since app restart; provider-side expiry or routing is possible, and the identity proof below names any changed component"
+            // A recorded local change beside the restart explains the
+            // miss on its own; do not add provider expiry beside it.
+            components.any { it != component && it != "none" &&
+                it != "append" && !it.startsWith("append(+") } ->
+                "First request since app restart"
             else ->
-                "First request since app restart with an append-only prefix; if the identity proof is all same, the miss was provider-side expiry or routing, otherwise the changed component is named there"
+                "First request since app restart with an append-only prefix; " +
+                    "the cause is not proven by this row, and provider-side " +
+                    "expiry, eviction, or cold routing are possibilities only " +
+                    "if the identity proof is all same"
         }
         component == "firstRequestProviderSwitch" ->
             if (highHit) {
@@ -371,7 +408,8 @@ private fun componentPhrase(
             if (components.size > 1) "First request since app restart"
             else "First request since app restart and the prefix changed while away"
         component == "firstRequestNoSnapshot" || component == "firstRequest" ->
-            "First request since app restart or snapshot reset, cold cache possible"
+            "First request since app restart or snapshot reset; no snapshot " +
+                "proves the prefix unchanged, so the cause is unknown"
         component == "system" ->
             "System prefix changed (skills, settings, agent or worldbook)" +
                 if ("compaction" in components)
@@ -391,8 +429,9 @@ private fun componentPhrase(
         component.startsWith("toolsAppend(") ->
             "Tools were appended to the tool list ($from->$to), which sits before the history, so cached history after it was discarded"
         component == "compaction" ->
-            "History was compacted into a summary, so the folded prefix is an " +
-                "unavoidable cold start until it is sent once"
+            "History was compacted into a summary, so this first request after " +
+                "the fold is the expected cold rebuild of the folded prefix: " +
+                "an unavoidable cold start, not a cache failure"
         component == "shrink" ->
             "Older tool results were shrunk in a stepped hygiene batch, rewriting early history"
         component == "imageEvicted" ->
@@ -517,7 +556,8 @@ internal fun cacheRequestDetailLine(row: UsageEventEntity): String? {
  * actually went wrong: a prefix/history mutation, system/tools/params/
  * routing-key change, unexpected cold, a cached-token drop versus the
  * previous main request beyond cache-block rounding, eviction or
- * hygiene shrink, compaction, a recorded strip/downgrade, a retry or
+ * hygiene shrink, a warm compaction replay that misses, a recorded
+ * strip/downgrade, a retry or
  * fallback attempt, or unreported/invalid usage. A first request in a
  * new chat is expected cold and stays compact.
  *
@@ -533,7 +573,7 @@ internal fun cacheRequestDetailLine(row: UsageEventEntity): String? {
  * flagged "restart/provider switch" with an idle-eviction explanation
  * even though the prefix plainly stayed warm. A cold or low restart, a
  * drop beyond the allowance, and any mutation, system/tools/params/
- * routing-key change, compaction, eviction, strip, retry, or
+ * routing-key change, a missing warm compaction, eviction, strip, retry, or
  * unreported usage beside the restart stay problems with full detail;
  * only the restart kind itself drops out on a warm row. A prefix that
  * changed while away, and a restart with no snapshot to prove the
@@ -548,19 +588,46 @@ internal fun cacheProblemKinds(
     if (!validCacheUsage(row)) return listOf("unreported")
     val kinds = linkedSetOf<String>()
     val components = CacheDiagnostics.firstDiffComponents(row.firstDiff)
-    val compactionRow = row.cacheClass == "compaction"
-    val highHitRow = validCacheUsage(row) && row.cachedTokens * 100 >= row.inputTokens * 90
-    if (compactionRow && !highHitRow) kinds += "compaction"
+    val highHit = row.cachedTokens * 100 >= row.inputTokens * 90
+    // Compaction is not a failure by itself. A warm replay that hits, a
+    // by-design cold summary (different model, no prefix, too large,
+    // compression pass), and the first main request after a fold (the
+    // expected cold rebuild) are all working as designed; only a warm
+    // replay that misses, a warm-failed fallback, or an unlabeled
+    // legacy compaction row that misses is a problem. Other problem
+    // components beside an expected compaction still add their kinds.
+    val expectedCompaction = highHit ||
+        "compaction" in components ||
+        components.any { it in setOf(
+            "compactionColdDifferentModel", "compactionColdNoPrefix",
+            "compactionColdTooLarge", "compactionColdCompression") }
+    if (row.cacheClass == "compaction" && !expectedCompaction) kinds += "compaction"
     if (row.downgradeLevel >= 1) kinds += "strip"
     if (row.attemptKind == "retry" || row.attemptKind == "fallback") kinds += "retry"
     // Append-only cached tokens should not fall versus the previous main
     // request; allow cache-block rounding at the tail (the larger of
     // 2,048 tokens or 1 percent of the previous cached count) before
-    // calling it a drop, which points at expiry or cold routing that
-    // the recorded diff alone cannot see.
-    val drop = previousMainCached != null && isMainCacheRow(row) &&
+    // calling it a drop. A drop already explained by a recorded local
+    // change (fold, system/tools/history rewrite, routing or provider
+    // switch, strip) is not a second, provider-blaming problem: the
+    // recorded change is the explanation.
+    val explainedDrop = row.downgradeLevel >= 1 || components.any { component ->
+        component == "compaction" || component in CacheDiagnostics.COMPACTION_LABELS ||
+            component == "shrink" || component == "imageEvicted" ||
+            component.startsWith("imageEvict(") ||
+            component == "system" || component.startsWith("system[") ||
+            component.startsWith("systemCount(") ||
+            component == "tools" || component.startsWith("tools[") ||
+            component == "toolsAppend" || component.startsWith("toolsAppend(") ||
+            component == "params" || component == "key" || component == "strip" ||
+            component.startsWith("msg[") || component == "msgCount" ||
+            component.startsWith("msgCount(") ||
+            component == "firstRequestProviderSwitch" ||
+            component == "firstRequestPrefixChanged" ||
+            component == "firstRequestNewChat"
+    }
+    val drop = !explainedDrop && previousMainCached != null && isMainCacheRow(row) &&
         row.cachedTokens < previousMainCached - maxOf(2048L, previousMainCached / 100)
-    val highHit = row.cachedTokens * 100 >= row.inputTokens * 90
     // Tracking counts only when the previous main prefix was itself
     // warm; tracking a cold previous row is still a low hit. A caller
     // that supplies no previous input gets tracking on cached alone.
@@ -574,8 +641,9 @@ internal fun cacheProblemKinds(
             component == "none" || component == "append" ||
                 component.startsWith("append(+") || component.contains("(tail)") ||
                 component == "firstRequestNewChat" -> Unit
-            component in CacheDiagnostics.COMPACTION_LABELS || component == "compaction" ->
-                if (!compactionRow || !highHitRow) kinds += "compaction"
+            component in CacheDiagnostics.COMPACTION_LABELS || component == "compaction" -> {
+                if (!expectedCompaction) kinds += "compaction"
+            }
             component == "shrink" || component == "imageEvicted" ||
                 component.startsWith("imageEvict(") -> kinds += "eviction"
             component == "system" || component.startsWith("system[") ||
@@ -589,6 +657,9 @@ internal fun cacheProblemKinds(
             // Any other problem component beside it still adds its kind.
             warmRestart && (component == "firstRequestRestart" ||
                 component == "firstRequestProviderSwitch") -> Unit
+            // A fold recorded beside a restart label is the recorded
+            // local change; the restart kind would double-count it
+            // and invite restart/expiry blame for the cold rebuild.
             component in CacheDiagnostics.FIRST_REQUEST_LABELS ->
                 if ("compaction" !in components) kinds += "restart"
             component.startsWith("msg[") || component == "msgCount" ||
@@ -602,18 +673,25 @@ internal fun cacheProblemKinds(
     // Auxiliary classes run under their own prefix, so a cold aux row
     // (vision, subagent) is expected; cold is a problem on main rows
     // and on compaction, which replays the main prefix when warm.
-    // Keepalive replays the main prefix, so a cold keepalive is a
-    // problem too, not a healthy aux row.
+    // Keepalive replays the main prefix too, so a cold keepalive is
+    // a problem, not a healthy aux row. But when the compaction kind
+    // already fired, it encodes the miss itself (warm replay missed
+    // / warm-failed fallback), so a zero cached count is the same
+    // event, not a second cold problem — unlike restart, which alone
+    // is not a miss and needs cold beside it to name the failure.
+    // The row detail still shows 0 cached. The expected-compaction
+    // suppression covers main/compaction rows only: a keepalive
+    // after a fold replays a prefix already sent once, so its cold
+    // result stays a problem even beside a compaction component.
     if (row.cachedTokens <= 0 && "firstRequestNewChat" !in components &&
-        (isMainCacheRow(row) || row.cacheClass == "compaction" ||
-            row.cacheClass == "keepalive")) kinds += "cold"
-    // Any local prefix rewrite explains a cached-token fall. Blaming
-    // provider expiry beside compaction, system, tools, eviction, or
-    // history mutation double-counts one root cause.
-    val localRewriteExplainsDrop = kinds.any {
-        it in setOf("compaction", "system", "tools", "eviction", "history", "strip")
-    }
-    if (drop && !localRewriteExplainsDrop) kinds += "drop"
+        (row.cacheClass == "keepalive" ||
+            (!expectedCompaction && "compaction" !in kinds &&
+                (isMainCacheRow(row) || row.cacheClass == "compaction")))) kinds += "cold"
+    if (drop) kinds += "drop"
+    // A component the allowlist does not recognize was dropped by
+    // firstDiffComponents; name it unknown rather than letting the
+    // row read healthy or inventing a history change for it.
+    if (CacheDiagnostics.firstDiffHasUnknown(row.firstDiff)) kinds += "unknown"
     return kinds.toList()
 }
 
@@ -700,8 +778,9 @@ internal fun problemCacheCopyText(
             cacheMissReason(row, force = true)?.let { appendLine(it) }
             if ("drop" in kinds) appendLine(
                 "Cached tokens fell versus the previous main request by more than " +
-                    "cache-block rounding allows, which points at provider expiry, " +
-                    "eviction, or cold routing beyond the recorded diff.")
+                    "cache-block rounding allows and no recorded local change explains. " +
+                    "Provider expiry, eviction, or cold routing are possibilities, " +
+                    "not a proven cause.")
             if ("unreported" in kinds) appendLine(
                 "Cache usage was not reported or was invalid for this request, so " +
                     "no hit rate is shown instead of fake zeros.")
@@ -1207,8 +1286,9 @@ private fun CacheRequestRow(index: Int, row: UsageEventEntity, success: androidx
             }
             if ("drop" in problemKinds) Text(
                 "Cached tokens fell versus the previous main request by more than " +
-                    "cache-block rounding allows, which points at provider expiry, " +
-                    "eviction, or cold routing beyond the recorded diff.",
+                    "cache-block rounding allows and no recorded local change explains. " +
+                    "Provider expiry, eviction, or cold routing are possibilities, " +
+                    "not a proven cause.",
                 style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
             if ("unreported" in problemKinds) Text(
                 "Cache usage was not reported or was invalid for this request, so " +

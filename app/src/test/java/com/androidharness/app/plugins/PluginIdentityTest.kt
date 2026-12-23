@@ -142,4 +142,38 @@ class PluginIdentityTest {
         assertFalse(manifest, manifest.contains("\"version\""))
         assertEquals("", PluginManifest.inspect(result.root).version)
     }
+
+    @Test fun envStatusLinesAreScopeAware() {
+        val origin = PluginOrigin("github", "owner/repo")
+        val active = record("1.0", "abc123", origin, name = "active")
+            .copy(description = "Widget tools")
+        val offHere = record("1.0", "abc123", origin, name = "offhere")
+            .copy(projectOverrides = mapOf("project:x" to false))
+        val onHere = record("1.0", "abc123", origin, name = "onhere")
+            .copy(enabled = false, projectOverrides = mapOf("project:x" to true))
+        val disabled = record("1.0", "abc123", origin, name = "disabled")
+            .copy(enabled = false)
+        val otherProject = record("1.0", "abc123", origin, name = "foreign")
+            .copy(scope = "project:y", scopeLabel = "Other project")
+
+        val lines = PluginIdentity.envStatusLines(
+            listOf(active, offHere, onHere, disabled, otherProject), "project:x")
+        assertEquals(3, lines.size)
+        assertTrue(lines[0].startsWith("active here, use unprompted when relevant:"))
+        assertTrue(lines[0].contains("active 1.0"))
+        assertTrue(lines[0].contains("Widget tools"))
+        assertTrue(lines[0].contains("onhere 1.0"))
+        assertTrue(lines[0].contains("(enabled for this project)"))
+        assertFalse(lines[0].contains("offhere"))
+        assertTrue(lines[1].startsWith("installed but not active here, do not use:"))
+        assertTrue(lines[1].contains("(disabled for this project)"))
+        assertTrue(lines[1].contains("disabled 1.0"))
+        assertEquals("1 installed only for other projects, not active here", lines[2])
+        assertFalse(lines.joinToString().contains("foreign"))
+
+        // No workspace known: global state, nothing hidden as foreign.
+        val global = PluginIdentity.envStatusLines(listOf(active, otherProject), null)
+        assertTrue(global.joinToString().contains("foreign"))
+        assertTrue(PluginIdentity.envStatusLines(emptyList(), "project:x").isEmpty())
+    }
 }

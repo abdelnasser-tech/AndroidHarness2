@@ -403,7 +403,8 @@ internal fun WorldBookPage(container: AppContainer, settings: AppSettings) {
             importing = false
             try {
                 val imported = WorldBook.parse(text)
-                save(if (replace) imported else WorldBook.merge(book, imported))
+                save(if (replace) WorldBook.migrateNames(imported)
+                    else WorldBook.merge(book, imported))
             } catch (e: Exception) { error = e.message?.take(200) }
         })
     }
@@ -475,8 +476,14 @@ private fun EntryDialog(initial: WorldBook.Entry?, groups: List<WorldBook.Group>
                 Text(stringResource(R.string.worldbook_basic_info_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(title, { title = it }, minLines = 1, maxLines = 2, singleLine = false,
+                // A real name, not the doctrine: one line, short. The
+                // validateEntry errors below say exactly what is wrong.
+                OutlinedTextField(title, { title = it }, singleLine = true,
                     label = { Text(stringResource(R.string.worldbook_entry_title)) },
+                    supportingText = {
+                        Text("Short real name, e.g. \"Repo-First Coding\" " +
+                            "(max ${WorldBook.MAX_NAME_CHARS} characters)")
+                    },
                     modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(id, { id = it }, singleLine = true, enabled = initial == null,
                     label = { Text(stringResource(R.string.worldbook_id)) },
@@ -645,12 +652,19 @@ private fun GroupDialog(initial: WorldBook.Group?, groups: List<WorldBook.Group>
     var id by remember { mutableStateOf(initial?.id.orEmpty()) }
     var description by remember { mutableStateOf(initial?.description.orEmpty()) }
     var parent by remember { mutableStateOf(initial?.parentId.orEmpty()) }
+    // Group names follow the same real-name rule as entry titles.
+    val errors = WorldBook.validateGroup(
+        WorldBook.Group(initial?.id ?: "draft", name.trim()))
     AlertDialog(onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.worldbook_add_group)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, singleLine = true,
                     label = { Text(stringResource(R.string.worldbook_group_name)) },
+                    supportingText = {
+                        Text("Short real name, e.g. \"Core Rules\" " +
+                            "(max ${WorldBook.MAX_NAME_CHARS} characters)")
+                    },
                     modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(id, { id = it }, singleLine = true, enabled = initial == null,
                     label = { Text(stringResource(R.string.worldbook_id)) },
@@ -662,10 +676,14 @@ private fun GroupDialog(initial: WorldBook.Group?, groups: List<WorldBook.Group>
                     label = { Text(stringResource(R.string.worldbook_group_parent,
                         groups.joinToString(", ") { it.id })) },
                     modifier = Modifier.fillMaxWidth())
+                errors.forEach { error ->
+                    Text(error, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
+                }
             }
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank(), onClick = {
+            TextButton(enabled = errors.isEmpty(), onClick = {
                 val slug = id.trim().ifBlank {
                     name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
                         .ifBlank { "group-${System.currentTimeMillis()}" }

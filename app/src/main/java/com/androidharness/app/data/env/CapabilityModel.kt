@@ -59,6 +59,10 @@ data class CapabilitySnapshot(
     val runInBackground: Boolean = true,
     val cacheKeepalive: String? = null,
     val sshWorkspace: Boolean = false,
+    /** Per-component update status; empty when the caller did not gather it. */
+    val managedComponents: List<ManagedComponentLine> = emptyList(),
+    /** Clock for relative ages in [managedComponents]; injected for tests. */
+    val nowMs: Long = 0,
 ) {
     data class McpLine(val name: String, val state: String, val tools: Int = 0, val error: String? = null)
 
@@ -139,7 +143,7 @@ data class CapabilitySnapshot(
                 append('\n')
             }
         }
-        append("- Plugins installed: ").append(if (plugins.isEmpty()) "none" else plugins.joinToString(", ")).append(". ")
+        append("- Plugins: ").append(if (plugins.isEmpty()) "none installed" else plugins.joinToString(". ")).append(". ")
             .append("Enabled plugin skills, tools, and MCP servers are used automatically when relevant, without the user naming them: ")
             .append("scan the skill catalog and deferred tool index each task, load a matching skill with skill_view, load a deferred plugin or MCP tool with tool_search at history end, then call it. ")
             .append("Disabled, pending-approval, or failed plugins are not used; their state and reason are named above or in app_plugins. ")
@@ -148,12 +152,18 @@ data class CapabilitySnapshot(
             jadxVersion == null -> "not installed"
             !jadxEnabled -> "installed $jadxVersion but the Enable APK Analysis toggle is off"
             jadxRunning -> "installed $jadxVersion, server running"
-            else -> "installed $jadxVersion, enabled, starts on demand in Code chats, auto updates when idle"
-        }).append(". CodeGraph: ").append(codeGraphVersion?.let { "installed $it" + if (codeGraphUpdate) " (update available, auto update pending idle)" else "" } ?: "not installed").append(".\n")
+            else -> "installed $jadxVersion, enabled, starts on demand in Code chats; auto-updates when idle if its toggle is on"
+        }).append(". CodeGraph: ").append(codeGraphVersion?.let { "installed $it" + if (codeGraphUpdate) " (update available; auto-update installs it when enabled and no run is active)" else "" } ?: "not installed").append(".\n")
         append("- 9Router: ").append(nineRouterPhase?.let { "$it" + (nineRouterVersion?.let { v -> ", version $v" } ?: "") + ", auto-update " + if (nineRouterAutoUpdate) "on" else "off" } ?: "not set up")
             .append(". GPU runtime: ").append(gpuPhase ?: "unknown")
             .append(". Local models installed: ").append(localModelsInstalled)
             .append(", loaded: ").append(localModelLoaded ?: "none").append(".\n")
+        if (managedComponents.isNotEmpty()) {
+            append("- Managed components and how each updates (automatic means an existing install updates itself under its toggle/policy, never a first install and never during a run; manual means only the user starts it, do not promise it will update itself):\n")
+            managedComponents.forEach { line ->
+                append("  - ").append(line.render(nowMs)).append('\n')
+            }
+        }
         append("- Settings: ").append(if (settingsTools) "app_settings_find/app_settings_change can search and change agent settings" else "settings tools unavailable in this run")
             .append(". Memory (global store): ").append(if (memoryEnabled) "on" else "off")
             .append(". Worldbook: ").append(if (worldBookEnabled) "on" else "off")
@@ -192,7 +202,7 @@ data class CapabilitySnapshot(
         }
         if (jadxVersion != null && !jadxEnabled) add("Use JADX tools: installed but disabled. Unlock: user turns on Enable APK Analysis in the CodeGraph settings card.")
         if (jadxVersion == null) add("Use JADX tools: not installed. Unlock: user installs APK Analysis in the CodeGraph settings card.")
-        if (codeGraphVersion == null) add("Use CodeGraph tools: not installed. Unlock: user installs CodeGraph in settings once (large download); updates then install automatically when idle.")
+        if (codeGraphVersion == null) add("Use CodeGraph tools: not installed. Unlock: user installs CodeGraph in settings once (large download); updates then install automatically when idle if its auto-update toggle is on (the default).")
         if (!memoryEnabled) add("Use long-term memory: memory is off in settings. Unlock: user enables it, or use workspace notes.")
         if (!worldBookEnabled) add("Use worldbook entries: worldbook is off in settings. Unlock: user enables it.")
         if (!summaryEnabled) add("Auto-compact long chats: summary is off, so context fills until the provider limit. Unlock: user enables Conversation Summary.")

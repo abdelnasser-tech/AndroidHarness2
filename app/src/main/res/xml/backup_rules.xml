@@ -1,22 +1,56 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 9-11 cloud backup.
-     Never leave the device: api_keys.xml holds the keystore-wrapped
-     credentials, mcp-servers.json carries plaintext server tokens, and the
-     linux/ toolchain prefix materializes the GitHub PAT in plaintext
-     (.gh-token, gh hosts.yml, etc/gitconfig). linux/ and the linux-deploy
-     staging dir are re-deployable and self-healing, so excluding them whole
-     also keeps a huge toolchain out of the 25 MB cloud backup quota. The
-    DataStore files (provider names/URLs, settings) are excluded too: they
-    fingerprint the user's AI stack and restore nothing usable without the
-    keys, which are excluded above. -->
+<!-- Android 9-11 cloud backup. -->
+<!-- Never leave the device, in cloud backup or device transfer:
+     - credentials: api_keys.xml (keystore-wrapped), mcp-servers.json
+       (plaintext server tokens), wireless_adb.xml, nine_router.xml and
+       9router/ (provider accounts and the local integration key),
+       telegram/ (bot session), linux/ (materializes the GitHub PAT in
+       plaintext: .gh-token, gh hosts.yml, etc/gitconfig).
+     - trust decisions, which must be re-made on a new device rather than
+       restored silently: mcp-trust.json, mcp-approvals.json,
+       remembered_grants.xml. plugins/ is executable code with its own
+       data; it reinstalls from its marketplace instead of restoring.
+     - debug and scratch material that can carry prompt/file contents:
+       debug-log.db, provider-debug-traces.enc, cache-prefix-snapshots,
+       workspace-file-history, .harness-scratch, daily-backup staging,
+       bg-processes.json, task-controls.
+     - datastore/ (provider names/URLs and settings fingerprint the user's
+       AI stack and restore nothing usable without the excluded keys) and
+       model-shortcuts.xml for the same reason. linux/, linux-deploy/ and
+       plugins/ are also re-deployable, so excluding them keeps huge
+       toolchains out of the 25 MB cloud backup quota.
+     Chats (harness.db), images, skills, todos and the app workspace are
+     deliberately NOT excluded: PRIVACY.md tells the user app data may be
+     included in device/Google backups and that they can turn that off,
+     and restoring a phone without its chats would be data loss. -->
 <full-backup-content>
     <exclude domain="sharedpref" path="api_keys.xml" />
     <exclude domain="sharedpref" path="model-shortcuts.xml" />
     <exclude domain="sharedpref" path="wireless_adb.xml" />
+    <exclude domain="sharedpref" path="remembered_grants.xml" />
+    <exclude domain="sharedpref" path="nine_router.xml" />
     <exclude domain="file" path="mcp-servers.json" />
     <exclude domain="file" path="mcp-servers.json.hmac" />
+    <exclude domain="file" path="mcp-trust.json" />
+    <exclude domain="file" path="mcp-approvals.json" />
+    <exclude domain="file" path="mcp-status.json" />
+    <exclude domain="file" path="9router" />
+    <exclude domain="file" path="plugins" />
     <exclude domain="file" path="linux" />
     <exclude domain="external" path="linux-deploy" />
     <exclude domain="file" path="datastore" />
     <exclude domain="file" path="telegram" />
+    <exclude domain="database" path="debug-log.db" />
+    <exclude domain="database" path="debug-log.db-wal" />
+    <exclude domain="database" path="debug-log.db-shm" />
+    <exclude domain="database" path="debug-log.db-journal" />
+    <exclude domain="file" path="provider-debug-traces.enc" />
+    <exclude domain="file" path="cache-prefix-snapshots" />
+    <exclude domain="file" path="cache-prefix-snapshots.tsv" />
+    <exclude domain="file" path="workspace-file-history" />
+    <exclude domain="file" path=".harness-scratch" />
+    <exclude domain="file" path="daily-backup-staging" />
+    <exclude domain="file" path="daily-backup-safety" />
+    <exclude domain="file" path="bg-processes.json" />
+    <exclude domain="file" path="task-controls" />
 </full-backup-content>

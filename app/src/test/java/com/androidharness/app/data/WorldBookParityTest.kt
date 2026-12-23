@@ -390,10 +390,11 @@ class WorldBookParityTest {
         // migrates deterministically, original kept in extra, content
         // and keywords untouched, round trip stable.
         val longTitle = "ABSOLUTE COMPLIANCE ENFORCER " + "x".repeat(500)
-        val parsed = WorldBook.parse(
-            """{"entries":[{"id":"t","title":"$longTitle","keywords":["k"],"content":"C"}]}""")
+        // parse() is faithful; migration renames on load/merge.
+        val parsed = WorldBook.migrateNames(WorldBook.parse(
+            """{"entries":[{"id":"t","title":"$longTitle","keywords":["k"],"content":"C"}]}"""))
         val entry = parsed.entries.single()
-        assertTrue(entry.title.length <= WorldBook.MAX_TITLE_CHARS)
+        assertTrue(entry.title.length <= WorldBook.MAX_NAME_CHARS)
         assertEquals("C", entry.content)
         assertEquals(listOf("k"), entry.keywords)
         val reparsed = WorldBook.parse(WorldBook.serialize(parsed)).entries.single()

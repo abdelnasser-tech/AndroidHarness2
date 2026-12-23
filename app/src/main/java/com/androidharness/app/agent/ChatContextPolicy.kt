@@ -131,14 +131,27 @@ internal object ContextEstimator {
         }.toMap()
 
     /**
-     * Serialized size of one message as the provider sees it: visible text,
-     * tool arguments, and the opaque reasoning state replayed with it
-     * (Responses reasoning items on tool calls, provider-native state
-     * items). Reasoning state can be the largest part of an assistant
-     * message and was previously invisible to the estimate, so chats
-     * compacted late and overflowed. Image bytes are not counted here;
-     * they carry a bounded token allowance instead.
+     * Chars-per-token ratio implied by an anchored estimate: the
+     * serialized chars behind it over the tokens they were charged,
+     * with the fixed meta allowance and per-image tokens removed
+     * (neither is chars). Callers sizing a retained tail outside the
+     * run loop (manual /compact) use this instead of a hardcoded
+     * 4.0, which undercounted code-heavy tails by the ratio error
+     * and retained well past the token budget. Falls back to the
+     * default when the estimate carries no usable basis.
      */
+    fun ratioFromEstimate(
+        serializedChars: Long,
+        totalTokens: Int,
+        metaTokens: Int,
+        imageTokens: Int,
+    ): Double {
+        val charged = totalTokens - metaTokens.coerceAtLeast(0) -
+            imageTokens.coerceAtLeast(0)
+        if (serializedChars <= 0 || charged <= 0) return DEFAULT_CHARS_PER_TOKEN
+        return sanitized(serializedChars.toDouble() / charged)
+    }
+
     /**
      * Images actually riding in the request. An evicted image keeps
      * its ref (stamped with the evicted length) but no bytes, so it
@@ -151,8 +164,28 @@ internal object ContextEstimator {
         maxOf(message.imageData.size,
             message.images.count { it.evictedBase64Chars == null })
 
+    /**
+     * Wire framing per message (role/content wrappers, tool-result
+     * id and name fields) in chars. Invisible per message, but a
+     * retained tail of a few hundred short messages undercounted by
+     * thousands of tokens without it, so the tail filled past its
+     * token budget. The anchor basis uses the same count, so the
+     * learned ratio stays consistent.
+     */
+    const val MESSAGE_FRAMING_CHARS = 64L
+
+    /**
+     * Serialized size of one message as the provider sees it: visible text,
+     * tool arguments, and the opaque reasoning state replayed with it
+     * (Responses reasoning items on tool calls, provider-native state
+     * items). Reasoning state can be the largest part of an assistant
+     * message and was previously invisible to the estimate, so chats
+     * compacted late and overflowed. Image bytes are not counted here;
+     * they carry a bounded token allowance instead.
+     */
     fun messageChars(message: com.androidharness.app.core.ChatMessage): Long {
-        var chars = message.text.length.toLong()
+        var chars = MESSAGE_FRAMING_CHARS + message.text.length +
+            (message.toolName?.length ?: 0) + (message.toolCallId?.length ?: 0)
         for (call in message.toolCalls) {
             chars += call.name.length + call.argumentsJson.length
             for (item in call.responseReasoning) chars += item.toString().length

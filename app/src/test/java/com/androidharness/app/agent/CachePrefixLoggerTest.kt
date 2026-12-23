@@ -307,5 +307,53 @@ class CachePrefixLoggerTest {
         val detail = CachePrefixLogger.identityDetail(before, after, now = 2_000L)!!
         assertTrue(detail, detail.contains("history=changed"))
         assertTrue(detail, detail.contains("msgMutation=0:textChanged:chars5->33:count2->4"))
+        assertTrue(detail, detail.contains("divergenceClass=localMutation"))
+    }
+
+    @Test fun `divergence class names every kind and appendOnly is proven`() {
+        val tools = listOf(tool("shell"))
+        val identity = "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1"
+        val base = CachePrefixLogger.snapshot(
+            "system", tools, history(), identity,
+            hashes(), identityInputs(), sentAt = 1_000L, appVersionCode = 107)
+        val appended = history() + ChatMessage(Role.USER, "next")
+        fun detail(current: CachePrefixLogger.Snapshot) =
+            CachePrefixLogger.identityDetail(base, current, now = 2_000L)!!
+        fun snap(
+            system: String = "system",
+            toolList: List<ToolSchema> = tools,
+            messages: List<ChatMessage> = appended,
+            id: String = identity,
+            requestHashes: CacheDiagnostics.RequestHashes = hashes(),
+            inputs: CachePrefixLogger.RequestIdentity = identityInputs(),
+        ) = CachePrefixLogger.snapshot(
+            system, toolList, messages, id, requestHashes, inputs,
+            sentAt = 2_000L, appVersionCode = 108)
+
+        // Proven append-only: system and tools same, history appended.
+        assertTrue(detail(snap()).contains("divergenceClass=appendOnly"))
+        // Earliest divergence wins: system before tools before history.
+        assertTrue(detail(snap(system = "changed", toolList = listOf(tool("other"))))
+            .contains("divergenceClass=systemChanged"))
+        assertTrue(detail(snap(toolList = listOf(tool("other"))))
+            .contains("divergenceClass=toolsChanged"))
+        // Routing, provider, and parameter changes are proven local
+        // changes, never appendOnly with provider blame attached.
+        assertTrue(detail(snap(requestHashes = hashes(key = "e".repeat(16))))
+            .contains("divergenceClass=routingChanged"))
+        assertTrue(detail(snap(id = "OPENAI_RESPONSES|https://api.meta.ai/v1|muse-ember-1.1"))
+            .contains("divergenceClass=providerChanged"))
+        assertTrue(detail(snap(requestHashes = hashes(params = "e".repeat(16))))
+            .contains("divergenceClass=paramsChanged"))
+        assertTrue(detail(snap(inputs = identityInputs(strip = 2)))
+            .contains("divergenceClass=routingChanged"))
+        // Legacy snapshot cannot prove system/tools: unknown, not appendOnly.
+        val legacy = base.copy(systemHash = "", toolsHash = "")
+        val legacyDetail = CachePrefixLogger.identityDetail(legacy, snap(), now = 2_000L)!!
+        assertTrue(legacyDetail, legacyDetail.contains("divergenceClass=legacyUnknown"))
+        assertFalse(legacyDetail, legacyDetail.contains("divergenceClass=appendOnly"))
+        // No previous snapshot at all is unknown too.
+        val first = CachePrefixLogger.identityDetail(null, snap(), now = 2_000L)!!
+        assertTrue(first, first.contains("divergenceClass=legacyUnknown"))
     }
 }

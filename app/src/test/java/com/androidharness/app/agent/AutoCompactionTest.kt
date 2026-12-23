@@ -102,21 +102,40 @@ class AutoCompactionTest {
     }
 
     @Test fun `retained budget accounts for fixed overhead and summary`() {
-        // Post target is half the trigger capped at 160K absolute: a
-        // retained suffix after a summary cannot cache-hit, so the
-        // 353,579-token device fold paid 340,279 uncached tokens.
-        assertEquals(160_000 - 20_000 - 4_500,
-            AutoCompaction.retainedBudgetTokens(750_000, 20_000, 4_500))
-        assertEquals(160_000 - 20_000 - 4_500,
-            AutoCompaction.retainedBudgetTokens(675_000, 20_000, 4_500))
-        // Small triggers keep the half-trigger target.
+        // Small window: half the trigger minus system, tools and the
+        // summary allowance, below the cap and unchanged.
+        assertEquals(48_000 - 20_000 - 4_500,
+            AutoCompaction.retainedBudgetTokens(96_000, 20_000, 4_500))
         assertEquals(50_000 - 20_000 - 4_500,
             AutoCompaction.retainedBudgetTokens(100_000, 20_000, 4_500))
-        // A repeat or overflow cut retains half as much again.
-        assertEquals((160_000 - 20_000 - 4_500) / 2,
-            AutoCompaction.retainedBudgetTokens(750_000, 20_000, 4_500, deepen = true))
         // Overhead larger than the target leaves no tail budget.
         assertEquals(0, AutoCompaction.retainedBudgetTokens(100_000, 60_000, 4_500))
+    }
+
+    @Test fun `retained tail is capped so the post fold prefix is not paid cold at window scale`() {
+        // Device case: fold at a 750K trigger retained toward half
+        // the trigger (297 messages, ~353K prefix, 3.76% first
+        // post-fold cache hit, 340,279 uncached). The tail budget
+        // must cap far below half the trigger.
+        assertEquals(AutoCompaction.MAX_RETAINED_TAIL_TOKENS,
+            AutoCompaction.retainedBudgetTokens(750_000, 20_000, 4_500))
+        // Same at the 675K ratio trigger: the 64K tail cap binds
+        // before the 160K post-compaction target cap (160K - 24.5K
+        // overhead and summary would leave a 135.5K tail).
+        assertEquals(AutoCompaction.MAX_RETAINED_TAIL_TOKENS,
+            AutoCompaction.retainedBudgetTokens(675_000, 20_000, 4_500))
+        assertTrue(AutoCompaction.MAX_RETAINED_TAIL_TOKENS < 750_000 / 4)
+        // With large fixed overhead the 160K post-compaction target
+        // cap binds first, below the tail cap: the whole folded
+        // request, not just the tail, stays bounded.
+        assertEquals(160_000 - 120_000 - 4_500,
+            AutoCompaction.retainedBudgetTokens(750_000, 120_000, 4_500))
+        // A repeat or overflow cut retains half the cap.
+        assertEquals(AutoCompaction.MAX_RETAINED_TAIL_TOKENS / 2,
+            AutoCompaction.retainedBudgetTokens(750_000, 20_000, 4_500, deepen = true))
+        // The cap binds however large the window grows.
+        assertEquals(AutoCompaction.MAX_RETAINED_TAIL_TOKENS,
+            AutoCompaction.retainedBudgetTokens(2_000_000, 0, 0))
     }
 
     @Test fun `retained tail fills by tokens and never starts with a tool result`() {
@@ -138,6 +157,30 @@ class AutoCompactionTest {
         // One huge last message is always kept.
         assertEquals(1, AutoCompaction.retainedCount(
             listOf(100, 500_000), roles.take(2), 1_000))
+    }
+
+    @Test fun `retained tail never splits a tool call from its results`() {
+        val user = com.androidharness.app.core.Role.USER
+        val assistant = com.androidharness.app.core.Role.ASSISTANT
+        val tool = com.androidharness.app.core.Role.TOOL
+        // Budget fits only the last result; the boundary moves back
+        // over both results to include their call, over budget.
+        assertEquals(3, AutoCompaction.retainedCount(
+            listOf(50_000, 5_000, 100, 100),
+            listOf(user, assistant, tool, tool), 150))
+        // A huge tool result keeps its call too, however far over
+        // the budget the pair lands.
+        assertEquals(2, AutoCompaction.retainedCount(
+            listOf(50_000, 100, 500_000),
+            listOf(user, assistant, tool), 1_000))
+        // Many short messages fill the token cap, not a count cap:
+        // 297 messages at ~1,200 tokens retained ~353K before; at
+        // the 64K cap only the newest ~53 stay verbatim.
+        val count = AutoCompaction.retainedCount(
+            List(297) { 1_200 }, List(297) { user },
+            AutoCompaction.MAX_RETAINED_TAIL_TOKENS)
+        assertEquals(53, count)
+        assertTrue(count * 1_200 <= AutoCompaction.MAX_RETAINED_TAIL_TOKENS)
     }
 
     @Test fun `hysteresis holds off a second compaction unless overflow or ceiling`() {
@@ -168,8 +211,9 @@ class AutoCompactionTest {
         val d = AutoCompaction.decide(settings, 411_000, 1_000_000, 32_768, 25, false) { it }
         assertEquals(750_000, d.threshold)
         assertEquals(411_000, d.retainBasisTokens)
-        // Post target is capped at 160K absolute, below half of 411K.
-        assertEquals(160_000 - 20_000 - 4_500,
+        // Half the firing estimate minus overhead would be 181K;
+        // the retained-tail cap binds first.
+        assertEquals(AutoCompaction.MAX_RETAINED_TAIL_TOKENS,
             AutoCompaction.retainedBudgetTokens(d.retainBasisTokens, 20_000, 4_500))
         // A ratio triggered fold keeps the threshold as its basis.
         val d2 = AutoCompaction.decide(settings, 800_000, 1_000_000, 32_768, 0, false) { it }

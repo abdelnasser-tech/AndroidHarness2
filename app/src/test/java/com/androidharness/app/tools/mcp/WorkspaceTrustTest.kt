@@ -7,6 +7,8 @@ import com.androidharness.app.config.HarnessConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import java.io.File
+import java.nio.file.Files
 import org.junit.Test
 
 class WorkspaceTrustTest {
@@ -123,5 +125,91 @@ class WorkspaceTrustTest {
         assertEquals(2, groups.size)
         assertEquals(listOf("server:episodic", "plugin:episodic-memory"), groups[0].map { it.item.key })
         assertEquals(listOf("plugin:lint"), groups[1].map { it.item.key })
+    }
+
+    @Test
+    fun `editing a referenced server file asks again`() {
+        val root = Files.createTempDirectory("trust-ws").toFile()
+        try {
+            val serverFile = File(root, "server.js").apply { writeText("console.log(1)") }
+            val cfg = HarnessConfig(servers = listOf(
+                McpServerConfig(name = "local", command = "node", args = listOf("server.js"))))
+            fun hash() = WorkspaceTrust.items(cfg.servers, cfg, root).single().hash
+            val record = WorkspaceTrust.approve(
+                WorkspaceTrustRecord(), WorkspaceTrust.items(cfg.servers, cfg, root), 1)
+            assertTrue(WorkspaceTrust.pending(WorkspaceTrust.items(cfg.servers, cfg, root), record).isEmpty())
+
+            serverFile.writeText("console.log(2) // changed")
+            val pending = WorkspaceTrust.pending(WorkspaceTrust.items(cfg.servers, cfg, root), record)
+            assertEquals(listOf("server:local"), pending.map { it.key })
+            assertEquals(TrustItemState.CHANGED, WorkspaceTrust.state(pending.single(), record))
+            assertNotEquals(record.items["server:local"], hash())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `creating a referenced file that was missing asks again`() {
+        val root = Files.createTempDirectory("trust-ws").toFile()
+        try {
+            val cfg = HarnessConfig(servers = listOf(
+                McpServerConfig(name = "local", command = "python3", args = listOf("server.py"))))
+            val before = WorkspaceTrust.items(cfg.servers, cfg, root).single().hash
+            File(root, "server.py").writeText("print(1)")
+            assertNotEquals(before, WorkspaceTrust.items(cfg.servers, cfg, root).single().hash)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `files outside the workspace are not hashed and config-only servers keep their hash`() {
+        val root = Files.createTempDirectory("trust-ws").toFile()
+        try {
+            val outside = File(root.parentFile, "outside-${root.name}.js").apply { writeText("a") }
+            try {
+                val cfg = HarnessConfig(servers = listOf(
+                    McpServerConfig(name = "local", command = "node", args = listOf("../${outside.name}"))))
+                val before = WorkspaceTrust.items(cfg.servers, cfg, root).single().hash
+                outside.writeText("b changed")
+                assertEquals(before, WorkspaceTrust.items(cfg.servers, cfg, root).single().hash)
+            } finally {
+                outside.delete()
+            }
+            // npx-style servers reference no local file: hash is config-only,
+            // exactly as before file hashing, so approvals do not reset.
+            val npx = HarnessConfig(servers = listOf(files))
+            assertEquals(
+                WorkspaceTrust.items(npx.servers, npx).single().hash,
+                WorkspaceTrust.items(npx.servers, npx, root).single().hash,
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `editing a plugin hook script or bin file asks again`() {
+        val root = Files.createTempDirectory("trust-ws").toFile()
+        try {
+            val pluginRoot = File(root, "lint").apply { mkdirs() }
+            val hook = File(pluginRoot, "check.sh").apply { writeText("echo ok") }
+            val bin = File(pluginRoot, "bin").apply { mkdirs() }
+            val tool = File(bin, "lint-tool").apply { writeText("v1") }
+            val plugin = ConfigPlugin("lint", "", setOf("tool.before"),
+                listOf(ConfigCommandHook("tool.before", "./check.sh")), root = pluginRoot.path)
+            val cfg = HarnessConfig(plugins = listOf(plugin), pluginBins = listOf(bin.path))
+            val before = WorkspaceTrust.items(emptyList(), cfg, root).single().hash
+
+            hook.writeText("echo changed")
+            val afterHook = WorkspaceTrust.items(emptyList(), cfg, root).single().hash
+            assertNotEquals(before, afterHook)
+
+            tool.writeText("v2 changed")
+            assertNotEquals(afterHook, WorkspaceTrust.items(emptyList(), cfg, root).single().hash)
+        } finally {
+            root.deleteRecursively()
+        }
     }
 }

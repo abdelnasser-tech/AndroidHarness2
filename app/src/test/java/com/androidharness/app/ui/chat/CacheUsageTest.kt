@@ -453,7 +453,7 @@ class CacheUsageTest {
             firstDiff = "firstRequestRestart+append(+4)", cacheClass = "main")
         assertEquals(listOf("restart", "cold"), cacheProblemKinds(coldRestart))
         assertTrue(cacheMissReason(coldRestart, force = true)!!.contains("whole prefix missed"))
-        assertTrue(cacheMissReason(coldRestart, force = true)!!.contains("provider-side expiry or routing"))
+        assertTrue(cacheMissReason(coldRestart, force = true)!!.contains("not proven"))
         assertFalse(cacheMissReason(coldRestart, force = true)!!.contains("uncached share is that new"))
         val coldRows = listOf(coldRestart, rows[1])
         assertEquals(listOf(0..0, 1..1),
@@ -465,7 +465,7 @@ class CacheUsageTest {
         val lowRestart = row(300000, 4084).copy(
             firstDiff = "firstRequestRestart+append(+2)", cacheClass = "main")
         assertEquals(listOf("restart"), cacheProblemKinds(lowRestart))
-        assertTrue(cacheMissReason(lowRestart)!!.contains("provider-side expiry or routing is possible"))
+        assertTrue(cacheMissReason(lowRestart)!!.contains("are possibilities only"))
         assertTrue(cacheMissReason(lowRestart)!!.contains("identity proof"))
         val lowSwitch = row(300000, 4084).copy(
             firstDiff = "firstRequestProviderSwitch+append(+2)", cacheClass = "main")
@@ -718,6 +718,102 @@ class CacheUsageTest {
         assertNull(problemCacheCopyText(emptyList()))
     }
 
+    @Test fun `expected compaction is not a problem and warm miss still is`() {
+        // On device a 98.57 percent compaction row read like a failure.
+        val warmHit = row(350000, 344995).copy(
+            cacheClass = "compaction", firstDiff = "compactionWarm")
+        assertTrue(cacheProblemKinds(warmHit).isEmpty())
+        val warmReason = cacheMissReason(warmHit, force = true)!!
+        assertTrue(warmReason, warmReason.contains("98.57%"))
+        assertTrue(warmReason, warmReason.contains("expected warm result"))
+        assertFalse(warmReason, warmReason.contains("eviction"))
+        // Legacy unlabeled compaction at a high hit is not a problem either.
+        assertTrue(cacheProblemKinds(row(350000, 344995).copy(
+            cacheClass = "compaction")).isEmpty())
+        // By-design cold summaries are expected, even at zero cached.
+        for (label in listOf("compactionColdDifferentModel", "compactionColdNoPrefix",
+            "compactionColdTooLarge", "compactionColdCompression")) {
+            assertTrue(label, cacheProblemKinds(row(5000, 0).copy(
+                cacheClass = "compaction", firstDiff = label)).isEmpty())
+        }
+        assertTrue(cacheMissReason(row(5000, 0).copy(
+            cacheClass = "compaction", firstDiff = "compactionColdDifferentModel"))!!
+            .contains("Expected cold compaction"))
+        // Warm replay that misses, and warm-failed fallback, stay problems.
+        assertEquals(listOf("compaction"), cacheProblemKinds(row(350000, 19060).copy(
+            cacheClass = "compaction", firstDiff = "compactionWarm")))
+        assertEquals(listOf("compaction"), cacheProblemKinds(row(5000, 0).copy(
+            cacheClass = "compaction", firstDiff = "compactionColdWarmFailed")))
+        // Zero cached on a problem compaction row is the same miss the
+        // compaction kind already names, not a second cold problem;
+        // legacy unlabeled compaction at zero is likewise one kind.
+        assertEquals(listOf("compaction"), cacheProblemKinds(row(5000, 0).copy(
+            cacheClass = "compaction")))
+        // A problem component beside expected compaction still counts.
+        assertEquals(listOf("system"), cacheProblemKinds(row(350000, 344995).copy(
+            cacheClass = "compaction", firstDiff = "compactionWarm+system[1]")))
+        // First main request after the fold: expected cold rebuild, no
+        // compaction/cold/drop problem even against a huge warm prefix.
+        val postFold = row(360000, 13536).copy(
+            cacheClass = "main", firstDiff = "compaction+msg[0](SYSTEM)+msgCount(297->12)")
+        assertEquals(listOf("history"), cacheProblemKinds(postFold, previousMainCached = 353000))
+        val postFoldOnly = row(360000, 0).copy(cacheClass = "main", firstDiff = "compaction")
+        assertTrue(cacheProblemKinds(postFoldOnly, previousMainCached = 353000).isEmpty())
+        assertTrue(cacheMissReason(postFoldOnly, force = true)!!
+            .contains("expected cold rebuild"))
+    }
+
+    @Test fun `drop explained by recorded local change is not provider blame`() {
+        val prev = 300000L
+        // System/tools/routing/provider changes explain the fall; the
+        // drop kind (and its provider-expiry note) must not pile on.
+        for (diff in listOf("system[1]", "tools", "key", "params",
+            "firstRequestProviderSwitch", "msg[3](USER)", "shrink")) {
+            val kinds = cacheProblemKinds(
+                row(310000, 10000).copy(firstDiff = diff, cacheClass = "main"), prev)
+            assertFalse("$diff $kinds", "drop" in kinds)
+        }
+        // Unexplained append drop keeps the drop kind, worded as unknown.
+        val rows = listOf(
+            row(310000, 300000).copy(firstDiff = "append(+1)", cacheClass = "main"),
+            row(320000, 10000).copy(firstDiff = "append(+2)", cacheClass = "main"),
+        )
+        val text = problemCacheCopyText(rows)!!
+        assertTrue(text, text.contains("cached-token drop"))
+        assertTrue(text, text.contains("possibilities, not a proven cause"))
+        assertFalse(text, text.contains("points at provider expiry"))
+    }
+
+    @Test fun `attribution wording is evidence based`() {
+        fun low(diff: String, identity: String? = null) = row(300000, 4084).copy(
+            firstDiff = diff, cacheClass = "main", cacheIdentity = identity)
+        // Restart beside a recorded local change: no provider expiry claim.
+        val restartLocal = cacheMissReason(low("firstRequestRestart+tools"))!!
+        assertTrue(restartLocal, restartLocal.contains("since app restart"))
+        assertFalse(restartLocal, restartLocal.contains("expiry"))
+        // Restart append-only: possibility, explicitly not proven.
+        val restartAppend = cacheMissReason(low("firstRequestRestart+append(+2)"))!!
+        assertTrue(restartAppend, restartAppend.contains("not proven"))
+        assertFalse(restartAppend, restartAppend.contains("the miss was provider"))
+        // No diff at all: unknown cause, no asserted expiry.
+        val cold = cacheMissReason(row(300000, 0).copy(cacheClass = "main"), force = true)!!
+        assertTrue(cold, cold.contains("cause is unknown"))
+        assertFalse(cold, cold.contains("entry had expired"))
+        // Divergence classes: routing/provider/params/unknown named as
+        // recorded or unknown, appendOnly as unproven possibility.
+        val routing = cacheMissReason(low("key",
+            "system=same;tools=same;history=append(+1);divergenceClass=routingChanged"))!!
+        assertTrue(routing, routing.contains("routing key"))
+        assertTrue(routing, routing.contains("not proven"))
+        val unknown = cacheMissReason(low("append(+1)",
+            "system=unknown;tools=unknown;history=append(+1);divergenceClass=legacyUnknown"))!!
+        assertTrue(unknown, unknown.contains("cause is unknown"))
+        val appendOnly = cacheMissReason(low("append(+1)",
+            "system=same;tools=same;history=append(+1);divergenceClass=appendOnly"))!!
+        assertTrue(appendOnly, appendOnly.contains("not proven"))
+        assertFalse(appendOnly, appendOnly.contains("points at provider"))
+    }
+
     @Test fun `dec 23 warm compaction healthy, folded request problem without restart or expiry blame`() {
         // Exact device evidence Dec 23, 2026 2:44 AM CST, appVersion 108.
         val warm = row(650300, 641012, model = "muse-ember-1.1").copy(
@@ -739,7 +835,10 @@ class CacheUsageTest {
                 "keepaliveState=stopped;keepalivePings=0;keepaliveLastHit=0.0;" +
                 "keepaliveStop=newUserTurn;keepaliveChats=1")
         // Drop from 641,012 is explained by the local fold, not expiry.
-        assertEquals(listOf("compaction", "history"),
+        // The fold itself is the expected cold rebuild, so only the
+        // recorded history mutation beside it is a problem kind; the
+        // compaction kind does not pile onto its own rebuild.
+        assertEquals(listOf("history"),
             cacheProblemKinds(folded, previousMainCached = 641012))
         val text = problemCacheCopyText(listOf(warm, folded))!!
         assertTrue(text.contains("problems on 1 of 2 requests"))
@@ -751,5 +850,25 @@ class CacheUsageTest {
         assertFalse(text.contains("provider expiry"))
         assertTrue(text.contains("chars13330->14131"))
         assertTrue(text.contains("keepalivePings=0"))
+    }
+
+    @Test fun `unknown component, dedupe repair, cold keepalive, restart beside fold`() {
+        // An unrecognized component is named unknown, never invented
+        // as a history change; responsesDedupe is a no-op repair.
+        assertEquals(listOf("unknown"), cacheProblemKinds(
+            row(300000, 4084).copy(firstDiff = "someFutureLabel", cacheClass = "main")))
+        assertTrue(cacheProblemKinds(row(300000, 295000).copy(
+            firstDiff = "append(+1)+responsesDedupe(2,5)", cacheClass = "main")).isEmpty())
+        // Keepalive replays the main prefix: cold is a problem, even
+        // though other aux classes are expected cold.
+        assertEquals(listOf("cold"), cacheProblemKinds(
+            row(300000, 0).copy(firstDiff = "none", cacheClass = "keepalive")))
+        assertTrue(cacheProblemKinds(
+            row(5000, 0).copy(cacheClass = "vision")).isEmpty())
+        // A restart label beside a recorded fold does not add the
+        // restart kind on top of the expected cold rebuild.
+        assertEquals(listOf("history"), cacheProblemKinds(row(360000, 0).copy(
+            firstDiff = "firstRequestRestart+compaction+msgCount(694->297)",
+            cacheClass = "main"), previousMainCached = 641012))
     }
 }

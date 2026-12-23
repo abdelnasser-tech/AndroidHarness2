@@ -459,7 +459,15 @@ class HttpRequestTool(
     private val client: OkHttpClient,
     /** Stored GitHub token from the app's encrypted settings (lazy, may be null). */
     private val githubToken: () -> String? = { null },
+    /**
+     * Resolver for the public-address validation/pinning below. Null uses
+     * the client's resolver (the system resolver in production); tests
+     * inject a fake so fake hosts never hit real DNS. Validation and
+     * pinning run the same either way.
+     */
+    dnsResolver: okhttp3.Dns? = null,
 ) : Tool {
+    private val dnsResolver: okhttp3.Dns = dnsResolver ?: client.dns
     override val name = "http_request"
     override val description =
         "Send an HTTP request (GET/POST/PUT/PATCH/DELETE) with optional headers and body. " +
@@ -487,7 +495,12 @@ class HttpRequestTool(
         ),
         required = listOf("url"),
     )
+    // Tool-level flag only keeps plain GETs available to read-only agents;
+    // approval is per call (see NetCallPolicy). A mutating or authenticated
+    // request is never read-only.
     override val isReadOnly = true
+    override fun isReadOnlyCall(args: JsonObject): Boolean = NetCallPolicy.httpRequestIsReadOnly(args)
+    override fun grantKeyFor(args: JsonObject): String = NetCallPolicy.exactCallGrantKey(name, args)
 
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult =
         withContext(Dispatchers.IO) {
@@ -522,14 +535,10 @@ class HttpRequestTool(
 
             try {
                 val request = builder.build()
-                val addresses = PublicHttpAddresses.validate(client.dns.lookup(request.url.host))
+                val addresses = PublicHttpAddresses.resolvePublic(dnsResolver, request.url.host)
                 val reqClient = client.newBuilder()
                     .proxy(java.net.Proxy.NO_PROXY)
-                    .dns(object : okhttp3.Dns {
-                        override fun lookup(hostname: String): List<java.net.InetAddress> =
-                            if (hostname == request.url.host) addresses
-                            else PublicHttpAddresses.validate(client.dns.lookup(hostname))
-                    })
+                    .dns(PublicHttpAddresses.pinnedDns(dnsResolver, request.url.host, addresses))
                     .followRedirects(false)
                     .followSslRedirects(false)
                     .connectionPool(okhttp3.ConnectionPool())

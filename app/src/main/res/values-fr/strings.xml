@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"Intelligence Code · Installez CodeGraph et activez les index sémantiques par espace de travail"</string>
     <string name="settings_search_codegraph_index_title">"Index de l\'espace de travail CodeGraph"</string>
     <string name="settings_search_codegraph_index_desc">"Intelligence Code · Activer, synchroniser ou reconstruire l\'index du projet actif"</string>
+    <string name="settings_codegraph_auto_update">"Mise à jour automatique de CodeGraph"</string>
+    <string name="settings_codegraph_auto_update_desc">"Lorsque cette option est activée, un CodeGraph installé se met à jour tout seul vers la version la plus récente (vérification toutes les 6 heures, jamais pendant une exécution). Il n\'installe jamais CodeGraph pour la première fois, et le téléchargement fait environ 170 MB."</string>
+    <string name="settings_jadx_auto_update">"Mise à jour automatique de JADX"</string>
+    <string name="settings_jadx_auto_update_desc">"Lorsque cette option est activée, un JADX MCP installé se met à jour tout seul vers la version amont la plus récente (vérification toutes les 6 heures, jamais pendant une exécution). Il n\'installe jamais APK Analysis pour la première fois."</string>
     <string name="settings_search_slash_commands_title">"Commandes barre oblique"</string>
     <string name="settings_search_slash_commands_desc">"Chat et commandes · Gérer les commandes slash personnalisées"</string>
     <string name="settings_search_stt_title">"Moteur de synthèse vocale"</string>

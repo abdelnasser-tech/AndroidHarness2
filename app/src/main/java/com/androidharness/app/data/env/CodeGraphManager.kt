@@ -2,7 +2,9 @@ package com.androidharness.app.data.env
 
 import android.system.Os
 import com.androidharness.app.workspace.WorkspaceFs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -435,17 +437,42 @@ class CodeGraphManager(
         // The download, the unpack and the hashing all block, and this is
         // reached from the Settings UI's Main-dispatcher scope. Indexes
         // live in each workspace (.codegraph) and are never touched.
-        val failure = withContext(Dispatchers.IO) { provision() }
+        // Rollback is only for a swap THIS attempt made. Rolling back on a
+        // pre-swap failure (download, checksum, Linux prep) would delete the
+        // live bundle and resurrect a stale bundle.old from an interrupted
+        // earlier update; and on a fresh install there is no previous bundle
+        // to keep, so an unverified bundle must be removed, not left live.
+        var swapped = false
+        var hadPrevious = false
+        // Also drop any stale bundle.old up front, so hadPrevious can only
+        // mean a previous bundle this attempt itself swapped out.
+        withContext(Dispatchers.IO) {
+            runCatching { File(root, "bundle.old").deleteRecursively() }
+        }
+        val failure = try {
+            withContext(Dispatchers.IO) {
+                provision(onSwapped = {
+                    swapped = true
+                    hadPrevious = File(root, "bundle.old").exists()
+                })
+            }
+        } catch (ce: CancellationException) {
+            if (swapped) withContext(NonCancellable) { rollbackBundle(hadPrevious) }
+            throw ce
+        }
         if (failure != null) {
-            rollbackBundle()
+            if (swapped) rollbackBundle(hadPrevious)
             return@busy failure
         }
         val verified = run(CodeGraphCommands.version, home, 60_000, 4_000)
         val version = if (verified.ok) parseVersion(verified.output) else null
         if (version == null) {
-            rollbackBundle()
+            rollbackBundle(hadPrevious)
             return@busy CodeGraphCommandResult(false,
-                "CodeGraph update did not verify; previous bundle kept. ${verified.output.take(200)}")
+                if (hadPrevious)
+                    "CodeGraph update did not verify; previous bundle kept. ${verified.output.take(200)}"
+                else
+                    "CodeGraph install did not verify; unverified bundle removed. ${verified.output.take(200)}")
         }
         commitBundle()
         marker.writeText(version)
@@ -460,19 +487,30 @@ class CodeGraphManager(
         runCatching { File(root, "bundle.old").deleteRecursively() }
     }
 
-    private fun rollbackBundle() {
+    /**
+     * Undoes a swap this attempt made: restores the previous bundle when
+     * there was one, otherwise removes the unverified fresh bundle so it
+     * never stays live claiming to be installed.
+     */
+    private fun rollbackBundle(hadPrevious: Boolean) {
         runCatching {
             val live = File(root, "bundle")
             val previous = File(root, "bundle.old")
-            if (previous.exists()) {
+            if (hadPrevious && previous.exists()) {
                 live.deleteRecursively()
                 previous.renameTo(live)
+            } else if (!hadPrevious) {
+                live.deleteRecursively()
             }
         }
     }
 
-    /** Downloads and lays out the runtime. Null on success, else the failure to report. */
-    private suspend fun provision(): CodeGraphCommandResult? {
+    /**
+     * Downloads and lays out the runtime. Null on success, else the failure
+     * to report. [onSwapped] fires once the new bundle has replaced the live
+     * one, which is the point after which a failure must roll back.
+     */
+    private suspend fun provision(onSwapped: () -> Unit = {}): CodeGraphCommandResult? {
         val preparation = linuxEnv.install(listOf("bash"))
         if (preparation.isFailure) {
             return CodeGraphCommandResult(false, "The Linux environment could not be prepared: ${preparation.exceptionOrNull()?.message}")
@@ -498,6 +536,7 @@ class CodeGraphManager(
             }
             setAction("Unpacking CodeGraph")
             extractBundle(archive)
+            onSwapped()
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
         } catch (e: Exception) {
