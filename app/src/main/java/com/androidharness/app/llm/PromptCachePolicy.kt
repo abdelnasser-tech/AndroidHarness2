@@ -47,6 +47,27 @@ internal object PromptCachePolicy {
     fun isMetaMessages(baseUrl: String): Boolean = MetaCacheOrigin.isMetaMessages(baseUrl)
 
     /**
+     * Whether the Anthropic wire may carry metadata.user_id (the hashed
+     * per-install safety identifier). Only the exact Meta Messages origin
+     * and the exact Anthropic origin (https, api.anthropic.com, default
+     * port, root or /v1 base, no userinfo/query/fragment) document that
+     * field as an abuse-detection identity. An arbitrary Anthropic-wire
+     * gateway gets no stable per-install identifier it never asked for:
+     * it would let every such gateway correlate this install across
+     * chats, and strict gateways may reject the unknown field.
+     */
+    fun sendsSafetyUserId(baseUrl: String): Boolean {
+        if (isMetaMessages(baseUrl)) return true
+        val url = baseUrl.trim().toHttpUrlOrNull() ?: return false
+        return url.scheme == "https" &&
+            url.host == "api.anthropic.com" &&
+            url.port == 443 &&
+            url.username.isEmpty() && url.password.isEmpty() &&
+            url.query == null && url.fragment == null &&
+            url.encodedPath.trimEnd('/') in setOf("", "/v1")
+    }
+
+    /**
      * prompt_cache_key / prompt_cache_retention exist only on Meta Chat
      * Completions and Responses. The Messages wire must never receive them
      * (unknown top-level fields return HTTP 400), and the strip-and-retry
@@ -700,7 +721,11 @@ internal class CacheFieldFallbackProvider(private val delegate: LlmProvider) : L
             options.copy(cacheStrip = initialStrip),
         )
         var strip = initialStrip
-        var namedFieldEvidence = false
+        // Highest strip level an error actually named. Generic 400s may
+        // push the retry loop past it, but only the named level is
+        // evidence worth persisting: a level-1 named error followed by
+        // unrelated generic 400s must not latch a level-3 downgrade.
+        var namedEvidenceLevel = 0
         while (true) {
             var output = false
             var failure: StreamEvent.Failure? = null
@@ -747,7 +772,7 @@ internal class CacheFieldFallbackProvider(private val delegate: LlmProvider) : L
                 "prompt_cache_retention" in message || "prompt_cache_options" in message -> 1
                 else -> 0
             }
-            if (namedLevel > 0) namedFieldEvidence = true
+            if (namedLevel > namedEvidenceLevel) namedEvidenceLevel = namedLevel
             val nextStrip = when {
                 output || rejected.code != 400 -> null
                 namedLevel > strip -> namedLevel.coerceAtMost(maxStrip)
@@ -756,8 +781,9 @@ internal class CacheFieldFallbackProvider(private val delegate: LlmProvider) : L
                 else -> null
             }
             if (nextStrip == null) {
-                if (namedFieldEvidence && strip > initialStrip) {
-                    PromptCachePolicy.recordDowngrade(config.model, api, config.baseUrl, strip)
+                val evidenced = namedEvidenceLevel.coerceAtMost(maxStrip)
+                if (evidenced > initialStrip) {
+                    PromptCachePolicy.recordDowngrade(config.model, api, config.baseUrl, evidenced)
                 }
                 val stripped = PromptCachePolicy.strippedFields(
                     strip, meta = meta,
@@ -772,8 +798,9 @@ internal class CacheFieldFallbackProvider(private val delegate: LlmProvider) : L
                 return@flow
             }
             strip = nextStrip
-            if (namedFieldEvidence) {
-                PromptCachePolicy.recordDowngrade(config.model, api, config.baseUrl, strip)
+            val evidenced = namedEvidenceLevel.coerceAtMost(maxStrip)
+            if (evidenced > initialStrip) {
+                PromptCachePolicy.recordDowngrade(config.model, api, config.baseUrl, evidenced)
             }
         }
     }

@@ -22,11 +22,14 @@ import kotlinx.coroutines.flow.takeWhile
  * Only the key id is persisted; the scope is hashed before storage, so
  * no session id or key value is ever written.
  *
- * Rotation off keeps the old contract: start at the first enabled key,
- * fail over on rejection, learn nothing. Meta rotation is suppressed
- * above one enabled key to protect prompt-cache locality: an unknown
+ * Rotation off keeps the old contract for non-Meta pools: start at the
+ * first enabled key, fail over on rejection, learn nothing. Meta is the
+ * exception in every pool shape (rotation on or off, one key or many):
+ * rotation is suppressed to protect prompt-cache locality, an unknown
  * scope starts at the first key, failover still tries the rest, and the
- * successful key is learned per scope without a TTL.
+ * successful key is learned per scope without a TTL. Learning with a
+ * single key matters: adding a second key later, or toggling rotation,
+ * must not move an existing session off the key that warmed its cache.
  *
  * Recovery is bounded and stops as soon as any answer/tool output exists.
  */
@@ -76,7 +79,7 @@ class RotatingKeyProvider(
         // prefix cold on slot 0. Per-scope learning also stops one chat's
         // failover key from moving another chat off its own warm key.
         // The old provider-wide learned key is a one-time fallback only.
-        val metaScope = if (meta && pool.rotate && enabled.size > 1)
+        val metaScope = if (meta)
             "metakey|" + sha256Hex(listOf(
                 config.id, canonicalEndpoint(config.baseUrl), config.type.name,
                 config.model, PromptCachePolicy.routingClass(options),
