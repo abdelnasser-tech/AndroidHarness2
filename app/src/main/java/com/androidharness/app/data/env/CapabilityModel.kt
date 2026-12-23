@@ -139,7 +139,7 @@ data class CapabilitySnapshot(
                 append('\n')
             }
         }
-        append("- Plugins installed: ").append(if (plugins.isEmpty()) "none" else plugins.joinToString(", ")).append(".\n")
+        append("- Plugins: ").append(if (plugins.isEmpty()) "none installed" else plugins.joinToString(". ")).append(".\n")
         append("- JADX APK analysis: ").append(when {
             jadxVersion == null -> "not installed"
             !jadxEnabled -> "installed $jadxVersion but the Enable APK Analysis toggle is off"

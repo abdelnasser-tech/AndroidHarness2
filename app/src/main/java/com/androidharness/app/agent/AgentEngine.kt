@@ -1630,7 +1630,11 @@ class AgentEngine(
         val loadedConfig = if (conversation.isChat) com.androidharness.app.config.HarnessConfig()
             else projectConfiguration ?: configuration(workspace)
         val projectConfig = if (pluginsApproved) loadedConfig
-            else loadedConfig.copy(plugins = emptyList(), languageServers = emptyList(), pluginBins = emptyList())
+            else loadedConfig.copy(plugins = emptyList(), languageServers = emptyList(), pluginBins = emptyList(),
+                // The summary must not promise components this run stripped.
+                pluginSummaries = loadedConfig.pluginSummaries.map {
+                    it.copy(commands = emptyList(), hooks = 0, languageServers = emptyList())
+                })
         val selectedSkillStore = withContext(kotlinx.coroutines.Dispatchers.IO) {
             skills.forWorkspace(workspace).configured(projectConfig).freeze()
         }

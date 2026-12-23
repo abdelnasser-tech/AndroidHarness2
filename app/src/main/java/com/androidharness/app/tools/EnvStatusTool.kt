@@ -18,8 +18,8 @@ class EnvStatusTool(
     private val shizuku: ShizukuManager,
     private val linuxEnv: LinuxEnvironmentManager,
     private val router: ShellTierRouter,
-    /** Live capability self-model, derived at call time; empty when unwired. */
-    private val capabilityReport: suspend (String?) -> String = { "" },
+    /** Live capability self-model, derived at call time for this session and workspace; empty when unwired. */
+    private val capabilityReport: suspend (String?, com.androidharness.app.workspace.WorkspaceFs?) -> String = { _, _ -> "" },
 ) : Tool {
     override val name = "env_status"
     override val description =
@@ -152,7 +152,7 @@ class EnvStatusTool(
         return ToolResult(
             true,
             buildString {
-                runCatching { capabilityReport(ctx.sessionId) }.getOrDefault("").takeIf { it.isNotBlank() }
+                runCatching { capabilityReport(ctx.sessionId, ctx.workspace) }.getOrDefault("").takeIf { it.isNotBlank() }
                     ?.let { append(it).append("\n") }
                 accessReport?.let { append(it).append("\n\n") }
                 com.androidharness.app.agent.BootEvidenceTagger.current()?.let {

@@ -33,6 +33,25 @@ data class ConfigPlugin(val name: String, val script: String, val hooks: Set<Str
     val bins: List<String> = emptyList()) {
     fun owns(bin: String) = (root.isNotEmpty() && bin.startsWith(root)) || bin in bins
 }
+/**
+ * One loaded (enabled) plugin as the model sees it: identity plus the
+ * components it can actually reach. A plugin with only bin commands, an
+ * MCP server or hooks has no skill or instruction to surface it, so
+ * without this summary it was installed, enabled and invisible.
+ */
+data class ConfigPluginSummary(
+    val name: String,
+    val description: String = "",
+    val version: String = "",
+    val skills: List<String> = emptyList(),
+    val agents: List<String> = emptyList(),
+    val servers: List<String> = emptyList(),
+    /** Executables from the plugin's bin folders, callable by name in shell. */
+    val commands: List<String> = emptyList(),
+    val languageServers: List<String> = emptyList(),
+    val hooks: Int = 0,
+    val instructions: Int = 0,
+)
 /** A language server a plugin ships. [extensions] maps a file extension such as .ts to its language id. */
 data class ConfigLanguageServer(val name: String, val plugin: String, val command: String, val args: List<String>, val extensions: Map<String, String>,
     val env: Map<String, String>, val root: String, val initializationOptions: JsonObject? = null)
@@ -66,6 +85,8 @@ data class HarnessConfig(
     /** Per-function model overrides from harness.json (issue #157); empty inherits Settings. */
     val functionalModels: com.androidharness.app.data.FunctionalModelsConfig =
         com.androidharness.app.data.FunctionalModelsConfig(),
+    /** Every plugin that loaded for this workspace; disabled plugins never appear here. */
+    val pluginSummaries: List<ConfigPluginSummary> = emptyList(),
 ) {
     val present get() = sources.isNotEmpty()
     val fingerprint get() = digest(trustPayload + Json.encodeToString(kotlinx.serialization.builtins.ListSerializer(McpServerConfig.serializer()), servers))
@@ -80,6 +101,47 @@ data class HarnessConfig(
             disabledSkills.none { ConfigGlob.matches(it, name) }
     fun prompt(agent: String = defaultAgent): String = buildString {
         instructions.forEach { append("\n# Project instructions: ${it.path}\n${it.text}\n") }
+        if (pluginSummaries.isNotEmpty()) {
+            // Auto-use contract: an enabled plugin is already active and
+            // the user never has to name it, but relevance still gates
+            // use. This text rides the frozen system prompt; the project
+            // config hash is a volatile input, so existing chats keep
+            // their exact bytes and only new chats adopt a changed list.
+            append("\n# Plugins\n")
+            append("These plugins are enabled and already active; the user does not need to name them. ")
+            append("When a plugin's skill, agent, MCP server, language server or shell command matches the task, ")
+            append("use it unprompted: load skills with skill_view(name), delegate agents with task(agent=\"name\", prompt=...), ")
+            append("call shell commands by name, and use MCP tools from the attached list or deferred index. ")
+            append("Hooks run automatically. If no plugin is relevant, proceed without one; never force a plugin onto unrelated work.\n")
+            fun capped(items: List<String>): String =
+                items.take(12).joinToString(", ") + if (items.size > 12) ", +${items.size - 12} more" else ""
+            pluginSummaries.forEach { plugin ->
+                append("- ").append(plugin.name)
+                plugin.version.takeIf { it.isNotBlank() && it != "0.0.0" }?.let { append(' ').append(it) }
+                plugin.description.replace(Regex("\\s+"), " ").trim().take(200)
+                    .takeIf(String::isNotBlank)?.let { append(" — ").append(it) }
+                val parts = listOfNotNull(
+                    plugin.skills.takeIf { it.isNotEmpty() }?.let { "skills: ${capped(it)}" },
+                    plugin.agents.takeIf { it.isNotEmpty() }?.let { "agents: ${capped(it)}" },
+                    plugin.servers.takeIf { it.isNotEmpty() }?.let { "MCP servers: ${capped(it)}" },
+                    plugin.commands.takeIf { it.isNotEmpty() }?.let { "shell commands: ${capped(it)}" },
+                    plugin.languageServers.takeIf { it.isNotEmpty() }?.let { "language servers: ${capped(it)}" },
+                    plugin.hooks.takeIf { it > 0 }?.let { "hooks: $it" },
+                    plugin.instructions.takeIf { it > 0 }?.let { "instructions included above" },
+                )
+                if (parts.isNotEmpty()) append(" [").append(parts.joinToString("; ")).append(']')
+                append('\n')
+            }
+        }
+        if (pluginProblems.isNotEmpty()) {
+            append("\n# Plugins that failed to load\n")
+            append("These enabled plugins were skipped or only partly loaded; do not claim their components work. ")
+            append("The user can repair them in Plugins settings.\n")
+            pluginProblems.entries.sortedBy { it.key }.take(12).forEach { (name, reason) ->
+                append("- ").append(name).append(": ")
+                    .append(reason.replace(Regex("\\s+"), " ").trim().take(200)).append('\n')
+            }
+        }
         if (agents.isNotEmpty()) {
             append("\n# Agents\nDelegate to one with task(agent=\"name\", prompt=...) when the work matches its description.\n")
             agents.values.forEach { append("- ${it.name}: ${it.description.replace(Regex("\\s+"), " ").trim()}\n") }
@@ -321,6 +383,7 @@ class HarnessConfigLoader(
         val languageServers = mutableListOf<ConfigLanguageServer>()
         val pluginBins = mutableListOf<String>()
         val loadedPlugins = mutableSetOf<String>()
+        val pluginSummaries = mutableListOf<ConfigPluginSummary>()
         val pluginSettings = root["plugins"]
         /** Loads one plugin. Anything wrong with it skips only this plugin and is reported under its name. */
         fun plugin(baseFs: WorkspaceFs, base: String, configurationSource: String) {
@@ -338,6 +401,7 @@ class HarnessConfigLoader(
             val stagedBins = mutableListOf<String>()
             val stagedWarnings = mutableListOf<String>()
             var stagedPlugin: ConfigPlugin? = null
+            var stagedSummary: ConfigPluginSummary? = null
             try {
                 val manifest = source(baseFs, manifestPath, id, ConfigDocument.MAX_PLUGIN_BYTES)
                 name = manifest["name"]?.string() ?: error("$manifestPath needs a name.")
@@ -427,6 +491,28 @@ class HarnessConfigLoader(
                     // Command hooks need the plugin's real folder; prompt hooks do not.
                     stagedPlugin = ConfigPlugin(name, script, hooks, commands.filter { folder != null || it.type != "command" }, folder.orEmpty(), options, toolBins)
                 } else if (options.isNotEmpty() || stagedBins.isNotEmpty()) stagedPlugin = ConfigPlugin(name, "", emptySet(), emptyList(), folder.orEmpty(), options, toolBins)
+                // Model-visible identity for every loaded plugin, including
+                // skills-only and bin-only ones that create no ConfigPlugin.
+                val skillEnable = root["skills"]?.get("enable")?.strings().orEmpty()
+                val skillDisable = root["skills"]?.get("disable")?.strings().orEmpty()
+                stagedSummary = ConfigPluginSummary(
+                    name = name,
+                    description = manifest["description"]?.string().orEmpty(),
+                    version = manifest["version"]?.string().orEmpty().trim(),
+                    skills = stagedSkills.keys.filter { skill ->
+                        (skillEnable.isEmpty() || skillEnable.any { ConfigGlob.matches(it, skill) }) &&
+                            skillDisable.none { ConfigGlob.matches(it, skill) }
+                    }.sorted(),
+                    agents = stagedAgents.keys.sorted(),
+                    servers = stagedServerSources.values.map { it.name }.sorted(),
+                    commands = stagedBins.flatMap { dir ->
+                        java.io.File(dir).listFiles().orEmpty().filter { it.isFile }.map { it.name }
+                    }.filter { Regex("[A-Za-z0-9_][A-Za-z0-9_.-]*").matches(it) }
+                        .distinct().sorted().take(64),
+                    languageServers = stagedLanguageServers.map { it.name }.sorted(),
+                    hooks = hooks.size + commands.size,
+                    instructions = stagedInstructions.size,
+                )
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 sources.remove(id)
@@ -446,6 +532,7 @@ class HarnessConfigLoader(
             warnings += stagedWarnings
             if (stagedWarnings.isNotEmpty()) pluginProblems.putIfAbsent(name, stagedWarnings.joinToString("\n"))
             stagedPlugin?.let(plugins::add)
+            stagedSummary?.let(pluginSummaries::add)
         }
         pluginSettings?.get("paths")?.items.orEmpty().forEach { v ->
             runCatching {
@@ -540,6 +627,7 @@ class HarnessConfigLoader(
             plugins, warnings.toList(), sources.values.joinToString("\n") { "${it.id}\n${it.text}" } + plugins.joinToString { it.script + it.commands.joinToString("\n") { c -> "${c.event} ${c.type} ${c.matcher} ${c.command}" } } +
                 languageServers.joinToString("\n") { "${it.name} ${it.command} ${it.args}" } + pluginBins.joinToString("\n"),
             sensitiveValues.toSet(), serverSources, pluginProblems, languageServers, pluginBins,
-            functionalModels = com.androidharness.app.data.FunctionalModelsConfig.fromHarnessJson(root.json as? JsonObject))
+            functionalModels = com.androidharness.app.data.FunctionalModelsConfig.fromHarnessJson(root.json as? JsonObject),
+            pluginSummaries = pluginSummaries.sortedBy { it.name })
     }
 }
