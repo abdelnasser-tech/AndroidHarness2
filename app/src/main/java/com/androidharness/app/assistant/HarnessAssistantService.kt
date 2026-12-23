@@ -29,14 +29,14 @@ class HarnessAssistantSessionService : VoiceInteractionSessionService() {
  */
 internal object SpeechRecognizers {
     /** A recognition service as the manifest declares it, kept free of Android types for tests. */
-    data class Service(val packageName: String, val className: String)
+    data class Service(val packageName: String, val className: String, val systemApp: Boolean = false)
 
     /** The service to bind to, or null when this phone has no recognizer besides our placeholder. */
     fun resolve(context: Context): ComponentName? {
         val installed = runCatching {
             context.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
                 .mapNotNull { it.serviceInfo }
-                .map { Service(it.packageName, it.name) }
+                .map { Service(it.packageName, it.name, it.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM != 0) }
         }.getOrDefault(emptyList())
         val configured = runCatching {
             android.provider.Settings.Secure.getString(context.contentResolver, "voice_recognition_service")
@@ -59,8 +59,12 @@ internal object SpeechRecognizers {
     fun choose(installed: List<Service>, configured: Service?, ownPackage: String): Service? {
         val usable = installed.filter { it.packageName != ownPackage }
         if (usable.isEmpty()) return null
+        // A com.google.* package name alone proves nothing (any app can
+        // claim the prefix); only a system-app Google recognizer gets the
+        // preference, then any system recognizer, then the rest.
         return usable.firstOrNull { it == configured }
-            ?: usable.firstOrNull { it.packageName.startsWith("com.google.") }
+            ?: usable.firstOrNull { it.systemApp && it.packageName.startsWith("com.google.") }
+            ?: usable.firstOrNull { it.systemApp }
             ?: usable.first()
     }
 }

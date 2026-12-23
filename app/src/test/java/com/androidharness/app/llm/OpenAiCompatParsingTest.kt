@@ -7,6 +7,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -224,6 +225,45 @@ class OpenAiCompatParsingTest {
             "Bearer secret",
             provider.buildRequest(remote, "secret", body, options).header("Authorization"),
         )
+    }
+
+    @Test
+    fun `isLocalHost parses host and rejects userinfo spoofing`() {
+        assertTrue(OpenAiCompatProvider.isLocalHost("http://127.0.0.1:11434/v1"))
+        assertTrue(OpenAiCompatProvider.isLocalHost("http://[::1]:11434/v1"))
+        assertTrue(OpenAiCompatProvider.isLocalHost("http://ollama.local:11434/v1"))
+        assertTrue(OpenAiCompatProvider.isLocalHost("http://192.168.1.2:8080/v1"))
+        assertFalse(OpenAiCompatProvider.isLocalHost("https://127.0.0.1@evil.example/v1"))
+        assertFalse(OpenAiCompatProvider.isLocalHost("https://10.0.0.5@evil.example/v1"))
+        assertFalse(OpenAiCompatProvider.isLocalHost("https://192.168.1.2@evil.example/v1"))
+        assertFalse(OpenAiCompatProvider.isLocalHost("https://api.openai.com/v1"))
+        assertFalse(OpenAiCompatProvider.isLocalHost("not a url"))
+    }
+
+    @Test
+    fun `bearer key is refused over plaintext http to a public host`() {
+        val body = "{}".toRequestBody("application/json".toMediaType())
+        val public = ProviderConfig("id", "x", ProviderType.OPENAI_COMPAT, "http://api.example.com/v1", "m")
+        assertThrows(IllegalStateException::class.java) {
+            provider.buildRequest(public, "secret", body, RequestOptions())
+        }
+        // Local cleartext and remote https keep working.
+        val local = public.copy(baseUrl = "http://ollama.local:11434/v1")
+        assertEquals("Bearer "+"secret", provider.buildRequest(local, "secret", body, RequestOptions()).header("Authorization"))
+        val remote = public.copy(baseUrl = "https://api.example.com/v1")
+        assertEquals("Bearer "+"secret", provider.buildRequest(remote, "secret", body, RequestOptions()).header("Authorization"))
+    }
+
+    @Test
+    fun `unbounded tool arguments fail cleanly with no partial call`() {
+        val huge = "x".repeat(OpenAiCompatProvider.MAX_STREAM_TOOL_ARGS_CHARS + 1)
+        val events = parse(
+            "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\"," +
+                "\"function\":{\"name\":\"shell\",\"arguments\":\"$huge\"}}]}}]}",
+        )
+        assertTrue(events.single() is StreamEvent.Failure)
+        assertTrue(acc.isEmpty())
+        assertTrue(provider.drainAccumulated(acc).isEmpty())
     }
 
     @Test

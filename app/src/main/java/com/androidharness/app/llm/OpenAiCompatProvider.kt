@@ -20,6 +20,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -85,11 +86,15 @@ class OpenAiCompatProvider(
                 val delta = (el as? JsonObject)?.get("choices")?.jsonArrayOrAbsent()?.firstOrNull()
                     ?.jsonObjectOrAbsent()?.get("delta")?.jsonObjectOrAbsent()
                 delta?.get("reasoning_details")?.jsonArrayOrAbsent()?.forEach { item ->
-                    (item as? JsonObject)?.let { reasoningDetails += it }
+                    (item as? JsonObject)?.let { if (reasoningDetails.size < MAX_STREAM_REASONING_DETAILS) reasoningDetails += it }
                 }
                 ((delta?.get("reasoning_content") ?: delta?.get("reasoning")) as? JsonPrimitive)
-                    ?.contentOrNull?.let(reasoningText::append)
-                val events = parseChunk(el, acc, indexToId)
+                    ?.contentOrNull?.let { reasoningText.append(it) }
+                val parsed = parseChunk(el, acc, indexToId)
+                val events = if (reasoningText.length > MAX_STREAM_REASONING_CHARS) {
+                    acc.clear(); indexToId.clear()
+                    listOf(StreamEvent.Failure("Upstream streamed unbounded reasoning text; aborting the response"))
+                } else parsed
                 events.forEach { event ->
                     if (event is StreamEvent.Done) doneSeen = true
                     if (event is StreamEvent.Failure) failed = true
@@ -594,6 +599,10 @@ class OpenAiCompatProvider(
                 !hasName && open != null && acc[open]?.second?.isNotEmpty() == true -> open
                 else -> newId.also { indexToId[index] = it }
             }
+            if (key !in acc && acc.size >= MAX_STREAM_TOOL_CALLS) {
+                acc.clear(); indexToId.clear()
+                return listOf(StreamEvent.Failure("Upstream streamed too many tool calls; aborting the response"))
+            }
             val entry = acc.getOrPut(key) {
                 Triple(StringBuilder(newId ?: "call_${System.nanoTime()}"), StringBuilder(), StringBuilder())
             }
@@ -601,17 +610,32 @@ class OpenAiCompatProvider(
                 entry.first.append(newId)
             }
             tc["function"]?.jsonObjectOrAbsent()?.let { fn ->
-                fn["name"]?.primitiveOrAbsent()?.contentOrNull?.let { entry.second.append(it) }
+                fn["name"]?.primitiveOrAbsent()?.contentOrNull?.let {
+                    if (entry.second.length + it.length > MAX_STREAM_TOOL_NAME_CHARS) {
+                        acc.clear(); indexToId.clear()
+                        return listOf(StreamEvent.Failure("Upstream streamed an unbounded tool name; aborting the response"))
+                    }
+                    entry.second.append(it)
+                }
                 when (val arguments = fn["arguments"]) {
                     is JsonPrimitive -> arguments.contentOrNull?.let {
+                        if (entry.third.length + it.length > MAX_STREAM_TOOL_ARGS_CHARS) {
+                            acc.clear(); indexToId.clear()
+                            return listOf(StreamEvent.Failure("Upstream streamed unbounded tool arguments; aborting the response"))
+                        }
                         entry.third.append(it)
                         events += StreamEvent.ToolCallDelta(entry.first.toString(), entry.second.toString(), it)
                     }
                     // Object arguments are a complete snapshot, not a string fragment.
                     // Preserve nested values and replace any earlier snapshot.
                     is JsonObject -> {
+                        val snapshot = arguments.toString()
+                        if (snapshot.length > MAX_STREAM_TOOL_ARGS_CHARS) {
+                            acc.clear(); indexToId.clear()
+                            return listOf(StreamEvent.Failure("Upstream streamed unbounded tool arguments; aborting the response"))
+                        }
                         entry.third.setLength(0)
-                        entry.third.append(arguments.toString())
+                        entry.third.append(snapshot)
                         events += StreamEvent.ToolCallDelta(entry.first.toString(), entry.second.toString(), arguments.toString(), replace = true)
                     }
                     null -> {}
@@ -666,8 +690,19 @@ class OpenAiCompatProvider(
         body: RequestBody,
         options: RequestOptions,
     ): Request {
-        val requestBuilder = Request.Builder()
-            .url((MetaCacheOrigin.normalize(config.baseUrl) ?: canonicalBaseUrl(config.baseUrl)) + "/chat/completions")
+        val url = (MetaCacheOrigin.normalize(config.baseUrl) ?: canonicalBaseUrl(config.baseUrl)) + "/chat/completions"
+        // Never send a real API key in cleartext to a non-local host: a
+        // misconfigured http:// base URL would leak it on the wire. Local
+        // loopback/LAN/.local servers (the only cleartext the network
+        // security config still permits) may keep a typed proxy key.
+        if (apiKey.isNotBlank() && apiKey != LOCAL_KEY &&
+            url.toHttpUrlOrNull()?.scheme == "http" && !isLocalHost(config.baseUrl)) {
+            throw IllegalStateException(
+                "Refusing to send the API key over plaintext HTTP to a non-local host; " +
+                    "use an https:// base URL for remote providers.",
+            )
+        }
+        val requestBuilder = Request.Builder().url(url)
         // A local server with no key must get no header at all: "Bearer local"
         // is not a credential, and some builds reject an empty one.
         if (apiKey.isNotBlank() && apiKey != LOCAL_KEY) {
@@ -813,14 +848,24 @@ class OpenAiCompatProvider(
 
         /** True for bare-local servers (llama.cpp/Ollama/LM Studio) that reject unknown fields. */
         fun isLocalHost(baseUrl: String): Boolean {
-            // strip scheme, path, then port so bare hostnames match cleanly
-            val host = baseUrl.lowercase()
-                .substringAfter("://", "").substringBefore('/')
-                .substringBefore(':')
-            return host == "localhost" || host == "0.0.0.0" || host.startsWith("127.") ||
+            // Parse, never substring: userinfo (https://127.0.0.1@evil.example)
+            // must not make a remote host look local, and bracketed IPv6
+            // ([::1]) must survive intact.
+            val url = baseUrl.trim().toHttpUrlOrNull() ?: return false
+            if (url.username.isNotEmpty() || url.password.isNotEmpty()) return false
+            val host = url.host.lowercase()
+            return host == "localhost" || host == "::1" || host == "0.0.0.0" ||
+                host.endsWith(".local") || host.startsWith("127.") ||
                 host.startsWith("192.168.") || host.startsWith("10.") ||
-                Regex("^172\\.(1[6-9]|2[0-9]|3[01])\\.").containsMatchIn(host)
+                Regex("^172\.(1[6-9]|2[0-9]|3[01])\.").containsMatchIn(host)
         }
+
+        /** Streaming buffer caps: a hostile/broken gateway must not OOM the app. */
+        const val MAX_STREAM_TOOL_CALLS = 64
+        const val MAX_STREAM_TOOL_NAME_CHARS = 512
+        const val MAX_STREAM_TOOL_ARGS_CHARS = 4_000_000
+        const val MAX_STREAM_REASONING_CHARS = 2_000_000
+        const val MAX_STREAM_REASONING_DETAILS = 1024
 
         /** Model families that reject `max_tokens` in favor of `max_completion_tokens`. */
         private val NEW_TOKEN_PARAM_MODELS = Regex("""^(o\d|gpt-5)""")

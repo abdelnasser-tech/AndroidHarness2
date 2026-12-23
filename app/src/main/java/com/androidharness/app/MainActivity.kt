@@ -58,6 +58,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var container: AppContainer
     private var isUnlocked by mutableStateOf(false)
+    private var pendingMcpOAuth: com.androidharness.app.tools.mcp.McpOAuth.Redirect? = null
     private var promptShownThisResume by mutableStateOf(false)
 
     private val notificationPermission =
@@ -290,11 +291,12 @@ class MainActivity : AppCompatActivity() {
             activity = this,
             title = getString(R.string.ui_unlock_androidharness),
             subtitle = getString(R.string.ui_confirm_your_fingerprint_face_or_pin),
-            onSuccess = { isUnlocked = true },
+            onSuccess = { isUnlocked = true; flushPendingMcpOAuth() },
             onError = {
                 // If biometrics not enrolled or unavailable, fallback unlock so user is not permanently locked out
                 if (!BiometricAuth.canAuthenticate(this)) {
                     isUnlocked = true
+                    flushPendingMcpOAuth()
                 }
             },
         )
@@ -342,14 +344,39 @@ class MainActivity : AppCompatActivity() {
         // code-or-error, no extra parameters (see McpOAuth.parseRedirect).
         val redirect = com.androidharness.app.tools.mcp.McpOAuth
             .parseRedirect(data.toString()) ?: return
-        kotlinx.coroutines.MainScope().launch {
+        // Consume exactly once: a recreate/re-delivery must not replay it.
+        intent.data = null
+        setIntent(intent)
+        // Never complete an auth exchange behind the app lock: queue the
+        // redirect and flush it when the user unlocks (or immediately when
+        // no lock is enabled).
+        pendingMcpOAuth = redirect
+        lifecycleScope.launch {
+            val lockEnabled = runCatching {
+                container.settings.settings.first().biometricLockEnabled
+            }.getOrDefault(false)
+            if (!lockEnabled || isUnlocked) flushPendingMcpOAuth()
+        }
+    }
+
+    private fun flushPendingMcpOAuth() {
+        val redirect = pendingMcpOAuth ?: return
+        pendingMcpOAuth = null
+        lifecycleScope.launch {
             container.mcp.completeAuthentication(
                 stateParam = redirect.state,
                 code = redirect.code,
                 error = redirect.error,
             ).fold(
                 onSuccess = { name -> android.util.Log.i("McpOAuth", "authenticated '$name'") },
-                onFailure = { e -> android.util.Log.w("McpOAuth", "auth failed: ${e.message}") },
+                onFailure = { e ->
+                    android.util.Log.w("McpOAuth", "auth failed: ${e.message}")
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        (e.message ?: "MCP authentication failed").take(200),
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                },
             )
         }
     }

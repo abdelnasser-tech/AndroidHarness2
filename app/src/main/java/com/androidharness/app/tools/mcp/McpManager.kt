@@ -184,6 +184,7 @@ class McpManager(
         val state: String,
         val verifier: String,
         val context: McpOAuthContext,
+        val createdAtMs: Long = System.currentTimeMillis(),
     )
     @Volatile private var pendingAuth: PendingAuth? = null
     private val oauthMutexes = HashMap<String, Mutex>()
@@ -1093,10 +1094,28 @@ class McpManager(
         error: String? = null,
     ): Result<String> =
         withContext(Dispatchers.IO) {
-            val pending = pendingAuth
-                ?: return@withContext Result.failure(IllegalStateException(
-                    "No MCP authentication is in progress.",
+            // Single-use: atomically consume the pending flow on a state
+            // match, before the code exchange, so a replayed or concurrent
+            // redirect cannot exchange the same code twice. A state
+            // mismatch does not consume it (a guessed redirect must not
+            // kill the real flow), and the flow expires after 10 minutes.
+            val pending = synchronized(this@McpManager) {
+                val current = pendingAuth
+                if (current != null && stateParam != null &&
+                    java.security.MessageDigest.isEqual(
+                        stateParam.toByteArray(Charsets.UTF_8),
+                        current.state.toByteArray(Charsets.UTF_8),
+                    )) pendingAuth = null
+                current
+            } ?: return@withContext Result.failure(IllegalStateException(
+                "No MCP authentication is in progress.",
+            ))
+            if (System.currentTimeMillis() - pending.createdAtMs > 10 * 60_000L) {
+                synchronized(this@McpManager) { if (pendingAuth === pending) pendingAuth = null }
+                return@withContext Result.failure(IllegalStateException(
+                    "The authentication attempt expired. Start over with Authenticate.",
                 ))
+            }
             if (stateParam != pending.state) {
                 return@withContext Result.failure(IllegalStateException(
                     "The authentication response did not match this app (state mismatch). " +
