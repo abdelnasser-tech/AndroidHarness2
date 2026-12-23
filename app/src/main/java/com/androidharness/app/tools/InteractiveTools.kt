@@ -10,10 +10,13 @@ import kotlinx.serialization.json.jsonPrimitive
 class AskUserTool : Tool {
     override val name = "ask_user"
     override val description =
-        "Ask the user a clarifying question and wait for their answer. Use this whenever " +
-        "a decision is genuinely the user's to make instead of guessing. You may call ask_user " +
-        "several times in the same turn to gather everything you need before acting. " +
-        "Provide 2-4 short options when possible; the user can also type a free-form answer. " +
+        "Ask the user a clarifying question and wait for their answer. You MUST use this for " +
+        "bounded choices, scope decisions, and approvals with alternatives whenever a decision " +
+        "is genuinely the user's to make, instead of guessing or ending with a numbered list " +
+        "asking them to reply with a number. Open-ended questions with no bounded options may stay text. " +
+        "You may call ask_user several times in the same turn to gather everything you need before acting. " +
+        "Provide 2-8 options when possible; each option is a short string or an object " +
+        "{label, description, recommended} when the choice needs explanation. The user can also type a free-form answer. " +
         "Set multi_select=true when several answers can be true at once (the user gets " +
         "checkboxes instead of single-choice chips); offer up to 8 options then. " +
         "List the option you recommend first and name it in `recommended` (its exact text or its number); " +
@@ -23,8 +26,15 @@ class AskUserTool : Tool {
         mapOf(
             "question" to Schema.string("The question to show the user."),
             "options" to Schema.array(
-                Schema.string("One possible answer."),
-                "Optional suggested answers (2-4, or up to 8 with multi_select).",
+                Schema.obj(
+                    mapOf(
+                        "label" to Schema.string("Short option label shown on the card."),
+                        "description" to Schema.string("Optional full explanation under the label."),
+                        "recommended" to Schema.boolean("True for the recommended option."),
+                    ),
+                    required = listOf("label"),
+                ),
+                "Suggested answers (2-8). Plain strings are also accepted as labels.",
             ),
             "multi_select" to Schema.boolean(
                 "Allow the user to pick several options at once (checkboxes). Default false.",

@@ -201,4 +201,14 @@ class DeferredToolsTest {
         assertEquals(listOf("read_file", "shell", "tool_search"), split.attached.map { it.name })
         assertEquals(DeferredTools.PRELOAD_MAX_TOOLS + 1, split.deferred.size)
     }
+
+    @Test fun `ask_user is core in chat and code`() {
+        assertTrue(DeferredTools.isCore("ask_user", chat = true))
+        assertTrue(DeferredTools.isCore("ask_user", chat = false))
+        val many = listOf(schema("ask_user"), schema("web_search")) +
+            (1..DeferredTools.PRELOAD_MAX_TOOLS + 1).map { schema("mcp__tool_$it") }
+        val split = DeferredTools.split(many, emptyList(), chat = true)
+        assertTrue(split.attached.any { it.name == "ask_user" })
+        assertTrue(split.deferred.none { it.name == "ask_user" })
+    }
 }

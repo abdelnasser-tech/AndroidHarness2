@@ -119,6 +119,8 @@ object CachePrefixLogger {
          * reads unknown rather than same.
          */
         val wireMessageHashes: List<String> = emptyList(),
+        /** Bounded per-message shape: role,textChars,imageRefs,imageData,toolCalls. */
+        val messageMeta: List<String> = emptyList(),
     ) {
         val paramsHash: String get() = requestHashes.paramsHash
         val keyHash: String get() = requestHashes.keyHash
@@ -234,6 +236,7 @@ object CachePrefixLogger {
                 snap.endpointHash, snap.modelHash,
             ).joinToString(","),
             snap.wireMessageHashes.take(2000).joinToString(","),
+            snap.messageMeta.take(2000).joinToString(","),
         ).joinToString("\t")
 
     /**
@@ -249,7 +252,7 @@ object CachePrefixLogger {
      */
     internal fun decodePersisted(line: String): Pair<String, Snapshot>? {
         val parts = line.split("\t")
-        if (parts.size !in 7..10) return null
+        if (parts.size !in 7..11) return null
         val sessionHash = parts[0].takeIf { it.matches(Regex("[0-9a-f]{16}")) } ?: return null
         val hashes = if (parts.size >= 8) {
             val fields = parts[7].split(",")
@@ -290,6 +293,11 @@ object CachePrefixLogger {
             modelHash = metaHash(12),
             wireMessageHashes = if (parts.size >= 10) {
                 parts[9].split(",").filter { it.matches(Regex("[0-9a-f]{16,64}")) }.take(2000)
+            } else emptyList(),
+            messageMeta = if (parts.size >= 11) {
+                parts[10].split(",").filter {
+                    it.matches(Regex("[A-Z]+:\\d+:\\d+:\\d+:\\d+"))
+                }.take(2000)
             } else emptyList(),
         )
     }
@@ -890,6 +898,9 @@ object CachePrefixLogger {
             endpointHash = identityParts.getOrNull(1)?.takeIf { it.isNotBlank() }?.let(::hash).orEmpty(),
             modelHash = identityParts.getOrNull(2)?.takeIf { it.isNotBlank() }?.let(::hash).orEmpty(),
             wireMessageHashes = messages.filterNot { it.ephemeral }.map { wireMessageHash(it) },
+            messageMeta = messages.filterNot { it.ephemeral }.map {
+                "${it.role.name}:${it.text.length}:${it.images.size}:${it.imageData.size}:${it.toolCalls.size}"
+            },
         )
     }
 
@@ -995,15 +1006,40 @@ object CachePrefixLogger {
             previousValue == currentValue -> "same"
             else -> "changed"
         }
+        // Legacy snapshots have message hashes but no wire hashes; those
+        // still prove append versus mutation exactly.
+        val previousHistory = previous?.wireMessageHashes?.takeIf { it.isNotEmpty() }
+            ?: previous?.messageHashes.orEmpty()
+        val currentHistory = current.wireMessageHashes.takeIf { it.isNotEmpty() }
+            ?: current.messageHashes
         val history = when {
-            previous == null || previous.wireMessageHashes.isEmpty() ||
-                current.wireMessageHashes.isEmpty() -> "unknown"
-            previous.wireMessageHashes == current.wireMessageHashes -> "same"
-            current.wireMessageHashes.size > previous.wireMessageHashes.size &&
-                current.wireMessageHashes.subList(0, previous.wireMessageHashes.size) ==
-                    previous.wireMessageHashes ->
-                "append(+${current.wireMessageHashes.size - previous.wireMessageHashes.size})"
+            previous == null || previousHistory.isEmpty() || currentHistory.isEmpty() -> "unknown"
+            previousHistory == currentHistory -> "same"
+            currentHistory.size > previousHistory.size &&
+                currentHistory.subList(0, previousHistory.size) == previousHistory ->
+                "append(+${currentHistory.size - previousHistory.size})"
             else -> "changed"
+        }
+        val mutation = run {
+            if (previous == null) return@run null
+            val overlap = minOf(previousHistory.size, currentHistory.size)
+            val index = (0 until overlap).firstOrNull { previousHistory[it] != currentHistory[it] }
+                ?: return@run null
+            val before = previous.messageMeta.getOrNull(index)?.split(":")
+            val after = current.messageMeta.getOrNull(index)?.split(":")
+            val kind = when {
+                before == null || after == null -> "legacyUnknown"
+                before.getOrNull(0) != after.getOrNull(0) -> "roleChanged"
+                before.getOrNull(2) != after.getOrNull(2) ||
+                    before.getOrNull(3) != after.getOrNull(3) -> "imageBoundaryChanged"
+                before.getOrNull(4) != after.getOrNull(4) -> "toolCallsChanged"
+                before.getOrNull(1) != after.getOrNull(1) -> "textChanged"
+                else -> "wireStateChanged"
+            }
+            val chars = if (before != null && after != null) {
+                "${before.getOrNull(1) ?: "?"}->${after.getOrNull(1) ?: "?"}"
+            } else "unknown"
+            "msgMutation=$index:$kind:chars$chars:count${previousHistory.size}->${currentHistory.size}"
         }
         val images = when {
             previous == null || previous.sentAt <= 0L -> "unknown"
@@ -1042,6 +1078,7 @@ object CachePrefixLogger {
         if (previous != null && previous.appVersionCode > 0 && current.appVersionCode > 0) {
             fields += "appVersion=${previous.appVersionCode}->${current.appVersionCode}"
         }
+        mutation?.let { fields += it }
         extraDetail?.takeIf { it.isNotBlank() }?.let { fields += it }
         return CacheDiagnostics.sanitizeIdentityDetail(fields.joinToString(";"))
     }

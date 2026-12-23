@@ -351,4 +351,13 @@ class CacheKeepaliveTest {
         assertTrue(detail.contains("[item id]"))
         assertTrue(detail.contains("deduped 1"))
     }
+
+    @Test
+    fun `stale duplicate stop is recoverable and plain stops are not`() {
+        assertTrue(isRecoverableStaleStop(
+            "ping failed, not retried: HTTP 400 duplicate item found"))
+        assertTrue(isRecoverableStaleStop("HTTP 400 Duplicate item"))
+        assertFalse(isRecoverableStaleStop("not eligible"))
+        assertFalse(isRecoverableStaleStop("waiting for idle interval"))
+    }
 }

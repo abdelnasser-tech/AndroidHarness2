@@ -145,16 +145,16 @@ class ToolSchemaSnapshotTest {
             store,
             candidates = base + schema("ask_user") + schema("alarm_set"),
         )
-        // ask_user is core but the attached list is frozen; it loads
-        // through tool_search like everything newly appearing.
-        assertEquals(names(first.attached), names(grown.attached))
+        // ask_user promotes into the attached list once; it is core in
+        // Chat, Code, and Assistant and never waits behind tool_search.
+        assertEquals(names(first.attached) + "ask_user", names(grown.attached))
         // New tools append index lines; earlier index bytes are a prefix.
         assertTrue(grown.index.startsWith(first.index))
         assertTrue(grown.index.contains("- alarm_set: Does alarm_set things."))
         // Newly appearing tools append as one name-sorted batch.
         assertTrue(grown.index.trimEnd().endsWith("- ask_user: Does ask_user things."))
         assertEquals(
-            listOf("git_diff", "git_log", "github_api", "alarm_set", "ask_user"),
+            listOf("git_diff", "git_log", "github_api", "alarm_set"),
             names(grown.deferred),
         )
     }
@@ -265,8 +265,8 @@ class ToolSchemaSnapshotTest {
         val first = resolve(store)
         assertEquals(listOf("read_file", "shell", "tool_search"), names(first.attached))
         val grown = resolve(store, candidates = base + schema("ask_user"))
-        assertEquals(names(first.attached), names(grown.attached))
-        assertTrue("ask_user" in names(grown.deferred))
+        assertEquals(names(first.attached) + "ask_user", names(grown.attached))
+        assertFalse("ask_user" in names(grown.deferred))
         assertEquals("""{"version":99,"future":true}""", file.readText())
     }
 

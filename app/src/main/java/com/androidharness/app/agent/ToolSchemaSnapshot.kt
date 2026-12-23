@@ -523,6 +523,15 @@ class ToolSchemaSnapshotStore(
                 // unavoidable tool-list change; after that the list is
                 // frozen and every later tool loads through it.
                 appendAttached(ToolSearchTool.SCHEMA)
+                // ask_user is core in Chat, Code, and Assistant (Assistant
+                // runs as Chat). Sessions snapshotted while Chat deferred
+                // it promote it once, and its rich-option schema replaces
+                // the old string-only schema in place. This is the one
+                // reported tool-prefix rebuild; after it the list freezes.
+                candidateByName["ask_user"]?.let { ask ->
+                    val at = attached.indexOfFirst { it.name == "ask_user" }
+                    if (at >= 0) attached[at] = ask else appendAttached(ask)
+                }
                 // Loaded tools never append to the attached list. Their
                 // exact schema is remembered in the deferred index set so
                 // tool_search can return it again after compaction, and a

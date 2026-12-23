@@ -220,7 +220,7 @@ class CachePrefixLoggerTest {
             val legacy = encoded.split("\t").take(columns).joinToString("\t")
             val decoded = CachePrefixLogger.decodePersisted(legacy)!!.second
             val detail = CachePrefixLogger.identityDetail(decoded, current, now = 61_000L)!!
-            assertTrue("$columns $detail", detail.contains("history=unknown"))
+            assertTrue("$columns $detail", detail.contains("history=same"))
             if (columns < 9) assertTrue("$columns $detail", detail.contains("headers=unknown"))
             else assertTrue("$columns $detail", detail.contains("headers=same"))
             assertTrue("$columns $detail", detail.contains("keyIdentity=unknown"))
@@ -238,6 +238,7 @@ class CachePrefixLoggerTest {
         }
         val roundTrip = CachePrefixLogger.decodePersisted(encoded)!!.second
         assertEquals(current.wireMessageHashes, roundTrip.wireMessageHashes)
+        assertEquals(current.messageMeta, roundTrip.messageMeta)
         assertEquals(current.sentAt, roundTrip.sentAt)
     }
 
@@ -267,5 +268,24 @@ class CachePrefixLoggerTest {
         assertEquals(before.messageHashes, after.messageHashes)
         assertTrue(CachePrefixLogger.identityDetail(before, after, now = 2_000L)!!
             .contains("history=changed"))
+    }
+
+    @Test fun `restart mutation names index class chars and count`() {
+        val before = CachePrefixLogger.snapshot(
+            "system", emptyList(),
+            listOf(ChatMessage(Role.USER, "hello"), ChatMessage(Role.ASSISTANT, "hi")),
+            sentAt = 1_000L)
+        val after = CachePrefixLogger.snapshot(
+            "system", emptyList(),
+            listOf(
+                ChatMessage(Role.USER, "hello with an attached image note"),
+                ChatMessage(Role.ASSISTANT, "hi"),
+                ChatMessage(Role.USER, "next"),
+                ChatMessage(Role.ASSISTANT, "ok"),
+            ),
+            sentAt = 2_000L)
+        val detail = CachePrefixLogger.identityDetail(before, after, now = 2_000L)!!
+        assertTrue(detail, detail.contains("history=changed"))
+        assertTrue(detail, detail.contains("msgMutation=0:textChanged:chars5->32:count2->4"))
     }
 }

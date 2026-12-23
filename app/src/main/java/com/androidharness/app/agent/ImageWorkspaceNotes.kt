@@ -79,7 +79,12 @@ object ImageWorkspaceNotes {
         // split leaves some loss unattributed to a specific ref.
         val partialUnknown = missing > 0 && m.imageData.isNotEmpty() && stamped != missing
 
-        var text = m.text
+        // Normalize any legacy attached-image note wording before
+        // re-deriving: stacked old and new notes rewrite deep history
+        // on restart. Desired notes are re-added once, at the end.
+        var text = m.text.replace(
+            Regex("\n*\[Attached image [^\]]*\]"), "",
+        ).replace(Regex("\n{3,}"), "\n\n").trimEnd('\n')
         val notes = mutableListOf<String>()
         for (ref in refs) {
             val name = ref.caption?.takeIf { it.isNotBlank() }

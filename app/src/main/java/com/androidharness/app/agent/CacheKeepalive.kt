@@ -649,10 +649,10 @@ class CacheKeepaliveManager(
         } else {
             WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
             records[sessionId]?.let { record ->
-                if (record.state == "scheduled" || record.state == "pinging" || record.state == "queued") {
-                    records[sessionId] = record.copy(state = "stopped", nextPingAt = 0L, detail = reason)
-                    saveRecords(records)
-                }
+                // Always refresh the stop reason: a stale pre-update
+                // duplicate-item failure must not outlive a newer main turn.
+                records[sessionId] = record.copy(state = "stopped", nextPingAt = 0L, detail = reason)
+                saveRecords(records)
             }
             promoteQueued()
         }
@@ -704,6 +704,21 @@ class CacheKeepaliveManager(
                 record.state == "scheduled" && record.nextPingAt in 1 until now -> {
                     changed = true
                     record.copy(detail = "recovered on foreground; background work cannot run while force-stopped")
+                }
+                record.state == "stopped" && isRecoverableStaleStop(record.detail) -> {
+                    // Pre-dedupe builds stopped forever on duplicate-item
+                    // 400. Rearm from the last main activity; the ping
+                    // dedupes and verifies the exact prefix before sending.
+                    changed = true
+                    if (record.exactOptions && !record.systemHash.isNullOrBlank()) {
+                        record.copy(
+                            state = "scheduled",
+                            nextPingAt = maxOf(now, record.lastMainAt + 10 * 60_000L),
+                            detail = "rearmed after duplicate-item fix",
+                        )
+                    } else {
+                        record.copy(detail = "awaiting next main turn after duplicate-item fix")
+                    }
                 }
                 else -> record
             }
@@ -1254,6 +1269,12 @@ class CacheKeepaliveManager(
     companion object {
         const val WORK_NAME = "meta-cache-keepalive"
     }
+}
+
+internal fun isRecoverableStaleStop(detail: String): Boolean {
+    val text = detail.lowercase()
+    return "duplicate" in text && ("400" in text || "item" in text) ||
+        "ping failed, not retried" in text
 }
 
 class CacheKeepaliveWorker(

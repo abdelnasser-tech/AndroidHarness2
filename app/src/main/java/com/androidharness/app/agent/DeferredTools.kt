@@ -40,7 +40,7 @@ internal object DeferredTools {
     private val CHAT_CORE = setOf(
         "web_search", "web_fetch", "browser_read", "view_chat_image", "zoom_chat_image", "view_image_ocr",
         "read_tool_output", "read_chat_text", "remember", "recall", "visual_guide", "offer_code_handoff",
-        "search_chats", "recent_chats", "read_chat_snippet", "search_agent_knowledge",
+        "search_chats", "recent_chats", "read_chat_snippet", "search_agent_knowledge", "ask_user",
     )
 
     /** Below this count and size, the index and the extra step cost more than the schemas they save. */

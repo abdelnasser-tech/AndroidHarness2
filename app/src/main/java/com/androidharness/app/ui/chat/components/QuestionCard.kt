@@ -189,6 +189,10 @@ private fun QuestionCardBody(question: QuestionRequest, onAnswer: (String) -> Un
                                 Text(option, style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = if (checked) FontWeight.Medium else FontWeight.Normal,
                                     color = if (checked) scheme.onSecondaryContainer else scheme.onSurface)
+                                question.descriptions.getOrNull(index)?.takeIf { it.isNotBlank() }?.let { description ->
+                                    Text(description, style = MaterialTheme.typography.bodyMedium,
+                                        color = scheme.onSurfaceVariant)
+                                }
                                 if (index in question.recommended) RecommendedBadge()
                             }
                         }
