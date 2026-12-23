@@ -136,13 +136,42 @@ android {
 
     buildTypes {
         release {
-            // Local alpha distribution: signed with the debug keystore so the
-            // APK installs without a release keystore. Swap to a dedicated
-            // signing config before any public/Play distribution.
-            signingConfig = if (rootProject.file("signing-keys/app2.keystore").exists()) {
-                signingConfigs.getByName("app2")
-            } else {
-                signingConfigs.getByName("debug")
+            // A release APK must carry the production app2 signature or
+            // say so out loud. Silently falling back to the debug key
+            // produced an installable-looking release that could never
+            // update a production install (signature mismatch) and could
+            // be mistaken for a real release. Without the keystore the
+            // release build type is unsigned and assemble/bundle fail
+            // below, unless the caller explicitly opts in with
+            // -PallowDebugSignedRelease (local smoke builds only; CI
+            // injects the real keystore from secrets).
+            val hasApp2Key = rootProject.file("signing-keys/app2.keystore").exists()
+            val allowDebugSignedRelease =
+                providers.gradleProperty("allowDebugSignedRelease").isPresent ||
+                    providers.gradleProperty("cardBenchmark").isPresent
+            signingConfig = when {
+                hasApp2Key -> signingConfigs.getByName("app2")
+                allowDebugSignedRelease -> signingConfigs.getByName("debug")
+                else -> null
+            }
+            if (!hasApp2Key && !allowDebugSignedRelease) {
+                val packagingRelease = gradle.startParameter.taskNames.any { task ->
+                    val name = task.substringAfterLast(':')
+                    // Explicit release packaging only: generic
+                    // assemble/build (CodeQL and other tooling runners
+                    // without the keystore) must still configure, and
+                    // AGP names their output -unsigned, never a
+                    // plausible-looking signed release.
+                    name in setOf("assembleRelease", "bundleRelease", "packageRelease")
+                }
+                if (packagingRelease) {
+                    throw GradleException(
+                        "Release signing keystore signing-keys/app2.keystore is missing, " +
+                            "so a release APK/AAB would be unsigned or debug-signed. " +
+                            "Restore the production keystore, or pass " +
+                            "-PallowDebugSignedRelease for a local-only debug-signed " +
+                            "release build that cannot update production installs.")
+                }
             }
             // Minify off: R8 OOM-killed CI runners repeatedly (runs 15/18/19/21),
             // even with -dontoptimize and full mode off. Signed release build
