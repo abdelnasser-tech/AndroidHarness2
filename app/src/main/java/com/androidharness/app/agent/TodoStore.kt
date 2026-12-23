@@ -45,6 +45,8 @@ class TodoStore(private val directory: File? = null) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val lock = Any()
     private val cache = mutableMapOf<String, List<TodoItem>>()
+    /** Completed contents archived at the last turn boundary, per session. */
+    private val archivedCompleted = mutableMapOf<String, Set<String>>()
 
     private val _todos = MutableStateFlow<List<TodoItem>>(emptyList())
     val todos: StateFlow<List<TodoItem>> = _todos
@@ -64,6 +66,9 @@ class TodoStore(private val directory: File? = null) {
     fun beginRun(sessionId: String) {
         synchronized(lock) {
             val saved = loadLocked(sessionId)
+            archivedCompleted[sessionId] = saved
+                .filter { it.status == TodoItem.Status.COMPLETED }
+                .map { it.content.trim().lowercase() }.toSet()
             val kept = archiveForNewRequest(saved)
             if (kept != saved) saveLocked(sessionId, kept)
             _todos.value = kept
@@ -101,7 +106,18 @@ class TodoStore(private val directory: File? = null) {
      * the oldest completed items first, keeping the most recent ones.
      */
     fun setAll(items: List<TodoItem>): List<TodoItem> {
-        val capped = capActive(items)
+        // Fresh list per request, enforced not just prompted: completed
+        // items restated verbatim from the archived prior request are
+        // history, not this request's work, and are dropped when the new
+        // list also carries current work.
+        val archived = synchronized(lock) { _owner.value?.let { archivedCompleted[it] } }.orEmpty()
+        val fresh = if (archived.isNotEmpty() && items.any { it.status != TodoItem.Status.COMPLETED }) {
+            items.filterNot {
+                it.status == TodoItem.Status.COMPLETED &&
+                    it.content.trim().lowercase() in archived
+            }
+        } else items
+        val capped = capActive(fresh)
         synchronized(lock) {
             _todos.value = capped
             _carriedOver.value = false

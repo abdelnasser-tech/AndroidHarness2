@@ -39,24 +39,48 @@ internal object AskUserOptions {
             if (obj == null) {
                 read(item, depth = 1, wholeList = false).map { AskUserOption(it) }
             } else {
-                val label = listOf("label", "option", "text", "value", "title", "name", "answer", "choice")
-                    .firstNotNullOfOrNull { key ->
-                        (obj[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-                    }?.trim()
+                val label = fieldText(obj, "label", "option", "text", "value", "title", "name", "answer", "choice")
                 if (label == null) {
                     read(item, depth = 1, wholeList = false).map { AskUserOption(it) }
                 } else {
-                    val description = listOf("description", "detail", "details", "summary")
-                        .firstNotNullOfOrNull { key ->
-                            (obj[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-                        }?.trim()?.takeIf { it != label }
-                    val recommended = (obj["recommended"] as? JsonPrimitive)
-                        ?.contentOrNull?.equals("true", ignoreCase = true) == true
+                    val description = fieldText(obj, "description", "detail", "details", "summary")
+                        ?.takeIf { it != label }
+                    val recommended = fieldFlag(obj, "recommended")
                     listOf(AskUserOption(label, description, recommended))
                 }
             }
         }.distinctBy { it.label.lowercase() }
     }
+
+    /**
+     * Malformed model field names repaired before the original card:
+     * descriptiondelta, recommended*, recommended_options and similar
+     * variants normalize to the canonical field. Original UI unchanged.
+     */
+    private fun normalizedKey(key: String): String = key.lowercase().filter { it.isLetterOrDigit() }
+
+    private fun field(obj: JsonObject, vararg names: String): JsonElement? {
+        val wanted = names.map { normalizedKey(it) }
+        return obj.entries.firstOrNull { (key, _) ->
+            val normalized = normalizedKey(key)
+            wanted.any { normalized == it || normalized.startsWith(it) }
+        }?.value
+    }
+
+    private fun fieldText(obj: JsonObject, vararg names: String): String? =
+        (field(obj, *names) as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+
+    private fun fieldFlag(obj: JsonObject, name: String): Boolean =
+        when (val value = field(obj, name)) {
+            is JsonPrimitive -> value.contentOrNull?.trim()?.lowercase() in
+                setOf("true", "yes", "recommended", "1")
+            is JsonArray -> value.isNotEmpty()
+            else -> false
+        }
+
+    /** Top-level recommended, recommended*, or recommended_options. */
+    fun parseRecommended(args: JsonObject): List<String> =
+        parse(field(args, "recommended"))
 
     fun parse(element: JsonElement?): List<String> {
         if (element == null || element is JsonNull) return emptyList()

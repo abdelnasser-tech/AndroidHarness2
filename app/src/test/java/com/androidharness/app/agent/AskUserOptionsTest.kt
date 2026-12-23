@@ -174,6 +174,20 @@ class AskUserOptionsTest {
         assertTrue(parsed!!.multiSelect)
     }
 
+    @Test fun malformedFieldVariantsNormalizeBeforeOriginalCard() {
+        val args = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"question":"Which?","options":[
+              {"label":"Keep","descriptiondelta":"Leave rules as they are","recommended*":true},
+              {"label":"Change","description":"Apply the fix","recommended*":false}],
+             "recommended*":["Keep"]}""",
+        ) as kotlinx.serialization.json.JsonObject
+        val rich = AskUserOptions.parseRich(args["options"])
+        assertEquals("Leave rules as they are", rich[0].description)
+        assertTrue(rich[0].recommended)
+        assertEquals(false, rich[1].recommended)
+        assertEquals(listOf("Keep"), AskUserOptions.parseRecommended(args))
+    }
+
     @Test fun statusRecapListWithoutChooseCueIsNotGuarded() {
         assertEquals(null, BoundedChoiceGuard.parse(
             "Completed:\n1. Backup verified on device\n2. Questions carded in chat\n3. Cache identity recorded"))

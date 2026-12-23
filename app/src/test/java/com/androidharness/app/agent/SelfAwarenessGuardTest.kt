@@ -94,6 +94,15 @@ class SelfAwarenessGuardTest {
             "Next step: read_image.", setOf("shell")))
     }
 
+    @Test fun `final deferring full issue fetch runs it this turn`() {
+        assertEquals("github_api", SelfAwarenessGuard.pendingSafeNextStep(
+            "Search found KernelSU-Next issue 1408. Next step: fetch the full issue for status and fix version.",
+            setOf("github_api", "shell")))
+        assertEquals("web_fetch", SelfAwarenessGuard.pendingSafeNextStep(
+            "Next step: fetch the full issue before deciding.",
+            setOf("web_fetch")))
+    }
+
     @Test fun `ui automation detection and route hierarchy`() {
         assertTrue(SelfAwarenessGuard.isUiAutomation(
             "shell", """{"command":"input tap 500 900"}"""))

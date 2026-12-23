@@ -2628,7 +2628,7 @@ class AgentEngine(
             val rich = AskUserOptions.parseRich(args["options"]).take(8)
             val multi = (args["multi_select"] as? kotlinx.serialization.json.JsonPrimitive)
                 ?.contentOrNull == "true"
-            val named = AskUserOptions.parse(args["recommended"]) +
+            val named = AskUserOptions.parseRecommended(args) +
                 rich.mapIndexedNotNull { i, o -> if (o.recommended) (i + 1).toString() else null }
             val choices = QuestionAutoContinue.resolve(rich.map { it.label }, named, multi)
             val request = QuestionRequest(
@@ -3590,7 +3590,7 @@ class AgentEngine(
             }
             val shownRich = richOptions.take(8)
             val shown = shownRich.map { it.label }
-            val namedRecommended = AskUserOptions.parse(args["recommended"]) +
+            val namedRecommended = AskUserOptions.parseRecommended(args) +
                 shownRich.mapIndexedNotNull { index, option ->
                     if (option.recommended) (index + 1).toString() else null
                 }

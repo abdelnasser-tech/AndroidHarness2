@@ -208,6 +208,7 @@ internal object SelfAwarenessGuard {
     private val safeNextStepTools = setOf(
         "read_image", "view_image_ocr", "read_screen", "zoom_chat_image",
         "env_status", "tool_search", "read_logcat", "browser_read",
+        "web_fetch", "github_api", "github_search", "web_search",
     )
 
     /**
@@ -220,9 +221,19 @@ internal object SelfAwarenessGuard {
             "next step", "next i", "should read", "need to read", "needs reading",
             "not visually read", "not read yet", "unread", "then read",
             "i will read", "i'll read", "read them with", "inspect them with",
+            "fetch the issue", "fetch the full issue", "read the issue",
+            "check the issue", "fetch issue", "open the issue",
         ).any { it in text }
         if (!nextStep) return null
-        return safeNextStepTools.firstOrNull { it in text && it in availableTools }
+        safeNextStepTools.firstOrNull { it in text && it in availableTools }?.let { return it }
+        // Safe read-only fetch named by intent, not tool name: a final
+        // that defers fetching a full issue or PR runs it this turn.
+        val fetchIssue = Regex("(?i)(fetch|read|open|check).{0,40}(full )?(issue|pull request)").containsMatchIn(finalText)
+        if (fetchIssue) {
+            return listOf("github_api", "web_fetch", "browser_read")
+                .firstOrNull { it in availableTools }
+        }
+        return null
     }
 
     fun nextStepReprompt(tool: String): String =

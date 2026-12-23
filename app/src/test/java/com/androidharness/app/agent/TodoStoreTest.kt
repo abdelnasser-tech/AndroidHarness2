@@ -122,6 +122,21 @@ class TodoStoreTest {
         assertEquals(listOf(TodoItem("Parked", TodoItem.Status.DEFERRED)), store.todos.value)
     }
 
+    @Test fun `restated archived completed items drop from fresh list`() {
+        val store = TodoStore()
+        store.beginRun("chat-a")
+        store.setAll(listOf(
+            TodoItem("Old done", TodoItem.Status.COMPLETED),
+            TodoItem("Old open", TodoItem.Status.IN_PROGRESS),
+        ))
+        store.beginRun("chat-a")
+        val stored = store.setAll(listOf(
+            TodoItem("Old done", TodoItem.Status.COMPLETED),
+            TodoItem("New work", TodoItem.Status.IN_PROGRESS),
+        ))
+        assertEquals(listOf("New work"), stored.map { it.content })
+    }
+
     @Test fun `open and parked classification`() {
         assertTrue(TodoItem.Status.PENDING.open)
         assertTrue(TodoItem.Status.IN_PROGRESS.open)
