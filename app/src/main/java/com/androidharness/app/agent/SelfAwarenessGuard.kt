@@ -262,18 +262,31 @@ internal object SelfAwarenessGuard {
      * fence or unattributed quote presenting the model's own
      * conclusion is own voice — wrapping a stall or limit claim in
      * markdown does not exempt it.
+     *
+     * Attribution scopes to the whole quoted block: a multi-line
+     * blockquote is exempt when any of its lines (or the line before
+     * it) carries attribution, and a plain fence right after an
+     * attributed quote (allowing one blank line) inherits it.
+     *
+     * [quotesAreQuotedSource] is for commitment checks only
+     * (pendingSafeNextStep): a quoted mention is not the model's own
+     * commitment, attributed or not. Stall/limit checks keep the
+     * narrow default so markdown cannot hide them.
      */
-    fun ownVoice(finalText: String): String {
+    fun ownVoice(finalText: String, quotesAreQuotedSource: Boolean = false): String {
         val lines = finalText.lines()
         val out = mutableListOf<String>()
         var inFence = false
         var fenceExempt = false
-        for ((index, line) in lines.withIndex()) {
+        var index = 0
+        while (index < lines.size) {
+            val line = lines[index]
             val trimmed = line.trimStart()
             if (trimmed.startsWith("```")) {
                 if (!inFence) {
                     val language = trimmed.removePrefix("```").trim()
-                    val context = (lines.getOrNull(index - 1).orEmpty() + " " +
+                    val context = (lines.getOrNull(index - 2).orEmpty() + " " +
+                        lines.getOrNull(index - 1).orEmpty() + " " +
                         lines.getOrNull(index + 1).orEmpty()).lowercase()
                     fenceExempt = language.isNotEmpty() ||
                         attributionMarkers.any { it in context }
@@ -282,20 +295,31 @@ internal object SelfAwarenessGuard {
                     inFence = false
                     fenceExempt = false
                 }
+                index++
                 continue
             }
             if (inFence) {
                 if (!fenceExempt) out += line
+                index++
                 continue
             }
             if (trimmed.startsWith(">")) {
-                val context = (line + " " + lines.getOrNull(index - 1).orEmpty()).lowercase()
-                if (attributionMarkers.none { it in context }) {
-                    out += trimmed.removePrefix(">").trimStart()
+                // Whole consecutive blockquote block shares attribution.
+                var end = index
+                while (end < lines.size && lines[end].trimStart().startsWith(">")) end++
+                val block = lines.subList(index, end)
+                val context = (lines.getOrNull(index - 1).orEmpty() + " " +
+                    block.joinToString(" ")).lowercase()
+                val exempt = quotesAreQuotedSource ||
+                    attributionMarkers.any { it in context }
+                if (!exempt) {
+                    block.forEach { out += it.trimStart().removePrefix(">").trimStart() }
                 }
+                index = end
                 continue
             }
             out += line
+            index++
         }
         return out.joinToString("\n")
     }
@@ -411,7 +435,9 @@ internal object SelfAwarenessGuard {
      * instead of executing it. Returns the tool name to execute.
      */
     fun pendingSafeNextStep(finalText: String, availableTools: Set<String>): String? {
-        val own = ownVoice(finalText)
+        // A quoted next-step mention is not a commitment; stall/limit
+        // checks keep the narrow own-voice default.
+        val own = ownVoice(finalText, quotesAreQuotedSource = true)
         // Hypothetical or quoted mentions are not commitments.
         if (listOf("if i were to", "hypothetically", "for example, next step", "e.g. next step")
                 .any { it in own.lowercase() }) return null
