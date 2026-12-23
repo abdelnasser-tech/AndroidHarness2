@@ -131,7 +131,6 @@ object CachePrefixLogger {
         val paramsHash: String get() = requestHashes.paramsHash
         val keyHash: String get() = requestHashes.keyHash
         val stripHash: String get() = requestHashes.stripHash
-        val safetyHash: String get() = requestHashes.safetyHash
     }
 
     /**
