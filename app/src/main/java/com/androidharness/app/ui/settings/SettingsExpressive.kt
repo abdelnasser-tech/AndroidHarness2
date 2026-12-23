@@ -53,11 +53,9 @@ import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.composed
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.graphics.shapes.Morph
-import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -465,25 +463,6 @@ internal fun SettingsMorphBadge(
         },
         contentAlignment = Alignment.Center,
     ) { content(tint) }
-}
-
-/**
- * Fades and lifts content in when it first appears, [order] steps after the first item,
- * so a list of groups arrives as a short cascade. Runs once per composition and only
- * touches the layer, never layout.
- */
-internal fun Modifier.settingsEntrance(order: Int): Modifier = composed {
-    val progress = remember { Animatable(0f) }
-    val spec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    LaunchedEffect(Unit) {
-        delay(35L * order.coerceAtMost(8))
-        progress.animateTo(1f, spec)
-    }
-    graphicsLayer {
-        val p = progress.value
-        alpha = p.coerceIn(0f, 1f)
-        translationY = (1f - p) * 28.dp.toPx()
-    }
 }
 
 /** The label over a group of rows, marked as a heading so screen readers can jump between groups. */

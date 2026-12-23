@@ -323,7 +323,7 @@ internal fun CustomSectionPage(
                 }
             }
             itemsIndexed(rows, key = { _, item -> item.key }) { index, item ->
-                val placement = Modifier.animateItem(placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>())
+                val placement = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null, placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>())
                 val heading = item.header
                 if (heading != null && !editing) {
                     Text(heading, style = MaterialTheme.typography.titleSmall, color = scheme.primary,

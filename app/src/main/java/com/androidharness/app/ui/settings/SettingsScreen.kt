@@ -164,7 +164,6 @@ import com.androidharness.app.ui.common.rememberStorageAccess
 import com.androidharness.app.ui.common.ThinLinearProgress
 import com.androidharness.app.ui.theme.HarnessMono
 import com.androidharness.app.ui.theme.LocalStatusColors
-import com.androidharness.app.ui.theme.motionBlur
 import com.androidharness.app.tools.mcp.McpConfigParser
 import com.androidharness.app.tools.mcp.McpServerConfig
 import kotlinx.coroutines.Dispatchers
@@ -442,7 +441,7 @@ private fun SettingsScreenContent(
                 val reveal = remember(highlight) { settingsRevealFor(highlight) }
                 SettingsHighlightScope(highlight, reveal, scroller.takeUnless { lazyPage }) {
                     Column(
-                        modifier = (if (lazyPage) Modifier.motionBlur() else Modifier.motionBlur(pageScroll)).then(if (desktop) Modifier.widthIn(max = 880.dp) else Modifier)
+                        modifier = if (desktop) Modifier.widthIn(max = 880.dp) else Modifier
                             .fillMaxSize().then(if (lazyPage) Modifier else Modifier.onGloballyPositioned { scroller.viewport = it }.verticalScroll(pageScroll))
                             .then(if (page == SettingsPage.LEARN) Modifier else Modifier.padding(horizontal = 16.dp, vertical = 16.dp)),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -2201,7 +2200,7 @@ private fun SetupLine(label: String, value: String) {
 @Composable
 internal fun CodingSection(onOpen: (SettingsPage) -> Unit) {
     settingsCodingGroups.forEachIndexed { groupIndex, (title, pages) ->
-        Column(Modifier.settingsEntrance(groupIndex + 1), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingsGroupHeading(title)
             val titles = pages.map { stringResource(it.title) }
             val descriptions = pages.map { stringResource(it.description) }

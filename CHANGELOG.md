@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Settings no longer fades or dims while scrolling: removed the per-group entrance fade (items entering the viewport replayed it from transparent), scroll motion blur on Settings lists, and default item fade-in/out; navigation transitions unchanged.
+
 ## 4.1-74 (versionCode 114)
 
 ### Fixed
