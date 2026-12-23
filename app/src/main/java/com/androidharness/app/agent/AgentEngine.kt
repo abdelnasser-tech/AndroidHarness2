@@ -1450,7 +1450,8 @@ class AgentEngine(
                 if (failure == null && nudge == Nudge.NONE &&
                     calls.all { it.name == "todo_write" }) {
                     SelfAwarenessGuard.finalReprompt(
-                        text.toString(), guardState, roundRegistry.names() + "tool_search")
+                        text.toString(), guardState, roundRegistry.names() + "tool_search",
+                        userRequest)
                         ?.let {
                             pendingNudgeTail = it
                             emit(AgentEvent.DraftDiscarded)

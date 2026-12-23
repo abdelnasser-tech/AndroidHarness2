@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Action ladder closure (gap 2)**: a fix or diagnosis request now explicitly authorizes a reversible, scoped mitigation — restart your own keeper/component/script, clear your own cache, toggle your own component, re-run a probe — deployed and verified live in the same turn without a second confirmation, with backup and rollback where state changes. The canonical wording rides the append-only current-turn tail envelope (no existing-chat system prompt or cache-prefix mutation; new guidance also reaches new chats and folds) and the device-incident skill, and a deterministic final guard sends back a draft that stops at "should I?" or "needs approval" for a reversible scoped step. Approval stays reserved for install/update, reboot, settings, destructive or irreversible actions, and external effects, with approval-class markers winning classification over reversible wording ("restart the phone", "clear app data" never auto-deploy). Report-only requests are fenced out, and shell approval matching is not loosened: a required harness approval card still decides.
+
 ## 4.1-75 (versionCode 115)
 
 ### Fixed

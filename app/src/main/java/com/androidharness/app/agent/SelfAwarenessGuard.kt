@@ -31,9 +31,21 @@ internal object SelfAwarenessGuard {
         var userAuthorizedUi = false
         var modulePropChecked = false
         var moduleUsed = false
+        var actionLadderUsed = false
     }
 
-    fun finalReprompt(text: String, state: TurnState, availableTools: Set<String>): String? {
+    fun finalReprompt(
+        text: String,
+        state: TurnState,
+        availableTools: Set<String>,
+        userRequest: String = "",
+    ): String? {
+        if (!state.actionLadderUsed) {
+            ActionLadderGuard.finalIssue(userRequest, text)?.let {
+                state.actionLadderUsed = true
+                return it
+            }
+        }
         if (!state.selfUsed && unsupportedLimit(text, state.envChecked, state.alternateRouteUsed)) {
             state.selfUsed = true
             return reprompt()

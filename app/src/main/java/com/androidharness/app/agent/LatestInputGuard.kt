@@ -50,11 +50,14 @@ internal object LatestInputGuard {
                 append("preserved panic captures, dmesg, exit-info, memory and PSI, thermal, jobscheduler triggers, module.prop versions, ")
                 append("service.d scripts, running daemons and their CPU. Audit AH2, its own scripts, daemons, and log spam as suspects first. ")
                 append("Separate incidents by date and boot; never transfer a prior boot's blocked stack to a later panic without same-boot evidence; ")
-                append("label VERIFIED, INFERRED, and UNPROVEN. Action ladder: read-only checks, then reversible mitigation with backup, rollback, ")
-                append("and live verification without a second confirmation when asked to fix; ask only for install, update, reboot, settings, ")
-                append("per-app battery, destructive, or reboot-class actions, naming the exact risk. A prepared script left undeployed is not closure ")
-                append("when a safe reversible verified mitigation exists. Bound shell output with head, tail, and grep, use spill retrieval, ")
+                append("label VERIFIED, INFERRED, and UNPROVEN. Read-only checks first, then the ladder: ")
+                append(ActionLadderGuard.guidance()).append(' ')
+                append("Bound shell output with head, tail, and grep, use spill retrieval, ")
                 append("say what was omitted, never recursive grep over /data/local/tmp or unbounded log dumps.")
+            }
+            if (kind != Intent.PROBLEM &&
+                ActionLadderGuard.userAuthorizedFixOrDiagnosis(latest)) {
+                append(' ').append(ActionLadderGuard.guidance())
             }
             val lower = latest.lowercase()
             if (listOf("cannot", "can't", "missing", "not installed", "screenshot", "tap", "ui automation",
