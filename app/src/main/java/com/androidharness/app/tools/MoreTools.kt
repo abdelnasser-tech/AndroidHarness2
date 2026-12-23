@@ -248,7 +248,15 @@ class WebFetchTool(
     private val searchApi: () -> SearchApiConfig? = { null },
     private val refreshApi: suspend () -> SearchApiConfig? = { searchApi() },
     private val renderedReader: ((SearchSourceBudget?) -> Tool)? = null,
+    /**
+     * Resolver for the public-address validation/pinning below. Null uses
+     * the client's resolver (the system resolver in production); tests
+     * inject a fake so fake hosts never hit real DNS. Validation and
+     * pinning run the same either way.
+     */
+    dnsResolver: okhttp3.Dns? = null,
 ) : Tool {
+    private val dnsResolver: okhttp3.Dns = dnsResolver ?: client.dns
     override val name = "web_fetch"
     override val description =
         "Fetch a URL and return readable text. HTML is reduced to the main content, with scripts, " +
@@ -268,7 +276,8 @@ class WebFetchTool(
     override fun isReadOnlyCall(args: JsonObject): Boolean = NetCallPolicy.urlReadIsReadOnly(args)
     override fun grantKeyFor(args: JsonObject): String = NetCallPolicy.exactCallGrantKey(name, args)
 
-    internal fun forBudget(budget: SearchSourceBudget?): WebFetchTool = WebFetchTool(client, budget, searchApi, refreshApi, renderedReader)
+    internal fun forBudget(budget: SearchSourceBudget?): WebFetchTool =
+        WebFetchTool(client, budget, searchApi, refreshApi, renderedReader, dnsResolver)
 
     /**
      * A page's full readable text for web_search's parallel reads, or null when
@@ -348,14 +357,10 @@ class WebFetchTool(
         // service: a public name that resolves to a private address (DNS
         // rebinding) is blocked exactly like a private literal, and the
         // validated addresses are pinned for the fetch below.
-        val pinned = PublicHttpAddresses.validate(client.dns.lookup(host))
+        val pinned = PublicHttpAddresses.resolvePublic(dnsResolver, host)
         val fetchClient = client.newBuilder().readTimeout(30, TimeUnit.SECONDS)
             .proxy(java.net.Proxy.NO_PROXY)
-            .dns(object : okhttp3.Dns {
-                override fun lookup(hostname: String): List<java.net.InetAddress> =
-                    if (hostname == host) pinned
-                    else PublicHttpAddresses.validate(client.dns.lookup(hostname))
-            })
+            .dns(PublicHttpAddresses.pinnedDns(dnsResolver, host, pinned))
             .build()
         var extractionNote = ""
         val api = refreshApi()?.takeIf { it.provider == "tavily" && it.keys.isNotEmpty() }

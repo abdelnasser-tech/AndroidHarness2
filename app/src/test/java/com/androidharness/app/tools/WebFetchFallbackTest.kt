@@ -39,7 +39,7 @@ class WebFetchFallbackTest {
                     ToolResult(true, "rendered", research = supplied.receipt(source, "browser_read"))
                 }
             }
-        }).forBudget(budget)
+        }, dnsResolver = fakePublicDns).forBudget(budget)
         val first = withTimeout(5000) { reader.execute(buildJsonObject { put("url", source); put("find", "astronomy") }, ctx) }
         assertTrue(first.output, first.ok); assertTrue(first.output.contains("astronomy")); assertFalse(first.output.contains("enable JavaScript"))
         assertEquals("browser_read", first.research?.backend); assertEquals(1, calls); assertEquals(1, budget.pagesRead)
@@ -51,7 +51,7 @@ class WebFetchFallbackTest {
         for (code in listOf(401, 403, 429)) {
             var rendered = false
             val budget = SearchSourceBudget(20, 5, 1)
-            val result = WebFetchTool(client("Blocked", code), budget, renderedReader = { rendered = true; error("Must not render") })
+            val result = WebFetchTool(client("Blocked", code), budget, renderedReader = { rendered = true; error("Must not render") }, dnsResolver = fakePublicDns)
                 .execute(buildJsonObject { put("url", url()) }, ctx)
             assertFalse(result.ok); assertFalse(rendered); assertEquals(0, budget.pagesRead)
         }
@@ -60,10 +60,10 @@ class WebFetchFallbackTest {
     @Test fun structuredDiscussionIsReadWithoutRenderingAndBlockedHtmlIsNeverSalvaged(): Unit = runBlocking {
         val data = """<script type="application/ld+json">{"@type":"DiscussionForumPosting","text":"The actual detailed discussion explains how to preserve a local project and restore saved work safely before making edits."}</script>"""
         var rendered = false
-        val reader = WebFetchTool(client("<body>Please enable JavaScript</body>$data"), renderedReader = { rendered = true; error("Must not render") })
+        val reader = WebFetchTool(client("<body>Please enable JavaScript</body>$data"), renderedReader = { rendered = true; error("Must not render") }, dnsResolver = fakePublicDns)
         val good = reader.execute(buildJsonObject { put("url", url()) }, ctx)
         assertTrue(good.output, good.ok); assertTrue(good.output.contains("actual detailed discussion")); assertFalse(rendered)
-        val blocked = WebFetchTool(client("<html><title>Access denied</title><body>Access denied</body>$data</html>"), renderedReader = { rendered = true; error("Must not render") })
+        val blocked = WebFetchTool(client("<html><title>Access denied</title><body>Access denied</body>$data</html>"), renderedReader = { rendered = true; error("Must not render") }, dnsResolver = fakePublicDns)
             .execute(buildJsonObject { put("url", url()) }, ctx)
         assertFalse(blocked.ok); assertFalse(rendered)
     }
@@ -77,7 +77,7 @@ class WebFetchFallbackTest {
             override val isReadOnly = true
             override suspend fun execute(args: JsonObject, ctx: ToolContext) = ToolResult(false, "Still no readable content.")
         }
-        val result = WebFetchTool(client("<body>Loading…</body>"), budget, renderedReader = { fallback })
+        val result = WebFetchTool(client("<body>Loading…</body>"), budget, renderedReader = { fallback }, dnsResolver = fakePublicDns)
             .execute(buildJsonObject { put("url", url()) }, ctx)
         assertFalse(result.ok); assertEquals(0, budget.pagesRead); assertNull(result.research)
         assertTrue(result.output.contains("another accessible source"))
@@ -90,7 +90,7 @@ class WebFetchFallbackTest {
             if (chain.request().url.host == "api.tavily.com") { apiCalls++; response(chain.request(), "Unauthorized", 401) }
             else { directCalls++; response(chain.request(), "<article>The original public source is still readable without the unavailable extractor.</article>") }
         }.build()
-        val result = WebFetchTool(client, searchApi = { SearchApiConfig("tavily", "fixture-${UUID.randomUUID()}") })
+        val result = WebFetchTool(client, searchApi = { SearchApiConfig("tavily", "fixture-${UUID.randomUUID()}") }, dnsResolver = fakePublicDns)
             .execute(buildJsonObject { put("url", url()) }, ctx)
         assertTrue(result.output, result.ok); assertTrue(result.output.contains("original public source"))
         assertEquals(1, apiCalls); assertEquals(1, directCalls)
