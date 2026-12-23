@@ -70,4 +70,41 @@ class MetaCacheOriginTest {
         assertNull(MetaCacheOrigin.modelWarning(meta, "muse-spark-1.3"))
         assertNull(MetaCacheOrigin.modelWarning("https://gateway.example.com/v1", "muse-ember-1.0"))
     }
+
+    @Test fun `dated contributor warning self-removes after expiry`() {
+        val meta = "https://api.meta.ai/v1"
+        val expiry = MetaCacheOrigin.MODEL_WARNING_RULES
+            .single { it.idContains == "contributor" }.expiresAtMs!!
+        assertNotNull(MetaCacheOrigin.modelWarning(
+            meta, "muse-spark-1.3-contributor", nowMs = expiry - 1))
+        assertNull(MetaCacheOrigin.modelWarning(
+            meta, "muse-spark-1.3-contributor", nowMs = expiry))
+        // The standing pricing trap has no expiry.
+        assertNotNull(MetaCacheOrigin.modelWarning(
+            meta, "muse-ember-1.0", nowMs = expiry + 86_400_000L))
+    }
+
+    @Test fun `anthropic urls never double the v1 segment`() {
+        for ((base, messages, models) in listOf(
+            Triple("https://api.anthropic.com",
+                "https://api.anthropic.com/v1/messages", "https://api.anthropic.com/v1/models"),
+            Triple("https://api.anthropic.com/v1",
+                "https://api.anthropic.com/v1/messages", "https://api.anthropic.com/v1/models"),
+            Triple("https://api.anthropic.com/v1/",
+                "https://api.anthropic.com/v1/messages", "https://api.anthropic.com/v1/models"),
+            Triple("https://gateway.example.com/anthropic",
+                "https://gateway.example.com/anthropic/v1/messages",
+                "https://gateway.example.com/anthropic/v1/models"),
+            Triple("https://gateway.example.com/anthropic/v1",
+                "https://gateway.example.com/anthropic/v1/messages",
+                "https://gateway.example.com/anthropic/v1/models"),
+            Triple("https://api.meta.ai",
+                "https://api.meta.ai/v1/messages", "https://api.meta.ai/v1/models"),
+            Triple("https://api.meta.ai/v1",
+                "https://api.meta.ai/v1/messages", "https://api.meta.ai/v1/models"),
+        )) {
+            assertEquals(base, messages, anthropicMessagesUrl(base))
+            assertEquals(base, models, anthropicModelsUrl(base))
+        }
+    }
 }

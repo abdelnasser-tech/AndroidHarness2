@@ -77,6 +77,23 @@ data class ProviderConfig(
 internal fun canonicalBaseUrl(baseUrl: String): String = baseUrl.trim().trimEnd('/')
 
 /**
+ * Anthropic Messages endpoint for any base spelling. Meta canonicalizes
+ * through [MetaCacheOrigin.messagesUrl]; every other base has a trailing
+ * "/v1" (or a full "/v1/messages") stripped before the path is appended,
+ * so a saved "https://api.anthropic.com/v1" or gateway ".../anthropic/v1"
+ * base can never produce /v1/v1/messages. Callers must use this instead
+ * of concatenating "/v1/messages" themselves.
+ */
+internal fun anthropicMessagesUrl(baseUrl: String): String =
+    MetaCacheOrigin.messagesUrl(baseUrl)
+        ?: (canonicalBaseUrl(baseUrl).removeSuffix("/v1/messages").removeSuffix("/v1") + "/v1/messages")
+
+/** Anthropic model-list endpoint; same base-spelling rules as [anthropicMessagesUrl]. */
+internal fun anthropicModelsUrl(baseUrl: String): String =
+    MetaCacheOrigin.messagesModelsUrl(baseUrl)
+        ?: (canonicalBaseUrl(baseUrl).removeSuffix("/v1/models").removeSuffix("/v1") + "/v1/models")
+
+/**
  * Endpoint spelling for identity hashes and routing registries: scheme
  * and host lowercased, default port removed, trailing slashes removed,
  * path case preserved. Equivalent spellings of one endpoint

@@ -159,8 +159,7 @@ object ModelCatalog {
                 canonicalBaseUrl(config.baseUrl) + "/models" to
                     Request.Builder().apply { if (authed) header("Authorization", "Bearer $apiKey") }
 
-            ProviderType.ANTHROPIC -> (MetaCacheOrigin.messagesModelsUrl(config.baseUrl)
-                ?: (canonicalBaseUrl(config.baseUrl) + "/v1/models")) to
+            ProviderType.ANTHROPIC -> anthropicModelsUrl(config.baseUrl) to
                 Request.Builder()
                     .apply { if (authed) header("x-api-key", apiKey) }
                     .header("anthropic-version", "2023-06-01")
