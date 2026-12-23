@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"Code நுண்ணறிவு · CodeGraph ஐ நிறுவி ஒவ்வொரு பணியிடத்திற்கும் சொற்பொருள் குறியீடுகளை இயக்கவும்"</string>
     <string name="settings_search_codegraph_index_title">"CodeGraph பணியிட அட்டவணை"</string>
     <string name="settings_search_codegraph_index_desc">"Code நுண்ணறிவு · செயலில் உள்ள திட்ட அட்டவணையை இயக்கவும், ஒத்திசைக்கவும் அல்லது மீண்டும் உருவாக்கவும்"</string>
+    <string name="settings_codegraph_auto_update">"CodeGraph தானியங்கு புதுப்பிப்பு"</string>
+    <string name="settings_codegraph_auto_update_desc">"இயக்கத்தில் இருக்கும்போது, நிறுவப்பட்ட CodeGraph தன்னைப் புதிய வெளியீட்டிற்குப் புதுப்பிக்கும் (ஒவ்வொரு 6 மணி நேரத்திற்கும் சரிபார்க்கப்படும், இயங்கும் போது ஒருபோதும் இல்லை). இது ஒருபோதும் முதல் முறையாக CodeGraph ஐ நிறுவாது, பதிவிறக்கம் சுமார் 170 MB ஆகும்."</string>
+    <string name="settings_jadx_auto_update">"JADX தானியங்கு புதுப்பிப்பு"</string>
+    <string name="settings_jadx_auto_update_desc">"இயக்கத்தில் இருக்கும்போது, நிறுவப்பட்ட JADX MCP தன்னைப் புதிய upstream வெளியீட்டிற்குப் புதுப்பிக்கும் (ஒவ்வொரு 6 மணி நேரத்திற்கும் சரிபார்க்கப்படும், இயங்கும் போது ஒருபோதும் இல்லை). இது ஒருபோதும் முதல் முறையாக APK Analysis ஐ நிறுவாது."</string>
     <string name="settings_search_slash_commands_title">"ஸ்லாஷ் கட்டளைகள்"</string>
     <string name="settings_search_slash_commands_desc">"Chat &amp; கட்டளைகள் · தனிப்பயன் ஸ்லாஷ் கட்டளைகளை நிர்வகிக்கவும்"</string>
     <string name="settings_search_stt_title">"பேச்சிலிருந்து உரை இயந்திரம்"</string>

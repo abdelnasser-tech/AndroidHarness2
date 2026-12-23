@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"Code intelligence · I-install ang CodeGraph at paganahin ang mga semantic index sa bawat workspace"</string>
     <string name="settings_search_codegraph_index_title">"CodeGraph workspace index"</string>
     <string name="settings_search_codegraph_index_desc">"Code intelligence · Paganahin, i-sync o muling buuin ang aktibong index ng proyekto"</string>
+    <string name="settings_codegraph_auto_update">"Awtomatikong pag-update ng CodeGraph"</string>
+    <string name="settings_codegraph_auto_update_desc">"Kapag naka-on, ina-update ng naka-install na CodeGraph ang sarili nito sa pinakabagong release (sinusuri bawat 6 na oras, hindi kailanman habang tumatakbo). Hindi nito kailanman ini-install ang CodeGraph sa unang pagkakataon, at humigit-kumulang 170 MB ang download."</string>
+    <string name="settings_jadx_auto_update">"Awtomatikong pag-update ng JADX"</string>
+    <string name="settings_jadx_auto_update_desc">"Kapag naka-on, ina-update ng naka-install na JADX MCP ang sarili nito sa pinakabagong upstream release (sinusuri bawat 6 na oras, hindi kailanman habang tumatakbo). Hindi nito kailanman ini-install ang APK Analysis sa unang pagkakataon."</string>
     <string name="settings_search_slash_commands_title">"Mga utos ng slash"</string>
     <string name="settings_search_slash_commands_desc">"Chat at mga command · Pamahalaan ang mga custom na slash command"</string>
     <string name="settings_search_stt_title">"Speech-to-text engine"</string>

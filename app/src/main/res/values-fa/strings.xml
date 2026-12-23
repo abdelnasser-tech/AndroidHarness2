@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"هوش کد · CodeGraph را نصب کنید و نمایه های معنایی را در هر فضای کاری فعال کنید"</string>
     <string name="settings_search_codegraph_index_title">"فهرست فضای کاری CodeGraph"</string>
     <string name="settings_search_codegraph_index_desc">"هوش کد · فعال کردن، همگام سازی یا بازسازی نمایه پروژه فعال"</string>
+    <string name="settings_codegraph_auto_update">"به‌روزرسانی خودکار CodeGraph"</string>
+    <string name="settings_codegraph_auto_update_desc">"وقتی روشن باشد، CodeGraph نصب‌شده خودش را به جدیدترین نسخه به‌روز می‌کند (هر 6 ساعت بررسی می‌شود، هرگز هنگام اجرا نه). هرگز CodeGraph را برای اولین بار نصب نمی‌کند و حجم دانلود حدود 170 MB است."</string>
+    <string name="settings_jadx_auto_update">"به‌روزرسانی خودکار JADX"</string>
+    <string name="settings_jadx_auto_update_desc">"وقتی روشن باشد، JADX MCP نصب‌شده خودش را به جدیدترین نسخه بالادستی به‌روز می‌کند (هر 6 ساعت بررسی می‌شود، هرگز هنگام اجرا نه). هرگز APK Analysis را برای اولین بار نصب نمی‌کند."</string>
     <string name="settings_search_slash_commands_title">"دستورات اسلش"</string>
     <string name="settings_search_slash_commands_desc">"گفتگوی و دستورات · دستورات اسلش سفارشی را مدیریت کنید"</string>
     <string name="settings_search_stt_title">"موتور گفتار به متن"</string>

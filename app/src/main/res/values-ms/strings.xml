@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"Kepintaran Code · Pasang CodeGraph dan dayakan indeks semantik setiap ruang kerja"</string>
     <string name="settings_search_codegraph_index_title">"Indeks ruang kerja CodeGraph"</string>
     <string name="settings_search_codegraph_index_desc">"Kepintaran Code · Dayakan, segerakkan atau bina semula indeks projek aktif"</string>
+    <string name="settings_codegraph_auto_update">"Kemas kini automatik CodeGraph"</string>
+    <string name="settings_codegraph_auto_update_desc">"Apabila dihidupkan, CodeGraph yang dipasang mengemas kini dirinya kepada keluaran terbaharu (disemak setiap 6 jam, tidak sekali-kali semasa berjalan). Ia tidak sekali-kali memasang CodeGraph buat kali pertama, dan muat turunnya kira-kira 170 MB."</string>
+    <string name="settings_jadx_auto_update">"Kemas kini automatik JADX"</string>
+    <string name="settings_jadx_auto_update_desc">"Apabila dihidupkan, JADX MCP yang dipasang mengemas kini dirinya kepada keluaran upstream terbaharu (disemak setiap 6 jam, tidak sekali-kali semasa berjalan). Ia tidak sekali-kali memasang APK Analysis buat kali pertama."</string>
     <string name="settings_search_slash_commands_title">"Perintah tebas"</string>
     <string name="settings_search_slash_commands_desc">"Chat &amp; arahan · Urus arahan slash tersuai"</string>
     <string name="settings_search_stt_title">"Enjin pertuturan ke teks"</string>

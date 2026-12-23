@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"Pemahaman kode · Instal CodeGraph dan aktifkan indeks semantik per ruang kerja"</string>
     <string name="settings_search_codegraph_index_title">"Indeks ruang kerja CodeGraph"</string>
     <string name="settings_search_codegraph_index_desc">"Pemahaman kode · Aktifkan, sinkronkan, atau bangun ulang indeks proyek aktif"</string>
+    <string name="settings_codegraph_auto_update">"Pembaruan otomatis CodeGraph"</string>
+    <string name="settings_codegraph_auto_update_desc">"Saat aktif, CodeGraph yang terpasang memperbarui dirinya ke rilis terbaru (diperiksa setiap 6 jam, tidak pernah selama proses berjalan). Ini tidak pernah memasang CodeGraph untuk pertama kali, dan unduhannya sekitar 170 MB."</string>
+    <string name="settings_jadx_auto_update">"Pembaruan otomatis JADX"</string>
+    <string name="settings_jadx_auto_update_desc">"Saat aktif, JADX MCP yang terpasang memperbarui dirinya ke rilis upstream terbaru (diperiksa setiap 6 jam, tidak pernah selama proses berjalan). Ini tidak pernah memasang APK Analysis untuk pertama kali."</string>
     <string name="settings_search_slash_commands_title">"Perintah garis miring"</string>
     <string name="settings_search_slash_commands_desc">"Chat &amp; perintah · Kelola perintah garis miring kustom"</string>
     <string name="settings_search_stt_title">"Mesin ucapan ke teks"</string>

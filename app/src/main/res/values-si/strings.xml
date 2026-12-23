@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"Code Intelligence · ස්ථාපනය CodeGraph වැඩපිළිවෙළකට Semantic Indices ලබා දීම"</string>
     <string name="settings_search_codegraph_index_title">"CodeGraph වැඩබිම් දර්ශකය"</string>
     <string name="settings_search_codegraph_index_desc">"කේත බුද්ධිමත් · ක්‍රියාකාරී ව්යාපෘති දර්ශකය සක්රීය කරන්න, Sync හෝ නැවත ගොඩනැගීමට"</string>
+    <string name="settings_codegraph_auto_update">"CodeGraph ස්වයංක්‍රීය යාවත්කාලීනය"</string>
+    <string name="settings_codegraph_auto_update_desc">"සක්‍රීය කළ විට, ස්ථාපිත CodeGraph නවතම නිකුතුවට තමාම යාවත්කාලීන වේ (සෑම පැය 6කට වරක් පරීක්ෂා කරයි, ධාවනය වන අතරතුර කිසිවිටෙක නොවේ). එය කිසිවිටෙක CodeGraph පළමු වරට ස්ථාපනය නොකරයි, බාගත කිරීම ආසන්න වශයෙන් 170 MB වේ."</string>
+    <string name="settings_jadx_auto_update">"JADX ස්වයංක්‍රීය යාවත්කාලීනය"</string>
+    <string name="settings_jadx_auto_update_desc">"සක්‍රීය කළ විට, ස්ථාපිත JADX MCP නවතම upstream නිකුතුවට තමාම යාවත්කාලීන වේ (සෑම පැය 6කට වරක් පරීක්ෂා කරයි, ධාවනය වන අතරතුර කිසිවිටෙක නොවේ). එය කිසිවිටෙක APK Analysis පළමු වරට ස්ථාපනය නොකරයි."</string>
     <string name="settings_search_slash_commands_title">"Slash නියෝග"</string>
     <string name="settings_search_slash_commands_desc">"චැට් සහ නියෝග · අභිරුචි slash නියෝග කළමනාකරණය කරන්න"</string>
     <string name="settings_search_stt_title">"Speech-to-text එන්ජිම"</string>

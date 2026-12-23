@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"程式碼智慧 · 安裝 CodeGraph 並按工作區啟用語義索引"</string>
     <string name="settings_search_codegraph_index_title">"CodeGraph 工作區索引"</string>
     <string name="settings_search_codegraph_index_desc">"程式碼智慧 · 啟用、同步或重建當前專案索引"</string>
+    <string name="settings_codegraph_auto_update">"CodeGraph 自動更新"</string>
+    <string name="settings_codegraph_auto_update_desc">"開啟後，已安裝的 CodeGraph 會自動更新至最新版本（每 6 小時檢查一次，執行期間絕不更新）。它絕不會首次安裝 CodeGraph，下載大小約為 170 MB。"</string>
+    <string name="settings_jadx_auto_update">"JADX 自動更新"</string>
+    <string name="settings_jadx_auto_update_desc">"開啟後，已安裝的 JADX MCP 會自動更新至最新的上游版本（每 6 小時檢查一次，執行期間絕不更新）。它絕不會首次安裝 APK Analysis。"</string>
     <string name="settings_search_slash_commands_title">"斜槓命令"</string>
     <string name="settings_search_slash_commands_desc">"對話與命令 · 管理自定義斜槓命令"</string>
     <string name="settings_search_stt_title">"語音轉文字引擎"</string>

@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"Code zekası · CodeGraph\'yi yükleyin ve çalışma alanı başına anlamsal dizinleri etkinleştirin"</string>
     <string name="settings_search_codegraph_index_title">"CodeGraph çalışma alanı dizini"</string>
     <string name="settings_search_codegraph_index_desc">"Code zekası · Etkin proje dizinini etkinleştirin, senkronize edin veya yeniden oluşturun"</string>
+    <string name="settings_codegraph_auto_update">"CodeGraph otomatik güncelleme"</string>
+    <string name="settings_codegraph_auto_update_desc">"Açık olduğunda, kurulu bir CodeGraph kendini en yeni sürüme günceller (her 6 saatte bir denetlenir, çalışma sırasında asla güncellenmez). CodeGraph uygulamasını asla ilk kez kurmaz ve indirme boyutu yaklaşık 170 MB kadardır."</string>
+    <string name="settings_jadx_auto_update">"JADX otomatik güncelleme"</string>
+    <string name="settings_jadx_auto_update_desc">"Açık olduğunda, kurulu bir JADX MCP kendini en yeni upstream sürümüne günceller (her 6 saatte bir denetlenir, çalışma sırasında asla güncellenmez). APK Analysis uygulamasını asla ilk kez kurmaz."</string>
     <string name="settings_search_slash_commands_title">"Eğik çizgi komutları"</string>
     <string name="settings_search_slash_commands_desc">"Chat ve komutlar · Özel eğik çizgi komutlarını yönetme"</string>
     <string name="settings_search_stt_title">"Konuşmayı metne dönüştürme motoru"</string>

@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"Code বুদ্ধিমত্তা · CodeGraph ইনস্টল করুন এবং ওয়ার্কস্পেস প্রতি শব্দার্থ সূচক সক্রিয় করুন"</string>
     <string name="settings_search_codegraph_index_title">"CodeGraph ওয়ার্কস্পেস সূচক"</string>
     <string name="settings_search_codegraph_index_desc">"Code বুদ্ধিমত্তা · সক্রিয় প্রকল্প সূচক সক্রিয়, সিঙ্ক বা পুনর্নির্মাণ"</string>
+    <string name="settings_codegraph_auto_update">"CodeGraph স্বয়ংক্রিয় আপডেট"</string>
+    <string name="settings_codegraph_auto_update_desc">"চালু থাকলে, ইনস্টল করা CodeGraph নিজেকে সর্বশেষ সংস্করণে আপডেট করে (প্রতি 6 ঘণ্টায় পরীক্ষা করা হয়, চলমান অবস্থায় কখনো নয়)। এটি কখনোই প্রথমবার CodeGraph ইনস্টল করে না, এবং ডাউনলোডটি প্রায় 170 MB।"</string>
+    <string name="settings_jadx_auto_update">"JADX স্বয়ংক্রিয় আপডেট"</string>
+    <string name="settings_jadx_auto_update_desc">"চালু থাকলে, ইনস্টল করা JADX MCP নিজেকে সর্বশেষ আপস্ট্রিম সংস্করণে আপডেট করে (প্রতি 6 ঘণ্টায় পরীক্ষা করা হয়, চলমান অবস্থায় কখনো নয়)। এটি কখনোই প্রথমবার APK Analysis ইনস্টল করে না।"</string>
     <string name="settings_search_slash_commands_title">"স্ল্যাশ কমান্ড"</string>
     <string name="settings_search_slash_commands_desc">"Chat এবং কমান্ড · কাস্টম স্ল্যাশ কমান্ড পরিচালনা করুন"</string>
     <string name="settings_search_stt_title">"স্পিচ-টু-টেক্সট ইঞ্জিন"</string>

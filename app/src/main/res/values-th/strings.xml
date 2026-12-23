@@ -96,6 +96,10 @@
     <string name="settings_search_codegraph_desc">"ความฉลาดของ Code · ติดตั้ง CodeGraph และเปิดใช้งานดัชนีความหมายต่อพื้นที่ทำงาน"</string>
     <string name="settings_search_codegraph_index_title">"ดัชนีพื้นที่ทำงาน CodeGraph"</string>
     <string name="settings_search_codegraph_index_desc">"ความฉลาดของ Code · เปิดใช้งาน ซิงค์ หรือสร้างดัชนีโปรเจ็กต์ที่ใช้งานอยู่ใหม่"</string>
+    <string name="settings_codegraph_auto_update">"อัปเดต CodeGraph อัตโนมัติ"</string>
+    <string name="settings_codegraph_auto_update_desc">"เมื่อเปิดอยู่ CodeGraph ที่ติดตั้งแล้วจะอัปเดตตัวเองเป็นรุ่นล่าสุด (ตรวจสอบทุก 6 ชั่วโมง ไม่เคยอัปเดตระหว่างการทำงาน) จะไม่ติดตั้ง CodeGraph เป็นครั้งแรก และขนาดดาวน์โหลดประมาณ 170 MB"</string>
+    <string name="settings_jadx_auto_update">"อัปเดต JADX อัตโนมัติ"</string>
+    <string name="settings_jadx_auto_update_desc">"เมื่อเปิดอยู่ JADX MCP ที่ติดตั้งแล้วจะอัปเดตตัวเองเป็นรุ่น upstream ล่าสุด (ตรวจสอบทุก 6 ชั่วโมง ไม่เคยอัปเดตระหว่างการทำงาน) จะไม่ติดตั้ง APK Analysis เป็นครั้งแรก"</string>
     <string name="settings_search_slash_commands_title">"คำสั่งสแลช"</string>
     <string name="settings_search_slash_commands_desc">"Chat &amp; commands · จัดการคำสั่งสแลชแบบกำหนดเอง"</string>
     <string name="settings_search_stt_title">"เอ็นจิ้นคำพูดเป็นข้อความ"</string>
