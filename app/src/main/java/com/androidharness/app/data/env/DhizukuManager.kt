@@ -132,6 +132,9 @@ class DhizukuManager internal constructor(
                             outputBytes = (out.size() + err.size()).toLong(),
                             cpuProgress = null,
                             processAlive = process.isAlive,
+                            heartbeat = true,
+                            limitation = "Dhizuku runner does not report CPU progress",
+                            lastOutputAgeMs = (nowMs - lastOutput).coerceAtLeast(0),
                         ))
                     }
                     if (System.currentTimeMillis() - lastOutput >= idleLimitMs) {

@@ -286,10 +286,13 @@ class DeviceAccessManager(
             phoneControlAllowed = !prefs.askPhoneControl || (sessionId != null && sessionId in prefs.phoneControlChats))
     }
 
-    internal suspend fun runRoot(command: String, cwd: File, timeoutMs: Int, maxOutput: Int): ShellRunResult? {
+    internal suspend fun runRoot(
+        command: String, cwd: File, timeoutMs: Int, maxOutput: Int,
+        onProgress: ((ServiceProgressPoll) -> Unit)? = null,
+    ): ShellRunResult? {
         val builder = linuxEnv.shellProcessBuilder(command)
         val rootEnv = linuxEnv.processEnv() + mapOf("HARNESS_TMP_LIB" to "${linuxEnv.prefix}/lib", "HARNESS_TMP_BIN" to "${linuxEnv.prefix}/bin")
-        val result = root.run(builder.command().toTypedArray(), rootEnv.map { "${it.key}=${it.value}" }.toTypedArray(), cwd.path, timeoutMs, maxOutput) ?: return null
+        val result = root.run(builder.command().toTypedArray(), rootEnv.map { "${it.key}=${it.value}" }.toTypedArray(), cwd.path, timeoutMs, maxOutput, onProgress) ?: return null
         return ShellRunResult(result.exitCode, result.timedOut, result.output, result.stderr, ExecutionTier.ROOT, null, idleTimedOut = result.idleTimedOut)
     }
 

@@ -471,7 +471,7 @@ class RunManager(
                 }.copy(endpointHost = RunActivity.sanitizeHost(event.host) ?: activity.endpointHost)
             }
             is AgentEvent.ToolProgress -> updateActivity(sessionId) { activity, now ->
-                activity.toolProgress(now, event.progress)
+                activity.toolProgress(now, event.progress, event.callId)
             }
             is AgentEvent.ToolLoopState -> updateActivity(sessionId) { activity, now ->
                 activity.toolLoopState(now, event.toolName, event.repeatedFailureCount,
@@ -1290,7 +1290,7 @@ class RunManager(
                         outputBytes = event.status.downloadedBytes,
                         backgroundState = event.status.currentPackage?.let { "package $it" },
                         processAlive = true,
-                    ))
+                    ), event.callId)
                 }
             }
             is AgentEvent.ApprovalNeeded -> {
@@ -1370,10 +1370,8 @@ class RunManager(
                     )
                 }
                 updateActivity(sessionId) { activity, now ->
-                    val next = activity.progress(now, "tool finished",
+                    activity.toolFinished(now, event.callId,
                         if (remaining.isEmpty()) "Waiting for model" else describeToolCall(remaining.last()))
-                    if (remaining.isEmpty()) next.withPhase(now, RunPhaseKind.WAITING_FIRST_TOKEN,
-                        "Waiting for model", "tool finished") else next
                 }
                 if (remaining.isEmpty()) {
                     // linger the last action briefly so fast edits are perceptible

@@ -301,6 +301,15 @@ class HarnessUserService() : IHarnessService.Stub() {
     // Protected by commandLock, including signalling: never interrupt a reused Binder worker.
     private val registeredCommands = mutableMapOf<String, Thread?>()
 
+    /** Live per-command progress for diagnostics polling; see commandProgress. */
+    private class CommandProgressState {
+        @Volatile var pid: Int? = null
+        val outputChars = java.util.concurrent.atomic.AtomicLong(0)
+        val lastOutputAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+    }
+    private val commandProgressStates =
+        java.util.concurrent.ConcurrentHashMap<String, CommandProgressState>()
+
     override fun registerCommand(): String = synchronized(commandLock) {
         check(acceptingCommands) { "Privileged access is paused." }
         java.util.UUID.randomUUID().toString().also { registeredCommands[it] = null }
@@ -315,11 +324,28 @@ class HarnessUserService() : IHarnessService.Stub() {
             if (!registeredCommands.containsKey(id)) return "exit=-130\ntimeout=0\n$STDERR_SEPARATOR\nCancelled by user."
             registeredCommands[id] = Thread.currentThread()
         }
-        return try { exec(cmd, env, dir, maxBytes, timeoutMs) }
-        finally { synchronized(commandLock) {
-            registeredCommands.remove(id)
-            Thread.interrupted()
-        } }
+        val progress = CommandProgressState()
+        commandProgressStates[id] = progress
+        return try { execInternal(cmd, env, dir, maxBytes, timeoutMs, progress) }
+        finally {
+            commandProgressStates.remove(id)
+            synchronized(commandLock) {
+                registeredCommands.remove(id)
+                Thread.interrupted()
+            }
+        }
+    }
+
+    override fun commandProgress(id: String): String {
+        val state = commandProgressStates[id] ?: return ""
+        val pid = state.pid
+        return ServiceCommandProgress(
+            pid = pid,
+            outputBytes = state.outputChars.get(),
+            lastOutputAgeMs = (System.currentTimeMillis() - state.lastOutputAt.get()).coerceAtLeast(0),
+            cpuTicks = pid?.let { HangGuard.groupCpuTicks(it) },
+            alive = pid?.let { runCatching { android.system.Os.kill(it, 0); true }.getOrDefault(false) },
+        ).format()
     }
 
     override fun getUid(): Int = android.os.Process.myUid()
@@ -341,7 +367,13 @@ class HarnessUserService() : IHarnessService.Stub() {
     }
     override fun resumeCommands() { synchronized(commandLock) { acceptingCommands = true } }
 
-    override fun exec(cmd: Array<String>, env: Array<String>?, dir: String?, maxBytes: Int, timeoutMs: Int): String {
+    override fun exec(cmd: Array<String>, env: Array<String>?, dir: String?, maxBytes: Int, timeoutMs: Int): String =
+        execInternal(cmd, env, dir, maxBytes, timeoutMs, null)
+
+    private fun execInternal(
+        cmd: Array<String>, env: Array<String>?, dir: String?, maxBytes: Int, timeoutMs: Int,
+        progress: CommandProgressState?,
+    ): String {
         val thread = Thread.currentThread()
         synchronized(commandLock) {
             // Readiness probes remain available while execution is paused.
@@ -349,7 +381,7 @@ class HarnessUserService() : IHarnessService.Stub() {
             if (!acceptingCommands && !identityProbe) return "exit=-130\ntimeout=0\n$STDERR_SEPARATOR\nPrivileged access is paused."
             activeCommands.add(thread)
         }
-        return try { executeTracked(cmd, env, dir, maxBytes, timeoutMs) }
+        return try { executeTracked(cmd, env, dir, maxBytes, timeoutMs, progress) }
         catch (_: InterruptedException) { "exit=-130\ntimeout=0\n$STDERR_SEPARATOR\nCancelled by user." }
         finally { activeCommands.remove(thread); Thread.interrupted() }
     }
@@ -360,6 +392,7 @@ class HarnessUserService() : IHarnessService.Stub() {
         dir: String?,
         maxBytes: Int,
         timeoutMs: Int,
+        progress: CommandProgressState? = null,
     ): String {
         val process = try {
             val wrappedCmd = if (File("/system/bin/setsid").exists()) {
@@ -389,12 +422,20 @@ class HarnessUserService() : IHarnessService.Stub() {
             return "exit=-1\ntimeout=0\nfailed to launch: ${e.message}"
         }
 
+        progress?.pid = pidOf(process)
         val limit = maxBytes.coerceIn(1024, 512_000)
         val stdout = StringBuffer()
         val stderr = StringBuffer()
         val watchdog = HangWatchdog(timeoutMs.toLong(), { pidOf(process) })
-        val out = Thread { gobble(process.inputStream, stdout, limit, watchdog) }
-        val err = Thread { gobble(process.errorStream, stderr, limit, watchdog) }
+        val onChars: (Int) -> Unit = { n ->
+            watchdog.onOutput(n)
+            progress?.let {
+                it.outputChars.addAndGet(n.toLong())
+                it.lastOutputAt.set(System.currentTimeMillis())
+            }
+        }
+        val out = Thread { gobble(process.inputStream, stdout, limit, onChars) }
+        val err = Thread { gobble(process.errorStream, stderr, limit, onChars) }
         listOf(out, err).forEach { it.isDaemon = true; it.start() }
 
         val startedAt = System.currentTimeMillis()
@@ -458,14 +499,14 @@ class HarnessUserService() : IHarnessService.Stub() {
         }
     }
 
-    private fun gobble(stream: java.io.InputStream, into: StringBuffer, max: Int, watchdog: HangWatchdog? = null) {
+    private fun gobble(stream: java.io.InputStream, into: StringBuffer, max: Int, onChars: ((Int) -> Unit)? = null) {
         try {
             val buf = CharArray(4096)
             stream.bufferedReader().use { reader ->
                 while (true) {
                     val n = reader.read(buf)
                     if (n <= 0) break
-                    watchdog?.onOutput()
+                    onChars?.invoke(n)
                     synchronized(into) {
                         if (into.length < max) {
                             val toAppend = minOf(n, max - into.length)

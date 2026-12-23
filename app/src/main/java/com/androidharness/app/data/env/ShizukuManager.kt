@@ -21,6 +21,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -492,12 +493,13 @@ class ShizukuManager(
         dir: String?,
         timeoutMs: Int,
         maxBytes: Int = 60_000,
+        onProgress: ((ServiceProgressPoll) -> Unit)? = null,
     ): PrivilegedResult? = withContext(Dispatchers.IO) {
         val expectedUid = currentCoroutineContext()[VerifiedDeviceAccess]?.takeIf { it.backend == DeviceBackend.SHIZUKU }?.uid
         val svc = service
         val raw = if (svc != null) {
             if (expectedUid != null && runCatching { svc.uid }.getOrNull() != expectedUid) return@withContext null
-            try { svc.execCancellable(cmd, withDeployPaths(env), dir, maxBytes, timeoutMs) }
+            try { svc.execCancellable(cmd, withDeployPaths(env), dir, maxBytes, timeoutMs, onProgress) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { null }
                 ?: return@withContext PrivilegedResult(-1, false, "", "Shizuku connection lost after dispatch. The command may have run; it was not retried.")
@@ -505,8 +507,22 @@ class ShizukuManager(
             val client = activeCompat() ?: return@withContext null
             if (expectedUid != null && client.uid != expectedUid) return@withContext null
             try {
-                client.request(CompatRequest(0, "exec", cmd.toList(), withDeployPaths(env)?.toList(), dir,
-                    maxBytes = maxBytes, timeoutMs = timeoutMs))
+                // The wireless compat protocol has no progress query; emit a
+                // heartbeat naming that limitation instead of silence.
+                val request = async {
+                    client.request(CompatRequest(0, "exec", cmd.toList(), withDeployPaths(env)?.toList(), dir,
+                        maxBytes = maxBytes, timeoutMs = timeoutMs))
+                }
+                if (onProgress != null) {
+                    while (!request.isCompleted) {
+                        delay(5_000)
+                        if (!request.isCompleted) runCatching {
+                            onProgress(ServiceProgressPoll(null,
+                                "wireless runner does not report output/CPU progress"))
+                        }
+                    }
+                }
+                request.await()
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 // A submitted command may already have changed files. Return a failure,

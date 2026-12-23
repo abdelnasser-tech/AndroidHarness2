@@ -33,8 +33,21 @@ internal object CacheKeepalivePolicy {
     const val MIN_CONTEXT_TOKENS = 100_000
     const val MAX_PING_COST_USD = 0.01
     const val MAX_TOTAL_COST_USD = 0.05
-    const val MAX_DURATION_MS = 6L * 60L * 60L * 1_000L
+    // 12h, not 6h: with interval backoff the same cached-spend budget
+    // covers roughly 11-12h of idle at the default 10 minute base, so
+    // a 6h duration wall would stop keepalive while budget remained.
+    // The budget, not the clock, is the economic bound.
+    const val MAX_DURATION_MS = 12L * 60L * 60L * 1_000L
     val INTERVALS = listOf(10, 15, 25, 30, 45, 60)
+    /** Backoff never stretches the ping interval past this. */
+    const val BACKOFF_CAP_MINUTES = 30
+    /**
+     * A ping at or above this cached share counts as a full hit for
+     * backoff. The ping appends a tiny uncached tail, so a literal
+     * 100.0 percent is not required; anything visibly partial is not
+     * proof the prefix is comfortably warm and resets the streak.
+     */
+    const val FULL_HIT_PERCENT = 99.5
     val MAX_PINGS = listOf(4, 8, 12, 24, 36)
     const val MAX_COVERED_CHATS = 3
     const val MAX_GLOBAL_CACHED_COST_USD = 0.15
@@ -125,6 +138,53 @@ internal object CacheKeepalivePolicy {
     fun intervalMinutes(value: Int): Int = value.takeIf { it in INTERVALS } ?: 10
     fun maxPings(value: Int): Int = value.takeIf { it in MAX_PINGS } ?: 24
 
+    fun isFullHit(cachedTokens: Int, inputTokens: Int): Boolean =
+        inputTokens > 0 &&
+            cachedTokens.toLong() * 100.0 / inputTokens >= FULL_HIT_PERCENT
+
+    /** Consecutive full hits after this ping; a miss or partial resets. */
+    fun nextFullHitStreak(previousStreak: Int, cachedTokens: Int, inputTokens: Int): Int =
+        if (isFullHit(cachedTokens, inputTokens)) previousStreak.coerceAtLeast(0) + 1 else 0
+
+    /**
+     * Adaptive interval: the user's configured interval is the base
+     * and the starting point, and every two consecutive full hits
+     * stretch one step up the existing interval ladder, capped at
+     * [BACKOFF_CAP_MINUTES] (10 -> 15 -> 25 -> 30 at the default
+     * base). A base at or above the cap never stretches and never
+     * shortens: the user chose that spacing. A miss or partial hit
+     * resets the streak, so the next interval is the base again.
+     *
+     * Why: on device, 26 full-hit pings at a fixed 10 minutes spent
+     * the whole cached-spend budget in about 4.4h and keepalive
+     * stopped 341 minutes before the user returned at 604 idle
+     * minutes, to a cold prefix. The same 26 pings with backoff land
+     * the last ping at about 700 minutes, covering that return for
+     * the same money. Pinging every 10 minutes for 10h instead would
+     * cost more than the cold re-bill it saves, so the budget stays.
+     */
+    fun backoffIntervalMinutes(baseIntervalMinutes: Int, fullHitStreak: Int): Int {
+        val base = intervalMinutes(baseIntervalMinutes)
+        if (base >= BACKOFF_CAP_MINUTES) return base
+        val steps = INTERVALS.filter { it in base..BACKOFF_CAP_MINUTES }
+        return steps[minOf(fullHitStreak.coerceAtLeast(0) / 2, steps.lastIndex)]
+    }
+
+    /**
+     * Minutes from idle start until the [pings]-th ping lands when
+     * every ping is a full hit: first ping one base interval in,
+     * then backoff gaps. Fixture arithmetic for the coverage claim
+     * above, not a runtime gate.
+     */
+    fun backoffCoverageMinutes(baseIntervalMinutes: Int, pings: Int): Int {
+        if (pings <= 0) return 0
+        var total = intervalMinutes(baseIntervalMinutes)
+        for (ping in 1 until pings) {
+            total += backoffIntervalMinutes(baseIntervalMinutes, ping)
+        }
+        return total
+    }
+
     /**
      * Cached-spend budget for one idle period. Eviction and routing are
      * probabilistic, so never spend close to the full cold-miss saving:
@@ -188,7 +248,7 @@ internal object CacheKeepalivePolicy {
         pingsSent >= maxPings(maxPings) ->
             "max pings cap reached ($pingsSent of ${maxPings(maxPings)})"
         now - startedAt > MAX_DURATION_MS ->
-            "keepalive duration cap reached (6h idle period)"
+            "keepalive duration cap reached (12h idle period)"
         spentUsd + nextPingCostUsd > maxTotalCostUsd ->
             "keepalive cached-spend budget reached"
         worstCaseNextPingCostUsd != null && hardCapUsd != null &&
@@ -251,10 +311,37 @@ internal fun shouldRetryKeepaliveDuplicate(failure: String?, attempt: Int): Bool
 internal fun keepalivePingDetail(
     ping: Int, idleMinutes: Int, hitPercent: Double,
     dedupedCount: Int, recovered: Boolean,
+    nextIntervalMinutes: Int = 0, baseIntervalMinutes: Int = 0,
+    fullHitStreak: Int = 0,
 ): String = buildString {
     append("ping $ping after ${idleMinutes}m idle, ${"%.1f".format(hitPercent)}% cached")
     if (dedupedCount > 0) append(", deduped $dedupedCount duplicate item(s)")
     if (recovered) append(", retry recovered")
+    if (nextIntervalMinutes > 0) {
+        append(", next ping in ${nextIntervalMinutes}m")
+        if (baseIntervalMinutes > 0 && nextIntervalMinutes > baseIntervalMinutes) {
+            append(" (backoff after $fullHitStreak consecutive full hits)")
+        }
+    }
+}
+
+/**
+ * Structured name of the cap in a stop detail, for identity proof.
+ * The free-text detail camelized and truncated read as a generic
+ * "pingDurationOrCostCapReached" on device, which hid that the
+ * cached-spend budget, not the duration or ping-count cap, was the
+ * binding limit. Exact cap or "none", never a merged label.
+ */
+internal fun keepaliveStopCap(detail: String): String {
+    val text = detail.lowercase()
+    return when {
+        "cached-spend budget" in text -> "cachedSpendBudget"
+        "duration cap" in text -> "durationCap"
+        "max pings cap" in text -> "maxPingsCap"
+        "hard cost cap" in text -> "hardCostCap"
+        "global keepalive cost cap" in text -> "globalCostCap"
+        else -> "none"
+    }
 }
 
 internal fun keepaliveFailureDetail(
@@ -498,6 +585,12 @@ internal data class KeepaliveRecord(
      * so the silence itself became unexplainable.
      */
     val priorDetail: String = "",
+    /** Consecutive full-hit pings this idle period; drives backoff. */
+    val consecutiveFullHits: Int = 0,
+    /** Effective interval to the next ping, base or backed off; 0 unset. */
+    val currentIntervalMinutes: Int = 0,
+    /** When this idle period stopped, so identity can age the stop. */
+    val stoppedAt: Long = 0L,
 ) {
     fun status(): CacheKeepaliveStatus = CacheKeepaliveStatus(
         state = state, sessionId = sessionId, model = model, pingsSent = pingsSent,
@@ -528,6 +621,9 @@ internal data class KeepaliveRecord(
         put("lastCachedTokens", lastCachedTokens); put("lastCostUsd", lastCostUsd)
         put("totalCostUsd", totalCostUsd); put("nextPingAt", nextPingAt); put("detail", detail)
         put("priorDetail", priorDetail)
+        put("consecutiveFullHits", consecutiveFullHits)
+        put("currentIntervalMinutes", currentIntervalMinutes)
+        put("stoppedAt", stoppedAt)
     }
     companion object {
         fun fromJson(o: org.json.JSONObject): KeepaliveRecord? {
@@ -562,6 +658,11 @@ internal data class KeepaliveRecord(
                 lastCachedTokens = o.optInt("lastCachedTokens"), lastCostUsd = o.optDouble("lastCostUsd"),
                 totalCostUsd = o.optDouble("totalCostUsd"), nextPingAt = o.optLong("nextPingAt"),
                 detail = raw("detail"), priorDetail = raw("priorDetail"),
+                // Legacy records predate backoff: streak and interval
+                // load as 0, which reads as base interval, no stretch.
+                consecutiveFullHits = o.optInt("consecutiveFullHits").coerceAtLeast(0),
+                currentIntervalMinutes = o.optInt("currentIntervalMinutes").coerceAtLeast(0),
+                stoppedAt = o.optLong("stoppedAt"),
             )
         }
     }
@@ -723,6 +824,7 @@ class CacheKeepaliveManager(
                     record.copy(
                         state = "stopped", nextPingAt = 0L, detail = reason,
                         priorDetail = keepalivePriorDetail(record, reason, now),
+                        stoppedAt = now,
                     )
                 } else record
             }
@@ -738,6 +840,9 @@ class CacheKeepaliveManager(
                 records[sessionId] = record.copy(
                     state = "stopped", nextPingAt = 0L, detail = reason,
                     priorDetail = keepalivePriorDetail(record, reason, now),
+                    stoppedAt = if (record.state == "stopped" && record.stoppedAt > 0) {
+                        record.stoppedAt
+                    } else now,
                 )
                 saveRecords(records)
             }
@@ -780,6 +885,16 @@ class CacheKeepaliveManager(
             // Why the idle period before this stop did not ping,
             // preserved across the overwriting stop reason.
             "keepalivePriorStop=${camel(record.priorDetail)}",
+            // Exact cap that ended the idle period, structured so it
+            // cannot collapse into a generic duration-or-cost label.
+            // The cap stop is usually the prior detail by the time a
+            // returning main request reads identity (the new turn's
+            // own stop overwrote detail), so check both.
+            "keepaliveStopCap=${keepaliveStopCap(record.detail)
+                .takeIf { it != "none" } ?: keepaliveStopCap(record.priorDetail)}",
+            "keepaliveStoppedAgeMin=${ageMin(record.stoppedAt)}",
+            "keepaliveIntervalMin=${record.currentIntervalMinutes}",
+            "keepaliveFullHitStreak=${record.consecutiveFullHits}",
             // Current scheduled/pinging chats, not ping history. After a
             // stop for a new user turn this is 0 while pings/last hit
             // above still describe the finished idle period.
@@ -817,7 +932,8 @@ class CacheKeepaliveManager(
                     if (record.exactOptions && !record.systemHash.isNullOrBlank()) {
                         record.copy(
                             state = "scheduled",
-                            nextPingAt = maxOf(now, record.lastMainAt + 10 * 60_000L),
+                            nextPingAt = maxOf(now, record.lastMainAt +
+                                (record.currentIntervalMinutes.takeIf { it > 0 } ?: 10) * 60_000L),
                             detail = "rearmed after duplicate-item fix",
                         )
                     } else {
@@ -898,6 +1014,9 @@ class CacheKeepaliveManager(
             detail = reason,
             priorDetail = prior?.let { keepalivePriorDetail(it, reason, now) }
                 ?: "",
+            stoppedAt = if (prior?.state == "stopped" && prior.stoppedAt > 0) {
+                prior.stoppedAt
+            } else now,
         )
         saveRecords(records)
         promoteQueued()
@@ -921,6 +1040,7 @@ class CacheKeepaliveManager(
         records[record.sessionId] = record.copy(
             state = "stopped", nextPingAt = 0L,
             detail = "keepalive worker failed before pinging: $failure",
+            stoppedAt = System.currentTimeMillis(),
         )
         saveRecords(records)
         promoteQueued()
@@ -1032,6 +1152,7 @@ class CacheKeepaliveManager(
             contextTokens = inputTokens,
             nextPingAt = now + TimeUnit.MINUTES.toMillis(interval.toLong()),
             detail = "waiting for idle interval",
+            currentIntervalMinutes = interval,
         )
         val records = loadRecords()
         records[sessionId] = record
@@ -1366,6 +1487,16 @@ class CacheKeepaliveManager(
             observed.cachedInputTokens * 100.0 / observed.inputTokens
         } else 0.0
         val pingFinishedAt = System.currentTimeMillis()
+        // Backoff state persists in the record so process death or an
+        // app update mid-idle keeps the stretched interval instead of
+        // restarting at the base and re-spending the budget fast.
+        val fullHitStreak = CacheKeepalivePolicy.nextFullHitStreak(
+            record.consecutiveFullHits,
+            observed.cachedInputTokens, observed.inputTokens)
+        val baseInterval = CacheKeepalivePolicy.intervalMinutes(
+            settings.cacheKeepaliveIntervalMinutes)
+        val nextInterval = CacheKeepalivePolicy.backoffIntervalMinutes(
+            baseInterval, fullHitStreak)
         val updatedStatus = status.copy(
             state = "scheduled",
             pingsSent = status.pingsSent + 1,
@@ -1375,7 +1506,10 @@ class CacheKeepaliveManager(
             lastCostUsd = cost,
             totalCostUsd = status.totalCostUsd + cost,
             detail = keepalivePingDetail(
-                status.pingsSent + 1, idleGapMinutes, hit, dedupedCount, recoveredDuplicate),
+                status.pingsSent + 1, idleGapMinutes, hit, dedupedCount, recoveredDuplicate,
+                nextIntervalMinutes = nextInterval,
+                baseIntervalMinutes = baseInterval,
+                fullHitStreak = fullHitStreak),
         )
         record = record.copy(
             state = updatedStatus.state, pingsSent = updatedStatus.pingsSent,
@@ -1383,14 +1517,16 @@ class CacheKeepaliveManager(
             lastCachedTokens = updatedStatus.lastCachedTokens, lastCostUsd = updatedStatus.lastCostUsd,
             totalCostUsd = updatedStatus.totalCostUsd, detail = updatedStatus.detail,
             nextPingAt = pingFinishedAt + TimeUnit.MINUTES.toMillis(
-                CacheKeepalivePolicy.intervalMinutes(settings.cacheKeepaliveIntervalMinutes).toLong()),
+                nextInterval.toLong()),
+            consecutiveFullHits = fullHitStreak,
+            currentIntervalMinutes = nextInterval,
         )
         updateRecord(record, onlyIfGeneration = true)
         runCatching {
             android.util.Log.i(
                 "HarnessCache",
                 "keepalive model=${current.model} api=${diagnostics.protocol} class=keepalive " +
-                    "ping=${updatedStatus.pingsSent} idleGapMin=$idleGapMinutes intervalMin=${settings.cacheKeepaliveIntervalMinutes} " +
+                    "ping=${updatedStatus.pingsSent} idleGapMin=$idleGapMinutes intervalMin=$nextInterval baseIntervalMin=$baseInterval fullHitStreak=$fullHitStreak " +
                     "input=${observed.inputTokens} cached=${observed.cachedInputTokens} " +
                     "ratio=${"%.1f".format(hit)}% costUsd=${"%.6f".format(cost)} totalCostUsd=${"%.6f".format(updatedStatus.totalCostUsd)} " +
                     "hardCapUsd=${"%.6f".format(CacheKeepalivePolicy.hardCapUsd(economics))} keySlot=$keySlot",
@@ -1399,7 +1535,7 @@ class CacheKeepaliveManager(
         if (hit < 50.0) {
             // The ping itself repopulated the prefix. Stop this idle period
             // rather than paying repeatedly after proven eviction.
-            record = record.copy(state = "stopped", nextPingAt = 0L, detail = "cache had evicted, ping repopulated it")
+            record = record.copy(state = "stopped", nextPingAt = 0L, detail = "cache had evicted, ping repopulated it", stoppedAt = pingFinishedAt)
             updateRecord(record, onlyIfGeneration = true)
             promoteQueued()
             return
@@ -1416,7 +1552,7 @@ class CacheKeepaliveManager(
             hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
         )
         if (capReason != null) {
-            record = record.copy(state = "stopped", nextPingAt = 0L, detail = capReason)
+            record = record.copy(state = "stopped", nextPingAt = 0L, detail = capReason, stoppedAt = pingFinishedAt)
             updateRecord(record, onlyIfGeneration = true)
             promoteQueued()
             return
@@ -1439,10 +1575,13 @@ class CacheKeepaliveManager(
         }
         WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
         existing?.let { record ->
+            val now = System.currentTimeMillis()
             records[sessionId] = record.copy(
                 state = "stopped", nextPingAt = 0L, detail = reason,
-                priorDetail = keepalivePriorDetail(
-                    record, reason, System.currentTimeMillis()),
+                priorDetail = keepalivePriorDetail(record, reason, now),
+                stoppedAt = if (record.state == "stopped" && record.stoppedAt > 0) {
+                    record.stoppedAt
+                } else now,
             )
             saveRecords(records)
         }

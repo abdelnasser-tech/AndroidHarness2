@@ -65,15 +65,32 @@ data class ModelCapabilities(
         State.UNKNOWN -> "image support unknown; do not assume the model sees attachments, route through OCR, caption, or a vision tool, or switch model"
     }
     val toolsAdvertisedUsable: Boolean get() = tools.state == State.CONFIRMED
-    fun summary(): String = listOf(
-        "type=${modelType.label}",
-        "thinking=${thinking.stateLabel()}",
-        "tools=${tools.stateLabel()}",
-        "images=${images.stateLabel()}",
-        "audio=${audio.stateLabel()}",
-        "files=${files.stateLabel()}",
-        contextTokens?.let { "context=$it" },
-    ).filterNotNull().joinToString(", ")
+    /**
+     * Diagnostics summary. Unconfirmed/unknown states name their source so
+     * "thinking=unconfirmed" for a known family reads as the directory or
+     * family hint it is, not as the connection denying the capability.
+     * promptLine() is model-visible and deliberately unchanged (cache).
+     */
+    fun summary(): String {
+        fun labeled(name: String, capability: Capability): String {
+            val source = when (capability.source) {
+                Source.DIRECTORY -> "directory"
+                Source.FAMILY -> "family-hint"
+                else -> null
+            }
+            return if (source != null && capability.state == State.UNCONFIRMED)
+                "$name=unconfirmed($source)" else "$name=${capability.stateLabel()}"
+        }
+        return listOf(
+            "type=${modelType.label}",
+            labeled("thinking", thinking),
+            labeled("tools", tools),
+            labeled("images", images),
+            labeled("audio", audio),
+            labeled("files", files),
+            contextTokens?.let { "context=$it" },
+        ).filterNotNull().joinToString(", ")
+    }
     fun promptLine(): String =
         "Capability manifest for ${modelId.ifBlank { "the selected model" }}" +
             (if (providerName.isNotBlank()) " via $providerName" else "") +

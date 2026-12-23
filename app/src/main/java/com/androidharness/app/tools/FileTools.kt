@@ -139,6 +139,27 @@ internal object ImageTextReadGuard {
     private val extensions = setOf("png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "bmp", "avif", "tif", "tiff")
     fun isImagePath(path: String): Boolean =
         path.substringBefore('?').substringAfterLast('.', "").lowercase() in extensions
+    /**
+     * Magic-byte sniff (handoff guard G4): a renamed image with a text
+     * extension is still an image. Returns the format name or null.
+     */
+    fun sniffImageFormat(head: ByteArray): String? {
+        fun bytes(vararg expected: Int): Boolean =
+            head.size >= expected.size &&
+                expected.indices.all { (head[it].toInt() and 0xFF) == expected[it] }
+        fun ascii(offset: Int, text: String): Boolean =
+            head.size >= offset + text.length &&
+                text.indices.all { head[offset + it] == text[it].code.toByte() }
+        return when {
+            bytes(0x89, 0x50, 0x4E, 0x47) -> "PNG"
+            bytes(0xFF, 0xD8, 0xFF) -> "JPEG"
+            ascii(0, "RIFF") && ascii(8, "WEBP") -> "WebP"
+            ascii(0, "GIF8") -> "GIF"
+            ascii(0, "BM") -> "BMP"
+            else -> null
+        }
+    }
+
     fun failure(path: String): String =
         "Image file, not text: $path is an image, so read_file cannot read it. " +
             "If this image is attached in the conversation, it is already visible in context and no read is needed. " +
@@ -175,6 +196,23 @@ class ReadFileTool : Tool {
                 }
                 if (!file.isFile) throw ToolFailure("Not a file: $path")
                 if (ImageTextReadGuard.isImagePath(path)) {
+                    throw ToolFailure(ImageTextReadGuard.failure(path))
+                }
+                // Extension can lie: sniff magic bytes so a renamed image
+                // routes to read_image instead of a generic binary refusal.
+                val head = runCatching {
+                    file.openInputStream()?.use { input ->
+                        val buf = ByteArray(16)
+                        var read = 0
+                        while (read < buf.size) {
+                            val n = input.read(buf, read, buf.size - read)
+                            if (n <= 0) break
+                            read += n
+                        }
+                        buf.copyOf(read)
+                    }
+                }.getOrNull()
+                if (head != null && ImageTextReadGuard.sniffImageFormat(head) != null) {
                     throw ToolFailure(ImageTextReadGuard.failure(path))
                 }
                 if (file.isBinary()) {

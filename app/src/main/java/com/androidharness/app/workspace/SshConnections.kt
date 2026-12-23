@@ -213,6 +213,9 @@ class SshConnections(private val keys: KeyStoreManager) {
                         outputBytes = (out.size() + err.size()).toLong(),
                         cpuProgress = null,
                         processAlive = !channel.isClosed,
+                        heartbeat = true,
+                        limitation = "SSH runner does not report CPU progress",
+                        lastOutputAgeMs = (nowMs - lastOutput).coerceAtLeast(0),
                     ))
                 }
                 if (System.currentTimeMillis() - lastOutput >= idleLimitMs &&

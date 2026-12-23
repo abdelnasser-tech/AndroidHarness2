@@ -54,8 +54,9 @@ class CacheKeepaliveTest {
         assertEquals(24, CacheKeepalivePolicy.maxPings(99))
         assertTrue(CacheKeepalivePolicy.shouldContinue(11, 12, 0L, 1_000L, 0.02, 0.002))
         assertFalse(CacheKeepalivePolicy.shouldContinue(12, 12, 0L, 1_000L, 0.02, 0.002))
-        // 36 pings at a 10 minute interval land the last ping exactly on
-        // the 6 hour boundary; that ping is inside the cap.
+        // A ping landing exactly on the 12 hour boundary is inside
+        // the duration cap; one millisecond past it is not.
+        assertEquals(12L * 60L * 60L * 1_000L, CacheKeepalivePolicy.MAX_DURATION_MS)
         assertTrue(CacheKeepalivePolicy.shouldContinue(35, 36, 0L, CacheKeepalivePolicy.MAX_DURATION_MS, 0.0, 0.002))
         assertFalse(CacheKeepalivePolicy.shouldContinue(1, 12, 0L, CacheKeepalivePolicy.MAX_DURATION_MS + 1, 0.0, 0.002))
         assertFalse(CacheKeepalivePolicy.shouldContinue(1, 12, 0L, 1_000L, 0.049, 0.002))
@@ -395,6 +396,104 @@ class CacheKeepaliveTest {
             1, 12, 0L, 1_000L, 0.0, 0.002,
             worstCaseNextPingCostUsd = 0.06, hardCapUsd = 0.05)!!
             .contains("hard cost cap"))
+        // Structured identity naming: exact cap, never a merged
+        // duration-or-cost label (device read
+        // keepalivePriorStop=pingDurationOrCostCapReached when the
+        // cached-spend budget was the binding limit).
+        assertEquals("cachedSpendBudget", keepaliveStopCap(
+            CacheKeepalivePolicy.shouldContinueReason(
+                26, 36, 0L, 263 * 60_000L, 0.0182, 0.0007,
+                maxTotalCostUsd = 0.0188)!!))
+        assertEquals("durationCap", keepaliveStopCap(
+            CacheKeepalivePolicy.shouldContinueReason(
+                1, 36, 0L, CacheKeepalivePolicy.MAX_DURATION_MS + 1, 0.0, 0.002)!!))
+        assertEquals("maxPingsCap", keepaliveStopCap(
+            CacheKeepalivePolicy.shouldContinueReason(
+                36, 36, 0L, 1_000L, 0.0, 0.002)!!))
+        assertEquals("hardCostCap", keepaliveStopCap(
+            CacheKeepalivePolicy.shouldContinueReason(
+                1, 36, 0L, 1_000L, 0.0, 0.002,
+                worstCaseNextPingCostUsd = 0.06, hardCapUsd = 0.05)!!))
+        assertEquals("globalCostCap",
+            keepaliveStopCap("global keepalive cost cap reached"))
+        assertEquals("none", keepaliveStopCap("new user turn"))
+        // Identity allowlist carries the structured cap and backoff state.
+        val identity = CacheDiagnostics.sanitizeIdentityDetail(
+            "keepaliveStopCap=cachedSpendBudget;keepaliveStoppedAgeMin=341;" +
+                "keepaliveIntervalMin=30;keepaliveFullHitStreak=26")!!
+        assertTrue(identity, identity.contains("keepaliveStopCap=cachedSpendBudget"))
+        assertTrue(identity, identity.contains("keepaliveStoppedAgeMin=341"))
+        assertTrue(identity, identity.contains("keepaliveIntervalMin=30"))
+        assertTrue(identity, identity.contains("keepaliveFullHitStreak=26"))
+    }
+
+    @Test
+    fun `backoff stretches after consecutive full hits and reverts on partial`() {
+        // Default base 10: two full hits per ladder step, cap 30.
+        val progression = (0..8).map {
+            CacheKeepalivePolicy.backoffIntervalMinutes(10, it)
+        }
+        assertEquals(listOf(10, 10, 15, 15, 25, 25, 30, 30, 30), progression)
+        // User base is the starting point and the floor: a 25 base
+        // stretches only to 30, a 45 base never stretches or shortens.
+        assertEquals(25, CacheKeepalivePolicy.backoffIntervalMinutes(25, 0))
+        assertEquals(30, CacheKeepalivePolicy.backoffIntervalMinutes(25, 2))
+        assertEquals(45, CacheKeepalivePolicy.backoffIntervalMinutes(45, 26))
+        assertEquals(60, CacheKeepalivePolicy.backoffIntervalMinutes(60, 26))
+        // Streak: full hits accumulate, a partial or miss resets to
+        // base. The tiny uncached ping tail still counts as full.
+        var streak = 0
+        repeat(6) {
+            streak = CacheKeepalivePolicy.nextFullHitStreak(streak, 365_854, 365_854)
+        }
+        assertEquals(6, streak)
+        assertEquals(30, CacheKeepalivePolicy.backoffIntervalMinutes(10, streak))
+        assertEquals(7, CacheKeepalivePolicy.nextFullHitStreak(streak, 365_000, 365_854))
+        assertEquals(0, CacheKeepalivePolicy.nextFullHitStreak(streak, 300_000, 365_854))
+        assertEquals(0, CacheKeepalivePolicy.nextFullHitStreak(streak, 0, 365_854))
+        assertEquals(10, CacheKeepalivePolicy.backoffIntervalMinutes(10, 0))
+        // Device fixture: 604 idle minutes, 26 full-hit pings spent
+        // the budget at a fixed 10 minutes (last ping ~260m, stop
+        // 341m before return). Same 26 pings with backoff land the
+        // last ping at 700m, covering the 604m return; the 12h
+        // duration cap does not cut it off first.
+        assertEquals(260, 26 * 10)
+        assertEquals(700, CacheKeepalivePolicy.backoffCoverageMinutes(10, 26))
+        assertTrue(CacheKeepalivePolicy.backoffCoverageMinutes(10, 26) > 604)
+        assertTrue(CacheKeepalivePolicy.shouldContinue(
+            25, 36, 0L, 700 * 60_000L, 0.0175, 0.0007,
+            maxTotalCostUsd = 0.0188))
+        // Ping detail names the stretched interval and why.
+        val detail = keepalivePingDetail(
+            ping = 7, idleMinutes = 30, hitPercent = 100.0,
+            dedupedCount = 0, recovered = false,
+            nextIntervalMinutes = 30, baseIntervalMinutes = 10,
+            fullHitStreak = 7)
+        assertTrue(detail, detail.contains("next ping in 30m"))
+        assertTrue(detail, detail.contains("backoff after 7 consecutive full hits"))
+    }
+
+    @Test
+    fun `backoff state persists in the durable record`() {
+        val record = KeepaliveRecord(
+            sessionId = "s", state = "scheduled", pingsSent = 26,
+            consecutiveFullHits = 26, currentIntervalMinutes = 30,
+            stoppedAt = 123_456L,
+        )
+        val restored = KeepaliveRecord.fromJson(record.toJson())!!
+        assertEquals(26, restored.consecutiveFullHits)
+        assertEquals(30, restored.currentIntervalMinutes)
+        assertEquals(123_456L, restored.stoppedAt)
+        // Legacy records predate backoff: base interval, no streak.
+        val legacy = record.toJson().apply {
+            remove("consecutiveFullHits")
+            remove("currentIntervalMinutes")
+            remove("stoppedAt")
+        }
+        val fromLegacy = KeepaliveRecord.fromJson(legacy)!!
+        assertEquals(0, fromLegacy.consecutiveFullHits)
+        assertEquals(0, fromLegacy.currentIntervalMinutes)
+        assertEquals(0L, fromLegacy.stoppedAt)
     }
 
     @Test

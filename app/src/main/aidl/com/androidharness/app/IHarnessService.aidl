@@ -58,4 +58,10 @@ interface IHarnessService {
     String execRegistered(in String id, in String[] cmd, in String[] env, in String dir, int maxBytes, int timeoutMs) = 15;
     /** Cancels only this reservation/command; other chats and detached jobs keep running. */
     void cancelCommand(in String id) = 16;
+    /**
+     * Live progress for a registered command, diagnostics only:
+     * "pid=N;outputBytes=N;lastOutputAgeMs=N;cpuTicks=N;alive=0|1", fields
+     * omitted when unknown, empty when the command is not running.
+     */
+    String commandProgress(in String id) = 17;
 }

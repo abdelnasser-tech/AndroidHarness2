@@ -188,6 +188,165 @@ class AskUserOptionsTest {
         assertEquals(listOf("Keep"), AskUserOptions.parseRecommended(args))
     }
 
+    // Exact device case (2026-12-23): bounded choice presented as a
+    // numbered text list, card fallback did not fire.
+    private val exactChoice =
+        "Before I change anything else, which option should I take?\n" +
+            "1. Remove only `codeberg.org`, `komikku-app.github.io`, and " +
+            "`static.cloudflareinsights.com` from `/data/adb/study-guard/blocked-websites.txt`, " +
+            "regenerate, and re-apply. All gooner domains, Pornhub exclusion, app locks, and " +
+            "Quetta usability stay untouched. Reversible: yes, by re-adding those three lines. (recommended)\n" +
+            "2. Remove those three general hosts and also drop IP-address drops entirely, keeping " +
+            "only hosts, wire-format DNS, prefs, and command-line layers. This eliminates " +
+            "shared-IP breakage completely, but Quetta may load blocked sites again through its " +
+            "built-in resolver.\n" +
+            "3. Leave everything unchanged.\n" +
+            "Reply with a number, the option text, or your own answer."
+
+    @Test fun exactDec23ChoiceCardsWithRecommendedAndDescriptions() {
+        val parsed = BoundedChoiceGuard.parse(exactChoice)
+        assertTrue(parsed != null)
+        assertEquals(3, parsed!!.options.size)
+        assertEquals("Before I change anything else, which option should I take?", parsed.question)
+        assertTrue(parsed.options[0].recommended)
+        assertEquals(false, parsed.options[1].recommended)
+        assertTrue(parsed.options[0].description!!.contains("codeberg.org"))
+        assertTrue(parsed.options[0].description!!.contains("Pornhub exclusion"))
+        assertTrue(parsed.options[0].description!!.contains("Reversible: yes"))
+        assertTrue(parsed.options[1].description!!.contains("shared-IP breakage"))
+        assertEquals("Leave everything unchanged.", parsed.options[2].label)
+        assertEquals("", parsed.preamble)
+        // Synthetic call carries the card; custom answer stays allowed
+        // by the original ask_user semantics (no restriction is set).
+        val call = BoundedChoiceGuard.syntheticCall(parsed, "ask-exact")
+        assertEquals("ask_user", call.name)
+        assertTrue(call.argumentsJson.contains("recommended"))
+        assertTrue(!call.argumentsJson.contains("allow_custom"))
+    }
+
+    @Test fun precedingReportWithCodeFenceDoesNotBlockTrailingChoice() {
+        val text = "Verified the current rules first:\n" +
+            "```\n$ grep -c . blocked-websites.txt\n1. not an option\n```\n\n" +
+            exactChoice
+        val parsed = BoundedChoiceGuard.parse(text)
+        assertTrue(parsed != null)
+        assertEquals(3, parsed!!.options.size)
+        assertTrue(parsed.options[0].recommended)
+        assertEquals("Before I change anything else, which option should I take?", parsed.question)
+        // The report is preserved beside the card, not discarded.
+        assertTrue(parsed.preamble.contains("Verified the current rules"))
+        assertTrue(parsed.preamble.contains("```"))
+    }
+
+    @Test fun precedingReportWithQuoteDoesNotBlockTrailingChoice() {
+        val text = "Earlier note:\n" +
+            "> 1. quoted line, not an option\n" +
+            "> keep the locks as they are\n\n" +
+            exactChoice
+        val parsed = BoundedChoiceGuard.parse(text)
+        assertTrue(parsed != null)
+        assertEquals(3, parsed!!.options.size)
+        assertTrue(parsed.preamble.contains("> keep the locks"))
+    }
+
+    @Test fun precedingStepListIsPreambleNotTheChoice() {
+        val parsed = BoundedChoiceGuard.parse(
+            "Done so far:\n1. Built the rules\n2. Verified them on device\n\n" + exactChoice)
+        assertTrue(parsed != null)
+        assertEquals(3, parsed!!.options.size)
+        assertTrue(parsed.preamble.contains("Verified them on device"))
+    }
+
+    @Test fun fenceQuoteOrStudyInsideChoiceSectionStillRejected() {
+        // Inline fence inside an option.
+        assertEquals(null, BoundedChoiceGuard.parse(
+            "Which option should I take?\n" +
+                "1. Run ```rm rules``` and then verify the whole scope carefully afterwards\n" +
+                "2. Leave everything exactly as it is and verify it later on instead\n" +
+                "Reply with a number."))
+        // Fence after the list: content the card would discard.
+        assertEquals(null, BoundedChoiceGuard.parse(
+            exactChoice + "\n\n```\n$ some command\n```"))
+        // Study shape in the choice section itself.
+        assertEquals(null, BoundedChoiceGuard.parse(
+            "Quiz: which is correct?\n" +
+                "1. Alpha, with a long explanation of the first scope option here\n" +
+                "2. Beta, with a long explanation of the second scope option here\n" +
+                "Reply with a number."))
+        // Report text after the choice: not a final ask, never carded.
+        assertEquals(null, BoundedChoiceGuard.parse(
+            exactChoice + "\n\nAlso I changed three other files; here is the full report."))
+    }
+
+    // Second device case (2026-12-23 12:40): bounded choice after a
+    // report paragraph again stayed a text list on the shipped build.
+    private val secondChoice =
+        "Before I make any further change, which option should I take?\n\n" +
+            "1. Leave the current owner-only rules unchanged and you retest fmhy, " +
+            "retrogametalk, and WeebCentral in Quetta plus one Wotaku-listed site " +
+            "in AnimeTail (recommended)\n" +
+            "2. Remove IP-address drops entirely, keeping only hosts, wire-format DNS, " +
+            "prefs, and command-line layers. This guarantees no shared-IP breakage, " +
+            "but Quetta may load blocked sites again through its built-in resolver.\n" +
+            "3. Also block owner UDP 443 while locked to close the QUIC path. " +
+            "This can slow or break HTTP/3 sites until they fall back to TCP.\n\n" +
+            "Reply with a number, the option text, or your own answer."
+
+    @Test fun secondDec23ChoiceCardsAfterReportParagraph() {
+        val text = "...happened. They do not prove what the browser displayed.\n\n" +
+            secondChoice
+        val parsed = BoundedChoiceGuard.parse(text)
+        assertTrue(parsed != null)
+        assertEquals(3, parsed!!.options.size)
+        assertEquals(
+            "Before I make any further change, which option should I take?",
+            parsed.question,
+        )
+        assertTrue(parsed.options[0].recommended)
+        assertEquals(false, parsed.options[1].recommended)
+        assertEquals(false, parsed.options[2].recommended)
+        assertTrue(parsed.options[0].description!!.contains("WeebCentral"))
+        assertTrue(parsed.options[1].description!!.contains("shared-IP breakage"))
+        assertTrue(parsed.options[2].description!!.contains("QUIC path"))
+        assertTrue(parsed.preamble.contains("do not prove what the browser displayed"))
+    }
+
+    @Test fun secondChoiceCardsAfterLongerReportWithFenceQuoteAndSteps() {
+        val text = "Verified the owner-only rules on device:\n" +
+            "1. Loaded the current rule set\n" +
+            "2. Retested the blocked hosts\n" +
+            "```\n$ iptables -S OUTPUT | head\n1. not an option\n```\n" +
+            "> earlier note: keep the locks as they are\n\n" +
+            "The checks passed and the block page happened. " +
+            "They do not prove what the browser displayed.\n\n" +
+            secondChoice
+        val parsed = BoundedChoiceGuard.parse(text)
+        assertTrue(parsed != null)
+        assertEquals(3, parsed!!.options.size)
+        assertTrue(parsed.options[0].recommended)
+        assertTrue(parsed.preamble.contains("Verified the owner-only rules"))
+        assertTrue(parsed.preamble.contains("```"))
+        assertTrue(parsed.preamble.contains("> earlier note"))
+    }
+
+    @Test fun choiceCardsBesideTodoAndReadOnlyCallsOnly() {
+        // No calls, final todo_write, and read-only calls cannot enact
+        // an option, so the posed question is still pending.
+        assertTrue(BoundedChoiceGuard.eligibleBesideCalls(emptyList()))
+        assertTrue(BoundedChoiceGuard.eligibleBesideCalls(
+            listOf("todo_write" to false)))
+        assertTrue(BoundedChoiceGuard.eligibleBesideCalls(
+            listOf("read_file" to true, "todo_write" to false)))
+        // A mutating or unknown call means the model is already
+        // acting; narration beside it never cards.
+        assertEquals(false, BoundedChoiceGuard.eligibleBesideCalls(
+            listOf("shell" to false)))
+        assertEquals(false, BoundedChoiceGuard.eligibleBesideCalls(
+            listOf("read_file" to true, "edit_file" to false)))
+        assertEquals(false, BoundedChoiceGuard.eligibleBesideCalls(
+            listOf("invented_tool" to false)))
+    }
+
     @Test fun statusRecapListWithoutChooseCueIsNotGuarded() {
         assertEquals(null, BoundedChoiceGuard.parse(
             "Completed:\n1. Backup verified on device\n2. Questions carded in chat\n3. Cache identity recorded"))

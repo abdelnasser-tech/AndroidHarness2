@@ -1368,15 +1368,28 @@ class AgentEngine(
                 // discarded and never committed; the answer appends as the
                 // tool result. No attached ask_user schema is required, so
                 // an existing chat keeps its frozen tool list exactly. A
-                // final todo_write beside the question does not bypass it.
+                // final todo_write beside the question does not bypass it,
+                // and neither do read-only calls: they cannot enact any
+                // option, so the posed question is still pending and the
+                // synthetic ask_user appended after them executes once
+                // they finish. A mutating call beside the text means the
+                // model is already acting, so the guard skips.
                 if (failure == null && nudge == Nudge.NONE &&
-                    calls.all { it.name == "todo_write" }) {
+                    BoundedChoiceGuard.eligibleBesideCalls(calls.map { call ->
+                        call.name to (roundRegistry.get(call.name)?.isReadOnlyCall(
+                            runCatching { json.parseToJsonElement(call.argumentsJson).jsonObject }
+                                .getOrElse { kotlinx.serialization.json.JsonObject(emptyMap()) },
+                        ) ?: false)
+                    })) {
                     val parsedChoice = BoundedChoiceGuard.parse(text.toString())
                         ?: if (choiceGuardUsed) BoundedChoiceGuard.parseRelaxed(text.toString()) else null
                     if (parsedChoice != null) {
                         calls = (calls + BoundedChoiceGuard.syntheticCall(
                             parsedChoice, "ask-user-$turnId-$iterations")).toMutableList()
-                        text = StringBuilder()
+                        // Keep any work report before the choice section
+                        // as the text beside the card; only the numbered
+                        // list itself is discarded.
+                        text = StringBuilder(parsedChoice.preamble)
                         blockedTools = blockedTools - "ask_user"
                         emit(AgentEvent.DraftDiscarded)
                     }
@@ -1761,8 +1774,23 @@ class AgentEngine(
         }
         val worldBookTail = (listOf(worldBookPlan.tail) + dynamicEphemeral.map { it.text })
             .filter { it.isNotBlank() }.joinToString("\n\n")
+        // Always-active ephemeral insertions sit at a fixed history
+        // anchor, so their bytes are part of the sent prefix: pin the
+        // first-served text per session (persisted like the frozen
+        // system prompt) so a worldbook rename or edit landing while
+        // the chat is warm cannot rewrite the prefix from the anchor
+        // on. New chats pin current text; a changed entry set, target,
+        // or depth is a different insertion and pins fresh.
         val worldBookPlanStable = worldBookPlan.copy(
-            ephemeral = worldBookPlan.ephemeral - dynamicEphemeral.toSet())
+            ephemeral = (worldBookPlan.ephemeral - dynamicEphemeral.toSet())
+                .map { injection ->
+                    injection.copy(text = frozenSystemCache.pinText(
+                        sessionId,
+                        "wb-ephemeral|${injection.target}|${injection.depth}|" +
+                            injection.entryIds.joinToString(","),
+                        injection.text,
+                    ))
+                })
         var suppliedMemories = emptyList<com.androidharness.app.core.SuppliedMemory>()
         var memoryQuery = recentMemoryQuery(history)
         // Memory gets a share of this model's window; it shrinks with the window when a server rejects a request as too long.

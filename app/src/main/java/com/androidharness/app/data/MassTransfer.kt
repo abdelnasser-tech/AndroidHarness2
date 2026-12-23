@@ -208,8 +208,11 @@ object MassTransfer {
         val existing = current.entries.map { it.id }.toSet()
         return when (mode) {
             // Replace bypasses merge/upsert, so migrate names here:
-            // imported doctrine titles get generated real names.
-            MassImportMode.REPLACE -> WorldBook.migrateNames(imported) to
+            // imported doctrine and poor-but-valid titles (generic
+            // label, fallback, truncated label) get generated
+            // descriptive names on import, originals preserved.
+            MassImportMode.REPLACE ->
+                WorldBook.migrateNames(imported, regeneratePoorNames = true) to
                 MassResult(imported.entries.size, 0)
             MassImportMode.MERGE -> WorldBook.merge(current, imported) to MassResult(imported.entries.size, 0)
             MassImportMode.SKIP_DUPLICATES -> {
