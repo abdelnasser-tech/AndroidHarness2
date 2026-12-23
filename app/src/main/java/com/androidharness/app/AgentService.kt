@@ -22,6 +22,7 @@ import com.androidharness.app.agent.NotificationActionReceiver.Companion.ACTION_
 import com.androidharness.app.agent.NotificationActionReceiver.Companion.ACTION_DENY
 import com.androidharness.app.agent.NotificationActionReceiver.Companion.ACTION_ENV_INSTALL
 import com.androidharness.app.agent.NotificationActionReceiver.Companion.ACTION_ENV_SKIP
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -218,34 +219,46 @@ class AgentService : Service() {
         super.onCreate()
         current = this
         createChannels()
-        startForeground(NOTIFICATION_ID, buildNotification(RuntimeNotifier.status.value))
+        // Background running off means this service must not promote
+        // itself. When the policy is not ready yet (sticky restart
+        // before settings load) startForeground still has to happen
+        // promptly, and the policy collector below stops the service
+        // as soon as it learns background running is off.
+        val policy = (applicationContext as HarnessApp).container.runtimePolicy.state.value
+        if (policy.ready && !policy.runInBackground) {
+            android.util.Log.i("AgentService", "runInBackground off, not starting foreground")
+            stopSelf()
+            return
+        }
+        startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
         scope.launch {
             RuntimeNotifier.status.collect { text ->
                 runCatching {
                     AppNotifications.post(this@AgentService, NOTIFICATION_ID, buildNotification(text))
-                }
+                }.onFailure { logCollectorFailure("status notification", it) }
             }
         }
         scope.launch {
             RuntimeNotifier.active.collect {
                 runCatching {
                     AppNotifications.post(this@AgentService, NOTIFICATION_ID, buildNotification(RuntimeNotifier.status.value))
-                }
+                }.onFailure { logCollectorFailure("active notification", it) }
             }
         }
         scope.launch {
             RuntimeNotifier.results.collect { result ->
                 runCatching {
                     RunResultNotifications.post(this@AgentService, result)
-                }
+                }.onFailure { logCollectorFailure("result notification", it) }
             }
         }
         scope.launch {
             RuntimeNotifier.pendingPrompts.collect { prompts ->
                 runCatching { refreshPromptAlerts(prompts) }
+                    .onFailure { logCollectorFailure("prompt alerts", it) }
                 runCatching {
                     AppNotifications.post(this@AgentService, NOTIFICATION_ID, buildNotification(RuntimeNotifier.status.value))
-                }
+                }.onFailure { logCollectorFailure("prompt notification", it) }
             }
         }
         scope.launch {
@@ -260,10 +273,32 @@ class AgentService : Service() {
                 liveUpdatesEnabled = liveUpdates && policy.notificationsEnabled
                 // A running foreground service must retain its Android-owned notice.
                 // Disabling alerts removes task details/actions and Live Update promotion.
-                startForeground(NOTIFICATION_ID, buildNotification(RuntimeNotifier.status.value))
+                startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
                 refreshPromptAlerts(RuntimeNotifier.pendingPrompts.value)
             }
         }
+    }
+
+    /**
+     * Android 14+ requires the foreground service type at promotion
+     * time. The manifest declares specialUse for this service, so pass
+     * the matching type instead of relying on the manifest alone.
+     */
+    private fun startForegroundWithType(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun logCollectorFailure(what: String, error: Throwable) {
+        if (error is CancellationException) throw error
+        android.util.Log.e("AgentService", "$what collector failed", error)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -336,7 +371,7 @@ class AgentService : Service() {
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
                 description = getString(R.string.ui_agent_prompts_you_can_answer_right_from)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             },
         )
     }
@@ -449,6 +484,10 @@ class AgentService : Service() {
             p.detail?.let { append("\n\n").append(it) }
         }
         val builder = Notification.Builder(this, ALERT_CHANNEL_ID)
+            // Prompt text can contain commands and file paths, keep it
+            // off the lock screen even on installs where the channel
+            // was already created with the old visibility.
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(
                 when (p.kind) {
