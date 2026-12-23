@@ -33,14 +33,27 @@ internal object CacheKeepalivePolicy {
     const val MIN_CONTEXT_TOKENS = 100_000
     const val MAX_PING_COST_USD = 0.01
     const val MAX_TOTAL_COST_USD = 0.05
-    // 12h, not 6h: with interval backoff the same cached-spend budget
-    // covers roughly 11-12h of idle at the default 10 minute base, so
-    // a 6h duration wall would stop keepalive while budget remained.
-    // The budget, not the clock, is the economic bound.
-    const val MAX_DURATION_MS = 12L * 60L * 60L * 1_000L
+    /** Double-rounding slack for cap comparisons; a nanodollar, not money. */
+    const val COST_EPSILON_USD = 1e-12
+    // 10h duration wall and global-spend window (Option C): past a
+    // workday the gap is increasingly an overnight sleep that runs
+    // to morning anyway, so later pings are sunk spend before an
+    // eventual cold miss.
+    const val MAX_DURATION_MS = 10L * 60L * 60L * 1_000L
     val INTERVALS = listOf(10, 15, 25, 30, 45, 60)
-    /** Backoff never stretches the ping interval past this. */
+    /**
+     * First ping lands this many idle minutes in, whatever shorter
+     * interval was configured (a longer configured base is kept).
+     * The old 10/15 warmup spent 6 pings in the first ~105 minutes;
+     * device evidence shows the prefix survives 30m spacing, and at
+     * the 1:34 cached/cold price ratio the cheapest coverage is the
+     * longest interval that still beats the eviction TTL.
+     */
+    const val START_INTERVAL_MINUTES = 25
+    /** Interval after one full hit; never stretches past this. */
     const val BACKOFF_CAP_MINUTES = 30
+    /** Ping output cap: one token, thinking off. See cacheKeepaliveOptions. */
+    const val PING_MAX_OUTPUT_TOKENS = 1
     /**
      * A ping at or above this cached share counts as a full hit for
      * backoff. The ping appends a tiny uncached tail, so a literal
@@ -51,13 +64,13 @@ internal object CacheKeepalivePolicy {
     /**
      * Below this cached share the ping proved partial eviction and
      * repopulated the prefix; stop the idle period instead of paying
-     * repeated partial-cold pings. At 50 percent a ping costs about
-     * 17x a cached ping, and the old 50 percent stop let repeated
-     * partial hits overshoot the cached-spend budget and the whole
-     * cold-miss saving (stress matrix, 443,820 tokens: two 50 percent
-     * pings spent $0.032 against a $0.023 budget).
+     * repeated partial-cold pings. At 400k Ember tokens a 99 percent
+     * ping costs 1.34x a cached ping (noise, continue), 95 percent
+     * costs 2.70x (borderline), and 90 percent costs 4.40x — a 10
+     * percent loss signals active server-side trimming, and paying
+     * more pings right before a likely 0 percent cliff burns money.
      */
-    const val EVICTION_STOP_HIT_PERCENT = 90.0
+    const val EVICTION_STOP_HIT_PERCENT = 95.0
     val MAX_PINGS = listOf(4, 8, 12, 24, 36)
     const val MAX_COVERED_CHATS = 3
     const val MAX_GLOBAL_CACHED_COST_USD = 0.15
@@ -69,40 +82,47 @@ internal object CacheKeepalivePolicy {
         val coldMissExtraUsd: Double,
         val breakEvenPings: Double,
         /**
-         * Worst case cost of one ping that misses: the whole input at the
-         * full input price plus the captured max output at the output price.
-         * This is the reserve the cap check holds back; see [hardCapUsd].
+         * Cost of one ping that misses: the whole input at the full
+         * input price plus the one-token ping output. Named for the
+         * tail-risk arithmetic and the global ledger, not reserved
+         * per-chat: reserving it collapsed coverage to one ping.
          */
         val coldPingCostUsd: Double = 0.0,
-        /** Worst case output cost of one ping at the captured max output. */
+        /** Output cost of one ping at [PING_MAX_OUTPUT_TOKENS]. */
         val maxOutputCostUsd: Double = 0.0,
     ) {
         /** Worst case cost of one ping that hits, output included. */
         val worstCachedPingCostUsd: Double get() = cachedPingCostUsd + maxOutputCostUsd
     }
 
-    fun economics(model: String, inputTokens: Int, maxOutputTokens: Int = 128): Economics? {
+    /**
+     * [finalTurnBoundTokens] bounds the final assistant reply the
+     * captured main input could not contain, so ping input is priced
+     * at input + that bound. Ping output itself is capped at
+     * [PING_MAX_OUTPUT_TOKENS] with thinking off, priced separately.
+     */
+    fun economics(model: String, inputTokens: Int, finalTurnBoundTokens: Int = 128): Economics? {
         // Default-on background spending is deliberately Ember 1.1 only.
         // Spark break-even is much tighter and Wonder is far more expensive;
         // unknown or tiered prices never qualify. An unknown output price
-        // also disqualifies: the cold-ping reserve could not be bounded.
+        // also disqualifies: ping cost could not be bounded.
         if (model != "muse-ember-1.1" || inputTokens < MIN_CONTEXT_TOKENS) return null
         val prices = ModelsDev.metaCachePrices(model, inputTokens.toLong()) ?: return null
         val outputPrice = prices.output ?: return null
         // Ping input is the captured main input plus the final assistant
         // reply that request could not contain, bounded by the captured
         // max output. Price the bound, not the main input alone.
-        val pingInputTokens = inputTokens.toLong() + maxOutputTokens.coerceAtLeast(0)
+        val pingInputTokens = inputTokens.toLong() + finalTurnBoundTokens.coerceAtLeast(0)
         val cached = pingInputTokens * (prices.read ?: prices.input) / 1_000_000.0
         val coldExtra = pingInputTokens * (prices.input - (prices.read ?: prices.input)) / 1_000_000.0
         if (cached <= 0.0 || cached > MAX_PING_COST_USD || coldExtra < cached * 10.0) return null
-        val maxOutputCost = maxOutputTokens.coerceAtLeast(0) * outputPrice / 1_000_000.0
+        val maxOutputCost = PING_MAX_OUTPUT_TOKENS * outputPrice / 1_000_000.0
         val coldPing = pingInputTokens * prices.input / 1_000_000.0 + maxOutputCost
         return Economics(cached, coldExtra, coldExtra / cached, coldPing, maxOutputCost)
     }
 
-    fun eligible(config: ProviderConfig, inputTokens: Int, maxOutputTokens: Int = 128): Boolean =
-        ineligibilityReason(config, inputTokens, maxOutputTokens) == null
+    fun eligible(config: ProviderConfig, inputTokens: Int, finalTurnBoundTokens: Int = 128): Boolean =
+        ineligibilityReason(config, inputTokens, finalTurnBoundTokens) == null
 
     /**
      * Why keepalive will not schedule, naming the exact gate, or null
@@ -114,7 +134,7 @@ internal object CacheKeepalivePolicy {
     fun ineligibilityReason(
         config: ProviderConfig,
         inputTokens: Int,
-        maxOutputTokens: Int = 128,
+        finalTurnBoundTokens: Int = 128,
     ): String? = when {
         !PromptCachePolicy.isMeta(config.baseUrl) ->
             "not eligible: provider is not the exact Meta endpoint"
@@ -127,7 +147,7 @@ internal object CacheKeepalivePolicy {
                 "$MIN_CONTEXT_TOKENS token keepalive minimum"
         else -> {
             val prices = ModelsDev.metaCachePrices(config.model, inputTokens.toLong())
-            val pingInputTokens = inputTokens.toLong() + maxOutputTokens.coerceAtLeast(0)
+            val pingInputTokens = inputTokens.toLong() + finalTurnBoundTokens.coerceAtLeast(0)
             val cached = if (prices == null) 0.0 else
                 pingInputTokens * (prices.read ?: prices.input) / 1_000_000.0
             val coldExtra = if (prices == null) 0.0 else
@@ -145,7 +165,11 @@ internal object CacheKeepalivePolicy {
         }
     }
 
-    fun intervalMinutes(value: Int): Int = value.takeIf { it in INTERVALS } ?: 10
+    fun intervalMinutes(value: Int): Int = value.takeIf { it in INTERVALS } ?: START_INTERVAL_MINUTES
+
+    /** Effective first interval: configured base, floored at [START_INTERVAL_MINUTES]. */
+    fun startingIntervalMinutes(configured: Int): Int =
+        maxOf(intervalMinutes(configured), START_INTERVAL_MINUTES)
     fun maxPings(value: Int): Int = value.takeIf { it in MAX_PINGS } ?: 24
 
     fun isFullHit(cachedTokens: Int, inputTokens: Int): Boolean =
@@ -157,38 +181,40 @@ internal object CacheKeepalivePolicy {
         if (isFullHit(cachedTokens, inputTokens)) previousStreak.coerceAtLeast(0) + 1 else 0
 
     /**
-     * Adaptive interval: the user's configured interval is the base
-     * and the starting point, and every two consecutive full hits
-     * stretch one step up the existing interval ladder, capped at
-     * [BACKOFF_CAP_MINUTES] (10 -> 15 -> 25 -> 30 at the default
-     * base). A base at or above the cap never stretches and never
+     * Option C interval: first ping at [startingIntervalMinutes]
+     * (25m unless a longer base was configured), then 30m after one
+     * full hit. A base at or above the cap never stretches and never
      * shortens: the user chose that spacing. A miss or partial hit
-     * resets the streak, so the next interval is the base again.
+     * resets the streak, so the next interval is the start again.
      *
-     * Why: on device, 26 full-hit pings at a fixed 10 minutes spent
-     * the whole cached-spend budget in about 4.4h and keepalive
-     * stopped 341 minutes before the user returned at 604 idle
-     * minutes, to a cold prefix. The same 26 pings with backoff land
-     * the last ping at about 700 minutes, covering that return for
-     * the same money. Pinging every 10 minutes for 10h instead would
-     * cost more than the cold re-bill it saves, so the budget stays.
+     * Why not the old 10 -> 15 -> 25 -> 30 ladder: it spent 6 pings
+     * in the first ~105 idle minutes ($0.0048 at 400k tokens) where
+     * 25 -> 30 spends 3 ($0.0024), halving coverage per budget
+     * dollar. Device evidence (26 consecutive ~100 percent hits,
+     * including 30m spacing) proves the prefix survives 30m gaps
+     * under quiet load; if telemetry later measures a shorter
+     * eviction TTL, the interval should sit just under it, not
+     * warm up densely. Expected cost, not worst case, is the
+     * objective: reserving a full cold ping before every send
+     * bounded spend but collapsed coverage to one ping, which loses
+     * money in every regime where pinging resets an inactivity TTL.
      */
     fun backoffIntervalMinutes(baseIntervalMinutes: Int, fullHitStreak: Int): Int {
         val base = intervalMinutes(baseIntervalMinutes)
         if (base >= BACKOFF_CAP_MINUTES) return base
-        val steps = INTERVALS.filter { it in base..BACKOFF_CAP_MINUTES }
-        return steps[minOf(fullHitStreak.coerceAtLeast(0) / 2, steps.lastIndex)]
+        return if (fullHitStreak.coerceAtLeast(0) >= 1) BACKOFF_CAP_MINUTES
+        else START_INTERVAL_MINUTES
     }
 
     /**
      * Minutes from idle start until the [pings]-th ping lands when
-     * every ping is a full hit: first ping one base interval in,
-     * then backoff gaps. Fixture arithmetic for the coverage claim
-     * above, not a runtime gate.
+     * every ping is a full hit: first ping one starting interval
+     * in, then backoff gaps. Fixture arithmetic for the coverage
+     * claim above, not a runtime gate.
      */
     fun backoffCoverageMinutes(baseIntervalMinutes: Int, pings: Int): Int {
         if (pings <= 0) return 0
-        var total = intervalMinutes(baseIntervalMinutes)
+        var total = startingIntervalMinutes(baseIntervalMinutes)
         for (ping in 1 until pings) {
             total += backoffIntervalMinutes(baseIntervalMinutes, ping)
         }
@@ -196,31 +222,22 @@ internal object CacheKeepalivePolicy {
     }
 
     /**
-     * Cached-spend budget for one idle period. Eviction and routing are
-     * probabilistic, so never spend close to the full cold-miss saving:
-     * cap cached pings at 75 percent of that saving and 5 cents.
-     * At 850k Ember tokens this is about $0.043, roughly 25 cached pings.
-     *
-     * This budget alone does not bound total spend: one cold ping at 850k
-     * tokens costs about $0.060 input alone, more than the whole budget,
-     * and a strict reserve of the cold cost against this budget would
-     * never let a ping run at any eligible size (the cold cost always
-     * exceeds 75 percent of the cold-miss extra). The explicit one-miss
-     * allowance in [hardCapUsd] is the total bound instead.
+     * Cached-spend budget for one idle period: 50 percent of the
+     * cold-miss saving, capped at 5 cents. The price ratio is
+     * scale-invariant (cold extra / cached ping = 34 at every
+     * prefix size on Ember 1.1), so this buys 16 full-hit pings at
+     * any size once the one-token output is reserved; at 25m then
+     * 30m spacing the last lands at 475 idle minutes (7.9h). The
+     * old 75 percent bought coverage to ~12.5h, exactly the window where a gap is increasingly an
+     * overnight sleep that goes cold anyway, and needed a >75
+     * percent chance of returning warm to break even; 50 percent
+     * needs >50 percent within 7.9h. Tail risk is accepted on
+     * purpose: an eviction mid-streak can still total ~1.5x the
+     * cold-miss extra, but bounding that worst case collapsed
+     * coverage to one ping and lost more in expectation.
      */
     fun maxTotalCostUsd(economics: Economics): Double =
-        minOf(MAX_TOTAL_COST_USD, economics.coldMissExtraUsd * 0.75)
-
-    /**
-     * Hard total cap for one idle period: the cached-spend budget plus an
-     * explicit allowance for exactly one worst case cold ping (full input
-     * price plus captured max output). The cap check reserves that cold
-     * ping before every send, so one eviction cannot push total spend past
-     * this cap, and a miss stops the idle period (see the hit-rate stop in
-     * the manager), so the allowance can only be spent once.
-     */
-    fun hardCapUsd(economics: Economics): Double =
-        maxTotalCostUsd(economics) + economics.coldPingCostUsd
+        minOf(MAX_TOTAL_COST_USD, economics.coldMissExtraUsd * 0.50)
 
     /**
      * What the next ping must reserve against the budget: the cached
@@ -229,26 +246,23 @@ internal object CacheKeepalivePolicy {
      * budget check used to price every next ping as a clean cache
      * hit, so repeated partial hits each overshot before the check
      * noticed. With the reserve, a repeating cost can never push
-     * total spend past the budget; only a sudden cost jump on the
-     * final ping can, bounded by [hardCapUsd].
+     * total spend past the budget; only a sudden cost jump (an
+     * eviction) on the final ping can, which is the accepted
+     * expected-cost tail risk above.
      */
     fun nextPingReserveUsd(economics: Economics, lastPingCostUsd: Double): Double =
         maxOf(economics.cachedPingCostUsd, lastPingCostUsd.coerceAtLeast(0.0))
 
     /**
-     * What one ping must reserve against the global 12h cap: the
-     * worst case, not the optimistic cached price. The global check
-     * used to add only the cached/last-ping reserve, so several
-     * chats missing or emitting thinking output in the same window
-     * could overshoot [MAX_GLOBAL_CACHED_COST_USD] before any check
-     * noticed. Reserving the cold ping (full input plus captured
-     * max output, which also covers the worst cached ping) makes
-     * the global cap a true bound on actual spend; the price is
-     * stopping earlier when the window is nearly spent, which is
-     * what a hard cap means.
+     * What one ping reserves against the global 10h cap: the
+     * expected cost (cached price or last ping's actual), not the
+     * cold worst case. Reserving cold for up to 3 chats blocked
+     * coverage the $0.15 cap was never going to spend; actual spend
+     * lands in the persisted ledger after every ping, so a miss
+     * stops later pings in the window instead of pre-blocking them.
      */
     fun globalReserveUsd(economics: Economics, lastPingCostUsd: Double): Double =
-        maxOf(nextPingReserveUsd(economics, lastPingCostUsd), economics.coldPingCostUsd)
+        nextPingReserveUsd(economics, lastPingCostUsd)
 
     fun shouldContinue(
         pingsSent: Int,
@@ -258,18 +272,9 @@ internal object CacheKeepalivePolicy {
         spentUsd: Double,
         nextPingCostUsd: Double,
         maxTotalCostUsd: Double = MAX_TOTAL_COST_USD,
-        worstCaseNextPingCostUsd: Double? = null,
-        hardCapUsd: Double? = null,
     ): Boolean = pingsSent < maxPings(maxPings) &&
         now - startedAt <= MAX_DURATION_MS &&
-        spentUsd + nextPingCostUsd <= maxTotalCostUsd &&
-        // Reserve the worst case cold ping against the hard cap. With
-        // hardCapUsd from hardCapUsd(economics) this is implied by the
-        // budget check above; it is stated explicitly so the bound on
-        // total spend is checked, not assumed, and a tighter hard cap
-        // passed by a caller binds on its own.
-        (worstCaseNextPingCostUsd == null || hardCapUsd == null ||
-            spentUsd + worstCaseNextPingCostUsd <= hardCapUsd)
+        spentUsd + nextPingCostUsd <= maxTotalCostUsd + COST_EPSILON_USD
 
     /** Which cap stopped the idle period, naming the gate, or null to continue. */
     fun shouldContinueReason(
@@ -280,25 +285,20 @@ internal object CacheKeepalivePolicy {
         spentUsd: Double,
         nextPingCostUsd: Double,
         maxTotalCostUsd: Double = MAX_TOTAL_COST_USD,
-        worstCaseNextPingCostUsd: Double? = null,
-        hardCapUsd: Double? = null,
     ): String? = when {
         pingsSent >= maxPings(maxPings) ->
             "max pings cap reached ($pingsSent of ${maxPings(maxPings)})"
         now - startedAt > MAX_DURATION_MS ->
-            "keepalive duration cap reached (12h idle period)"
-        spentUsd + nextPingCostUsd > maxTotalCostUsd ->
+            "keepalive duration cap reached (10h idle period)"
+        spentUsd + nextPingCostUsd > maxTotalCostUsd + COST_EPSILON_USD ->
             "keepalive cached-spend budget reached"
-        worstCaseNextPingCostUsd != null && hardCapUsd != null &&
-            spentUsd + worstCaseNextPingCostUsd > hardCapUsd ->
-            "keepalive hard cost cap reached (cold-ping reserve)"
         else -> null
     }
 }
 
 /** Delay until the next ping, anchored to last activity, never restart time. */
 internal fun keepaliveDelayMs(lastActivityAt: Long, intervalMinutes: Int, now: Long): Long {
-    val interval = CacheKeepalivePolicy.intervalMinutes(intervalMinutes)
+    val interval = CacheKeepalivePolicy.startingIntervalMinutes(intervalMinutes)
     val next = lastActivityAt + TimeUnit.MINUTES.toMillis(interval.toLong())
     return (next - now).coerceAtLeast(0L)
 }
@@ -352,18 +352,21 @@ internal fun cacheKeepaliveMessages(
 }
 
 /**
- * Ping options replay the captured main request generation params exactly
- * (thinking, reasoning summary, max output, temperature, custom reasoning,
- * forceThinkingOff): they are part of the captured request identity, and
- * substituting current settings or a thinking-off, small-output variant
- * would send a different request than the one that warmed the prefix. The
- * cost of that fidelity is bounded by the cap reserve, which prices the
- * captured max output at the output rate. Only the cache labels change:
- * diagnostics and usage record "keepalive", while the wire routing class
- * stays pinned to the captured main class so the Meta prompt_cache_key
- * matches the main turn exactly. Retention is requested explicitly; the
- * manager only schedules and pings while the user toggle is on. The debug
- * group and attempt are reset so the ping is its own debug-console request,
+ * Ping options: exact prefix, minimal generation. System, tools,
+ * history, routing class, key, strip level, and retention replay
+ * the captured main request exactly, because those decide which
+ * cached prefix the ping touches. Generation params do not: the
+ * ping asks for one output token with thinking off, because
+ * thinking bills at the output rate ($0.35/1M, 175x cached input)
+ * and 2,300 accidental thinking tokens cost more than reading the
+ * whole 400k cached prefix. Custom reasoning maps are cleared so
+ * no mapping can resurrect effort. Only the cache labels change
+ * besides: diagnostics and usage record "keepalive", while the
+ * wire routing class stays pinned to the captured main class so
+ * the Meta prompt_cache_key matches the main turn exactly.
+ * Retention is requested explicitly; the manager only schedules
+ * and pings while the user toggle is on. The debug group and
+ * attempt are reset so the ping is its own debug-console request,
  * stamped with the recorded key slot it actually sends on.
  */
 /** Duplicate-item 400s are recoverable: dedupe, retry once, keep schedule. */
@@ -414,6 +417,30 @@ internal fun keepaliveFailureDetail(
     if (dedupedCount > 0) append(" (deduped $dedupedCount duplicate item(s))")
 }
 
+/**
+ * One compact, sanitized telemetry row per ping/return, to measure
+ * the eviction curve: hit rate vs idle-since-last-touch separates a
+ * resettable inactivity TTL (sharp cliff; set interval just under
+ * it) from pressure-only eviction (smooth decay; keepalive loses
+ * money and should go off). Numbers and booleans only — no session
+ * id, prompt text, or key material can enter by construction.
+ */
+internal fun keepaliveTelemetryRow(
+    event: String,
+    idleSinceLastTouchMin: Int,
+    prefixTokens: Int,
+    cachedTokens: Int,
+    outputTokens: Int,
+    intervalMin: Int,
+    appVersionChanged: Boolean,
+): String = "event=${if (event == "return") "return" else "ping"}" +
+    " idleSinceLastTouchMin=${idleSinceLastTouchMin.coerceAtLeast(0)}" +
+    " prefixTokens=${prefixTokens.coerceAtLeast(0)}" +
+    " cachedTokens=${cachedTokens.coerceAtLeast(0)}" +
+    " outputTokens=${outputTokens.coerceAtLeast(0)}" +
+    " intervalMin=${intervalMin.coerceAtLeast(0)}" +
+    " appVersionChanged=${if (appVersionChanged) 1 else 0}"
+
 internal fun cacheKeepaliveOptions(
     captured: RequestOptions,
     keySlot: Int = captured.debugKeySlot,
@@ -428,6 +455,11 @@ internal fun cacheKeepaliveOptions(
     // deliberately has no strip-retry that could bill a second call.
     cacheStrip = maxOf(captured.cacheStrip, registryStrip).coerceIn(0, 3),
     metaCacheRetention24h = true,
+    maxOutputTokens = CacheKeepalivePolicy.PING_MAX_OUTPUT_TOKENS,
+    thinking = ThinkingLevel.OFF,
+    forceThinkingOff = true,
+    customReasoning = emptyMap(),
+    customThinkingLevels = emptyMap(),
     debugGroup = null,
     debugAttempt = 1,
     debugKeySlot = keySlot,
@@ -1075,7 +1107,8 @@ class CacheKeepaliveManager(
                         record.copy(
                             state = "scheduled",
                             nextPingAt = maxOf(now, record.lastMainAt +
-                                (record.currentIntervalMinutes.takeIf { it > 0 } ?: 10) * 60_000L),
+                                (record.currentIntervalMinutes.takeIf { it > 0 }
+                                    ?: CacheKeepalivePolicy.START_INTERVAL_MINUTES) * 60_000L),
                             detail = "rearmed after duplicate-item fix",
                         )
                     } else {
@@ -1257,7 +1290,8 @@ class CacheKeepaliveManager(
             capturedUserIds.size <= 2_000 &&
             side.options.customReasoning.isEmpty() &&
             side.options.customThinkingLevels.isEmpty()
-        val interval = CacheKeepalivePolicy.intervalMinutes(settings.cacheKeepaliveIntervalMinutes)
+        val interval = CacheKeepalivePolicy.startingIntervalMinutes(
+            settings.cacheKeepaliveIntervalMinutes)
         val record = KeepaliveRecord(
             sessionId = sessionId,
             generation = generation,
@@ -1522,8 +1556,6 @@ class CacheKeepaliveManager(
             status.totalCostUsd,
             CacheKeepalivePolicy.nextPingReserveUsd(economics, status.lastCostUsd),
             CacheKeepalivePolicy.maxTotalCostUsd(economics),
-            worstCaseNextPingCostUsd = economics.coldPingCostUsd,
-            hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
         )?.let { return stop(it, sessionId, record.generation) }
         val globalSpent = keepaliveGlobalSpendUsd(
             loadGlobalSpend(), System.currentTimeMillis())
@@ -1573,11 +1605,12 @@ class CacheKeepaliveManager(
             sessionId, systemPrompt, tools, pingMessages,
             identity = current.type.name + "|" + current.baseUrl + "|" + current.model,
             kind = "keepalive",
-            hashes = PromptCachePolicy.diagnosticHashes(current, options, systemPrompt),
+            hashes = PromptCachePolicy.diagnosticHashes(current, options, systemPrompt, tools),
             identityInputs = CachePrefixLogger.RequestIdentity(
                 headersHash = PromptCachePolicy.headersHash(current),
                 headersOrderHash = PromptCachePolicy.headersOrderHash(current),
                 safetyHash = PromptCachePolicy.safetyHash(current, options),
+                metadataUserIdSent = false,
                 retentionSent = PromptCachePolicy.retentionSent(current, options),
                 stripLevel = PromptCachePolicy.effectiveCacheStrip(current, options),
                 keySlot = keySlot,
@@ -1630,8 +1663,10 @@ class CacheKeepaliveManager(
             if (!CacheKeepalivePolicy.shouldContinue(
                     status.pingsSent, settings.cacheKeepaliveMaxPings,
                     startedAt, System.currentTimeMillis(),
-                    status.totalCostUsd, 0.0,
-                    hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics))) {
+                    status.totalCostUsd,
+                    CacheKeepalivePolicy.nextPingReserveUsd(
+                        economics, status.lastCostUsd),
+                    CacheKeepalivePolicy.maxTotalCostUsd(economics))) {
                 break
             }
         }
@@ -1687,7 +1722,7 @@ class CacheKeepaliveManager(
         val fullHitStreak = CacheKeepalivePolicy.nextFullHitStreak(
             record.consecutiveFullHits,
             observed.cachedInputTokens, observed.inputTokens)
-        val baseInterval = CacheKeepalivePolicy.intervalMinutes(
+        val baseInterval = CacheKeepalivePolicy.startingIntervalMinutes(
             settings.cacheKeepaliveIntervalMinutes)
         val nextInterval = CacheKeepalivePolicy.backoffIntervalMinutes(
             baseInterval, fullHitStreak)
@@ -1717,8 +1752,6 @@ class CacheKeepaliveManager(
                 totalCostUsd,
                 CacheKeepalivePolicy.nextPingReserveUsd(economics, cost),
                 CacheKeepalivePolicy.maxTotalCostUsd(economics),
-                worstCaseNextPingCostUsd = economics.coldPingCostUsd,
-                hardCapUsd = CacheKeepalivePolicy.hardCapUsd(economics),
             ) ?: if (keepaliveGlobalSpendUsd(
                     loadGlobalSpend(), System.currentTimeMillis()) +
                 CacheKeepalivePolicy.globalReserveUsd(
@@ -1757,7 +1790,16 @@ class CacheKeepaliveManager(
                     "ping=${updatedStatus.pingsSent} idleGapMin=$idleGapMinutes intervalMin=$nextInterval baseIntervalMin=$baseInterval fullHitStreak=$fullHitStreak " +
                     "input=${observed.inputTokens} cached=${observed.cachedInputTokens} " +
                     "ratio=${"%.1f".format(hit)}% costUsd=${"%.6f".format(cost)} totalCostUsd=${"%.6f".format(updatedStatus.totalCostUsd)} " +
-                    "hardCapUsd=${"%.6f".format(CacheKeepalivePolicy.hardCapUsd(economics))} keySlot=$keySlot",
+                    "budgetUsd=${"%.6f".format(CacheKeepalivePolicy.maxTotalCostUsd(economics))} keySlot=$keySlot " +
+                    keepaliveTelemetryRow(
+                        event = "ping",
+                        idleSinceLastTouchMin = idleGapMinutes,
+                        prefixTokens = observed.inputTokens,
+                        cachedTokens = observed.cachedInputTokens,
+                        outputTokens = observed.outputTokens,
+                        intervalMin = nextInterval,
+                        appVersionChanged = false,
+                    ),
             )
         }
         promoteQueued()

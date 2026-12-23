@@ -1,5 +1,9 @@
 package com.androidharness.app.llm
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
@@ -440,10 +444,239 @@ internal object PromptCachePolicy {
         )
     }
 
+    /**
+     * Hash of metadata.user_id actually sent on the Anthropic wire,
+     * or of the absent sentinel where that wire/origin sends none.
+     * The value is the same per-install safety identifier
+     * [safetyHash] covers on the OpenAI wires; this names the field
+     * that carries it here so identity reads metadataUserId=
+     * same/changed/notSent instead of leaving the Anthropic-wire
+     * identity unnamed. Hash only; the identifier never persists.
+     */
+    fun metadataUserIdHash(config: ProviderConfig, options: RequestOptions): String {
+        val sent = config.type == ProviderType.ANTHROPIC &&
+            sendsSafetyUserId(config.baseUrl)
+        return diagnosticHash(
+            "metadataUserId",
+            if (sent) safetyIdentifier else "ah2-metadata-user-id-absent-v1",
+        )
+    }
+
+    /**
+     * Hash of the JSON field-order shape this request sends:
+     * canonical top-level order for the fields present on this wire
+     * (head list, then alphabetical tail — see
+     * [CanonicalRequestOrder]), nested object templates in provider
+     * construction order (metadata, reasoning, thinking,
+     * generationConfig, message/content/tool wrappers), and
+     * deep-sorted tool-schema key paths. Built as a shape-only body
+     * (dummy values, real schema key structure) run through the same
+     * canonical ordering the providers apply, then signed by
+     * [CanonicalRequestOrder.orderSignature]. A serializer reorder,
+     * a field appearing/disappearing, or a nested template change
+     * diffs as fieldOrder=changed instead of reading all-same while
+     * every wire byte after the moved field shifted. Appending a
+     * message of an already-seen shape does not move it. A custom
+     * reasoning mapping can add fields this shape does not model;
+     * the params hash covers the mapping text itself.
+     */
+    fun fieldOrderHash(
+        config: ProviderConfig,
+        options: RequestOptions,
+        systemPrompt: String,
+        tools: List<ToolSchema> = emptyList(),
+    ): String {
+        val strip = effectiveCacheStrip(config, options)
+        val meta = supportsMetaCacheFields(config.type, config.baseUrl)
+        val thinking = options.resolveThinking(config)
+        val dummy = JsonPrimitive(0)
+        fun obj(vararg pairs: Pair<String, JsonElement>) =
+            JsonObject(linkedMapOf(*pairs))
+        fun arr(vararg items: JsonElement) = JsonArray(items.toList())
+        val fields = linkedMapOf<String, JsonElement>()
+        fun put(name: String, value: JsonElement = dummy) {
+            fields[name] = value
+        }
+        when (config.type) {
+            ProviderType.OPENAI_RESPONSES -> {
+                put("model"); put("stream"); put("store")
+                put("max_output_tokens")
+                if (options.temperature != null) put("temperature")
+                put("instructions")
+                if (strip < 2 && (meta || supportsKey(config.baseUrl))) {
+                    put("prompt_cache_key")
+                    if (!meta && supportsLegacyUserField(config.baseUrl)) put("user")
+                }
+                if (retentionSent(config, options)) {
+                    if (openAiCacheOptionsTtl(
+                            config.type, config.baseUrl, config.model) != null &&
+                        !meta) {
+                        put("prompt_cache_options", obj("ttl" to dummy))
+                    } else {
+                        put("prompt_cache_retention")
+                    }
+                }
+                if (meta && strip < 2) put("safety_identifier")
+                val metaSummary = meta && thinking.effort != "none"
+                val summaryStripped = meta && strip >= 3
+                if (thinking.effort != null || (metaSummary && !summaryStripped)) {
+                    put("reasoning", obj(
+                        *listOfNotNull(
+                            thinking.effort?.let { "effort" to dummy },
+                            if (thinking.effort != "none" && !summaryStripped) {
+                                "summary" to dummy
+                            } else null,
+                        ).toTypedArray(),
+                    ))
+                    if (thinking.effort != "none") put("include", arr(dummy))
+                }
+                put("input", arr(obj(
+                    "type" to dummy, "role" to dummy,
+                    "content" to arr(obj("type" to dummy, "text" to dummy)),
+                )))
+                if (tools.isNotEmpty()) put("tools", arr(*tools.map { tool ->
+                    obj(
+                        "type" to dummy, "name" to dummy,
+                        "description" to dummy,
+                        "parameters" to tool.parametersJson,
+                        "strict" to dummy,
+                    )
+                }.toTypedArray()))
+            }
+            ProviderType.OPENAI_COMPAT -> {
+                put("model"); put("stream")
+                if (options.temperature != null) put("temperature")
+                put("max_tokens")
+                if (thinking.effort != null || thinking.budget != null ||
+                    thinking.spec.toggleField != null) {
+                    put("reasoning", obj(
+                        "effort" to dummy, "enabled" to dummy,
+                        "max_tokens" to dummy,
+                    ))
+                }
+                if (options.forceThinkingOff) {
+                    put("chat_template_kwargs", obj("enable_thinking" to dummy))
+                }
+                if (strip < 2 && (meta || supportsKey(config.baseUrl))) {
+                    put("prompt_cache_key")
+                    if (isOpenRouter(config.baseUrl)) put("session_id")
+                    if (!meta && supportsLegacyUserField(config.baseUrl)) put("user")
+                }
+                if (retentionSent(config, options)) {
+                    if (openAiCacheOptionsTtl(
+                            config.type, config.baseUrl, config.model) != null &&
+                        !meta) {
+                        put("prompt_cache_options", obj("ttl" to dummy))
+                    } else {
+                        put("prompt_cache_retention")
+                    }
+                }
+                if (meta && strip < 2) put("safety_identifier")
+                put("stream_options", obj("include_usage" to dummy))
+                put("messages", arr(obj(
+                    "role" to dummy, "content" to dummy,
+                    "tool_calls" to arr(obj(
+                        "id" to dummy, "type" to dummy,
+                        "function" to obj(
+                            "name" to dummy, "arguments" to dummy),
+                    )),
+                    "tool_call_id" to dummy,
+                )))
+                if (tools.isNotEmpty()) put("tools", arr(*tools.map { tool ->
+                    obj(
+                        "type" to dummy,
+                        "function" to obj(
+                            "name" to dummy, "description" to dummy,
+                            "parameters" to tool.parametersJson,
+                        ),
+                    )
+                }.toTypedArray()))
+            }
+            ProviderType.ANTHROPIC -> {
+                put("model"); put("max_tokens"); put("stream")
+                if (options.temperature != null) put("temperature")
+                if (thinking.effort != null || thinking.budget != null) {
+                    put("thinking", obj(
+                        "type" to dummy, "display" to dummy,
+                        "budget_tokens" to dummy,
+                    ))
+                    if (thinking.effort != null) {
+                        put("output_config", obj("effort" to dummy))
+                    }
+                }
+                if (systemPrompt.isNotBlank()) put("system", arr(obj(
+                    "type" to dummy, "text" to dummy,
+                    "cache_control" to obj("type" to dummy, "ttl" to dummy),
+                )))
+                put("messages", arr(obj(
+                    "role" to dummy,
+                    "content" to arr(obj(
+                        "type" to dummy, "text" to dummy,
+                        "source" to obj(
+                            "type" to dummy, "media_type" to dummy,
+                            "data" to dummy),
+                        "cache_control" to obj("type" to dummy, "ttl" to dummy),
+                    )),
+                )))
+                if (tools.isNotEmpty()) put("tools", arr(*tools.map { tool ->
+                    obj(
+                        "name" to dummy, "description" to dummy,
+                        "input_schema" to tool.parametersJson,
+                    )
+                }.toTypedArray()))
+                if (sendsSafetyUserId(config.baseUrl)) {
+                    put("metadata", obj("user_id" to dummy))
+                }
+            }
+            ProviderType.GEMINI -> {
+                if (systemPrompt.isNotBlank()) put("systemInstruction", obj(
+                    "parts" to arr(obj("text" to dummy)),
+                ))
+                put("contents", arr(obj(
+                    "role" to dummy,
+                    "parts" to arr(obj(
+                        "text" to dummy,
+                        "inlineData" to obj("mimeType" to dummy, "data" to dummy),
+                        "functionCall" to obj("name" to dummy, "args" to dummy),
+                        "functionResponse" to obj(
+                            "name" to dummy, "response" to dummy),
+                    )),
+                )))
+                if (tools.isNotEmpty()) put("tools", arr(obj(
+                    "functionDeclarations" to arr(*tools.map { tool ->
+                        obj(
+                            "name" to dummy, "description" to dummy,
+                            "parametersJsonSchema" to tool.parametersJson,
+                        )
+                    }.toTypedArray()),
+                )))
+                put("generationConfig", obj(
+                    *listOfNotNull(
+                        "maxOutputTokens" to dummy,
+                        options.temperature?.let { "temperature" to dummy },
+                        if (thinking.effort != null || thinking.budget != null) {
+                            "thinkingConfig" to obj(
+                                "thinkingLevel" to dummy,
+                                "thinkingBudget" to dummy,
+                                "includeThoughts" to dummy,
+                            )
+                        } else null,
+                    ).toTypedArray(),
+                ))
+            }
+        }
+        val shape = CanonicalRequestOrder.apply(JsonObject(fields))
+        return diagnosticHash(
+            "fieldOrder", config.type.name,
+            CanonicalRequestOrder.orderSignature(shape),
+        )
+    }
+
     fun diagnosticHashes(
         config: ProviderConfig,
         options: RequestOptions,
         systemPrompt: String,
+        tools: List<ToolSchema> = emptyList(),
     ): CacheDiagnostics.RequestHashes {
         val strip = effectiveCacheStrip(config, options)
         val meta = supportsMetaCacheFields(config.type, config.baseUrl)
@@ -548,6 +781,8 @@ internal object PromptCachePolicy {
         return CacheDiagnostics.RequestHashes(
             paramsHash = paramsHash, keyHash = keyHash, stripHash = stripHash,
             safetyHash = safetyHash,
+            fieldOrderHash = fieldOrderHash(config, options, systemPrompt, tools),
+            metadataUserIdHash = metadataUserIdHash(config, options),
         )
     }
 
