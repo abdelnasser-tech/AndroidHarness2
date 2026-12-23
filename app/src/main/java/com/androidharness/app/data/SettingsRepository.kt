@@ -139,8 +139,9 @@ data class AppSettings(
     /**
      * Exact-prefix cache keepalive for recently active large Ember chats.
      * Default on only because policy gates it to exact Meta Ember 1.1,
-     * at least 100k context tokens, a 10 minute interval, 24 pings,
-     * 6 hours, and a 5 cent total cap. Other models never ping.
+     * at least 100k context tokens, a 10 minute base interval that
+     * backs off to 30 minutes after consecutive full hits, 24 pings,
+     * 12 hours, and a 5 cent total cap. Other models never ping.
      */
     val cacheKeepaliveEnabled: Boolean = true,
     val cacheKeepaliveIntervalMinutes: Int = 10,

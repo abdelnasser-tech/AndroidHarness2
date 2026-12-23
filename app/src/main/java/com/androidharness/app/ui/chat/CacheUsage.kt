@@ -117,6 +117,48 @@ internal fun cacheClassLabel(row: UsageEventEntity): String? {
 internal fun cacheExplanationWithPeriod(text: String): String =
     if (text.endsWith(".")) text else "$text."
 
+private fun identityField(identity: String?, name: String): String? =
+    identity?.split(';')?.firstOrNull { it.startsWith("$name=") }
+        ?.substringAfter('=')?.takeIf { it.isNotBlank() }
+
+private val KEEPALIVE_CAP_LABELS = mapOf(
+    "cachedSpendBudget" to "the cached-spend budget",
+    "durationCap" to "the 12h duration cap",
+    "maxPingsCap" to "the max-pings cap",
+    "hardCostCap" to "the hard cost cap",
+    "globalCostCap" to "the global cost cap",
+)
+
+/**
+ * Proven cold-after-idle: identity same and append-only, and the
+ * recorded keepalive stop names the exact cap that ended pinging
+ * before this request. On device: 604 idle minutes, 26 full-hit
+ * pings, budget spent, stop 341 minutes before return, then
+ * 0 of 365,854 cached with every identity field same. That row
+ * headlined "restart/provider switch", which names neither the
+ * idle gap nor the cap and invites blaming the restart. Returns
+ * cap label to stopped-age minutes (null age when unrecorded), or
+ * null when identity or the cap is not proven. A legacy generic
+ * prior stop cannot name its cap retroactively and says so.
+ */
+internal fun coldAfterIdleCap(row: UsageEventEntity): Pair<String, Int?>? {
+    val identity = row.cacheIdentity ?: return null
+    if (identityField(identity, "divergenceClass") != "appendOnly") return null
+    if (identityField(identity, "system") != "same") return null
+    if (identityField(identity, "tools") != "same") return null
+    val cap = identityField(identity, "keepaliveStopCap")
+        ?.let { KEEPALIVE_CAP_LABELS[it] }
+        ?: if (identityField(identity, "keepalivePriorStop") ==
+            "pingDurationOrCostCapReached") {
+            "a keepalive cap (exact cap not recorded by that build)"
+        } else return null
+    val stoppedAge = identityField(identity, "keepaliveStoppedAgeMin")
+        ?.toIntOrNull()?.takeIf { it >= 0 }
+        ?: identityField(identity, "keepaliveLastAgeMin")
+            ?.toIntOrNull()?.takeIf { it >= 0 }
+    return cap to stoppedAge
+}
+
 internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): String? {
     val reason = cacheMissReasonCore(row, force) ?: return null
     val identity = row.cacheIdentity?.takeIf { it.isNotBlank() } ?: return reason
@@ -159,7 +201,20 @@ internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): Str
                 "provider eviction or a local rewrite."
         else -> ""
     }
-    return "$reason$divergence Identity: $identity."
+    val coldAfterIdle = coldAfterIdleCap(row)?.let { (cap, stoppedAge) ->
+        val idle = identityField(identity, "idleMin")?.toIntOrNull()
+            ?.takeIf { it >= 0 }
+        buildString {
+            append(" Cold after idle")
+            if (idle != null) append(" ($idle idle minutes)")
+            append(": identity same and history append-only, and keepalive stopped on ")
+            append(cap)
+            if (stoppedAge != null) append(" $stoppedAge min before this request")
+            append("; provider expiry or eviction during the unpinged gap is ")
+            append("inferred, not proven, and 24h retention is a hint, not a guarantee.")
+        }
+    }.orEmpty()
+    return "$reason$divergence$coldAfterIdle Identity: $identity."
 }
 
 private fun cacheMissReasonCore(row: UsageEventEntity, force: Boolean = false): String? {
@@ -432,6 +487,9 @@ private fun componentPhrase(
             components.any { it != component && it != "none" &&
                 it != "append" && !it.startsWith("append(+") } ->
                 "First request since app restart"
+            row != null && coldAfterIdleCap(row) != null ->
+                "First request since app restart, cold after idle with " +
+                    "identity same and append-only history"
             else ->
                 "First request since app restart with an append-only prefix; " +
                     "the cause is not proven by this row, and provider-side " +
@@ -724,7 +782,17 @@ internal fun cacheProblemKinds(
             // local change; the restart kind would double-count it
             // and invite restart/expiry blame for the cold rebuild.
             component in CacheDiagnostics.FIRST_REQUEST_LABELS ->
-                if ("compaction" !in components) kinds += "restart"
+                if ("compaction" !in components) {
+                    // Proven same identity, append-only, keepalive
+                    // stopped on a named cap during the idle gap:
+                    // headline the cold-after-idle event, not the
+                    // restart that merely revealed it. Provider
+                    // switch, prefix-changed, and no-snapshot rows
+                    // keep the restart kind: identity is not proven
+                    // same there.
+                    kinds += if (component == "firstRequestRestart" &&
+                        coldAfterIdleCap(row) != null) "coldAfterIdle" else "restart"
+                }
             // Fold-shaped history change beside a recorded compaction
             // is the fold itself, not a second problem: the summary
             // head (msg[N](SYSTEM)) replacing the earlier head and
@@ -780,6 +848,7 @@ private val CACHE_PROBLEM_LABELS = mapOf(
     "tools" to "tools change",
     "routing" to "params/routing-key change",
     "restart" to "restart/provider switch",
+    "coldAfterIdle" to "cold after idle",
     "history" to "history change",
     "cold" to "cold cache",
     "drop" to "cached-token drop",

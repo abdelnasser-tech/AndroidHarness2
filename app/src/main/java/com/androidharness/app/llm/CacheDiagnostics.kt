@@ -248,6 +248,8 @@ data class CacheDiagnostics(
             "appVersion", "keepaliveState", "keepalivePings", "keepaliveLastAgeMin",
             "keepaliveLastHit", "keepaliveLastCost", "keepaliveNextMin",
             "keepaliveStop", "keepalivePriorStop", "keepaliveChats", "keepaliveCoveredNow",
+            "keepaliveStopCap", "keepaliveStoppedAgeMin",
+            "keepaliveIntervalMin", "keepaliveFullHitStreak",
             "keepaliveOverdueMin", "keepaliveLastMainAgeMin", "tailEffect",
             "stallKind", "stallMs", "stallRetry", "stallIdentity", "networkKind",
             "responsesDedupe", "msgMutation", "requestClass",
