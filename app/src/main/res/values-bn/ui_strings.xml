@@ -521,6 +521,8 @@
     <string name="ui_edit_message">"বার্তা সম্পাদনা করুন"</string>
     <string name="ui_retry_this_message">"এই বার্তাটি আবার চেষ্টা করবেন?"</string>
     <string name="ui_edit_this_message">"এই বার্তাটি সম্পাদনা করবেন?"</string>
+    <string name="ui_delete_this_message">"Delete this message?"</string>
+    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"এই বার্তার পরে সবকিছু মুছে ফেলা হবে, এবং যেকোন ফাইল পরিবর্তন করা হবে "</string>
     <string name="ui_after_it_will_be_undone_files_are">"এটি পূর্বাবস্থায় ফেরানোর পরে: ফাইলগুলি যেভাবে ছিল সেখানে পুনরুদ্ধার করা হয় "</string>
     <string name="ui_point_the_message_is_then_resent_once">"বিন্দু বার্তাটি একবার রিসেন্ট করা হয়। এটি পূর্বাবস্থায় ফেরানো যাবে না।"</string>

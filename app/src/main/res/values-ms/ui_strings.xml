@@ -521,6 +521,8 @@
     <string name="ui_edit_message">"Edit mesej"</string>
     <string name="ui_retry_this_message">"Cuba semula mesej ini?"</string>
     <string name="ui_edit_this_message">"Edit mesej ini?"</string>
+    <string name="ui_delete_this_message">"Delete this message?"</string>
+    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"Segala-galanya selepas mesej ini akan dipadamkan, dan sebarang perubahan fail dibuat "</string>
     <string name="ui_after_it_will_be_undone_files_are">"selepas ia akan dibuat asal: fail dipulihkan kepada keadaannya pada masa itu "</string>
     <string name="ui_point_the_message_is_then_resent_once">"titik. Mesej itu kemudiannya dihantar semula sekali. Ini tidak boleh dibuat asal."</string>

@@ -521,6 +521,8 @@
     <string name="ui_edit_message">"メッセージを編集"</string>
     <string name="ui_retry_this_message">"このメッセージを再試行しますか？"</string>
     <string name="ui_edit_this_message">"このメッセージを編集しますか？"</string>
+    <string name="ui_delete_this_message">"Delete this message?"</string>
+    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"このメッセージ以降のすべてが削除され、行われたファイル変更も"</string>
     <string name="ui_after_it_will_be_undone_files_are">"その後元に戻されます。ファイルはその時点の状態に復元されます。"</string>
     <string name="ui_point_the_message_is_then_resent_once">"メッセージはその後1回再送されます。この操作は元に戻せません。"</string>

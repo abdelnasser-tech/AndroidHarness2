@@ -521,6 +521,8 @@
     <string name="ui_edit_message">"I-edit ang mensahe"</string>
     <string name="ui_retry_this_message">"Subukang muli ang mensaheng ito?"</string>
     <string name="ui_edit_this_message">"I-edit ang mensaheng ito?"</string>
+    <string name="ui_delete_this_message">"Delete this message?"</string>
+    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"Lahat pagkatapos ng mensaheng ito ay tatanggalin, at anumang mga pagbabago sa file ay gagawin "</string>
     <string name="ui_after_it_will_be_undone_files_are">"pagkatapos na ito ay bawiin: ang mga file ay naibalik sa kung paano sila noon "</string>
     <string name="ui_point_the_message_is_then_resent_once">"punto. Ang mensahe ay muling ipinadala nang isang beses. Hindi na ito maaaring bawiin."</string>

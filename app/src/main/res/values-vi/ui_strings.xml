@@ -521,6 +521,8 @@
     <string name="ui_edit_message">"Chỉnh sửa tin nhắn"</string>
     <string name="ui_retry_this_message">"Thử lại tin nhắn này?"</string>
     <string name="ui_edit_this_message">"Chỉnh sửa tin nhắn này?"</string>
+    <string name="ui_delete_this_message">"Delete this message?"</string>
+    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"Mọi thứ sau tin nhắn này sẽ bị xóa và mọi thay đổi tệp được thực hiện "</string>
     <string name="ui_after_it_will_be_undone_files_are">"sau khi nó được hoàn tác: các tập tin được khôi phục về trạng thái ban đầu "</string>
     <string name="ui_point_the_message_is_then_resent_once">"điểm. Tin nhắn sau đó sẽ được gửi lại một lần. Điều này không thể hoàn tác được."</string>

@@ -2553,6 +2553,34 @@ class ChatViewModel(
         return startRun(newText, replacement = message, retryModel = retryModel, searchDepth = searchDepth)
     }
 
+    /**
+     * Deletes [message] and everything after it, without resending and
+     * without undoing file changes (Undo file changes covers those).
+     * Truncation keeps the cached prefix before the message intact; the
+     * next request appends from that boundary instead of re-billing a
+     * rewritten mid-history prefix. Persisted via truncateFrom, which
+     * also keeps or clears the compaction summary by boundary.
+     */
+    fun deleteFromMessage(message: ChatMessage) {
+        val sid = sessionId ?: return
+        if (_state.value.busy || startingRun || message.role != Role.USER || message.id == null) return
+        if (com.androidharness.app.core.ChatTurnActions
+                .deleteFromPlan(_state.value.messages, message.id) == null &&
+            _state.value.messages.any { it.id == message.id }) return
+        viewModelScope.launch {
+            try {
+                val fs = c.workspace.forSession(sid)
+                c.runManager.withIdleWorkspace(fs) {
+                    check(sessionId == sid && !startingRun)
+                    c.sessions.truncateFrom(sid, message.id)
+                    messageWindowStart.value = c.sessions.messageWindowStart(sid)
+                    _state.update { it.copy(error = null, editDraft = null) }
+                    c.runManager.controls.update(sid) { it.copy(status = "idle", reason = null, completed = true) }
+                }
+            } catch (e: Exception) { _state.update { it.copy(error = e.message) } }
+        }
+    }
+
     /** Answers the latest question again with Deep search, kept as a new answer version; the saved depth is unchanged. */
     fun digDeeper() {
         if (_state.value.busy || !_state.value.conversation.isChat) return

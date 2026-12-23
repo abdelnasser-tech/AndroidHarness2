@@ -521,6 +521,8 @@
     <string name="ui_edit_message">"Editar mensagem"</string>
     <string name="ui_retry_this_message">"Tentar esta mensagem novamente?"</string>
     <string name="ui_edit_this_message">"Editar esta mensagem?"</string>
+    <string name="ui_delete_this_message">"Delete this message?"</string>
+    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"Tudo após esta mensagem será excluído, e quaisquer alterações de arquivo feitas "</string>
     <string name="ui_after_it_will_be_undone_files_are">"depois dela serão desfeitas: os arquivos voltam ao estado em que estavam naquele "</string>
     <string name="ui_point_the_message_is_then_resent_once">"momento. A mensagem é então reenviada uma vez. Isso não pode ser desfeito."</string>
