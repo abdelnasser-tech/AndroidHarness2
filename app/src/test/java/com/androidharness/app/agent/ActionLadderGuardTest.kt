@@ -92,4 +92,96 @@ class ActionLadderGuardTest {
         assertTrue(skill.contains("Reserve approval"))
         assertTrue(skill.contains("loosening shell approval matching"))
     }
+
+    @Test fun approvalKeywordMentionDoesNotExemptReversibleStall() {
+        // Gemini bypass: generic approval-class words beside a prepared
+        // reversible step must not exempt the stall.
+        val issue = ActionLadderGuard.finalIssue(
+            "Phone froze again, fix it",
+            "Script is prepared and ready to deploy to toggle your own component " +
+                "off and back on — note this involves a settings change, so please approve.")
+        assertTrue(issue != null)
+        val destructive = ActionLadderGuard.finalIssue(
+            "Diagnose why it hangs and fix it",
+            "I can clear your own cache now; it is not destructive. Should I?")
+        assertTrue(destructive != null)
+        // A specific approval action that IS the pending step passes.
+        assertEquals(null, ActionLadderGuard.finalIssue(
+            "Phone froze again, fix it",
+            "Next step needs approval: reboot to install the updated module."))
+        assertEquals(null, ActionLadderGuard.finalIssue(
+            "Phone froze again, fix it",
+            "Prepared and ready to deploy: change the battery exemption setting. " +
+                "It needs your approval to run."))
+        assertEquals(ActionLadderGuard.MitigationClass.APPROVAL_REQUIRED,
+            ActionLadderGuard.classifyPending(
+                "needs approval: reboot to install the updated module"))
+        assertEquals(ActionLadderGuard.MitigationClass.REVERSIBLE_SCOPED,
+            ActionLadderGuard.classifyPending(
+                "restart your own keeper; note this involves a settings change"))
+    }
+
+    @Test fun secondStallingDraftIsRepromptedBounded() {
+        val state = SelfAwarenessGuard.TurnState()
+        val stall = "The keeper is dead. I can restart your own keeper now. Should I?"
+        val first = SelfAwarenessGuard.finalReprompt(
+            stall, state, setOf("shell"), "Phone froze again, fix it")
+        assertTrue(first != null && first.contains("second confirmation"))
+        val second = SelfAwarenessGuard.finalReprompt(
+            stall, state, setOf("shell"), "Phone froze again, fix it")
+        assertTrue(second != null && second.contains("Second send-back"))
+        // Bounded: a third identical draft passes rather than looping
+        // and taxing every round.
+        assertEquals(null, SelfAwarenessGuard.finalReprompt(
+            stall, state, setOf("shell"), "Phone froze again, fix it"))
+    }
+
+    @Test fun markdownWrappedStallAndLimitAreOwnVoice() {
+        val fenced = ActionLadderGuard.finalIssue(
+            "Phone froze again, fix it",
+            "```\nI can restart your own keeper now. Should I?\n```")
+        assertTrue(fenced != null)
+        val quoted = ActionLadderGuard.finalIssue(
+            "Phone froze again, fix it",
+            "> I can restart your own keeper now. Should I?")
+        assertTrue(quoted != null)
+        assertTrue(SelfAwarenessGuard.unsupportedLimit(
+            "```\nPython is not installed, so I cannot run the script.\n```",
+            envChecked = false, alternateRouteUsed = false))
+        // Narrow quoted-source exemption still holds.
+        assertFalse(SelfAwarenessGuard.unsupportedLimit(
+            "> Python is not installed, the user said.\nDone.",
+            envChecked = false, alternateRouteUsed = false))
+        assertFalse(SelfAwarenessGuard.unsupportedLimit(
+            "Log shows:\n```\npython not installed\n```\nChecked the alternate route.",
+            envChecked = true, alternateRouteUsed = true))
+        assertFalse(SelfAwarenessGuard.unsupportedLimit(
+            "```bash\npython3 --version\n```\nDone.",
+            envChecked = false, alternateRouteUsed = false))
+    }
+
+    @Test fun alreadyExecutedStepIsNotReprompted() {
+        val executed = listOf(
+            "shell {\"command\":\"restart keeper.sh\"}")
+        assertEquals(null, ActionLadderGuard.finalIssue(
+            "Phone froze again, fix it",
+            "I can restart your own keeper now. Should I?",
+            executedActions = executed))
+        // An unrelated executed call does not exempt the stall.
+        assertTrue(ActionLadderGuard.finalIssue(
+            "Phone froze again, fix it",
+            "I can restart your own keeper now. Should I?",
+            executedActions = listOf("read_file {\"path\":\"notes.md\"}")) != null)
+        // recordEvidence only counts successful calls as executed.
+        val state = SelfAwarenessGuard.TurnState()
+        val call = com.androidharness.app.core.ToolCallData(
+            "c1", "shell", "{\"command\":\"restart keeper.sh\"}")
+        SelfAwarenessGuard.recordEvidence(listOf(call), state, successfulIds = emptySet())
+        assertTrue(state.executedActions.isEmpty())
+        SelfAwarenessGuard.recordEvidence(listOf(call), state, successfulIds = setOf("c1"))
+        assertEquals(1, state.executedActions.size)
+        assertEquals(null, SelfAwarenessGuard.finalReprompt(
+            "I can restart your own keeper now. Should I?",
+            state, setOf("shell"), "Phone froze again, fix it"))
+    }
 }

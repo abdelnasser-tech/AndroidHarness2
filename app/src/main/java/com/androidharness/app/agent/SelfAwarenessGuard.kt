@@ -27,11 +27,13 @@ internal object SelfAwarenessGuard {
         var nextStepUsed = false
         var imageBlocked = false
         var memoryChecked = false
-        var incidentUsed = false
+        var incidentReprompts = 0
         var userAuthorizedUi = false
         var modulePropChecked = false
         var moduleUsed = false
-        var actionLadderUsed = false
+        var actionLadderReprompts = 0
+        /** Successful tool calls this turn, "name arguments", for ladder awareness. */
+        val executedActions = mutableListOf<String>()
     }
 
     fun finalReprompt(
@@ -40,9 +42,15 @@ internal object SelfAwarenessGuard {
         availableTools: Set<String>,
         userRequest: String = "",
     ): String? {
-        if (!state.actionLadderUsed) {
-            ActionLadderGuard.finalIssue(userRequest, text)?.let {
-                state.actionLadderUsed = true
+        // Bounded at two send-backs: a second stalling draft is
+        // reprompted with escalation wording, never silently passed;
+        // the bound caps the false-positive round tax.
+        if (state.actionLadderReprompts < 2) {
+            ActionLadderGuard.finalIssue(
+                userRequest, text, state.executedActions,
+                attempt = state.actionLadderReprompts + 1,
+            )?.let {
+                state.actionLadderReprompts++
                 return it
             }
         }
@@ -50,9 +58,9 @@ internal object SelfAwarenessGuard {
             state.selfUsed = true
             return reprompt()
         }
-        if (!state.incidentUsed) {
-            incidentFinalIssue(text, state.memoryChecked)?.let {
-                state.incidentUsed = true
+        if (state.incidentReprompts < 2) {
+            incidentFinalIssue(text, state.memoryChecked, state.executedActions)?.let {
+                state.incidentReprompts++
                 return it
             }
         }
@@ -123,7 +131,12 @@ internal object SelfAwarenessGuard {
     fun recordEvidence(
         calls: List<com.androidharness.app.core.ToolCallData>,
         state: TurnState,
+        successfulIds: Set<String>? = null,
     ) {
+        // Only successful calls count as executed for the action
+        // ladder; a failed or approval-denied call deployed nothing.
+        calls.filter { successfulIds == null || it.id in successfulIds }
+            .forEach { state.executedActions += it.name + " " + it.argumentsJson }
         if (calls.any { it.name == "env_status" }) state.envChecked = true
         if (calls.any { call ->
                 val args = call.argumentsJson.lowercase()
@@ -144,7 +157,11 @@ internal object SelfAwarenessGuard {
      * same-boot evidence labeling, action-ladder closure, and
      * memory-first routing. Returns a reprompt or null.
      */
-    fun incidentFinalIssue(finalText: String, memoryChecked: Boolean): String? {
+    fun incidentFinalIssue(
+        finalText: String,
+        memoryChecked: Boolean,
+        executedActions: List<String> = emptyList(),
+    ): String? {
         val text = finalText.lowercase()
         val incident = listOf("freeze", "reboot", "panic", "anr", "tombstone", "kernel")
             .any { it in text }
@@ -168,11 +185,13 @@ internal object SelfAwarenessGuard {
             "next step needs approval", "needs your approval to run",
             "waiting for approval to run",
         ).any { it in text }
-        val approvalClass = listOf(
-            "install", "update", "reboot", "destructive", "battery exemption",
-            "settings change", "per-app battery",
-        ).any { it in text }
-        if (preparedOnly && !approvalClass) {
+        // Exemption requires a specific approval-required action that
+        // is actually the pending step; mentioning an approval-class
+        // word ("settings change", "destructive") beside a prepared
+        // reversible step no longer bypasses the ladder. A step that
+        // already executed this turn is not a stall.
+        if (preparedOnly && !ActionLadderGuard.specificApprovalPending(finalText) &&
+            !ActionLadderGuard.alreadyExecuted(finalText, executedActions)) {
             return "\n\nYour previous draft ends at a prepared but undeployed step. Do not send it. " +
                 "Action ladder: if a safe reversible mitigation exists, deploy it now with backup, " +
                 "rollback, and live verification, without waiting for a second confirmation. Ask only " +
@@ -229,15 +248,56 @@ internal object SelfAwarenessGuard {
      * alternate route was actually used; generic limits pass once
      * env_status was checked this turn.
      */
-    /** Own-voice text only: code fences, quoted lines, and hypotheticals are not claims. */
+    private val attributionMarkers = listOf(
+        "user said", "you said", "log shows", "log:", "output:", "output shows",
+        "error:", "error message", "quoted", "quote:", "according to",
+        "example:", "for example", "transcript", "stderr", "stdout",
+    )
+
+    /**
+     * Own-voice text. Code fences and blockquotes are exempt only as
+     * narrow quoted-source material: a language-tagged fence (code,
+     * not a prose conclusion) or a fence/quote attributed to a source
+     * (user, log, output, error) in the surrounding lines. A plain
+     * fence or unattributed quote presenting the model's own
+     * conclusion is own voice — wrapping a stall or limit claim in
+     * markdown does not exempt it.
+     */
     fun ownVoice(finalText: String): String {
+        val lines = finalText.lines()
+        val out = mutableListOf<String>()
         var inFence = false
-        return finalText.lines().filter { line ->
-            if (line.trimStart().startsWith("```")) { inFence = !inFence; false }
-            else if (inFence) false
-            else if (line.trimStart().startsWith(">")) false
-            else true
-        }.joinToString("\n")
+        var fenceExempt = false
+        for ((index, line) in lines.withIndex()) {
+            val trimmed = line.trimStart()
+            if (trimmed.startsWith("```")) {
+                if (!inFence) {
+                    val language = trimmed.removePrefix("```").trim()
+                    val context = (lines.getOrNull(index - 1).orEmpty() + " " +
+                        lines.getOrNull(index + 1).orEmpty()).lowercase()
+                    fenceExempt = language.isNotEmpty() ||
+                        attributionMarkers.any { it in context }
+                    inFence = true
+                } else {
+                    inFence = false
+                    fenceExempt = false
+                }
+                continue
+            }
+            if (inFence) {
+                if (!fenceExempt) out += line
+                continue
+            }
+            if (trimmed.startsWith(">")) {
+                val context = (line + " " + lines.getOrNull(index - 1).orEmpty()).lowercase()
+                if (attributionMarkers.none { it in context }) {
+                    out += trimmed.removePrefix(">").trimStart()
+                }
+                continue
+            }
+            out += line
+        }
+        return out.joinToString("\n")
     }
 
     fun unsupportedLimit(

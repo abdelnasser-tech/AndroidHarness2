@@ -11,6 +11,16 @@ package com.androidharness.app.agent
  * if the harness itself requires an approval card for a call, that card
  * still decides; the model just must not add its own text confirmation
  * gate in front of a reversible scoped step.
+ *
+ * This guard is text-only and post-hoc: it can send a draft back, it
+ * can never grant or execute anything. Destructive framing therefore
+ * cannot bypass tool approval, which lives independently in
+ * AgentEngine's execute path: ShellPolicy denyReason and exact grant
+ * keys with sessionAllowedTools, AppSettingsChangeTool and
+ * AppPluginsTool approval previews in every mode, pkg_install /
+ * AndroidSdkInstallTool InstallApproval, project-config "ask",
+ * plugin-hook PermissionRequest asks, and always-confirmed reminder,
+ * alarm, timer, and automation creation.
  */
 internal object ActionLadderGuard {
     enum class MitigationClass { REVERSIBLE_SCOPED, APPROVAL_REQUIRED, UNKNOWN }
@@ -95,6 +105,82 @@ internal object ActionLadderGuard {
         return MitigationClass.UNKNOWN
     }
 
+    /**
+     * Specific approval-required ACTIONS, not approval-class nouns.
+     * "Settings change", "destructive", or "permission" mentioned in
+     * passing must not exempt a stall: only a named action that is
+     * itself the pending step (install X, reboot, change the battery
+     * exemption setting, delete X) earns the approval gate.
+     */
+    private val specificApprovalAction = listOf(
+        Regex("""\b(install|upgrade|flash|reboot|factory reset|uninstall)\b"""),
+        Regex("""\bupdate\b[^.\n]{0,40}\b(module|app|package|firmware|system)\b"""),
+        Regex("""\b(change|set|grant|revoke|enable|disable)\b[^.\n]{0,50}\b(setting|permission|battery exemption|per-app battery|protection)\b"""),
+        Regex("""\b(delete|wipe|erase|format|clear (app )?data)\b"""),
+        Regex("""\b(send|publish|post|push|merge|spend|pay|purchase|buy)\b"""),
+        Regex("""\brestart (the )?(phone|device)\b"""),
+    )
+
+    fun hasSpecificApprovalAction(text: String): Boolean =
+        specificApprovalAction.any { it.containsMatchIn(text.lowercase()) }
+
+    /**
+     * The pending step named by a stall: the clause after a colon
+     * following the deferral/prepared marker ("needs approval: reboot
+     * to install..."), else the whole scope. Approval keywords outside
+     * that clause do not classify the pending step.
+     */
+    fun pendingClause(scope: String): String {
+        val lower = scope.lowercase()
+        val marker = Regex(
+            """(needs?|requir\w+|waiting for|awaiting|prepared|ready to deploy|next step)""" +
+                """[^:\n]{0,60}:\s*"""
+        ).find(lower)
+        return if (marker != null) scope.substring(marker.range.last + 1) else scope
+    }
+
+    /**
+     * Classify the pending step of a stall. A specific approval action
+     * in the pending clause wins; generic approval-class words
+     * ("settings change", "destructive") never exempt a reversible
+     * pending step.
+     */
+    fun classifyPending(scope: String): MitigationClass {
+        val pending = pendingClause(scope)
+        if (hasSpecificApprovalAction(pending)) return MitigationClass.APPROVAL_REQUIRED
+        if (reversibleScoped.any { it.containsMatchIn(pending.lowercase()) }) {
+            return MitigationClass.REVERSIBLE_SCOPED
+        }
+        return MitigationClass.UNKNOWN
+    }
+
+    /** True when a stall's pending step is a specific approval action. */
+    fun specificApprovalPending(text: String): Boolean =
+        classifyPending(text) == MitigationClass.APPROVAL_REQUIRED
+
+    private val actionObjects = listOf(
+        "keeper", "component", "script", "daemon", "guard", "worker",
+        "cache", "probe", "diagnostic", "env_status",
+    )
+
+    /**
+     * Tool-call awareness: true when a reversible step matching the
+     * stall's named object already executed successfully this turn.
+     * Reprompting then is a false-positive tax (a full extra round).
+     */
+    fun alreadyExecuted(scope: String, executedActions: List<String>): Boolean {
+        if (executedActions.isEmpty()) return false
+        val lower = scope.lowercase()
+        val objects = actionObjects.filter { it in lower }
+        return executedActions.any { action ->
+            val a = action.lowercase()
+            val reversibleCall = classify(a) == MitigationClass.REVERSIBLE_SCOPED ||
+                Regex("""\b(restart|relaunch|clear|flush|toggle|re-?run|run|start|stop)\b""")
+                    .containsMatchIn(a)
+            reversibleCall && (objects.isEmpty() || objects.any { it in a })
+        }
+    }
+
     private val deferral = listOf(
         Regex("""\b(should i|shall i|want me to|would you like me to|do you want me to)\b"""),
         Regex("""\b(needs?|requir\w+|waiting for|awaiting)\b[^.\n]{0,40}\b(approval|confirmation|permission|go-ahead)\b"""),
@@ -110,25 +196,50 @@ internal object ActionLadderGuard {
      * for the fix or diagnosis. Approval-class deferrals, report-only
      * requests, and already-deployed work pass.
      */
-    fun finalIssue(userRequest: String, finalText: String): String? {
+    fun finalIssue(
+        userRequest: String,
+        finalText: String,
+        executedActions: List<String> = emptyList(),
+        attempt: Int = 1,
+    ): String? {
         if (!userAuthorizedFixOrDiagnosis(userRequest)) return null
         val own = SelfAwarenessGuard.ownVoice(finalText)
         if (own.isBlank()) return null
         // Sentence-scoped: the deferral and the reversible action must
         // be in the same sentence, or the action in the sentence right
         // before a bare approval ask ("Restart the keeper. Should I?").
+        // The pending step is classified, not any approval keyword in
+        // the draft: mentioning a settings change beside a reversible
+        // pending step does not exempt the stall.
         val sentences = own.split(Regex("""(?<=[.!?])\s+|\n+"""))
             .map { it.trim() }.filter { it.isNotEmpty() }
         for ((index, sentence) in sentences.withIndex()) {
             val lower = sentence.lowercase()
             if (!deferral.any { it.containsMatchIn(lower) }) continue
             val scope = if (index > 0) sentences[index - 1] + " " + sentence else sentence
-            if (classify(scope) == MitigationClass.REVERSIBLE_SCOPED) return reprompt()
+            val pending = classifyPending(scope)
+            // A prepared step left undeployed with no specific approval
+            // action named is a stall even when the step's class is
+            // unstated: generic approval words do not exempt it.
+            val preparedUnnamed = pending == MitigationClass.UNKNOWN &&
+                Regex("""\b(prepared|ready to deploy|ready to run)\b""").containsMatchIn(lower) &&
+                Regex("""\b(script|mitigation|fix|step|toggle|config)\b""")
+                    .containsMatchIn(scope.lowercase())
+            if (pending != MitigationClass.REVERSIBLE_SCOPED && !preparedUnnamed) continue
+            if (alreadyExecuted(scope, executedActions)) continue
+            return reprompt(attempt)
         }
         return null
     }
 
-    fun reprompt(): String =
+    fun reprompt(attempt: Int = 1): String =
+        (if (attempt >= 2) {
+            "\n\nSecond send-back: your revised draft still stops at a second " +
+                "confirmation for a reversible, scoped mitigation. Deploy it now and " +
+                "verify live, or name the specific approval-required action that is " +
+                "actually the pending step and its exact risk; a generic approval-class " +
+                "mention does not exempt the stall."
+        } else "") +
         "\n\nYour previous draft stops at a second confirmation for a reversible, scoped " +
             "mitigation. Do not send it. The user already asked for the fix or diagnosis: " +
             "that is the authorization. Deploy the reversible scoped step now (restart your " +

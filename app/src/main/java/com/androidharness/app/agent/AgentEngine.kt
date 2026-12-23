@@ -1574,7 +1574,8 @@ class AgentEngine(
                     )
                 }
 
-                SelfAwarenessGuard.recordEvidence(calls, guardState)
+                SelfAwarenessGuard.recordEvidence(calls, guardState,
+                    results.filterValues { it.ok }.keys)
                 if (calls.any { it.name == "todo_write" && results[it.id]?.ok == true }) roundsWithoutTodoUpdate = 0
                 else if (calls.any { it.name != "todo_write" }) roundsWithoutTodoUpdate++
 
