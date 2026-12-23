@@ -744,6 +744,11 @@ class CacheUsageTest {
             cacheClass = "compaction", firstDiff = "compactionWarm")))
         assertEquals(listOf("compaction"), cacheProblemKinds(row(5000, 0).copy(
             cacheClass = "compaction", firstDiff = "compactionColdWarmFailed")))
+        // Zero cached on a problem compaction row is the same miss the
+        // compaction kind already names, not a second cold problem;
+        // legacy unlabeled compaction at zero is likewise one kind.
+        assertEquals(listOf("compaction"), cacheProblemKinds(row(5000, 0).copy(
+            cacheClass = "compaction")))
         // A problem component beside expected compaction still counts.
         assertEquals(listOf("system"), cacheProblemKinds(row(350000, 344995).copy(
             cacheClass = "compaction", firstDiff = "compactionWarm+system[1]")))
