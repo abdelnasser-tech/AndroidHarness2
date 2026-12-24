@@ -1328,6 +1328,8 @@
     <string name="ui_open_release_on_github">"Sürümü GitHub\'de açın →"</string>
     <string name="ui_later">"Daha sonra"</string>
     <string name="ui_update_to">"%1$s\'ye güncelleme"</string>
+    <string name="ui_update_version_line">"Yüklü %1$s · Yeni %2$s"</string>
+    <string name="ui_update_snooze_hint">"Sonra bu sürümü 24 saat gizler; daha yeni bir sürüm yine gösterilir."</string>
     <string name="ui_installing_update">"Güncelleme yükleniyor…"</string>
     <string name="ui_automation">"Otomasyon"</string>
     <string name="ui_run_agent_tasks_on_your_schedule">"Ajan görevlerini kendi programınıza göre çalıştırın"</string>

@@ -357,6 +357,10 @@ class FileToolsTest {
         assertTrue(r1.output.contains("type: file"))
         assertTrue(r1.output.contains("line_count: 2"))
         assertTrue(r1.output.contains("trailing_newline: present"))
+        // The sha256 line is file_restore's expected_sha256 source.
+        val expectedSha = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("line1\nline2\n".toByteArray()).joinToString("") { "%02x".format(it) }
+        assertTrue(r1.output, r1.output.contains("sha256: $expectedSha"))
 
         file("no_nl.txt").writeText("line1\nline2")
         val r2 = run(FileInfoTool(), "path" to "no_nl.txt")
@@ -665,7 +669,7 @@ class FileToolsTest {
         assertTrue(message, message.startsWith("Path does not exist: pass-diag/counts.py"))
         assertTrue(message, message.contains("Closest matches in 'pass-diag/': pass-diag/count.py"))
         assertTrue(message, message.contains("'pass-diag/' contains (2): count.py, report.md"))
-        assertTrue(message, message.contains("file_history with path \"pass-diag/counts.py\""))
+        assertTrue(message, message.contains("file_restore(path=\"pass-diag/counts.py\", version=\"latest\")"))
         assertTrue(message, message.contains("file_restore"))
         assertTrue(message, message.contains("Do not retry the same path"))
     }

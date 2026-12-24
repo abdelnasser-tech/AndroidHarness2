@@ -11,6 +11,7 @@
     <string name="steering_queue_next_step">عامل این‌ها را بعد از مرحلهٔ فعلی می‌خواند.</string>
     <string name="steering_queue_badge">در مرحلهٔ بعد خوانده می‌شود</string>
     <string name="steering_send_menu_label">"انتخاب زمان ارسال"</string>
+    <string name="steering_send_menu_hint">برای انتخاب زمان ارسال، نگه دارید یا روی فلش بزنید</string>
     <string name="steering_send_steer">"راهنمایی پس از این مرحله"</string>
     <string name="steering_send_steer_desc">"پس از پیام یا فراخوان ابزار فعلی خوانده می‌شود"</string>
     <string name="steering_send_after">"ارسال پس از کار"</string>

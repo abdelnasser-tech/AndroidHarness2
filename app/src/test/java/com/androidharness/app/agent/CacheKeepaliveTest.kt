@@ -1202,4 +1202,115 @@ class CacheKeepaliveTest {
         assertTrue(source.contains("keepaliveShouldRearmTransient("))
         assertTrue(source.split("recordGlobalSpend(cost)").size - 1 >= 2)
     }
+
+    @Test
+    fun `foreground recovery never steals a live ping`() {
+        val minute = 60_000L
+        val now = 10_000 * minute
+        // First ping in flight: last main turn was a full
+        // interval ago, which the old stale check aged from, so
+        // any activity resume flipped it to scheduled and
+        // REPLACE-cancelled the running worker.
+        val live = KeepaliveRecord(
+            sessionId = "chat", state = "pinging",
+            lastMainAt = now - 30 * minute, lastPingAt = 0L,
+            pingStartedAt = now - minute,
+        )
+        assertFalse(keepalivePingingStale(live, now))
+        // Later pings: previous ping one interval ago, this one
+        // just started.
+        assertFalse(keepalivePingingStale(
+            live.copy(lastPingAt = now - 30 * minute), now))
+        // Genuinely dead: started past the stale bound, or a
+        // legacy record with no stamp (its process is gone).
+        assertTrue(keepalivePingingStale(
+            live.copy(pingStartedAt = now - 16 * minute), now))
+        assertTrue(keepalivePingingStale(
+            live.copy(pingStartedAt = 0L), now))
+        // Exactly at the bound is still live; a backwards clock
+        // never reads as stale; non-pinging states never stale.
+        assertFalse(keepalivePingingStale(
+            live.copy(pingStartedAt = now - KEEPALIVE_PING_STALE_MS), now))
+        assertFalse(keepalivePingingStale(
+            live.copy(pingStartedAt = now + minute), now))
+        assertFalse(keepalivePingingStale(
+            live.copy(state = "scheduled", pingStartedAt = 0L), now))
+        // The stamp round-trips; legacy JSON defaults to 0.
+        assertEquals(now - minute,
+            KeepaliveRecord.fromJson(live.toJson())!!.pingStartedAt)
+        val legacy = live.toJson().apply { remove("pingStartedAt") }
+        assertEquals(0L, KeepaliveRecord.fromJson(legacy)!!.pingStartedAt)
+        // Cancelling clears the stamp with the state.
+        assertEquals(0L, keepaliveAfterCancel(live, "new user turn", now)
+            .pingStartedAt)
+    }
+
+    @Test
+    fun `foreground rearm anchors to last warm activity`() {
+        val minute = 60_000L
+        val now = 10_000 * minute
+        // Stop landed right after a successful ping (global cap,
+        // toggle off/on): re-arm waits out the interval from
+        // that ping instead of firing an immediate extra ping.
+        val justPinged = KeepaliveRecord(
+            sessionId = "chat", state = "stopped",
+            lastMainAt = now - 120 * minute,
+            lastPingAt = now - 5 * minute,
+            currentIntervalMinutes = 30,
+            detail = "global keepalive cost cap reached",
+        )
+        assertEquals(now + 25 * minute,
+            keepaliveRearmNextPingAt(justPinged, now))
+        // Failure at its due time: anchor already past, retry now.
+        assertEquals(now, keepaliveRearmNextPingAt(
+            justPinged.copy(lastPingAt = now - 31 * minute), now))
+        // No ping yet: anchor is the last main turn; unset
+        // interval falls back to the start interval.
+        assertEquals(now + 15 * minute, keepaliveRearmNextPingAt(
+            justPinged.copy(
+                lastMainAt = now - 10 * minute, lastPingAt = 0L,
+                currentIntervalMinutes = 0), now))
+    }
+
+    @Test
+    fun `foreground recovery is throttled and detail rewrite idempotent`() {
+        val now = 1_000_000_000L
+        // Process start and first return after a long gap run.
+        assertTrue(keepaliveForegroundRecoverDue(0L, now))
+        assertTrue(keepaliveForegroundRecoverDue(
+            now - KEEPALIVE_FOREGROUND_RECOVER_MIN_INTERVAL_MS, now))
+        // Resume churn inside the window is skipped; a backwards
+        // clock never blocks recovery.
+        assertFalse(keepaliveForegroundRecoverDue(now - 1_000L, now))
+        assertTrue(keepaliveForegroundRecoverDue(now + 1_000L, now))
+        // Overdue detail: generic note lands once, specific
+        // re-arm/global-cap reasons survive it.
+        assertTrue(keepaliveShouldMarkRecoveredOnForeground(
+            "waiting for idle interval"))
+        assertFalse(keepaliveShouldMarkRecoveredOnForeground(
+            "recovered on foreground; background work cannot run while force-stopped"))
+        assertFalse(keepaliveShouldMarkRecoveredOnForeground(
+            "rearmed immediately after app update"))
+        assertFalse(keepaliveShouldMarkRecoveredOnForeground(
+            "rearmed after transient stop: ping failed"))
+        assertFalse(keepaliveShouldMarkRecoveredOnForeground(
+            "global keepalive cost cap reached; rechecking when the spend window slides"))
+        // Source pins (manager is Android-bound): the ping
+        // stamps its start, recovery consults the stale/throttle
+        // helpers, and the transient sweep is single-flight.
+        val source = java.io.File(
+            "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt")
+            .takeIf { it.isFile }?.readText()
+            ?: java.io.File(
+                "app/src/main/java/com/androidharness/app/agent/CacheKeepalive.kt")
+                .readText()
+        assertTrue(source.contains("pingStartedAt = System.currentTimeMillis()"))
+        assertTrue(source.contains("keepalivePingingStale(record, now)"))
+        assertTrue(source.contains(
+            "keepaliveForegroundRecoverDue(lastForegroundRecoverAt, now)"))
+        assertTrue(source.contains(
+            "transientSweepInFlight.compareAndSet(false, true)"))
+        assertFalse(source.contains(
+            "now - maxOf(record.lastPingAt, record.lastMainAt) > 15"))
+    }
 }

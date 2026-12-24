@@ -887,6 +887,12 @@ private fun ChatScreenContent(
                 activeProviderManagerTarget = target
                 activeModelPickerTarget = null
             },
+            // After user_blocked the picker must not offer the
+            // restricted provider back: any model on it re-enters
+            // the append/resume gate loop.
+            excludeProviderId = PausedReason.restrictedProviderId(
+                state.taskControl.reason,
+                state.taskControl.provider?.id, state.activeProviderId),
         )
     }
     if (showFallbacks) com.androidharness.app.ui.settings.FallbackEditorSheet(
@@ -3087,7 +3093,11 @@ private fun ChatScreenContent(
                     com.androidharness.app.ui.chat.components.GoalProgressPill(goal, running = state.busy,
                         onClick = { viewModel.openGoalSheet() }, stalled = goalStalled, onResume = { viewModel.resumeGoal() })
                 }
-                if (!suggestionsOpen) MessageQueueCard(
+                // The queue card stays mounted while the "/" or "@" menu is
+                // open: hiding it made the composer jump and took edit /
+                // move / send-now away mid-draft. The menu overlays the
+                // chat above it, so the two never overlap.
+                MessageQueueCard(
                     queue = state.taskControl.queue,
                     onEdit = viewModel::editQueued, onMove = viewModel::moveQueued,
                     onSendNow = viewModel::sendQueuedNow,

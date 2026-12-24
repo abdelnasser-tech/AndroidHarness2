@@ -1615,4 +1615,5 @@
     <string name="chat_policy_user_blocked_hint">Ce fournisseur a restreint la clé API après des violations répétées de la politique. Compacter ou reprendre ici le contacterait à nouveau et peut aggraver la situation. Changez de fournisseur ou attendez la levée de la restriction. Votre brouillon est conservé.</string>
     <string name="chat_policy_switch_provider">Changer de fournisseur</string>
     <string name="chat_policy_no_tool_result">Aucun résultat d’outil à supprimer. Compactez la discussion ou changez de modèle/fournisseur.</string>
+    <string name="chat_policy_picker_restricted_hidden">%1$s est masqué ici : sa clé API est restreinte après des violations répétées de la politique, ses modèles ne peuvent donc pas être utilisés dans cette discussion. Choisissez un modèle d’un autre fournisseur.</string>
 </resources>

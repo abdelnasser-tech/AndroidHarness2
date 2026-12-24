@@ -1328,6 +1328,8 @@
     <string name="ui_open_release_on_github">"GitHub এ খোলা রিলিজ →"</string>
     <string name="ui_later">"পরে"</string>
     <string name="ui_update_to">"%1$s-এ আপডেট করুন"</string>
+    <string name="ui_update_version_line">"ইনস্টল করা %1$s · নতুন %2$s"</string>
+    <string name="ui_update_snooze_hint">"পরে এই সংস্করণটি 24 ঘণ্টা লুকিয়ে রাখবে; নতুন রিলিজ তবুও দেখাবে।"</string>
     <string name="ui_installing_update">"আপডেট ইনস্টল করা হচ্ছে..."</string>
     <string name="ui_automation">"অটোমেশন"</string>
     <string name="ui_run_agent_tasks_on_your_schedule">"আপনার সময়সূচী এজেন্ট কাজ চালান"</string>

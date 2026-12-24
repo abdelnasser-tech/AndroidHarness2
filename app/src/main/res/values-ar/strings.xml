@@ -1654,4 +1654,5 @@
     <string name="chat_policy_user_blocked_hint">قيّد هذا المزوّد مفتاح API بعد مخالفات متكررة للسياسة. الضغط أو الاستئناف هنا سيتصل به مجددًا وقد يزيد الأمر سوءًا. بدّل المزوّد أو انتظر رفع القيد. مسودتك محفوظة.</string>
     <string name="chat_policy_switch_provider">بدّل المزوّد</string>
     <string name="chat_policy_no_tool_result">لا توجد نتيجة أداة لحذفها. اضغط المحادثة أو بدّل النموذج/المزوّد بدلًا من ذلك.</string>
+    <string name="chat_policy_picker_restricted_hidden">%1$s مخفي هنا: تم تقييد مفتاح API الخاص به بعد انتهاكات متكررة للسياسة، لذا لا يمكن استخدام نماذجه في هذه المحادثة. اختر نموذجًا من مزوّد آخر.</string>
 </resources>

@@ -213,7 +213,8 @@ internal object MissingPath {
         if (recoverable) {
             sb.append(
                 " If this file existed earlier in the chat it may have been deleted or moved: " +
-                    "call file_history with path \"$path\" to list saved versions, then file_restore to recover it. " +
+                    "recover it now with file_restore(path=\"$path\", version=\"latest\"), or call file_history " +
+                    "with that path to choose an older version. " +
                     "Otherwise use a path from the listing above or create the file first.",
             )
         } else {
@@ -568,10 +569,37 @@ private fun finished(scan: StreamScan, sizeTruncated: Boolean = false): FileLine
     )
 }
 
+/**
+ * SHA-256 of a regular file for file_restore's expected_sha256, which
+ * previously had no in-tool source: the model was told to "inspect it
+ * first and supply its exact current SHA-256" but file_info never
+ * reported one, so overwriting via restore needed shell sha256sum.
+ * Capped at the 32 MiB restore limit; null when over it or unreadable.
+ */
+internal fun fileInfoSha256(node: FsNode): String? {
+    if (!node.isFile || node.length > 32L * 1024 * 1024) return null
+    return runCatching {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        var total = 0L
+        val input = node.openInputStream() ?: return null
+        input.use {
+            val buffer = ByteArray(8192)
+            while (true) {
+                val n = it.read(buffer)
+                if (n < 0) break
+                total += n
+                if (total > 32L * 1024 * 1024) return null
+                digest.update(buffer, 0, n)
+            }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+    }.getOrNull()
+}
+
 class FileInfoTool : Tool {
     override val name = "file_info"
     override val description =
-        "Inspect file or directory metadata: size in bytes, line count, and trailing newline status."
+        "Inspect file or directory metadata: size in bytes, line count, trailing newline status, and for files up to 32 MiB the sha256 (pass it as file_restore expected_sha256 to overwrite safely)."
     override val parametersSchema = Schema.obj(
         mapOf("path" to Schema.string("Path relative to the workspace root.")),
         required = listOf("path"),
@@ -600,6 +628,11 @@ class FileInfoTool : Tool {
                     sb.append("permissions_note: Shared/document storage does not provide normal Unix chmod protection; store private credentials in app-private storage.\n")
                 }
                 if (node.isFile) {
+                    val sha = fileInfoSha256(node)
+                    if (sha != null) sb.append("sha256: ").append(sha).append('\n')
+                    else if (node.length > 32L * 1024 * 1024) {
+                        sb.append("sha256: (omitted: file exceeds the 32 MiB file_restore limit)\n")
+                    }
                     val info = inspectFileInfo(node)
                     if (info.isEmpty) {
                         sb.append("is_empty: true\n")

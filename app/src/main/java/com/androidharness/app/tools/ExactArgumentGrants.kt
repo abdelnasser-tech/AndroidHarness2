@@ -50,9 +50,15 @@ internal object ExactArgumentGrants {
         // name-only would be a standing grant for any arguments.
         tool in exactTools || tool.startsWith("mcp__") || tool.startsWith("jadx_")
 
-    fun grantKey(tool: String, args: JsonObject): String {
+    fun grantKey(tool: String, args: JsonObject, binding: String? = null): String {
         val canonical = buildString {
             append(tool).append('\n')
+            // Endpoint/config identity for dynamic tools (MCP): the same
+            // server+tool name reconfigured to a different endpoint is a
+            // different approval. Null keeps legacy canonical bytes, so
+            // non-MCP exact keys are unchanged; bound MCP keys differ from
+            // every pre-binding key, which therefore never match again.
+            if (binding != null) append("binding:").append(binding).append('\n')
             appendCanonical(args)
         }
         val digest = MessageDigest.getInstance("SHA-256")

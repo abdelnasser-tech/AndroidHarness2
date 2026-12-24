@@ -11,6 +11,7 @@
     <string name="steering_queue_next_step">"এজেন্ট তার বর্তমান পদক্ষেপের পরে এগুলি পড়ে।"</string>
     <string name="steering_queue_badge">"পরবর্তী ধাপে পড়ুন"</string>
     <string name="steering_send_menu_label">"কখন পাঠাবেন বেছে নিন"</string>
+    <string name="steering_send_menu_hint">কখন পাঠাবেন বেছে নিতে চেপে ধরে রাখুন, অথবা শেভরনে ট্যাপ করুন</string>
     <string name="steering_send_steer">"এই ধাপের পরে পথ দেখান"</string>
     <string name="steering_send_steer_desc">"বর্তমান বার্তা বা টুল কলের পরে পড়া হবে"</string>
     <string name="steering_send_after">"কাজের পরে পাঠান"</string>

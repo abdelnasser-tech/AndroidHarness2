@@ -5,8 +5,7 @@ import com.androidharness.app.data.env.LinuxEnvironmentManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.JsonPrimitive
 
 class ShellBackgroundTool(
     private val store: BgProcessStore,
@@ -31,10 +30,11 @@ class ShellBackgroundTool(
 
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult =
         withContext(Dispatchers.IO) {
-            val rawCommand = args["command"]?.jsonPrimitive?.content
+            val rawCommand = bgStringArg(args, "command")
                 ?: throw ToolFailure("Missing required argument: command")
+            if (rawCommand.isBlank()) throw ToolFailure("command must not be blank")
             val remote = ctx.workspace as? com.androidharness.app.workspace.SshFs
-            validateShellAccess(args["access"]?.jsonPrimitive?.content, remote != null)
+            validateShellAccess(bgStringArg(args, "access"), remote != null)
             if (remote != null) {
                 val deny = if (ctx.sandboxOff) null else ShellPolicy.denyReason(rawCommand, java.io.File(remote.root), java.io.File(remote.root))
                 if (deny != null) return@withContext ToolResult(false, deny)
@@ -91,67 +91,93 @@ class BgListTool(
     override val name = "bg_list"
     override val description =
         "List background jobs owned by this chat by default. Use scope=workspace or scope=all to inspect earlier or other chats before starting another server. " +
-        "Pass id to inspect one job. Pass wait_seconds (up to 300) to block until the job (or every in-scope running job) finishes or the wait expires, then return its final status and log tail in this one call; use that instead of polling or sleeping. " +
-        "Includes working directories, ownership and previous-app-session labels."
+        "Pass id to inspect one job regardless of scope or owner. Pass wait_seconds (up to 300) to block until the job (or every in-scope running job) finishes or the wait expires, then return its final status and log tail in this one call; use that instead of polling or sleeping. " +
+        "Jobs whose backend is disconnected (status unknown) are not waited on. Includes working directories, ownership and previous-app-session labels."
     override val parametersSchema = Schema.obj(mapOf(
         "scope" to Schema.string("chat (default), workspace, or all. Older jobs without chat ownership are shown only in workspace/all."),
         "id" to Schema.integer("Only this background process id."),
         "wait_seconds" to Schema.integer("Block up to this many seconds (0-300, default 0) until the job finishes. Returns early on exit."),
-        "log_tail_chars" to Schema.integer("Log tail chars per job (default 4000, max 20000). Raise instead of re-running when the tail was cut."),
+        "log_tail_chars" to Schema.integer("Log tail chars per job (default 4000, max 20000, 0 = status only). Listing many jobs shares a 24000-char total log budget, newest first; pass id for one job's full tail. Raise instead of re-running when the tail was cut."),
     ))
     override val isReadOnly = true
 
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult =
         withContext(Dispatchers.IO) {
-            val id = args["id"]?.jsonPrimitive?.intOrNull
-            val waitSeconds = (args["wait_seconds"]?.jsonPrimitive?.intOrNull ?: 0).coerceIn(0, 300)
+            // Garbage-typed args must fail loudly: silently treating
+            // id="5" as "no id" listed every job and waited on all of them.
+            val id = bgIntArg(args, "id")
+            val requestedWait = bgIntArg(args, "wait_seconds")
+            val waitSeconds = (requestedWait ?: 0).coerceIn(0, 300)
+            val requestedTail = bgIntArg(args, "log_tail_chars")
+            val logTailChars = (requestedTail ?: 4000).coerceIn(0, 20_000)
+            val clampNotes = listOfNotNull(
+                requestedWait?.takeIf { it !in 0..300 }
+                    ?.let { "[note: wait_seconds=$it clamped to $waitSeconds]\n" },
+                requestedTail?.takeIf { it !in 0..20_000 }
+                    ?.let { "[note: log_tail_chars=$it clamped to $logTailChars]\n" },
+            ).joinToString("")
             (ctx.workspace as? com.androidharness.app.workspace.SshFs)?.let {
-                return@withContext com.androidharness.app.workspace.SshJobs.list(it, id, waitSeconds)
+                val remote = com.androidharness.app.workspace.SshJobs.list(it, id, waitSeconds, logTailChars)
+                return@withContext if (clampNotes.isEmpty()) remote
+                    else remote.copy(output = clampNotes + remote.output)
             }
-            val scope = args["scope"]?.jsonPrimitive?.content ?: "chat"
-            require(scope in setOf("chat", "workspace", "all")) { "scope must be chat, workspace or all" }
+            val scope = bgStringArg(args, "scope")?.trim()?.lowercase() ?: "chat"
+            if (scope !in setOf("chat", "workspace", "all")) {
+                throw ToolFailure("scope must be chat, workspace or all")
+            }
             val startedWait = System.currentTimeMillis()
             if (waitSeconds > 0) {
                 // One blocking wait instead of a poll per model round.
                 // Cancellable delay, no lock held: steer/stop still work.
+                // Unverified jobs (backend disconnected) are not waitable:
+                // their liveness is unknown, so waiting the full budget
+                // and then claiming "still running" was a false report.
                 val deadline = startedWait + waitSeconds * 1000L
                 while (System.currentTimeMillis() < deadline) {
                     val running = store.listForDisplay().any { (entry, alive) ->
-                        alive && (if (id != null) entry.id == id
-                            else backgroundJobMatches(entry, scope, ctx))
+                        bgWaitable(entry, alive) && bgListMatches(entry, scope, ctx, id)
                     }
                     if (!running) break
                     kotlinx.coroutines.delay(minOf(2_000L, (deadline - System.currentTimeMillis()).coerceAtLeast(1L)))
                 }
             }
             val all = store.listForDisplay()
-            val inScope = all.filter { (entry, _) ->
-                (id == null || entry.id == id) && backgroundJobMatches(entry, scope, ctx)
-            }
+            val inScope = all.filter { (entry, _) -> bgListMatches(entry, scope, ctx, id) }
             // Jobs that finished before this app session started can't hold a port or be killed;
             // listing each with its log only crowds the answer. scope=all still shows them.
             val (stale, entries) = inScope.partition { (e, alive) ->
                 scope != "all" && id == null && !alive && e.termination != "unverified" && e.startedAt < store.bootAt
             }
             val hidden = if (id != null) 0 else all.size - inScope.size
-            if (entries.isEmpty() && hidden == 0 && stale.isEmpty()) {
-                return@withContext ToolResult(true,
-                    if (id != null) "No background process with id $id in this scope."
-                    else "No tracked background jobs.")
-            }
-            val sb = StringBuilder()
+            val sb = StringBuilder(clampNotes)
             if (waitSeconds > 0) {
                 val waited = (System.currentTimeMillis() - startedWait) / 1000
-                val stillRunning = entries.any { it.second }
-                sb.append("[waited ${waited}s; ")
-                    .append(if (stillRunning) "still running, wait again with bg_list wait_seconds instead of polling" else "finished")
-                    .append("]\n")
+                val stillRunning = entries.any { (e, alive) -> bgWaitable(e, alive) }
+                val unknown = entries.any { it.first.termination == "unverified" }
+                sb.append("[waited ${waited}s; ").append(when {
+                    entries.isEmpty() && stale.isEmpty() -> "no matching job"
+                    stillRunning -> "still running, wait again with bg_list wait_seconds instead of polling"
+                    unknown -> "status unknown (backend disconnected); reconnect it instead of waiting again"
+                    else -> "finished"
+                }).append("]\n")
+            }
+            if (entries.isEmpty() && hidden == 0 && stale.isEmpty()) {
+                sb.append(if (id != null) "No background process with id $id."
+                    else "No tracked background jobs.")
+                return@withContext ToolResult(true, sb.toString().trimEnd())
             }
             if (entries.isEmpty()) sb.append("No running or current jobs in this scope.\n")
             if (stale.isNotEmpty()) sb.append("${stale.size} job(s) that finished in earlier app sessions are not shown; use scope=all to list them.\n")
             if (hidden > 0) sb.append("$hidden job(s) outside this scope; use scope=workspace or scope=all to inspect possible port conflicts.\n")
-            entries.forEach { (e, alive) ->
-                val uptime = ((e.finishedAt ?: System.currentTimeMillis()) - e.startedAt) / 1000
+            // Aggregate log budget: 100 retained jobs x 20000 chars was a
+            // 2M-char tool result. Newest jobs keep their full tail first.
+            val tailAllocations = bgLogTailAllocations(logTailChars, entries.size)
+            if (tailAllocations.any { it < logTailChars }) {
+                sb.append("[log tails trimmed to a $BG_LIST_LOG_BUDGET-char total, newest first; pass id=<id> for one job's full tail]\n")
+            }
+            entries.forEachIndexed { index, (e, alive) ->
+                val uptime = (((e.finishedAt ?: System.currentTimeMillis()) - e.startedAt) / 1000)
+                    .coerceAtLeast(0)
                 sb.append("[${e.id}] ")
                     .append(if (e.termination == "unverified") "status unknown (reconnect ${e.source.lowercase()})"
                         else if (alive) "running" else "${e.termination ?: "exited"} (exit ${e.exitCode?.toString() ?: "unknown"})")
@@ -165,8 +191,17 @@ class BgListTool(
                     e.ownerSessionId == ctx.sessionId -> "this chat"
                     else -> "another chat (${e.ownerSessionId})"
                 }).append('\n')
-                val log = store.tail(e, (args["log_tail_chars"]?.jsonPrimitive?.intOrNull ?: 4000).coerceIn(200, 20_000))
-                if (log.isNotBlank()) sb.append(log.trimEnd()).append('\n')
+                // An unbounded dev-server log fills storage silently; surface
+                // its size once it is large enough to matter.
+                val logBytes = runCatching { store.logFileFor(e).length() }.getOrDefault(0L)
+                if (logBytes > 1_000_000L) {
+                    sb.append("  log: ${e.logPath} (${logBytes / 1_000_000} MB${if (alive) ", growing while it runs" else ""})\n")
+                }
+                val allocation = tailAllocations[index]
+                if (allocation > 0) {
+                    val log = store.tail(e, allocation)
+                    if (log.isNotBlank()) sb.append(log.trimEnd()).append('\n')
+                }
             }
             ToolResult(true, sb.toString().trimEnd())
         }
@@ -185,16 +220,22 @@ class BgKillTool(
 
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult =
         withContext(Dispatchers.IO) {
-            val id = args["id"]?.jsonPrimitive?.intOrNull
+            val id = bgIntArg(args, "id")
                 ?: throw ToolFailure("Missing required argument: id")
             (ctx.workspace as? com.androidharness.app.workspace.SshFs)?.let {
                 return@withContext com.androidharness.app.workspace.SshJobs.stop(it, id)
             }
-            val entry = store.list().firstOrNull { it.first.id == id }?.first
-            if (entry == null) ToolResult(false, "No background process with id $id.")
-            else if (entry.finishedAt != null) ToolResult(true, "Background process $id already ${entry.termination ?: "exited"} (exit ${entry.exitCode?.toString() ?: "unknown"}).")
-            else if (store.kill(id)) ToolResult(true, "Killed background process $id.")
-            else ToolResult(false, "Failed to kill process $id.")
+            // listForDisplay, not list(): list() throws on an unverified
+            // privileged job instead of reporting that it needs reconnecting.
+            val entry = store.listForDisplay().firstOrNull { it.first.id == id }?.first
+            when {
+                entry == null -> ToolResult(false, "No background process with id $id.")
+                entry.termination == "unverified" -> ToolResult(false,
+                    "Cannot kill background process $id: its ${entry.source.lowercase()} backend is disconnected, so its status is unknown. Reconnect it, then retry bg_kill.")
+                entry.finishedAt != null -> ToolResult(true, "Background process $id already ${entry.termination ?: "exited"} (exit ${entry.exitCode?.toString() ?: "unknown"}).")
+                store.kill(id) -> ToolResult(true, "Killed background process $id.")
+                else -> ToolResult(false, "Failed to kill process $id; it may still be running. Check bg_list id=$id.")
+            }
         }
 }
 
@@ -204,4 +245,52 @@ internal fun backgroundJobMatches(entry: com.androidharness.app.data.BgProcessEn
         java.io.File(entry.cwd).canonicalFile.toPath().startsWith(root.canonicalFile.toPath())
     } == true
     else -> ctx.sessionId != null && entry.ownerSessionId == ctx.sessionId
+}
+
+/** An explicit id inspects that one job regardless of scope or owner. */
+internal fun bgListMatches(
+    entry: com.androidharness.app.data.BgProcessEntry, scope: String, ctx: ToolContext, id: Int?,
+): Boolean = if (id != null) entry.id == id else backgroundJobMatches(entry, scope, ctx)
+
+/** Only a verified-live job is worth blocking a wait on. */
+internal fun bgWaitable(entry: com.androidharness.app.data.BgProcessEntry, alive: Boolean): Boolean =
+    alive && entry.termination != "unverified"
+
+internal const val BG_LIST_LOG_BUDGET = 24_000
+
+/**
+ * Per-job log-tail allocations in display order, sharing one aggregate
+ * budget newest-first so the most recent jobs keep their full tail.
+ */
+internal fun bgLogTailAllocations(requestedPerJob: Int, entryCount: Int): List<Int> {
+    if (entryCount <= 0) return emptyList()
+    val perJob = requestedPerJob.coerceIn(0, 20_000)
+    var remaining = BG_LIST_LOG_BUDGET
+    val newestFirst = List(entryCount) {
+        val allocation = minOf(perJob, remaining)
+        remaining -= allocation
+        allocation
+    }
+    return newestFirst.reversed()
+}
+
+/**
+ * Integer tool argument that also accepts a numeric string (a common
+ * model slip) and rejects anything else loudly instead of treating it
+ * as absent.
+ */
+internal fun bgIntArg(args: JsonObject, name: String): Int? {
+    val element = args[name] ?: return null
+    val primitive = element as? JsonPrimitive
+        ?: throw ToolFailure("$name must be an integer")
+    return primitive.content.trim().toIntOrNull()
+        ?: throw ToolFailure("$name must be an integer, got: ${primitive.content.take(40)}")
+}
+
+/** String tool argument; a non-string JSON value is an error, not a coercion. */
+internal fun bgStringArg(args: JsonObject, name: String): String? {
+    val element = args[name] ?: return null
+    val primitive = element as? JsonPrimitive
+    if (primitive == null || !primitive.isString) throw ToolFailure("$name must be a string")
+    return primitive.content
 }

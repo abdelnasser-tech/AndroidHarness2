@@ -1628,4 +1628,5 @@
     <string name="chat_policy_user_blocked_hint">This provider restricted the API key after repeated policy violations. Compacting or resuming here would contact it again and can make it worse. Switch provider, or wait for the restriction to lift. Your draft is kept.</string>
     <string name="chat_policy_switch_provider">Switch provider</string>
     <string name="chat_policy_no_tool_result">No tool result left to drop. Compact the chat or switch model/provider instead.</string>
+    <string name="chat_policy_picker_restricted_hidden">%1$s is hidden here: its API key is restricted after repeated policy violations, so its models cannot be used in this chat. Choose a model from another provider.</string>
 </resources>

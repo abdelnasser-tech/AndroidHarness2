@@ -135,9 +135,9 @@ internal fun deterministicToolFailureHint(result: ToolResult): String? {
                 "1) list_dir(path=\"$parent\") to see the actual names (typo, case, or moved file). " +
                 (if (base != null) "2) search_files(pattern=\"**/$base\") if it may have moved or been renamed. " else
                     "2) search_files for the file name if it may have moved or been renamed. ") +
-                "3) If the file was deleted or existed earlier in this chat, the correct tools are " +
-                "file_history(path=\"<path>\") to list saved versions, then file_restore(path=\"<path>\", " +
-                "version=\"<id from file_history>\") to recover it — not file_info/read_file on the missing path. " +
+                "3) If the file was deleted or existed earlier in this chat, recover it now with " +
+                "file_restore(path=\"<path>\", version=\"latest\") for the newest restorable version, or " +
+                "file_history(path=\"<path>\") first to choose an older one — not file_info/read_file on the missing path. " +
                 "4) If it is supposed to be new, create it (create_dir for a directory, write_file for a file). " +
                 "Then retry the corrected call once the state has actually changed."
         }

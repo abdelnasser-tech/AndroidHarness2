@@ -11,6 +11,7 @@
     <string name="steering_queue_next_step">"L\'agent les lit après son étape en cours."</string>
     <string name="steering_queue_badge">"Lire à l\'étape suivante"</string>
     <string name="steering_send_menu_label">"Choisir quand envoyer"</string>
+    <string name="steering_send_menu_hint">Maintenir, ou toucher le chevron, pour choisir quand envoyer</string>
     <string name="steering_send_steer">"Orienter après cette étape"</string>
     <string name="steering_send_steer_desc">"Lu après le message ou l\'appel d\'outil en cours"</string>
     <string name="steering_send_after">"Envoyer après la tâche"</string>

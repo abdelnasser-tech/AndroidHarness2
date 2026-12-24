@@ -11,6 +11,7 @@
     <string name="steering_queue_next_step">නියෝජිතයා වත්මන් පියවරෙන් පසු මේවා කියවයි.</string>
     <string name="steering_queue_badge">"ඊළඟ පියවරේදී කියවේ"</string>
     <string name="steering_send_menu_label">"යැවීමේ වේලාව තෝරන්න"</string>
+    <string name="steering_send_menu_hint">යැවීමේ වේලාව තෝරන්න ඔබාගෙන සිටින්න, නැතහොත් චෙව්රනය තට්ටු කරන්න</string>
     <string name="steering_send_steer">"මෙම පියවරෙන් පසු මඟ පෙන්වන්න"</string>
     <string name="steering_send_steer_desc">"වර්තමාන පණිවිඩය හෝ මෙවලම් ඇමතුමෙන් පසු කියවේ"</string>
     <string name="steering_send_after">"කාර්යයෙන් පසු යවන්න"</string>

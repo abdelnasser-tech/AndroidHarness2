@@ -1328,6 +1328,8 @@
     <string name="ui_open_release_on_github">"เปิดวางจำหน่ายบน GitHub →"</string>
     <string name="ui_later">"ต่อมา"</string>
     <string name="ui_update_to">"อัพเดตเป็น %1$s"</string>
+    <string name="ui_update_version_line">"ติดตั้งแล้ว %1$s · ใหม่ %2$s"</string>
+    <string name="ui_update_snooze_hint">"ภายหลังจะซ่อนเวอร์ชันนี้ไว้ 24 ชั่วโมง เวอร์ชันที่ใหม่กว่ายังคงแสดง"</string>
     <string name="ui_installing_update">"กำลังติดตั้งการอัปเดต..."</string>
     <string name="ui_automation">"ระบบอัตโนมัติ"</string>
     <string name="ui_run_agent_tasks_on_your_schedule">"รันงานเอเจนต์ตามกำหนดเวลาของคุณ"</string>

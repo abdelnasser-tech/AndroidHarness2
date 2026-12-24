@@ -43,13 +43,19 @@ object ModelsDev {
     /** Refresh daily so model-specific reasoning vocabularies do not linger for a week. */
     private const val STALE_MS = 24L * 60 * 60 * 1000
 
-    /** List price in USD per 1,000,000 tokens for a model. */
+    /**
+     * List price in USD per 1,000,000 tokens for a model. Cache rates are
+     * nullable: a catalog entry that omits cache_read/cache_write has not
+     * published them, and inventing 0.25x/1.0x of input (the old defaults)
+     * priced cached tokens at a rate nobody quoted. Null means unknown,
+     * matching the explicit-rate [CachePrices] path.
+     */
     @Serializable
     data class ModelCost(
         val input: Double, // $/1M prompt tokens
         val output: Double, // $/1M completion tokens
-        val cacheRead: Double = input * 0.25, // $/1M cache read tokens
-        val cacheWrite: Double = input, // $/1M cache write tokens
+        val cacheRead: Double? = null, // $/1M cache read tokens, null = unpublished
+        val cacheWrite: Double? = null, // $/1M cache write tokens, null = unpublished
     )
 
     /** Explicit catalog rates only, USD per million tokens. */
@@ -399,18 +405,18 @@ object ModelsDev {
                 }
                 val ctx = obj["limit"]?.jsonObject?.get("context")?.jsonPrimitive?.longOrNull
                 val costObj = obj["cost"]?.jsonObject
+                fun explicitRate(key: String) = costObj?.get(key)?.jsonPrimitive?.doubleOrNull
+                    ?.takeIf { it.isFinite() && it >= 0 }
                 val cost = if (costObj != null) {
                     val input = costObj["input"]?.jsonPrimitive?.doubleOrNull
                     val output = costObj["output"]?.jsonPrimitive?.doubleOrNull
                     if (input != null && output != null) {
-                        val cacheRead = costObj["cache_read"]?.jsonPrimitive?.doubleOrNull ?: (input * 0.25)
-                        val cacheWrite = costObj["cache_write"]?.jsonPrimitive?.doubleOrNull ?: input
-                        ModelCost(input, output, cacheRead, cacheWrite)
+                        // Explicit cache rates only; absent/invalid stays
+                        // null (unknown), never a fraction of input.
+                        ModelCost(input, output, explicitRate("cache_read"), explicitRate("cache_write"))
                     } else null
                 } else null
 
-                fun explicitRate(key: String) = costObj?.get(key)?.jsonPrimitive?.doubleOrNull
-                    ?.takeIf { it.isFinite() && it >= 0 }
                 val cachePrices = explicitRate("input")?.let {
                     CachePrices(it, explicitRate("cache_read"), explicitRate("cache_write"), explicitRate("output"))
                 }

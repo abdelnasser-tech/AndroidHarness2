@@ -1328,6 +1328,8 @@
     <string name="ui_open_release_on_github">"Mở bản phát hành trên GitHub →"</string>
     <string name="ui_later">"Sau này"</string>
     <string name="ui_update_to">"Cập nhật lên %1$s"</string>
+    <string name="ui_update_version_line">"Đã cài %1$s · Mới %2$s"</string>
+    <string name="ui_update_snooze_hint">"Để sau sẽ ẩn phiên bản này trong 24 giờ; bản phát hành mới hơn vẫn hiển thị."</string>
     <string name="ui_installing_update">"Đang cài đặt bản cập nhật…"</string>
     <string name="ui_automation">"Tự động hóa"</string>
     <string name="ui_run_agent_tasks_on_your_schedule">"Chạy các tác vụ trợ lý theo lịch trình của bạn"</string>

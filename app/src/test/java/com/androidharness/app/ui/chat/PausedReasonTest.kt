@@ -182,6 +182,45 @@ class PausedReasonTest {
         assertEquals(setOf(PausedReason.RecoveryAction.RESUME), switched.actions)
     }
 
+    @Test fun `restricted provider id only after user blocked`() {
+        val reason = "HTTP 403 user_blocked: the API key has been restricted"
+        // Recorded blocked provider wins, even after switching away:
+        // the picker must keep hiding the restricted provider, not
+        // the provider the user switched to.
+        assertEquals("meta", PausedReason.restrictedProviderId(reason, "meta", "other"))
+        // No recorded identity: the still-active provider is the
+        // restricted one; a blank record falls through the same way.
+        assertEquals("meta", PausedReason.restrictedProviderId(reason, null, "meta"))
+        assertEquals("meta", PausedReason.restrictedProviderId(reason, " ", "meta"))
+        assertNull(PausedReason.restrictedProviderId(reason, null, null))
+        // Plain policy blocks and ordinary pauses restrict nothing.
+        assertNull(PausedReason.restrictedProviderId(policyReason, "meta", "meta"))
+        assertNull(PausedReason.restrictedProviderId("Stream stalled", "meta", "meta"))
+        assertNull(PausedReason.restrictedProviderId(null, "meta", "meta"))
+    }
+
+    @Test fun `manual compaction gates only onto the restricted provider`() {
+        val reason = "HTTP 403 user_blocked: the API key has been restricted"
+        // Typed /compact, cache-panel adopt and every other manual
+        // route summarize on the active provider by default: that
+        // resends the whole history to the restricted key.
+        assertTrue(PausedReason.compactionBlocked(reason, "meta", "meta"))
+        // A MEMORY override (or a switched active provider) on
+        // another provider is the switch recovery and stays open.
+        assertFalse(PausedReason.compactionBlocked(reason, "other", "meta"))
+        // Unprovable destinations fail closed.
+        assertTrue(PausedReason.compactionBlocked(reason, "other", null))
+        assertTrue(PausedReason.compactionBlocked(reason, null, "meta"))
+        assertTrue(PausedReason.compactionBlocked(reason, " ", "meta"))
+        // Plain policy block: compaction is the named recovery.
+        assertFalse(PausedReason.compactionBlocked(policyReason, "meta", "meta"))
+        assertFalse(PausedReason.compactionBlocked("Stream stalled", "meta", "meta"))
+        assertFalse(PausedReason.compactionBlocked(
+            "Chat compacted after a content-policy block. Continuing sends the compacted history.",
+            "meta", "meta"))
+        assertFalse(PausedReason.compactionBlocked(null, "meta", "meta"))
+    }
+
     @Test fun `non policy plan is plain resume`() {
         val plan = PausedReason.recoveryPlan("Stream stalled", "meta", "ember", "meta", "ember")
         assertFalse(plan.policyBlocked)

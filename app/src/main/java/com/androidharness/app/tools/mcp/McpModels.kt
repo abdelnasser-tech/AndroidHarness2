@@ -36,6 +36,36 @@ data class McpServerConfig(
     @kotlinx.serialization.Transient val pluginRoot: String = "",
 ) {
     val isRemote: Boolean get() = type == "http" || type == "sse"
+
+    /**
+     * Identity of the endpoint/process a call actually reaches, for grant
+     * binding: reconfiguring a same-named server (new URL, command, args,
+     * env, headers, plugin root) must not inherit exact-call approvals
+     * granted to the old configuration. Name and enabled are excluded —
+     * the tool name already carries the server name, and toggling a server
+     * off/on is not a different endpoint. Secret env/header values enter
+     * only as part of this SHA-256 digest, never stored in a grant.
+     * Length-prefixed fields keep boundaries unambiguous.
+     */
+    fun grantBinding(): String {
+        val canonical = buildString {
+            fun field(value: String) { append(value.length).append(':').append(value).append('\n') }
+            field(type.lowercase())
+            field(url?.trim().orEmpty())
+            field(command)
+            field(args.size.toString()); args.forEach(::field)
+            field(env.size.toString())
+            env.entries.sortedBy { it.key }.forEach { field(it.key); field(it.value) }
+            field(headers.size.toString())
+            headers.entries.sortedBy { it.key.lowercase() }
+                .forEach { field(it.key.lowercase()); field(it.value) }
+            field(pluginRoot)
+            field(deviceLocal.toString())
+        }
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(canonical.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
 }
 
 /** A tool advertised by a connected MCP server. */

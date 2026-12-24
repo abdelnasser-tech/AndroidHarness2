@@ -1326,6 +1326,8 @@
     <string name="ui_open_release_on_github">"在 GitHub 上開啟發布頁面 →"</string>
     <string name="ui_later">"稍後"</string>
     <string name="ui_update_to">"更新至 %1$s"</string>
+    <string name="ui_update_version_line">"已安裝 %1$s · 新版 %2$s"</string>
+    <string name="ui_update_snooze_hint">"「稍後」會將此版本隱藏 24 小時；更新的版本仍會提示。"</string>
     <string name="ui_installing_update">"正在安裝更新…"</string>
     <string name="ui_automation">"自動化"</string>
     <string name="ui_run_agent_tasks_on_your_schedule">"按計劃執行智慧體任務"</string>

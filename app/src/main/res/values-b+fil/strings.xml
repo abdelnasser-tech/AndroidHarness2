@@ -1602,4 +1602,5 @@
     <string name="chat_policy_user_blocked_hint">Hinigtan ng provider na ito ang API key matapos ang paulit-ulit na paglabag sa policy. Ang pag-compact o pag-resume dito ay muling kokontak dito at maaaring lumala. Magpalit ng provider, o hintaying maalis ang restriction. Naka-save ang draft mo.</string>
     <string name="chat_policy_switch_provider">Magpalit ng provider</string>
     <string name="chat_policy_no_tool_result">Walang tool result na maaalis. I-compact ang chat o magpalit ng model/provider.</string>
+    <string name="chat_policy_picker_restricted_hidden">Nakatago rito ang %1$s: naka-restrict ang API key nito matapos ang paulit-ulit na paglabag sa patakaran, kaya hindi magagamit ang mga modelo nito sa chat na ito. Pumili ng modelo mula sa ibang provider.</string>
 </resources>

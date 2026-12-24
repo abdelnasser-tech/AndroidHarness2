@@ -11,6 +11,7 @@
     <string name="steering_queue_next_step">"Ajan, mevcut adımından sonra bunları okur."</string>
     <string name="steering_queue_badge">"Bir sonraki adımda okuyun"</string>
     <string name="steering_send_menu_label">"Gönderme zamanını seç"</string>
+    <string name="steering_send_menu_hint">Gönderme zamanını seçmek için basılı tut veya oka dokun</string>
     <string name="steering_send_steer">"Bu adımdan sonra yönlendir"</string>
     <string name="steering_send_steer_desc">"Geçerli mesaj veya araç çağrısından sonra okunur"</string>
     <string name="steering_send_after">"Görevden sonra gönder"</string>

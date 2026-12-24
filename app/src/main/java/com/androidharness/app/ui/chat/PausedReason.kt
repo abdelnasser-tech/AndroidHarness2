@@ -47,6 +47,46 @@ internal object PausedReason {
     }
 
     /**
+     * The provider whose key is restricted, or null when [reason] is not
+     * a `user_blocked` block. The recorded blocked provider wins; the
+     * active provider is only the fallback for records that never
+     * stored one, so the answer stays the restricted provider even
+     * after the user has switched away from it. Picker and compaction
+     * surfaces exclude exactly this provider.
+     */
+    fun restrictedProviderId(
+        reason: String?,
+        blockedProviderId: String?,
+        activeProviderId: String?,
+    ): String? = if (!isUserBlocked(reason)) null
+        else blockedProviderId?.takeIf { it.isNotBlank() }
+            ?: activeProviderId?.takeIf { it.isNotBlank() }
+
+    /**
+     * True when manual compaction must not run because the summary
+     * request would go to the restricted provider. Compaction sends
+     * the whole history like a resend, so after `user_blocked` every
+     * entry point (typed `/compact`, cache-panel adopt, context ring,
+     * cost-guard compact, recovery compact) is gated on the provider
+     * that would actually summarize — a MEMORY override on another
+     * provider stays open, because that is the switch recovery. A
+     * plain policy block never gates compaction: compacting is its
+     * named recovery. An unknown restricted or summarizing provider
+     * fails closed, since the summary cannot be proven to go
+     * elsewhere.
+     */
+    fun compactionBlocked(
+        reason: String?,
+        compactionProviderId: String?,
+        restrictedProviderId: String?,
+    ): Boolean {
+        if (!isUserBlocked(reason)) return false
+        if (restrictedProviderId.isNullOrBlank()) return true
+        return compactionProviderId.isNullOrBlank() ||
+            compactionProviderId == restrictedProviderId
+    }
+
+    /**
      * True when manually resending this history to the target
      * provider/model would repeat a policy block. Switching model or
      * provider is a named recovery, so a provably different target is

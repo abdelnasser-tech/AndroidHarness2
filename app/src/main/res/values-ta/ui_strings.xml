@@ -1328,6 +1328,8 @@
     <string name="ui_open_release_on_github">"GitHub → இல் வெளியீட்டைத் திறக்கவும்"</string>
     <string name="ui_later">"பின்னர்"</string>
     <string name="ui_update_to">"%1$s க்கு புதுப்பிக்கவும்"</string>
+    <string name="ui_update_version_line">"நிறுவப்பட்டது %1$s · புதியது %2$s"</string>
+    <string name="ui_update_snooze_hint">"பின்னர் இந்தப் பதிப்பை 24 மணி நேரம் மறைக்கும்; புதிய வெளியீடு இன்னும் காட்டப்படும்."</string>
     <string name="ui_installing_update">"புதுப்பிப்பை நிறுவுகிறது…"</string>
     <string name="ui_automation">"ஆட்டோமேஷன்"</string>
     <string name="ui_run_agent_tasks_on_your_schedule">"உங்கள் அட்டவணையில் முகவர் பணிகளை இயக்கவும்"</string>

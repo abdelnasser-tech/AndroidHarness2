@@ -1602,4 +1602,5 @@
     <string name="chat_policy_user_blocked_hint">Bu sağlayıcı, tekrarlanan politika ihlallerinden sonra API anahtarını kısıtladı. Burada sıkıştırmak veya devam etmek ona yeniden ulaşır ve durumu kötüleştirebilir. Sağlayıcıyı değiştirin veya kısıtlamanın kalkmasını bekleyin. Taslağınız korundu.</string>
     <string name="chat_policy_switch_provider">Sağlayıcıyı değiştir</string>
     <string name="chat_policy_no_tool_result">Atılacak araç sonucu kalmadı. Sohbeti sıkıştırın veya model/sağlayıcıyı değiştirin.</string>
+    <string name="chat_policy_picker_restricted_hidden">%1$s burada gizli: API anahtarı yinelenen politika ihlallerinden sonra kısıtlandı, bu yüzden modelleri bu sohbette kullanılamaz. Başka bir sağlayıcıdan model seçin.</string>
 </resources>

@@ -109,32 +109,72 @@ class WorkspaceFileHistory(private val directory: File) {
     suspend fun restore(sessionId: String, fs: WorkspaceFs, path: String, versionId: String,
                         expectedHash: String = "missing"): FileVersion = withContext(Dispatchers.IO) {
         lock.withLock {
-            require(versionId.matches(Regex("[a-zA-Z0-9-]+"))) { "Invalid version id" }
-            val (workspace, relative) = location(fs, path)
-            val record = File(directory, "$versionId.json")
-            check(record.isFile) { "Unknown version '$versionId'. Call file_history for this path to list the saved versions." }
-            val version = json.decodeFromString<FileVersion>(record.readText())
-            check(version.sessionId == sessionId && version.workspace == workspace && version.path == relative) {
-                "This version belongs to a different chat, workspace or path"
+            val wanted = versionId.trim()
+            require(wanted.matches(Regex("[a-zA-Z0-9-]+"))) {
+                "Invalid version id '$wanted'. Use version=\"latest\" for the newest restorable version, " +
+                    "or an id (or unique 8+ character prefix) from file_history for this path."
             }
-            check(!version.deleted) { "This version records a deletion. Choose an earlier saved version." }
+            val (workspace, relative) = location(fs, path)
+            // "latest" and unique prefixes save the model copying a 36-char
+            // UUID exactly — the copy step is where recovery used to stall
+            // or get deferred. Resolution is scoped to this chat, workspace
+            // and path, so a prefix can never reach another chat's copy.
+            val mine = entries().filter {
+                it.sessionId == sessionId && it.workspace == workspace && it.path == relative
+            }.sortedByDescending { it.createdAt }
+            val version = when {
+                wanted.equals("latest", ignoreCase = true) ->
+                    mine.firstOrNull { !it.deleted } ?: run {
+                        check(mine.isEmpty()) {
+                            "Only deletion records are saved for $path; there is no restorable version. " +
+                                "Call file_history for this path to see them."
+                        }
+                        error("No saved versions for $path in this chat and workspace, so version=\"latest\" has nothing to restore. " +
+                            "Check the path with list_dir, or create the file; do not retry the same restore.")
+                    }
+                else -> mine.firstOrNull { it.id == wanted } ?: run {
+                    val prefixed = if (wanted.length >= 8) mine.filter { it.id.startsWith(wanted) } else emptyList()
+                    when {
+                        prefixed.size == 1 -> prefixed.single()
+                        prefixed.size > 1 -> error(
+                            "Version prefix '$wanted' matches ${prefixed.size} saved versions for $path. " +
+                                "Use a longer prefix or the full id from file_history.")
+                        else -> {
+                            // Preserve the ownership error for a real id from
+                            // another chat/workspace/path instead of "unknown".
+                            val record = File(directory, "$wanted.json")
+                            check(!record.isFile) {
+                                "This version belongs to a different chat, workspace or path"
+                            }
+                            error("Unknown version '$wanted' for $path. Call file_history for this path to list " +
+                                "the saved versions, or use version=\"latest\" for the newest restorable one.")
+                        }
+                    }
+                }
+            }
+            check(!version.deleted) {
+                "This version records a deletion, so it cannot be restored. Use version=\"latest\" " +
+                    "for the newest restorable version, or choose an earlier saved version from file_history."
+            }
             check(version.bytes in 0..MAX_BYTES) { "Invalid saved file size" }
             val node = fs.resolve(path)
             val current = if (node.exists) {
                 check(node.isFile && node.length <= MAX_BYTES) { "Current target cannot be safely replaced" }
                 requireNotNull(node.openInputStream()).use { hash(readLimited(it)) }
             } else "missing"
-            check(current.equals(expectedHash.trim(), ignoreCase = true)) {
+            val expected = expectedHash.trim().ifBlank { "missing" }
+            check(current.equals(expected, ignoreCase = true)) {
                 when {
-                    expectedHash.trim() == "missing" ->
-                        "$path already exists, so restoring would overwrite it. Inspect it, then pass its current SHA-256 as expected_sha256."
+                    expected == "missing" ->
+                        "$path already exists, so restoring would overwrite it. Call file_info(path=\"$path\") " +
+                            "and pass its sha256 line as expected_sha256; the current version is backed up before replacement."
                     current == "missing" ->
                         "$path no longer exists, so expected_sha256 does not match. Omit expected_sha256 to restore the missing file."
-                    else -> "expected_sha256 does not match $path: you passed ${expectedHash.trim().take(12)}…, the file now hashes to ${current.take(12)}…. " +
-                        "It changed since you inspected it, or the hash was copied wrong. Inspect it again before overwriting it."
+                    else -> "expected_sha256 does not match $path: you passed ${expected.take(12)}…, the file now hashes to ${current.take(12)}…. " +
+                        "It changed since you inspected it, or the hash was copied wrong. Call file_info again and use its sha256 line before overwriting it."
                 }
             }
-            val data = GZIPInputStream(File(directory, "$versionId.gz").inputStream()).use { readLimited(it, version.bytes) }
+            val data = GZIPInputStream(File(directory, "${version.id}.gz").inputStream()).use { readLimited(it, version.bytes) }
             check(data.size == version.bytes && hash(data) == version.sha256) { "Saved version failed its integrity check" }
             recordLocked(sessionId, fs, path, "before restore")
             node.writeBytes(data)

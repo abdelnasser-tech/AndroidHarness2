@@ -68,6 +68,45 @@ class ModelPricesHonestyTest {
             "muse-ember-1.1", -10, -10, cachedTokens = -5)!!, 1e-9)
     }
 
+    @Test fun catalogEntryWithoutCacheRatesCannotPriceCachedTokens() {
+        val catalog = """
+        {"acme": {"id": "acme", "name": "Acme", "models": {
+          "acme-1": {"id": "acme-1", "cost": {"input": 2.0, "output": 4.0}},
+          "acme-2": {"id": "acme-2", "cost": {"input": 2.0, "output": 4.0, "cache_read": 0.5, "cache_write": 2.5}},
+          "acme-free": {"id": "acme-free", "cost": {"input": 0, "output": 0}},
+          "acme-out-only": {"id": "acme-out-only", "cost": {"input": 0, "output": 4.0, "cache_read": 0.5}}
+        }}}
+        """.trimIndent()
+        ModelsDev.replaceForTesting(ModelsDev.parse(catalog).entries)
+        try {
+            // Uncached usage prices from the published input/output rates.
+            assertEquals(6.0, ModelPrices.estimate(
+                "acme-1", 1_000_000, 1_000_000, providerKey = "acme")!!, 1e-9)
+            // Cached/write tokens at unpublished rates are unknown, not
+            // the old invented 0.25x read / 1.0x write.
+            assertNull(ModelPrices.estimate(
+                "acme-1", 1_000_000, 0, cachedTokens = 1_000_000, providerKey = "acme"))
+            assertNull(ModelPrices.estimate(
+                "acme-1", 1_000_000, 0, cacheWriteTokens = 1_000_000, providerKey = "acme"))
+            // Explicit cache rates price exactly: 0.5M read at 0.5 plus
+            // 0.5M write at 2.5, no uncached input.
+            assertEquals(1.5, ModelPrices.estimate(
+                "acme-2", 1_000_000, 0, cachedTokens = 500_000,
+                cacheWriteTokens = 500_000, providerKey = "acme")!!, 1e-9)
+            // A zero listing stays zero even for cached tokens.
+            assertEquals(0.0, ModelPrices.estimate(
+                "acme-free", 1_000_000, 0, cachedTokens = 1_000_000, providerKey = "acme")!!, 0.0)
+            // Positive cache-read rate on a zero-input listing cannot be
+            // a multiplier of zero; unknown rather than silently free.
+            assertNull(ModelPrices.estimate(
+                "acme-out-only", 1_000_000, 0, cachedTokens = 1_000_000, providerKey = "acme"))
+            assertEquals(4.0, ModelPrices.estimate(
+                "acme-out-only", 1_000_000, 1_000_000, providerKey = "acme")!!, 1e-9)
+        } finally {
+            ModelsDev.replaceForTesting(emptyMap())
+        }
+    }
+
     @Test fun freeAndLocalStayZero() {
         assertEquals(0.0, ModelPrices.estimate("acme/model-x:free", 1_000_000, 1_000_000)!!, 0.0)
         assertEquals(0.0, ModelPrices.costFor("local-model:qwen-05b")!!.input, 0.0)

@@ -1602,4 +1602,5 @@
     <string name="chat_policy_user_blocked_hint">Dieser Anbieter hat den API-Schlüssel nach wiederholten Richtlinienverstößen eingeschränkt. Komprimieren oder Fortsetzen hier würde ihn erneut kontaktieren und kann es verschlimmern. Anbieter wechseln oder warten, bis die Einschränkung aufgehoben wird. Entwurf bleibt erhalten.</string>
     <string name="chat_policy_switch_provider">Anbieter wechseln</string>
     <string name="chat_policy_no_tool_result">Kein Tool-Ergebnis zum Verwerfen übrig. Chat komprimieren oder Modell/Anbieter wechseln.</string>
+    <string name="chat_policy_picker_restricted_hidden">%1$s ist hier ausgeblendet: Der API-Schlüssel wurde nach wiederholten Richtlinienverstößen eingeschränkt, daher können seine Modelle in diesem Chat nicht verwendet werden. Wähle ein Modell eines anderen Anbieters.</string>
 </resources>

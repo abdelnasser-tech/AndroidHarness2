@@ -11,6 +11,7 @@
     <string name="steering_queue_next_step">Agen membacanya setelah langkah saat ini.</string>
     <string name="steering_queue_badge">Dibaca di langkah berikutnya</string>
     <string name="steering_send_menu_label">Pilih kapan mengirim</string>
+    <string name="steering_send_menu_hint">Tahan, atau ketuk chevron, untuk memilih kapan mengirim</string>
     <string name="steering_send_steer">Arahkan setelah langkah ini</string>
     <string name="steering_send_steer_desc">Dibaca setelah pesan atau panggilan alat saat ini</string>
     <string name="steering_send_after">Kirim setelah tugas</string>

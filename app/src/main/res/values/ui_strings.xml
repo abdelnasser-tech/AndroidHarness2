@@ -1330,6 +1330,8 @@
     <string name="ui_open_release_on_github">"Open release on GitHub →"</string>
     <string name="ui_later">"Later"</string>
     <string name="ui_update_to">"Update to %1$s"</string>
+    <string name="ui_update_version_line">"Installed %1$s · New %2$s"</string>
+    <string name="ui_update_snooze_hint">"Later hides this version for 24 hours; a newer release still prompts."</string>
     <string name="ui_installing_update">"Installing update…"</string>
     <string name="ui_automation">"Automation"</string>
     <string name="ui_run_agent_tasks_on_your_schedule">"Run agent tasks on your schedule"</string>

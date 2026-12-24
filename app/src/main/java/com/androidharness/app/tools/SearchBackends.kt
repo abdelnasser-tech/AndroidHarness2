@@ -129,12 +129,14 @@ internal fun searchBackendFor(config: SearchApiConfig?): SearchBackend? =
 internal class KeylessSearchBackend(
     /**
      * Tried in order, once each, only when every HTML engine came up empty:
-     * Exa's keyless MCP search, then Marginalia on its shared "public" key.
+     * Tavily keyless, Exa's keyless MCP search, then Marginalia on its
+     * shared "public" key.
      * Both are free but rate limited, so they stay behind the HTML chain
      * instead of spending that budget on every search. (Mojeek is paid and
      * deliberately not a keyless source.)
      */
-    private val fallbacks: List<SearchBackend> = listOf(
+    internal val fallbacks: List<SearchBackend> = listOf(
+        TavilyKeylessBackend(),
         ExaKeylessMcpBackend(),
         MarginaliaApiBackend(emptyList()),
     ),
@@ -463,6 +465,50 @@ internal class TavilyApiBackend(private val apiKeys: List<String>) : SearchBacke
         TavilySearchParser.cachePages(body)
         SearchOutcome(TavilySearchParser.parse(body), via = label)
     }
+}
+
+/**
+ * Tavily without a key (docs.tavily.com/documentation/keyless, verified
+ * 2026-12-24): /search and /extract answer free and rate-limited when the
+ * request carries X-Tavily-Access-Mode: keyless and no Authorization.
+ * Same response schema as keyed. One attempt only — a 429 is terminal for
+ * this source and its cooldown (scoped to the keyless identity, never a
+ * saved Tavily key) fails later searches fast.
+ */
+internal class TavilyKeylessBackend : SearchBackend {
+    override val label = "Tavily (keyless)"
+
+    internal fun request(query: String, count: Int, options: SearchOptions): Request {
+        val payload = buildJsonObject {
+            put("query", query)
+            put("max_results", count.coerceIn(1, 20))
+            // Basic only: advanced depth draws double from an unpublished shared
+            // budget; a saved key is the way to buy deep Tavily results.
+            put("search_depth", "basic")
+            put("include_raw_content", options.deep || options.readPages)
+            tavilyTimeRange(options.freshness)?.let { put("time_range", it) }
+        }
+        return Request.Builder()
+            .url("https://api.tavily.com/search")
+            .header("X-Tavily-Access-Mode", "keyless")
+            .post(payload.toString().toRequestBody("application/json".toMediaTypeOrNull()))
+            .build()
+    }
+
+    override suspend fun fetch(
+        client: OkHttpClient,
+        query: String,
+        count: Int,
+        options: SearchOptions,
+    ): SearchOutcome = withContext(Dispatchers.IO) {
+        val body = ResearchHttp.read(client, request(query, count, options), retryTransient = false, identity = IDENTITY) {
+            ResearchHttp.bodyText(it)
+        }
+        TavilySearchParser.cachePages(body)
+        SearchOutcome(TavilySearchParser.parse(body).take(count), via = label)
+    }
+
+    companion object { const val IDENTITY = "tavily-keyless" }
 }
 
 internal object TavilySearchParser {

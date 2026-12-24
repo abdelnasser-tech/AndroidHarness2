@@ -1602,4 +1602,5 @@
     <string name="chat_policy_user_blocked_hint">Este proveedor restringió la clave API tras infracciones repetidas de la política. Compactar o reanudar aquí lo contactaría de nuevo y puede empeorarlo. Cambia de proveedor o espera a que se levante la restricción. Tu borrador se conserva.</string>
     <string name="chat_policy_switch_provider">Cambiar de proveedor</string>
     <string name="chat_policy_no_tool_result">No queda resultado de herramienta que descartar. Compacta el chat o cambia de modelo/proveedor.</string>
+    <string name="chat_policy_picker_restricted_hidden">%1$s está oculto aquí: su clave de API está restringida tras repetidas infracciones de la política, por lo que sus modelos no pueden usarse en este chat. Elige un modelo de otro proveedor.</string>
 </resources>

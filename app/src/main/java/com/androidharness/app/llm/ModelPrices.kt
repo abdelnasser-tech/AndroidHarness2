@@ -11,6 +11,8 @@ object ModelPrices {
         val cacheWrite: Double = 1.0,
         /** False when no cache-write rate is published (Meta): writes are unpriceable, not free. */
         val cacheWriteKnown: Boolean = true,
+        /** False when no cache-read rate is published: cached tokens are unpriceable, not 0.25x. */
+        val cacheReadKnown: Boolean = true,
     )
 
     private val table = listOf(
@@ -80,10 +82,7 @@ object ModelPrices {
         // findCost returns the exact-provider price or zero.
         if (ModelsDev.isExplicitFreeModel(model)) {
             val free = ModelsDev.findCost(providerKey, model)
-            return if (free == null) Cost(0.0, 0.0, 0.0, 0.0)
-            else Cost(free.input, free.output,
-                if (free.input > 0) free.cacheRead / free.input else 0.0,
-                if (free.input > 0) free.cacheWrite / free.input else 0.0)
+            return if (free == null) Cost(0.0, 0.0, 0.0, 0.0) else free.toCost()
         }
         // 2. Meta Model API list prices, exact ids only, mirroring the
         // cache footer's pricing so every surface agrees on Ember/Spark.
@@ -94,14 +93,11 @@ object ModelPrices {
                 cacheRead = if (meta.input > 0 && meta.read != null) meta.read / meta.input else 0.0,
                 cacheWrite = 0.0,
                 cacheWriteKnown = meta.write != null,
+                cacheReadKnown = meta.read != null,
             )
         }
         // 3. Live / cached ModelsDev catalog.
-        ModelsDev.findCost(providerKey, model)?.let {
-            val cr = if (it.input > 0) (it.cacheRead / it.input) else 0.25
-            val cw = if (it.input > 0) (it.cacheWrite / it.input) else 1.0
-            return Cost(it.input, it.output, cr, cw)
-        }
+        ModelsDev.findCost(providerKey, model)?.let { return it.toCost() }
         // 4. Offline static table. Segment-boundary match only: the old
         // contains-either-way rule priced a bare "claude" at Opus rates
         // and any id merely containing a family name at that family's
@@ -117,9 +113,35 @@ object ModelPrices {
     }
 
     /**
+     * Catalog cost as multipliers. An unpublished cache rate stays
+     * unknown (estimate returns null if such tokens occurred) instead
+     * of the old invented 0.25x read / 1.0x write. Two provable-zero
+     * cases stay known: a $0/$0 listing, and an explicit $0 cache rate.
+     * An explicit positive cache rate on a $0-input listing cannot be
+     * expressed as a multiplier of zero, so it is unknown rather than
+     * silently free.
+     */
+    private fun ModelsDev.ModelCost.toCost(): Cost {
+        fun known(rate: Double?) = when {
+            rate == null -> input == 0.0 && output == 0.0
+            input > 0 -> true
+            else -> rate == 0.0
+        }
+        fun ratio(rate: Double?) = if (input > 0 && rate != null) rate / input else 0.0
+        return Cost(
+            input = input,
+            output = output,
+            cacheRead = ratio(cacheRead),
+            cacheWrite = ratio(cacheWrite),
+            cacheWriteKnown = known(cacheWrite),
+            cacheReadKnown = known(cacheRead),
+        )
+    }
+
+    /**
      * Estimated cost in USD from a known list price, or null when the
-     * model has none (or cache writes occurred at an unpublished write
-     * rate). [perRequestInputTokens] sizes one request for tiered
+     * model has none (or cached/write tokens occurred at an unpublished
+     * cache rate). [perRequestInputTokens] sizes one request for tiered
      * rates; leave null for aggregated totals.
      */
     fun estimate(
@@ -138,6 +160,7 @@ object ModelPrices {
         val input = totalInputTokens.coerceAtLeast(0)
         val cached = cachedTokens.coerceIn(0, input)
         val writes = cacheWriteTokens.coerceIn(0, input - cached)
+        if (cached > 0 && !cost.cacheReadKnown) return null
         if (writes > 0 && !cost.cacheWriteKnown) return null
         val uncached = input - cached - writes
         return (uncached / 1_000_000.0 * cost.input) +

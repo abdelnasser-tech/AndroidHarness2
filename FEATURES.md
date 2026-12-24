@@ -1,6 +1,6 @@
 # AndroidHarness 2 features
 
-This is the full feature reference for AndroidHarness 2 (`com.androidharness.app2`, Android 8.0+ / minSdk 26, arm64-v8a only; version 4.1-92 at this writing). For a short overview, see the [README](README.md). Release notes live in [CHANGELOG.md](CHANGELOG.md).
+This is the full feature reference for AndroidHarness 2 (`com.androidharness.app2`, Android 8.0+ / minSdk 26, arm64-v8a only; version 4.1-93 at this writing). For a short overview, see the [README](README.md). Release notes live in [CHANGELOG.md](CHANGELOG.md).
 
 ## Chat
 

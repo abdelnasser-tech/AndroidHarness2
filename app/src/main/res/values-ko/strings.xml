@@ -1589,4 +1589,5 @@
     <string name="chat_policy_user_blocked_hint">이 제공업체는 반복된 정책 위반 후 API 키를 제한했습니다. 여기서 압축하거나 재개하면 다시 연락하게 되어 악화될 수 있습니다. 제공업체를 전환하거나 제한이 해제될 때까지 기다리세요. 초안은 유지됩니다.</string>
     <string name="chat_policy_switch_provider">제공업체 전환</string>
     <string name="chat_policy_no_tool_result">버릴 도구 결과가 없습니다. 채팅을 압축하거나 모델/제공업체를 전환하세요.</string>
+    <string name="chat_policy_picker_restricted_hidden">%1$s은(는) 여기에서 숨겨져 있습니다. 반복된 정책 위반으로 API 키가 제한되어 이 채팅에서는 해당 모델을 사용할 수 없습니다. 다른 제공업체의 모델을 선택하세요.</string>
 </resources>
