@@ -3,8 +3,11 @@ package com.androidharness.app.data.env
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class CodeGraphCommandsTest {
     @Test
@@ -176,6 +179,62 @@ class CodeGraphCommandsTest {
         ).joinToString("\n")
         assertEquals("b".repeat(64), CodeGraphProvision.sha256For(sums, CodeGraphProvision.BUNDLE_ASSET))
         assertNull(CodeGraphProvision.sha256For(sums, "codegraph-win32-x64.zip"))
+    }
+
+    @Test
+    fun `good sums verify and bad sums refuse the download`() {
+        val sums = "${"a".repeat(64)}  *${CodeGraphProvision.BUNDLE_ASSET}"
+        val expected = CodeGraphProvision.requiredSha256(sums, CodeGraphProvision.BUNDLE_ASSET)
+        assertEquals("a".repeat(64), expected)
+        // Matching bytes (either case) pass; anything else is refused.
+        CodeGraphProvision.requireChecksum("A".repeat(64), expected, CodeGraphProvision.BUNDLE_ASSET)
+        val mismatch = assertThrows(IllegalStateException::class.java) {
+            CodeGraphProvision.requireChecksum("b".repeat(64), expected, CodeGraphProvision.BUNDLE_ASSET)
+        }
+        assertTrue(mismatch.message!!.contains("Checksum mismatch"))
+        assertTrue(mismatch.message!!.contains("refused"))
+    }
+
+    @Test
+    fun `missing or unlisting sums refuse instead of installing unverified`() {
+        // Fetch failed: no SHA256SUMS at all.
+        val missing = assertThrows(IllegalStateException::class.java) {
+            CodeGraphProvision.requiredSha256(null, CodeGraphProvision.BUNDLE_ASSET, "HTTP 404")
+        }
+        assertTrue(missing.message!!.contains("SHA256SUMS could not be fetched"))
+        assertTrue(missing.message!!.contains("HTTP 404"))
+        assertTrue(missing.message!!.contains("refused"))
+        // Sums fetched but the archive is not listed in them.
+        val unlisted = assertThrows(IllegalStateException::class.java) {
+            CodeGraphProvision.requiredSha256(
+                "${"a".repeat(64)}  codegraph-darwin-arm64.tar.gz",
+                CodeGraphProvision.BUNDLE_ASSET,
+            )
+        }
+        assertTrue(unlisted.message!!.contains("does not list"))
+        assertTrue(unlisted.message!!.contains("refused"))
+    }
+
+    @Test
+    fun `rollback restores the previous bundle and removes an unverified fresh one`() {
+        val root = Files.createTempDirectory("codegraph-rollback").toFile()
+        try {
+            // Update path: new bundle live, previous swapped out beside it.
+            val live = File(root, "bundle").apply { mkdirs() }
+            File(live, "version.txt").writeText("new")
+            val previous = File(root, "bundle.old").apply { mkdirs() }
+            File(previous, "version.txt").writeText("old")
+            rollbackBundleDirs(live, previous, hadPrevious = true)
+            assertEquals("old", File(live, "version.txt").readText())
+            assertFalse(previous.exists())
+
+            // Fresh install path: nothing to restore, unverified bundle goes.
+            File(live, "version.txt").writeText("unverified")
+            rollbackBundleDirs(live, previous, hadPrevious = false)
+            assertFalse(live.exists())
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test
