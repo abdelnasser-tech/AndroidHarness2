@@ -68,7 +68,7 @@
     <string name="ui_pick_one_to_load_it_into_this">"Pumili ng isa para i-load ito sa turn na ito. Ang ahente ay naglo-load din ng mga ito nang mag-isa sa pamamagitan ng skill_view."</string>
     <string name="ui_search_skills">"Mga kasanayan sa paghahanap"</string>
     <string name="ui_lines">"%1$s linya %2$s"</string>
-    <string name="ui_access">"%1$s access: %2$s"</string>
+    <string name="ui_access">"Access sa %1$s: %2$s"</string>
     <string name="ui_queued_extra69">"%1$s nakapila"</string>
     <string name="ui_used_tokens_min">"Ginamit: %1$s token · $%2$s · %3$s min"</string>
     <string name="ui_context_limits_extra71">"Konteksto/limitasyon"</string>

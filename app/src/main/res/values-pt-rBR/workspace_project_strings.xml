@@ -108,5 +108,5 @@
     <string name="wp_add_shared">"Pasta compartilhada"</string>
     <string name="wp_add_shared_sub">"Sobrevive à desinstalação. As versões estável e nightly veem a mesma pasta"</string>
     <string name="wp_add_shared_failed">"Não foi possível criar %1$s. Verifique se o acesso a todos os arquivos está ativo e tente de novo."</string>
-    <string name="wp_documents_root_summary">"Espaço de trabalho do app"</string>
+    <string name="wp_documents_root_summary">"Área de trabalho do app"</string>
 </resources>

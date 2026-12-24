@@ -1085,7 +1085,7 @@
     <string name="settings_debug_consent">Os corpos das solicitações e respostas contêm seus prompts e as respostas do modelo. Com isso ativado, eles são armazenados neste dispositivo e podem aparecer em um registro que você compartilhar.</string>
     <string name="storage_prompt_title">Acesso ao armazenamento necessário</string>
     <string name="storage_prompt_body">O agente foi interrompido porque este local está no armazenamento compartilhado e o app não tem acesso ao armazenamento.</string>
-    <string name="storage_prompt_alternative">Conceda o acesso e o agente continuará daqui. Sem isso, o agente continua trabalhando no espaço de trabalho do app e nas pastas que você escolher.</string>
+    <string name="storage_prompt_alternative">Conceda o acesso e o agente continuará daqui. Sem isso, o agente continua trabalhando na área de trabalho do app e nas pastas que você escolher.</string>
     <string name="storage_prompt_grant">Conceder acesso</string>
     <string name="storage_prompt_later">Agora não</string>
     <string name="settings_storage_cards_title">Cartões de acesso ao armazenamento</string>
@@ -1409,7 +1409,7 @@
     <string name="worldbook_title">Livro do Mundo</string>
     <string name="worldbook_desc">Injeta entradas correspondentes a palavras-chave de .harness/skills/worldbook/entries.json sem reescrever o prefixo em cache, com limite de 8,000 caracteres. Não armazene segredos nas entradas.</string>
     <string name="worldbook_status">%1$d entradas em %2$d grupos</string>
-    <string name="worldbook_missing">Nenhum arquivo de entradas no espaço de trabalho atual.</string>
+    <string name="worldbook_missing">Nenhum arquivo de entradas na área de trabalho atual.</string>
     <string name="worldbook_error">Não foi possível ler o arquivo de entradas: %1$s</string>
     <string name="worldbook_test_query">Mensagem de teste</string>
     <string name="worldbook_test_character">Personagem (opcional)</string>

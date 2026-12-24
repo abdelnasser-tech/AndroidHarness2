@@ -45,7 +45,7 @@
     <string name="ui_skip">"Pular"</string>
     <string name="ui_repair">"Reparar"</string>
     <string name="ui_install_now">"Instalar agora"</string>
-    <string name="ui_is_missing_from_the_installed_linux_environment">"\"%1$s\" is missing from the installed Linux environment "</string>
+    <string name="ui_is_missing_from_the_installed_linux_environment">"\"%1$s\" não está no ambiente Linux instalado "</string>
     <string name="ui_the_command_failed_with_not_found">"(o comando falhou com \"not found\")."</string>
     <string name="ui_wanted_to_run">"Queria executar: %1$s"</string>
     <string name="ui_repair_reinstalls_the_toolchain_then_the_agent">"Reparar reinstala a toolchain e o agente reexecuta o comando."</string>

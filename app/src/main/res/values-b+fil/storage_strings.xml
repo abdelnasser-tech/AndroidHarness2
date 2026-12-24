@@ -108,26 +108,26 @@
     <string name="storage_role_plugin_note">Mga naka-install na plugin file</string>
     <string name="storage_role_plugin_leftovers">Mga natirang plugin file</string>
     <string name="storage_role_plugin_leftovers_note">Mga folder mula sa tinanggal o na-update na plugin. Binubura ng app ang mga ito sa susunod na pag-start.</string>
-    <string name="storage_role_plugin_registry">Plugin registry</string>
+    <string name="storage_role_plugin_registry">Registry ng plugin</string>
     <string name="storage_role_plugin_registry_note">Listahan ng mga naka-install na plugin at marketplace</string>
 
     <string name="storage_role_skill_user_note">Iyong skill</string>
     <string name="storage_role_skill_project_note">Skill ng workspace</string>
-    <string name="storage_role_skill_bundled_note">Bundled skill</string>
+    <string name="storage_role_skill_bundled_note">Kasamang skill</string>
 
     <string name="storage_role_workspace_note">Mga file ng proyekto at build output. May sariling item ang mga shared tool at cache.</string>
     <string name="storage_role_other_repos">Iba pang na-clone na repository</string>
     <string name="storage_role_other_repos_note">Mga folder ng repository na walang tinuturo na naka-save na workspace</string>
 
-    <string name="storage_role_linux_package_note">Linux package</string>
+    <string name="storage_role_linux_package_note">Package ng Linux</string>
     <string name="storage_role_linux_untracked_note">Linux package mula sa lumang install</string>
     <string name="storage_role_linux_shared">Mga file na ibinabahagi ng maraming package</string>
     <string name="storage_role_linux_shared_note">Binilang isang beses dito sa halip na sa ilalim ng bawat package</string>
-    <string name="storage_role_npm_note">Global npm package</string>
+    <string name="storage_role_npm_note">Global na package ng npm</string>
     <string name="storage_role_pip_note">Python package na naka-install gamit ang pip</string>
-    <string name="storage_role_codegraph">CodeGraph runtime</string>
+    <string name="storage_role_codegraph">Runtime ng CodeGraph</string>
     <string name="storage_role_codegraph_note">Code indexer at ang sarili nitong Node.js</string>
-    <string name="storage_role_linux_home">Linux home folder</string>
+    <string name="storage_role_linux_home">Home folder ng Linux</string>
     <string name="storage_role_linux_home_note">Mga dotfile, setting at file na naka-save sa Linux home</string>
     <string name="storage_role_linux_tmp">Mga pansamantalang Linux file</string>
     <string name="storage_role_linux_tmp_note">Mga file na natira sa Linux tmp folder</string>
@@ -144,7 +144,7 @@
     <string name="storage_role_model_partial_note">Mga hindi natapos na download o conversion file</string>
     <string name="storage_role_model_other">Listahan ng modelo at mga natira</string>
     <string name="storage_role_model_other_note">Custom na listahan ng modelo at mga file na walang modelong nag-aangkin</string>
-    <string name="storage_role_gpu">GPU runtime</string>
+    <string name="storage_role_gpu">Runtime ng GPU</string>
     <string name="storage_role_gpu_note">Na-download na GPU acceleration library</string>
 
     <string name="storage_role_cache_npm">Cache ng npm download</string>

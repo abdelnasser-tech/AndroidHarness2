@@ -315,7 +315,7 @@
     <string name="ui_primary">"Principal"</string>
     <string name="ui_remove_unavailable_workspace">"Quitar espacio de trabajo no disponible"</string>
     <string name="ui_commands_and_integrations_require_edit_access_to">"Los comandos y las integraciones necesitan permiso de edición en todos los espacios de trabajo seleccionados."</string>
-    <string name="ui_workspace_mcp_servers_aren_t_available_in">"Workspace MCP servers aren\'t available in multi-workspace chats yet."</string>
+    <string name="ui_workspace_mcp_servers_aren_t_available_in">"Los servidores MCP del espacio de trabajo aún no están disponibles en chats con varios espacios de trabajo."</string>
     <string name="ui_could_not_save_workspace_access">"No se pudo guardar el acceso al espacio de trabajo."</string>
     <string name="ui_saving">"Guardando…"</string>
     <string name="ui_use_workspace">"Usar espacios de trabajo: %1$s"</string>

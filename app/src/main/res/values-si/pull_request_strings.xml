@@ -39,7 +39,7 @@
     <string name="pr_behind_body">මෙම branch එකේ ඒවා තවම නැත. සමාලෝචකයින් එය යාවත්කාලීන කිරීමට ඉල්ලිය හැක.</string>
     <string name="pr_no_commits_title">තවම යෝජනා කිරීමට කිසිවක් නැත</string>
     <string name="pr_no_commits_body">%2$s හි දැනටමත් නැති commits %1$s හි නැත.</string>
-    <string name="pr_commits_header">Commits</string>
+    <string name="pr_commits_header">කමිට්</string>
     <string name="pr_more">තවත්: %1$d</string>
     <string name="pr_created_title">pull request #%1$d විවෘත කළා</string>
     <string name="pr_created_draft_title">කෙටුම්පත් pull request #%1$d විවෘත කළා</string>

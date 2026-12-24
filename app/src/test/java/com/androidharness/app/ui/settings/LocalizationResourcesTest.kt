@@ -364,6 +364,32 @@ class LocalizationResourcesTest {
         // shipped English in all 22 locales. Only the HTTP status template and
         // the seconds unit are legitimately identical across locales.
         val legitimatelyIdentical = setOf("debug_console_cause_http", "debug_console_seconds")
+        val locales = listOf(
+            "values-ar", "values-b+fil", "values-b+zh+Hant", "values-bn", "values-de",
+            "values-es", "values-fa", "values-fr", "values-hi", "values-in", "values-ja",
+            "values-ko", "values-ms", "values-pt-rBR", "values-ru", "values-si",
+            "values-ta", "values-th", "values-tr", "values-vi", "values-zh-rCN",
+        )
+        val english = strings("values")
+        val keys = english.keys.filter { it.startsWith("debug_console_") }
+        assertEquals(96, keys.size)
+        val argument = Regex("%(\\d+)\\$([-+ #0,(]*\\d*(?:\\.\\d+)?[sdf])|%%")
+        locales.forEach { locale ->
+            val translated = strings(locale)
+            keys.forEach { key ->
+                val value = translated.getValue(key)
+                if (key !in legitimatelyIdentical) {
+                    assertNotEquals("$locale/$key is still English", english.getValue(key), value)
+                }
+                assertEquals(
+                    "Format arguments in $locale/$key",
+                    argument.findAll(english.getValue(key)).map { it.value }.sorted().toList(),
+                    argument.findAll(value).map { it.value }.sorted().toList(),
+                )
+            }
+        }
+    }
+
     @Test fun workspaceProjectStringsAreTranslatedInEveryLocale() {
         // The whole workspace/project group shipped English in all 22 locales
         // (105 of 109 strings; only the shared-folder strings were translated).
@@ -392,15 +418,6 @@ class LocalizationResourcesTest {
             "values-ta", "values-th", "values-tr", "values-vi", "values-zh-rCN",
         )
         val english = strings("values")
-        val keys = english.keys.filter { it.startsWith("debug_console_") }
-        assertEquals(96, keys.size)
-        val argument = Regex("%(\\d+)\\$([-+ #0,(]*\\d*(?:\\.\\d+)?[sdf])|%%")
-        locales.forEach { locale ->
-            val translated = strings(locale)
-            keys.forEach { key ->
-                val value = translated.getValue(key)
-                if (key !in legitimatelyIdentical) {
-                    assertNotEquals("$locale/$key is still English", english.getValue(key), value)
         val argument = Regex("%(\\d+)\\$([-+ #0,(]*\\d*(?:\\.\\d+)?[sdf])|%%")
         locales.forEach { locale ->
             assertEquals("$locale workspace_project_strings keys", keys.toSet(), groupNames(locale).toSet())
@@ -416,6 +433,51 @@ class LocalizationResourcesTest {
                     argument.findAll(english.getValue(key)).map { it.value }.sorted().toList(),
                     argument.findAll(value).map { it.value }.sorted().toList(),
                 )
+            }
+        }
+    }
+
+    @Test fun partialLocaleDebtStringsAreTranslatedAndWorkspaceTermsAligned() {
+        // Final audit: per-locale partial English-identical debt beyond the
+        // all-locale groups. Most partial-identical strings are legitimate
+        // cognates/loanwords/proper nouns (terminal keys, language names,
+        // de/es/fr/pt/fil tech loans); these were the genuine phrases.
+        val english = strings("values")
+        val filipino = strings("values-b+fil")
+        listOf(
+            "resume_prompt_value_builtin", "resume_prompt_value_app",
+            "storage_role_plugin_registry", "storage_role_skill_bundled_note",
+            "storage_role_linux_package_note", "storage_role_npm_note",
+            "storage_role_codegraph", "storage_role_linux_home", "storage_role_gpu",
+            "settings_voice_auto_send", "settings_search_auto_send_title",
+            "settings_anchor_auto_send", "ui_access", "ui_chat_workspace",
+            "ui_forked_session", "ui_command_palette", "ui_workspace_root",
+            "ui_history_forward", "ui_fullscreen", "ui_hands_free",
+            "ui_native_on_off_control", "ui_fork_chat", "ui_collapse_hunk",
+            "ui_workspace_root_732", "ui_code_outline", "ui_github_sign_in_code",
+            "ui_inbuilt", "ui_github_push_preset", "ui_access_mode",
+            "ui_androidharness_icon",
+        ).forEach { key ->
+            assertNotEquals("values-b+fil/$key is still English",
+                english.getValue(key), filipino.getValue(key))
+        }
+        assertNotEquals(english.getValue("ui_workspace_mcp_servers_aren_t_available_in"),
+            strings("values-es").getValue("ui_workspace_mcp_servers_aren_t_available_in"))
+        assertNotEquals(english.getValue("ui_is_missing_from_the_installed_linux_environment"),
+            strings("values-pt-rBR").getValue("ui_is_missing_from_the_installed_linux_environment"))
+        assertNotEquals(english.getValue("pr_commits_header"),
+            strings("values-si").getValue("pr_commits_header"))
+        // Workspace term alignment: pt-BR uses "área de trabalho" everywhere
+        // (was mixed with "espaço de trabalho"); si uses වැඩබිම everywhere
+        // (was mixed with වැඩපිළිවෙළ = workflow and වැඩ අවකාශ), except the
+        // GitHub Actions workflows string where workflow is the right sense.
+        assertTrue(strings("values-pt-rBR").values.none {
+            it.contains("espaço de trabalho") || it.contains("Espaço de trabalho")
+        })
+        strings("values-si").forEach { (key, value) ->
+            if (key != "settings_github_allow_workflows") {
+                assertFalse("values-si/$key still uses workflow term for workspace",
+                    value.contains("වැඩපිළිවෙළ") || value.contains("වැඩ අවකාශ"))
             }
         }
     }

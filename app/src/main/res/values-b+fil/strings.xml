@@ -1073,10 +1073,10 @@
     <string name="settings_page_provider_debug_desc">Kunin ang ipinapadala sa iyong mga provider, suriin ang mga error at streaming na tugon.</string>
     <string name="settings_debug_count">%1$d ang naitala</string>
     <string name="settings_debug_consent">Naglalaman ang mga body ng kahilingan at tugon ng iyong mga prompt at mga sagot ng modelo. Kapag naka-on ito, naka-store ang mga ito sa device na ito at maaaring lumitaw sa log na ibabahagi mo.</string>
-    <string name="settings_anchor_auto_send">Auto send</string>
-    <string name="settings_search_auto_send_title">Auto send</string>
+    <string name="settings_anchor_auto_send">Awtomatikong pagpapadala</string>
+    <string name="settings_search_auto_send_title">Awtomatikong pagpapadala</string>
     <string name="settings_search_auto_send_desc">Awtomatikong ipinapadala ang dictation pagkatapos ng katahimikan.</string>
-    <string name="settings_voice_auto_send">Auto send</string>
+    <string name="settings_voice_auto_send">Awtomatikong pagpapadala</string>
     <string name="settings_voice_auto_send_desc">Awtomatikong ipinapadala kapag tumigil kang magsalita, nang hindi hinihintay ang send button.</string>
     <string name="settings_voice_auto_send_show_in_plus">Ipakita sa + menu</string>
     <string name="settings_voice_auto_send_show_in_plus_desc">Naglalagay ng auto send switch sa + button menu para mabilis lumipat.</string>
