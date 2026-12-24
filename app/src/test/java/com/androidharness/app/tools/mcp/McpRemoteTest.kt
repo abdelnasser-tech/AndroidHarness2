@@ -711,7 +711,7 @@ class McpOAuthTest {
     }
 
     @Test
-    fun `discovery refuses private token endpoint and mismatched bindings`() = runBlocking {
+    fun `discovery refuses private token endpoint and mismatched bindings`(): Unit = runBlocking {
         // Token endpoint on a LAN host while the server is loopback.
         TinyHttpServer().also { server ->
             server.start()
