@@ -1918,10 +1918,15 @@ class CacheKeepaliveManager(
                         pingStartedAt = 0L,
                         detail = "recovered after process stop")
                 }
-                record.state == "scheduled" && record.nextPingAt in 1 until now &&
-                    keepaliveShouldMarkRecoveredOnForeground(record.detail) -> {
+                record.state == "scheduled" && record.nextPingAt in 1 until now -> {
+                    // Overdue eligible ping fires immediately on
+                    // foreground, before the next user turn, within
+                    // worker gates/caps. On device: idle 243m,
+                    // overdue 218m, 0 pings, then Request 1 cold.
                     changed = true
-                    record.copy(detail = "recovered on foreground; background work cannot run while force-stopped")
+                    record.copy(
+                        nextPingAt = now,
+                        detail = "recovered on foreground; overdue ping due now")
                 }
                 record.state == "stopped" && isRecoverableStaleStop(record.detail) -> {
                     // Pre-dedupe builds stopped forever on duplicate-item

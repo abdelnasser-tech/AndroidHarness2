@@ -280,28 +280,15 @@ class RunLoopHelpersTest {
     }
 
     @Test
-    fun foldAdoptsFrozenSystemSameRoundBeforePostFoldRequest() {
+    fun foldPreservesFrozenSystemAndToolsHistorySummaryOnly() {
         val engine = source("AgentEngine.kt")
-        // The round system prompt is reassignable so fold adoption can
-        // replace it before the first post-fold request is sent.
         assertEquals(1, engine.split("var requestSystemPrompt = round.systemPrompt").size - 1)
-        // prepareRun builds once; fold rebuild second. No cold
-        // adoption rebuild on restart/idle/routing return.
-        assertEquals(2, engine.split("systemPrompt = runSystemPrompt(").size - 1)
-        assertEquals(1, engine.split("requestSystemPrompt = systemPrompt").size - 1)
+        // prepareRun builds once; fold never rebuilds system.
+        assertEquals(1, engine.split("systemPrompt = runSystemPrompt(").size - 1)
+        assertEquals(0, engine.split("requestSystemPrompt = systemPrompt").size - 1)
         assertFalse(engine.contains("coldAdoptionPoint"))
+        assertFalse(engine.contains("frozenSystemCache.markFoldAdoption"))
         assertEquals(1, engine.split("toolSchemaSnapshots.adoptAtFold(").size - 1)
-        // The fold mark is set before the breakRun exit, so a fold
-        // that fails its post-fold size check still adopts next run.
-        val mark = engine.indexOf("if (agentContextEnabled) frozenSystemCache.markFoldAdoption(sessionId)")
-        val breakRun = engine.indexOf("if (compactionStep.breakRun) break")
-        val adopt = engine.lastIndexOf("requestSystemPrompt = systemPrompt")
-        assertTrue(mark in 0 until breakRun)
-        // Adoption lands after the break check and before the pending
-        // prefix for the post-fold request is recorded.
-        assertTrue(breakRun < adopt)
-        assertTrue(adopt < engine.indexOf(
-            "RunLoopHelpers.compactionChangeLabel(compactionStep.imageEvictionLabel)"))
     }
 
     @Test

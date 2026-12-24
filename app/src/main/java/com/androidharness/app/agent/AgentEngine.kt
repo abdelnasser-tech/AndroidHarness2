@@ -168,7 +168,8 @@ class AgentEngine(
      * none, so it marks both stores and the next round adopts.
      */
     fun markFoldAdoption(sessionId: String) {
-        frozenSystemCache.markFoldAdoption(sessionId)
+        // Fold changes history summary only: frozen system bytes and
+        // exact tool schemas stay, so the head can still hit.
         toolSchemaSnapshots.markFoldAdoption(sessionId)
     }
 
@@ -597,34 +598,7 @@ class AgentEngine(
                 // The anchor counted the pre-compaction prefix; it would
                 // overstate every later estimate until the next usage.
                 estimateAnchor = null
-                // Mark before the breakRun exit: a fold that then fails
-                // its post-fold size check still rewrote history, and
-                // skipping the mark deferred pending template/volatile
-                // adoption to the next fold instead of the next run.
-                if (agentContextEnabled) frozenSystemCache.markFoldAdoption(sessionId)
-            }
             if (compactionStep.breakRun) break
-            if (compactionStep.compacted && agentContextEnabled) {
-                // Fold adoption for the frozen system, same round and
-                // before the first post-fold request, mirroring tool
-                // schema adoption below. Deferring to the next turn
-                // paid two cold rebuilds whenever a template/volatile
-                // change was pending: the post-fold request warmed
-                // old-system + new-tools + summary + tail, then the
-                // next run's system rebuild re-billed that whole grown
-                // prefix uncached. Adopting now folds the system change
-                // into the one rebuild the fold already forces. With
-                // nothing pending getOrBuild clears the mark and serves
-                // the identical pinned bytes, so this is a no-op then.
-                // Inputs are the run's own snapshot values, exactly as
-                // prepareRun built them; only file-backed volatile
-                // bodies are re-read, which is what adoption means.
-                systemPrompt = runSystemPrompt(agentContextEnabled, conversation, prefixSettings,
-                    pinnedInstructions, selectedSkillStore, projectConfig, runContext,
-                    repoMapEnabled, workspace, sessionId, searchDepth, chatImageFrequency,
-                    chatInstructions, worldBookPlan)
-                requestSystemPrompt = systemPrompt
-            }
             if (compactionStep.compacted && agentContextEnabled && pendingSchemas.isNotEmpty()) {
                 // Fold adoption: history just rewrote, so pending live
                 // schema changes adopt now, before the first post-fold

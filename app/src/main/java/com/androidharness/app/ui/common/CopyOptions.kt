@@ -20,7 +20,9 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -166,6 +168,15 @@ internal fun CopyMessageSheet(
                         selected = scope == value,
                         onClick = { scope = value },
                         label = { Text(context.getString(label)) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (scope == value) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outline,
+                        ),
                     )
                 }
             }
@@ -182,6 +193,15 @@ internal fun CopyMessageSheet(
                         selected = format == value,
                         onClick = { format = value },
                         label = { Text(context.getString(label)) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        border = BorderStroke(
+                            1.dp,
+                            if (format == value) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outline,
+                        ),
                     )
                 }
             }
@@ -195,9 +215,9 @@ internal fun CopyMessageSheet(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 420.dp)
+                        .heightIn(min = 120.dp, max = 360.dp)
                         .verticalScroll(rememberScrollState())
-                        .padding(vertical = 4.dp),
+                        .padding(top = 4.dp, bottom = 16.dp),
                 )
             }
             Text(

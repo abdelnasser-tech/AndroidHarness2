@@ -558,7 +558,7 @@ class ToolSchemaSnapshotTest {
 
 
     @Test
-    fun `fold adopts schema content in place but never moves the set`() {
+    fun `fold preserves exact frozen schemas list order and content`() {
         // Device shape: fold rebuild changed tools[10] because the
         // split rebuilt sorted, dropping a gone tool and attaching a
         // new core tool mid-list. Content may adopt at the fold;
@@ -582,9 +582,9 @@ class ToolSchemaSnapshotTest {
             existing, chat = false, candidatesRaw = candidates,
             loadedRaw = emptyList(), searchLoadedRaw = emptyList(),
             deferEnabled = true)
-        // Same set, same order, content updated at its frozen index.
-        assertEquals(names(existing.attached), names(folded.attached))
-        assertEquals("New shell.", folded.attached[0].description)
+        // Exact frozen list, order, and schemas (tools[10] device row).
+        assertEquals(existing.attached, folded.attached)
+        assertEquals("Old shell.", folded.attached[0].description)
         assertEquals("Gone form.", folded.attached[1].description)
         // New core tool is deferred/loadable, not attached.
         assertTrue("ask_user" in names(folded.knownDeferred))
@@ -592,7 +592,7 @@ class ToolSchemaSnapshotTest {
         val pending = store.pendingSchemaChanges(folded, candidates)
         assertTrue("ask_user" in pending)
         assertTrue("gone_tool" in pending)
-        assertFalse("shell" in pending)
+        assertTrue("shell" in pending)
     }
 
     @Test
@@ -820,7 +820,7 @@ class ToolSchemaSnapshotTest {
     }
 
     @Test
-    fun `manual fold mark adopts pending schemas on next resolve`() {
+    fun `manual fold mark preserves exact frozen schemas`() {
         val dir = tempDir()
         val store = ToolSchemaSnapshotStore(dir)
         val first = resolve(store)
@@ -837,9 +837,8 @@ class ToolSchemaSnapshotTest {
         store.markFoldAdoption("s1")
         val adopted = resolve(store, candidates = updated)
         assertEquals("foldManual", adopted.freezeSource)
-        assertEquals("Changed after update.",
-            adopted.attached.first { it.name == "read_file" }.description)
-        assertFalse("read_file" in adopted.pendingSchemaChanges)
+        assertEquals(first.attached, adopted.attached)
+        assertTrue("read_file" in adopted.pendingSchemaChanges)
         // The mark is consumed once: a later change is pending again,
         // never adopted mid-chat by a stale mark.
         val later = updated.map {
@@ -851,7 +850,7 @@ class ToolSchemaSnapshotTest {
     }
 
     @Test
-    fun `manual fold mark survives incomplete catalog then adopts`() {
+    fun `manual fold mark survives incomplete catalog then preserves`() {
         val dir = tempDir()
         val store = ToolSchemaSnapshotStore(dir)
         val first = resolve(store)
@@ -866,8 +865,7 @@ class ToolSchemaSnapshotTest {
         assertEquals(first.attached, partial.attached)
         val adopted = resolve(store, candidates = updated, catalogComplete = true)
         assertEquals("foldManual", adopted.freezeSource)
-        assertEquals("Changed after update.",
-            adopted.attached.first { it.name == "read_file" }.description)
+        assertEquals(first.attached, adopted.attached)
     }
 
     @Test

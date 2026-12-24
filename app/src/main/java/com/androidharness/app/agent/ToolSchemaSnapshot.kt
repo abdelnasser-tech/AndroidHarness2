@@ -1016,16 +1016,11 @@ class ToolSchemaSnapshotStore(
             candidateByName: Map<String, ToolSchema>,
             maxTools: Int,
         ): State {
-            val attached = existing.attached.map { schema ->
-                candidateByName[schema.name] ?: schema
-            }
+            // Exact frozen schemas: content adoption at tools[i]
+            // re-bills everything behind it (tools[10] on device).
+            val attached = existing.attached
             val attachedNames = attached.mapTo(HashSet()) { it.name }
-            val attachedByName = attached.associateBy { it.name }
-            val known = existing.knownDeferred.map { schema ->
-                // Attached form wins for a name in both lists: it is
-                // the schema that sat in the prefix head.
-                attachedByName[schema.name] ?: candidateByName[schema.name] ?: schema
-            }.toMutableList()
+            val known = existing.knownDeferred.toMutableList()
             val knownNames = known.mapTo(HashSet()) { it.name }
             var distinctCount = (attachedNames + knownNames).size
             // Newly appearing tools and would-be new attachments enter
