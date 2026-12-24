@@ -27,9 +27,11 @@ class ShellTool(
         "If the active workspace is a picked folder (SAF), the command runs in the app's shell " +
         "workspace and a note is added. Returns the exit code plus captured stdout and stderr " +
         "as separate sections; output written before a timeout is preserved. " +
-        "Long or network commands must print progress (unbuffered, e.g. python3 -u) at least every ~30s, " +
-        "or run via shell_background and wait; a command with no output and no CPU progress is hang-killed " +
-        "well before its timeout. " +
+        "Long or network commands must print substantial novel progress output (unbuffered, e.g. python3 -u): " +
+        "an advancing progress fraction or percent (progress: 10/100, 25%) or a few hundred chars of new output " +
+        "per minute. A short repeated heartbeat line alone does not reset the hang guard. For network scripts " +
+        "expected over ~60s prefer shell_background and wait; a command with no meaningful output and no CPU " +
+        "progress is hang-killed well before its timeout. " +
         "pipefail is on where the shell supports it, so a pipeline fails if any stage fails; set +o pipefail opts out."
     override val parametersSchema = Schema.obj(
         mapOf(
@@ -119,7 +121,8 @@ class ShellTool(
                 "[hang guard: killed after no output and no CPU progress for " +
                 "${com.androidharness.app.data.env.HangGuard.idleLimitMs(timeoutSec * 1000L) / 1000}s " +
                 "(total timeout was ${timeoutSec}s); output below is what was written before the kill. " +
-                "Do not retry unchanged: add progress output, use one shorter bounded check, " +
+                "Do not retry unchanged: add substantial progress output (short heartbeats alone do not reset it), " +
+                "use one shorter bounded check, " +
                 "or run it with shell_background and wait once with bg_list wait_seconds]\n")
             else if (res.timedOut) sb.append(if (res.tier == ExecutionTier.TERMUX_SSH)
                 "[SSH channel closed after ${timeoutSec}s timeout; inspect Termux before retrying modifying commands]\n"

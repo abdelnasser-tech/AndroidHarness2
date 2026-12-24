@@ -87,6 +87,8 @@ class HangWatchdog(
     private val recentLineHashes = LinkedHashSet<Int>()
     private val partialLines = HashMap<Int, StringBuilder>()
     private var lastProgressAt = startedAt
+    private val progressLineAt = AtomicLong(0L)
+    private val progressMarks = HashMap<Long, Long>()
     private var outputAtProgress = 0L
     private var cpuAtProgress: Long? = null
     private var cpuAtStart: Long? = null
@@ -112,6 +114,26 @@ class HangWatchdog(
 
         /** Repeated lines remembered for novelty; bounded, eldest evicted. */
         const val RECENT_LINE_WINDOW = 128
+
+        /**
+         * Advancing progress semantics in a novel line: "progress: 10/100",
+         * "10/100 done", "25%". A short heartbeat carrying one of these
+         * resets the idle window only while the value strictly increases
+         * for the same denominator, so an identical repeated line and a
+         * bare elapsed fraction ("waiting: elapsed 30/600s", no progress
+         * word, percent, or done marker) still die as trickle. The
+         * 512-char bar alone killed the exact heartbeat the shell tool
+         * description told the model to print (~20 chars every 30s is
+         * 120 chars per 180s window).
+         */
+        private val PROGRESS_FRACTION =
+            Regex("""(?i)\bprogress\b[^0-9]{0,20}(\d{1,9})\s*/\s*(\d{1,9})""")
+        private val DONE_FRACTION =
+            Regex("""(?i)(\d{1,9})\s*/\s*(\d{1,9})\s+(?:done|complete|completed)\b""")
+        private val PROGRESS_PERCENT = Regex("""(\d{1,3}(?:\.\d+)?)\s*%""")
+
+        /** Distinct progress denominators tracked; bounded. */
+        private const val MAX_PROGRESS_MARKS = 32
     }
 
     fun onOutput(chars: Int = 1) {
@@ -146,6 +168,7 @@ class HangWatchdog(
                     val hash = line.take(512).hashCode()
                     if (recentLineHashes.add(hash)) {
                         novel += line.length + 1
+                        noteProgressLine(line)
                         if (recentLineHashes.size > RECENT_LINE_WINDOW) {
                             recentLineHashes.remove(recentLineHashes.first())
                         }
@@ -156,6 +179,31 @@ class HangWatchdog(
             }
             if (novel > 0) novelOutputChars.addAndGet(novel)
         }
+    }
+
+    /** Caller holds [noveltyLock]; [line] is novel (not a recent repeat). */
+    private fun noteProgressLine(line: String) {
+        for (regex in listOf(PROGRESS_FRACTION, DONE_FRACTION)) {
+            val match = regex.find(line) ?: continue
+            val numerator = match.groupValues[1].toLongOrNull() ?: continue
+            val denominator = match.groupValues[2].toLongOrNull() ?: continue
+            advanceProgress(denominator, numerator)
+            return
+        }
+        val percent = PROGRESS_PERCENT.find(line) ?: return
+        val value = percent.groupValues[1].toDoubleOrNull() ?: return
+        if (value > 0.0 && value <= 100.0) {
+            advanceProgress(10_000L, kotlin.math.round(value * 100).toLong())
+        }
+    }
+
+    private fun advanceProgress(denominator: Long, numerator: Long) {
+        if (denominator <= 0 || numerator <= 0 || numerator > denominator) return
+        val previous = progressMarks[denominator]
+        if (previous != null && numerator <= previous) return
+        if (previous == null && progressMarks.size >= MAX_PROGRESS_MARKS) return
+        progressMarks[denominator] = numerator
+        progressLineAt.set(nowMs())
     }
 
     fun lastOutputAtMs(): Long = lastOutputAt.get()
@@ -176,6 +224,11 @@ class HangWatchdog(
     /** True when the command has made no progress for the whole idle window. */
     fun hung(): Boolean {
         val now = nowMs()
+        val progressAt = progressLineAt.get()
+        if (progressAt > lastProgressAt) {
+            lastProgressAt = progressAt
+            outputAtProgress = novelOutputChars.get()
+        }
         if (novelOutputChars.get() - outputAtProgress >= MIN_OUTPUT_PROGRESS_CHARS) {
             outputAtProgress = novelOutputChars.get()
             lastProgressAt = maxOf(lastProgressAt, lastOutputAt.get())
