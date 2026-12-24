@@ -68,7 +68,12 @@ data class UsageStats(
      * writes), so this counts cache writes as misses, the honest rate.
      */
     val avgCacheHitRate: Double
-        get() = if (totalInput > 0) totalCached.toDouble() / totalInput.toDouble() else 0.0
+        // Clamped: legacy session totals recorded before addUsage
+        // clamped invalid provider counts can exceed the input total,
+        // and a hit rate over 100% is a lying counter.
+        get() = if (totalInput > 0)
+            (totalCached.toDouble() / totalInput.toDouble()).coerceIn(0.0, 1.0)
+        else 0.0
 }
 
 sealed interface NavEvent {
@@ -2963,7 +2968,8 @@ class ChatViewModel(
                 committed = true
                 // Manual fold is the same cheap adoption point as an
                 // automatic one: pending template/volatile system
-                // changes adopt next turn on the short post-fold prefix.
+                // changes and pending tool-schema changes adopt next
+                // turn on the short post-fold prefix.
                 c.engine.markFoldAdoption(sid)
                 c.runManager.controls.update(sid) { it.copy(summaryOverride = summary, contextAfter = before) }
                 val fresh = c.engine.estimateFor(com.androidharness.app.agent.ContextHygiene.forModel(

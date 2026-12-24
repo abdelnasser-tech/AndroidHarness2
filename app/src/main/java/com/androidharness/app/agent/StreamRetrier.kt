@@ -364,7 +364,12 @@ internal object StreamRetrier {
                 !stallRetryUsed && attempt < RetryPolicy.MAX_TOTAL_SENDS
             val localNetworkRecovery = localNetwork && !outputBeforeFailure && localNetworkRetries < 3 &&
                 attempt < RetryPolicy.MAX_TOTAL_SENDS
-            val retryable = allowRetries && failure != null &&
+            // Policy block: exactly one attempt, and not "recoverable"
+            // either, so auto-continue and the paused card cannot
+            // resend the identical filtered payload unchanged.
+            val policyBlock = failure != null &&
+                com.androidharness.app.llm.PolicyBlock.isPolicyText(failure, failureKind)
+            val retryable = !policyBlock && allowRetries && failure != null &&
                 (retryAllowed || RetryPolicy.isSafetyScreeningUnavailable(failure, failureCode)) &&
                 RetryPolicy.isRetryable(cause, failure, failureCode) &&
                 (stallRecovery || localNetworkRecovery ||
@@ -372,7 +377,7 @@ internal object StreamRetrier {
             if (!retryable) {
                 if (failure != null) {
                     onFailure(failure, networkKind)
-                    onTerminalFailure(allowRetries && (retryAllowed || RetryPolicy.isSafetyScreeningUnavailable(failure, failureCode)) && RetryPolicy.isRetryable(cause, failure, failureCode))
+                    onTerminalFailure(!policyBlock && allowRetries && (retryAllowed || RetryPolicy.isSafetyScreeningUnavailable(failure, failureCode)) && RetryPolicy.isRetryable(cause, failure, failureCode))
                 }
                 return failure
             }

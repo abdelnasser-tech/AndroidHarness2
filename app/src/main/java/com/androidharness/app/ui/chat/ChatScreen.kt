@@ -2681,6 +2681,7 @@ private fun ChatScreenContent(
                                 customPrompt = state.taskControl.resumePrompt != null || state.resumePrompt.isNotBlank(),
                                 onDismiss = viewModel::dismissPausedTask,
                                 onWaitLonger = { showStallTimeout = true },
+                                onCompact = { viewModel.send("/compact") },
                             )
                         }
                     }

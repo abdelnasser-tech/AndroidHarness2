@@ -226,6 +226,167 @@ internal object CacheKeepalivePolicy {
     }
 
     /**
+     * Retention-probe ladder. Keepalive only ever runs with Meta
+     * 24h retention on (schedule and ping both gate on it), and
+     * retention itself is free, so a fixed 25/30m ping cadence
+     * pays twice whenever retention alone would have held the
+     * prefix: every ping bills cached input plus output to
+     * re-prove a gap retention may already cover. But retention
+     * is a hint, not a guarantee — device evidence has a return
+     * at 0 cached after a 341m unpinged gap with retention on,
+     * a 227m gap that hit, and a 20m gap that missed, so neither
+     * "retention suffices" nor any fixed TTL is proven. The only
+     * measurement that separates them is real cached_tokens
+     * after a known idle gap, which every ping already returns.
+     *
+     * So spacing probes: consecutive full hits stretch the gap
+     * 30 -> 45 -> 60 -> 90 -> 120m. A full hit at gap g proves
+     * retention held g minutes and is persisted as evidence; an
+     * eviction (<95% cached) at a gap beyond everything proven
+     * records a ceiling and caps all future spacing at the
+     * largest proven gap, so the expensive probe failure (one
+     * cold repopulating ping, ~34x a cached ping on Ember) is
+     * paid at most once per ceiling, not once per idle period.
+     * 120m caps the probe: at that spacing the 16-ping budget
+     * already outlasts the 10h duration cap, and probing toward
+     * the proven-dead 341m risks a cold return for savings the
+     * budget no longer needs. Evidence older than 30 days is
+     * stale (Meta can change eviction under us) and re-probes
+     * from the ladder instead of trusting or capping forever.
+     */
+    val PROBE_LADDER_MINUTES = listOf(30, 45, 60, 90, 120)
+    const val PROBE_CAP_MINUTES = 120
+    const val EVIDENCE_STALE_MS = 30L * 24L * 60L * 60L * 1_000L
+
+    /** Persisted retention-survival evidence, numbers only. */
+    data class Evidence(
+        /** Largest idle gap (minutes) a ping proved retention held, full hit. */
+        val provenSurvivalMinutes: Int = 0,
+        /** Smallest gap beyond [provenSurvivalMinutes] that evicted; 0 = none. */
+        val evictionCeilingMinutes: Int = 0,
+        val fullHitProbes: Int = 0,
+        val evictions: Int = 0,
+        val updatedAt: Long = 0L,
+    ) {
+        fun fresh(now: Long): Evidence =
+            if (updatedAt > 0 && now - updatedAt <= EVIDENCE_STALE_MS) this else Evidence()
+    }
+
+    /**
+     * Fold one ping observation (idle gap, real cached share)
+     * into the evidence. Full hits raise the proven horizon.
+     * Evictions only set a ceiling when the gap exceeded the
+     * proven horizon: evicting inside it is pressure eviction
+     * (the 20m device miss), which no spacing prevents and which
+     * must not shrink the cap below a gap already proven. The
+     * 95-99.5% partial band is ambiguous (tail trimming vs
+     * eviction) and records neither.
+     */
+    fun recordEvidence(
+        evidence: Evidence,
+        idleGapMinutes: Int,
+        hitPercent: Double,
+        now: Long,
+    ): Evidence {
+        val current = evidence.fresh(now)
+        val gap = idleGapMinutes.coerceAtLeast(0)
+        return when {
+            hitPercent >= FULL_HIT_PERCENT -> current.copy(
+                provenSurvivalMinutes = maxOf(current.provenSurvivalMinutes, gap),
+                fullHitProbes = current.fullHitProbes + 1,
+                updatedAt = now,
+            )
+            hitPercent < EVICTION_STOP_HIT_PERCENT -> current.copy(
+                evictionCeilingMinutes = if (gap > current.provenSurvivalMinutes) {
+                    if (current.evictionCeilingMinutes > 0) {
+                        minOf(current.evictionCeilingMinutes, gap)
+                    } else gap
+                } else current.evictionCeilingMinutes,
+                evictions = current.evictions + 1,
+                updatedAt = now,
+            )
+            else -> current
+        }
+    }
+
+    /**
+     * Spacing cap the evidence allows: the largest proven gap
+     * once a ceiling is known (never re-probe a gap that already
+     * evicted), else the probe cap. Never below the old 30m
+     * backoff spacing, which device evidence already proved.
+     */
+    fun evidenceCapMinutes(evidence: Evidence, now: Long): Int {
+        val current = evidence.fresh(now)
+        if (current.evictionCeilingMinutes <= 0) return PROBE_CAP_MINUTES
+        return maxOf(BACKOFF_CAP_MINUTES, minOf(current.provenSurvivalMinutes, PROBE_CAP_MINUTES))
+    }
+
+    /**
+     * Next interval after [fullHitStreak] consecutive full hits:
+     * the probe ladder, capped by evidence. A configured base at
+     * or above 30m is the user's chosen spacing and is kept
+     * exactly, as before. With proven survival at or past the
+     * next ladder step, jump straight to the proven gap instead
+     * of re-climbing 30/45/60 every idle period and paying for
+     * gaps retention already proved it holds.
+     */
+    fun adaptiveIntervalMinutes(
+        baseIntervalMinutes: Int,
+        fullHitStreak: Int,
+        evidence: Evidence,
+        now: Long,
+    ): Int {
+        val base = intervalMinutes(baseIntervalMinutes)
+        if (base >= BACKOFF_CAP_MINUTES) return base
+        if (fullHitStreak.coerceAtLeast(0) < 1) return START_INTERVAL_MINUTES
+        val current = evidence.fresh(now)
+        val ladder = PROBE_LADDER_MINUTES[
+            minOf(fullHitStreak - 1, PROBE_LADDER_MINUTES.lastIndex)]
+        val proven = minOf(current.provenSurvivalMinutes, PROBE_CAP_MINUTES)
+        return minOf(maxOf(ladder, proven), evidenceCapMinutes(current, now))
+            .coerceAtLeast(BACKOFF_CAP_MINUTES)
+    }
+
+    /**
+     * First ping of an idle period. Without evidence it lands at
+     * the starting interval; with fresh proof retention held at
+     * least 45m (and no ceiling at or below that proof), the
+     * first ping waits the proven gap — pinging at 25m to guard
+     * a gap retention demonstrably survives is the double-pay
+     * this removes. A user base at or above 30m is kept exactly.
+     */
+    fun adaptiveFirstIntervalMinutes(
+        baseIntervalMinutes: Int,
+        evidence: Evidence,
+        now: Long,
+    ): Int {
+        val base = intervalMinutes(baseIntervalMinutes)
+        if (base >= BACKOFF_CAP_MINUTES) return base
+        val current = evidence.fresh(now)
+        val proven = minOf(current.provenSurvivalMinutes, PROBE_CAP_MINUTES)
+        val ceilingBlocks = current.evictionCeilingMinutes in 1..proven
+        return if (proven >= 45 && !ceilingBlocks) {
+            minOf(proven, evidenceCapMinutes(current, now))
+        } else START_INTERVAL_MINUTES
+    }
+
+    /**
+     * Idle minutes until the [pings]-th ping lands on the probe
+     * ladder with no prior evidence, every ping a full hit.
+     * Fixture arithmetic: 7 pings pass the old 16-ping/475m
+     * coverage point, so the same budget covers the full 10h
+     * duration cap or the same window for under half the spend.
+     */
+    fun probeCoverageMinutes(pings: Int): Int {
+        if (pings <= 0) return 0
+        var total = START_INTERVAL_MINUTES
+        for (ping in 1 until pings) {
+            total += adaptiveIntervalMinutes(25, ping, Evidence(), 0L)
+        }
+        return total
+    }
+
+    /**
      * Cached-spend budget for one idle period: 50 percent of the
      * cold-miss saving, capped at 5 cents. The price ratio is
      * scale-invariant (cold extra / cached ping = 34 at every
@@ -1076,6 +1237,38 @@ class CacheKeepaliveManager(
             }
         }
 
+    /**
+     * Retention-survival evidence across idle periods and chats:
+     * eviction behavior is a property of the Meta backend and
+     * retention hint, not of one chat's prefix, so one chat's
+     * proven gap or learned ceiling prices every chat's spacing.
+     * Numbers only, persisted beside the global spend ledger.
+     */
+    private fun loadEvidence(): CacheKeepalivePolicy.Evidence =
+        synchronized(recordsLock) {
+            CacheKeepalivePolicy.Evidence(
+                provenSurvivalMinutes = prefs.getInt("evidenceProvenMin", 0).coerceAtLeast(0),
+                evictionCeilingMinutes = prefs.getInt("evidenceCeilingMin", 0).coerceAtLeast(0),
+                fullHitProbes = prefs.getInt("evidenceFullHits", 0).coerceAtLeast(0),
+                evictions = prefs.getInt("evidenceEvictions", 0).coerceAtLeast(0),
+                updatedAt = prefs.getLong("evidenceUpdatedAt", 0L),
+            )
+        }
+
+    private fun recordEvidence(idleGapMinutes: Int, hitPercent: Double):
+        CacheKeepalivePolicy.Evidence = synchronized(recordsLock) {
+        val updated = CacheKeepalivePolicy.recordEvidence(
+            loadEvidence(), idleGapMinutes, hitPercent, System.currentTimeMillis())
+        prefs.edit()
+            .putInt("evidenceProvenMin", updated.provenSurvivalMinutes)
+            .putInt("evidenceCeilingMin", updated.evictionCeilingMinutes)
+            .putInt("evidenceFullHits", updated.fullHitProbes)
+            .putInt("evidenceEvictions", updated.evictions)
+            .putLong("evidenceUpdatedAt", updated.updatedAt)
+            .apply()
+        updated
+    }
+
     private fun updateRecord(record: KeepaliveRecord, onlyIfGeneration: Boolean = false): Boolean =
         synchronized(recordsLock) {
             val records = loadRecords()
@@ -1481,8 +1674,17 @@ class CacheKeepaliveManager(
             capturedUserIds.size <= 2_000 &&
             side.options.customReasoning.isEmpty() &&
             side.options.customThinkingLevels.isEmpty()
-        val interval = CacheKeepalivePolicy.startingIntervalMinutes(
-            settings.cacheKeepaliveIntervalMinutes)
+        // First ping waits the proven retention gap when fresh
+        // evidence covers it; a captured strip level that removes
+        // the retention field voids that proof for this prefix.
+        val interval = if (side.options.cacheStrip >= 1) {
+            CacheKeepalivePolicy.startingIntervalMinutes(
+                settings.cacheKeepaliveIntervalMinutes)
+        } else {
+            CacheKeepalivePolicy.adaptiveFirstIntervalMinutes(
+                settings.cacheKeepaliveIntervalMinutes,
+                loadEvidence(), System.currentTimeMillis())
+        }
         val record = KeepaliveRecord(
             sessionId = sessionId,
             generation = generation,
@@ -1938,8 +2140,18 @@ class CacheKeepaliveManager(
             observed.cachedInputTokens, observed.inputTokens)
         val baseInterval = CacheKeepalivePolicy.startingIntervalMinutes(
             settings.cacheKeepaliveIntervalMinutes)
-        val nextInterval = CacheKeepalivePolicy.backoffIntervalMinutes(
-            baseInterval, fullHitStreak)
+        // This ping is the retention measurement: idle gap vs
+        // real cached_tokens. Only credit retention when the
+        // retention field actually went on the wire (a strip
+        // level that removed it measured in-memory survival,
+        // which must not stretch spacing for retention chats).
+        val evidenceBefore = loadEvidence()
+        val evidence = if (PromptCachePolicy.retentionSent(current, options)) {
+            recordEvidence(idleGapMinutes, hit)
+        } else evidenceBefore
+        val nextInterval = CacheKeepalivePolicy.adaptiveIntervalMinutes(
+            settings.cacheKeepaliveIntervalMinutes,
+            fullHitStreak, evidence, System.currentTimeMillis())
         val pingDetail = keepalivePingDetail(
             status.pingsSent + 1, idleGapMinutes, hit, dedupedCount, recoveredDuplicate,
             nextIntervalMinutes = nextInterval,
@@ -1956,8 +2168,19 @@ class CacheKeepaliveManager(
             hit < CacheKeepalivePolicy.EVICTION_STOP_HIT_PERCENT ->
                 // The ping itself repopulated the prefix. Stop this
                 // idle period rather than paying repeatedly after
-                // proven eviction.
-                "cache had evicted, ping repopulated it"
+                // proven eviction. A probe eviction names the
+                // learned ceiling: future spacing caps at the
+                // largest proven gap instead of re-buying this
+                // cold ping every idle period.
+                if (evidence.evictionCeilingMinutes > 0 &&
+                    idleGapMinutes > evidenceBefore.provenSurvivalMinutes) {
+                    "retention probe evicted at ${idleGapMinutes}m idle, " +
+                        "ping repopulated it; future pings capped at " +
+                        "${CacheKeepalivePolicy.evidenceCapMinutes(
+                            evidence, System.currentTimeMillis())}m spacing"
+                } else {
+                    "cache had evicted, ping repopulated it"
+                }
             else -> CacheKeepalivePolicy.shouldContinueReason(
                 status.pingsSent + 1,
                 settings.cacheKeepaliveMaxPings,
@@ -2005,6 +2228,8 @@ class CacheKeepaliveManager(
                     "input=${observed.inputTokens} cached=${observed.cachedInputTokens} " +
                     "ratio=${"%.1f".format(hit)}% costUsd=${"%.6f".format(cost)} totalCostUsd=${"%.6f".format(updatedStatus.totalCostUsd)} " +
                     "budgetUsd=${"%.6f".format(CacheKeepalivePolicy.maxTotalCostUsd(economics))} keySlot=$keySlot " +
+                    "retentionProvenMin=${evidence.provenSurvivalMinutes} " +
+                    "retentionCeilingMin=${evidence.evictionCeilingMinutes} " +
                     keepaliveTelemetryRow(
                         event = "ping",
                         idleSinceLastTouchMin = idleGapMinutes,

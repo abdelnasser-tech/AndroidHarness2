@@ -562,11 +562,12 @@ object CachePrefixLogger {
         if (identity.isBlank()) "" else hash(canonicalIdentity(identity))
 
     /**
-     * Evicted-image keys to replay when this process has sent nothing
-     * for the session yet but a persisted main snapshot survived:
-     * the restart first request. Null when a main request already
-     * sent this process (boundary lives in the working copy stamps)
-     * or no snapshot survived (nothing to replay, caps re-derive).
+     * Restart detection for the eviction boundary: non-null only when
+     * this process has sent nothing for the session yet but a
+     * persisted main snapshot survived. Null when a main request
+     * already sent this process or no snapshot survived. Callers use
+     * this only to suppress soft/heap caps on the restart request;
+     * the keys themselves replay every turn via [lastEvictedImageKeys].
      * An empty set is a real answer: restart, nothing was evicted.
      */
     fun restartEvictedImageKeys(sessionId: String): Set<String>? {
@@ -575,6 +576,23 @@ object CachePrefixLogger {
             if (slots.entries.any { it.key == key }) return null
         }
         return loadPersisted(hash(sessionId))?.evictedImageKeys?.toSet()
+    }
+
+    /**
+     * Evicted-image keys from the last main request actually sent,
+     * in this process or persisted. Like truncation this is not
+     * restart-only: history reloads from the DB every turn and the
+     * DB resolves every image again, while policy eviction is
+     * fold-only, so without replay a fold-evicted image resurrects
+     * on the next turn in-process and rewrites every byte behind
+     * it. Empty when nothing was evicted or no snapshot survived.
+     */
+    fun lastEvictedImageKeys(sessionId: String): Set<String> {
+        val key = slotKey(sessionId, "main")
+        val snapshot = synchronized(slots) {
+            slots.entries.firstOrNull { it.key == key }?.value?.current
+        } ?: loadPersisted(hash(sessionId))
+        return snapshot?.evictedImageKeys?.toSet().orEmpty()
     }
 
     /**

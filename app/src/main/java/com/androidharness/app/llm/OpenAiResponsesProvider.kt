@@ -55,6 +55,7 @@ class OpenAiResponsesProvider(
             // Usage lands once on response.completed, hold it and emit after
             // the stream so each request tallies exactly once.
             var pendingUsage: StreamEvent.Usage? = null
+            var failed = false
             val reasoningItems = linkedMapOf<String, JsonObject>()
             // Readable summary text already streamed, per reasoning item part,
             // so done/item payloads can fill gaps without duplicating deltas.
@@ -74,6 +75,7 @@ class OpenAiResponsesProvider(
                         reasoningItems[obj["id"]?.jsonPrimitive?.contentOrNull ?: reasoningItems.size.toString()] = obj
                 }
                 parseEvent(el, acc, reasoningStreamed, textStreamed).forEach { event ->
+                    if (event is StreamEvent.Failure) failed = true
                     if (event is StreamEvent.Usage) pendingUsage = event else emit(event)
                 }
             }
@@ -94,7 +96,9 @@ class OpenAiResponsesProvider(
             if (reasoningItems.isNotEmpty()) emit(StreamEvent.ResponseState(
                 com.androidharness.app.core.ProviderMessageState.of(config, "responses", reasoningItems.values.toList())))
             // Defensive flush: a stream that ends without output_item.done.
-            drainAccumulated(acc)?.let { emit(it) }
+            // Never after a failure: partial calls from a filtered or
+            // failed response must not execute.
+            if (!failed) drainAccumulated(acc)?.let { emit(it) }
         }
     }
 
@@ -139,7 +143,7 @@ class OpenAiResponsesProvider(
             if (options.cacheStrip < 2) {
                 put("prompt_cache_key", PromptCachePolicy.metaKey(
                     config.model, "responses", options.cacheRoutingClass ?: options.cacheClass,
-                    PromptCachePolicy.prefixHash(systemPrompt),
+                    PromptCachePolicy.routingHeadHash(systemPrompt),
                 ))
             }
             if (options.cacheStrip < 1 && PromptCachePolicy.wantsRetention(options)) {
@@ -383,6 +387,23 @@ class OpenAiResponsesProvider(
                 events += StreamEvent.Failure(message, code = providerErrorStatus(error), errorCode = providerErrorCode(error))
             }
 
+            // Streamed refusal part: terminal policy failure, emitted
+            // once (marker in textStreamed). Dropping it would leave an
+            // empty answer, and the engine's empty-answer nudge would
+            // resend the identical filtered payload.
+            type == "response.refusal.delta" || type == "response.refusal.done" -> {
+                val marker = textStreamed.getOrPut("refusal") { StringBuilder() }
+                if (marker.isEmpty()) {
+                    marker.append("seen")
+                    acc.clear()
+                    events += PolicyBlock.streamedFailure(
+                        signal = "streamed refusal",
+                        detail = event["delta"]?.jsonPrimitive?.contentOrNull
+                            ?: event["refusal"]?.jsonPrimitive?.contentOrNull,
+                    )
+                }
+            }
+
             type == "response.output_text.delta" ->
                 event["delta"]?.jsonPrimitive?.contentOrNull
                     ?.takeIf { it.isNotEmpty() }
@@ -485,14 +506,25 @@ class OpenAiResponsesProvider(
                         events += messageItemText(obj, textStreamed)
                 }
                 response?.get("usage")?.jsonObjectOrAbsent()?.let { usage -> events += responsesUsage(usage) }
-                drainAccumulated(acc)?.let { events += it }
                 val reason = if (type == "response.incomplete") {
                     response?.get("incomplete_details")?.jsonObjectOrAbsent()
                         ?.get("reason")?.jsonPrimitive?.contentOrNull ?: "incomplete"
                 } else {
                     "stop"
                 }
-                events += StreamEvent.Done(reason)
+                // A refusal part above, or an incomplete reason of
+                // content_filter, is a policy block: partial tool calls
+                // are discarded and no Done follows the failure.
+                val filtered = reason.lowercase() == "content_filter"
+                if (filtered && events.none { it is StreamEvent.Failure }) {
+                    events += PolicyBlock.streamedFailure(signal = "incomplete: content_filter")
+                }
+                if (events.any { it is StreamEvent.Failure }) {
+                    acc.clear()
+                } else {
+                    drainAccumulated(acc)?.let { events += it }
+                    events += StreamEvent.Done(reason)
+                }
             }
         }
         return events
@@ -515,6 +547,19 @@ class OpenAiResponsesProvider(
         item["content"]?.jsonArrayOrAbsent()?.forEachIndexed { index, part ->
             val obj = part as? JsonObject ?: return@forEachIndexed
             val partType = obj["type"]?.jsonPrimitive?.contentOrNull
+            if (partType == "refusal") {
+                // Finished refusal part with no refusal delta seen:
+                // same terminal failure, once.
+                val marker = textStreamed.getOrPut("refusal") { StringBuilder() }
+                if (marker.isEmpty()) {
+                    marker.append("seen")
+                    events += PolicyBlock.streamedFailure(
+                        signal = "streamed refusal",
+                        detail = obj["refusal"]?.jsonPrimitive?.contentOrNull,
+                    )
+                }
+                return@forEachIndexed
+            }
             if (partType != "output_text" && partType != "text") return@forEachIndexed
             val full = obj["text"]?.jsonPrimitive?.contentOrNull ?: return@forEachIndexed
             val remainder = reasoningRemainder(textStreamed, "$itemId:text:$index", full)

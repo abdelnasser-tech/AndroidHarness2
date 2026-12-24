@@ -148,12 +148,19 @@ class RotatingKeyProvider(
                 if (metaScope != null) CacheStateStore.put(metaScope, key.id)
                 return@flow
             }
-            val canRotate = rejected.code in setOf(401, 402, 403, 429) ||
-                rejected.errorCode?.lowercase() in setOf("rate_limit_exceeded", "rate_limit_error", "insufficient_quota", "quota_exceeded", "resource_exhausted", "credit_balance_too_low")
+            // A policy block must never rotate: resending the identical
+            // filtered payload under another saved key bills it again
+            // and repeated violations restrict keys (403 user_blocked).
+            val policyBlock = PolicyBlock.isBlock(rejected)
+            val canRotate = !policyBlock && (rejected.code in setOf(401, 402, 403, 429) ||
+                rejected.errorCode?.lowercase() in setOf("rate_limit_exceeded", "rate_limit_error", "insufficient_quota", "quota_exceeded", "resource_exhausted", "credit_balance_too_low"))
             if (output || !canRotate || attempt == attemptCount - 1) {
                 var message = rejected.message
                 pool.keys.forEach { if (it.value.isNotEmpty()) message = message.replace(it.value, "[redacted]") }
-                emit(rejected.copy(message = message))
+                val surfaced = rejected.copy(message = message)
+                emit(if (PolicyBlock.isUserBlocked(surfaced)) PolicyBlock.userBlockedFailure(surfaced)
+                    else if (policyBlock) surfaced.copy(retryable = false)
+                    else surfaced)
                 return@flow
             }
             emit(StreamEvent.Retrying(attempt + 1, 0, "Trying another saved API key after a provider rejection or limit."))

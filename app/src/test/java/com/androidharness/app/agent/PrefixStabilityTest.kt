@@ -66,17 +66,22 @@ class PrefixStabilityTest {
         val caveman = base.copy(
             cavemanIntensity = CavemanIntensity.FULL, cavemanWenyan = true)
         assertEquals(hash(base, isChat = true), hash(caveman, isChat = true))
-        // ...but Code still rebuilds for a real style change, and
-        // wenyan matters once intensity is on.
-        assertNotEquals(hash(base), hash(caveman))
+        // Intensity/wenyan are byte-neutral while caveman is not
+        // installed (apply is a no-op), so flipping them in
+        // Settings before installing must not rebuild Code either.
+        assertEquals(hash(base), hash(caveman))
+        // Once installed, Code rebuilds for a real style change,
+        // and wenyan matters once intensity is on. The install
+        // transition itself defers in FrozenSystemCache, not here.
+        val installed = caveman.copy(cavemanInstalled = true)
+        assertNotEquals(hash(base), hash(installed))
         assertNotEquals(
-            hash(base.copy(cavemanIntensity = CavemanIntensity.FULL)),
-            hash(caveman),
+            hash(installed.copy(cavemanWenyan = false)),
+            hash(installed),
         )
-        // Install state defers (file/plugin state), even at FULL.
         assertEquals(
-            hash(caveman),
-            hash(caveman.copy(cavemanInstalled = true)),
+            hash(base.copy(cavemanInstalled = true)),
+            hash(base),
         )
         // Components toggle is byte-neutral without visual_guide,
         // and byte-determining with it.

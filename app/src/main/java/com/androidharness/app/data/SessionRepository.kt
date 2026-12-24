@@ -608,7 +608,15 @@ class SessionRepository(
     }
 
     suspend fun addUsage(id: String, input: Long, output: Long, cached: Long, cacheWrite: Long = 0) {
-        db.dao().addUsage(id, input, output, cached, cacheWrite)
+        // Session totals feed the overall hit rate directly, so an
+        // invalid provider count (cached > input, negatives) must not
+        // push the rate past 100% or below 0%. Clamp at this single
+        // storage boundary; per-request rows keep the raw counts and
+        // validCacheUsage flags them unknown instead.
+        val safeInput = input.coerceAtLeast(0)
+        val safeCached = cached.coerceIn(0, safeInput)
+        val safeWrite = cacheWrite.coerceIn(0, safeInput - safeCached)
+        db.dao().addUsage(id, safeInput, output.coerceAtLeast(0), safeCached, safeWrite)
     }
 
     /** Per-model per-request usage row (powers the stats "By model" card). */

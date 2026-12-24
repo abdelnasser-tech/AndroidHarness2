@@ -61,6 +61,8 @@ fun TaskProgressCard(
     onDismiss: (() -> Unit)? = null,
     /** Opens the stall timeout picker; shown only when the stream stalled. */
     onWaitLonger: (() -> Unit)? = null,
+    /** Compacts the chat; offered instead of Resume after a policy block. */
+    onCompact: (() -> Unit)? = null,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     if (!shouldShowTaskProgress(record, busy)) return
@@ -107,8 +109,17 @@ fun TaskProgressCard(
                     if (onWaitLonger != null && StreamRetrier.isStallFailure(record.reason))
                         TextButton(onClick = onWaitLonger) { Text(uiContext.getString(R.string.stall_timeout_wait_longer)) }
                     else TextButton(onClick = onSettings) { Text(uiContext.getString(R.string.ui_context_limits)) }
-                    ResumeSplitButton(uiContext.getString(R.string.ui_resume_task), onResume,
-                        onEditPrompt = onEditPrompt, onResetPrompt = onResetPrompt)
+                    if (PausedReason.isPolicyBlock(record.reason)) {
+                        // No Resume: it would resend the identical
+                        // filtered history. Compaction bisects and
+                        // omits the filtered segment instead.
+                        if (onCompact != null) FilledTonalButton(onClick = onCompact) {
+                            Text("Compact chat")
+                        }
+                    } else {
+                        ResumeSplitButton(uiContext.getString(R.string.ui_resume_task), onResume,
+                            onEditPrompt = onEditPrompt, onResetPrompt = onResetPrompt)
+                    }
                 }
             }
         }

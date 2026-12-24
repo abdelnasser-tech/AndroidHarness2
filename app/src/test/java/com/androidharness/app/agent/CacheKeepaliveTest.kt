@@ -881,4 +881,86 @@ class CacheKeepaliveTest {
         val legacy = cancelled.toJson().apply { remove("coveredBeforeTurn") }
         assertFalse(KeepaliveRecord.fromJson(legacy)!!.coveredBeforeTurn)
     }
+
+    @Test
+    fun `retention probe ladder stretches spacing after full hits`() {
+        val none = CacheKeepalivePolicy.Evidence()
+        // No evidence: 25m first, then 30/45/60/90/120 probe gaps.
+        assertEquals(25, CacheKeepalivePolicy.adaptiveFirstIntervalMinutes(25, none, 0L))
+        assertEquals(25, CacheKeepalivePolicy.adaptiveIntervalMinutes(25, 0, none, 0L))
+        assertEquals(30, CacheKeepalivePolicy.adaptiveIntervalMinutes(25, 1, none, 0L))
+        assertEquals(45, CacheKeepalivePolicy.adaptiveIntervalMinutes(25, 2, none, 0L))
+        assertEquals(60, CacheKeepalivePolicy.adaptiveIntervalMinutes(25, 3, none, 0L))
+        assertEquals(90, CacheKeepalivePolicy.adaptiveIntervalMinutes(25, 4, none, 0L))
+        assertEquals(120, CacheKeepalivePolicy.adaptiveIntervalMinutes(25, 5, none, 0L))
+        assertEquals(120, CacheKeepalivePolicy.adaptiveIntervalMinutes(25, 26, none, 0L))
+        // A user-chosen base at or above 30m is kept exactly.
+        assertEquals(45, CacheKeepalivePolicy.adaptiveIntervalMinutes(45, 9, none, 0L))
+        assertEquals(60, CacheKeepalivePolicy.adaptiveFirstIntervalMinutes(60, none, 0L))
+        // Coverage: 7 probe pings pass the old 16-ping/475m point,
+        // so the same budget reaches the 10h cap or the same
+        // window costs under half the pings.
+        assertEquals(490, CacheKeepalivePolicy.probeCoverageMinutes(7))
+        assertTrue(CacheKeepalivePolicy.probeCoverageMinutes(7) >
+            CacheKeepalivePolicy.backoffCoverageMinutes(25, 16))
+        assertEquals(0, CacheKeepalivePolicy.probeCoverageMinutes(0))
+    }
+
+    @Test
+    fun `retention evidence proves gaps and caps after eviction`() {
+        val now = 1_000_000L
+        var evidence = CacheKeepalivePolicy.Evidence()
+        evidence = CacheKeepalivePolicy.recordEvidence(evidence, 30, 100.0, now)
+        evidence = CacheKeepalivePolicy.recordEvidence(evidence, 45, 99.9, now)
+        assertEquals(45, evidence.provenSurvivalMinutes)
+        assertEquals(2, evidence.fullHitProbes)
+        // Proven 45m: next idle period's first ping waits 45m
+        // instead of re-paying to guard a proven gap, and spacing
+        // jumps straight to the proven gap after one full hit.
+        assertEquals(45, CacheKeepalivePolicy.adaptiveFirstIntervalMinutes(25, evidence, now))
+        assertEquals(45, CacheKeepalivePolicy.adaptiveIntervalMinutes(25, 1, evidence, now))
+        // Ambiguous partial band records neither proof nor ceiling.
+        val partial = CacheKeepalivePolicy.recordEvidence(evidence, 60, 97.0, now)
+        assertEquals(45, partial.provenSurvivalMinutes)
+        assertEquals(0, partial.evictionCeilingMinutes)
+        // Eviction beyond the proven horizon learns a ceiling and
+        // caps future spacing at the largest proven gap.
+        val evicted = CacheKeepalivePolicy.recordEvidence(evidence, 60, 0.0, now)
+        assertEquals(60, evicted.evictionCeilingMinutes)
+        assertEquals(45, CacheKeepalivePolicy.evidenceCapMinutes(evicted, now))
+        assertEquals(45, CacheKeepalivePolicy.adaptiveIntervalMinutes(25, 9, evicted, now))
+        // Pressure eviction inside the proven horizon (device: a
+        // 20m gap missed) must not shrink the cap below proof.
+        val pressure = CacheKeepalivePolicy.recordEvidence(evicted, 20, 0.0, now)
+        assertEquals(60, pressure.evictionCeilingMinutes)
+        assertEquals(45, CacheKeepalivePolicy.evidenceCapMinutes(pressure, now))
+        // A smaller ceiling replaces a larger one; proof can still
+        // rise to meet it but spacing never re-probes past cap.
+        val tighter = CacheKeepalivePolicy.recordEvidence(
+            CacheKeepalivePolicy.Evidence(provenSurvivalMinutes = 30, updatedAt = now),
+            45, 10.0, now)
+        assertEquals(45, tighter.evictionCeilingMinutes)
+        assertEquals(30, CacheKeepalivePolicy.evidenceCapMinutes(tighter, now))
+    }
+
+    @Test
+    fun `stale retention evidence re-probes instead of trusting or capping`() {
+        val now = 100L * 24L * 60L * 60L * 1_000L
+        val stale = CacheKeepalivePolicy.Evidence(
+            provenSurvivalMinutes = 120, evictionCeilingMinutes = 180,
+            fullHitProbes = 9, evictions = 1,
+            updatedAt = now - CacheKeepalivePolicy.EVIDENCE_STALE_MS - 1)
+        assertEquals(25, CacheKeepalivePolicy.adaptiveFirstIntervalMinutes(25, stale, now))
+        assertEquals(120, CacheKeepalivePolicy.evidenceCapMinutes(stale, now))
+        // Fresh proof at the cap: first ping waits the full proven
+        // gap, so a covered idle period pays one ping per 2h.
+        val proven = stale.copy(
+            evictionCeilingMinutes = 0, updatedAt = now)
+        assertEquals(120, CacheKeepalivePolicy.adaptiveFirstIntervalMinutes(25, proven, now))
+        // Recording after staleness starts from empty evidence.
+        val restarted = CacheKeepalivePolicy.recordEvidence(stale, 30, 100.0, now)
+        assertEquals(30, restarted.provenSurvivalMinutes)
+        assertEquals(0, restarted.evictionCeilingMinutes)
+        assertEquals(1, restarted.fullHitProbes)
+    }
 }

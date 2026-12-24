@@ -66,6 +66,29 @@ internal object RunSystemPrompt {
             field((workspace as? ChatWorkspaceFs)?.let { WorkspaceToolRouting.instructions(it) })
             field(host.universalMemory?.isEnabled(sessionId)?.toString())
         })
+        // Canonicalize key inputs to what can actually move frozen
+        // bytes, so byte-neutral state changes never rebuild
+        // system[0] and re-bill the warm history behind it:
+        // - Multi-workspace bytes carry the primary workspace path
+        //   plus routing instructions for every binding; the routing
+        //   text is already a volatile body (bodiesHash, deferred),
+        //   so keying the composite displayPath (all bindings, edit
+        //   flags) forced a rebuild on any binding change that the
+        //   volatile deferral exists to absorb.
+        // - The repo map never enters multi-workspace bytes (the
+        //   recursion forces it off) or SSH bytes (skipped), so
+        //   toggling it there is byte-neutral.
+        // - Code memory bytes gate on memoryOn (personalization AND
+        //   universal memory enabled); with universal memory off,
+        //   toggling personalization alone moves no bytes.
+        // - Blank pinned instructions append nothing.
+        val keyWorkspacePath = (workspace as? ChatWorkspaceFs)?.primary?.fs?.displayPath
+            ?: workspace.displayPath
+        val keyRepoMapEnabled = repoMapEnabled && workspace !is ChatWorkspaceFs &&
+            workspace !is com.androidharness.app.workspace.SshFs
+        val keyMemoryAllowed = if (conversation.isChat) conversation.personalizationEnabled
+            else conversation.personalizationEnabled &&
+                host.universalMemory?.isEnabled(sessionId) != false
         val inputs = SystemKeyInputs(
             isChat = conversation.isChat,
             cavemanInstalled = prefixSettings.cavemanInstalled,
@@ -75,14 +98,14 @@ internal object RunSystemPrompt {
             cavemanWenyan = prefixSettings.cavemanWenyan &&
                 prefixSettings.cavemanIntensity !=
                 com.androidharness.app.caveman.CavemanIntensity.OFF,
-            pinnedInstructions = pinnedInstructions,
+            pinnedInstructions = pinnedInstructions.ifBlank { "" },
             enabledSkillNames = selectedSkillStore.enabled().map { it.name },
             skillCatalogHash = FrozenSystemCache.sha256(selectedSkillStore.catalog()),
             projectConfigHash = FrozenSystemCache.sha256(
                 projectConfig.prompt(runContext.agent) + projectConfig.autoLoad.joinToString(",")),
-            repoMapEnabled = repoMapEnabled,
-            memoryAllowed = conversation.personalizationEnabled,
-            workspaceDisplayPath = workspace.displayPath,
+            repoMapEnabled = keyRepoMapEnabled,
+            memoryAllowed = keyMemoryAllowed,
+            workspaceDisplayPath = keyWorkspacePath,
             searchDepth = searchDepth.name,
             imageFrequency = com.androidharness.app.core.ChatExperience
                 .effectiveImageFrequency(conversation.imageFrequency, chatImageFrequency).name,

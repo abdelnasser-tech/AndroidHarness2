@@ -53,11 +53,9 @@ data class PrefixSettings(
         isChat: Boolean = false,
         componentsSwapPossible: Boolean = true,
     ): String {
-        // cavemanInstalled is file/plugin state and defers in
-        // FrozenSystemCache, so it stays out: installing must not
-        // rebuild a warm prefix. deferTools changes tool splitting,
-        // not system bytes. The rest is canonicalized to what can
-        // actually move bytes in this conversation kind:
+        // deferTools changes tool splitting, not system bytes. The
+        // rest is canonicalized to what can actually move bytes in
+        // this conversation kind:
         // - componentsOnDemand only swaps text when visual_guide is
         //   attached; without it the toggle is byte-neutral.
         // - caveman never enters Chat text (RunSystemPrompt applies
@@ -67,12 +65,22 @@ data class PrefixSettings(
         //   prefixes on a Code-only style change.
         // - wenyan only picks the language rule inside a non-OFF
         //   caveman block; at OFF it is byte-neutral.
+        // - intensity/wenyan are also byte-neutral while caveman is
+        //   not installed (CavemanPolicy.apply returns the prompt
+        //   unchanged), so flipping them in Settings before
+        //   installing must not rebuild a warm Code prefix and drag
+        //   pending volatile bodies in with the rebuild. The
+        //   install/uninstall transition itself still defers in
+        //   FrozenSystemCache (volatileOnlyChange and the restart
+        //   caveman-transition deferral), so installing does not
+        //   rebuild a warm prefix either.
         val components = componentsOnDemand && componentsSwapPossible
         // Encoding keeps the pre-narrowing shape for the default
         // state, so unchanged settings hash identically across the
         // upgrade and warm sessions do not rebuild once for this.
         val caveman = when {
             isChat -> "OFF|false"
+            !cavemanInstalled -> "OFF|false"
             cavemanIntensity == CavemanIntensity.OFF -> "OFF|false"
             else -> "${cavemanIntensity.name}|$cavemanWenyan"
         }

@@ -50,7 +50,7 @@ class CachePrefixLoggerTest {
         }
     }
 
-    @Test fun `evicted image keys persist for restart replay only`() {
+    @Test fun `evicted image keys replay every turn and persist for restart`() {
         val dir = Files.createTempDirectory("cache-prefix-evict").toFile()
         try {
             CachePrefixLogger.resetMemoryForTest()
@@ -65,15 +65,20 @@ class CachePrefixLoggerTest {
                     "kept.png", "image/png")))
             CachePrefixLogger.record("session-evict", "sys", emptyList(),
                 listOf(stamped, kept), identity = "id1")
-            // Same process: boundary lives in working-copy stamps.
+            // Same process: not a restart, but the boundary still
+            // replays because history reloads from the DB each turn.
             assertEquals(null, CachePrefixLogger.restartEvictedImageKeys("session-evict"))
+            assertEquals(ContextHygiene.evictedImageKeys(listOf(stamped, kept)),
+                CachePrefixLogger.lastEvictedImageKeys("session-evict"))
             CachePrefixLogger.resetMemoryForTest()
             CachePrefixLogger.init(dir)
             val keys = CachePrefixLogger.restartEvictedImageKeys("session-evict")
             assertEquals(ContextHygiene.evictedImageKeys(listOf(stamped, kept)), keys)
             assertEquals(1, keys?.size)
+            assertEquals(keys, CachePrefixLogger.lastEvictedImageKeys("session-evict"))
             // Unknown session: nothing to replay.
             assertEquals(null, CachePrefixLogger.restartEvictedImageKeys("nope"))
+            assertTrue(CachePrefixLogger.lastEvictedImageKeys("nope").isEmpty())
         } finally {
             CachePrefixLogger.resetMemoryForTest()
             dir.deleteRecursively()

@@ -76,9 +76,13 @@ object PromptImprover {
     ): String {
         val extra = customInstructions.trim().take(com.androidharness.app.data.AppSettings.MAX_PROMPT_IMPROVE_INSTRUCTIONS)
         if (replaceInstructions && extra.isNotEmpty()) return extra
-        val base = PROMPT + "\n\n" + styleRule(style)
-        if (extra.isEmpty()) return base
-        return base + "\n\nAdditional instructions from the user. Follow them for tone, structure and wording; the hard rules above still win:\n" + extra
+        // Style rule last: it is the part users toggle between attempts,
+        // so putting it after the custom instructions keeps the shared
+        // prefix (built-in prompt + custom instructions) cacheable across
+        // style switches instead of diverging right after the base prompt.
+        val base = if (extra.isEmpty()) PROMPT
+            else PROMPT + "\n\nAdditional instructions from the user. Follow them for tone, structure and wording; the hard rules above still win:\n" + extra
+        return base + "\n\n" + styleRule(style)
     }
 
     /**

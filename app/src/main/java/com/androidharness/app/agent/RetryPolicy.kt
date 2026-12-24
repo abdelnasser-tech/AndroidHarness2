@@ -84,11 +84,15 @@ internal object RetryPolicy {
      * Mirrors RotatingKeyProvider's within-attempt failover set.
      */
     fun keyScopedFault(code: Int?, errorCode: String?): Boolean =
-        code in setOf(401, 402, 403, 429) ||
+        // Policy blocks are not key faults to fail over from: another
+        // key must not receive the identical filtered payload.
+        !com.androidharness.app.llm.PolicyBlock.isPolicyCode(errorCode) &&
+            !com.androidharness.app.llm.PolicyBlock.isUserBlockedCode(errorCode) &&
+            (code in setOf(401, 402, 403, 429) ||
             errorCode?.lowercase() in setOf(
                 "rate_limit_exceeded", "rate_limit_error", "insufficient_quota",
                 "quota_exceeded", "resource_exhausted", "credit_balance_too_low",
-            )
+            ))
 
     /** HTTP codes worth another attempt: request timeout, rate limit, server errors. */
     fun isRetryableCode(code: Int): Boolean =
@@ -102,6 +106,11 @@ internal object RetryPolicy {
      * precedence over message-based guesses.
      */
     fun isRetryable(cause: Throwable?, message: String?, code: Int? = null): Boolean {
+        // A content-policy block is never retryable as-is, whatever
+        // transient wording ("try again") the provider wrapped it in:
+        // resending bills the full input and repeated violations
+        // restrict the API key (403 user_blocked).
+        if (com.androidharness.app.llm.PolicyBlock.isPolicyText(message)) return false
         if (isSafetyScreeningUnavailable(message, code)) return true
         if (code != null) return isRetryableCode(code)
         var ioFailure = false

@@ -100,7 +100,9 @@ object ChatAgentPolicy {
      * starters must not rebuild the frozen system prompt.
      */
     fun promptHashInput(profile: ChatAgentProfile): String = listOf(
-        profile.name, profile.description, profile.instructions, profile.persona,
+        profile.name, profile.description, profile.instructions,
+        // prompt() inserts persona only when non-blank.
+        profile.persona.ifBlank { "" },
         profile.knowledge.joinToString("\u0000") { it.id + "\u0001" + it.name },
         profile.skills.joinToString("\u0000") { it.name },
         profile.sharedHistory.toString(),

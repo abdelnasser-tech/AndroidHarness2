@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.1-84 (versionCode 124) — 2026-12-24
+
+### Fixed — max cache hit round
+- Byte-neutral settings/key inputs (multi-workspace bindings, repo-map on SSH/multi, personalization with memory off, blank pinned/persona, caveman style while uninstalled) no longer rebuild the frozen system prefix.
+- Manual /compact adopts pending tool schemas; auto-fold adopts frozen system same-round instead of paying two cold rebuilds.
+- Fold-evicted images replay every turn in-process instead of resurrecting and re-billing the suffix.
+- Keepalive spacing is measured against real cached_tokens vs 24h retention (probe ladder to 120m, eviction ceiling learned) instead of pinging every 25-30m forever.
+- Meta prompt_cache_key hashes only the stable system head, so tail rebuilds keep routing to the warm backend.
+- Secondary calls (hooks, probes, cold asides, automation planner, prompt improver) no longer compete with or pollute the main cache slot.
+- All three Meta policy-block signals plus 403 user_blocked are terminal single-attempt: no resend, no key rotation, no fallback hop; paused card offers Compact instead of Resume.
+- Cache diagnostics: true zero, shortfall/unknown attribution, exact-zero money, partial unpriced totals, hit rate clamped to 100%.
+
 ## 4.1-83 (versionCode 123) — 2026-12-24
 
 ### Fixed

@@ -758,6 +758,94 @@ class ToolSchemaSnapshotTest {
     }
 
     @Test
+    fun `manual fold mark adopts pending schemas on next resolve`() {
+        val dir = tempDir()
+        val store = ToolSchemaSnapshotStore(dir)
+        val first = resolve(store)
+        val updated = base.map {
+            if (it.name == "read_file") schema("read_file", "Changed after update.")
+            else it
+        }
+        // No mark: the frozen bytes keep serving, change stays pending.
+        val held = resolve(store, candidates = updated)
+        assertEquals(first.attached, held.attached)
+        assertTrue("read_file" in held.pendingSchemaChanges)
+        // Manual /compact marks; the next resolve adopts on the short
+        // post-fold prefix instead of waiting for an auto fold.
+        store.markFoldAdoption("s1")
+        val adopted = resolve(store, candidates = updated)
+        assertEquals("foldManual", adopted.freezeSource)
+        assertEquals("Changed after update.",
+            adopted.attached.first { it.name == "read_file" }.description)
+        assertFalse("read_file" in adopted.pendingSchemaChanges)
+        // The mark is consumed once: a later change is pending again,
+        // never adopted mid-chat by a stale mark.
+        val later = updated.map {
+            if (it.name == "shell") schema("shell", "Changed later.") else it
+        }
+        val after = resolve(store, candidates = later)
+        assertEquals(adopted.attached, after.attached)
+        assertTrue("shell" in after.pendingSchemaChanges)
+    }
+
+    @Test
+    fun `manual fold mark survives incomplete catalog then adopts`() {
+        val dir = tempDir()
+        val store = ToolSchemaSnapshotStore(dir)
+        val first = resolve(store)
+        val updated = base.map {
+            if (it.name == "read_file") schema("read_file", "Changed after update.")
+            else it
+        }
+        store.markFoldAdoption("s1")
+        // MCP still connecting: adopting now would read the partial
+        // catalog as removals, so nothing adopts and the mark stays.
+        val partial = resolve(store, candidates = updated, catalogComplete = false)
+        assertEquals(first.attached, partial.attached)
+        val adopted = resolve(store, candidates = updated, catalogComplete = true)
+        assertEquals("foldManual", adopted.freezeSource)
+        assertEquals("Changed after update.",
+            adopted.attached.first { it.name == "read_file" }.description)
+    }
+
+    @Test
+    fun `inline fold adoption clears a manual fold mark`() {
+        val dir = tempDir()
+        val store = ToolSchemaSnapshotStore(dir)
+        resolve(store)
+        store.markFoldAdoption("s1")
+        runBlocking {
+            store.adoptAtFold(
+                sessionId = "s1", chat = false, candidates = base,
+                loaded = emptyList(), searchLoaded = emptyList(),
+                deferEnabled = true, catalogComplete = true,
+            )
+        }
+        // A schema change after the fold must stay pending; the mark
+        // the inline adoption satisfied must not re-adopt it.
+        val updated = base.map {
+            if (it.name == "read_file") schema("read_file", "Changed after fold.")
+            else it
+        }
+        val after = resolve(store, candidates = updated)
+        assertFalse(after.attached.any { it.description == "Changed after fold." })
+        assertTrue("read_file" in after.pendingSchemaChanges)
+    }
+
+    @Test
+    fun `manual fold with unchanged catalog is byte identical`() {
+        val dir = tempDir()
+        val store = ToolSchemaSnapshotStore(dir)
+        val first = resolve(store)
+        store.markFoldAdoption("s1")
+        val folded = resolve(store)
+        assertEquals(first.attached, folded.attached)
+        assertEquals(first.deferred, folded.deferred)
+        assertEquals(first.index, folded.index)
+        assertTrue(folded.pendingSchemaChanges.isEmpty())
+    }
+
+    @Test
     fun `headAlreadyCold only when divergence is ahead of the tools`() {
         // System changed: tools sit behind the whole system prompt, so
         // adopting pending schemas on this request is free.

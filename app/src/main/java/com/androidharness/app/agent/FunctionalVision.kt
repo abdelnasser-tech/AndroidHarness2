@@ -62,10 +62,10 @@ object FunctionalVision {
     /**
      * Options for the vision subcall. cacheClass "vision" labels usage and
      * diagnostics and routes as its own prefix class (no routing pin: the
-     * vision prefix shares nothing with the main prefix). "vision" is not a
-     * 24h-retention-excluded class, so retention follows the user toggle the
-     * caller passes in; callers must pass it from settings, not rely on the
-     * default.
+     * vision prefix shares nothing with the main prefix). "vision" is a
+     * one-off class in PromptCachePolicy, so no 24h retention is requested
+     * for it regardless of the toggle passed in: descriptions are cached
+     * on disk, so the same image prefix is not expected to recur.
      */
     internal fun options(
         thinking: ThinkingLevel = ThinkingLevel.OFF,

@@ -736,6 +736,53 @@ class FrozenSystemCacheTest {
 
 
     @Test
+    fun `caveman style toggles while uninstalled and install transition defer`() = runBlocking {
+        // settingsHash values mirror PrefixSettings.hashInput:
+        // uninstalled style canonicalizes to the OFF hash ("a" in
+        // the inputs helper), installed FULL hashes differently.
+        val dir = Files.createTempDirectory("frozen-caveman").toFile()
+        val cache = FrozenSystemCache(dir)
+        var builds = 0
+        assertEquals("one", cache.getOrBuild("s1", inputs()) { builds++; "one" })
+        // Flipping intensity/wenyan before installing is
+        // byte-neutral and must not rebuild (or drag volatile
+        // bodies in with a rebuild).
+        assertEquals("one", cache.getOrBuild("s1",
+            inputs(bodiesHash = "moved").copy(
+                cavemanIntensity = "FULL", cavemanWenyan = true)) { builds++; "two" })
+        assertEquals(1, builds)
+        // Installing defers: warm bytes keep serving, style adopts
+        // at the next fold or intentional rebuild.
+        val installed = inputs().copy(
+            cavemanInstalled = true, cavemanIntensity = "FULL",
+            cavemanWenyan = true, settingsHash = "full")
+        assertEquals("one", cache.getOrBuild("s1", installed) { builds++; "two" })
+        assertEquals(1, builds)
+        // A style toggle while installed on both sides is
+        // intentional and rebuilds.
+        assertEquals("two", cache.getOrBuild("s1",
+            installed.copy(cavemanIntensity = "LITE", settingsHash = "lite")) {
+            builds++; "two" })
+        assertEquals(2, builds)
+        // Uninstalling while the process was dead defers across
+        // restart instead of rebuilding the warm head.
+        val restarted = FrozenSystemCache(dir)
+        assertEquals("two", restarted.getOrBuild("s1",
+            inputs().copy(cavemanIntensity = "LITE")) { builds++; "three" })
+        assertEquals(2, builds)
+        // Reinstalling while away defers the same way; a style
+        // toggle after that, installed on both sides, rebuilds.
+        val restartedAgain = FrozenSystemCache(dir)
+        assertEquals("two", restartedAgain.getOrBuild("s1",
+            installed.copy(cavemanIntensity = "ULTRA", settingsHash = "ultra")) {
+            builds++; "three" })
+        assertEquals(2, builds)
+        assertEquals("three", restartedAgain.getOrBuild("s1", installed) {
+            builds++; "three" })
+        assertEquals(3, builds)
+    }
+
+    @Test
     fun `plugin inventory change defers in existing chat and adopts in new chat`() = runBlocking {
         // The enabled-plugin section rides projectConfigHash (volatile)
         // and the template version: enabling a plugin mid-chat must not

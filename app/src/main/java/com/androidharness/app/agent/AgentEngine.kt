@@ -160,8 +160,17 @@ class AgentEngine(
     /** Skill fingerprint last loaded per session scope; unchanged skills load once. */
     private val sessionSkillLoads = java.util.concurrent.ConcurrentHashMap<String, String>()
 
-    /** Manual fold committed: next turn adopts pending template/volatile. */
-    fun markFoldAdoption(sessionId: String) = frozenSystemCache.markFoldAdoption(sessionId)
+    /**
+     * Manual fold committed: next turn adopts pending template/volatile
+     * system changes and pending tool-schema changes, both while the
+     * post-fold prefix is short. Automatic compaction adopts schemas
+     * inline instead (it has a live registry); manual /compact has
+     * none, so it marks both stores and the next round adopts.
+     */
+    fun markFoldAdoption(sessionId: String) {
+        frozenSystemCache.markFoldAdoption(sessionId)
+        toolSchemaSnapshots.markFoldAdoption(sessionId)
+    }
 
     /** Drop the per-session prefix snapshots. Session deletion only. */
     fun invalidateFrozenSystem(sessionId: String) {
@@ -223,17 +232,17 @@ class AgentEngine(
         val attached = if (chat && imageCapable) {
             ChatImageContext.attach(resolved, resolve = imageStore::resolve, load = imageStore::remoteImage)
         } else resolved
-        // Same replay the first round applies after a restart, so
+        // Same replay the first round applies every turn, so
         // reconstruction derives the identical image boundary: the
-        // persisted evicted set re-stamps, soft/heap caps stay off,
-        // provider hard caps still enforce.
+        // last sent evicted set re-stamps, soft/heap caps stay off
+        // after a restart, provider hard caps still enforce.
         val replayEvicted = CachePrefixLogger.restartEvictedImageKeys(sessionId)
         val messages = ContextHygiene.shrinkToolResults(
             attached,
             deferImageEviction = false,
             contextTokens = contextTokens,
             deferToolTruncation = false,
-            replayEvictedKeys = replayEvicted.orEmpty(),
+            replayEvictedKeys = CachePrefixLogger.lastEvictedImageKeys(sessionId),
             replayTruncatedKeys = CachePrefixLogger.lastTruncatedToolKeys(sessionId),
             imagePressure = config?.let {
                 ImagePressurePolicy.forRun(it, contextTokens,
@@ -531,7 +540,7 @@ class AgentEngine(
             var tools = round.tools
             var blockedTools = RunLoopHelpers.roundBlockedTools(
                 round.blockedTools, loopBlockTodo, visionAvailable)
-            val requestSystemPrompt = round.systemPrompt
+            var requestSystemPrompt = round.systemPrompt
             val bufferKey = round.bufferKey
             val textWrites = round.textWrites
             // Stable parts (environment, deferred index, identity, search
@@ -621,15 +630,33 @@ class AgentEngine(
                 // The anchor counted the pre-compaction prefix; it would
                 // overstate every later estimate until the next usage.
                 estimateAnchor = null
+                // Mark before the breakRun exit: a fold that then fails
+                // its post-fold size check still rewrote history, and
+                // skipping the mark deferred pending template/volatile
+                // adoption to the next fold instead of the next run.
+                if (agentContextEnabled) frozenSystemCache.markFoldAdoption(sessionId)
             }
             if (compactionStep.breakRun) break
             if (compactionStep.compacted && agentContextEnabled) {
-                // Fold adoption for the frozen system too: pending
-                // template/volatile changes adopt on the next turn,
-                // while the post-fold prefix is short, instead of
-                // piggybacking on a later incidental rebuild at full
-                // warm size. This turn keeps its pinned system bytes.
-                frozenSystemCache.markFoldAdoption(sessionId)
+                // Fold adoption for the frozen system, same round and
+                // before the first post-fold request, mirroring tool
+                // schema adoption below. Deferring to the next turn
+                // paid two cold rebuilds whenever a template/volatile
+                // change was pending: the post-fold request warmed
+                // old-system + new-tools + summary + tail, then the
+                // next run's system rebuild re-billed that whole grown
+                // prefix uncached. Adopting now folds the system change
+                // into the one rebuild the fold already forces. With
+                // nothing pending getOrBuild clears the mark and serves
+                // the identical pinned bytes, so this is a no-op then.
+                // Inputs are the run's own snapshot values, exactly as
+                // prepareRun built them; only file-backed volatile
+                // bodies are re-read, which is what adoption means.
+                systemPrompt = runSystemPrompt(agentContextEnabled, conversation, prefixSettings,
+                    pinnedInstructions, selectedSkillStore, projectConfig, runContext,
+                    repoMapEnabled, workspace, sessionId, searchDepth, chatImageFrequency,
+                    chatInstructions, worldBookPlan)
+                requestSystemPrompt = systemPrompt
             }
             if (compactionStep.compacted && agentContextEnabled && pendingSchemas.isNotEmpty()) {
                 // Fold adoption: history just rewrote, so pending live
@@ -2177,19 +2204,23 @@ class AgentEngine(
         budgetLimit: Int,
         relieveImages: Int,
     ): String? {
-    // Restart first request: replay the persisted eviction
-    // boundary and skip soft/heap caps, so cold-start trim
-    // signals from resolving the history cannot batch-evict
-    // (or resurrect evicted images) against the prefix the
-    // provider may still hold. Hard provider caps enforce.
-    val replayEvicted = if (iterations == 1)
+    // Restart first request skips soft/heap caps, so cold-start
+    // trim signals from resolving the history cannot batch-evict
+    // against the prefix the provider may still hold. Hard
+    // provider caps enforce. The eviction boundary itself replays
+    // on the first round of every turn, like truncation: history
+    // reloads from the DB each turn with every image resolved,
+    // and policy eviction is fold-only, so a fold-evicted image
+    // would otherwise resurrect in-process and rewrite the suffix.
+    val restartEvicted = if (iterations == 1)
         CachePrefixLogger.restartEvictedImageKeys(sessionId) else null
     val (shrunk, imageEvictionReport) =
         ContextHygiene.shrinkToolResultsWithReport(working,
         deferImageEviction = deferHygiene,
         contextTokens = maxContextTokens,
         deferToolTruncation = deferHygiene,
-        replayEvictedKeys = replayEvicted.orEmpty(),
+        replayEvictedKeys = if (iterations == 1)
+            CachePrefixLogger.lastEvictedImageKeys(sessionId) else emptySet(),
         // Every turn reloads history from the DB, so the truncation
         // boundary replays on the first round of every turn, not
         // only after a restart; later rounds hold the working copy.
@@ -2197,7 +2228,7 @@ class AgentEngine(
             CachePrefixLogger.lastTruncatedToolKeys(sessionId) else emptySet(),
         imagePressure = ImagePressurePolicy.forRun(
             config, budgetLimit, relieveImages = relieveImages,
-            restartReplay = replayEvicted != null,
+            restartReplay = restartEvicted != null,
             compactionFoldAvailable = deferHygiene && iterations == 1))
     val label = listOfNotNull(
         CachePrefixLogger.hygieneChangeLabel(working, shrunk)
@@ -2485,7 +2516,7 @@ class AgentEngine(
                         else -> Unit
                     }
                 }
-                providerFactory(config).streamChat(config, apiKey, system, listOf(ChatMessage(role = Role.USER, text = prompt)), emptyList(), options)
+                providerFactory(config).streamChat(config, apiKey, system, listOf(ChatMessage(role = Role.USER, text = prompt)), emptyList(), hookOptions(options))
                     .collect { take(it) }
                 answer.toString()
             },
@@ -2798,6 +2829,31 @@ class AgentEngine(
             "Subagents are turned off in Settings, so task cannot run. Do the work yourself with your own tools. " +
                 "Only the user can turn subagents back on."
         const val COMPACTION_PREFIX = "[Auto-compacted context: summary of the earlier conversation]"
+
+        /**
+         * Options for a prompt/agent hook verdict. The hook sends its own tiny
+         * system prompt, not the main prefix, so inheriting the main turn's
+         * options billed it at the main thinking level with the main output
+         * cap, routed it onto the main session's sticky slot (a different
+         * prefix competing with the cached main one there), requested 24h
+         * retention for a throwaway prefix, and recorded it as a main-class
+         * request. A JSON verdict needs none of that: thinking off, small
+         * output cap, own one-off class, no session key, no retention.
+         * Catalogs/custom reasoning carry over so thinking resolution for
+         * the model still works.
+         */
+        internal fun hookOptions(captured: RequestOptions): RequestOptions = captured.copy(
+            maxOutputTokens = 512,
+            thinking = ThinkingLevel.OFF,
+            cacheKey = null,
+            cacheClass = "hook",
+            cacheRoutingClass = null,
+            metaCacheRetention24h = false,
+            debugGroup = null,
+            debugAttempt = 1,
+            pinnedKeyId = null,
+            disableKeyFailover = false,
+        )
 
         /** Bounded per-image token allowance in context estimates. */
         const val IMAGE_ESTIMATE_TOKENS = 1_024

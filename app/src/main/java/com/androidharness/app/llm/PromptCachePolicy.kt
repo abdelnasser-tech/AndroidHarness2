@@ -148,14 +148,19 @@ internal object PromptCachePolicy {
                 openAiCacheOptionsTtl(type, baseUrl, model) != null)
 
     // Meta asks for a key identifying the shared prefix/app/use case, not a
-    // per-user or per-request value. One constant key for all traffic would
-    // also mix unlike prefixes (main chat, compaction, live, title) onto one
-    // routing class, so the key is scoped to model + wire + function class +
-    // a hash of the full frozen system prompt. Tool names are excluded so
-    // deferred loading or tool filtering cannot re-route the key. No session id,
-    // timestamp, memory text, or user text ever enters the key. This is a
-    // design inference from Meta's guidance, not a documented recipe.
-    fun metaKey(model: String, api: String, cacheClass: String, prefixHash: String): String {
+    // per-user or per-request value, and warns over-partitioned keys lower
+    // the hit rate. The key is scoped to model + wire + function class +
+    // a hash of the system HEAD only (see routingHeadHash): hashing the
+    // full frozen system made every rebuild -- a skill catalog, memory,
+    // or repo-map change in the system tail -- mint a new routing key and
+    // scatter the request away from the backend holding the unchanged
+    // head, exactly when the shared prefix was longest. Unlike prefixes
+    // (main, live, title) still separate by class and head. Tool names are
+    // excluded so deferred loading or tool filtering cannot re-route the
+    // key. No session id, timestamp, memory text, or user text ever enters
+    // the key. This is a design inference from Meta's guidance, not a
+    // documented recipe.
+    fun metaKey(model: String, api: String, cacheClass: String, routingHash: String): String {
         // The readable fragment alone collides: sanitization maps distinct
         // punctuation to "-" and truncation drops the tail, so models that
         // differ only there would share a routing class whenever the prefix
@@ -166,7 +171,7 @@ internal object PromptCachePolicy {
         val frag = model.replace(Regex("[^A-Za-z0-9._-]"), "-").take(16)
         val modelHash = sha256Hex(model).take(8)
         val cls = cacheClass.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "-").take(10).ifBlank { "main" }
-        return "ah2:$frag-$modelHash:$api:$cls:${prefixHash.take(12)}".take(64)
+        return "ah2:$frag-$modelHash:$api:$cls:${routingHash.take(12)}".take(64)
     }
 
     private fun sha256Hex(value: String): String =
@@ -175,12 +180,31 @@ internal object PromptCachePolicy {
             .joinToString("") { "%02x".format(it) }
 
     /**
-     * Routing hash of the full frozen system prompt only. Tool names are
-     * excluded: deferred loading, loop-guard and vision filtering change the
-     * tool list mid-turn and must not re-route the Meta key. The diagnostic
-     * snapshot hash in CacheDiagnostics still hashes tools in wire order.
+     * Full-system hash, retained for diagnostics/identity only. It must
+     * NOT route: any tail change (catalog, memory, repo map) would mint
+     * a new key and lose the backend holding the unchanged head.
      */
     fun prefixHash(systemPrompt: String): String = CacheDiagnostics.prefixHash(systemPrompt)
+
+    /** Chars of system head that scope routing; see [routingHeadHash]. */
+    const val ROUTING_HEAD_CHARS: Int = 4_096
+
+    /**
+     * Routing hash of the system head only: identity and core rules,
+     * which are stable across rebuilds, chats in one workspace, and
+     * settings toggles. Everything a rebuild actually changes (skill
+     * catalog, AGENTS.md, memory, repo map) sits past the head in
+     * SystemPrompts, so a tail rebuild keeps the same prompt_cache_key
+     * and lands on the backend that can still hit the shared head --
+     * prefix matching runs from token 0, so the head is the part worth
+     * routing for. A head change (different workspace path, chat vs
+     * code identity, live/title system) still re-routes, correctly:
+     * that prefix diverges near token 0 and shares almost nothing.
+     * Tool names are excluded as before. Hash only; no system text
+     * leaves the device in the key.
+     */
+    fun routingHeadHash(systemPrompt: String): String =
+        sha256Hex("ah2-meta-routing-head-v1\u0000" + systemPrompt.take(ROUTING_HEAD_CHARS))
 
     /**
      * Stable per-install safety identifier, separate from the cache key.
@@ -239,10 +263,10 @@ internal object PromptCachePolicy {
      * sensitive chats. The cache key is unaffected either way.
      */
     fun wantsRetention(cacheClass: String, enabled: Boolean = true): Boolean =
-        enabled && cacheClass.trim().lowercase() !in setOf("title", "improve", "aside", "automation", "vision") // subagent keeps 24h: parallel bursts reuse the shared head
+        enabled && cacheClass.trim().lowercase() !in setOf("title", "improve", "aside", "automation", "vision", "hook", "probe") // subagent keeps 24h: parallel bursts reuse the shared head
 
     /** Classes that are normally one-off calls with no warm prefix to preserve. */
-    val ONE_OFF_CLASSES = setOf("title", "improve", "aside", "automation", "vision")
+    val ONE_OFF_CLASSES = setOf("title", "improve", "aside", "automation", "vision", "hook", "probe")
 
     /** Wire routing class: warm aside/goal-judge pin this to the captured main class. */
     fun routingClass(options: RequestOptions): String =
@@ -270,7 +294,7 @@ internal object PromptCachePolicy {
 
     /**
      * Stable session identity for sticky routing when the caller supplied
-     * no session id. Derived from the frozen system hash, model, and
+     * no session id. Derived from the system-head routing hash, model, and
      * routing class, so repeated calls with the same prefix land on the
      * same backend instead of minting a fresh UUID per request, which
      * guaranteed a cold route every time. No session, user, or message
@@ -280,7 +304,7 @@ internal object PromptCachePolicy {
     fun derivedSessionIdentity(systemPrompt: String, model: String, routingClass: String): String {
         val cls = routingClass.trim().lowercase().replace(Regex("[^a-z0-9_-]"), "-").take(16).ifBlank { "main" }
         val digest = sha256Hex(
-            "ah2-session-v1\u0000$safetyIdentifier\u0000$model\u0000$cls\u0000${prefixHash(systemPrompt)}",
+            "ah2-session-v1\u0000$safetyIdentifier\u0000$model\u0000$cls\u0000${routingHeadHash(systemPrompt)}",
         ).take(32)
         return "ah2:$cls:$digest"
     }
@@ -697,7 +721,7 @@ internal object PromptCachePolicy {
             strip >= 2 -> null
             meta -> metaKey(
                 config.model, api, options.cacheRoutingClass ?: options.cacheClass,
-                prefixHash(systemPrompt),
+                routingHeadHash(systemPrompt),
             )
             sessionKeyEndpoint -> effectiveSessionKey(options, systemPrompt, config.model)
             else -> null
@@ -1049,9 +1073,7 @@ internal fun contentPolicyFailure(failure: StreamEvent.Failure): StreamEvent.Fai
             "(HTTP 400$codeDetail), so removing cache fields cannot fix it. " +
             "The trigger is often " +
             "recent tool output or earlier history rather than your latest " +
-            "message. Retry once in case it was a false positive; if it " +
-            "repeats, edit or remove the last tool result, compact the " +
-            "chat, or switch model/provider.",
+            "message. " + PolicyBlock.recoveryText(),
         retryable = false,
     )
 }
@@ -1195,7 +1217,8 @@ internal class CacheFieldFallbackProvider(private val delegate: LlmProvider) : L
                     strip, meta = meta,
                     gpt56OrLater = PromptCachePolicy.isGpt56OrLater(config.model),
                 )
-                emit(if (contentPolicy) contentPolicyFailure(rejected)
+                emit(if (PolicyBlock.isUserBlocked(rejected)) PolicyBlock.userBlockedFailure(rejected)
+                else if (contentPolicy) contentPolicyFailure(rejected)
                 else if (rejected.code == 400 && stripped.isNotEmpty()) rejected.copy(
                     message = rejected.message.trimEnd() +
                         (if (strip > initialStrip) " Retried without " else " Tried without ") +

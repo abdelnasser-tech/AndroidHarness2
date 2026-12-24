@@ -140,7 +140,8 @@ class FrozenSystemCache(
     // fold is the cheap adoption point for deferred volatile/template
     // changes, mirroring tool-schema fold adoption: the prefix behind
     // system[0] is already cold and short (summary plus tail), so
-    // rebuilding the frozen system on the next turn re-bills that
+    // rebuilding the frozen system at the fold (same round for an
+    // automatic fold, next run after a manual one) re-bills only that
     // small prefix instead of letting the pending template piggyback
     // on a later incidental non-volatile rebuild at full warm size
     // (measured 303k tokens, 0% cached, on the first request after a
@@ -193,7 +194,22 @@ class FrozenSystemCache(
             // prefix is still short (markFoldAdoption), the same
             // adoption point pending tool schemas use.
             templateVersion = "",
-        )
+        ).let { blanked ->
+            // Intensity/wenyan only move bytes when caveman is
+            // installed (CavemanPolicy.apply is a no-op otherwise),
+            // so canonicalize them to the OFF state while
+            // uninstalled: flipping style settings before installing
+            // must not rebuild a warm prefix (and drag pending
+            // volatile bodies in). "OFF" rather than "" keeps the
+            // entry key of existing uninstalled-OFF sessions
+            // unchanged across this narrowing. The install
+            // transition itself defers via volatileOnlyChange and
+            // the restart caveman-transition deferral below.
+            if (inputs.cavemanInstalled) blanked else blanked.copy(
+                cavemanIntensity = "OFF",
+                cavemanWenyan = false,
+            )
+        }
         // Inputs that never enter this kind's system text must not
         // rebuild it. Chat text ignores caveman, pinned instructions,
         // skills, project config, repo map, and workspace path; its
@@ -229,8 +245,28 @@ class FrozenSystemCache(
         )
     }
 
-    private fun volatileOnlyChange(a: SystemKeyInputs, b: SystemKeyInputs): Boolean =
-        blankVolatile(a) == blankVolatile(b)
+    private fun volatileOnlyChange(a: SystemKeyInputs, b: SystemKeyInputs): Boolean {
+        var blankedA = blankVolatile(a)
+        var blankedB = blankVolatile(b)
+        if (a.cavemanInstalled != b.cavemanInstalled) {
+            // Install/uninstall is file/plugin state and defers like
+            // the other volatile inputs: the style block adopts at
+            // the next fold or intentional rebuild instead of
+            // re-billing a warm prefix on install. Canonicalizing
+            // intensity/wenyan while uninstalled (blankVolatile,
+            // PrefixSettings.hashInput) would otherwise turn the
+            // transition into a non-volatile settingsHash/intensity
+            // change and rebuild. settingsHash is blanked only for
+            // this transition, so a components toggle made in the
+            // same interval defers with it; with install state
+            // unchanged on both sides, settingsHash still rebuilds.
+            blankedA = blankedA.copy(
+                cavemanIntensity = "OFF", cavemanWenyan = false, settingsHash = "")
+            blankedB = blankedB.copy(
+                cavemanIntensity = "OFF", cavemanWenyan = false, settingsHash = "")
+        }
+        return blankedA == blankedB
+    }
 
     /** Key with volatile inputs blanked: equality means deferral applies. */
     private fun nonVolatileKey(inputs: SystemKeyInputs): String =
@@ -259,6 +295,11 @@ class FrozenSystemCache(
             "conversationHash" to b.conversationHash,
             "settingsHash" to b.settingsHash,
             "agentContextEnabled" to b.agentContextEnabled.toString(),
+            // Raw install state (blanked out of the entry key): the
+            // restart deferral needs it to tell an install/uninstall
+            // transition, which defers, from a style toggle while
+            // installed, which rebuilds.
+            "cavemanInstalled" to inputs.cavemanInstalled.toString(),
         )
         return fields.mapValues { (name, value) ->
             sha256("$name=${value.length}:$value").take(16)
@@ -271,8 +312,38 @@ class FrozenSystemCache(
     ): List<String> {
         if (previous == null) return listOf("unknownLegacy")
         val current = nonVolatileFieldHashes(inputs)
-        return current.keys.filter { previous[it] != current[it] }
-            .ifEmpty { listOf("unknownLegacy") }
+        return current.keys.filter {
+            previous[it] != current[it] &&
+                // Records written before cavemanInstalled was hashed
+                // have no value to compare; absence is not a change.
+                !(it == "cavemanInstalled" && it !in previous)
+        }.ifEmpty { listOf("unknownLegacy") }
+    }
+
+    /**
+     * True when the only fields that moved since [previous] was
+     * served are the caveman install transition and the style fields
+     * it canonicalizes. Installing or uninstalling while the process
+     * was dead defers exactly like installing mid-process
+     * ([volatileOnlyChange]): serve the last-used bytes and adopt
+     * the style block at the next fold or intentional rebuild. A
+     * style toggle while installed on both sides is intentional and
+     * rebuilds. Legacy records without the cavemanInstalled hash
+     * (written before uninstalled style canonicalization) also
+     * defer: their stored key was computed from raw uninstalled
+     * intensity, and the first serve after update rewrites the
+     * record with the install hash, closing the window.
+     */
+    private fun cavemanTransitionOnly(
+        previous: LastUsed,
+        inputs: SystemKeyInputs,
+    ): Boolean {
+        val previousHashes = previous.fieldHashes ?: return false
+        val current = nonVolatileFieldHashes(inputs)
+        val changed = current.keys.filter { previousHashes[it] != current[it] }.toSet()
+        if (changed.isEmpty()) return false
+        if (!changed.all { it in CAVEMAN_TRANSITION_FIELDS }) return false
+        return "cavemanInstalled" in changed || "cavemanInstalled" !in previousHashes
     }
 
     /** Pre-4.1-62 non-volatile key, accepted once after update. */
@@ -323,7 +394,16 @@ class FrozenSystemCache(
             pinned[sessionId]?.takeIf { volatileOnlyChange(it.inputs, inputs) }
         }
         if (pinnedHit != null) {
-            synchronized(lock) { rebuildFields.remove(sessionId) }
+            synchronized(lock) {
+                rebuildFields.remove(sessionId)
+                // Advance the pinned baseline to the inputs just
+                // served (origin preserved for fold adoption):
+                // after a caveman install deferral, a later style
+                // toggle must compare installed-vs-installed and
+                // rebuild, not defer again against pre-install
+                // inputs.
+                pinned[sessionId] = pinnedHit.copy(inputs = inputs)
+            }
             if (dir != null) withContext(Dispatchers.IO) {
                 // Refresh last-used on every serve path so a deferral
                 // hit migrates the record and prune protection follows
@@ -371,9 +451,31 @@ class FrozenSystemCache(
         var hadPreviousRecord = false
         if (root != null && !adopting) {
             val fromDisk = withContext(Dispatchers.IO) {
-                readLastUsed(sessionDir(root, sessionId), inputs.isChat)?.let { prev ->
+                val previousRecord = readLastUsed(sessionDir(root, sessionId), inputs.isChat)
+                previousRecord?.let { prev ->
                     hadPreviousRecord = true
                     previousFieldHashes = prev.fieldHashes
+                }
+                // Caveman install/uninstall while away defers to the
+                // last-used bytes even when an exact entry for the
+                // new key survives from before the transition (e.g.
+                // the pre-install snapshot): serving that entry
+                // would change system[0] against the warm prefix,
+                // which is what deferral exists to avoid. Adoption
+                // happens at the next fold or intentional rebuild,
+                // same as the in-process transition.
+                val transition = previousRecord?.takeIf {
+                    it.kind == inputs.isChat && it.key != key &&
+                        cavemanTransitionOnly(it, inputs)
+                }
+                val transitionText = transition?.let { readDisk(sessionId, it.key) }
+                if (transition != null && transitionText != null) {
+                    writeDisk(sessionId, key, transitionText, expectedGeneration)
+                    if (entryFile(root, sessionId, key).isFile) {
+                        entryFile(root, sessionId, transition.key).delete()
+                    }
+                    writeLastUsed(sessionId, key, inputs)
+                    return@withContext transitionText
                 }
                 val exact = readDisk(sessionId, key)
                 val legacy = if (exact == null && legacyKey != key) {
@@ -414,6 +516,11 @@ class FrozenSystemCache(
                             thisKind.nonVolatileKey == key ||
                             thisKind.nonVolatileKey == previousScopeKey(inputs) ||
                             thisKind.nonVolatileKey == legacyNonVolatileKey(inputs)) ->
+                            thisKind.key
+                        // Caveman installed/uninstalled while away:
+                        // defer like the in-process transition
+                        // instead of rebuilding the warm head.
+                        thisKind != null && cavemanTransitionOnly(thisKind, inputs) ->
                             thisKind.key
                         // No record identifies this kind's last-used entry:
                         // legacy sessions predating last-used records, a
@@ -1042,6 +1149,8 @@ class FrozenSystemCache(
         // 4: project prompt gains the enabled-plugin inventory section.
         const val TEMPLATE_VERSION = "4"
 
+        private val CAVEMAN_TRANSITION_FIELDS = setOf(
+            "cavemanInstalled", "cavemanIntensity", "cavemanWenyan", "settingsHash")
         private const val FORMAT = "AH2F1"
         private const val LAST_USED_NAME = "last-used.txt"
         private const val HEADER_SLACK_BYTES = 128
