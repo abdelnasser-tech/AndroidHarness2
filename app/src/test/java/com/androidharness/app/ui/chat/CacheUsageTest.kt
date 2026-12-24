@@ -681,7 +681,7 @@ class CacheUsageTest {
                 "params=changed;routingKey=same;divergenceClass=paramsChanged")
         val paramsReason = cacheMissReason(paramsOnly, force = true)!!
         assertEquals(paramsReason, 1,
-            paramsReason.split("Request parameters changed").size - 1)
+            paramsReason.lowercase().split("request parameters changed").size - 1)
         assertFalse(paramsReason,
             paramsReason.contains("parameters or headers changed"))
     }

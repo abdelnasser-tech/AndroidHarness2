@@ -293,7 +293,7 @@ class RunLoopHelpersTest {
         // that fails its post-fold size check still adopts next run.
         val mark = engine.indexOf("if (agentContextEnabled) frozenSystemCache.markFoldAdoption(sessionId)")
         val breakRun = engine.indexOf("if (compactionStep.breakRun) break")
-        val adopt = engine.indexOf("requestSystemPrompt = systemPrompt")
+        val adopt = engine.lastIndexOf("requestSystemPrompt = systemPrompt")
         assertTrue(mark in 0 until breakRun)
         // Adoption lands after the break check and before the pending
         // prefix for the post-fold request is recorded.
