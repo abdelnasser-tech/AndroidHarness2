@@ -16,8 +16,6 @@ import com.androidharness.app.data.ProviderRepository
 import com.androidharness.app.data.SessionRepository
 import com.androidharness.app.data.SettingsRepository
 import com.androidharness.app.workspace.WorkspaceManager
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -221,32 +219,26 @@ class AppContainer(val appContext: Context) {
 
     init { startPluginAutoUpdateCheck() }
     internal val runtimePolicy = AppRuntimePolicy(appContext, settings)
-    /** Voice providers (speech-to-text and text-to-speech) with per-provider keys. */
-    val voiceProviders = com.androidharness.app.data.audio.VoiceProviderRepository(appContext, keys)
-    /** Microsoft Edge voice catalogue, cached on disk for a day. */
-    val edgeVoices = com.androidharness.app.data.audio.EdgeVoiceCatalog(appContext)
-    /** Keeps the advertised Edge build current so read-aloud is not refused. */
-    val edgeVersion = com.androidharness.app.data.audio.EdgeVersionProvider(appContext)
-    /** Reads assistant replies with Android TTS or the selected voice provider. */
-    val tts = com.androidharness.app.data.audio.TtsController(appContext, settings, keys, voiceProviders, edgeVoices, edgeVersion)
-    internal val editorScope = kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    internal val editorDrafts = com.androidharness.app.ui.files.EditorDraftStore(
-        java.io.File(appContext.noBackupFilesDir, "editor-drafts"), editorScope)
-    internal val editorTabs = com.androidharness.app.ui.files.EditorTabsStore(
-        java.io.File(appContext.noBackupFilesDir, "editor-tabs"), editorScope)
-    val localModels = com.androidharness.app.local.LocalModelManager(appContext)
-    val chatGpt = com.androidharness.app.chatgpt.ChatGptAccounts(keys::chatGptCredentials, keys::putChatGptCredentials,
-        onConnected = { config ->
-            settings.setActiveSelection(config.id, config.model)
-        }, onDisconnected = { id ->
-            runManager.runningSessionIds.value.filter {
-                val saved = runManager.controls.flow(it).value
-                saved.provider?.id == id || id in saved.usedProviderIds ||
-                    runManager.subagents.runs.value.any { run -> run.sessionId == it && run.status.active && run.providerId == id }
-            }
-                .forEach { runManager.stopAndJoin(it) }
-        })
-    val providers: ProviderRepository = ProviderRepository(appContext, keys, localModels, chatGpt, settings)
+    /** Voice providers (speech-to-text and text-to-speech) with per-provider keys. Delegates to [buildVoiceProviders] in VoiceEditorWiring.kt. */
+    val voiceProviders = buildVoiceProviders()
+    /** Microsoft Edge voice catalogue, cached on disk for a day. Delegates to [buildEdgeVoices] in VoiceEditorWiring.kt. */
+    val edgeVoices = buildEdgeVoices()
+    /** Keeps the advertised Edge build current so read-aloud is not refused. Delegates to [buildEdgeVersion] in VoiceEditorWiring.kt. */
+    val edgeVersion = buildEdgeVersion()
+    /** Reads assistant replies with Android TTS or the selected voice provider. Delegates to [buildTts] in VoiceEditorWiring.kt. */
+    val tts = buildTts()
+    /** Delegates to [buildEditorScope] in VoiceEditorWiring.kt. */
+    internal val editorScope = buildEditorScope()
+    /** Delegates to [buildEditorDrafts] in VoiceEditorWiring.kt. */
+    internal val editorDrafts = buildEditorDrafts()
+    /** Delegates to [buildEditorTabs] in VoiceEditorWiring.kt. */
+    internal val editorTabs = buildEditorTabs()
+    /** Delegates to [buildLocalModels] in VoiceEditorWiring.kt. */
+    val localModels = buildLocalModels()
+    /** Delegates to [buildChatGpt] in VoiceEditorWiring.kt; its callbacks read runManager at call time, as before. */
+    val chatGpt = buildChatGpt()
+    /** Delegates to [buildProviders] in VoiceEditorWiring.kt. */
+    val providers: ProviderRepository = buildProviders()
 
     init { installProviderStatics() }
     val screenshotPolicy = com.androidharness.app.data.ScreenshotPolicy()
