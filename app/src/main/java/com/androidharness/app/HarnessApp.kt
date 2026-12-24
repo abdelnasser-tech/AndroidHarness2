@@ -12,7 +12,6 @@ import com.androidharness.app.data.ProviderRepository
 import com.androidharness.app.data.SessionRepository
 import com.androidharness.app.workspace.WorkspaceManager
 import com.androidharness.app.data.KeyStoreManager
-import com.androidharness.app.data.ProviderRepository
 import com.androidharness.app.data.SettingsRepository
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference

@@ -1,5 +1,6 @@
 package com.androidharness.app
 
+import android.app.Application.ActivityLifecycleCallbacks
 import androidx.compose.foundation.ComposeFoundationFlags
 import androidx.compose.foundation.ExperimentalFoundationApi
 import kotlinx.coroutines.CoroutineScope
@@ -68,7 +69,7 @@ internal fun HarnessApp.runStartup(memoryScope: CoroutineScope, publish: (AppCon
         runCatching {
             val saved = container.settings.settings.first()
             com.androidharness.app.data.ModelAutoRefreshScheduler.schedule(
-                this, saved.modelAutoRefreshEnabled, saved.modelAutoRefreshIntervalHours,
+                this@runStartup, saved.modelAutoRefreshEnabled, saved.modelAutoRefreshIntervalHours,
             )
         }
         kotlinx.coroutines.delay(20_000)

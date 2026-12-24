@@ -112,7 +112,7 @@ class CapabilitySnapshotBuilder(
                 ?.let { com.androidharness.app.data.ConversationConfig.decode(it.conversationJson).personalizationEnabled }
                 ?: true,
             selectedModel = run {
-                val provider = providers().providers().first()
+                val provider = providers().providers.first()
                     .firstOrNull { it.id == app.activeProviderId }
                 val model = app.activeModel ?: provider?.model
                 listOfNotNull(provider?.name, model).joinToString(" / ").ifBlank { null }
@@ -121,7 +121,7 @@ class CapabilitySnapshotBuilder(
             backgroundSubagents = app.backgroundSubagents,
             autoContinueQuestions = app.autoContinueQuestions,
             browserAvailable = true,
-            backupSummary = dailyBackup().settings().value.let { b ->
+            backupSummary = dailyBackup().settings.value.let { b ->
                 "enabled=${b.enabled}, destination=" +
                     com.androidharness.app.data.DailyBackupDestinationPolicy.label(
                         com.androidharness.app.data.DailyBackupDestinationPolicy.select(

@@ -380,7 +380,7 @@ internal object SubagentRunner {
                         call, subDeterministicFailures, subToolCallCache, permissionMode, sessionAllowedTools, workspace, sessionId, turnId,
                         if (actionTools) AgentMode.ACT else AgentMode.PLAN, requestOptions, config, apiKey, registry, null,
                         { event -> if (event !is AgentEvent.ToolMessageCommitted) emitEvent(event) },
-                        skillScope = "$sessionId:sub:$parentCallId",
+                        "$sessionId:sub:$parentCallId",
                     )
                     val elapsedMs = System.currentTimeMillis() - subStartedAt
                     if (executed.output.length < 100_000) {

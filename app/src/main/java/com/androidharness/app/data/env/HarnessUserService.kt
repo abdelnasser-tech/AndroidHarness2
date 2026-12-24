@@ -495,7 +495,7 @@ class HarnessUserService() : IHarnessService.Stub() {
         } catch (e: InterruptedException) {
             // The compatibility transport can cancel one request without stopping
             // the service or other commands. Reuse the existing group cleanup.
-            pidOf(process)?.let(::killGroup)
+            pidOf(process)?.let(::killProcessGroup)
             process.destroyForcibly()
             runCatching { process.waitFor(200, TimeUnit.MILLISECONDS) }
             runCatching { process.inputStream.close() }

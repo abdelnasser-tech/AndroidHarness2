@@ -193,7 +193,7 @@ object AssemblyAiClient {
                 .header("Content-Type", "application/octet-stream")
                 .post(audioBytes.toRequestBody("application/octet-stream".toMediaTypeOrNull()))
                 .build()
-            val uploadUrl = execute(upload).use { response ->
+            val uploadUrl = httpClient.executeCancellable(upload).use { response ->
                 val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     return@withContext Result.failure(
@@ -212,7 +212,7 @@ object AssemblyAiClient {
                 put("audio_url", uploadUrl)
                 if (model.isNotBlank() && model != "universal") put("speech_model", model)
             }.toString()
-            val jobId = execute(
+            val jobId = httpClient.executeCancellable(
                 Request.Builder()
                     .url("$root/v2/transcript")
                     .header("Authorization", apiKey.trim())
@@ -236,7 +236,7 @@ object AssemblyAiClient {
             val deadline = System.currentTimeMillis() + 120_000
             while (System.currentTimeMillis() < deadline) {
                 kotlinx.coroutines.delay(1_500)
-                val body = execute(
+                val body = httpClient.executeCancellable(
                     Request.Builder()
                         .url("$root/v2/transcript/$jobId")
                         .header("Authorization", apiKey.trim())

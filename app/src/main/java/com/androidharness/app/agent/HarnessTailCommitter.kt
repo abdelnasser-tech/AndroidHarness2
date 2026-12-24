@@ -2,6 +2,7 @@ package com.androidharness.app.agent
 
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
+import kotlinx.serialization.json.put
 
 /**
  * Harness-context commit cluster extracted verbatim from AgentEngine
