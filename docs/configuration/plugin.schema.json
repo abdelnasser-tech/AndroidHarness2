@@ -1,30 +1,401 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "AndroidHarness plugin bundle",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["name", "version"],
-  "anyOf": [
-    {"required": ["instructions"], "properties": {"instructions": {"minItems": 1}}},
-    {"required": ["skills"], "properties": {"skills": {"minItems": 1}}},
-    {"required": ["hooks"], "properties": {"hooks": {"minItems": 1}}},
-    {"required": ["mcp"], "properties": {"mcp": {"type": "object", "minProperties": 1}}}
-  ],
-  "if": {"required": ["hooks"], "properties": {"hooks": {"minItems": 1}}},
-  "then": {"required": ["entry"]},
-  "properties": {
-    "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
-    "version": {"type": "string", "minLength": 1, "maxLength": 80},
-    "description": {"type": "string", "maxLength": 2000},
-    "author": {"type": "string"},
-    "homepage": {"type": "string"},
-    "entry": {"type": "string", "pattern": "\\.js$"},
-    "instructions": {"$ref": "#/$defs/paths"},
-    "skills": {"$ref": "#/$defs/paths"},
-    "hooks": {"type": "array", "uniqueItems": true, "items": {"enum": ["session.start", "message.received", "prompt.before", "tool.before", "tool.after", "session.end"]}},
-    "mcp": {"$ref": "../harness.schema.json#/properties/mcp"}
-  },
   "$defs": {
-    "paths": {"type": "array", "maxItems": 32, "items": {"type": "string", "minLength": 1}}
-  }
+    "paths": {
+      "description": "Literal bundle-relative paths: no leading /, @, ~/ or !, no backslash, colon, NUL or glob characters, and no .. segment. Duplicates are deduplicated at load.",
+      "items": {
+        "minLength": 1,
+        "pattern": "^(?![/@~!])(?!.*(?:^|/)\\.\\.(?:/|$))[^\\\\:*?\\u0000]+$",
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "properties": {
+        "instructions": {
+          "minItems": 1
+        }
+      },
+      "required": [
+        "instructions"
+      ]
+    },
+    {
+      "properties": {
+        "skills": {
+          "minItems": 1
+        }
+      },
+      "required": [
+        "skills"
+      ]
+    },
+    {
+      "properties": {
+        "hooks": {
+          "minItems": 1
+        }
+      },
+      "required": [
+        "hooks"
+      ]
+    },
+    {
+      "properties": {
+        "commandHooks": {
+          "minItems": 1
+        }
+      },
+      "required": [
+        "commandHooks"
+      ]
+    },
+    {
+      "properties": {
+        "agents": {
+          "minProperties": 1
+        }
+      },
+      "required": [
+        "agents"
+      ]
+    },
+    {
+      "properties": {
+        "mcp": {
+          "minProperties": 1,
+          "type": "object"
+        }
+      },
+      "required": [
+        "mcp"
+      ]
+    },
+    {
+      "properties": {
+        "lsp": {
+          "minProperties": 1
+        }
+      },
+      "required": [
+        "lsp"
+      ]
+    },
+    {
+      "properties": {
+        "bin": {
+          "minItems": 1
+        }
+      },
+      "required": [
+        "bin"
+      ]
+    }
+  ],
+  "description": "The native plugin.json manifest. This mirrors the install-time parser (PluginManifest.inspect) and the runtime loader: only name is required, version may be omitted (shown as not declared), and unknown fields are ignored with an install warning rather than rejected, so additionalProperties is deliberately not false. At least one component must be present and non-empty: instructions, skills, hooks, commandHooks, agents, mcp, lsp or bin. tools, settings, format and notes alone do not make a plugin.",
+  "if": {
+    "properties": {
+      "hooks": {
+        "minItems": 1
+      }
+    },
+    "required": [
+      "hooks"
+    ]
+  },
+  "properties": {
+    "agents": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "properties": {
+              "allowedTools": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "description": {
+                "type": "string"
+              },
+              "instructions": {
+                "$ref": "#/$defs/paths"
+              },
+              "model": {
+                "type": "string"
+              },
+              "tools": {
+                "additionalProperties": {
+                  "type": "boolean"
+                },
+                "description": "Tool-group switches; a group set false is denied. Known groups include edit, delete, shell and network.",
+                "type": "object"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "propertyNames": {
+        "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+      },
+      "type": "object"
+    },
+    "author": {
+      "type": "string"
+    },
+    "bin": {
+      "$ref": "#/$defs/paths",
+      "description": "Bundle-relative folders added to the agent shell PATH."
+    },
+    "commandHooks": {
+      "items": {
+        "anyOf": [
+          {
+            "properties": {
+              "command": {
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "command"
+            ]
+          },
+          {
+            "properties": {
+              "prompt": {
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "prompt"
+            ]
+          }
+        ],
+        "description": "event is one of this app's hook events, or any value when source names the Claude Code / Gemini CLI event it came from (the source name wins). type defaults to command; prompt and agent hooks read prompt, falling back to command. timeout is in seconds and is coerced to 1..3600 at load (default 60 for command, 30 otherwise).",
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "event": {
+            "type": "string"
+          },
+          "matcher": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "SessionStart",
+              "UserPromptSubmit",
+              "PreToolUse",
+              "PostToolUse",
+              "PostToolUseFailure",
+              "PermissionRequest",
+              "Notification",
+              "Stop",
+              "SubagentStart",
+              "SubagentStop",
+              "PreCompact",
+              "SessionEnd",
+              "BeforeTool",
+              "AfterTool",
+              "BeforeAgent",
+              "AfterAgent",
+              "PreCompress"
+            ]
+          },
+          "timeout": {
+            "type": "integer"
+          },
+          "type": {
+            "enum": [
+              "command",
+              "prompt",
+              "agent"
+            ]
+          }
+        },
+        "required": [
+          "event"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "description": {
+      "type": "string"
+    },
+    "entry": {
+      "description": "Standalone JavaScript entry file for hooks; must end in .js when hooks are declared.",
+      "type": "string"
+    },
+    "format": {
+      "description": "Source format label written by the bundle adapter (for example AndroidHarness, Claude Code plugin, npm MCP server). Display only.",
+      "type": "string"
+    },
+    "homepage": {
+      "type": "string"
+    },
+    "hooks": {
+      "description": "JavaScript hook events the entry file handles. Only these six events reach JS hooks; commandHooks get every event.",
+      "items": {
+        "enum": [
+          "session.start",
+          "message.received",
+          "prompt.before",
+          "tool.before",
+          "tool.after",
+          "session.end"
+        ]
+      },
+      "type": "array"
+    },
+    "instructions": {
+      "$ref": "#/$defs/paths"
+    },
+    "lsp": {
+      "additionalProperties": {
+        "description": "A language server. command is required in practice: a server without one is skipped with a warning at load. {plugin:root} and {plugin:data} in command, args and env are replaced with the installed bundle and data folders.",
+        "properties": {
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "command": {
+            "type": "string"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "extensions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "File extension to language id.",
+            "type": "object"
+          },
+          "initializationOptions": {
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "type": "object"
+    },
+    "mcp": {
+      "$ref": "../harness.schema.json#/properties/mcp"
+    },
+    "name": {
+      "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+      "type": "string"
+    },
+    "notes": {
+      "description": "Adapter/install notes shown as warnings in the install review.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "settings": {
+      "additionalProperties": {
+        "properties": {
+          "default": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "sensitive": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "description": "User options the plugin needs, keyed by environment variable name. Values are collected in the plugin manager and exposed to hooks and servers.",
+      "type": "object"
+    },
+    "skills": {
+      "$ref": "#/$defs/paths"
+    },
+    "tools": {
+      "description": "Command-line tools the plugin's skills run, installed from the bundle's own Python or npm packaging after the plugin. Only manager-installed plugins have their tools installed.",
+      "items": {
+        "properties": {
+          "commands": {
+            "items": {
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$",
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
+          "name": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "type": "string"
+          },
+          "runtime": {
+            "enum": [
+              "python",
+              "node"
+            ]
+          },
+          "source": {
+            "default": ".",
+            "description": "Bundle-relative source folder; defaults to the bundle root.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "runtime",
+          "commands"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "version": {
+      "description": "Optional. Blank or omitted is shown as not declared; control characters are rejected.",
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name"
+  ],
+  "then": {
+    "properties": {
+      "entry": {
+        "pattern": "\\.js$"
+      }
+    },
+    "required": [
+      "entry"
+    ]
+  },
+  "title": "AndroidHarness plugin bundle",
+  "type": "object"
 }
