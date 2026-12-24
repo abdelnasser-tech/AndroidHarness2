@@ -19,6 +19,7 @@ import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
 import com.androidharness.app.data.SessionRepository
 import com.androidharness.app.ui.chat.CopyIconButton
+import com.androidharness.app.ui.chat.PausedReason
 import com.androidharness.app.ui.chat.CustomPromptChip
 import com.androidharness.app.ui.chat.ResumeSplitButton
 import com.androidharness.app.ui.common.IconButton
@@ -113,7 +114,7 @@ internal fun ChatRecovery(reason: String?, onContinue: () -> Unit, onRetry: () -
     val paused = com.androidharness.app.ui.chat.PausedReason
     val recovery = paused.recoveryPlan(reason, targetProviderId, targetModelId,
         blockedProviderId, blockedModelId, compactAvailable = onCompact != null)
-    val resumeOffered = paused.RecoveryAction.RESUME in recovery.actions
+    val resumeOffered = PausedReason.RecoveryAction.RESUME in recovery.actions
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(stringResource(when {
                 recovery.userBlocked -> R.string.chat_policy_user_blocked_title
@@ -133,7 +134,7 @@ internal fun ChatRecovery(reason: String?, onContinue: () -> Unit, onRetry: () -
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically) {
             if (!resumeOffered) {
-                if (paused.RecoveryAction.COMPACT in recovery.actions && onCompact != null)
+                if (PausedReason.RecoveryAction.COMPACT in recovery.actions && onCompact != null)
                     TextButton(onClick = onCompact, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(stringResource(R.string.chat_compact_chat))
                     }
