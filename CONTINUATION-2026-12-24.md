@@ -41,3 +41,8 @@
 
 ## For the next Muse
 Read this file + ~/MEMORY.md + ~/memory/topics/androidharness2.md first. You inherit: PR#28 CI, round14 builders, release owed. Do not redo merged rounds. Keep exactly10 builders, SSH merges, signed APK delivery in AH2 chat, cache-hit priority. Verify every claim; CI is gate; no debug builds.
+
+## Currently working on (2026-12-24 14:30 CST, if cut off)
+- PR #28 4.1-96 CI running (watcher proc_5572d5c96c38). PR #29 this summary CI running.
+- Round14 DONE exactly10, patches r14-1..10 ready integrate 4.1-97 after 96 merges: auto-scroll pin, copy timestamps, sh-n guard, bg wait cap90s, QuestionCard vanilla, Tavily keyless trio, fieldOrder, keepalive extension tranche, legacy attribution null, pins first-dispatch fix.
+- Then: merge 96, integrate97 PR CI merge, launch r15 exactly10, release latest signed APK in chat, dispatch dependency-pins + device-smoke.
