@@ -55,15 +55,25 @@ internal object GrantPolicy {
         val base = key.replace(workspacePrefix, "")
         if (base.isBlank() || base in neverSaved || base.startsWith(PHONE_CONTROL_KEY)) return false
         val hash = base.indexOf('#')
-        if (hash < 0) return true
+        if (hash < 0) {
+            // Mutating tools (file writes/deletes, browser actions, MCP)
+            // are remembered by exact arguments only; a legacy name-only
+            // grant for one is dropped on load and re-asked once.
+            return !com.androidharness.app.tools.ExactArgumentGrants.requiresExactArguments(base)
+        }
         val tool = base.substring(0, hash)
         if (tool in neverSaved) return false
-        // Shell grants carry the exact command; it is savable only when the
-        // command itself is grantable (single plain command, not open-ended).
-        // This also drops pre-4.1-70 two-token keys for git/npm/gradle/etc.
-        // on load, and any chained command that was somehow stored.
+        // Shell grants carry backend + cwd + the exact command; savable
+        // only in the current format and only when the command itself is
+        // grantable (single plain command, not open-ended). Legacy
+        // `shell#<command>` keys (no backend/cwd) are dropped on load.
         if (com.androidharness.app.tools.ShellPolicy.isShellTool(tool)) {
-            return com.androidharness.app.tools.ShellPolicy.isGrantableCommand(base.substring(hash + 1))
+            val command = com.androidharness.app.tools.ShellPolicy.grantCommandOfKey(base.substring(hash + 1))
+            return command != null &&
+                com.androidharness.app.tools.ShellPolicy.isGrantableCommand(command)
+        }
+        if (com.androidharness.app.tools.ExactArgumentGrants.requiresExactArguments(tool)) {
+            return com.androidharness.app.tools.ExactArgumentGrants.isExactKey(tool, base)
         }
         return true
     }

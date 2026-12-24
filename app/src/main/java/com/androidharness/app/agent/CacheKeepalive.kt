@@ -850,6 +850,16 @@ class CacheKeepaliveManager(
     private val prefixStore = KeepalivePrefixStore(
         java.io.File(context.noBackupFilesDir, "keepalive-prefix"),
     )
+    // One lock for every record/global-spend load-modify-save.
+    // Individual load/save calls were @Synchronized before, but the
+    // composite sequences (cancel, promote, gate stop, schedule,
+    // worker failure) raced each other across the up-to-3 ping
+    // workers plus main-thread schedule/cancel: lost updates could
+    // erase a chat's totalCostUsd, resurrect a stopped record, or
+    // undercount the global spend ledger. Never held across a
+    // network or suspend call; synchronized monitors are reentrant,
+    // so nested load/save/promote calls under the lock are fine.
+    private val recordsLock = Any()
     private var cachedRecordsRaw: String? = null
     private var cachedRecords: Map<String, KeepaliveRecord>? = null
     private val mutableStatus = MutableStateFlow(loadStatus())
@@ -900,8 +910,8 @@ class CacheKeepaliveManager(
         )
     }
 
-    @Synchronized
-    private fun loadRecords(): MutableMap<String, KeepaliveRecord> {
+    private fun loadRecords(): MutableMap<String, KeepaliveRecord> =
+        synchronized(recordsLock) {
         val raw = prefs.getString("recordsJson", null)
         if (raw != null && raw == cachedRecordsRaw) {
             cachedRecords?.let { return it.toMutableMap() }
@@ -919,11 +929,11 @@ class CacheKeepaliveManager(
         if (records.isEmpty()) legacyRecord()?.let { records[it.sessionId] = it }
         cachedRecordsRaw = raw
         cachedRecords = records.toMap()
-        return records
-    }
+        records
+        }
 
-    @Synchronized
-    private fun saveRecords(records: Map<String, KeepaliveRecord>) {
+    private fun saveRecords(records: Map<String, KeepaliveRecord>) =
+        synchronized(recordsLock) {
         val array = org.json.JSONArray()
         records.values.sortedByDescending { it.lastMainAt }.take(32).forEach { array.put(it.toJson()) }
         val aggregate = aggregateStatus(records.values)
@@ -947,7 +957,8 @@ class CacheKeepaliveManager(
             .putLong("nextPingAt", aggregate.nextPingAt)
             .putString("detail", aggregate.detail)
             .apply()
-    }
+        Unit
+        }
 
     private fun aggregateStatus(records: Collection<KeepaliveRecord>): CacheKeepaliveStatus {
         val active = records.filter { it.state == "scheduled" || it.state == "pinging" }
@@ -964,8 +975,8 @@ class CacheKeepaliveManager(
 
     private fun loadStatus(): CacheKeepaliveStatus = aggregateStatus(loadRecords().values)
 
-    @Synchronized
-    private fun loadGlobalSpend(): List<Pair<Long, Double>> {
+    private fun loadGlobalSpend(): List<Pair<Long, Double>> =
+        synchronized(recordsLock) {
         val raw = prefs.getString("globalSpendJson", null)
         if (raw == null) {
             // Seed once from current records so spend from before the
@@ -974,7 +985,7 @@ class CacheKeepaliveManager(
                 .filter { it.totalCostUsd > 0.0 }
                 .map { maxOf(it.startedAt, it.lastPingAt) to it.totalCostUsd }
             saveGlobalSpend(seeded)
-            return seeded
+            return@synchronized seeded
         }
         return runCatching {
             val array = org.json.JSONArray(raw)
@@ -983,34 +994,44 @@ class CacheKeepaliveManager(
                 pair.optLong(0) to pair.optDouble(1)
             }
         }.getOrDefault(emptyList())
-    }
+        }
 
-    @Synchronized
-    private fun saveGlobalSpend(entries: List<Pair<Long, Double>>) {
+    private fun saveGlobalSpend(entries: List<Pair<Long, Double>>) =
+        synchronized(recordsLock) {
         val array = org.json.JSONArray()
         entries.forEach { (at, cost) ->
             array.put(org.json.JSONArray().put(at).put(cost))
         }
         prefs.edit().putString("globalSpendJson", array.toString()).apply()
-    }
-
-    @Synchronized
-    private fun recordGlobalSpend(costUsd: Double) {
-        if (costUsd <= 0.0) return
-        saveGlobalSpend(
-            appendKeepaliveSpend(loadGlobalSpend(), System.currentTimeMillis(), costUsd))
-    }
-
-    @Synchronized
-    private fun updateRecord(record: KeepaliveRecord, onlyIfGeneration: Boolean = false): Boolean {
-        val records = loadRecords()
-        if (onlyIfGeneration && records[record.sessionId]?.generation != record.generation) {
-            return false
+        Unit
         }
-        records[record.sessionId] = record
-        saveRecords(records)
-        return true
-    }
+
+    private fun recordGlobalSpend(costUsd: Double) =
+        synchronized(recordsLock) {
+            if (costUsd > 0.0) {
+                saveGlobalSpend(
+                    appendKeepaliveSpend(loadGlobalSpend(), System.currentTimeMillis(), costUsd))
+            }
+        }
+
+    private fun updateRecord(record: KeepaliveRecord, onlyIfGeneration: Boolean = false): Boolean =
+        synchronized(recordsLock) {
+            val records = loadRecords()
+            val existing = records[record.sessionId]
+            if (onlyIfGeneration && existing?.generation != record.generation) {
+                return@synchronized false
+            }
+            // A cancel/delete that landed while a ping was in flight
+            // must not be overwritten back to scheduled/pinging by
+            // that ping's bookkeeping.
+            if (onlyIfGeneration && existing?.state == "stopped" &&
+                record.state != "stopped") {
+                return@synchronized false
+            }
+            records[record.sessionId] = record
+            saveRecords(records)
+            true
+        }
 
     private fun workName(sessionId: String): String =
         WORK_NAME + "-" + java.security.MessageDigest.getInstance("SHA-256")
@@ -1057,7 +1078,8 @@ class CacheKeepaliveManager(
         }
     }
 
-    fun cancel(reason: String = "cancelled", sessionId: String? = null) {
+    fun cancel(reason: String = "cancelled", sessionId: String? = null) =
+        synchronized(recordsLock) {
         val records = loadRecords()
         val now = System.currentTimeMillis()
         if (sessionId == null) {
@@ -1099,7 +1121,7 @@ class CacheKeepaliveManager(
             }
             promoteQueued()
         }
-    }
+        }
 
     /** Bounded identity-detail fields for one chat, no session id or prompt content. */
     fun diagnosticDetail(sessionId: String): String {
@@ -1157,7 +1179,7 @@ class CacheKeepaliveManager(
      * next ping stays anchored to last main/ping activity; an overdue
      * eligible ping runs immediately on foreground within existing caps.
      */
-    fun recoverOnForeground() {
+    fun recoverOnForeground() = synchronized(recordsLock) {
         val records = loadRecords()
         val now = System.currentTimeMillis()
         var changed = false
@@ -1192,8 +1214,8 @@ class CacheKeepaliveManager(
             }
         }
         if (changed) saveRecords(recovered)
-        promoteQueued(recovered)
-    }
+        promoteQueued()
+        }
 
     private fun selectedSessions(records: Map<String, KeepaliveRecord>): List<String> =
         selectKeepaliveSessions(
@@ -1202,8 +1224,10 @@ class CacheKeepaliveManager(
                 .map { Triple(it.sessionId, it.contextTokens, maxOf(it.lastPingAt, it.lastMainAt)) },
         )
 
-    private fun promoteQueued(recordsIn: Map<String, KeepaliveRecord>? = null) {
-        val records = (recordsIn ?: loadRecords()).toMutableMap()
+    private fun promoteQueued() = synchronized(recordsLock) {
+        // Always reload under the lock: a caller-passed map is a
+        // stale snapshot that could overwrite a concurrent cancel.
+        val records = loadRecords()
         val selected = selectedSessions(records).toSet()
         var changed = false
         for ((sessionId, record) in records.toMap()) {
@@ -1232,7 +1256,7 @@ class CacheKeepaliveManager(
                 val delay = (record.nextPingAt - System.currentTimeMillis()).coerceAtLeast(0L)
                 enqueue(record, delay)
             }
-    }
+        }
 
     /**
      * Records why this chat will not ping, preserving any prior ping
@@ -1245,7 +1269,7 @@ class CacheKeepaliveManager(
         reason: String,
         config: ProviderConfig,
         inputTokens: Int,
-    ) {
+    ) = synchronized(recordsLock) {
         WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
         val records = loadRecords()
         val now = System.currentTimeMillis()
@@ -1271,7 +1295,7 @@ class CacheKeepaliveManager(
         saveRecords(records)
         logStopTelemetry(prior ?: updated, reason, now)
         promoteQueued()
-    }
+        }
 
     /**
      * Worker exception before any stop was recorded: name it, never
@@ -1282,7 +1306,8 @@ class CacheKeepaliveManager(
      * a stale worker cannot stop a newer schedule. No retry: the
      * ping may already have billed.
      */
-    fun noteWorkerFailure(sessionId: String?, generation: String, failure: String) {
+    fun noteWorkerFailure(sessionId: String?, generation: String, failure: String) =
+        synchronized(recordsLock) {
         val records = loadRecords()
         val record = (if (sessionId != null) records[sessionId]
             else records.values.firstOrNull { it.generation == generation }) ?: return
@@ -1298,7 +1323,7 @@ class CacheKeepaliveManager(
         saveRecords(records)
         logStopTelemetry(record, reason, now)
         promoteQueued()
-    }
+        }
 
     suspend fun scheduleAfterMainTurn(sessionId: String, config: ProviderConfig, inputTokens: Int) {
         val settings = container.settings.settings.first()
@@ -1410,31 +1435,42 @@ class CacheKeepaliveManager(
             currentIntervalMinutes = interval,
             appVersionCode = CachePrefixLogger.currentAppVersionCode(),
         )
-        val records = loadRecords()
-        records[sessionId] = record
-        saveRecords(records)
-        // Persist the exact captured prefix beside the hash record, so
-        // a worker after process death or an app update replays these
-        // bytes instead of re-deriving them from DB history. Oversized
-        // prefixes are not stored; reconstruction stays the fallback.
-        prefixStore.save(
-            sessionId,
-            KeepalivePrefixStore.Stored(
-                generation = generation,
-                systemPrompt = side.systemPrompt,
-                tools = side.tools,
-                messages = side.messages.filterNot { it.ephemeral },
-                chat = chat,
-            ),
-        )
-        promoteQueued(records)
+        // Record + exact prefix land atomically under the lock, so a
+        // concurrent cancel (chat deleted, keepalive disabled) cannot
+        // purge the prefix and then have this schedule resurrect it.
+        synchronized(recordsLock) {
+            val records = loadRecords()
+            records[sessionId] = record
+            saveRecords(records)
+            // Persist the exact captured prefix beside the hash record, so
+            // a worker after process death or an app update replays these
+            // bytes instead of re-deriving them from DB history. Oversized
+            // prefixes are not stored; reconstruction stays the fallback.
+            prefixStore.save(
+                sessionId,
+                KeepalivePrefixStore.Stored(
+                    generation = generation,
+                    systemPrompt = side.systemPrompt,
+                    tools = side.tools,
+                    messages = side.messages.filterNot { it.ephemeral },
+                    chat = chat,
+                ),
+            )
+        }
+        promoteQueued()
     }
 
     private fun enqueue(record: KeepaliveRecord, delayMs: Long) {
         val request = OneTimeWorkRequestBuilder<CacheKeepaliveWorker>()
             .setInitialDelay(delayMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
             .setConstraints(
-                Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
+                // Unmetered only: each ping re-uploads the entire
+                // prefix (>=100k tokens, plausibly several MB of
+                // JSON) every 25-30 minutes. That background volume
+                // must never land on metered mobile data; on a
+                // metered connection the ping simply waits (and the
+                // cache may evict, which the budget already prices).
+                Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build(),
             )
             .setInputData(workDataOf("generation" to record.generation, "sessionId" to record.sessionId))
             .addTag(WORK_NAME)
@@ -1450,6 +1486,16 @@ class CacheKeepaliveManager(
         var record = loadRecords()[sessionId] ?: return
         if (record.generation != generation) return
         if (record.state != "scheduled") return
+        // Deleted chat: never replay its prefix. cancel() also
+        // purges the stored exact prefix and cancels the work.
+        // (Deletion normally cancels first via onSessionsDeleted;
+        // this covers a ping already queued/running at delete time,
+        // where the empty message list would otherwise pass the
+        // new-user-turn guard below and fall back to stored bytes.)
+        if (container.sessions.session(sessionId) == null) {
+            cancel("session deleted", sessionId)
+            return
+        }
         if (sessionId !in selectedSessions(loadRecords()).toSet()) {
             updateRecord(record.copy(
                 state = "queued",
@@ -1895,7 +1941,8 @@ class CacheKeepaliveManager(
         ping(record.sessionId, generation)
     }
 
-    private fun stop(reason: String, sessionId: String, generation: String? = null) {
+    private fun stop(reason: String, sessionId: String, generation: String? = null) =
+        synchronized(recordsLock) {
         val records = loadRecords()
         val existing = records[sessionId]
         if (generation != null && existing?.generation != generation) {
@@ -1916,7 +1963,7 @@ class CacheKeepaliveManager(
             logStopTelemetry(record, reason, now)
         }
         promoteQueued()
-    }
+        }
 
     companion object {
         const val WORK_NAME = "meta-cache-keepalive"

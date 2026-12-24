@@ -61,8 +61,10 @@ interface Tool {
 
     /**
      * Approval-grant key for this specific call, or null for the default
-     * (tool name, or the shell command key). Network tools return an
-     * exact-call key so remembering one request never pre-approves another.
+     * (tool name for read-only tools; backend+cwd+command for shell;
+     * exact-arguments hash for mutating file/browser/MCP tools — see
+     * ExactArgumentGrants). Network tools return an exact-call `once:` key
+     * so remembering one request never pre-approves another.
      */
     fun grantKeyFor(args: JsonObject): String? = null
 

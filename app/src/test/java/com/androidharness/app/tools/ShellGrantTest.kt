@@ -65,17 +65,59 @@ class ShellGrantTest {
         )) {
             assertTrue(cmd, ShellPolicy.isGrantableCommand(cmd))
         }
-        assertEquals("shell#ls -la /etc", ShellPolicy.grantKey("shell", "ls  -la   /etc"))
+        assertEquals("shell#access=auto;cwd=.;ls -la /etc", ShellPolicy.grantKey("shell", "ls  -la   /etc"))
     }
 
-    @Test fun `old two-token grants only match the identical short command`() {
+    @Test fun `legacy grants without backend and cwd never match`() {
+        // Pre-fix keys bound neither access nor cwd; they are dead and the
+        // user is re-asked once, even for the identical command text.
         val legacy = setOf("shell#ls -la", "shell#git status")
-        assertTrue(ShellPolicy.isGranted("shell", "ls -la", legacy))
+        assertFalse(ShellPolicy.isGranted("shell", "ls -la", legacy))
         assertFalse(ShellPolicy.isGranted("shell", "ls -la /etc", legacy))
-        assertFalse(ShellPolicy.isGranted("shell", "ls -la; rm -rf x", legacy))
-        // git is open-ended now: the legacy key is dead even for the same text.
         assertFalse(ShellPolicy.isGranted("shell", "git status", legacy))
-        assertFalse(ShellPolicy.isGranted("shell", "git status; rm -rf x", legacy))
+    }
+
+    @Test fun `grant binds backend access and cwd`() {
+        val appGrant = setOf(ShellPolicy.grantKey("shell", "cat config.json"))
+        assertTrue(ShellPolicy.isGranted("shell", "cat config.json", appGrant))
+        assertTrue(ShellPolicy.isGranted("shell", "cat config.json", appGrant, access = "auto", cwd = "."))
+        // Same text, stronger backend or different directory: re-ask.
+        assertFalse(ShellPolicy.isGranted("shell", "cat config.json", appGrant, access = "root"))
+        assertFalse(ShellPolicy.isGranted("shell", "cat config.json", appGrant, access = "shizuku"))
+        assertFalse(ShellPolicy.isGranted("shell", "cat config.json", appGrant, cwd = "sub"))
+        val rootGrant = setOf(ShellPolicy.grantKey("shell", "cat config.json", access = "root", cwd = "sub"))
+        assertTrue(ShellPolicy.isGranted("shell", "cat config.json", rootGrant, access = "root", cwd = "./sub/"))
+        assertFalse(ShellPolicy.isGranted("shell", "cat config.json", rootGrant))
+        // Unknown backends are never grantable.
+        assertTrue(ShellPolicy.grantKey("shell", "ls -la", access = "bogus").contains("#once:"))
+    }
+
+    @Test fun `globs device tools and mutable absolute executables are never grantable`() {
+        for (cmd in listOf(
+            "cat *", "cat *.txt", "ls ?", "cat file[0-9]", "cat {a,b}.txt",
+            "cat ~/secret", "cat ~user/secret", "echo ~",
+            "/storage/emulated/0/proj/tool --check", "/data/local/tmp/tool",
+            "/data/data/com.androidharness.app2/files/tool", "/sdcard/tool",
+            "pm list packages", "am start -n x/y", "cmd package list packages",
+            "settings get secure android_id", "content query --uri content://x",
+            "input tap 100 200", "dumpsys package com.example", "logcat -d",
+            "printenv", "run-as com.example id", "app_process /system/bin x",
+            "sqlite3 app.db .tables", "aria2c https://example.com/x",
+            "toybox ls -la", "/system/bin/toybox ls", "/system/bin/pm list",
+        )) {
+            assertFalse(cmd, ShellPolicy.isGrantableCommand(cmd))
+            val key = ShellPolicy.grantKey("shell", cmd)
+            assertTrue(cmd, key.contains("#once:"))
+            assertFalse(cmd, ShellPolicy.isGranted("shell", cmd, setOf(key)))
+        }
+        // Quoted expansion characters are literal; system executables stay grantable.
+        for (cmd in listOf(
+            "echo '*'", "grep 'a*b' file.txt", "echo \"~\"",
+            "/system/bin/ls -la", "/vendor/bin/id", "/apex/com.android.runtime/bin/ls",
+            "/bin/ls -la", "/usr/bin/wc -l file.txt",
+        )) {
+            assertTrue(cmd, ShellPolicy.isGrantableCommand(cmd))
+        }
     }
 
     @Test fun `grants stay namespaced by tool`() {

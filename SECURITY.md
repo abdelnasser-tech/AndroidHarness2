@@ -57,10 +57,21 @@ execution backend and the operating system determine the actual accessible data.
   does not create a separate OS user or isolate an interpreter or installed tool.
 - Path checks must not be relied on to contain arbitrary code or existing
   symbolic links. Treat untrusted project files and scripts as executable risks.
-- Remembered shell approvals are exact normalized-command grants, and only
-  single plain commands are grantable: chaining, pipes, redirects, expansion,
-  interpreters and other open-ended shapes ask every time. Inspect compound
-  commands and use **Confirm all** when reviewing unfamiliar work.
+- Remembered shell approvals bind the backend (`access`), the working
+  directory (`cwd`), and the exact normalized command, and only single plain
+  commands are grantable: chaining, pipes, redirects, expansion (including
+  unquoted globs, brace and tilde expansion), interpreters, Android device
+  tools (`pm`, `am`, `cmd`, `input`, `dumpsys`, …), mutable absolute-path
+  executables outside immutable system prefixes, and other open-ended shapes
+  ask every time. Approving a command as the app UID does not approve the
+  same text as root or in another directory. Inspect compound commands and
+  use **Confirm all** when reviewing unfamiliar work.
+- Remembered approvals for mutating tools — file writes, edits, patches,
+  deletes and moves, browser actions, and MCP tools — bind the exact
+  arguments (stored as a hash), not just the tool name. Approving one
+  `delete_file` or MCP call never pre-approves the same tool with different
+  arguments. Grants saved in older, broader formats are discarded on load
+  and re-asked once.
 - Full access deliberately skips the normal shell denylist and broadens file
   access. Root and Shizuku can further extend OS-level access. Enable these only
   for a task that needs them, and revoke or pause them when finished.

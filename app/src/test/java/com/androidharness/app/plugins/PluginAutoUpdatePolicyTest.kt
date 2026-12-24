@@ -15,11 +15,14 @@ class PluginAutoUpdatePolicyTest {
         checkedAt: Long = 0,
         name: String = id,
         description: String = "",
+        ref: String = "",
+        projectOverrides: Map<String, Boolean> = emptyMap(),
     ) = InstalledPlugin(
         id = id, name = name, version = "1.0.0", description = description,
-        origin = PluginOrigin(kind, "owner/$id"), revision = "abc",
+        origin = PluginOrigin(kind, "owner/$id", ref), revision = "abc",
         scope = scope, scopeLabel = scope, directory = "00000000-0000-0000-0000-000000000000",
         digest = "digest", enabled = enabled, autoUpdate = autoUpdate, checkedAt = checkedAt,
+        projectOverrides = projectOverrides,
     )
 
     @Test fun updatesFilterShowsGlobalAndProjectPlugins() {
@@ -55,16 +58,76 @@ class PluginAutoUpdatePolicyTest {
         )
     }
 
-    @Test fun eligibleCoversGlobalProjectAndDisabled() {
+    @Test fun eligibleCoversGlobalAndProjectButNotDisabled() {
         val now = 100_000_000L
         val every = 6 * 60 * 60 * 1000L
         assertTrue(PluginAutoUpdatePolicy.eligible(record("g"), now, every))
         assertTrue(PluginAutoUpdatePolicy.eligible(record("p", scope = "project:abc"), now, every))
-        // The toggle is the consent; a disabled plugin still stays current,
-        // and installing preserves its disabled state.
-        assertTrue(PluginAutoUpdatePolicy.eligible(record("d", enabled = false), now, every))
+        // A disabled plugin's code is not refreshed in the background, even
+        // with its toggle on and even under an explicit update-all.
+        assertFalse(PluginAutoUpdatePolicy.eligible(record("d", enabled = false), now, every))
+        assertFalse(PluginAutoUpdatePolicy.eligible(record("d", enabled = false), now, every, force = true))
+        // Switched on for one project counts as enabled somewhere.
+        assertTrue(PluginAutoUpdatePolicy.eligible(
+            record("o", enabled = false, projectOverrides = mapOf("project:abc" to true)), now, every))
+        assertFalse(PluginAutoUpdatePolicy.eligible(
+            record("o", enabled = false, projectOverrides = mapOf("project:abc" to false)), now, every))
         assertTrue(PluginAutoUpdatePolicy.eligible(record("n", kind = "npm"), now, every))
         assertTrue(PluginAutoUpdatePolicy.eligible(record("t", kind = "git"), now, every))
+    }
+
+    @Test fun newInstallsDefaultAutoUpdateOff() {
+        // The model default is what a fresh install (and a stored record
+        // without the field) gets; PluginStore.install only preserves an
+        // existing record's stored choice.
+        val fresh = InstalledPlugin(
+            id = "fresh", name = "fresh", version = "1.0.0", description = "",
+            origin = PluginOrigin("github", "owner/fresh"), revision = "abc",
+            scope = "global", scopeLabel = "global",
+            directory = "00000000-0000-0000-0000-000000000000", digest = "digest",
+        )
+        assertFalse(fresh.autoUpdate)
+        assertFalse(PluginAutoUpdatePolicy.willAutoUpdate(fresh))
+    }
+
+    @Test fun pinnedPluginsNeverAutoUpdate() {
+        val now = 100_000_000L
+        val every = 6 * 60 * 60 * 1000L
+        val sha = "0123456789abcdef0123456789abcdef01234567"
+        for ((kind, ref) in listOf(
+            "npm" to "7.1.0", "npm" to "v7.1.0", "github" to "v7.1.0",
+            "git" to "7.1.0", "github" to sha, "npm" to "7.1.0-beta.1",
+            "npm" to "=7.1.0", "github" to "v7.1", "github" to "v7",
+            "git" to "abc1234", "github" to "0123abc",
+        )) {
+            val pinned = record("pin", kind = kind, ref = ref)
+            assertTrue("$kind $ref", PluginAutoUpdatePolicy.isPinned(pinned.origin))
+            assertFalse("$kind $ref", PluginAutoUpdatePolicy.eligible(pinned, now, every))
+            assertFalse("$kind $ref", PluginAutoUpdatePolicy.eligible(pinned, now, every, force = true))
+            assertEquals("$kind $ref", 0L, PluginAutoUpdatePolicy.nextAttemptAt(pinned, now, every))
+        }
+        // Moving refs are not pins and stay eligible.
+        for ((kind, ref) in listOf(
+            "npm" to "latest", "npm" to "beta", "github" to "main", "github" to "",
+            "github" to "2024", "git" to "release/2024",
+        )) {
+            val moving = record("mv", kind = kind, ref = ref)
+            assertFalse("$kind $ref", PluginAutoUpdatePolicy.isPinned(moving.origin))
+            assertTrue("$kind $ref", PluginAutoUpdatePolicy.eligible(moving, now, every))
+        }
+        // Prompt-on-open and due() skip pinned and disabled alike.
+        val pinned = record("pin", ref = "v7.1.0")
+        val disabled = record("dis", enabled = false)
+        val moving = record("mv", ref = "main")
+        assertEquals(setOf("mv"), PluginAutoUpdatePolicy.promptUpdateIds(
+            listOf(pinned, disabled, moving), setOf("pin", "dis", "mv")))
+        assertEquals(listOf("mv"), PluginAutoUpdatePolicy.due(
+            listOf(pinned, disabled, moving), now, every, force = true).map { it.id })
+        // The status line names why, instead of promising a retry.
+        assertTrue(PluginAutoUpdatePolicy.updateStatusLines(pinned, 0).toMap()["Next retry"]!!
+            .contains("pinned to v7.1.0"))
+        assertEquals("plugin disabled",
+            PluginAutoUpdatePolicy.updateStatusLines(disabled, 0).toMap()["Next retry"])
     }
 
     @Test fun toggleOffAndLocalSourcesNeverAutoUpdate() {
@@ -96,17 +159,16 @@ class PluginAutoUpdatePolicyTest {
         assertTrue(PluginAutoUpdatePolicy.foregroundDue(1_000_000L, 1_000_000L + interval))
     }
 
-    @Test fun updateOriginUnpinsExactVersionsButKeepsMovingRefs() {
-        // An exact-version install pin resolves to itself forever, so an
-        // update must track the moving target instead of reporting current
-        // while latest moves on.
-        assertEquals("latest",
+    @Test fun updateOriginKeepsExactPinsAndMovingRefs() {
+        // An exact-version pin is a deliberate choice of that code: no
+        // update path rewrites it to npm latest or the default branch.
+        assertEquals("7.1.0",
             PluginAutoUpdatePolicy.updateOrigin(PluginOrigin("npm", "rea-agents", "7.1.0")).ref)
-        assertEquals("latest",
+        assertEquals("v7.1.0",
             PluginAutoUpdatePolicy.updateOrigin(PluginOrigin("npm", "rea-agents", "v7.1.0")).ref)
-        assertEquals("",
+        assertEquals("v7.1.0",
             PluginAutoUpdatePolicy.updateOrigin(PluginOrigin("github", "morluto/rea", "v7.1.0")).ref)
-        assertEquals("",
+        assertEquals("7.1.0",
             PluginAutoUpdatePolicy.updateOrigin(PluginOrigin("git", "https://example.com/rea", "7.1.0")).ref)
         // Moving refs already track updates and stay as chosen.
         assertEquals("latest",
@@ -120,11 +182,12 @@ class PluginAutoUpdatePolicyTest {
         // Other kinds are untouched.
         assertEquals("7.1.0",
             PluginAutoUpdatePolicy.updateOrigin(PluginOrigin("archive", "file.zip", "7.1.0")).ref)
-        // Identity fields survive unpinning.
-        val unpinned = PluginAutoUpdatePolicy.updateOrigin(
+        // Identity fields survive untouched.
+        val pinned = PluginAutoUpdatePolicy.updateOrigin(
             PluginOrigin("github", "morluto/rea", "v7.1.0", "plugins/rea", "{}", "market", "rea"))
-        assertEquals("plugins/rea", unpinned.subdirectory)
-        assertEquals("rea", unpinned.name)
+        assertEquals("v7.1.0", pinned.ref)
+        assertEquals("plugins/rea", pinned.subdirectory)
+        assertEquals("rea", pinned.name)
     }
 
     @Test fun sameRevisionShortCircuitsAndDetailsFieldsAreComplete() {

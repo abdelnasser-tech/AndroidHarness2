@@ -202,7 +202,7 @@ class ManagedComponents(
         val router = nineRouter().state.value
         val gpu = localModels().gpuSupport.state.value
         val autoPlugins = pluginRecords.count {
-            it.autoUpdate && it.origin.kind in com.androidharness.app.plugins.PluginAutoUpdatePolicy.updatableKinds
+            com.androidharness.app.plugins.PluginAutoUpdatePolicy.willAutoUpdate(it)
         }
         val appUpdate = when (val step = updateManager().step.value) {
             is com.androidharness.app.data.update.UpdateManager.Step.Available ->

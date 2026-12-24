@@ -97,7 +97,9 @@ class EngineRunWiringExtractionTest {
         // keepalive hooks, activity sink, foreground recovery and
         // backup migration, then the schedule hook.
         val statements = listOf(
-            "sessions.onSessionsDeleted = { ids -> ids.forEach { engine.invalidateFrozenSystem(it) } }",
+            "sessions.onSessionsDeleted = { ids ->",
+            "engine.invalidateFrozenSystem(it)",
+            "cacheKeepalive.cancel(\"session deleted\", it)",
             "sessions.onSessionForked = { from, to -> engine.copyPrefixSnapshots(from, to) }",
             "chatBackup.onChatCopied = { from, to -> engine.copyPrefixSnapshots(from, to) }",
             "runManager.cacheKeepaliveCancel = { reason, sessionId -> cacheKeepalive.cancel(reason, sessionId) }",

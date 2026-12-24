@@ -505,9 +505,10 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                     catch (e: Exception) { error = e.message }
                                 } }, enabled = !busy) { Text(stringResource(R.string.pm_settings)) }
                                 if (record.origin.kind !in setOf("archive", "folder")) {
-                                    // Update resolves the moving target, not
-                                    // an exact-version install pin that can
-                                    // only ever return the same release.
+                                    // Update resolves the origin as
+                                    // installed: an exact-version pin is
+                                    // respected, never silently un-pinned
+                                    // to latest or the default branch.
                                     val updateOrigin = PluginAutoUpdatePolicy.updateOrigin(record.origin)
                                     if (record.id in updates) FilledTonalButton(onClick = { prepare(updateOrigin, record) }, enabled = !busy && !updating) {
                                         Icon(Icons.Rounded.Upgrade, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.pm_update))

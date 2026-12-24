@@ -101,7 +101,7 @@ class PluginStore(private val root: File, private val onChanged: () -> Unit = {}
         require(prepared.root.renameTo(destination)) { "Cannot store plugin files. Nothing was changed." }
         val record = InstalledPlugin(old?.id ?: UUID.randomUUID().toString(), checked.name, checked.version, checked.description,
             prepared.origin, prepared.revision, scope, scopeLabel, dirName, prepared.digest, old?.enabled ?: true, format = checked.format,
-            projectOverrides = old?.projectOverrides.orEmpty(), autoUpdate = old?.autoUpdate ?: true,
+            projectOverrides = old?.projectOverrides.orEmpty(), autoUpdate = old?.autoUpdate ?: false,
             checkedAt = if (old != null) System.currentTimeMillis() else 0, tools = old?.tools.orEmpty(),
             remoteRevision = prepared.revision,
             lastUpdateAttemptAt = if (old != null) System.currentTimeMillis() else 0,
@@ -139,9 +139,10 @@ class PluginStore(private val root: File, private val onChanged: () -> Unit = {}
      * nothing is installed. An existing plugin with the same scope and name
      * is kept and this returns false unless [mode] is
      * [MassImportMode.REPLACE], which removes that record first. The
-     * restored plugin always lands disabled with no per-project overrides:
-     * restoring a backup must never silently start running plugin code, the
-     * user re-enables it in Plugins. Returns true when a record was added.
+     * restored plugin always lands disabled with no per-project overrides
+     * and automatic updates off: restoring a backup must never silently
+     * start running or updating plugin code, the user re-enables it (and
+     * its auto-update toggle) in Plugins. Returns true when a record was added.
      */
     fun restorePackage(record: InstalledPlugin, stagedDir: File, mode: MassImportMode): Boolean = synchronized(lock) {
         require(stagedDir.isDirectory) { "Plugin '${record.name}' files are missing from the backup." }
@@ -170,6 +171,7 @@ class PluginStore(private val root: File, private val onChanged: () -> Unit = {}
                 directory = dirName,
                 enabled = false,
                 projectOverrides = emptyMap(),
+                autoUpdate = false,
             )
             write(records.filterNot { it in existing } + restored)
             true

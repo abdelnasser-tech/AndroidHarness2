@@ -77,7 +77,7 @@ class PerformWithPermissionExtractionTest {
             // Exact grants: workspace-bound key, shell grant fallback only
             // when the tool has no grant key of its own.
             "route.binding?.let { \"workspace:\${it.id}:\$baseGrantKey\" } ?: baseGrantKey",
-            "com.androidharness.app.tools.ShellPolicy.isGranted(call.name, command, sessionAllowedTools)",
+            "com.androidharness.app.tools.ShellPolicy.isGranted(call.name, command, sessionAllowedTools, shellAccessArg, shellCwdArg)",
             "mode != PermissionMode.FULL_ACCESS",
             "com.androidharness.app.tools.ShellPolicy.denyReason(",
             // Hook ask/allow and permission-hook flow.

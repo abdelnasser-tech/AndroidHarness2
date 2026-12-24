@@ -33,8 +33,13 @@ data class InstalledPlugin(
     val format: String = "",
     /** Project scopes where this plugin is switched on or off regardless of [enabled]. */
     val projectOverrides: Map<String, Boolean> = emptyMap(),
-    /** Whether the manager may update this plugin by itself when its source has a newer version. */
-    val autoUpdate: Boolean = true,
+    /**
+     * Whether the manager may update this plugin by itself when its source
+     * has a newer version. Opt-in: new installs default off, and a stored
+     * record without the field reads as off. An existing record's stored
+     * choice is preserved across updates.
+     */
+    val autoUpdate: Boolean = false,
     /** The last time the source was checked for an update, in epoch milliseconds. */
     val checkedAt: Long = 0,
     /** Last automatic-update failure, shown in the manager until a check succeeds. */

@@ -772,4 +772,28 @@ class CacheKeepaliveTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `deleted session unmetered constraint and records lock are wired`() {
+        // Source pins (house style for Android-framework-bound code
+        // that unit tests cannot instantiate): deletion cancels
+        // keepalive, ping bails for a deleted session, ping work is
+        // unmetered-only, and record/spend mutation is lock-guarded.
+        val keepalive = java.io.File(
+            "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt").readText()
+        val wiring = java.io.File(
+            "src/main/java/com/androidharness/app/EngineRunWiring.kt").readText()
+        assertTrue(wiring.contains("cacheKeepalive.cancel(\"session deleted\", it)"))
+        assertTrue(keepalive.contains("container.sessions.session(sessionId) == null"))
+        assertTrue(keepalive.contains("cancel(\"session deleted\", sessionId)"))
+        assertTrue(keepalive.contains("NetworkType.UNMETERED"))
+        assertFalse(keepalive.contains("NetworkType.CONNECTED"))
+        assertTrue(keepalive.contains("private val recordsLock = Any()"))
+        // Every composite load-modify-save runs under the one lock.
+        assertTrue(
+            Regex("synchronized\\(recordsLock\\)").findAll(keepalive).count() >= 10)
+        // A stopped (cancelled/deleted) record cannot be resurrected
+        // by an in-flight ping's bookkeeping.
+        assertTrue(keepalive.contains("existing?.state == \"stopped\""))
+    }
 }

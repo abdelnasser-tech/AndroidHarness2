@@ -39,30 +39,60 @@ object PluginAutoUpdatePolicy {
     fun foregroundDue(lastForegroundCheckAt: Long, now: Long): Boolean =
         lastForegroundCheckAt <= 0 || now - lastForegroundCheckAt >= FOREGROUND_INTERVAL_MS
 
+    // Exact forms a user can actually enter: `7.1.0`, `v7.1.0`, `=7.1.0`,
+    // partial tags `v7.1` / `v7`, and full or abbreviated commit SHAs
+    // (7-40 hex with both a digit and a letter, so a numeric branch name
+    // such as `2024` stays a moving ref). Misreading a moving ref as a pin
+    // only skips automatic updates, the safe direction.
+    private val exactVersion = Regex(
+        "=?v?[0-9]+\\.[0-9]+(?:\\.[0-9]+)?(?:-[A-Za-z0-9.-]+)?(?:\\+[A-Za-z0-9.-]+)?|v[0-9]+")
+    private val commitSha = Regex(
+        "(?=[0-9a-fA-F]*[0-9])(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{7,40}")
+
     /**
-     * A plugin updates by itself when its own toggle is on, whatever its scope
-     * (global or project) and whether it is currently enabled: the toggle is the
-     * consent, and updating preserves the enabled state and project overrides.
-     * [force] skips the interval gate for an explicit "update all" from the UI,
-     * but never overrides the per-plugin toggle.
+     * True when the install origin is pinned to one exact release: an exact
+     * version (`rea-agents@7.1.0`, a `v7.1.0` tag) or a full commit SHA.
+     * A pin is a deliberate choice of that code, so automatic updates skip
+     * it instead of silently rewriting it to npm `latest` or the default
+     * branch. Moving refs (dist-tags such as `beta`, branch names, blank)
+     * are not pins. Moving off a pin is a manual reinstall from the new ref.
+     */
+    fun isPinned(origin: PluginOrigin): Boolean =
+        origin.kind in updatableKinds &&
+            (exactVersion.matches(origin.ref.trim()) || commitSha.matches(origin.ref.trim()))
+
+    /** Enabled globally, or switched on for at least one project. */
+    private fun enabledSomewhere(record: InstalledPlugin): Boolean =
+        record.enabled || record.projectOverrides.values.any { it }
+
+    /**
+     * Whether this plugin may ever update by itself, ignoring the interval
+     * gate: its own toggle is on (new installs default it off), it is
+     * enabled somewhere, its source can be resolved, and it is not pinned
+     * to an exact version. A disabled plugin's code is not refreshed in
+     * the background; re-enabling it makes it eligible again.
+     */
+    fun willAutoUpdate(record: InstalledPlugin): Boolean =
+        record.autoUpdate && enabledSomewhere(record) &&
+            record.origin.kind in updatableKinds && !isPinned(record.origin)
+
+    /**
+     * A plugin updates by itself when [willAutoUpdate] holds, whatever its
+     * scope (global or project). [force] skips the interval gate for an
+     * explicit "update all" from the UI, but never overrides the
+     * per-plugin toggle, the enabled state, or an exact-version pin.
      */
     fun eligible(record: InstalledPlugin, now: Long, every: Long, force: Boolean = false): Boolean =
-        record.autoUpdate && record.origin.kind in updatableKinds &&
-            (force || now - record.checkedAt > every)
+        willAutoUpdate(record) && (force || now - record.checkedAt > every)
 
     fun due(records: List<InstalledPlugin>, now: Long, every: Long, force: Boolean = false): List<InstalledPlugin> =
         records.filter { eligible(it, now, every, force) }
 
-    /** When the next automatic attempt is due; 0 when it may run now. */
+    /** When the next automatic attempt is due; 0 when it may run now or never runs by itself. */
     fun nextAttemptAt(record: InstalledPlugin, now: Long, every: Long): Long =
-        if (!record.autoUpdate || record.origin.kind !in updatableKinds) 0
+        if (!willAutoUpdate(record)) 0
         else (record.checkedAt + every).takeIf { it > now } ?: 0
 
-    /**
-     * Branch-tracked plugins the catalog already proved have an update and
-     * whose toggle is on: opening the manager updates these promptly
-     * instead of waiting out the interval gate.
-     */
     /** Exact revision identity; short labels are display only and never compared. */
     fun sameRevision(installed: String, remote: String): Boolean =
         installed.isNotBlank() && remote.isNotBlank() && installed.trim() == remote.trim()
@@ -85,6 +115,8 @@ object PluginAutoUpdatePolicy {
         lines += "Next retry" to when {
             !record.autoUpdate -> "automatic update off"
             record.origin.kind !in updatableKinds -> "manual only"
+            isPinned(record.origin) -> "pinned to ${record.origin.ref.trim()} (automatic update skipped)"
+            !enabledSomewhere(record) -> "plugin disabled"
             nextAttemptAt > 0 -> time(nextAttemptAt)
             else -> "now"
         }
@@ -98,30 +130,26 @@ object PluginAutoUpdatePolicy {
             clean.take(7) else clean
     }
 
+    /**
+     * Plugins the catalog already proved have an update and that may update
+     * by themselves: opening the manager updates these promptly instead of
+     * waiting out the interval gate. Pinned and disabled plugins are left
+     * alone even when the catalog lists a newer version.
+     */
     fun promptUpdateIds(records: List<InstalledPlugin>, updateIds: Set<String>): Set<String> =
-        records.filter { it.id in updateIds && it.autoUpdate && it.origin.kind in updatableKinds }
+        records.filter { it.id in updateIds && willAutoUpdate(it) }
             .map { it.id }.toSet()
 
-    private val exactVersion = Regex("v?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?(?:\\+[A-Za-z0-9.-]+)?")
-
     /**
-     * The origin an update should resolve. Installing from an exact version
-     * (`rea-agents@7.1.0`, a `v7.1.0` tag) stores that pin as the origin
-     * ref, and resolving it again can only ever return the same release:
-     * the update check reports current forever while latest moves on, a
-     * silent stale pin. An update the user asked for, or consented to with
-     * the auto-update toggle, tracks the moving target instead: npm
-     * `latest`, the repository's default branch. Dist-tags such as `beta`
-     * and branch names already move and are kept. The prepared update
-     * carries this origin, so the stored record stops being pinned.
+     * The origin an update should resolve: the origin as installed.
+     * An exact-version pin (`rea-agents@7.1.0`, a `v7.1.0` tag, a commit
+     * SHA) is never rewritten to npm `latest` or the default branch, by
+     * automatic updates or by the manual Update button; resolving it
+     * returns the pinned release, and moving off the pin is a manual
+     * reinstall from the new ref. Dist-tags such as `beta` and branch
+     * names already move and resolve to their current target.
      */
-    fun updateOrigin(origin: PluginOrigin): PluginOrigin = when {
-        origin.kind == "npm" && exactVersion.matches(origin.ref.trim()) ->
-            origin.copy(ref = "latest")
-        origin.kind in setOf("github", "git") && exactVersion.matches(origin.ref.trim()) ->
-            origin.copy(ref = "")
-        else -> origin
-    }
+    fun updateOrigin(origin: PluginOrigin): PluginOrigin = origin
 
     /**
      * Which installed plugins the Installed tab shows. "updates" is its own filter

@@ -38,11 +38,18 @@ Two built-in exceptions need no key from you: the built-in keyless model
 provider receives the prompts you send it, and the built-in Edge speech
 voices send the text being spoken to Microsoft's speech service. Voice
 providers you configure (for listening or speaking) receive the audio or
-text you send them. If you enable prompt-cache keepalive for a Meta model,
-the app periodically replays that chat's existing context to Meta in the
+text you send them. Prompt-cache keepalive for Meta models is on by
+default (you can turn it off in Settings). After a large eligible
+chat goes idle, the app periodically replays that chat's existing context to Meta in the
 background to keep it cached; it sends nothing new, and it stops on its
-own budget and time caps. Managed components (such as CodeGraph and JADX)
-download their updates from their upstream release pages.
+own budget and time caps. Each ping re-uploads the full cached prefix —
+at least 100k tokens, plausibly several megabytes — first after about
+25 idle minutes and then every 30 minutes after a full hit, for up to
+about 10 idle hours and up to 3 chats. Pings run only on unmetered
+networks, never on metered mobile data. Deleting a chat cancels its
+keepalive and deletes the stored copy of its prefix. Managed
+components (such as CodeGraph and JADX) download their updates from
+their upstream release pages.
 
 Model requests also carry a stable per-install identifier derived by
 hashing a Keystore-held secret (sent as Meta/OpenAI `safety_identifier`,
