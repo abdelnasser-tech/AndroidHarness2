@@ -289,6 +289,53 @@ class LocalizationResourcesTest {
         }
     }
 
+    @Test fun workspaceProjectStringsAreTranslatedInEveryLocale() {
+        // The whole workspace/project group shipped English in all 22 locales
+        // (105 of 109 strings; only the shared-folder strings were translated).
+        fun groupNames(locale: String): List<String> {
+            val nodes = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(File("src/main/res/$locale/workspace_project_strings.xml"))
+                .getElementsByTagName("string")
+            return (0 until nodes.length).map { (nodes.item(it) as Element).getAttribute("name") }
+        }
+        val keys = groupNames("values")
+        // Legitimately identical: loanwords/cognates the locale already uses
+        // elsewhere (de Chats/Tools, es/fr/pt chats, fil workspace/chat/folder).
+        val identicalOk = mapOf(
+            "values-b+fil" to setOf("wp_workspace_count_one", "wp_chat_count_one",
+                "wp_add_picker", "wp_picker_parent", "wp_workspace_page"),
+            "values-de" to setOf("wp_project_chats", "wp_workspace_tools"),
+            "values-es" to setOf("wp_chat_count_one", "wp_chat_count", "wp_project_chats"),
+            "values-fr" to setOf("wp_chat_count_one", "wp_chat_count", "wp_project_chats"),
+            "values-in" to setOf("wp_chat_count_one"),
+            "values-pt-rBR" to setOf("wp_chat_count_one", "wp_chat_count", "wp_project_chats"),
+        )
+        val locales = listOf(
+            "values-ar", "values-b+fil", "values-b+zh+Hant", "values-bn", "values-de",
+            "values-es", "values-fa", "values-fr", "values-hi", "values-in", "values-ja",
+            "values-ko", "values-ms", "values-pt-rBR", "values-ru", "values-si",
+            "values-ta", "values-th", "values-tr", "values-vi", "values-zh-rCN",
+        )
+        val english = strings("values")
+        val argument = Regex("%(\\d+)\\$([-+ #0,(]*\\d*(?:\\.\\d+)?[sdf])|%%")
+        locales.forEach { locale ->
+            assertEquals("$locale workspace_project_strings keys", keys.toSet(), groupNames(locale).toSet())
+            val translated = strings(locale)
+            keys.forEach { key ->
+                val value = translated.getValue(key)
+                if (key !in identicalOk[locale].orEmpty()) {
+                    assertNotEquals("$locale/$key is still English",
+                        english.getValue(key), value.removeSurrounding("\""))
+                }
+                assertEquals(
+                    "Format arguments in $locale/$key",
+                    argument.findAll(english.getValue(key)).map { it.value }.sorted().toList(),
+                    argument.findAll(value).map { it.value }.sorted().toList(),
+                )
+            }
+        }
+    }
+
     @Test fun androidLanguageListDeclaresAllSupportedLanguages() {
         val locales = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(File("src/main/res/xml/locales_config.xml")).getElementsByTagName("locale")
