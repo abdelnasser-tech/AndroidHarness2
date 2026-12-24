@@ -1,8 +1,8 @@
-# Privacy Policy for AndroidHarness
+# Privacy Policy for AndroidHarness 2
 
-Last updated: September 6, 2026
+Last updated: December 23, 2026
 
-AndroidHarness runs on your device. It is a tool that connects to services you
+AndroidHarness 2 (the side-by-side fork, `com.androidharness.app2`) runs on your device. It is a tool that connects to services you
 choose and configure yourself. I built it so that your data stays between you
 and those services. This page explains what the app handles and what it does
 with it.
@@ -22,13 +22,36 @@ them (which can include file contents and command output from your device) to
 the AI provider you configured, for example OpenAI, Anthropic, or any other
 OpenAI-compatible endpoint you entered. Web search queries go to the search
 service you configured, or to public search engines when no API key is set.
-If you connect a GitHub account, you create a personal access token on
-GitHub and paste it into the app. The app checks the token by calling
-GitHub's API with it and saves it only after GitHub confirms it belongs to
-you. The token is sent only to GitHub: for the check, for repository
-requests, and for Git operations. There is no separate login server between
-you and GitHub. If you add an MCP server, the app talks to that server directly, and
-any OAuth sign-in happens between you and that server.
+If you connect a GitHub account, you either sign in with GitHub's device
+flow (you enter a code on GitHub in your browser) or create a personal
+access token on GitHub and paste it into the app. The app checks the token
+by calling GitHub's API with it and saves it only after GitHub confirms it
+belongs to you. The token is sent only to GitHub: for the check, for
+repository requests, and for Git operations. There is no separate login
+server between you and GitHub. Inside the Linux toolchain the GitHub token
+is materialized in app-private files (mode 0600) so `git` and `gh` can use
+it, which means shell commands you approve can read it. If you add an MCP
+server, the app talks to that server directly, and any OAuth sign-in
+happens between you and that server.
+
+Two built-in exceptions need no key from you: the built-in keyless model
+provider receives the prompts you send it, and the built-in Edge speech
+voices send the text being spoken to Microsoft's speech service. Voice
+providers you configure (for listening or speaking) receive the audio or
+text you send them. If you enable prompt-cache keepalive for a Meta model,
+the app periodically replays that chat's existing context to Meta in the
+background to keep it cached; it sends nothing new, and it stops on its
+own budget and time caps. Managed components (such as CodeGraph and JADX)
+download their updates from their upstream release pages.
+
+Model requests also carry a stable per-install identifier derived by
+hashing a Keystore-held secret (sent as Meta/OpenAI `safety_identifier`,
+Anthropic `metadata.user_id`, and prompt-cache routing keys). It identifies
+this installation to the provider for abuse and cache routing; it is not
+your name, account, or device serial, and no backup path exports it.
+Optional features you turn on talk to their own services: the Telegram
+gateway, SSH/SFTP and FTP sync, plugin discovery and auto-update, and
+in-app update checks each contact the servers they are configured for.
 
 Which services receive data, and what keys they use, is entirely up to you.
 If you remove or change a provider, server, or key in settings, the app stops
@@ -36,13 +59,18 @@ using it.
 
 ## What I collect
 
-The app has no analytics, advertising, crash reporting, or telemetry.
+The app itself has no analytics, advertising, crash reporting, or telemetry code. Bundled libraries (such as on-device text recognition) run locally; the app does not send them your data.
 
 ## Backups
 
-App data may be included in backups handled by your device's backup system
-and your Google account settings. You can turn that off in your device's
-backup settings.
+Some app data (chats, images, skills, todos and the app workspace) may be
+included in backups handled by your device's backup system and your Google
+account settings, and in device-to-device transfers. Credentials, trust and
+approval decisions, plugins, debug logs and toolchains are explicitly
+excluded from both cloud backup and device transfer, so they must be set up
+again on a new device. You can turn backup off in your device's backup
+settings. Backups you export from inside the app include API keys only if
+you ask for that, and never include ChatGPT sign-ins.
 
 ## Children
 

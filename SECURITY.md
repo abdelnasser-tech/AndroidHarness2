@@ -1,6 +1,6 @@
 # Security Policy
 
-AndroidHarness can read and change files, execute programs, connect to external
+AndroidHarness 2 can read and change files, execute programs, connect to external
 services, and use privileged device access when enabled. Use it only with
 projects, tools, models, and services you trust. This policy describes the
 security boundaries and how to report problems; it is not a security guarantee.
@@ -18,12 +18,12 @@ they have the same signing identity or hardening as a production release.
 ## Reporting a Vulnerability
 
 Use **Report a vulnerability** from the repository's
-[security advisories page](https://github.com/Sanuu7/AndroidHarness/security/advisories)
+[security advisories page](https://github.com/abdelnasser-tech/AndroidHarness2/security/advisories)
 when GitHub private vulnerability reporting is available. Adding this policy
 file does not itself enable private reporting.
 
 If that option is unavailable, open an
-[issue requesting a private security contact](https://github.com/Sanuu7/AndroidHarness/issues/new?title=Private%20security%20reporting%20contact).
+[issue requesting a private security contact](https://github.com/abdelnasser-tech/AndroidHarness2/issues/new?title=Private%20security%20reporting%20contact).
 Include no vulnerability details, credentials, sensitive logs, or working
 exploit in that public issue. GitHub documents this fallback in its
 [private reporting guidance](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately).
@@ -57,9 +57,10 @@ execution backend and the operating system determine the actual accessible data.
   does not create a separate OS user or isolate an interpreter or installed tool.
 - Path checks must not be relied on to contain arbitrary code or existing
   symbolic links. Treat untrusted project files and scripts as executable risks.
-- Remembered shell approvals are command-prefix grants, not approvals of an exact
-  complete command. Inspect compound commands and use **Confirm all** when
-  reviewing unfamiliar work.
+- Remembered shell approvals are exact normalized-command grants, and only
+  single plain commands are grantable: chaining, pipes, redirects, expansion,
+  interpreters and other open-ended shapes ask every time. Inspect compound
+  commands and use **Confirm all** when reviewing unfamiliar work.
 - Full access deliberately skips the normal shell denylist and broadens file
   access. Root and Shizuku can further extend OS-level access. Enable these only
   for a task that needs them, and revoke or pause them when finished.
@@ -103,14 +104,17 @@ Relevant code: [credential storage](app/src/main/java/com/androidharness/app/dat
 - **AI providers and research tools:** prompts, selected context, images, files,
   or command output may be sent to configured services. Custom HTTP endpoints
   are supported; prefer HTTPS and verify the destination before supplying data
-  or credentials. Local models do not make unrelated network tools offline.
+  or credentials; a real API key is refused over plain HTTP to a non-local
+  host. Local models do not make unrelated network tools offline.
 - **TLS trust:** app connections accept the CA certificates installed on the
   device, including private authorities, so an on-premise provider behind your
   own CA works without rebuilding the app
   ([network security config](app/src/main/res/xml/network_security_config.xml)).
   A certificate installed by someone else with device or profile access can
   therefore also intercept provider traffic; remove anchors you did not install.
-  Cleartext HTTP stays allowed for local model servers and 9router, and the
+  Cleartext HTTP is allowed only to loopback and `.local` names (local model
+  servers and 9router); a LAN server reached by raw private IP
+  (`http://192.168.x.x`) is not covered — use its `.local` name or HTTPS. The
   shell tier's CA bundle gains the same user anchors, so `curl` and `git` there
   trust them too.
 - **MCP:** connecting a server can execute its local command or contact a remote
