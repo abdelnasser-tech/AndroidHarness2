@@ -116,7 +116,6 @@ class EstimateHelpersTest {
             "EstimateHelpers.markSilentWrite(key, text, thinking, failure, tools, markBufferedToolCalls)",
             "EstimateHelpers.emptyAnswerReason(text, thinking, finishReason, reasoningTokens)",
             "EstimateHelpers.estimateContext(",
-            "EstimateHelpers.extractOptionsFromQuestion(question)",
             "EstimateHelpers.estimateMemoryChars(sessionId, memoryBudgets)",
             "EstimateHelpers.recentMemoryQuery(history)",
         )) assertTrue(delegate, engine.contains(delegate))

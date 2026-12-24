@@ -30,10 +30,12 @@ class EarlyInitExtractionTest {
         assertFalse(app.contains("provider-debug-traces.enc"))
         assertFalse(app.contains("debugConsoleEnabled"))
         assertFalse(app.contains("debug log persist failed"))
-        // The no-arg startup check moved; the foreground check with
-        // its interval stays in onForeground.
+        // The no-arg startup check moved to PluginAutoUpdateInit; the
+        // foreground check with its interval moved to ForegroundTriggers.
         assertFalse(app.contains("pluginManager.autoUpdate()"))
-        assertTrue(app.contains("pluginManager.autoUpdate(every = policy.FOREGROUND_INTERVAL_MS)"))
+        assertFalse(app.contains("pluginManager.autoUpdate(every = policy.FOREGROUND_INTERVAL_MS)"))
+        assertTrue(source("ForegroundTriggers.kt")
+            .contains("pluginManager.autoUpdate(every = policy.FOREGROUND_INTERVAL_MS)"))
         // Debug delegate stays after settings/debugLog, before
         // pluginManager; plugin delegate stays after
         // managedComponentUpdates, before runtimePolicy.
