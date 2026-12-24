@@ -38,7 +38,7 @@ class EarlyInitExtractionTest {
         // pluginManager; plugin delegate stays after
         // managedComponentUpdates, before runtimePolicy.
         val debugDelegate = app.indexOf("init { startDebugCaptureCollectors() }")
-        assertTrue(debugDelegate > app.indexOf("val settings = SettingsRepository(appContext)"))
+        assertTrue(debugDelegate > app.indexOf("val settings = buildSettings()"))
         assertTrue(debugDelegate < app.indexOf("val pluginManager ="))
         val pluginDelegate = app.indexOf("init { startPluginAutoUpdateCheck() }")
         assertTrue(pluginDelegate > app.indexOf("internal fun managedComponentUpdates()"))

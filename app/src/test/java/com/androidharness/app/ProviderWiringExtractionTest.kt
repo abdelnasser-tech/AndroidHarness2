@@ -42,8 +42,8 @@ class ProviderWiringExtractionTest {
         // screenshotPolicy/db; deploy delegate stays after
         // deployScope, before updates.
         val keysDelegate = app.indexOf("init { installKeysAndSafetySecret() }")
-        assertTrue(keysDelegate > app.indexOf("val keys = KeyStoreManager(appContext)"))
-        assertTrue(keysDelegate < app.indexOf("val settings = SettingsRepository(appContext)"))
+        assertTrue(keysDelegate > app.indexOf("val keys = buildKeys()"))
+        assertTrue(keysDelegate < app.indexOf("val settings = buildSettings()"))
         val providerDelegate = app.indexOf("init { installProviderStatics() }")
         assertTrue(providerDelegate > app.indexOf("val providers: ProviderRepository"))
         assertTrue(providerDelegate < app.indexOf("val screenshotPolicy"))

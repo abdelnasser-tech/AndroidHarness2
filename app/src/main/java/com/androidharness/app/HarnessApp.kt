@@ -11,10 +11,8 @@ import com.androidharness.app.data.DailyBackupManager
 import com.androidharness.app.data.FullBackup
 import com.androidharness.app.data.CheckpointStore
 import com.androidharness.app.data.ImageStore
-import com.androidharness.app.data.KeyStoreManager
 import com.androidharness.app.data.ProviderRepository
 import com.androidharness.app.data.SessionRepository
-import com.androidharness.app.data.SettingsRepository
 import com.androidharness.app.workspace.WorkspaceManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -134,41 +132,22 @@ class AppContainer(val appContext: Context) {
     val pendingAgentPrompt get() = pendingNav.pendingAgentPrompt
     val pendingSettingsScroll get() = pendingNav.pendingSettingsScroll
 
-    val keys = KeyStoreManager(appContext)
+    /** Keys/settings/debug-log and plugin cluster delegate to PluginCluster.kt; declaration order unchanged. */
+    val keys = buildKeys()
     init { installKeysAndSafetySecret() }
-    val settings = SettingsRepository(appContext)
+    val settings = buildSettings()
 
     /** Durable request log; opened lazily so a user who never enables it pays nothing. */
-    val debugLog: com.androidharness.app.llm.debug.DebugLogRepository by lazy {
-        com.androidharness.app.llm.debug.DebugLogRepository(
-            com.androidharness.app.llm.debug.DebugLogDatabase.open(appContext).dao(),
-        ) { id -> db.dao().session(id)?.title }
-    }
+    val debugLog: com.androidharness.app.llm.debug.DebugLogRepository by lazy { buildDebugLog() }
 
     @Volatile internal var debugPersist = false
 
     init { startDebugCaptureCollectors() }
-    private val configurationRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
-    val pluginManager = com.androidharness.app.plugins.PluginManager(appContext, configurationRevision,
-        com.androidharness.app.plugins.PluginDownloads(githubToken = { github.accessToken() })) { pluginRuntime }
-    private val pluginRuntime by lazy {
-        object : com.androidharness.app.plugins.PluginRuntime {
-            override val ready get() = linuxEnv.isReady
-            override suspend fun available(wanted: List<String>): List<String> {
-                val index = linuxEnv.getPackageIndex()
-                // A fresh environment needs its core shell before any runtime can start.
-                val core = if (linuxEnv.bashExecutable() == null) linuxEnv.corePackages else emptyList()
-                return (core + wanted).distinct().filter { it in index }
-            }
-            override suspend fun install(packages: List<String>, requester: String,
-                progress: suspend (com.androidharness.app.data.env.PackageInstallStatus) -> Unit) {
-                if (packages.isNotEmpty()) linuxEnv.install(packages, requester, progress).getOrThrow()
-            }
-            override fun process(command: String) = linuxEnv.shellProcessBuilder(command)
-        }
-    }
-    val configuration = com.androidharness.app.config.HarnessConfigRepository(appContext, keys, pluginManager, configurationRevision)
-    val pluginHooks = com.androidharness.app.config.PluginHooks(appContext) { linuxEnv.shellProcessBuilder(it) }
+    internal val configurationRevision = buildConfigurationRevision()
+    val pluginManager = buildPluginManager()
+    internal val pluginRuntime by lazy { buildPluginRuntime() }
+    val configuration = buildConfiguration()
+    val pluginHooks = buildPluginHooks()
     internal val lastForegroundPluginCheck = java.util.concurrent.atomic.AtomicLong(0)
     private val managedComponents by lazy {
         ManagedComponents(
