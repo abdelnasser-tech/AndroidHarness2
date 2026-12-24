@@ -131,7 +131,7 @@ internal fun UserBubble(
                         // no red tint or shrink, both present at the top), so
                         // clickable keeps only tap semantics, on a separate
                         // source with no indication to avoid double presses.
-                        m.expressivePressFeedback(press).clip(bubbleShape)
+                        m.expressivePressFeedback(press, fixedEdgeInset = 1.25.dp).clip(bubbleShape)
                             .indication(press, ripple(color = scheme.primary))
                             .clickable(interactionSource = clickSource,
                                 indication = null, onClick = {})
