@@ -928,6 +928,8 @@ class FrozenSystemCacheTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
     // Legacy on-disk state: entry under a pre-canonical full-input key
     // (unknown filename), optionally with last-used records rewritten
     // to name it. Returns the session dir.
