@@ -815,4 +815,113 @@ class WorldBookNameMigrationTest {
             WorldBook.migrateNames(WorldBook.parse(WorldBook.serialize(migrated)))
                 .entries.associate { it.id to it.title })
     }
+
+    @Test fun autoCreatedGroupGetsRealNameNotSlug() {
+        // Entry upserted into an unknown group auto-creates it: the name
+        // is derived from the slug id, never the slug itself.
+        val book = WorldBook.upsertEntry(
+            WorldBook.Book(),
+            entry("e1", "Dragon", groupId = "study-guard-rules"),
+            now = "2026-12-23T00:00:00Z")
+        val group = book.groups.single()
+        assertEquals("study-guard-rules", group.id)
+        assertEquals("Study Guard Rules", group.name)
+        assertEquals("Study Guard Rules", book.entries.single().groupPath)
+        assertEquals(
+            "study-guard-rules",
+            (group.extra[WorldBook.ORIGINAL_NAME_KEY] as JsonPrimitive).contentOrNull)
+        assertEquals(
+            "Study Guard Rules",
+            (group.extra[WorldBook.GENERATED_NAME_KEY] as JsonPrimitive).contentOrNull)
+        // Idempotent through migration and serialize/parse.
+        assertEquals(book, WorldBook.migrateNames(book))
+        assertEquals(
+            "Study Guard Rules",
+            WorldBook.migrateNames(WorldBook.parse(WorldBook.serialize(book)))
+                .groups.single().name)
+        // A future entry into the same group neither recreates nor
+        // renames it; acronyms in slugs stay acronyms.
+        val more = WorldBook.upsertEntry(
+            book, entry("e2", "Hoard", groupId = "study-guard-rules"),
+            now = "2026-12-23T00:00:00Z")
+        assertEquals(book.groups, more.groups)
+        val acronym = WorldBook.upsertEntry(
+            WorldBook.Book(),
+            entry("e3", "Cache", groupId = "ah2-mcp-cache"),
+            now = "2026-12-23T00:00:00Z")
+        assertEquals("AH2 MCP Cache", acronym.groups.single().name)
+        // Blank group id lands in Ungrouped, not a nameless auto group.
+        val blank = WorldBook.upsertEntry(
+            WorldBook.Book(), entry("e4", "Dragon", groupId = " "),
+            now = "2026-12-23T00:00:00Z")
+        assertEquals(WorldBook.UNGROUPED_ID, blank.entries.single().groupId)
+        assertEquals("Ungrouped", blank.groups.single().name)
+    }
+
+    @Test fun existingSlugGroupsMigrateIdempotentlyHumanRenamesKept() {
+        val book = WorldBook.Book(
+            groups = listOf(
+                WorldBook.Group("study-guard-rules", "study-guard-rules"),
+                WorldBook.Group("study_guard_rules", "study_guard_rules"),
+                // Human rename: real name, never touched.
+                WorldBook.Group("cache-doctrine", "My Cache Rules"),
+                // Nothing descriptive in the slug: description names it.
+                WorldBook.Group("group-2", "group-2",
+                    "Reference data lookup rules for every build."),
+                WorldBook.Group("group-3", "group-3"),
+            ),
+            entries = listOf(
+                entry("e1", "Dragon", groupId = "study-guard-rules"),
+                entry("e2", "Hoard", groupId = "cache-doctrine"),
+            ),
+        )
+        val migrated = WorldBook.migrateNames(book)
+        val names = migrated.groups.associate { it.id to it.name }
+        assertEquals("Study Guard Rules", names["study-guard-rules"])
+        // Slug variants collide deterministically, never duplicate.
+        assertEquals("Study Guard Rules 2", names["study_guard_rules"])
+        assertEquals("My Cache Rules", names["cache-doctrine"])
+        assertEquals(
+            "Reference Data Lookup Rules For Every Build", names["group-2"])
+        assertEquals("Worldbook Group", names["group-3"])
+        assertEquals(
+            "Study Guard Rules",
+            migrated.entries.first { it.id == "e1" }.groupPath)
+        assertEquals(migrated, WorldBook.migrateNames(migrated))
+        assertEquals(
+            migrated.groups.associate { it.id to it.name },
+            WorldBook.migrateNames(WorldBook.parse(WorldBook.serialize(migrated)))
+                .groups.associate { it.id to it.name })
+        // Import paths: merge and replace both rename slug groups.
+        val imported = WorldBook.parse(
+            """{"groups":[{"id":"phone-rules","entries":[
+              {"id":"x","title":"Dragon","content":"Guards gold."}]}]}""")
+        assertEquals("phone-rules", imported.groups.single().name)
+        assertEquals(
+            "Phone Rules",
+            WorldBook.merge(WorldBook.Book(), imported).groups.single().name)
+        assertEquals(
+            "Phone Rules",
+            WorldBook.migrateNames(imported, regeneratePoorNames = true)
+                .groups.single().name)
+        // Editor path: slug renames even with generatePoorName = false,
+        // while a deliberate poor-but-real name is kept (covered above).
+        val editor = WorldBook.upsertGroup(
+            WorldBook.Book(),
+            WorldBook.Group("phone-rules", "phone-rules"),
+            generatePoorName = false)
+        assertEquals("Phone Rules", editor.groups.single().name)
+        // Validation rejects a slug group name and suggests the real one.
+        val errors = WorldBook.validateGroup(
+            WorldBook.Group("phone-rules", "phone-rules"))
+        assertTrue(errors.any { it.contains("not a slug") })
+        assertEquals(
+            "Phone Rules",
+            WorldBook.suggestedName(
+                "phone-rules", null,
+                fallback = "Worldbook Group", contentIsDescription = true))
+        assertEquals(
+            emptyList<String>(),
+            WorldBook.validateGroup(WorldBook.Group("phone-rules", "Phone Rules")))
+    }
 }
