@@ -150,6 +150,50 @@ private fun identityField(identity: String?, name: String): String? =
     identity?.split(';')?.firstOrNull { it.startsWith("$name=") }
         ?.substringAfter('=')?.takeIf { it.isNotBlank() }
 
+/** Tool-schema changes held for the next fold, as recorded on a request row. */
+internal data class PendingToolSchemaFold(val count: Int, val names: List<String>)
+
+/**
+ * Latest pending-schema state in [rows]: the last main row decides.
+ * Aux rows never carry the field and must not clear it; a later main
+ * row without it means adoption happened and stale counts must not
+ * resurface.
+ */
+internal fun pendingToolSchemaFold(rows: List<UsageEventEntity>): PendingToolSchemaFold? {
+    val row = rows.lastOrNull(::isMainCacheRow) ?: return null
+    val count = identityField(row.cacheIdentity, "toolSchemaPendingFold")
+        ?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+    val names = identityField(row.cacheIdentity, "toolSchemaPendingFoldNames")
+        ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
+        .orEmpty()
+    return PendingToolSchemaFold(count, names)
+}
+
+/**
+ * Cold return after an app update plus a long idle gap: one
+ * expected one-time cold, not three problems. On device
+ * (122->125, 339 idle minutes, 0 of 342,201 cached, system/tools
+ * same, append-only) the row headlined restart + params/routing
+ * + cold and repeated the routing sentence twice, though params
+ * were same and the routing-key change was the upgrade itself
+ * (key derivation changes across builds route once to a cold
+ * backend; 24h retention is a hint and nothing pinged during
+ * the gap). Returns (oldVersion, newVersion, idleMinutes) when
+ * the identity proves update + >=120 idle minutes + cold main
+ * row; the next request re-warms under the new build.
+ */
+internal fun upgradeReturn(row: UsageEventEntity): Triple<String, String, Int>? {
+    if (row.cachedTokens > 0 || !isMainCacheRow(row)) return null
+    val identity = row.cacheIdentity ?: return null
+    val version = identityField(identity, "appVersion")
+        ?.split("->")?.takeIf { it.size == 2 && it[0] != it[1] }
+        ?: return null
+    if (identityField(identity, "appVersionChanged") != "1") return null
+    val idle = identityField(identity, "idleMin")?.toIntOrNull()
+        ?.takeIf { it >= 120 } ?: return null
+    return Triple(version[0], version[1], idle)
+}
+
 private val KEEPALIVE_CAP_LABELS = mapOf(
     "cachedSpendBudget" to "the cached-spend budget",
     "durationCap" to "the 12h duration cap",
@@ -189,6 +233,16 @@ internal fun coldAfterIdleCap(row: UsageEventEntity): Pair<String, Int?>? {
 }
 
 internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): String? {
+    // Upgrade + long idle: one plain explanation, no stacked
+    // restart/routing/cold phrases for the same event.
+    upgradeReturn(row)?.let { (from, to, idle) ->
+        if (!force && row.cachedTokens * 100 >= row.inputTokens * 90) return null
+        return "Cold after update ($from->$to) and $idle idle minutes: " +
+            "expected once. The new build may route with a changed cache " +
+            "key and nothing held the prefix warm across the gap, so the " +
+            "whole prefix re-billed uncached; this request re-warms it " +
+            "and keepalive re-arms from here. Identity: ${row.cacheIdentity}."
+    }
     val reason = cacheMissReasonCore(row, force) ?: return null
     val identity = row.cacheIdentity?.takeIf { it.isNotBlank() } ?: return reason
     val lowOrCold = row.cachedTokens * 100 < row.inputTokens * 90
@@ -206,19 +260,40 @@ internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): Str
                 "Volatile-only skill-catalog, worldbook, and file-body changes are deferred while the frozen " +
                 "system is pinned, so this was an intentional non-volatile rebuild or a different frozen " +
                 "snapshot adopted after restart/new session, not routine volatile churn."
+        // One cause, one line: when the component phrase in the core
+        // reason already names the change (key/params/provider-switch
+        // component), the divergence sentence must not restate it —
+        // on device the routing cause printed twice back to back.
+        // Only the eviction caveat the component phrase lacks is kept.
         "divergenceClass=providerChanged" in identity ->
-            " Provider endpoint, model, or wire protocol changed since the previous " +
-                "request, so a cold prefix is expected from that recorded change, " +
-                "not provider eviction."
+            if ("firstRequestProviderSwitch" in
+                CacheDiagnostics.firstDiffComponents(row.firstDiff)) {
+                " That recorded change explains the miss; provider eviction " +
+                    "is not proven."
+            } else {
+                " Provider endpoint, model, or wire protocol changed since the previous " +
+                    "request, so a cold prefix is expected from that recorded change, " +
+                    "not provider eviction."
+            }
         "divergenceClass=routingChanged" in identity ->
-            " Cache routing key, key identity, or strip level changed since the " +
-                "previous request, so it may have routed to a backend without the " +
-                "warm prefix. That recorded change explains the miss; provider " +
-                "eviction is not proven."
+            if ("key" in CacheDiagnostics.firstDiffComponents(row.firstDiff)) {
+                " That recorded change explains the miss; provider eviction " +
+                    "is not proven."
+            } else {
+                " Cache routing key, key identity, or strip level changed since the " +
+                    "previous request, so it may have routed to a backend without the " +
+                    "warm prefix. That recorded change explains the miss; provider " +
+                    "eviction is not proven."
+            }
         "divergenceClass=paramsChanged" in identity ->
-            " Request parameters or headers changed since the previous request. " +
-                "That recorded change, not proven provider eviction, is the " +
-                "first explanation to check."
+            if ("params" in CacheDiagnostics.firstDiffComponents(row.firstDiff)) {
+                " That recorded change, not proven provider eviction, is the " +
+                    "first explanation to check."
+            } else {
+                " Request parameters or headers changed since the previous request. " +
+                    "That recorded change, not proven provider eviction, is the " +
+                    "first explanation to check."
+            }
         "divergenceClass=appendOnly" in identity ->
             " No proven local change: system and tools are proven same and history " +
                 "is append-only. The cause is not proven by this record; provider " +
@@ -744,8 +819,11 @@ private fun componentPhrase(
         }
         component.startsWith("msg[") -> msgChangePhrase(component, components, row)
         component == "params" ->
+            // Routing/retention are the key/strip components, named by
+            // their own phrases; listing them here double-reported the
+            // same cause when params and key changed together.
             "Request parameters changed since the previous request (thinking, " +
-                "temperature, output limit, summary, routing or retention)"
+                "temperature, output limit or summary)"
         component == "key" ->
             "Cache routing key changed since the previous request, so it may have " +
                 "routed to a backend without the warm prefix" +
@@ -765,7 +843,7 @@ internal fun validCacheUsage(row: UsageEventEntity): Boolean = row.cacheReported
     row.cacheWriteTokens in 0..(row.inputTokens - row.cachedTokens)
 
 /** Session hit-rate totals derived from usage_events, reported rows only. */
-internal data class ReportedCacheTotals(val input: Long, val cached: Long)
+internal data class ReportedCacheTotals(val input: Long, val cached: Long, val cacheWrite: Long = 0)
 
 /**
  * Unreported/invalid rows are unknown, never 0-cached misses: counting
@@ -777,7 +855,8 @@ internal data class ReportedCacheTotals(val input: Long, val cached: Long)
 internal fun reportedCacheTotals(events: List<UsageEventEntity>): ReportedCacheTotals? {
     if (events.isEmpty()) return null
     val valid = events.filter(::validCacheUsage)
-    return ReportedCacheTotals(valid.sumOf { it.inputTokens }, valid.sumOf { it.cachedTokens })
+    return ReportedCacheTotals(valid.sumOf { it.inputTokens }, valid.sumOf { it.cachedTokens },
+        valid.sumOf { it.cacheWriteTokens })
 }
 
 /** Per-request denominator detail. Null when usage was not reported or is invalid. */
@@ -896,6 +975,18 @@ internal fun cacheProblemKinds(
     if (!validCacheUsage(row)) return listOf("unreported")
     val kinds = linkedSetOf<String>()
     val components = CacheDiagnostics.firstDiffComponents(row.firstDiff)
+    // Upgrade + long-idle cold return is one expected event when
+    // the only recorded components are the restart/append and
+    // the upgrade's own routing/params change; counting restart
+    // + routing + cold triple-counts it. Any other component
+    // (system/tools/history/strip) still earns its own kind below.
+    if (upgradeReturn(row) != null && components.all { component ->
+            component == "none" || component == "append" ||
+                component.startsWith("append(+") ||
+                component.contains("(tail)") ||
+                component == "key" || component == "params" ||
+                component in CacheDiagnostics.FIRST_REQUEST_LABELS
+        }) return listOf("upgradeReturn")
     val highHit = row.cachedTokens * 100 >= row.inputTokens * 90
     // Compaction is not a failure by itself. A warm replay that hits, a
     // by-design cold summary (different model, no prefix, too large,
@@ -1058,6 +1149,27 @@ internal fun cacheProblemKinds(
     // firstDiffComponents; name it unknown rather than letting the
     // row read healthy or inventing a history change for it.
     if (CacheDiagnostics.firstDiffHasUnknown(row.firstDiff)) kinds += "unknown"
+    // One cause, one line: a recorded cause (system/tools/history/
+    // eviction/routing/strip/compaction change) already explains the
+    // miss, so the cold result and the plain restart that merely
+    // revealed it are the same event, not second and third problems.
+    // On device one routing-key change after an app update headlined
+    // "restart/provider switch, params/routing-key change, cold
+    // cache" — three labels for one cause. Restart+cold stay when no
+    // cause is recorded (the restart context and cold result are then
+    // the only facts), and provider-switch/prefix-changed/no-snapshot
+    // keep the restart kind because identity is not proven same there.
+    val causeKinds = setOf(
+        "system", "tools", "history", "eviction", "routing", "strip",
+        "compaction")
+    if (kinds.any { it in causeKinds }) {
+        kinds.remove("cold")
+        if ("firstRequestRestart" in components &&
+            components.none { it in CacheDiagnostics.FIRST_REQUEST_LABELS &&
+                it != "firstRequestRestart" }) {
+            kinds.remove("restart")
+        }
+    }
     return kinds.toList()
 }
 
@@ -1072,6 +1184,7 @@ private val CACHE_PROBLEM_LABELS = mapOf(
     "routing" to "params/routing-key change",
     "restart" to "restart/provider switch",
     "coldAfterIdle" to "cold after idle",
+    "upgradeReturn" to "cold after update + long idle (expected once)",
     "history" to "history change",
     "cold" to "cold cache",
     "shortfall" to "stable-prefix shortfall",

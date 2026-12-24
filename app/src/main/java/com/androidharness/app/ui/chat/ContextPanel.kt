@@ -87,7 +87,7 @@ fun ContextUsageContent(state: ChatUiState) {
     val fraction = (used.toFloat() / max.toFloat()).coerceIn(0f, 1f)
     val estimate = state.estimate
     // Fresh prompt tokens = total input minus cache reads/writes (pi semantics).
-    val freshInput = (state.usage.totalInput - state.usage.totalCached - state.usage.totalCacheWrite)
+    val freshInput = (state.usage.totalInput - state.usage.costCachedTokens - state.usage.costCacheWriteTokens)
         .coerceAtLeast(0)
     val model = state.effectiveModel
     val providerKey = state.activeProvider?.let { com.androidharness.app.llm.ModelsDev.providerKeyFor(it.baseUrl) }
@@ -100,8 +100,8 @@ fun ContextUsageContent(state: ChatUiState) {
                 model = row.model,
                 totalInputTokens = row.inputTokens,
                 outputTokens = row.outputTokens,
-                cachedTokens = row.cachedTokens,
-                cacheWriteTokens = row.cacheWriteTokens,
+                cachedTokens = row.reportedCachedTokens,
+                cacheWriteTokens = row.reportedCacheWriteTokens,
                 peakInputTokens = row.peakInputTokens,
                 peakOutputTokens = row.peakOutputTokens,
                 peakCachedTokens = row.peakCachedTokens,
@@ -115,8 +115,8 @@ fun ContextUsageContent(state: ChatUiState) {
                 it,
                 totalInputTokens = state.usage.totalInput,
                 outputTokens = state.usage.totalOutput,
-                cachedTokens = state.usage.totalCached,
-                cacheWriteTokens = state.usage.totalCacheWrite,
+                cachedTokens = state.usage.costCachedTokens,
+                cacheWriteTokens = state.usage.costCacheWriteTokens,
                 providerKey = providerKey,
             )
         }
@@ -169,8 +169,8 @@ fun ContextUsageContent(state: ChatUiState) {
         val hitRate = state.usage.avgCacheHitRate
         val tiles = buildList<Triple<String, Long?, String?>> {
             add(Triple(uiContext.getString(R.string.ui_fresh_input_tokens), freshInput, null))
-            add(Triple(uiContext.getString(R.string.ui_cached_tokens_hits), state.usage.totalCached, null))
-            if (state.usage.totalCacheWrite > 0) add(Triple(uiContext.getString(R.string.ui_cache_writes_created), state.usage.totalCacheWrite, null))
+            add(Triple(uiContext.getString(R.string.ui_cached_tokens_hits), state.usage.costCachedTokens, null))
+            if (state.usage.costCacheWriteTokens > 0) add(Triple(uiContext.getString(R.string.ui_cache_writes_created), state.usage.costCacheWriteTokens, null))
             add(Triple(uiContext.getString(R.string.ui_output_tokens), state.usage.totalOutput, null))
             add(Triple(uiContext.getString(R.string.context_requests_short), null, state.usage.requests.toString()))
             add(Triple(uiContext.getString(R.string.context_cache_hit_rate_short), null,

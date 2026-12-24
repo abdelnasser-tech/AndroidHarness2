@@ -94,6 +94,24 @@ internal object PausedReason {
     ): Boolean = policyResendBlocked(
         reason, targetProviderId, targetModelId, blockedProviderId, blockedModelId)
 
+    /**
+     * True when a /btw side question would resend this policy-blocked
+     * history to the target. An aside is not saved to the chat, but the
+     * wire request still carries the whole live (warm) or saved (cold)
+     * history, so the provider filters it again and repeated
+     * violations can restrict the API key. Same recovery as append:
+     * compact first, or provably switch model/provider (a switched
+     * target must use a cold context, never the warm blocked request).
+     */
+    fun asideBlocked(
+        reason: String?,
+        targetProviderId: String?,
+        targetModelId: String?,
+        blockedProviderId: String?,
+        blockedModelId: String?,
+    ): Boolean = policyResendBlocked(
+        reason, targetProviderId, targetModelId, blockedProviderId, blockedModelId)
+
     /** How a Compact tap reaches compaction in each mode. */
     enum class CompactRoute { CHAT, SLASH }
 

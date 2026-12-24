@@ -865,4 +865,41 @@ class ToolSchemaSnapshotTest {
         assertFalse(ToolSchemaSnapshotStore.headAlreadyCold("tools[2]+append(+1)"))
         assertFalse(ToolSchemaSnapshotStore.headAlreadyCold(""))
     }
+
+    @Test
+    fun `cold adoption point covers routing key change and uncovered long idle`() {
+        val cold = ToolSchemaSnapshotStore::coldAdoptionPoint
+        // Device case 2026-12-24: upgrade 122->125, 339m idle,
+        // system/tools/history same, routing key changed, 0 cached,
+        // 11 schemas pending. Adoption on this request is free.
+        assertTrue(cold(
+            "firstRequestRestart+append(+4)+key",
+            "system=same;tools=same;history=append(+4);routingKey=changed;" +
+                "idleMin=339;appVersionChanged=1;keepaliveCoveredNow=0;" +
+                "toolSchemaPendingFold=11"))
+        // Routing-key change alone, no identity detail needed.
+        assertTrue(cold("append(+1)+key", null))
+        assertTrue(cold("append(+1)", "routingKey=changed;idleMin=5"))
+        // Head divergence still qualifies through headAlreadyCold.
+        assertTrue(cold("system[0]+append(+1)", null))
+        // Update + long uncovered idle, even if the key survived.
+        assertTrue(cold("firstRequestRestart+append(+4)",
+            "routingKey=same;idleMin=339;appVersionChanged=1;keepaliveCoveredNow=0"))
+        // Very long uncovered idle without an update.
+        assertTrue(cold("append(+1)",
+            "routingKey=same;idleMin=700;appVersionChanged=0;keepaliveCoveredNow=0"))
+        // Warm paths never adopt: covered return, short idle after
+        // update, plain append, missing identity fields fail closed.
+        assertFalse(cold("firstRequestRestart+append(+2)",
+            "routingKey=same;idleMin=339;appVersionChanged=1;keepaliveCoveredNow=1"))
+        assertFalse(cold("append(+1)",
+            "routingKey=same;idleMin=700;appVersionChanged=0;keepaliveCoveredNow=1"))
+        assertFalse(cold("firstRequestRestart+append(+2)",
+            "routingKey=same;idleMin=60;appVersionChanged=1;keepaliveCoveredNow=0"))
+        assertFalse(cold("append(+1)",
+            "routingKey=same;idleMin=299;appVersionChanged=1;keepaliveCoveredNow=0"))
+        assertFalse(cold("append(+1)", "routingKey=same;appVersionChanged=1"))
+        assertFalse(cold("append(+1)", null))
+        assertFalse(cold("none", ""))
+    }
 }

@@ -27,4 +27,5 @@
         <item quantity="one">%1$d read-only tool call</item>
         <item quantity="other">%1$d read-only tool calls</item>
     </plurals>
+    <string name="btw_error_policy_blocked">This chat\'s history was filtered under the provider\'s content policy, so a side question was not sent: it would resend that history to the same model, and repeated violations can restrict the API key. Compact the chat or switch model/provider first.</string>
 </resources>

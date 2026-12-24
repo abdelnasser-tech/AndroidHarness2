@@ -68,4 +68,41 @@ class R8ShrinkPhaseBTest {
         assertTrue(rules.contains("-keep class org.bouncycastle.**"))
         assertTrue(rules.contains("com.google.protobuf.GeneratedMessage"))
     }
+
+    @Test
+    fun reflectiveLibraryEntryPointsAreKept() {
+        // Nested JNI callbacks are resolved by native code by name.
+        assertTrue(rules.contains("-keep class com.androidharness.app.local.LocalNative\$*"))
+        assertTrue(rules.contains("-keep class com.androidharness.app.local.DeviceTelemetry\$*"))
+        assertTrue(rules.contains("-keep class com.androidharness.app.terminal.Pty\$*"))
+        // Room loads generated _Impl classes by name suffix.
+        assertTrue(rules.contains("-keep class * extends androidx.room.RoomDatabase"))
+        assertTrue(rules.contains("-keep class com.androidharness.**_Impl"))
+        // kotlinx-serialization generated serializers.
+        assertTrue(rules.contains("@kotlinx.serialization.Serializable"))
+        assertTrue(rules.contains("-keep class **\$\$serializer"))
+        // JCA provider + reflectively loaded libraries.
+        assertTrue(rules.contains("-keep class org.conscrypt.**"))
+        assertTrue(rules.contains("-keep class com.google.mlkit.**"))
+        assertTrue(rules.contains("-keep class dev.cel.**"))
+        assertTrue(rules.contains("-keep class com.topjohnwu.superuser.**"))
+        assertTrue(rules.contains("-keep class moe.shizuku.**"))
+        assertTrue(rules.contains("-keep class com.rosan.dhizuku.**"))
+        assertTrue(rules.contains("-keep class io.github.rosemoe.sora.**"))
+        assertTrue(rules.contains("-keep class com.google.android.play.core.**"))
+        assertTrue(rules.contains("-keep class androidx.javascriptengine.**"))
+        assertTrue(rules.contains("-adaptresourcefilecontents META-INF/services/*"))
+    }
+
+    @Test
+    fun releaseWorkflowUploadsR8MappingArtifact() {
+        val workflow = File("../.github/workflows/androidharness2-build.yml").readText()
+        assertTrue(workflow.contains("name: androidharness2-r8-mapping"))
+        assertTrue(workflow.contains("path: app/build/outputs/mapping/release/mapping.txt"))
+        // Mapping is an internal run artifact, not a release asset:
+        // the publish job must not reference it.
+        val publish = workflow.substringAfter("\n  publish:")
+        assertFalse(publish.contains("r8-mapping"))
+        assertFalse(publish.contains("mapping.txt"))
+    }
 }

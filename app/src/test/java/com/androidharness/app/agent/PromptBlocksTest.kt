@@ -65,6 +65,27 @@ class PromptBlocksTest {
     }
 
     @Test
+    fun fileWritesSectionCommitsOnceAndOffVersionSupersedes() {
+        // On: constant instructions, committed once into cached
+        // history instead of re-billing in the tail every round.
+        val on = PromptBlocks.fileWritesSection(textWrites = true, previouslyCommitted = false)
+        assertEquals(TextFileWrites.prompt().trim(), on)
+        val history = mutableListOf<com.androidharness.app.core.ChatMessage>()
+        val first = HarnessContext.appendIfChanged(history, "file-writes", on)
+        assertTrue(first != null)
+        history += first!!
+        // Same round again: no re-commit, no tail copy needed.
+        assertEquals(null, HarnessContext.appendIfChanged(history, "file-writes",
+            PromptBlocks.fileWritesSection(textWrites = true, previouslyCommitted = true)))
+        // Toggle/decline off: one explicit off version wins.
+        val off = PromptBlocks.fileWritesSection(textWrites = false, previouslyCommitted = true)
+        assertTrue(off.contains("File-block writing is off"))
+        assertTrue(HarnessContext.appendIfChanged(history, "file-writes", off) != null)
+        // Never-on chats commit nothing.
+        assertEquals("", PromptBlocks.fileWritesSection(textWrites = false, previouslyCommitted = false))
+    }
+
+    @Test
     fun extractionSourcePin() {
         val engine = File("src/main/java/com/androidharness/app/agent/AgentEngine.kt").readText()
         val blocks = File("src/main/java/com/androidharness/app/agent/PromptBlocks.kt").readText()

@@ -161,6 +161,17 @@ jobs:
           test -s "${APKS[0]}"
           echo "Unsigned APK: ${APKS[0]} ($(stat -c%s "${APKS[0]}") bytes)"
           sha256sum "${APKS[0]}"
+      # R8 shrink-only still emits a mapping file; keep it with the run
+      # so any shrunk-away/missing-class report can be traced to the
+      # exact build. Internal artifact only: never attached to the
+      # GitHub Release (publish job downloads only the signed APK).
+      - name: Upload R8 mapping file
+        uses: actions/upload-artifact@v7
+        with:
+          name: androidharness2-r8-mapping
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+          retention-days: 90
       - name: Upload unsigned release APK (for sign job)
         uses: actions/upload-artifact@v7
         with:

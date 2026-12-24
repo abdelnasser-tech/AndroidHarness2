@@ -1,6 +1,6 @@
 # Changelog
 
-## 4.1-86 (versionCode 126) — 2026-12-24
+## 4.1-87 (versionCode 127) — 2026-12-24
 
 ### Fixed
 - Stats global/peak hit rates exclude unreported rows, matching session math.
@@ -13,6 +13,13 @@
 - R8 shrink-only release (minify+shrink resources, no obfuscation) with explicit keeps.
 - GitHub Release publication job isolated from signing (only publish job has contents:write, no signing material).
 - Graft remote loads memoized with frozen outcomes; prefix bytes stable across turns.
+- Routing-cold/upgrade/long-idle return adopts pending tool schemas and volatile diffs on the already-cold request instead of waiting for a fold.
+- /btw aside gated after policy block; session cost uses reported-only split.
+- Upgrade return: single diagnostics kind, keepalive re-arms immediately to re-warm new routing backend.
+- Pending schema count + Adopt at compact in cache panel; problem lines deduplicated.
+- Update-check/plugin/research futile retries removed; constant file-writes prompt moved into cached history.
+- R8 keeps for nested JNI/Room/serializers/libraries; mapping artifact uploaded.
+- Keepalive slot guarantees most-recent chat first.
 
 ## 4.1-85 (versionCode 125) — 2026-12-24
 

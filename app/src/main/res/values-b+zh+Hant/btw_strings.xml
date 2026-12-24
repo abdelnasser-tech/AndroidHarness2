@@ -26,4 +26,5 @@
     <plurals name="btw_tool_count">
         <item quantity="other">"%1$d 次只讀工具呼叫"</item>
     </plurals>
+    <string name="btw_error_policy_blocked">此對話記錄已依供應商的內容政策過濾，因此未送出旁支問題：它會將該記錄重送給同一模型，重複違規可能限制 API 金鑰。請先壓縮對話或切換模型/供應商。</string>
 </resources>

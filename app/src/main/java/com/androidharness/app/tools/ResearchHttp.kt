@@ -98,6 +98,9 @@ internal class ResearchRequestPolicy(
     }
 }
 
+/** Wraps a consume-phase failure so [ResearchHttp.read] never resends after a successful response. */
+private class ConsumeFailure(cause: Exception) : Exception(cause)
+
 internal object ResearchHttp {
     val policy = ResearchRequestPolicy()
     private val connections = Semaphore(6)
@@ -153,11 +156,17 @@ internal object ResearchHttp {
                                     policy.cooldown(request.url, code, response.header("Retry-After"), identity) else 0L
                                 throw ResearchHttpFailure(code, wait, request.url.host)
                             }
-                            consume(response)
+                            // A failure while consuming a successful response
+                            // (body read, parse) must not resend the request:
+                            // the server already did the work, and a POST
+                            // search would be billed twice.
+                            try { consume(response) }
+                            catch (e: Exception) { throw ConsumeFailure(e) }
                         }
                     }
                 }
-            } catch (e: CancellationException) { throw e }
+            } catch (e: ConsumeFailure) { throw e.cause!! }
+            catch (e: CancellationException) { throw e }
             catch (e: ResearchHttpFailure) {
                 // Never sleep through a long server cooldown or retry access/auth failures.
                 if (!retryTransient || attempt == 1 || e.status !in setOf(429, 502, 503, 504) || e.retryAfterMs > 2000) throw e

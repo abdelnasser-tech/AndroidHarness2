@@ -26,4 +26,5 @@
     <plurals name="btw_tool_count">
         <item quantity="other">読み取り専用ツール呼び出し %1$d 件</item>
     </plurals>
+    <string name="btw_error_policy_blocked">このチャットの履歴はプロバイダーのコンテンツポリシーでフィルタされたため、サイド質問は送信されませんでした。その履歴を同じモデルに再送信することになり、違反を繰り返すと API キーが制限される場合があります。まずチャットを圧縮するか、モデル/プロバイダーを切り替えてください。</string>
 </resources>

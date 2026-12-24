@@ -277,6 +277,20 @@ class SearchApiBackendsTest {
         assertEquals(1, calls)
     }
 
+    @Test fun `consume failure after success never resends the request`() = kotlinx.coroutines.runBlocking {
+        var calls = 0
+        val host = "consume-${System.nanoTime()}.example"
+        val failure = runCatching {
+            ResearchHttp.read(
+                fakeClient { calls++; 200 to "ok" },
+                okhttp3.Request.Builder().url("https://$host/search").build(),
+            ) { throw java.io.IOException("body read dropped") }
+        }.exceptionOrNull()
+        assertTrue(failure is java.io.IOException)
+        assertEquals("body read dropped", failure!!.message)
+        assertEquals(1, calls)
+    }
+
     @Test fun `keyless chain falls through to fallbacks once each when html engines are empty`() = kotlinx.coroutines.runBlocking {
         val tried = ArrayList<String>()
         fun stub(name: String, outcome: () -> SearchOutcome) = object : SearchBackend {

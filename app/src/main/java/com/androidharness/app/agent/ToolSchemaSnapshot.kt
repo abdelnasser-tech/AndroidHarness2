@@ -776,6 +776,59 @@ class ToolSchemaSnapshotStore(
                     component == "firstRequestProviderSwitch"
             }
 
+        /**
+         * True when this request is a free adoption point for pending
+         * fold items (tool schemas, volatile system diffs) even though
+         * the system bytes are unchanged: the provider-side prefix is
+         * already cold, so adopting now costs no extra cache and stops
+         * pending items accumulating across updates waiting for a fold
+         * a short chat may never produce (11 pending seen on device
+         * after an upgrade, 339m idle, routing key changed, 0 cached).
+         *
+         * Signals, strongest first:
+         * - [headAlreadyCold]: divergence ahead of the tools.
+         * - Routing key changed (`key` label component /
+         *   `routingKey=changed` identity): the request routes to a
+         *   different backend grouping than the one holding the warm
+         *   prefix — a key-formula migration across an app update
+         *   does exactly this with system/tools/history all same.
+         * - App version changed AND idle >= [COLD_IDLE_MINUTES] with
+         *   no keepalive coverage: on-device evidence has retention
+         *   dead by a 341m uncovered gap, so the prefix this request
+         *   would bust is already gone.
+         * - Idle >= [COLD_LONG_IDLE_MINUTES] uncovered, version or
+         *   not: past the keepalive coverage cap nothing was pinging
+         *   this prefix.
+         *
+         * Keepalive-covered returns never adopt on idle/version
+         * alone: coverage is proof the prefix was being held warm.
+         * A warm restart/append with none of these signals keeps the
+         * frozen tools inside the cached prefix and must NOT adopt.
+         * [identityDetail] is the sanitized `k=v;...` identity string
+         * for the request about to be sent; missing fields fail
+         * closed (no adoption).
+         */
+        internal fun coldAdoptionPoint(label: String, identityDetail: String?): Boolean {
+            if (headAlreadyCold(label)) return true
+            if (label.split('+').any { it == "key" }) return true
+            val fields = identityDetail.orEmpty().split(';')
+                .mapNotNull { part ->
+                    val eq = part.indexOf('=')
+                    if (eq <= 0) null else part.substring(0, eq) to part.substring(eq + 1)
+                }.toMap()
+            if (fields["routingKey"] == "changed") return true
+            if (fields["keepaliveCoveredNow"] == "1") return false
+            val idleMin = fields["idleMin"]?.toIntOrNull() ?: return false
+            if (idleMin >= COLD_LONG_IDLE_MINUTES) return true
+            return fields["appVersionChanged"] == "1" && idleMin >= COLD_IDLE_MINUTES
+        }
+
+        /** Uncovered idle after an update at which the prefix is treated cold. */
+        internal const val COLD_IDLE_MINUTES: Int = 300
+
+        /** Uncovered idle past keepalive coverage at which the prefix is cold. */
+        internal const val COLD_LONG_IDLE_MINUTES: Int = 600
+
         /** Recall tools a direct call may run without a prior tool_search load. */
         private val DIRECT_CALL_RECALL = setOf("search_chats", "recent_chats", "read_chat_snippet")
         // 128 sessions: evicting a live chat's attached schemas forces a

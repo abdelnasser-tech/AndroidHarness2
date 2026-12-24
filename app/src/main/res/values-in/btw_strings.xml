@@ -26,4 +26,5 @@
     <plurals name="btw_tool_count">
         <item quantity="other">%1$d panggilan alat hanya-baca</item>
     </plurals>
+    <string name="btw_error_policy_blocked">Riwayat chat ini difilter berdasarkan kebijakan konten penyedia, jadi pertanyaan sampingan tidak dikirim: itu akan mengirim ulang riwayat tersebut ke model yang sama, dan pelanggaran berulang dapat membatasi kunci API. Padatkan chat atau ganti model/penyedia terlebih dahulu.</string>
 </resources>

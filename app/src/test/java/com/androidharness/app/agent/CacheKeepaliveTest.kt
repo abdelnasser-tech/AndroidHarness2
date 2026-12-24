@@ -401,7 +401,9 @@ class CacheKeepaliveTest {
     }
 
     @Test
-    fun `multi chat coverage picks largest then most recent within cap`() {
+    fun `multi chat coverage guarantees most recent then largest within cap`() {
+        // Most recent main activity wins a slot even when smallest
+        // (the return chat); remaining slots are largest-first.
         val selected = selectKeepaliveSessions(listOf(
             Triple("small-recent", 150_000, 9_000L),
             Triple("largest", 900_000, 1_000L),
@@ -409,9 +411,41 @@ class CacheKeepaliveTest {
             Triple("middle-recent", 500_000, 8_000L),
             Triple("tiny", 100_000, 10_000L),
         ))
-        assertEquals(listOf("largest", "middle-recent", "middle-old"), selected)
+        assertEquals(listOf("tiny", "largest", "middle-recent"), selected)
+        // The 2026-12-24 shape: a 342k chat used last is covered
+        // ahead of three older, larger armed chats.
+        val returned = selectKeepaliveSessions(listOf(
+            Triple("old-a", 600_000, 1_000L),
+            Triple("old-b", 550_000, 2_000L),
+            Triple("old-c", 500_000, 3_000L),
+            Triple("return", 342_201, 9_000L),
+        ))
+        assertEquals(listOf("return", "old-a", "old-b"), returned)
         assertEquals(3, CacheKeepalivePolicy.MAX_COVERED_CHATS)
         assertEquals(0.15, CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD, 0.0)
+    }
+
+    @Test
+    fun `keepalive recency is last main turn not last ping`() {
+        // A chat pinged a minute ago but unused for hours must not
+        // outrank the chat the user just used.
+        val pinged = KeepaliveRecord(
+            sessionId = "pinged", contextTokens = 600_000,
+            lastMainAt = 1_000L, lastPingAt = 9_000L, capturedAt = 900L,
+        )
+        val justUsed = KeepaliveRecord(
+            sessionId = "just-used", contextTokens = 342_201,
+            lastMainAt = 8_000L, lastPingAt = 0L, capturedAt = 8_000L,
+        )
+        assertEquals(1_000L, keepaliveCandidate(pinged).third)
+        val selected = selectKeepaliveSessions(
+            listOf(keepaliveCandidate(pinged), keepaliveCandidate(justUsed)),
+            maxChats = 1,
+        )
+        assertEquals(listOf("just-used"), selected)
+        // Legacy record without lastMainAt falls back to capture.
+        assertEquals(900L, keepaliveCandidate(
+            pinged.copy(lastMainAt = 0L)).third)
     }
 
     @Test
@@ -962,5 +996,30 @@ class CacheKeepaliveTest {
         assertEquals(30, restarted.provenSurvivalMinutes)
         assertEquals(0, restarted.evictionCeilingMinutes)
         assertEquals(1, restarted.fullHitProbes)
+    }
+
+    @Test
+    fun `upgrade re-arms immediately once and evidence ledger survives`() {
+        // Source pins (manager is Android-bound): foreground
+        // recovery pulls an armed record's next ping to now when
+        // the app version changed and stamps the current version
+        // so it fires once per upgrade; a completed ping stamps
+        // it too. The retention-evidence ledger lives in prefs
+        // beside the spend ledger with no version key, so an
+        // upgrade neither clears nor re-probes it.
+        val keepalive = java.io.File(
+            "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt").readText()
+        assertTrue(keepalive.contains("rearmed immediately after app update"))
+        assertTrue(keepalive.contains(
+            "(record.state == \"scheduled\" || record.state == \"queued\") &&\n" +
+                "                    appVersionChanged(record)"))
+        assertTrue(keepalive.split(
+            "appVersionCode = CachePrefixLogger.currentAppVersionCode()")
+            .size - 1 >= 3)
+        for (key in listOf("evidenceProvenMin", "evidenceCeilingMin",
+            "evidenceFullHits", "evidenceEvictions", "evidenceUpdatedAt")) {
+            assertTrue(key, keepalive.contains("\"$key\""))
+        }
+        assertFalse(keepalive.contains("evidenceAppVersion"))
     }
 }

@@ -434,6 +434,8 @@
     <string name="ui_cache_hit">"إصابة ذاكرة التخزين المؤقت"</string>
     <string name="ui_cache_missed">"لم تُصب ذاكرة التخزين المؤقت"</string>
     <string name="ui_cache_partial">"إصابة جزئية لذاكرة التخزين المؤقت"</string>
+    <string name="ui_pending_tool_schemas">"%1$s تغييرات في مخطط الأدوات بانتظار الاعتماد عند الضغط التالي: %2$s"</string>
+    <string name="ui_adopt_at_compact">"اعتماد عند الضغط"</string>
     <string name="ui_drop_last_tool_result">"حذف نتيجة الأداة الأخيرة"</string>
     <string name="ui_last_completed">" · آخر إجراء مكتمل"</string>
     <string name="ui_hide_cache_details">"إخفاء تفاصيل التخزين المؤقت"</string>

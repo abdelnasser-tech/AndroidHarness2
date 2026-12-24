@@ -28,4 +28,5 @@
         <item quantity="other">"Appels d\'outils en lecture seule %1$d"</item>
         <item quantity="many">"Appels d\'outils en lecture seule %1$d"</item>
     </plurals>
+    <string name="btw_error_policy_blocked">L\'historique de cette discussion a été filtré selon la politique de contenu du fournisseur, aucune question annexe n\'a donc été envoyée : elle renverrait cet historique au même modèle, et des violations répétées peuvent restreindre la clé API. Compactez d\'abord la discussion ou changez de modèle/fournisseur.</string>
 </resources>

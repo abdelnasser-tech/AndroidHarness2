@@ -2523,7 +2523,16 @@ private fun ChatScreenContent(
                                                 }
                                                 if (isTurnFinal && !isTurnRunning) {
                                                     CacheUsageFooter(state.turnCacheUsage[message.turnId].orEmpty(),
-                                                        speed = turnSpeeds[message.turnId])
+                                                        speed = turnSpeeds[message.turnId],
+                                                        // Adopt action only on the
+                                                        // latest turn; older panels
+                                                        // would compact for a stale
+                                                        // pending count.
+                                                        onAdoptPendingSchemas =
+                                                            if (message.turnId ==
+                                                                state.messages.lastOrNull { it.turnId != null }?.turnId)
+                                                                viewModel::compactForFoldAdoption
+                                                            else null)
                                                 }
                                             }
                                         }
@@ -3666,8 +3675,8 @@ private fun CostDialog(
                 model = row.model,
                 totalInputTokens = row.inputTokens,
                 outputTokens = row.outputTokens,
-                cachedTokens = row.cachedTokens,
-                cacheWriteTokens = row.cacheWriteTokens,
+                cachedTokens = row.reportedCachedTokens,
+                cacheWriteTokens = row.reportedCacheWriteTokens,
                 peakInputTokens = row.peakInputTokens,
                 peakOutputTokens = row.peakOutputTokens,
                 peakCachedTokens = row.peakCachedTokens,
@@ -3681,8 +3690,8 @@ private fun CostDialog(
                 it,
                 state.usage.totalInput,
                 state.usage.totalOutput,
-                state.usage.totalCached,
-                state.usage.totalCacheWrite,
+                state.usage.costCachedTokens,
+                state.usage.costCacheWriteTokens,
                 providerKey = providerKey,
             )
         }
@@ -3707,9 +3716,9 @@ private fun CostDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (state.usage.totalCacheWrite > 0) {
+                if (state.usage.costCacheWriteTokens > 0) {
                     Text(
-                        uiContext.getString(R.string.ui_cache_writes, (formatTokenCount(state.usage.totalCacheWrite)).toString()),
+                        uiContext.getString(R.string.ui_cache_writes, (formatTokenCount(state.usage.costCacheWriteTokens)).toString()),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )

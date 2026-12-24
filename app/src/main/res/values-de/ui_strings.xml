@@ -436,6 +436,8 @@
     <string name="ui_cache_hit">"Cache-Treffer"</string>
     <string name="ui_cache_missed">"Cache verfehlt"</string>
     <string name="ui_cache_partial">"Teilweiser Cache-Treffer"</string>
+    <string name="ui_pending_tool_schemas">"%1$s Tool-Schema-Änderungen warten auf Übernahme bei der nächsten Komprimierung: %2$s"</string>
+    <string name="ui_adopt_at_compact">"Bei Komprimierung übernehmen"</string>
     <string name="ui_drop_last_tool_result">"Letztes Werkzeugergebnis entfernen"</string>
     <string name="ui_last_completed">" · zuletzt abgeschlossen"</string>
     <string name="ui_hide_cache_details">"Cache-Details ausblenden"</string>

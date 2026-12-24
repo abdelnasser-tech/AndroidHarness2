@@ -26,4 +26,5 @@
     <plurals name="btw_tool_count">
         <item quantity="other">"%1$d 읽기 전용 도구 호출"</item>
     </plurals>
+    <string name="btw_error_policy_blocked">이 채팅 기록은 제공업체의 콘텐츠 정책에 따라 필터링되어 사이드 질문이 전송되지 않았습니다. 그 기록을 같은 모델에 다시 보내게 되며, 위반이 반복되면 API 키가 제한될 수 있습니다. 먼저 채팅을 압축하거나 모델/제공업체를 전환하세요.</string>
 </resources>

@@ -27,4 +27,5 @@
         <item quantity="one">%1$d llamada de herramienta de solo lectura</item>
         <item quantity="other">%1$d llamadas de herramientas de solo lectura</item>
     </plurals>
+    <string name="btw_error_policy_blocked">El historial de este chat fue filtrado según la política de contenido del proveedor, por lo que no se envió una pregunta secundaria: reenviaría ese historial al mismo modelo, y las infracciones repetidas pueden restringir la clave API. Compacta primero el chat o cambia de modelo/proveedor.</string>
 </resources>

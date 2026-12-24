@@ -1545,7 +1545,7 @@
     <string name="restore_everything_merge">Merge</string>
     <string name="restore_everything_replace">Replace</string>
     <string name="cache_keepalive_title">Meta cache keepalive</string>
-    <string name="cache_keepalive_on">On: after large Ember 1.1 chats go idle, replay exact cached prefixes for up to 3 largest eligible chats, first ping at 25 idle minutes, then spacing probes longer after full hits (30, 45, 60, 90, up to 120 minutes) as 24h retention proves it holds the prefix, and caps at the largest proven gap after an eviction (a longer selected interval is kept). Requires Meta 24h cache retention above to be on; with retention off, no pings are sent. Eviction and routing are probabilistic, so this improves odds and does not guarantee a hit. Ember only, caps apply.</string>
+    <string name="cache_keepalive_on">On: after large Ember 1.1 chats go idle, replay exact cached prefixes for up to 3 eligible chats, most recently used first, then largest, first ping at 25 idle minutes, then spacing probes longer after full hits (30, 45, 60, 90, up to 120 minutes) as 24h retention proves it holds the prefix, and caps at the largest proven gap after an eviction (a longer selected interval is kept). Requires Meta 24h cache retention above to be on; with retention off, no pings are sent. Eviction and routing are probabilistic, so this improves odds and does not guarantee a hit. Ember only, caps apply.</string>
     <string name="cache_keepalive_off">Off: no background cache pings are sent. Idle Meta cache may evict and bill the next turn uncached.</string>
     <string name="cache_keepalive_interval">Idle interval</string>
     <string name="cache_keepalive_max_pings">Maximum pings per idle period</string>

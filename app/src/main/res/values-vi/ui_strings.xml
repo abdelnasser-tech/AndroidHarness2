@@ -436,6 +436,8 @@
     <string name="ui_cache_hit">"Lượt truy cập bộ đệm"</string>
     <string name="ui_cache_missed">"Bộ nhớ đệm bị thiếu"</string>
     <string name="ui_cache_partial">"Truy cập bộ đệm một phần"</string>
+    <string name="ui_pending_tool_schemas">"%1$s thay đổi lược đồ công cụ đang chờ áp dụng ở lần nén tiếp theo: %2$s"</string>
+    <string name="ui_adopt_at_compact">"Áp dụng khi nén"</string>
     <string name="ui_drop_last_tool_result">"Bỏ kết quả công cụ cuối cùng"</string>
     <string name="ui_last_completed">" · hoàn thành lần cuối"</string>
     <string name="ui_hide_cache_details">"Ẩn chi tiết bộ đệm"</string>

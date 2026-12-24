@@ -27,4 +27,5 @@
         <item quantity="one">"%1$d read-only na tool call"</item>
         <item quantity="other">"%1$d read-only na tool na mga tawag"</item>
     </plurals>
+    <string name="btw_error_policy_blocked">Na-filter ang history ng chat na ito ayon sa content policy ng provider, kaya hindi ipinadala ang side question: muli nitong ipapadala ang history na iyon sa parehong model, at ang paulit-ulit na paglabag ay maaaring maghigpit sa API key. I-compact muna ang chat o magpalit ng model/provider.</string>
 </resources>

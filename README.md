@@ -14,7 +14,7 @@ No PC needed. No root needed.
 </p>
 
 [![Debug build](https://github.com/abdelnasser-tech/AndroidHarness2/actions/workflows/nightly.yml/badge.svg)](https://github.com/abdelnasser-tech/AndroidHarness2/actions/workflows/nightly.yml)
-[![Version](https://img.shields.io/badge/version-4.1--86-blue)](https://github.com/abdelnasser-tech/AndroidHarness2/releases/latest)
+[![Version](https://img.shields.io/badge/version-4.1--87-blue)](https://github.com/abdelnasser-tech/AndroidHarness2/releases/latest)
 [![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3ddc84)](https://developer.android.com/about/versions/oreo)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 

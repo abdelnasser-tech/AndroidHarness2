@@ -436,6 +436,8 @@
     <string name="ui_cache_hit">"캐시 적중"</string>
     <string name="ui_cache_missed">"캐시 누락"</string>
     <string name="ui_cache_partial">"캐시 부분 적중"</string>
+    <string name="ui_pending_tool_schemas">"다음 압축 시 적용 대기 중인 도구 스키마 변경 %1$s개: %2$s"</string>
+    <string name="ui_adopt_at_compact">"압축 시 적용"</string>
     <string name="ui_drop_last_tool_result">"마지막 도구 결과 제거"</string>
     <string name="ui_last_completed">" · 마지막으로 완료됨"</string>
     <string name="ui_hide_cache_details">"캐시 세부정보 숨기기"</string>

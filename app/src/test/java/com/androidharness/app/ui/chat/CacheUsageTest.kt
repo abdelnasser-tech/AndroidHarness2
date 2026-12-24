@@ -632,6 +632,64 @@ class CacheUsageTest {
         assertTrue(cacheMissReason(coldNoDiff, force = true)!!.contains("Cold cache"))
     }
 
+    @Test fun `one cause one problem line routing restart cold dedupe`() {
+        // Device row 2026-12-24: first request after update
+        // 122->125, append(+4), params=same, routingKey=changed,
+        // 0 of 342,201 cached. It headlined "restart/provider
+        // switch, params/routing-key change, cold cache" and the
+        // routing sentence printed twice. One cause, one line.
+        val identity = "system=same;tools=same;history=append(+4);tail=changed;" +
+            "images=same;params=same;routingKey=changed;strip=same;wire=same;" +
+            "endpoint=same;model=same;headers=same;safety=same;" +
+            "divergenceClass=routingChanged;idleMin=339;appVersion=122->125;" +
+            "processAgeMin=0;requestClass=main"
+        val device = row(342201, 0, model = "muse-ember-1.1").copy(
+            firstDiff = "firstRequestRestart+append(+4)+key",
+            cacheClass = "main", cacheIdentity = identity)
+        assertEquals(listOf("routing"), cacheProblemKinds(device))
+        val reason = cacheMissReason(device, force = true)!!
+        assertEquals(reason, 1,
+            reason.split("routing key changed").size - 1)
+        assertFalse(reason, reason.contains("key identity, or strip level"))
+        assertTrue(reason, reason.contains("eviction is not proven"))
+        assertFalse(reason, reason.lowercase().contains("params"))
+        val text = problemCacheCopyText(listOf(device))!!
+        assertTrue(text, text.contains("Problems: params/routing-key change"))
+        assertFalse(text, text.contains("restart/provider switch,"))
+        assertFalse(text, text.contains(", cold cache"))
+        // Params and key together: one routing kind, params phrase
+        // no longer names routing/retention as its own examples.
+        val both = row(342201, 0).copy(
+            firstDiff = "append(+4)+params+key", cacheClass = "main",
+            cacheIdentity = identity.replace(
+                "params=same", "params=changed"))
+        assertEquals(listOf("routing"), cacheProblemKinds(both))
+        val bothReason = cacheMissReason(both, force = true)!!
+        assertTrue(bothReason, bothReason.contains("Request parameters changed"))
+        assertFalse(bothReason, bothReason.contains("summary, routing"))
+        assertEquals(bothReason, 1,
+            bothReason.split("routing key changed").size - 1)
+        // A recorded system cause beside restart+cold is likewise
+        // the single problem line; restart+cold alone stay both.
+        val systemCold = row(342201, 0).copy(
+            firstDiff = "firstRequestRestart+append(+4)+system[0]",
+            cacheClass = "main")
+        assertEquals(listOf("system"), cacheProblemKinds(systemCold))
+        val restartCold = row(342201, 0).copy(
+            firstDiff = "firstRequestRestart+append(+4)", cacheClass = "main")
+        assertEquals(listOf("restart", "cold"), cacheProblemKinds(restartCold))
+        // Params divergence sentence dedupes against its component.
+        val paramsOnly = row(342201, 1000).copy(
+            firstDiff = "append(+4)+params", cacheClass = "main",
+            cacheIdentity = "system=same;tools=same;history=append(+4);" +
+                "params=changed;routingKey=same;divergenceClass=paramsChanged")
+        val paramsReason = cacheMissReason(paramsOnly, force = true)!!
+        assertEquals(paramsReason, 1,
+            paramsReason.split("Request parameters changed").size - 1)
+        assertFalse(paramsReason,
+            paramsReason.contains("parameters or headers changed"))
+    }
+
     @Test fun `every cache explanation ends with a period`() {
         // On device a problem explanation ended "...rounding at the
         // tail" with no period. Every explanation sentence in the
@@ -1127,6 +1185,51 @@ class CacheUsageTest {
             .contains("Cold after update"))
     }
 
+    @Test fun `upgrade plus long idle cold is one expected problem not three`() {
+        // Exact device row 2026-12-24: 122->125, 339 idle minutes,
+        // 0 of 342,201 cached, system/tools same, append(+4),
+        // params same, routingKey changed by the upgrade itself.
+        // It headlined restart + params/routing + cold and repeated
+        // the routing sentence twice.
+        val identity = "system=same;tools=same;history=append(+4);tail=changed;" +
+            "images=same;params=same;routingKey=changed;strip=same;wire=same;" +
+            "endpoint=same;model=same;headers=same;headersOrder=same;safety=same;" +
+            "fieldOrder=same;metadataUserId=notSent;retention=sent;idleMin=339;" +
+            "lastMainAgeMin=339;telemetryEvent=return;idleSinceLastTouchMin=339;" +
+            "appVersionChanged=1;processAgeMin=0;appVersion=122->125;" +
+            "requestClass=main;prefixFloorChars=90248;" +
+            "tailEffect=ephemeralTailOnly;divergenceClass=routingChanged;" +
+            "keepaliveState=none;keepaliveChats=1;keepaliveCoveredNow=0;" +
+            "toolSchemaPendingFold=11;toolFreeze=disk;keyIdentity=unknown"
+        val cold = row(342201, 0, model = "muse-ember-1.1").copy(
+            firstDiff = "firstRequestRestart+append(+4)+key",
+            cacheClass = "main", cacheIdentity = identity)
+        assertEquals(listOf("upgradeReturn"), cacheProblemKinds(cold))
+        val summary = cacheProblemSummary(listOf(cold))!!
+        assertTrue(summary, summary.contains(
+            "cold after update + long idle (expected once)"))
+        assertFalse(summary, summary.contains("restart/provider switch"))
+        assertFalse(summary, summary.contains("params/routing-key"))
+        val reason = cacheMissReason(cold, force = true)!!
+        assertTrue(reason, reason.startsWith(
+            "Cold after update (122->125) and 339 idle minutes: expected once."))
+        assertEquals(reason, 1,
+            reason.split("changed cache key").size - 1)
+        // Short idle or same version: no upgrade-return claim.
+        val shortIdle = cold.copy(cacheIdentity =
+            identity.replace("idleMin=339", "idleMin=35"))
+        assertFalse(cacheProblemKinds(shortIdle).contains("upgradeReturn"))
+        val sameVersion = cold.copy(cacheIdentity = identity
+            .replace("appVersionChanged=1", "appVersionChanged=0")
+            .replace("appVersion=122->125", "appVersion=125->125"))
+        assertFalse(cacheProblemKinds(sameVersion).contains("upgradeReturn"))
+        // A system change beside the upgrade still earns its kind.
+        val systemToo = cold.copy(
+            firstDiff = "firstRequestRestart+append(+4)+key+system[0]")
+        assertTrue(cacheProblemKinds(systemToo).contains("system"))
+        assertFalse(cacheProblemKinds(systemToo).contains("upgradeReturn"))
+    }
+
     @Test fun `provably zero savings and miss cost are zero not unknown`() {
         // Zero cached tokens saved exactly $0 even with no read price;
         // null here erased whole turn savings totals.
@@ -1204,5 +1307,33 @@ class CacheUsageTest {
         assertNull(reportedCacheTotals(emptyList()))
         val usage = UsageStats(totalInput = 1000, totalCached = 250)
         assertEquals(0.25, usage.avgCacheHitRate!!, 0.00001)
+    }
+
+    @Test fun `session cost split uses reported rows only`() {
+        // Valid reported 80 cached + 10 write; unreported and invalid
+        // rows carry bogus splits that must not price the session.
+        val events = listOf(row(100, 80, writes = 10), row(900, 900, reported = false, writes = 900),
+            row(100, 101, writes = 50))
+        val totals = reportedCacheTotals(events)!!
+        assertEquals(10L, totals.cacheWrite)
+        val usage = UsageStats(totalInput = 1100, totalCached = 1081, totalCacheWrite = 960,
+            reportedInput = totals.input, reportedCached = totals.cached,
+            reportedCacheWrite = totals.cacheWrite)
+        assertEquals(80L, usage.costCachedTokens)
+        assertEquals(10L, usage.costCacheWriteTokens)
+        // Events exist but none reported: split is honestly zero,
+        // never the raw bogus totals.
+        val none = reportedCacheTotals(listOf(row(900, 900, reported = false)))!!
+        val unknown = UsageStats(totalInput = 900, totalCached = 900, totalCacheWrite = 900,
+            reportedInput = none.input, reportedCached = none.cached,
+            reportedCacheWrite = none.cacheWrite)
+        assertEquals(0L, unknown.costCachedTokens)
+        assertEquals(0L, unknown.costCacheWriteTokens)
+    }
+
+    @Test fun `legacy session cost split falls back to session totals`() {
+        val usage = UsageStats(totalInput = 1000, totalCached = 250, totalCacheWrite = 40)
+        assertEquals(250L, usage.costCachedTokens)
+        assertEquals(40L, usage.costCacheWriteTokens)
     }
 }

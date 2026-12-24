@@ -436,6 +436,8 @@
     <string name="ui_cache_hit">"Accès au cache"</string>
     <string name="ui_cache_missed">"Cache manqué"</string>
     <string name="ui_cache_partial">"Accès partiel au cache"</string>
+    <string name="ui_pending_tool_schemas">"%1$s changements de schéma d\'outils en attente d\'adoption au prochain compactage : %2$s"</string>
+    <string name="ui_adopt_at_compact">"Adopter au compactage"</string>
     <string name="ui_drop_last_tool_result">"Retirer le dernier résultat d\'outil"</string>
     <string name="ui_last_completed">" · dernier terminé"</string>
     <string name="ui_hide_cache_details">"Masquer les détails du cache"</string>

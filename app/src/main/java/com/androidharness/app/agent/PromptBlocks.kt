@@ -33,6 +33,22 @@ internal object PromptBlocks {
         if (hookText.isNotBlank()) append("\n\n").append(hookText.trimStart('\n'))
     }
 
+    /**
+     * File-block writing instructions are a constant for a given
+     * connection, so they belong in a stable section committed once
+     * (cached with history) instead of the ephemeral tail, where
+     * ~700 chars re-billed uncached every round. Turning the feature
+     * off (or the model declining blocks) commits one explicit off
+     * version so the stale on-version never lingers as the latest;
+     * never-on chats commit nothing.
+     */
+    fun fileWritesSection(textWrites: Boolean, previouslyCommitted: Boolean): String = when {
+        textWrites -> TextFileWrites.prompt().trim()
+        previouslyCommitted ->
+            "File-block writing is off on this connection now. Ignore the earlier file-block instructions: call write_file normally with the full contents in the tool call."
+        else -> ""
+    }
+
     fun loopTail(stage: LoopGuardStage, note: String): String =
         if (note.isBlank()) "" else "\n\n# Loop guard\n" + note +
             if (stage == LoopGuardStage.ANSWER_ONLY)

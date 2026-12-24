@@ -27,4 +27,5 @@
         <item quantity="one">%1$d chamada de ferramenta somente leitura</item>
         <item quantity="other">%1$d chamadas de ferramentas somente leitura</item>
     </plurals>
+    <string name="btw_error_policy_blocked">O histórico desta conversa foi filtrado pela política de conteúdo do provedor, por isso nenhuma pergunta paralela foi enviada: ela reenviaria esse histórico ao mesmo modelo, e violações repetidas podem restringir a chave de API. Compacte a conversa ou troque de modelo/provedor primeiro.</string>
 </resources>

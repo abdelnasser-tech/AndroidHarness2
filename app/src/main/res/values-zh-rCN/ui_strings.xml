@@ -434,6 +434,8 @@
     <string name="ui_cache_hit">"缓存命中"</string>
     <string name="ui_cache_missed">"未命中缓存"</string>
     <string name="ui_cache_partial">"缓存部分命中"</string>
+    <string name="ui_pending_tool_schemas">"%1$s 项工具结构变更等待在下次压缩时采用：%2$s"</string>
+    <string name="ui_adopt_at_compact">"在压缩时采用"</string>
     <string name="ui_drop_last_tool_result">"移除最后一个工具结果"</string>
     <string name="ui_last_completed">" · 上次完成"</string>
     <string name="ui_hide_cache_details">"隐藏缓存详情"</string>
