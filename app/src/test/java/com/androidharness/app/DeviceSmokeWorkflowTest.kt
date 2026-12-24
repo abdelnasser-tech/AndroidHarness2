@@ -299,7 +299,7 @@ class DeviceSmokeWorkflowTest {
             "Verify smoke tests actually executed",
         ).substringBefore("Capture emulator logs")
         val expected = Regex(
-            "\"(com\.androidharness\.[A-Za-z0-9_.]+DeviceTest)\"",
+            "\"(com\\.androidharness\\.[A-Za-z0-9_.]+DeviceTest)\"",
         ).findAll(verifyBlock).map { it.groupValues[1] }.toList()
         assertEquals(filter, expected)
         // Skipped-only classes count as zero executed, and XML
