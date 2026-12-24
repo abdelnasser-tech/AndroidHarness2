@@ -242,13 +242,17 @@ internal object SideQuestionRunner {
         failureLoop: DeterministicToolFailureLoop = DeterministicToolFailureLoop(),
     ): ToolResult {
         val signature = ReadOnlyToolCallPolicy.signature(call)
-        failureLoop.blocked(signature)?.let { previous ->
+        failureLoop.blockedAttempt(signature)?.let { previous ->
             host.activitySink()?.invoke(context.sessionId, AgentEvent.ToolLoopState(
-                call.name, previous.count, "blocked third identical deterministic failure", previous.errorClass))
+                call.name, previous.count,
+                if (previous.blockedAttempts >= 2)
+                    "loop breaker ignored ${previous.blockedAttempts} times: escalating"
+                else "blocked third identical deterministic failure", previous.errorClass,
+                suggestedFix = previous.hint, blocked = true))
             return DeterministicToolFailureLoop.blockedResult(call.name, previous)
         }
-        val scoped = context.registry.get(call.name) ?: return ToolResult(false,
-            com.androidharness.app.tools.ToolNameAliases.unknownMessage(call.name, context.registry.names()))
+        val scoped = context.registry.get(call.name) ?: return withRecoveryHint(ToolResult(false,
+            com.androidharness.app.tools.ToolNameAliases.unknownMessage(call.name, context.registry.names())))
         if (!allows(scoped)) return ToolResult(false, refusal(call.name))
         // Chat research tools count against the main turn's source budget; side reads use the unscoped ones.
         val tool = if (call.name == "web_search" || call.name == "web_fetch") host.registry.get(call.name) ?: scoped else scoped
@@ -258,7 +262,7 @@ internal object SideQuestionRunner {
         if (permission != "allow" || context.permissionMode == PermissionMode.CONFIRM_ALL) return ToolResult(false,
             "${call.name} needs approval here, and side questions never ask for it. Answer from the context you already have.")
         val args = try { json.parseToJsonElement(call.argumentsJson).jsonObject }
-            catch (e: Exception) { return ToolResult(false, "Invalid tool arguments: ${e.message}") }
+            catch (e: Exception) { return withRecoveryHint(ToolResult(false, "Invalid tool arguments: the arguments were not valid JSON. Next: resend with a JSON object matching the tool schema.")) }
         val route = try { WorkspaceToolRouting.route(tool, args, context.workspace, ToolContext(context.workspace, context.sandboxOff, context.sessionId))
                 .also { WorkspaceToolRouting.requireStorage(tool, args, it) } }
             catch (e: CancellationException) { throw e }
@@ -267,7 +271,7 @@ internal object SideQuestionRunner {
             configuration = runConfig?.config, skills = runConfig?.skills, imageInputAllowed = imageInput)
         val result = try { tool.execute(args, toolContext) }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { ToolResult(false, e.message ?: "${call.name} failed.") }
+            catch (e: Exception) { ToolResult(false, com.androidharness.app.tools.plainToolError(call.name, e)) }
         val cleaned = result.redacted().let { it.copy(output = runConfig?.redact(it.output) ?: it.output) }
         val loopState = failureLoop.record(signature, cleaned)
         if (loopState != null) {
@@ -275,9 +279,10 @@ internal object SideQuestionRunner {
                 call.name, loopState.count,
                 if (loopState.count >= 2) "armed: next identical deterministic failure blocked"
                 else "tracking repeated deterministic failure",
-                loopState.errorClass))
+                loopState.errorClass, suggestedFix = loopState.hint))
         } else if (cleaned.ok) failureLoop.clear(signature)
         if (!tool.isReadOnly) failureLoop.invalidate()
-        return cleaned
+        // Same first-failure recovery guidance as the main guard.
+        return withRecoveryHint(cleaned)
     }
 }

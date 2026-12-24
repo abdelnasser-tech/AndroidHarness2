@@ -215,6 +215,15 @@ internal object SubagentRunner {
         var nudged = false
         val subDeterministicFailures = DeterministicToolFailureLoop()
         val subToolCallCache = TurnToolCallCache()
+        // Loop-guard parity with the main loop: varied-call loops that
+        // never trip the deterministic breaker still steer, then go
+        // answer-only, then stop — but STOP ends only this subagent and
+        // returns a failed task result; the parent run is notified via
+        // the step feed and keeps going, never Finished.
+        val subLoopGuard = LoopGuard()
+        var subLoopStage = LoopGuardStage.NONE
+        val loopBreakerNotes = mutableListOf<String>()
+        val loopBreakerNotified = mutableSetOf<String>()
         // No step cap (user decision): a subagent runs until it answers, fails
         // structurally, or its provider stops responding. long research
         // passes are legitimate, and the parent sees real failures only.
@@ -376,9 +385,18 @@ internal object SubagentRunner {
                         else "Subagent produced no answer.",
                     )
                 } else {
-                    ToolResult(true, text.toString())
+                    ToolResult(true, withLoopBreakerNotes(text.toString(), loopBreakerNotes))
                 }
             }
+
+            // Answer-only defied: end only this subagent, notify the
+            // parent, and let its run continue.
+            if (subLoopStage == LoopGuardStage.ANSWER_ONLY) {
+                step("Loop guard stopped subagent: tool calls continued after answer-only; parent run continues")
+                return subagentLoopStopResult(
+                    "Tool calls continued after the answer-only instruction.", loopBreakerNotes)
+            }
+            val roundResults = LinkedHashMap<String, ToolResult>()
 
             // Verify the allowed tool set even when a provider invents a call.
             // On the reused main prefix every schema is attached, so this
@@ -388,7 +406,6 @@ internal object SubagentRunner {
             for (call in calls) {
                 step(describeToolCall(call))
                 val tool = registry.get(call.name)
-                val subStartedAt = System.currentTimeMillis()
                 val refusal = when {
                     tool == null -> "${call.name} is not available to subagents."
                     !WorkspaceToolRouting.available(tool, ctx) ->
@@ -400,23 +417,30 @@ internal object SubagentRunner {
                         }.getOrElse { kotlinx.serialization.json.JsonObject(emptyMap()) }),
                         actionTools, caveman.storageAccessCards)
                 }
+                // Refusals cross the same deterministic breaker as
+                // real executions: third identical refusal blocked.
+                val refusalSignature = ReadOnlyToolCallPolicy.signature(call)
                 val result = if (refusal != null) {
-                    ToolResult(false, refusal)
+                    val blocked = subDeterministicFailures.blockedAttempt(refusalSignature)
+                    if (blocked != null) {
+                        DeterministicToolFailureLoop.blockedResult(call.name, blocked)
+                    } else {
+                        ToolResult(false, refusal).also {
+                            subDeterministicFailures.record(refusalSignature, it)
+                        }
+                    }
                 } else {
-                    val executed = host.executeWithFailureGuard(
+                    // No second "[took ...]" suffix here: the guard's
+                    // permission path already appends one to executed
+                    // results, so subagent history carried two volatile
+                    // elapsed lines per result (and blocked/deduped
+                    // refusals got one the main loop never adds).
+                    host.executeWithFailureGuard(
                         call, subDeterministicFailures, subToolCallCache, permissionMode, sessionAllowedTools, workspace, sessionId, turnId,
                         if (actionTools) AgentMode.ACT else AgentMode.PLAN, requestOptions, config, apiKey, registry, null,
                         { event -> if (event !is AgentEvent.ToolMessageCommitted) emitEvent(event) },
                         "$sessionId:sub:$parentCallId",
                     )
-                    val elapsedMs = System.currentTimeMillis() - subStartedAt
-                    if (executed.output.length < 100_000) {
-                        val secs = elapsedMs / 1000.0
-                        val note = if (elapsedMs >= 60_000) "[took ${"%.0f".format(secs)}s]" else "[took ${"%.1f".format(secs)}s]"
-                        executed.copy(output = executed.output + (if (executed.output.isEmpty()) "" else "\n") + note)
-                    } else {
-                        executed
-                    }
                 }
                 val toolMessage = ChatMessage(
                     role = Role.TOOL,
@@ -429,7 +453,39 @@ internal object SubagentRunner {
                 )
                 history += host.withImagesResolved(toolMessage)
                 emitEvent(AgentEvent.SubagentMessageCommitted(parentCallId, toolMessage))
-                if (!result.ok) step("${call.name} failed. adjusting")
+                roundResults[call.id] = result
+                if (isLoopBreakerResult(result) && loopBreakerNotified.add(call.name)) {
+                    // Notify the parent now (step feed) and again in the
+                    // final task result; the subagent itself continues.
+                    val note = loopBreakerParentNote(call.name)
+                    loopBreakerNotes += note
+                    step(note)
+                } else if (!result.ok) step("${call.name} failed. adjusting")
+            }
+
+            // Main-loop parity: judge the completed round. STEER and
+            // ANSWER_ONLY append guidance to the subagent's own history
+            // and notify the parent; STOP returns a failed task result
+            // so the parent run continues with the evidence.
+            val readOnlyNames = calls.mapNotNull { call ->
+                registry.get(call.name)?.takeIf { it.isReadOnly }?.name
+            }.toSet()
+            val verdict = subLoopGuard.observeRound(
+                text.toString(), subThinking.toString(), calls, roundResults, readOnlyNames)
+            if (verdict.stage != LoopGuardStage.NONE) {
+                subLoopStage = verdict.stage
+                step("Loop guard " + verdict.stage.name.lowercase().replace('_', ' ') +
+                    " in subagent; parent notified, parent run continues")
+                if (verdict.stage == LoopGuardStage.STOP) {
+                    return subagentLoopStopResult(verdict.note, loopBreakerNotes)
+                }
+                history += ChatMessage(role = Role.USER, text = verdict.note +
+                    if (verdict.stage == LoopGuardStage.ANSWER_ONLY)
+                        " No more tool calls: give the substantive final answer now " +
+                            "from evidence already gathered, and name any blocker plainly."
+                    else "")
+            } else if (subLoopStage == LoopGuardStage.STEER) {
+                subLoopStage = LoopGuardStage.NONE
             }
         }
     }

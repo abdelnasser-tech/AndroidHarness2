@@ -1863,4 +1863,13 @@
     <string name="lms_unit_cores">"çekirdek"</string>
     <string name="ui_cache_savings_this_turn">"Bu turdaki önbellek tasarrufu: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"Önbelleğe alınan, önbelleğe alınmayan ve önbellek yazmalarını içeren, çıktıyı hariç tutan tahmini toplam giriş."</string>
+    <string name="ui_loop_breaker_blocked">"%1$s, %2$d aynı hatadan sonra engellendi (%3$s). Yeniden çalıştırılmadı."</string>
+    <string name="ui_loop_breaker_unknown_error">"bilinmeyen hata"</string>
+    <string name="ui_loop_breaker_retry_with_change">"Değişiklikle yeniden dene"</string>
+    <string name="ui_loop_breaker_fix_not_found">"Önce yolu doğrulayın veya eksik öğeyi oluşturun."</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"Bir dosya yolu seçin veya önce dizini listeleyin."</string>
+    <string name="ui_loop_breaker_fix_arguments">"Yeniden denemeden önce araç adını veya bağımsız değişkenleri düzeltin."</string>
+    <string name="ui_loop_breaker_fix_image">"Bağlamdaki görüntüyü kullanın veya görüntü olarak okuyun."</string>
+    <string name="ui_loop_breaker_fix_binary">"Bunun yerine dosya bilgisini veya biçime özgü bir araç kullanın."</string>
+    <string name="ui_loop_breaker_fix_generic">"Yeniden denemeden önce aracı, bağımsız değişkenleri veya durumu değiştirin."</string>
 </resources>

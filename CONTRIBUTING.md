@@ -46,7 +46,8 @@ commands (JDK 21, Android SDK, pinned NDK) are:
     -Pdistribution=play dependencies --write-locks
 ./gradlew --write-verification-metadata sha256 \
     -I .github/scripts/unsigned-release.init.gradle \
-    :app:assembleDebug :app:assembleUnsignedRelease :app:testDebugUnitTest
+    :app:assembleDebug :app:assembleUnsignedRelease :app:testDebugUnitTest \
+    :app:assembleDebugAndroidTest
 ./gradlew -Pdistribution=play --write-verification-metadata sha256 \
     -I .github/scripts/unsigned-release.init.gradle \
     :app:assembleUnsignedRelease :local_gpu:assembleRelease
@@ -73,7 +74,11 @@ integrator steps to activate are exactly:
 2. Download the `dependency-pins` artifact; review the diff as above,
    especially the JitPack libsu entries. Never hand-edit the files.
 3. Commit all four files together, in one commit, with no other
-   dependency change. Do not delete
+   dependency change. Check `git status` shows exactly those four
+   new files and each is non-empty (an empty pin file counts as
+   missing and fails configuration as a partial set). Rollback, if
+   ever needed, is deleting all four together in one commit —
+   deleting some of them trips the same partial-set failure. Do not delete
    `.github/scripts/dependency-locking.init.gradle` in that commit —
    the workflow still references it (it is harmless once locking is
    active; removing it means updating the workflow in the same commit).

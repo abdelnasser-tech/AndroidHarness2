@@ -119,6 +119,26 @@ class DependencyPinsTest {
     }
 
     @Test
+    fun emptyPinFileCountsAsMissing() {
+        // A truncated committed pin must trip the partial-set failure,
+        // not activate locking against empty lock state.
+        assertTrue(rootBuild.contains("file(it).length() > 0"))
+        assertTrue(contributing.contains("each is non-empty"))
+        // Rollback is all-four-together, same as activation.
+        assertTrue(contributing.contains("deleting all four together"))
+    }
+
+    @Test
+    fun verificationGenerationCoversAndroidTest() {
+        // device-smoke runs connectedDebugAndroidTest; if generation
+        // omitted androidTest artifacts, checksum verification would
+        // break that workflow the moment pins are committed while
+        // PR/release builds stayed green.
+        assertTrue(workflow.contains(":app:assembleDebugAndroidTest"))
+        assertTrue(contributing.contains(":app:assembleDebugAndroidTest"))
+    }
+
+    @Test
     fun lockingActivationStaysInGenerationInitScript() {
         assertTrue(initScript.contains("lockAllConfigurations()"))
         assertTrue(workflow.contains("dependency-locking.init.gradle"))

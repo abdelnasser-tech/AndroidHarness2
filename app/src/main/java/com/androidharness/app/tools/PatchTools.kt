@@ -45,7 +45,8 @@ class MultiEditTool : Tool {
                 ?: throw ToolFailure("Missing required argument: edits")
 
             val file = ctx.workspace.resolve(path)
-            if (!file.exists || !file.isFile) throw ToolFailure("File does not exist: $path")
+            if (!file.exists) throw MissingPath.failure(ctx.workspace, path, "File")
+            if (!file.isFile) throw ToolFailure("Not a file: $path (it is a ${file.fileType})")
 
             var text = file.readUtf8ForEdit()
             var applied = 0

@@ -31,7 +31,7 @@ class DeviceSmokeWorkflowTest {
 
     @Test
     fun smokeRunsManualAndNightlyOnlyNeverOnPullRequests() {
-        assertTrue(workflow.contains("workflow_dispatch: {}"))
+        assertTrue(workflow.contains("workflow_dispatch:"))
         assertTrue(workflow.contains("schedule:"))
         assertTrue(workflow.contains("cron: \"0 4 * * *\""))
         // No PR or push trigger may sneak the emulator into the
@@ -50,8 +50,8 @@ class DeviceSmokeWorkflowTest {
         assertFalse(workflow.contains("contents: write"))
         assertTrue(
             workflow.contains(
-                "./gradlew :app:connectedDebugAndroidTest\n" +
-                    "          -Pah2.ciTestAbi=x86_64",
+                "./gradlew :app:connectedDebugAndroidTest \\" +
+                    "\n            -Pah2.ciTestAbi=x86_64",
             ),
         )
         // The debug variant only: ciTestAbi refuses release packaging,
@@ -92,9 +92,12 @@ class DeviceSmokeWorkflowTest {
         assertTrue(workflow.contains("sys.boot_completed"))
         assertTrue(workflow.contains("deadline=\$((SECONDS + 600))"))
         assertTrue(workflow.contains("timeout-minutes: 90"))
+        // Preferred image named in the fallback candidates; the
+        // installed package is built from the chosen API level.
+        assertTrue(workflow.contains("candidates=\"35 34\""))
         assertTrue(
             workflow.contains(
-                "system-images;android-35;google_apis;x86_64",
+                "system-images;android-\$api;google_apis;x86_64",
             ),
         )
         assertTrue(workflow.contains("-no-window"))
@@ -113,5 +116,32 @@ class DeviceSmokeWorkflowTest {
             actions,
         )
         assertTrue(workflow.contains("persist-credentials: false"))
+    }
+
+    @Test
+    fun firstRunHardeningTimeoutsFallbackAndLogCapture() {
+        // API fallback: auto tries 35 then 34; explicit choice exact.
+        assertTrue(workflow.contains("api-level:"))
+        assertTrue(workflow.contains("AH2_SMOKE_API"))
+        assertTrue(workflow.contains("No emulator system image"))
+        // No unbounded waits: adb and sdkmanager are timeout-wrapped
+        // and every long step carries its own timeout inside the
+        // 90-minute job cap.
+        assertTrue(workflow.contains("timeout 180"))
+        assertTrue(workflow.contains("wait-for-device"))
+        assertTrue(workflow.contains("timeout 600"))
+        assertTrue(
+            Regex("timeout-minutes:").findAll(workflow).count() >= 8,
+        )
+        // Failure diagnostics survive the runner: emulator log,
+        // logcat, device props, and the Gradle log are uploaded.
+        assertTrue(workflow.contains("Capture emulator logs"))
+        assertTrue(workflow.contains("logcat -d -t 5000"))
+        for (name in listOf(
+            "emulator.log", "logcat.txt",
+            "device-props.txt", "gradle-smoke.log",
+        )) {
+            assertTrue(name, workflow.contains("runner.temp }}/$name"))
+        }
     }
 }

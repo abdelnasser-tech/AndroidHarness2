@@ -89,4 +89,31 @@ class SubagentRunnerExtractionTest {
         assertTrue(runner.contains("requestOptions.thinking != ThinkingLevel.OFF"))
         assertFalse(runner.contains("thinking = ThinkingLevel"))
     }
+
+    @Test
+    fun noSecondTookSuffixOnSubagentResults() {
+        // The guard's permission path already appends "[took ...]" to
+        // executed results; a second volatile elapsed line in subagent
+        // history is pure prefix weight.
+        assertFalse(source("SubagentRunner.kt").contains("\"[took \${"))
+    }
+
+    @Test
+    fun loopGuardParityNotifiesParentWithoutFinishingParentRun() {
+        val runner = source("SubagentRunner.kt")
+        for (literal in listOf(
+            "val subLoopGuard = LoopGuard()",
+            "subLoopGuard.observeRound(",
+            "subagentLoopStopResult(verdict.note, loopBreakerNotes)",
+            "loopBreakerParentNote(call.name)",
+            "withLoopBreakerNotes(text.toString(), loopBreakerNotes)",
+            "subDeterministicFailures.record(refusalSignature, it)",
+        )) {
+            assertTrue(literal, runner.contains(literal))
+        }
+        // STOP ends only the subagent: no Finished/Error event may kill
+        // the parent turn from inside the runner.
+        assertFalse(runner.contains("AgentEvent.Finished"))
+        assertFalse(runner.contains("AgentEvent.Error"))
+    }
 }

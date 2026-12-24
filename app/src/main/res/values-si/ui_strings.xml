@@ -1863,4 +1863,13 @@
     <string name="lms_unit_cores">"කෝර"</string>
     <string name="ui_cache_savings_this_turn">"මෙම වටයේ හැඹිලි ඉතිරිය: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"හැඹිලිගත කළ, හැඹිලිගත නොකළ සහ හැඹිලි ලිවීම් ඇතුළුව ඇස්තමේන්තුගත මුළු ආදානය, ප්‍රතිදානය හැර."</string>
+    <string name="ui_loop_breaker_blocked">"සමාන අසාර්ථකත්ව %2$d කට පසු %1$s අවහිර කරන ලදී (%3$s). එය නැවත ධාවනය නොකෙරිණි."</string>
+    <string name="ui_loop_breaker_unknown_error">"නොදන්නා දෝෂයකි"</string>
+    <string name="ui_loop_breaker_retry_with_change">"වෙනසක් සමඟ නැවත උත්සාහ කරන්න"</string>
+    <string name="ui_loop_breaker_fix_not_found">"මුලින්ම මාර්ගය තහවුරු කරන්න හෝ අතුරුදහන් අයිතමය සාදන්න."</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"ගොනු මාර්ගයක් තෝරන්න, නැතහොත් මුලින්ම නාමාවලිය ලැයිස්තු කරන්න."</string>
+    <string name="ui_loop_breaker_fix_arguments">"නැවත උත්සාහ කිරීමට පෙර මෙවලම් නාමය හෝ තර්ක නිවැරදි කරන්න."</string>
+    <string name="ui_loop_breaker_fix_image">"සන්දර්භයේ ඇති රූපය භාවිතා කරන්න, නැතහොත් එය රූපයක් ලෙස කියවන්න."</string>
+    <string name="ui_loop_breaker_fix_binary">"ඒ වෙනුවට ගොනු තොරතුරු හෝ ආකෘති-විශේෂිත මෙවලමක් භාවිතා කරන්න."</string>
+    <string name="ui_loop_breaker_fix_generic">"නැවත උත්සාහ කිරීමට පෙර මෙවලම, තර්ක හෝ තත්ත්වය වෙනස් කරන්න."</string>
 </resources>

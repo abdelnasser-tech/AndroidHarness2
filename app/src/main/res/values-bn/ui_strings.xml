@@ -1863,4 +1863,13 @@
     <string name="lms_unit_cores">"কোর"</string>
     <string name="ui_cache_savings_this_turn">"এই টার্নে ক্যাশ সাশ্রয়: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"ক্যাশ করা, ক্যাশবিহীন এবং ক্যাশ লেখাসহ আনুমানিক মোট ইনপুট, আউটপুট বাদে।"</string>
+    <string name="ui_loop_breaker_blocked">"%2$dটি একই ব্যর্থতার পর %1$s ব্লক করা হয়েছে (%3$s)। এটি আবার চালানো হয়নি।"</string>
+    <string name="ui_loop_breaker_unknown_error">"অজানা ত্রুটি"</string>
+    <string name="ui_loop_breaker_retry_with_change">"পরিবর্তনসহ আবার চেষ্টা করুন"</string>
+    <string name="ui_loop_breaker_fix_not_found">"প্রথমে পাথ যাচাই করুন বা অনুপস্থিত আইটেম তৈরি করুন।"</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"একটি ফাইল পাথ বেছে নিন, অথবা প্রথমে ডিরেক্টরি তালিকাভুক্ত করুন।"</string>
+    <string name="ui_loop_breaker_fix_arguments">"আবার চেষ্টার আগে টুলের নাম বা আর্গুমেন্ট ঠিক করুন।"</string>
+    <string name="ui_loop_breaker_fix_image">"প্রসঙ্গে থাকা ছবি ব্যবহার করুন, অথবা ছবি হিসেবে পড়ুন।"</string>
+    <string name="ui_loop_breaker_fix_binary">"পরিবর্তে ফাইল তথ্য বা ফরম্যাট-নির্দিষ্ট টুল ব্যবহার করুন।"</string>
+    <string name="ui_loop_breaker_fix_generic">"আবার চেষ্টার আগে টুল, আর্গুমেন্ট বা অবস্থা পরিবর্তন করুন।"</string>
 </resources>

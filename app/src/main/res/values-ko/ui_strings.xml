@@ -1861,4 +1861,13 @@
     <string name="lms_unit_cores">"코어"</string>
     <string name="ui_cache_savings_this_turn">"이번 턴의 캐시 절약: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"캐시된 입력, 캐시되지 않은 입력, 캐시 쓰기를 포함하고 출력은 제외한 추정 총 입력."</string>
+    <string name="ui_loop_breaker_blocked">"%1$s이(가) 동일한 실패 %2$d회 후 차단되었습니다(%3$s). 다시 실행되지 않았습니다."</string>
+    <string name="ui_loop_breaker_unknown_error">"알 수 없는 오류"</string>
+    <string name="ui_loop_breaker_retry_with_change">"변경하여 다시 시도"</string>
+    <string name="ui_loop_breaker_fix_not_found">"경로를 확인하거나 누락된 항목을 먼저 만드세요."</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"파일 경로를 선택하거나 먼저 디렉터리를 나열하세요."</string>
+    <string name="ui_loop_breaker_fix_arguments">"다시 시도하기 전에 도구 이름이나 인수를 수정하세요."</string>
+    <string name="ui_loop_breaker_fix_image">"컨텍스트에 있는 이미지를 사용하거나 이미지로 읽으세요."</string>
+    <string name="ui_loop_breaker_fix_binary">"파일 정보나 형식 전용 도구를 대신 사용하세요."</string>
+    <string name="ui_loop_breaker_fix_generic">"다시 시도하기 전에 도구, 인수 또는 상태를 변경하세요."</string>
 </resources>

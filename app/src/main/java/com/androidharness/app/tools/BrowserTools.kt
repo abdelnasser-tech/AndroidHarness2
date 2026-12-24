@@ -94,7 +94,7 @@ class BrowserNavigateTool(
             val state = controller.navigate(url, ctx.workspace)
             ToolResult(true, formatBrowserState(state))
         } catch (e: Exception) {
-            ToolResult(false, "Failed to navigate to '$url': ${e.message}")
+            ToolResult(false, "Could not open '$url'. " + plainToolError("browser_navigate", e))
         }
     }
 }
@@ -132,7 +132,7 @@ class BrowserClickTool(
             val state = controller.click(elementId = id, selector = selector)
             ToolResult(true, formatBrowserState(state))
         } catch (e: Exception) {
-            ToolResult(false, "Failed to click element: ${e.message}")
+            ToolResult(false, "Could not click that element. " + plainToolError("browser_click", e))
         }
     }
 }
@@ -175,7 +175,7 @@ class BrowserTypeTool(
             val state = controller.type(text = text, elementId = id, selector = selector, clearFirst = clearFirst)
             ToolResult(true, formatBrowserState(state))
         } catch (e: Exception) {
-            ToolResult(false, "Failed to type into element: ${e.message}")
+            ToolResult(false, "Could not type into that element. " + plainToolError("browser_type", e))
         }
     }
 }
@@ -206,7 +206,7 @@ class BrowserScrollTool(
             val state = controller.scroll(direction = direction, amountPx = amount)
             ToolResult(true, formatBrowserState(state))
         } catch (e: Exception) {
-            ToolResult(false, "Failed to scroll page: ${e.message}")
+            ToolResult(false, "Could not scroll the page. " + plainToolError("browser_scroll", e))
         }
     }
 }
@@ -228,7 +228,7 @@ class BrowserGetDomTool(
             val state = controller.extractState()
             ToolResult(true, formatBrowserState(state))
         } catch (e: Exception) {
-            ToolResult(false, "Failed to extract DOM state: ${e.message}")
+            ToolResult(false, "Could not read the page state. " + plainToolError("browser_get_dom", e))
         }
     }
 }

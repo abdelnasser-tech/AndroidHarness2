@@ -1863,4 +1863,13 @@
     <string name="lms_unit_cores">"कोर"</string>
     <string name="ui_cache_savings_this_turn">"इस टर्न में कैश बचत: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"कैश किए गए, बिना कैश वाले और कैश लेखन सहित अनुमानित कुल इनपुट, आउटपुट को छोड़कर।"</string>
+    <string name="ui_loop_breaker_blocked">"%2$d समान विफलताओं के बाद %1$s अवरुद्ध (%3$s)। इसे फिर से नहीं चलाया गया।"</string>
+    <string name="ui_loop_breaker_unknown_error">"अज्ञात त्रुटि"</string>
+    <string name="ui_loop_breaker_retry_with_change">"बदलाव के साथ फिर प्रयास करें"</string>
+    <string name="ui_loop_breaker_fix_not_found">"पहले पथ सत्यापित करें या गुम आइटम बनाएँ।"</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"फ़ाइल पथ चुनें, या पहले निर्देशिका सूचीबद्ध करें।"</string>
+    <string name="ui_loop_breaker_fix_arguments">"फिर प्रयास से पहले टूल नाम या तर्क ठीक करें।"</string>
+    <string name="ui_loop_breaker_fix_image">"संदर्भ में मौजूद छवि का उपयोग करें, या उसे छवि के रूप में पढ़ें।"</string>
+    <string name="ui_loop_breaker_fix_binary">"इसके बजाय फ़ाइल जानकारी या प्रारूप-विशिष्ट टूल का उपयोग करें।"</string>
+    <string name="ui_loop_breaker_fix_generic">"फिर प्रयास से पहले टूल, तर्क या स्थिति बदलें।"</string>
 </resources>

@@ -476,7 +476,8 @@ class RunManager(
             }
             is AgentEvent.ToolLoopState -> updateActivity(sessionId) { activity, now ->
                 activity.toolLoopState(now, event.toolName, event.repeatedFailureCount,
-                    event.loopBreakerState, event.lastToolErrorClass)
+                    event.loopBreakerState, event.lastToolErrorClass,
+                    event.suggestedFix, event.blocked)
             }
             is AgentEvent.RequestFailed -> updateActivity(sessionId) { activity, now ->
                 activity.failed(now, event.message, event.kind)

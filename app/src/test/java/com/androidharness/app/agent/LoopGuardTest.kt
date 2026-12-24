@@ -356,6 +356,51 @@ class LoopGuardTest {
         }
     }
 
+    @Test fun identicalUselessSuccessSteersAtSecondRepeat() {
+        val guard = LoopGuard()
+        val search = { call("search_files", "{\"query\":\"nonexistent_symbol_xyz\"}") }
+        assertStage(LoopGuardStage.NONE, round(guard, search(), ok("No results found.")))
+        val steer = round(guard, search(), ok("No results found."))
+        assertStage(LoopGuardStage.STEER, steer)
+        assertEquals(LoopGuardReason.USELESS_REPEAT, steer.reason)
+        assertTrue(steer.note.contains("returned nothing usable"))
+        // Ignoring the steer escalates like every other signal.
+        assertStage(LoopGuardStage.ANSWER_ONLY, round(guard, search(), ok("No results found.")))
+    }
+
+    @Test fun uselessRepeatSurvivesSoftProgressBetweenRepeats() {
+        val guard = LoopGuard()
+        assertStage(LoopGuardStage.NONE, round(guard, read("missing.md"), ok("ok")))
+        // A varied read with a new substantive result is soft progress and
+        // clears the epoch, but must not launder the useless repeat.
+        assertStage(LoopGuardStage.NONE, round(guard, read("other.md"), ok(fileBody)))
+        val steer = round(guard, read("missing.md"), ok("ok"))
+        assertStage(LoopGuardStage.STEER, steer)
+        assertEquals(LoopGuardReason.USELESS_REPEAT, steer.reason)
+    }
+
+    @Test fun hardProgressClearsUselessRepeatCount() {
+        val guard = LoopGuard()
+        assertStage(LoopGuardStage.NONE, round(guard, read("generated.md"), ok("")))
+        assertStage(LoopGuardStage.NONE, round(guard, call(
+            "write_file", "{\"path\":\"generated.md\",\"content\":\"hello\"}",
+        ), ok("Wrote generated.md")))
+        // State changed, so re-checking is legitimate and starts fresh.
+        assertStage(LoopGuardStage.NONE, round(guard, read("generated.md"), ok("")))
+        assertStage(LoopGuardStage.STEER, round(guard, read("generated.md"), ok("")))
+    }
+
+    @Test fun dedupePointerSuccessCountsAsUseless() {
+        val guard = LoopGuard()
+        val note = "Deduped: this exact read_file call already ran in this turn " +
+            "and no mutating call ran in between, so it was not re-run."
+        assertStage(LoopGuardStage.NONE, round(guard, read("notes.md"), ok(fileBody)))
+        assertStage(LoopGuardStage.NONE, round(guard, read("notes.md"), ok(note)))
+        val steer = round(guard, read("notes.md"), ok(note))
+        assertStage(LoopGuardStage.STEER, steer)
+        assertEquals(LoopGuardReason.USELESS_REPEAT, steer.reason)
+    }
+
     @Test fun pollingWithChangingResultsIsExempt() {
         val guard = LoopGuard()
         val outputs = listOf(

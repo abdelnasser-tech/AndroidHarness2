@@ -640,4 +640,65 @@ class FileToolsTest {
         assertNull(ImageTextReadGuard.sniffImageFormat(
             "RIFF....WAVE".toByteArray(Charsets.US_ASCII)))
     }
+
+    @Test
+    fun `file_info on missing path lists parent, suggests closest, names recovery`() = runBlocking {
+        // On device: file_info pass-diag/counts.py not_found x2, loop
+        // breaker, model kept retrying the bare error. One error must
+        // carry everything needed to recover.
+        file("pass-diag").mkdirs()
+        file("pass-diag/count.py").writeText("x\n")
+        file("pass-diag/report.md").writeText("y\n")
+        val message = runExpectingFailure(FileInfoTool(), "path" to "pass-diag/counts.py")
+        assertTrue(message, message.startsWith("Path does not exist: pass-diag/counts.py"))
+        assertTrue(message, message.contains("Closest matches in 'pass-diag/': pass-diag/count.py"))
+        assertTrue(message, message.contains("'pass-diag/' contains (2): count.py, report.md"))
+        assertTrue(message, message.contains("file_history with path \"pass-diag/counts.py\""))
+        assertTrue(message, message.contains("file_restore"))
+        assertTrue(message, message.contains("Do not retry the same path"))
+    }
+
+    @Test
+    fun `read and edit on missing path in missing directory name nearest ancestor`() = runBlocking {
+        file("src").mkdirs()
+        file("src/Main.kt").writeText("fun main() {}\n")
+        val read = runExpectingFailure(ReadFileTool(), "path" to "scr/Main.kt")
+        assertTrue(read, read.contains("Nearest existing ancestor is the workspace root; 'scr' is not in it"))
+        assertTrue(read, read.contains("Closest matches in the workspace root: src/"))
+        assertTrue(read, read.contains("file_history"))
+        val edit = runExpectingFailure(
+            EditFileTool(), "path" to "src/Mian.kt", "old_string" to "a", "new_string" to "b",
+        )
+        assertTrue(edit, edit.contains("Closest matches in 'src/': src/Main.kt"))
+        assertTrue(edit, edit.contains("file_restore"))
+    }
+
+    @Test
+    fun `missing path listing is capped and unrelated names are not suggested`() = runBlocking {
+        repeat(45) { file("f%02d.txt".format(it)).writeText("x") }
+        val message = runExpectingFailure(FileInfoTool(), "path" to "zzzzzz.py")
+        assertTrue(message, message.contains("contains (45):"))
+        assertTrue(message, message.contains("and 5 more"))
+        assertFalse(message, message.contains("Closest matches"))
+    }
+
+    @Test
+    fun `closestNames ranks case, prefix, and typos, rejects strangers`() {
+        assertEquals(
+            listOf("Counts.py", "count.py", "counts2.py"),
+            MissingPath.closestNames("counts.py", listOf("counts2.py", "count.py", "Counts.py", "unrelated.md")),
+        )
+        assertEquals(emptyList<String>(), MissingPath.closestNames("counts.py", listOf("report.md")))
+        assertEquals(1, MissingPath.editDistance("counts", "count"))
+        assertEquals(0, MissingPath.editDistance("same", "same"))
+    }
+
+    @Test
+    fun `edit on a directory says so instead of does not exist`() = runBlocking {
+        file("adir").mkdirs()
+        val message = runExpectingFailure(
+            EditFileTool(), "path" to "adir", "old_string" to "a", "new_string" to "b",
+        )
+        assertTrue(message, message.startsWith("Not a file: adir"))
+    }
 }

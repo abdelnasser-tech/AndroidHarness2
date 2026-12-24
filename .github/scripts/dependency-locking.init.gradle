@@ -5,8 +5,11 @@
 // the root build file enabling locking for normal builds. Enabling
 // lockAllConfigurations() in build.gradle.kts before the generated
 // lockfiles are committed would fail every build for missing lock
-// state, so activation stays here until the generated files land; then
-// move it into the root build file and delete this script.
+// state, so activation is gated in the root build file on the four
+// generated pin files being present (all-or-nothing). Do NOT delete
+// this script when committing the pins: this workflow still passes it
+// for regeneration, and it is harmless once locking is active.
+// Removing it requires updating the workflow in the same commit.
 //
 // Usage (generation, CI):
 //   ./gradlew -I .github/scripts/dependency-locking.init.gradle \

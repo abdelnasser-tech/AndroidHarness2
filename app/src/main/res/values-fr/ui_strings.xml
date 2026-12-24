@@ -1865,4 +1865,13 @@
     <string name="lms_unit_cores">"cœurs"</string>
     <string name="ui_cache_savings_this_turn">"Économies de cache pour ce tour : %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"Entrée totale estimée, y compris les éléments en cache, hors cache et les écritures en cache, à l'exclusion de la sortie."</string>
+    <string name="ui_loop_breaker_blocked">"%1$s bloqué après %2$d échecs identiques (%3$s). Il n'a pas été relancé."</string>
+    <string name="ui_loop_breaker_unknown_error">"erreur inconnue"</string>
+    <string name="ui_loop_breaker_retry_with_change">"Réessayer avec un changement"</string>
+    <string name="ui_loop_breaker_fix_not_found">"Vérifiez le chemin ou créez d'abord l'élément manquant."</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"Choisissez un chemin de fichier ou listez d'abord le dossier."</string>
+    <string name="ui_loop_breaker_fix_arguments">"Corrigez le nom de l'outil ou les arguments avant de réessayer."</string>
+    <string name="ui_loop_breaker_fix_image">"Utilisez l'image déjà dans le contexte ou lisez-la comme image."</string>
+    <string name="ui_loop_breaker_fix_binary">"Utilisez les infos du fichier ou un outil adapté au format."</string>
+    <string name="ui_loop_breaker_fix_generic">"Changez l'outil, les arguments ou l'état avant de réessayer."</string>
 </resources>

@@ -1863,4 +1863,13 @@
     <string name="lms_unit_cores">"Kerne"</string>
     <string name="ui_cache_savings_this_turn">"Cache-Einsparungen in dieser Runde: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"Geschätzte gesamte Eingabe einschließlich zwischengespeicherter, nicht zwischengespeicherter und Cache-Schreibvorgänge, ohne Ausgabe."</string>
+    <string name="ui_loop_breaker_blocked">"%1$s nach %2$d identischen Fehlern blockiert (%3$s). Es wurde nicht erneut ausgeführt."</string>
+    <string name="ui_loop_breaker_unknown_error">"unbekannter Fehler"</string>
+    <string name="ui_loop_breaker_retry_with_change">"Mit Änderung erneut versuchen"</string>
+    <string name="ui_loop_breaker_fix_not_found">"Prüfen Sie zuerst den Pfad oder erstellen Sie das fehlende Element."</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"Wählen Sie einen Dateipfad oder listen Sie zuerst das Verzeichnis auf."</string>
+    <string name="ui_loop_breaker_fix_arguments">"Korrigieren Sie vor dem erneuten Versuch den Toolnamen oder die Argumente."</string>
+    <string name="ui_loop_breaker_fix_image">"Verwenden Sie das Bild aus dem Kontext oder lesen Sie es als Bild."</string>
+    <string name="ui_loop_breaker_fix_binary">"Verwenden Sie stattdessen Dateiinfo oder ein formatspezifisches Tool."</string>
+    <string name="ui_loop_breaker_fix_generic">"Ändern Sie vor dem erneuten Versuch Tool, Argumente oder Zustand."</string>
 </resources>

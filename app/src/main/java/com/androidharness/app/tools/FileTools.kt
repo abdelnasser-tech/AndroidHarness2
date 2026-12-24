@@ -86,6 +86,143 @@ internal fun protectedPathFailure(path: String): ToolFailure? {
     )
 }
 
+/**
+ * Missing-path errors that let the model recover in ONE step. A bare
+ * "does not exist" made the model retry the identical call until the
+ * loop breaker fired (on device: file_info pass-diag/counts.py
+ * not_found x2, then loop breaker, model kept retrying). The error
+ * now carries the nearest existing ancestor's listing, the closest
+ * sibling names, and the file_history/file_restore route for a file
+ * deleted earlier in the chat — everything needed to pick the right
+ * path or recover the file without another probe call.
+ */
+internal object MissingPath {
+    private const val MAX_LISTED = 40
+    private const val MAX_SUGGESTIONS = 5
+
+    /** Levenshtein distance, capped early once it exceeds [cap]. */
+    internal fun editDistance(a: String, b: String, cap: Int = Int.MAX_VALUE): Int {
+        if (a == b) return 0
+        if (kotlin.math.abs(a.length - b.length) > cap) return cap + 1
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1)
+            cur[0] = i
+            var rowMin = cur[0]
+            for (j in 1..b.length) {
+                cur[j] = minOf(
+                    prev[j] + 1,
+                    cur[j - 1] + 1,
+                    prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1,
+                )
+                rowMin = minOf(rowMin, cur[j])
+            }
+            if (rowMin > cap) return cap + 1
+            prev = cur
+        }
+        return prev[b.length]
+    }
+
+    /**
+     * Closest sibling names for [leaf]: case-only differences first,
+     * then prefix/substring kin, then small edit distance. Names with
+     * no plausible relation are not suggested — the full listing is
+     * already in the error.
+     */
+    internal fun closestNames(leaf: String, siblings: List<String>): List<String> {
+        val lower = leaf.lowercase()
+        val stem = lower.substringBeforeLast('.', lower)
+        fun score(name: String): Int? {
+            val n = name.lowercase()
+            if (n == lower) return 0
+            if (n.startsWith(lower) || lower.startsWith(n)) return 1
+            val nStem = n.substringBeforeLast('.', n)
+            if (stem.isNotEmpty() && (nStem.startsWith(stem) || stem.startsWith(nStem))) return 2
+            if (lower in n || n in lower) return 3
+            val cap = maxOf(2, leaf.length / 3)
+            val d = editDistance(lower, n, cap)
+            return if (d <= cap) 3 + d else null
+        }
+        return siblings.mapNotNull { name -> score(name)?.let { name to it } }
+            .sortedWith(compareBy({ it.second }, { it.first.lowercase() }))
+            .take(MAX_SUGGESTIONS)
+            .map { it.first }
+    }
+
+    /**
+     * Build the failure for a missing [path]. [kind] is the leading
+     * noun ("File", "Path", "Directory", "Image file", "Source").
+     * [recoverable] adds the file_history/file_restore route (file
+     * reads/edits/info; not directory listing or delete/move source
+     * checks where restore is not the obvious next step — move keeps
+     * it, delete does not).
+     */
+    fun failure(
+        workspace: WorkspaceFs,
+        path: String,
+        kind: String = "Path",
+        recoverable: Boolean = true,
+    ): ToolFailure {
+        val segments = path.replace('\\', '/').split('/')
+            .filter { it.isNotEmpty() && it != "." }
+        // Nearest existing ancestor directory, walking up from the parent.
+        var ancestor: FsNode? = null
+        var ancestorRel = "."
+        var missingSegment: String? = null
+        for (depth in segments.size - 1 downTo 0) {
+            val rel = if (depth == 0) "." else segments.subList(0, depth).joinToString("/")
+            val node = runCatching { workspace.resolve(rel) }.getOrNull() ?: continue
+            if (runCatching { node.exists && node.isDirectory }.getOrDefault(false)) {
+                ancestor = node
+                ancestorRel = rel
+                missingSegment = segments.getOrNull(depth)
+                break
+            }
+        }
+        val sb = StringBuilder("$kind does not exist: $path")
+        val dir = ancestor
+        if (dir != null && missingSegment != null) {
+            val children = runCatching { dir.list() }.getOrDefault(emptyList())
+                .sortedWith(compareBy({ runCatching { !it.isDirectory }.getOrDefault(true) }, { it.name.lowercase() }))
+            val names = children.map { it.name }
+            val suggestions = closestNames(missingSegment, names)
+            val where = if (ancestorRel == ".") "the workspace root" else "'$ancestorRel/'"
+            if (ancestorRel != segments.dropLast(1).joinToString("/").ifEmpty { "." }) {
+                sb.append("\nNearest existing ancestor is $where; '$missingSegment' is not in it.")
+            }
+            if (suggestions.isNotEmpty()) {
+                sb.append("\nClosest matches in $where: ")
+                    .append(suggestions.joinToString(", ") { name ->
+                        val full = if (ancestorRel == ".") name else "$ancestorRel/$name"
+                        val isDir = children.firstOrNull { it.name == name }
+                            ?.let { runCatching { it.isDirectory }.getOrDefault(false) } == true
+                        if (isDir) "$full/" else full
+                    })
+            }
+            if (children.isEmpty()) {
+                sb.append("\n$where is empty.")
+            } else {
+                sb.append("\n$where contains (${children.size}): ")
+                sb.append(children.take(MAX_LISTED).joinToString(", ") { node ->
+                    node.name + if (runCatching { node.isDirectory }.getOrDefault(false)) "/" else ""
+                })
+                if (children.size > MAX_LISTED) sb.append(", … and ${children.size - MAX_LISTED} more")
+            }
+        }
+        sb.append("\nDo not retry the same path.")
+        if (recoverable) {
+            sb.append(
+                " If this file existed earlier in the chat it may have been deleted or moved: " +
+                    "call file_history with path \"$path\" to list saved versions, then file_restore to recover it. " +
+                    "Otherwise use a path from the listing above or create the file first.",
+            )
+        } else {
+            sb.append(" Use a path from the listing above.")
+        }
+        return ToolFailure(sb.toString())
+    }
+}
+
 class ListDirTool : Tool {
     override val name = "list_dir"
     override val description =
@@ -106,7 +243,7 @@ class ListDirTool : Tool {
             val path = args["path"]?.jsonPrimitive?.content ?: "."
             protectedPathFailure(path)?.let { throw it }
             val dir = ctx.workspace.resolve(path)
-            if (!dir.exists) throw ToolFailure("Directory does not exist: $path")
+            if (!dir.exists) throw MissingPath.failure(ctx.workspace, path, "Directory", recoverable = false)
             if (!dir.isDirectory) throw ToolFailure("Not a directory: $path")
 
             val entries = dir.list()
@@ -192,9 +329,9 @@ class ReadFileTool : Tool {
                     if (com.androidharness.app.workspace.isNameTooLong(null, path)) {
                         throw ToolFailure(com.androidharness.app.workspace.longFilenameGuidance(path))
                     }
-                    throw ToolFailure("File does not exist: $path")
+                    throw MissingPath.failure(ctx.workspace, path, "File")
                 }
-                if (!file.isFile) throw ToolFailure("Not a file: $path")
+                if (!file.isFile) throw ToolFailure("Not a file: $path (it is a ${file.fileType}; use list_dir for a directory)")
                 if (ImageTextReadGuard.isImagePath(path)) {
                     throw ToolFailure(ImageTextReadGuard.failure(path))
                 }
@@ -453,7 +590,7 @@ class FileInfoTool : Tool {
                     if (com.androidharness.app.workspace.isNameTooLong(null, path)) {
                         throw ToolFailure(com.androidharness.app.workspace.longFilenameGuidance(path))
                     }
-                    throw ToolFailure("Path does not exist: $path")
+                    throw MissingPath.failure(ctx.workspace, path, "Path")
                 }
                 val sb = StringBuilder()
                 sb.append("path: ").append(path).append('\n')
@@ -639,7 +776,8 @@ class EditFileTool : Tool {
             // Same secret-path rule as write_file: edit was a bypass.
             SecretPathGuard.failure(path, ctx.workspace.shellRoot?.absolutePath)?.let { throw it }
             val file = ctx.workspace.resolve(path)
-            if (!file.exists || !file.isFile) throw ToolFailure("File does not exist: $path")
+            if (!file.exists) throw MissingPath.failure(ctx.workspace, path, "File")
+            if (!file.isFile) throw ToolFailure("Not a file: $path (it is a ${file.fileType}; edit_file needs a file)")
 
             when (val r = FuzzyEdit.replace(file.readUtf8ForEdit(), old, new, replaceAll)) {
                 is FuzzyEdit.Result.Ok -> {
@@ -706,7 +844,7 @@ class SearchFilesTool : Tool {
             val matches = mutableListOf<String>()
             val nodes = if (recursive) ctx.workspace.walk(path) else {
                 val root = ctx.workspace.resolve(path)
-                if (!root.exists) throw ToolFailure("Path does not exist: $path")
+                if (!root.exists) throw MissingPath.failure(ctx.workspace, path, "Path", recoverable = false)
                 if (root.isDirectory) root.list().asSequence() else sequenceOf(root)
             }
             nodes.forEach { node ->
@@ -1139,7 +1277,7 @@ class ReadImageTool(
             } else {
                 ctx.workspace.resolve(path)
             }
-            if (!node.exists) throw ToolFailure("Image file does not exist: $path")
+            if (!node.exists) throw MissingPath.failure(ctx.workspace, path, "Image file")
             if (!node.isFile) throw ToolFailure("Not a file: $path")
 
             val ext = node.name.substringAfterLast('.', "").lowercase()

@@ -68,6 +68,10 @@ jobs:
 
       # Verification metadata must cover every artifact a real build
       # resolves, so generate it from actual assemble/test runs.
+      # assembleDebugAndroidTest is included because device-smoke runs
+      # connectedDebugAndroidTest: without it, androidTest artifacts
+      # would fail checksum verification the moment pins are committed,
+      # even though PR/release builds stayed green.
       # assembleRelease would fail without the production keystore by
       # design, so use the same unsigned-release init script as the
       # release workflow; it resolves the identical release graph.
@@ -76,7 +80,8 @@ jobs:
           ./gradlew --write-verification-metadata sha256
           -I .github/scripts/unsigned-release.init.gradle
           :app:assembleDebug :app:assembleUnsignedRelease
-          :app:testDebugUnitTest --no-daemon --stacktrace
+          :app:testDebugUnitTest :app:assembleDebugAndroidTest
+          --no-daemon --stacktrace
 
       - name: Generate verification metadata (play distribution)
         run: >-

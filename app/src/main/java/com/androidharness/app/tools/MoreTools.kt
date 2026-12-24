@@ -88,7 +88,7 @@ class DeleteFileTool : Tool {
                     "Refusing to delete the workspace root. Delete the contents individually if that is intended.",
                 )
             }
-            if (!node.exists) throw ToolFailure("Path does not exist: $path")
+            if (!node.exists) throw MissingPath.failure(ctx.workspace, path, "Path", recoverable = false)
             (node as? com.androidharness.app.workspace.FileFsNode)?.let { local ->
                 protectedDeleteReason(local.file, ctx.workspace.shellRoot)?.let { throw ToolFailure("Refusing to delete $path: $it") }
             }
@@ -163,7 +163,7 @@ class MoveFileTool : Tool {
                     if (com.androidharness.app.workspace.isNameTooLong(null, source)) {
                         throw ToolFailure(com.androidharness.app.workspace.longFilenameGuidance(source))
                     }
-                    throw ToolFailure("Source does not exist: $source")
+                    throw MissingPath.failure(ctx.workspace, source, "Source")
                 }
                 if (com.androidharness.app.workspace.isNameTooLong(null, destination)) {
                     throw ToolFailure(com.androidharness.app.workspace.longFilenameGuidance(destination))

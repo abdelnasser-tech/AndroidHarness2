@@ -60,7 +60,12 @@ val dependencyPinFiles = listOf(
     "local_gpu/gradle.lockfile",
     "gradle/verification-metadata.xml",
 )
-val presentPinFiles = dependencyPinFiles.filter { file(it).isFile }
+// Non-empty required: a truncated/empty committed pin file must count
+// as missing and trip the partial-set failure below, not activate
+// locking against empty lock state with a confusing resolution error.
+val presentPinFiles = dependencyPinFiles.filter {
+    file(it).isFile && file(it).length() > 0
+}
 when {
     presentPinFiles.isEmpty() -> Unit // pins not landed yet; see above
     presentPinFiles.size == dependencyPinFiles.size -> allprojects {

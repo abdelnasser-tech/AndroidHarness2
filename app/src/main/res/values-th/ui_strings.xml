@@ -1861,4 +1861,13 @@
     <string name="lms_unit_cores">"คอร์"</string>
     <string name="ui_cache_savings_this_turn">"การประหยัดแคชในรอบนี้: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"อินพุตทั้งหมดโดยประมาณ รวมที่แคชแล้ว ไม่ได้แคช และการเขียนแคช ไม่รวมเอาต์พุต"</string>
+    <string name="ui_loop_breaker_blocked">"%1$s ถูกบล็อกหลังจากล้มเหลวเหมือนเดิม %2$d ครั้ง (%3$s) ไม่ได้เรียกใช้อีก"</string>
+    <string name="ui_loop_breaker_unknown_error">"ข้อผิดพลาดที่ไม่ทราบ"</string>
+    <string name="ui_loop_breaker_retry_with_change">"ลองอีกครั้งพร้อมการเปลี่ยนแปลง"</string>
+    <string name="ui_loop_breaker_fix_not_found">"ตรวจสอบเส้นทางหรือสร้างรายการที่หายไปก่อน"</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"เลือกเส้นทางไฟล์ หรือแสดงรายการไดเรกทอรีก่อน"</string>
+    <string name="ui_loop_breaker_fix_arguments">"แก้ไขชื่อเครื่องมือหรืออาร์กิวเมนต์ก่อนลองอีกครั้ง"</string>
+    <string name="ui_loop_breaker_fix_image">"ใช้รูปภาพที่มีในบริบท หรืออ่านเป็นรูปภาพ"</string>
+    <string name="ui_loop_breaker_fix_binary">"ใช้ข้อมูลไฟล์หรือเครื่องมือเฉพาะรูปแบบแทน"</string>
+    <string name="ui_loop_breaker_fix_generic">"เปลี่ยนเครื่องมือ อาร์กิวเมนต์ หรือสถานะก่อนลองอีกครั้ง"</string>
 </resources>

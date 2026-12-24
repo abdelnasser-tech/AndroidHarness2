@@ -1863,4 +1863,13 @@
     <string name="lms_unit_cores">"கோர்கள்"</string>
     <string name="ui_cache_savings_this_turn">"இந்த முறை கேச் சேமிப்பு: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"கேச் செய்யப்பட்ட, கேச் செய்யப்படாத மற்றும் கேச் எழுத்துகள் உட்பட மதிப்பிடப்பட்ட மொத்த உள்ளீடு, வெளியீடு தவிர."</string>
+    <string name="ui_loop_breaker_blocked">"%2$d ஒரே மாதிரியான தோல்விகளுக்குப் பிறகு %1$s தடுக்கப்பட்டது (%3$s). மீண்டும் இயக்கப்படவில்லை."</string>
+    <string name="ui_loop_breaker_unknown_error">"தெரியாத பிழை"</string>
+    <string name="ui_loop_breaker_retry_with_change">"மாற்றத்துடன் மீண்டும் முயற்சி"</string>
+    <string name="ui_loop_breaker_fix_not_found">"முதலில் பாதையைச் சரிபார்க்கவும் அல்லது காணாமல் போன உருப்படியை உருவாக்கவும்."</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"கோப்பு பாதையைத் தேர்ந்தெடுக்கவும், அல்லது முதலில் கோப்பகத்தைப் பட்டியலிடவும்."</string>
+    <string name="ui_loop_breaker_fix_arguments">"மீண்டும் முயற்சிப்பதற்கு முன் கருவி பெயர் அல்லது வாதங்களைச் சரிசெய்யவும்."</string>
+    <string name="ui_loop_breaker_fix_image">"சூழலில் உள்ள படத்தைப் பயன்படுத்தவும், அல்லது படமாகப் படிக்கவும்."</string>
+    <string name="ui_loop_breaker_fix_binary">"கோப்புத் தகவல் அல்லது வடிவ-குறிப்பிட்ட கருவியைப் பயன்படுத்தவும்."</string>
+    <string name="ui_loop_breaker_fix_generic">"மீண்டும் முயற்சிப்பதற்கு முன் கருவி, வாதங்கள் அல்லது நிலையை மாற்றவும்."</string>
 </resources>

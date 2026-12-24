@@ -1861,4 +1861,13 @@
     <string name="lms_unit_cores">"teras"</string>
     <string name="ui_cache_savings_this_turn">"Penjimatan cache pusingan ini: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"Anggaran jumlah input termasuk yang dicache, tidak dicache dan penulisan cache, tidak termasuk output."</string>
+    <string name="ui_loop_breaker_blocked">"%1$s disekat selepas %2$d kegagalan yang sama (%3$s). Ia tidak dijalankan semula."</string>
+    <string name="ui_loop_breaker_unknown_error">"ralat tidak diketahui"</string>
+    <string name="ui_loop_breaker_retry_with_change">"Cuba lagi dengan perubahan"</string>
+    <string name="ui_loop_breaker_fix_not_found">"Sahkan laluan atau cipta item yang hilang dahulu."</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"Pilih laluan fail, atau senaraikan direktori dahulu."</string>
+    <string name="ui_loop_breaker_fix_arguments">"Betulkan nama alat atau argumen sebelum mencuba lagi."</string>
+    <string name="ui_loop_breaker_fix_image">"Gunakan imej yang sudah dalam konteks, atau baca sebagai imej."</string>
+    <string name="ui_loop_breaker_fix_binary">"Gunakan maklumat fail atau alat khusus format."</string>
+    <string name="ui_loop_breaker_fix_generic">"Tukar alat, argumen atau keadaan sebelum mencuba lagi."</string>
 </resources>

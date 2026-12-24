@@ -108,7 +108,7 @@ class HarnessTailCommitterExtractionTest {
             suppliedMemoriesIn = suppliedIn,
         ) { events += it }
         val expected = "A\n\n# Loop guard\nnote" +
-            " Give the substantive final answer now from evidence already gathered, leading with the outcome, findings, changes, and verification, and state what remains unverified. Task list status is at most one short trailing line; never status only. Do not call tools other than a final todo_write to close the task list silently; any other tool call this round will stop the turn." +
+            " Task list status is at most one short trailing line, never status only; any other tool call this round will stop the turn." +
             "PN"
         assertEquals(expected, tail.text)
         assertEquals(Role.USER, tail.message?.role)

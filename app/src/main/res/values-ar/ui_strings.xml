@@ -1871,4 +1871,13 @@
     <string name="lms_unit_cores">"أنوية"</string>
     <string name="ui_cache_savings_this_turn">"توفير ذاكرة التخزين المؤقت في هذه الجولة: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"إجمالي الإدخال المقدر شاملاً المخزن مؤقتاً وغير المخزن مؤقتاً وكتابات ذاكرة التخزين المؤقت، باستثناء الإخراج."</string>
+    <string name="ui_loop_breaker_blocked">"تم حظر %1$s بعد %2$d من حالات الفشل المتطابقة (%3$s). لم يتم تشغيله مرة أخرى."</string>
+    <string name="ui_loop_breaker_unknown_error">"خطأ غير معروف"</string>
+    <string name="ui_loop_breaker_retry_with_change">"إعادة المحاولة مع تغيير"</string>
+    <string name="ui_loop_breaker_fix_not_found">"تحقق من المسار أو أنشئ العنصر المفقود أولاً."</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"اختر مسار ملف، أو اعرض الدليل أولاً."</string>
+    <string name="ui_loop_breaker_fix_arguments">"أصلح اسم الأداة أو الوسائط قبل إعادة المحاولة."</string>
+    <string name="ui_loop_breaker_fix_image">"استخدم الصورة الموجودة في السياق، أو اقرأها كصورة."</string>
+    <string name="ui_loop_breaker_fix_binary">"استخدم معلومات الملف أو أداة خاصة بالتنسيق بدلاً من ذلك."</string>
+    <string name="ui_loop_breaker_fix_generic">"غيّر الأداة أو الوسائط أو الحالة قبل إعادة المحاولة."</string>
 </resources>

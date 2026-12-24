@@ -45,11 +45,29 @@ internal object ReadOnlyToolCallPolicy {
         return "${call.name}:$normalized"
     }
 
-    private fun canonical(element: JsonElement): String = when (element) {
+    // Trivially-different retries must not evade dedupe/loop-breaker:
+    // 1 vs 1.0 vs 1e0, and path spellings ./x vs x vs x//y, are the same call.
+    private val pathKeys = setOf("path", "file_path", "dir", "directory", "cwd", "filePath")
+
+    private fun canonical(element: JsonElement, key: String? = null): String = when (element) {
         is JsonObject -> element.entries.sortedBy { it.key }
-            .joinToString(",", "{", "}") { "${JsonPrimitive(it.key)}:${canonical(it.value)}" }
-        is JsonArray -> element.joinToString(",", "[", "]") { canonical(it) }
+            .joinToString(",", "{", "}") { "${JsonPrimitive(it.key)}:${canonical(it.value, it.key)}" }
+        is JsonArray -> element.joinToString(",", "[", "]") { canonical(it, key) }
+        is JsonPrimitive -> when {
+            element.isString -> JsonPrimitive(
+                if (key in pathKeys) normalizePath(element.content) else element.content).toString()
+            else -> runCatching {
+                java.math.BigDecimal(element.content).stripTrailingZeros().toPlainString()
+            }.getOrDefault(element.content)
+        }
         else -> element.toString()
+    }
+
+    private fun normalizePath(raw: String): String {
+        var path = raw.trim().replace(Regex("/+"), "/")
+        while (path.startsWith("./")) path = path.removePrefix("./")
+        if (path.length > 1) path = path.trimEnd('/')
+        return path
     }
 
     fun eligible(call: ToolCallData, toolReadOnly: Boolean?): Boolean {
@@ -212,8 +230,12 @@ internal class TurnToolCallCache {
     }
 
     companion object {
+        // No count in the >=3 text: this note lands in history, so a
+        // rising count made every repeated refusal different bytes
+        // that stay in the prefix (and compaction) forever. Frozen
+        // wording keeps repeat refusals byte-identical.
         fun repeatNote(toolName: String, count: Int): String = if (count >= 3)
-            "Loop guard: this exact $toolName call has now been requested $count times in this turn. " +
+            "Loop guard: this exact $toolName call has now been requested repeatedly in this turn. " +
                 "It was not re-run. The first result above is unchanged because no mutating call ran in between. " +
                 "Stop repeating it. Use that result, batch different reads into one round, or change the inputs."
         else
