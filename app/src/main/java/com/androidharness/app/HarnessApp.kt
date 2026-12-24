@@ -18,7 +18,6 @@ import com.androidharness.app.data.SessionRepository
 import com.androidharness.app.data.SettingsRepository
 import com.androidharness.app.data.db.AppDatabase
 import com.androidharness.app.llm.ProviderFactory
-import com.androidharness.app.llm.effectiveApiKey
 import com.androidharness.app.tools.ToolRegistry
 import com.androidharness.app.workspace.WorkspaceManager
 import kotlinx.coroutines.CancellationException
@@ -365,7 +364,7 @@ class AppContainer(val appContext: Context) {
         return id
     }
 
-    private suspend fun canRecallChat(from: String?, target: String): Boolean {
+    internal suspend fun canRecallChat(from: String?, target: String): Boolean {
         val source = from?.let { sessions.session(it) } ?: return false
         val destination = sessions.session(target) ?: return false
         val config = com.androidharness.app.data.ConversationConfig.decode(source.conversationJson)
@@ -384,7 +383,7 @@ class AppContainer(val appContext: Context) {
 
     val todoStore = TodoStore(java.io.File(appContext.filesDir, "todos"))
     val repoMap = com.androidharness.app.repomap.RepoMapCache()
-    private val fetchClient = OkHttpClient()
+    internal val fetchClient = OkHttpClient()
     val linuxEnv =
         com.androidharness.app.data.env.LinuxEnvironmentManager(appContext) { keys.githubToken() }
     val wirelessAdb = com.androidharness.app.data.env.adb.WirelessAdbManager(appContext)
@@ -436,7 +435,7 @@ class AppContainer(val appContext: Context) {
 
     @Volatile
     private var projectSkillsDir: java.io.File? = null
-    private val disabledSkills = AtomicReference<Set<String>>(emptySet())
+    internal val disabledSkills = AtomicReference<Set<String>>(emptySet())
     private val webSearchProvider = AtomicReference("keyless")
     private val disabledSearchProviders = AtomicReference<Set<String>>(emptySet())
     private val searchKeyMigrated = AtomicBoolean(false)
@@ -483,7 +482,7 @@ class AppContainer(val appContext: Context) {
     private suspend fun resolveSearchApiConfig(): com.androidharness.app.tools.SearchApiConfig? =
         resolveSearchSetup().let { it.config("tavily") ?: it.apis.firstOrNull() }
 
-    private val cavemanSettings = AtomicReference(com.androidharness.app.data.AppSettings())
+    internal val cavemanSettings = AtomicReference(com.androidharness.app.data.AppSettings())
     val skills = com.androidharness.app.skills.SkillStore(
         bundled = com.androidharness.app.skills.SkillAssets.load(appContext.assets),
         userDir = java.io.File(appContext.filesDir, "skills").apply { mkdirs() },
@@ -536,96 +535,10 @@ class AppContainer(val appContext: Context) {
     val mcp = com.androidharness.app.tools.mcp.McpManager(appContext, linuxEnv, keys, codeGraph, configuration, jadx, jadxEnabled = { jadxMcpEnabled.get() })
     val github = com.androidharness.app.github.GitHubAuth(BuildConfig.GITHUB_CLIENT_ID,
         keys::githubCredential, keys::putGitHubCredential, { refreshGitHubAuth() })
-    fun routedProvider(): com.androidharness.app.llm.LlmProvider =
-        com.androidharness.app.llm.FallbackProvider(
-                factory = ProviderFactory::create,
-                resolve = { target ->
-                    // A configured fallback target is explicit user consent.
-                    // Do not silently disqualify it when the live catalog is
-                    // stale, unloaded, filtered, or temporarily missing it.
-                    providers.providers.first().firstOrNull { it.id == target.providerId && it.enabled }
-                        ?.copy(model = target.model)
-                },
-                keyFor = { config ->
-                    if (config.id == com.androidharness.app.llm.HarnessProvider.ID) providers.harnessApiKey()
-                    else {
-                        val live = providers.providers.first().firstOrNull { it.id == config.id }
-                        if (live == null || live.baseUrl.trimEnd('/') != config.baseUrl.trimEnd('/') || live.type != config.type) ""
-                        else config.effectiveApiKey(providers.apiKey(config.id))
-                    }
-                },
-                destination = { config ->
-                    if (config.id == com.androidharness.app.llm.HarnessProvider.ID)
-                        com.androidharness.app.llm.HarnessProvider.pool[config.model]?.baseUrl ?: config.baseUrl
-                    else config.baseUrl
-                },
-                currentStallTimeoutMs = {
-                    com.androidharness.app.agent.StreamRetrier.stallTimeoutMs(settings.settings.first().streamStallTimeoutSeconds)
-                },
-        )
+    /** Delegates to [buildRoutedProvider] in EngineWiring.kt. */
+    fun routedProvider(): com.androidharness.app.llm.LlmProvider = buildRoutedProvider()
 
-    val engine: AgentEngine = AgentEngine(
-        providerFactory = { routedProvider() },
-        registry = registry,
-        checkpointer = checkpoints,
-        imageStore = images,
-        linuxEnv = linuxEnv,
-        shizuku = shizuku,
-        skills = skills,
-        resolveConfiguration = { configuration.load(it) },
-        pluginHooks = pluginHooks,
-        markBufferedToolCalls = { settings.markBufferedToolCalls(it) },
-        markFileBlocksDeclined = { settings.markFileBlocksDeclined(it) },
-        learnContextLimit = { key, tokens -> settings.learnContextLimit(key, tokens) },
-        learnedCharsPerToken = { settings.settings.first().learnedCharsPerToken },
-        learnCharsPerToken = { key, ratio -> settings.learnCharsPerToken(key, ratio) },
-        functionalProviders = { providers.providers.first() },
-        functionalApiKey = { providers.apiKey(it) },
-        worldBookFallbacks = {
-            com.androidharness.app.data.WorldBook.fallbacks(
-                workspace.appPrivateRoot, java.io.File(appContext.filesDir, "skills"),
-                workspace.sharedFolder,
-                java.io.File(workspace.sharedFolder.parentFile, "AndroidHarness"))
-        },
-        todoStore = todoStore,
-        repoMap = repoMap,
-        cavemanSettings = { settings.settings.first().also { cavemanSettings.set(it); disabledSkills.set(it.disabledSkills) } },
-        configuredSubagent = {
-            com.androidharness.app.agent.SubagentConfiguration.configured(
-                settings.settings.first(), providers.providers.first(), providers::apiKey,
-            )?.let { connection ->
-                com.androidharness.app.agent.SubagentConnection(
-                    providers.resolveHarnessConfig(connection.config), connection.apiKey,
-                )
-            }
-        },
-        prepareGitHub = { github.refreshIfNeeded() },
-        deviceAccess = deviceAccess,
-        universalMemory = memory,
-        chatOnlyTools = listOf(com.androidharness.app.tools.ReadChatTextTool(sessions::messages),
-            com.androidharness.app.tools.ReadScreenTool(),
-            com.androidharness.app.tools.ViewChatImageTool(images),
-            com.androidharness.app.tools.BrowserReadTool(browser),
-            com.androidharness.app.tools.SearchChatsTool { query, fuzzy, limit, offset ->
-                sessions.searchRecallMessages(query, fuzzy, limit, offset)
-            }.apply { canAccess = ::canRecallChat },
-            com.androidharness.app.tools.RecentChatsTool(sessions.sessions).apply { canAccess = ::canRecallChat },
-            com.androidharness.app.tools.ReadChatSnippetTool(sessions::messages, sessions::session).apply { canAccess = ::canRecallChat },
-            com.androidharness.app.tools.OfferCodeHandoffTool(),
-            com.androidharness.app.tools.GitHubApiTool(fetchClient) { github.accessToken() },
-            com.androidharness.app.tools.GitHubSearchTool(fetchClient) { github.accessToken() },
-            com.androidharness.app.tools.GitHubFileTool(fetchClient) { github.accessToken() }) +
-            // Resolved on each call: the manager is declared below.
-            com.androidharness.app.tools.ReminderTools.all({ reminders }, { clockAlarms }),
-        remindersEnabled = { settings.settings.first().chatRemindersEnabled },
-        imageText = imageText,
-        imageTextEnabled = { settings.settings.first().readImageText },
-        // No-backup storage: snapshots hold prompt text, and a restored
-        // chat on a new device rebuilds them once instead of importing
-        // another device's frozen bytes.
-        prefixSnapshotDir = java.io.File(appContext.noBackupFilesDir, "prefix-snapshots"),
-        keepalivePrefixDir = java.io.File(appContext.noBackupFilesDir, "keepalive-prefix"),
-    )
+    val engine: AgentEngine = buildEngine()
     val runManager = com.androidharness.app.agent.RunManager(
         context = appContext,
         engine = engine,
