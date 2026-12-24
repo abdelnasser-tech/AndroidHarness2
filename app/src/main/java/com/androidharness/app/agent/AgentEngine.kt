@@ -734,6 +734,7 @@ class AgentEngine(
         var choiceGuardUsed = false
         var latestInputGuardUsed = false
         val guardState = SelfAwarenessGuard.TurnState()
+        val askQualityTracker = AskUserQualityGuard.TurnTracker()
         var researchNudges = 0
         var imageNudges = 0
         var imageReminders = 0
@@ -1582,6 +1583,7 @@ class AgentEngine(
                     executeCalls(calls, results, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
                         sessionId, turnId, mode, requestOptions, config, apiKey, roundRegistry, resolveSubagentModel, subagentRuns,
                         blockedTools = effectiveBlockedTools,
+                        askQualityTracker = askQualityTracker,
                         emit = { emit(it) },
                         // Side questions see each finished result while the rest still run.
                         publishResults = { publishSide(working + calls.mapNotNull { call -> results[call.id]?.let { toolMessage(call, it) } }) },
@@ -2847,6 +2849,7 @@ class AgentEngine(
         resolveSubagentModel: (suspend (String) -> SubagentModelResolution)?,
         subagentRuns: SubagentRuns?,
         blockedTools: Map<String, String> = emptyMap(),
+        askQualityTracker: AskUserQualityGuard.TurnTracker = AskUserQualityGuard.TurnTracker(),
         emit: suspend (AgentEvent) -> Unit,
         publishResults: () -> Unit,
     ) {
@@ -2917,6 +2920,7 @@ class AgentEngine(
                                 call, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
                                 sessionId, turnId, mode, requestOptions, config, apiKey,
                                 roundRegistry, resolveSubagentModel, serialEmit,
+                                askQualityTracker = askQualityTracker,
                             )
                             // Finished at execution completion, not batch
                             // commit: a fast local tool must not linger as
@@ -2934,6 +2938,7 @@ class AgentEngine(
                     first, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
                     sessionId, turnId, mode, requestOptions, config, apiKey,
                     roundRegistry, resolveSubagentModel, emit,
+                    askQualityTracker = askQualityTracker,
                 )
                 results[first.id] = result
                 emit(AgentEvent.ToolFinished(first.id, result))
@@ -3198,6 +3203,7 @@ class AgentEngine(
         resolveSubagentModel: (suspend (String) -> SubagentModelResolution)?,
         emitEvent: suspend (AgentEvent) -> Unit,
         skillScope: String = sessionId,
+        askQualityTracker: AskUserQualityGuard.TurnTracker = AskUserQualityGuard.TurnTracker(),
     ): ToolResult {
         val signature = ReadOnlyToolCallPolicy.signature(call)
         suspend fun emitResult(result: ToolResult) {
@@ -3249,6 +3255,7 @@ class AgentEngine(
             val result = executeWithPermission(
                 call, mode, sessionAllowedTools, workspace, sessionId, turnId, agentMode,
                 requestOptions, config, apiKey, registry, resolveSubagentModel, emitEvent,
+                askQualityTracker = askQualityTracker,
             )
             val loopState = deterministicFailures.record(signature, result)
             if (loopState != null) {
@@ -3479,6 +3486,7 @@ class AgentEngine(
         resolveSubagentModel: (suspend (String) -> SubagentModelResolution)?,
         emitEvent: suspend (AgentEvent) -> Unit,
         subagentRuns: SubagentRuns? = null,
+        askQualityTracker: AskUserQualityGuard.TurnTracker = AskUserQualityGuard.TurnTracker(),
     ): ToolResult {
         kotlin.coroutines.coroutineContext[TaskBudget]?.check()
         val runConfig = kotlin.coroutines.coroutineContext[com.androidharness.app.config.ConfigRunContext]
@@ -3497,6 +3505,7 @@ class AgentEngine(
             call, mode, sessionAllowedTools, workspace, sessionId, turnId, agentMode,
             requestOptions, config, apiKey, registry, resolveSubagentModel, emitEvent,
             subagentRuns = subagentRuns, hookAsk = before?.ask, hookAllow = before?.allow == true,
+            askQualityTracker = askQualityTracker,
         )).let { result -> result.copy(output = runConfig?.redact(result.output) ?: result.output) }.let { result ->
             // Leading with the tool name keeps this out of the unchanged-retry cache.
             val hint = if (result.ok) null else registry.get(call.name)?.let { emptyArgumentsHint(call.name, call.argumentsJson, it.parametersSchema) }
@@ -3572,6 +3581,7 @@ class AgentEngine(
         hookAsk: String? = null,
         /** A PreToolUse hook approved the call, so the usual approval prompt is skipped. */
         hookAllow: Boolean = false,
+        askQualityTracker: AskUserQualityGuard.TurnTracker = AskUserQualityGuard.TurnTracker(),
     ): ToolResult {
         val tool = registry.get(call.name)
             ?: return ToolResult(false,
@@ -3726,6 +3736,17 @@ class AgentEngine(
                         ).containsMatchIn(rawQuestion)
                     ) multiSelect = true
                 }
+            }
+            // Quality gate: a heading question with report-paragraph
+            // options is a rubber-stamp dump, not a choice (device
+            // 4.1-78). Reject as a tool error so the model reports in
+            // text or re-asks concisely in the same turn. Synthetic
+            // BoundedChoiceGuard cards (ask-user-<turn>-<round>) already
+            // required an explicit choose cue and stay exempt.
+            if (!call.id.startsWith("ask-user-")) {
+                val quality = AskUserQualityGuard.rejection(questionText, richOptions)
+                val repeat = askQualityTracker.checkAndRecord(questionText, richOptions)
+                (quality ?: repeat)?.let { return ToolResult(false, it) }
             }
             val shownRich = richOptions.take(8)
             val shown = shownRich.map { it.label }

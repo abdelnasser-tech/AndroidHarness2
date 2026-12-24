@@ -146,6 +146,129 @@ internal object AskUserOptions {
 
 
 /**
+ * Quality gate for model-called ask_user. The card is for a real bounded
+ * decision, not a report or approval dump: a heading as the question with
+ * multi-sentence report paragraphs as options (device, 4.1-78) preselects
+ * the recommended paragraph and auto-continues, so the user is asked to
+ * rubber-stamp work already done. Rejecting returns a tool error the model
+ * can act on in the same turn: report in text and continue, or re-ask a
+ * concise choice. Harness-synthetic BoundedChoiceGuard cards are exempt at
+ * the call site; they already required an explicit choose cue.
+ */
+internal object AskUserQualityGuard {
+    const val MAX_QUESTION_CHARS = 320
+    const val MAX_LABEL_CHARS = 90
+    const val MAX_LABEL_WORDS = 14
+    const val MAX_DESCRIPTION_CHARS = 240
+    const val MAX_DESCRIPTION_WORDS = 40
+    const val MAX_OPTION_CHARS = 300
+    const val MAX_TOTAL_CHARS = 1200
+
+    private val questionCue = Regex(
+        """(?i)(\?|\b(choose|select|pick|which|should|shall|approve|confirm|proceed|continue|prefer)\b|\b(do|would) you\b|want me to|ok to|may i)""",
+    )
+
+    private fun words(text: String): Int =
+        text.trim().split(Regex("""\s+""")).count { it.isNotBlank() }
+
+    private fun sentences(text: String): Int =
+        text.split(Regex("""[.!?]+""")).count { it.isNotBlank() }
+
+    /** Rejection reasons, empty when the card is a real concise choice. */
+    fun problems(question: String, options: List<AskUserOption>): List<String> {
+        val out = mutableListOf<String>()
+        val q = question.trim()
+        if (q.length > MAX_QUESTION_CHARS) {
+            out += "question is ${q.length} chars (max $MAX_QUESTION_CHARS)"
+        }
+        if (!questionCue.containsMatchIn(q)) {
+            out += "question is a heading/report label, not a question or choice prompt"
+        }
+        options.forEachIndexed { index, option ->
+            val label = option.label.trim()
+            val description = option.description?.trim().orEmpty()
+            if (label.length > MAX_LABEL_CHARS || words(label) > MAX_LABEL_WORDS) {
+                out += "option ${index + 1} label is a paragraph, not a short label"
+            }
+            if (description.length > MAX_DESCRIPTION_CHARS ||
+                words(description) > MAX_DESCRIPTION_WORDS ||
+                sentences(description) > 2
+            ) {
+                out += "option ${index + 1} description is a multi-sentence report paragraph"
+            }
+            if (label.length + description.length > MAX_OPTION_CHARS) {
+                out += "option ${index + 1} is too long for a card row"
+            }
+        }
+        val total = options.sumOf { it.label.length + (it.description?.length ?: 0) }
+        if (total > MAX_TOTAL_CHARS) out += "options total $total chars (max $MAX_TOTAL_CHARS)"
+        return out
+    }
+
+
+    /**
+     * Same-turn repeat detection. The device loop re-asked the same
+     * report card reworded ("**Worldbook items in this turn**" then
+     * "**Worldbook items in this turn, each addressed**", options gaining
+     * "acknowledged"), so trimming paragraphs under the caps must not
+     * launder a repeat. A near-duplicate of any earlier ask this turn —
+     * shown or rejected — is rejected; a genuinely different decision
+     * with different labels passes.
+     */
+    class TurnTracker {
+        private data class Seen(val questionTokens: Set<String>, val labelTokens: Set<String>)
+        private val seen = mutableListOf<Seen>()
+
+        private fun tokens(text: String): Set<String> = text.lowercase()
+            .split(Regex("""[^a-z0-9]+"""))
+            .filter { it.length > 2 && it !in STOPWORDS }
+            .toSet()
+
+        private fun jaccard(a: Set<String>, b: Set<String>): Double {
+            if (a.isEmpty() || b.isEmpty()) return 0.0
+            return a.intersect(b).size.toDouble() / a.union(b).size
+        }
+
+        /** Repeat rejection for this ask, recording it either way. */
+        fun checkAndRecord(question: String, options: List<AskUserOption>): String? {
+            val current = Seen(
+                tokens(question),
+                options.flatMap { tokens(it.label) }.toSet(),
+            )
+            val repeat = seen.any { prior ->
+                jaccard(current.questionTokens, prior.questionTokens) >= 0.5 ||
+                    jaccard(current.labelTokens, prior.labelTokens) >= 0.4
+            }
+            seen += current
+            if (!repeat) return null
+            return "ask_user rejected: near-duplicate of a question already asked this turn. " +
+                "Do not re-ask or reword the same card. If the user already answered or " +
+                "auto-continue chose, act on that answer; if it was a report, put it in " +
+                "your text reply and continue. Only call ask_user again for a genuinely " +
+                "different decision with different options."
+        }
+
+        private companion object {
+            val STOPWORDS = setOf(
+                "the", "and", "for", "with", "this", "that", "each", "acknowledged",
+                "addressed", "option", "options", "question", "user",
+            )
+        }
+    }
+
+    fun rejection(question: String, options: List<AskUserOption>): String? {
+        val found = problems(question, options)
+        if (found.isEmpty()) return null
+        return "ask_user rejected: " + found.joinToString("; ") + ". " +
+            "The card is only for a real decision the user must make; do not use it as a " +
+            "report or approval dump, especially with a preselected recommended option. " +
+            "If no decision is needed, put the report in your text reply and continue. " +
+            "If a decision is needed, call ask_user again with one short question, " +
+            "short option labels, and at most a one-or-two-sentence description per option."
+    }
+}
+
+/**
  * Conservative detector for a final answer that presents bounded choices
  * as a numbered or bulleted list and asks the user to reply with a choice.
  * Ordinary lists, instructions, study questions, code, and quoted text do

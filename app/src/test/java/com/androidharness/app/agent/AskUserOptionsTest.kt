@@ -354,4 +354,120 @@ class AskUserOptionsTest {
             "> 1. Quoted option with a long explanation that would otherwise look like a scope choice\n" +
                 "> 2. Another quoted option with a long explanation for the reader\nReply with a number."))
     }
+
+    @Test fun deviceReportDumpCardIsRejected() {
+        // Exact device card (4.1-78): heading question, report-paragraph
+        // options, recommended preselected with auto-continue.
+        val rejection = AskUserQualityGuard.rejection(
+            "**Worldbook items in this turn**",
+            listOf(
+                AskUserOption(
+                    "Search optimization",
+                    "no new online search was needed. This was direct on-device package " +
+                        "verification, with package paths treated as authoritative. The " +
+                        "broader website searches were already done in prior turns.",
+                    recommended = true,
+                ),
+                AskUserOption(
+                    "Address every element",
+                    "your selected option text is fully covered above, including recheck " +
+                        "first, edit only if missing, syntax check, both-packages " +
+                        "verification, untouched website/network rules, and reversibility " +
+                        "on unlock through the APPS list.",
+                ),
+                AskUserOption(
+                    "Mistake recurrence check",
+                    "pattern key is truncated-output-misread for the APPS line. The " +
+                        "existing mistake log entry covers a different pattern, so no " +
+                        "duplicate entry was created. Prevention used here was a full-line " +
+                        "count check for both package names, followed by direct " +
+                        "suspended-state readback for the exact scenario.",
+                ),
+                AskUserOption(
+                    "Ask-user checkpoint",
+                    "this edit was already approved by your option 1 selection. No " +
+                        "further settings change was made beyond re-suspending the " +
+                        "already locked packages.",
+                ),
+            ),
+        )
+        assertTrue(rejection != null)
+        assertTrue(rejection!!.contains("not a question"))
+        assertTrue(rejection.contains("report or approval dump"))
+        assertTrue(rejection.contains("put the report in your text reply"))
+    }
+
+    @Test fun conciseRealChoicePassesQualityGuard() {
+        assertEquals(null, AskUserQualityGuard.rejection(
+            "Which scope should I build?",
+            listOf(
+                AskUserOption("Full fix", "Backup, questions, and cache, all verified.", true),
+                AskUserOption("Backup only", "Just the daily backup repair."),
+                AskUserOption("Questions only"),
+            ),
+        ))
+        // Imperative prompt without a question mark is still a choice.
+        assertEquals(null, AskUserQualityGuard.rejection(
+            "Choose the update channel",
+            listOf(AskUserOption("Stable"), AskUserOption("Beta")),
+        ))
+        // Open-ended free-text ask with no options stays allowed.
+        assertEquals(null, AskUserQualityGuard.rejection(
+            "What should the new chat be called?", emptyList(),
+        ))
+    }
+
+    @Test fun paragraphLabelAndLongQuestionAreRejected() {
+        val label = AskUserQualityGuard.rejection(
+            "Should I continue?",
+            listOf(
+                AskUserOption(
+                    "Continue with the full migration including every package, " +
+                        "every rule, and the complete verification pass afterwards",
+                ),
+                AskUserOption("Stop"),
+            ),
+        )
+        assertTrue(label!!.contains("paragraph, not a short label"))
+        val question = AskUserQualityGuard.rejection(
+            "Should I " + "really ".repeat(60) + "continue?",
+            listOf(AskUserOption("Yes"), AskUserOption("No")),
+        )
+        assertTrue(question!!.contains("question is"))
+    }
+
+    @Test fun secondLoopingReportCardIsRejectedAsRepeat() {
+        // Second device card, same turn: reworded heading, options gain
+        // "acknowledged". Quality rejects it alone, and the turn tracker
+        // rejects it as a near-duplicate even if paragraphs were trimmed.
+        val tracker = AskUserQualityGuard.TurnTracker()
+        val first = listOf(
+            AskUserOption("Search optimization", "no new online search was needed.", true),
+            AskUserOption("Address every element"),
+            AskUserOption("Mistake recurrence check"),
+            AskUserOption("Ask-user checkpoint"),
+        )
+        assertEquals(null, tracker.checkAndRecord("**Worldbook items in this turn**", first))
+        val second = listOf(
+            AskUserOption("Search optimization acknowledged", "Search optimization acknowledged as addressed.", true),
+            AskUserOption("Address every input element acknowledged"),
+            AskUserOption("Mistake recurrence gate"),
+            AskUserOption("Ask-user checkpoint acknowledged"),
+        )
+        val repeat = tracker.checkAndRecord(
+            "**Worldbook items in this turn, each addressed**", second)
+        assertTrue(repeat!!.contains("near-duplicate"))
+        // The full second card also fails quality on its own.
+        assertTrue(AskUserQualityGuard.rejection(
+            "**Worldbook items in this turn, each addressed**",
+            second.map { it.copy(description = (it.description ?: it.label) +
+                " This was already verified on device. Nothing further changed. " +
+                "The earlier selection already approved it.") },
+        ) != null)
+        // A genuinely different decision later in the turn still passes.
+        assertEquals(null, tracker.checkAndRecord(
+            "Which backup destination should I use?",
+            listOf(AskUserOption("Local folder"), AskUserOption("Cloud drive")),
+        ))
+    }
 }
