@@ -385,6 +385,10 @@ sealed interface StreamEvent {
     data class Done(val finishReason: String? = null) : StreamEvent
 }
 
+/** Batch events unwrapped recursively; every other event as a singleton. */
+internal fun StreamEvent.flattened(): List<StreamEvent> =
+    if (this is StreamEvent.Batch) events.flatMap { it.flattened() } else listOf(this)
+
 class ApiException(val code: Int, message: String, retryAfterSecondsHeader: Long? = null) :
     IOException("HTTP $code: ${ServerContext.overflowMessage(message) ?: ProviderErrorText.missingModel(code, message, namesModel = true) ?: ProviderErrorText.nestedReasonBody(message) ?: message}") {
     val retryAfterSeconds: Long? = retryAfterSecondsHeader ?: runCatching {

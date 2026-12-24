@@ -853,7 +853,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             "sh", "bash", "zsh" -> appStateScript(rest, ".sh")
             "python", "python3" -> appStateScript(rest, ".py")
             else -> (verb == "app-state.sh" || verb == "app_state.sh") &&
-                rest.none { mutatingFlag(it) }
+                rest.none { ReadOnlyToolCallPolicy.mutatingFlag(it) }
         }
     }
 
@@ -863,15 +863,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         if (!script.endsWith(extension)) return false
         val base = script.substringAfterLast('/').lowercase()
         return base in setOf("app-state$extension", "app_state$extension") &&
-            rest.none { mutatingFlag(it) }
-    }
-
-    private fun mutatingFlag(token: String): Boolean {
-        val lower = token.lowercase()
-        return lower in setOf(
-            "--write", "--apply", "--fix", "--delete", "--remove", "--install",
-            "--update", "--set", "--save", "--force", "-f",
-        ) || lower.startsWith("--output=") || lower.startsWith("--out=")
+            rest.none { ReadOnlyToolCallPolicy.mutatingFlag(it) }
     }
 
     /** Total seconds a shell command asks to sleep, 0 when it does not. */

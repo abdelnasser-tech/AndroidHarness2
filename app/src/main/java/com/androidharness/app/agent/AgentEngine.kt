@@ -3024,15 +3024,6 @@ class AgentEngine(
         },
     )
 
-    /**
-     * Every tool result crosses this before it can reach the model, the chat DB
-     * or the screen. The environment-repair path below re-runs a tool outside
-     * the normal flow, so it has to go through here too rather than handing the
-     * raw output back.
-     */
-    private fun ToolResult.redacted(): ToolResult =
-        copy(output = com.androidharness.app.tools.SecretRedactor.redact(output))
-
     // ------------------------------------------------------------------
     // Subagents
     // ------------------------------------------------------------------

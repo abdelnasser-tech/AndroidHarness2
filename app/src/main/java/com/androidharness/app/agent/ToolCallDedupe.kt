@@ -122,7 +122,8 @@ internal object ReadOnlyToolCallPolicy {
             rest.none(::mutatingFlag)
     }
 
-    private fun mutatingFlag(token: String): Boolean {
+    /** Shared with LoopGuard's mirrored shell classifier; one flag list. */
+    internal fun mutatingFlag(token: String): Boolean {
         val lower = token.lowercase()
         return lower in setOf(
             "--write", "--apply", "--fix", "--delete", "--remove", "--install",

@@ -116,13 +116,18 @@ class EstimateHelpersTest {
             "EstimateHelpers.markSilentWrite(key, text, thinking, failure, tools, markBufferedToolCalls)",
             "EstimateHelpers.emptyAnswerReason(text, thinking, finishReason, reasoningTokens)",
             "EstimateHelpers.estimateContext(",
-            "EstimateHelpers.extractOptionsFromQuestion(question)",
             "EstimateHelpers.estimateMemoryChars(sessionId, memoryBudgets)",
             "EstimateHelpers.recentMemoryQuery(history)",
         )) assertTrue(delegate, engine.contains(delegate))
         // Bodies moved out; estimateFor (many private dependencies) stayed.
         assertFalse(engine.contains("Model stopped after reasoning"))
         assertFalse(engine.contains("OPTION_BULLET"))
+        // Option extraction's one caller is the guard's ask_user path; the
+        // engine delegate was removed when performWithPermission moved out,
+        // and the guard must not regrow its own copy.
+        val guard = File("src/main/java/com/androidharness/app/agent/ToolExecutionGuard.kt").readText()
+        assertTrue(guard.contains("EstimateHelpers.extractOptionsFromQuestion(rawQuestion)"))
+        assertFalse(guard.contains("OPTION_BULLET"))
         assertTrue(engine.contains("suspend fun estimateFor("))
         for (literal in listOf(
             "internal object EstimateHelpers",
