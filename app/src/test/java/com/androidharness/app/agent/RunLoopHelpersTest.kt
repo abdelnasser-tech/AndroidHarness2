@@ -3,6 +3,7 @@ package com.androidharness.app.agent
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
 import com.androidharness.app.core.ToolCallData
+import com.androidharness.app.llm.CacheDiagnostics
 import com.androidharness.app.llm.ProviderConfig
 import com.androidharness.app.llm.ProviderType
 import com.androidharness.app.llm.RequestOptions
@@ -22,7 +23,7 @@ import org.junit.Test
  * Pins the run() sub-clusters extracted verbatim into RunLoopHelpers:
  * steering intake, round-preparation decisions, stream-handler
  * sub-clusters (thinking intake, batch dispatch, progress tail, stall
- * diagnostic detail, code/answer intake), image-relief count,
+ * diagnostic detail, usage branch, code/answer intake), image-relief count,
  * execution workspace, round blocked tools, stall windows, image-count
  * hard cap, and the pending cache-prefix call shape. The loop's
  * streaming/guard/fold order stays in AgentEngine; these helpers must
@@ -418,7 +419,10 @@ class RunLoopHelpersTest {
         assertEquals(1, engine.split("RunLoopHelpers.thinkingDelta(").size - 1)
         assertEquals(1, engine.split("RunLoopHelpers.streamBatch(").size - 1)
         assertEquals(1, engine.split("RunLoopHelpers.streamProgressTail(").size - 1)
-        assertEquals(1, engine.split("RunLoopHelpers.stallDiagnosticDetail(").size - 1)
+        assertEquals(1, engine.split("RunLoopHelpers.usage(usageHost, event)").size - 1)
+        // The stall detail is built inside the extracted usage branch now.
+        assertEquals(0, engine.split("stallDiagnosticDetail(").size - 1)
+        assertTrue(helpers.contains("stallDiagnosticDetail(\n                            host.stallInfo(), host.networkKind())"))
         assertEquals(2, engine.split("thinkingDelta(event.text)").size - 1 +
             engine.split("thinkingDelta = { thinkingDelta(it) }").size - 1)
         // Token stamping is one local function, handed to the thinking
@@ -430,16 +434,177 @@ class RunLoopHelpersTest {
         assertTrue(engine.contains("markEmitted = { lastStreamProgressEmitNs = it }"))
         assertTrue(engine.contains("outputChars = { text.length }"))
         assertTrue(engine.contains("thinkingChars = { thinking.length }"))
-        // The handler itself, its Usage/cache-diagnostic body, and the
-        // top-level dispatch stay in the engine.
+        // The handler itself and the top-level dispatch stay in the
+        // engine; the usage host wiring hands it the real diagnostic
+        // recorders, exactly once each.
         assertTrue(engine.contains("val streamEventHandler"))
-        assertTrue(engine.contains("CachePrefixLogger.recordUsage("))
+        assertEquals(1, engine.split("CachePrefixLogger.recordUsage(").size - 1)
+        assertEquals(1, engine.split("CachePrefixLogger.recordSuccessfulKey(").size - 1)
+        assertEquals(1, engine.split("CachePrefixLogger.recordAnchor(").size - 1)
+        assertTrue(engine.contains("config = { config }"))
+        assertTrue(engine.contains("pendingLabel = { pendingPrefix.label }"))
+        assertTrue(engine.contains("stallInfo = { stallInfoForUsage }"))
+        assertTrue(engine.contains("learnCharsPerToken = learnCharsPerToken"))
         assertTrue(engine.contains("is StreamEvent.ProviderChanged"))
         // Stall wording lives only in the helper now.
         assertFalse(engine.contains("stallKind="))
         assertTrue(helpers.contains("stallKind="))
         assertTrue(helpers.contains("250_000_000L"))
         assertFalse(engine.contains("250_000_000L"))
+    }
+
+    /** Records every host interaction in order for the usage tests. */
+    private class UsageFixture(
+        var pendingChars: Long = 400_000,
+        var pendingImages: Int = 0,
+        var ratios: Map<String, Double> = emptyMap(),
+        var identityDetail: String? = "identityDetail",
+        var stall: StallRetryInfo? = null,
+        var network: NetworkFailureKind = NetworkFailureKind.NONE,
+    ) {
+        val order = mutableListOf<String>()
+        var successfulKey: Pair<String?, Int?>? = null
+        var anchor: ContextEstimator.Anchor? = null
+        var reasoning: Int? = null
+        var output: Int? = null
+        var emitted: AgentEvent.Usage? = null
+        val config = ProviderConfig("test", "Fixture", ProviderType.OPENAI_COMPAT,
+            "https://example.invalid/v1", "model")
+        val host = RunLoopHelpers.UsageHost(
+            sessionId = "session-1",
+            config = { config },
+            requestOptions = RequestOptions(),
+            setSuccessfulKey = { id, slot ->
+                order += "setSuccessfulKey:$id:$slot"; successfulKey = id to slot
+            },
+            recordUsage = { sid, cached, input ->
+                order += "recordUsage:$sid:$cached:$input"
+            },
+            recordSuccessfulKey = { sid, id, slot ->
+                order += "recordSuccessfulKey:$sid:$id:$slot"
+            },
+            pendingRequestChars = { pendingChars },
+            pendingImageTokens = { pendingImages },
+            learnedRatios = { ratios },
+            setLearnedRatios = { order += "setLearnedRatios"; ratios = it },
+            setEstimateAnchor = {
+                order += "setEstimateAnchor:${it.key}:${it.inputTokens}:${it.chars}:${it.imageTokens}"
+                anchor = it
+            },
+            recordAnchor = { sid, key, input, chars, images ->
+                order += "recordAnchor:$sid:$key:$input:$chars:$images"
+            },
+            learnCharsPerToken = { key, _ -> order += "learnCharsPerToken:$key" },
+            setReasoningTokens = { order += "setReasoningTokens:$it"; reasoning = it },
+            setOutputTokens = { order += "setOutputTokens:$it"; output = it },
+            pendingLabel = { order += "pendingLabel"; "appendOnly" },
+            pendingIdentityDetail = { id, slot ->
+                order += "pendingIdentityDetail:$id:$slot"; identityDetail
+            },
+            stallInfo = { stall },
+            networkKind = { network },
+            diagnostics = { cfg, _, input, label, detail ->
+                order += "diagnostics:${cfg.model}:$input:$label:$detail"
+                CacheDiagnostics(firstDiff = label)
+            },
+            emit = { order += "emit:" + it.javaClass.simpleName; emitted = it as AgentEvent.Usage },
+        )
+    }
+
+    @Test
+    fun usageRecordsDiagnosticsBeforeEmitInOrder() = runBlocking {
+        val f = UsageFixture()
+        RunLoopHelpers.usage(f.host, StreamEvent.Usage(
+            inputTokens = 100_000, outputTokens = 500,
+            cachedInputTokens = 90_000, cacheWriteTokens = 10,
+            cacheReported = true, reasoningTokens = 42,
+            keyId = "key-1", keySlot = 2))
+        // Successful-key capture, usage/key records, ratio learning,
+        // anchor set + record, persisted ratio (first observation),
+        // token capture, then diagnostics built inside the emit
+        // argument (label before identity detail), emit last.
+        assertEquals(
+            listOf(
+                "setSuccessfulKey:key-1:2",
+                "recordUsage:session-1:90000:100000",
+                "recordSuccessfulKey:session-1:key-1:2",
+                "setLearnedRatios",
+                "setEstimateAnchor:test|model:100000:400000:0",
+                "recordAnchor:session-1:test|model:100000:400000:0",
+                "learnCharsPerToken:test|model",
+                "setReasoningTokens:42",
+                "setOutputTokens:500",
+                "pendingLabel",
+                "pendingIdentityDetail:key-1:2",
+                "diagnostics:model:100000:appendOnly:identityDetail",
+                "emit:Usage",
+            ), f.order)
+        assertEquals("key-1" to 2, f.successfulKey)
+        assertEquals(42, f.reasoning)
+        assertEquals(500, f.output)
+        assertTrue(f.ratios.containsKey("test|model"))
+        val usage = f.emitted!!
+        assertEquals(100_000, usage.inputTokens)
+        assertEquals(90_000, usage.cachedInputTokens)
+        assertEquals("model", usage.model)
+        assertEquals("Fixture", usage.providerName)
+        assertTrue(usage.cacheReported)
+        assertEquals("appendOnly", usage.diagnostics?.firstDiff)
+    }
+
+    @Test
+    fun usageWithoutKeyOrCountedRequestSkipsAnchorAndLearning() = runBlocking {
+        // No key and no input tokens: key capture and the anchor block
+        // are skipped, but both records still run (the logger no-ops
+        // internally) and the emit still carries diagnostics, with a
+        // null detail when identity and stall are both absent.
+        val f = UsageFixture(identityDetail = null)
+        RunLoopHelpers.usage(f.host, StreamEvent.Usage(
+            inputTokens = 0, outputTokens = 7))
+        assertEquals(
+            listOf(
+                "recordUsage:session-1:0:0",
+                "recordSuccessfulKey:session-1:null:null",
+                "setReasoningTokens:null",
+                "setOutputTokens:7",
+                "pendingLabel",
+                "pendingIdentityDetail:null:null",
+                "diagnostics:model:0:appendOnly:null",
+                "emit:Usage",
+            ), f.order)
+        assertNull(f.successfulKey)
+        assertNull(f.anchor)
+        assertTrue(f.ratios.isEmpty())
+        // Counted input but no pending chars: still no anchor block.
+        val g = UsageFixture(pendingChars = 0)
+        RunLoopHelpers.usage(g.host, StreamEvent.Usage(
+            inputTokens = 100_000, outputTokens = 7, keyId = "key-1", keySlot = 0))
+        assertFalse(g.order.any { it.contains("Anchor") || it.contains("learnChars") })
+        assertEquals("key-1" to 0, g.successfulKey)
+    }
+
+    @Test
+    fun usageKnownRatioWithinToleranceSkipsPersistAndStallDetailJoins() = runBlocking {
+        // Prior ratio already matches the observed 4.0 chars/token:
+        // anchor still set and recorded, persisted update skipped.
+        // The stall detail joins the identity detail with ';'.
+        val f = UsageFixture(
+            ratios = mapOf("test|model" to 4.0),
+            stall = StallRetryInfo("first-token", 45_000, 2, "identity same"))
+        RunLoopHelpers.usage(f.host, StreamEvent.Usage(
+            inputTokens = 100_000, outputTokens = 500,
+            cachedInputTokens = 90_000, keyId = "key-1", keySlot = 2))
+        assertFalse(f.order.any { it.startsWith("learnCharsPerToken") })
+        assertTrue(f.order.contains("setEstimateAnchor:test|model:100000:400000:0"))
+        assertTrue(f.order.contains(
+            "diagnostics:model:100000:appendOnly:identityDetail;" +
+                "stallKind=firstToken;stallMs=45000;stallRetry=2;" +
+                "stallIdentity=same;networkKind=none"))
+        // Records still precede the emit.
+        assertTrue(f.order.indexOf("recordUsage:session-1:90000:100000") <
+            f.order.indexOf("emit:Usage"))
+        assertTrue(f.order.indexOf("recordAnchor:session-1:test|model:100000:400000:0") <
+            f.order.indexOf("emit:Usage"))
     }
 
     /** Records every host interaction in order for the intake tests. */
