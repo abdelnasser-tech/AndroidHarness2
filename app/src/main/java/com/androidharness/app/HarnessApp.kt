@@ -355,22 +355,13 @@ class AppContainer(val appContext: Context) {
     val sessions = SessionRepository(db, images)
     val memory = com.androidharness.app.data.MemoryRepository(db, settings)
     val chatModels = com.androidharness.app.data.ChatModelRepository(settings, providers, sessions)
-    suspend fun startChatAgent(profile: com.androidharness.app.data.ChatAgentProfile): String {
-        profile.validated()
-        val id = sessions.createSession(profile.name, workspace.currentProjectOnce().id,
-            com.androidharness.app.data.ConversationConfig(kind = com.androidharness.app.data.ConversationKind.CHAT, agent = profile))
-        chatModels.initialize(id)
-        settings.setLastActiveSessionId(id)
-        return id
-    }
+    /** Delegates to [startChatAgentSession]; see ChatAgentSetup.kt. */
+    suspend fun startChatAgent(profile: com.androidharness.app.data.ChatAgentProfile): String =
+        startChatAgentSession(profile)
 
-    internal suspend fun canRecallChat(from: String?, target: String): Boolean {
-        val source = from?.let { sessions.session(it) } ?: return false
-        val destination = sessions.session(target) ?: return false
-        val config = com.androidharness.app.data.ConversationConfig.decode(source.conversationJson)
-        return com.androidharness.app.data.ChatHistoryPolicy.canRead(config,
-            com.androidharness.app.data.ConversationConfig.decode(destination.conversationJson), settings.settings.first())
-    }
+    /** Delegates to [canRecallChatSession]; see ChatAgentSetup.kt. */
+    internal suspend fun canRecallChat(from: String?, target: String): Boolean =
+        canRecallChatSession(from, target)
     val chatBackup by lazy { ChatBackupManager(db, appContext, workspace) }
     val fullBackup by lazy { FullBackup(this) }
     val dailyBackup by lazy { DailyBackupManager(appContext, chatBackup, containerProvider = { this }) }
