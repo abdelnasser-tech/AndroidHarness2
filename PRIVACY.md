@@ -46,8 +46,10 @@ own budget and time caps. Each ping re-uploads the full cached prefix —
 at least 100k tokens, plausibly several megabytes — first after about
 25 idle minutes and then every 30 minutes after a full hit, for up to
 about 10 idle hours and up to 3 chats. Pings run only on unmetered
-networks, never on metered mobile data. Deleting a chat cancels its
-keepalive and deletes the stored copy of its prefix. Managed
+networks, never on metered mobile data. Deleting a chat — directly, by deleting its project, or by
+resetting the app workspace — cancels its keepalive and deletes the
+stored copy of its prefix, as does truncating or clearing its
+history; a ping already in flight at that moment may still complete. Managed
 components (such as CodeGraph and JADX) download their updates from
 their upstream release pages.
 

@@ -289,10 +289,8 @@ internal fun PlanApprovalCard(
                 maxLines = 8, overflow = TextOverflow.Ellipsis)
         } else {
             Surface(color = MaterialTheme.colorScheme.surfaceContainerLowest, shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)) {
-                androidx.compose.foundation.text.selection.SelectionContainer {
-                    Column(Modifier.fillMaxWidth().heightIn(max = 400.dp).verticalScroll(rememberScrollState()).padding(14.dp)) {
-                        com.androidharness.app.ui.chat.MarkdownText(plan)
-                    }
+                Column(Modifier.fillMaxWidth().heightIn(max = 400.dp).verticalScroll(rememberScrollState()).padding(14.dp)) {
+                    com.androidharness.app.ui.chat.MarkdownText(plan)
                 }
             }
         }

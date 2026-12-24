@@ -1363,6 +1363,8 @@ private fun McpSection(container: AppContainer, onOpenPlugins: () -> Unit, onOpe
                                         onSuccess = { url ->
                                             runCatching {
                                                 openOAuthBrowser(context, Uri.parse(url))
+                                            }.onFailure { e ->
+                                                authError = e.message?.take(400)
                                             }
                                         },
                                         onFailure = { e ->

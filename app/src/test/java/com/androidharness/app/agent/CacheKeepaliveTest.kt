@@ -796,4 +796,59 @@ class CacheKeepaliveTest {
         // by an in-flight ping's bookkeeping.
         assertTrue(keepalive.contains("existing?.state == \"stopped\""))
     }
+
+    @Test
+    fun `every deletion reset and truncation path purges keepalive`() {
+        // Source pins for the 4.1-82 delete-path audit: project
+        // deletion and app-workspace reset funnel chats through
+        // deleteSessions (no DAO-direct bypass remains), truncation
+        // cancels+purges, stop/gate-stop purge the stored prefix,
+        // foreground recovery sweeps orphaned records, and a settings
+        // reset cannot silently re-enable keepalive.
+        fun src(path: String) = java.io.File(path).readText()
+        val projectDeletion = src(
+            "src/main/java/com/androidharness/app/workspace/ProjectDeletion.kt")
+        val workspace = src(
+            "src/main/java/com/androidharness/app/workspace/WorkspaceManager.kt")
+        val database = src(
+            "src/main/java/com/androidharness/app/data/db/Database.kt")
+        val sessions = src(
+            "src/main/java/com/androidharness/app/data/SessionRepository.kt")
+        val wiring = src("src/main/java/com/androidharness/app/EngineRunWiring.kt")
+        val keepalive = src(
+            "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt")
+        val storage = src(
+            "src/main/java/com/androidharness/app/data/storage/StorageManager.kt")
+
+        // B1/B2: one funnel, bypasses deleted, row/folder-only steps.
+        assertTrue(projectDeletion.contains("c.sessions.deleteSessions(chats)"))
+        assertTrue(projectDeletion.contains("deleteProjectRowOnly"))
+        assertTrue(projectDeletion.contains("clearAppWorkspaceFolder"))
+        assertFalse(database.contains("deleteProjectAndChats"))
+        assertFalse(database.contains("deleteAppWorkspaceChats"))
+        assertFalse(workspace.contains("dao.deleteSession"))
+        // B3: truncation/clear/restore notify; wiring cancels+purges
+        // and drops the in-memory side context.
+        assertTrue(sessions.contains("var onSessionHistoryTruncated"))
+        assertTrue(
+            Regex("onSessionHistoryTruncated\\?\\.invoke\\(sessionId\\)")
+                .findAll(sessions).count() >= 3)
+        assertTrue(wiring.contains("cacheKeepalive.cancel(\"history truncated\", sessionId)"))
+        assertTrue(wiring.contains("engine.sideContexts.clear(sessionId)"))
+        // B4: deletion also drops the side context.
+        assertTrue(wiring.contains("engine.sideContexts.clear(it)"))
+        // stop()/gate-stop purge the stored exact prefix, not just
+        // cancel(): cancel, stop, and recordGateStop each delete.
+        assertTrue(
+            Regex("prefixStore\\.delete\\(sessionId\\)")
+                .findAll(keepalive).count() >= 3)
+        // B6: foreground recovery sweeps records whose session is
+        // gone (successful lookup only, never on a DB error).
+        assertTrue(keepalive.contains("purgeOrphanedRecords()"))
+        assertTrue(keepalive.contains("lookup.isSuccess && lookup.getOrNull() == null"))
+        // B5: settings reset preserves the keepalive/retention
+        // opt-outs instead of restoring their default-on values.
+        assertTrue(storage.contains("\"cache_keepalive_enabled\""))
+        assertTrue(storage.contains("\"meta_cache_retention_24h\""))
+    }
 }

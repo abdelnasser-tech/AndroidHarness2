@@ -40,6 +40,14 @@ data class InstalledPlugin(
      * choice is preserved across updates.
      */
     val autoUpdate: Boolean = false,
+    /**
+     * When the user (or an approved agent action) explicitly turned
+     * auto-update on, epoch ms. 0 = never explicitly confirmed. Records
+     * written before 4.1-82 have no field and decode as 0, so a legacy
+     * autoUpdate=true from the old default-on era reads as unconfirmed
+     * and stays paused until confirmed in Plugins.
+     */
+    val autoUpdateOptInAt: Long = 0,
     /** The last time the source was checked for an update, in epoch milliseconds. */
     val checkedAt: Long = 0,
     /** Last automatic-update failure, shown in the manager until a check succeeds. */
@@ -57,6 +65,9 @@ data class InstalledPlugin(
     val tools: List<PluginToolStatus> = emptyList(),
 ) {
     fun enabledIn(scope: String?): Boolean = scope?.let { projectOverrides[it] } ?: enabled
+
+    /** Legacy default-on auto-update that nobody has confirmed yet: paused. */
+    val autoUpdateUnconfirmed: Boolean get() = autoUpdate && autoUpdateOptInAt == 0L
 }
 
 /**

@@ -54,6 +54,12 @@ data class McpOAuthContext(
     val clientSecret: String? = null,
     val scopes: String? = null,
     val resourceMetadataUrl: String? = null,
+    /** Authorization-server issuer validated during discovery (RFC 8414). */
+    val issuer: String? = null,
+    /** Origin (scheme://host:port) of the configured MCP server these tokens belong to. */
+    val serverOrigin: String? = null,
+    /** RFC 9207: the AS promises an `iss` parameter on the redirect. */
+    val authorizationResponseIssSupported: Boolean = false,
 )
 
 @Serializable
@@ -129,6 +135,238 @@ object McpOAuth {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    // --- endpoint validation -----------------------------------------------------
+    //
+    // Every URL in the OAuth chain is server-controlled (WWW-Authenticate
+    // header, protected-resource metadata, AS metadata), yet the app GETs
+    // them, POSTs codes/verifiers/refresh tokens to them, and opens one in a
+    // browser for credential entry. Without a gate, a malicious or
+    // compromised MCP server turns Authenticate (and unattended refresh)
+    // into SSRF against loopback/LAN and secret exfiltration to an arbitrary
+    // host. The gate: https only, except http to a loopback endpoint when
+    // the configured server itself is loopback (local dev); no userinfo or
+    // fragment; private/link-local/.local/single-label hosts only when the
+    // configured server is in the same class, so metadata cannot redirect
+    // secrets to a different LAN host than the one the user configured.
+    // Hostname checks are literal only — a public name resolving to a
+    // private address (DNS rebinding) is not caught here.
+
+    private enum class HostClass { PUBLIC, LOOPBACK, PRIVATE, MDNS }
+
+    private data class ParsedHttpUrl(
+        val scheme: String,
+        val host: String,
+        val port: Int,
+        val path: String,
+        val hostClass: HostClass,
+    ) {
+        val origin: String get() =
+            "$scheme://${if (host.contains(':')) "[$host]" else host}:$port"
+    }
+
+    /** Normalized origin (scheme://host:effective-port), or null if not http(s). */
+    fun serverOrigin(url: String?): String? =
+        url?.let { parseHttpUrl(it)?.origin }
+
+    /** Origin a stored context is bound to; legacy state derives it from the resource. */
+    internal fun boundServerOrigin(ctx: McpOAuthContext): String? =
+        ctx.serverOrigin ?: serverOrigin(ctx.resource)
+
+    internal fun validateOAuthUrl(url: String, serverUrl: String): Boolean {
+        val server = parseHttpUrl(serverUrl) ?: return false
+        val endpoint = parseHttpUrl(url) ?: return false
+        if (endpoint.scheme == "http" &&
+            (server.hostClass != HostClass.LOOPBACK ||
+                endpoint.hostClass != HostClass.LOOPBACK)
+        ) return false
+        if (endpoint.hostClass != HostClass.PUBLIC &&
+            endpoint.hostClass != server.hostClass
+        ) return false
+        return true
+    }
+
+    /**
+     * Whole-context gate, re-applied to persisted state before any token is
+     * emitted or refreshed: resource origin must be the configured server's
+     * origin, every endpoint must pass [validateOAuthUrl], and a stored
+     * server origin must match the current config.
+     */
+    internal fun validateContext(ctx: McpOAuthContext, serverUrl: String): Boolean {
+        val origin = serverOrigin(serverUrl) ?: return false
+        if (ctx.serverOrigin != null && ctx.serverOrigin != origin) return false
+        if (!validateOAuthUrl(ctx.resource, serverUrl)) return false
+        if (serverOrigin(ctx.resource) != origin) return false
+        if (!validateOAuthUrl(ctx.authorizationEndpoint, serverUrl)) return false
+        if (!validateOAuthUrl(ctx.tokenEndpoint, serverUrl)) return false
+        ctx.registrationEndpoint?.let {
+            if (!validateOAuthUrl(it, serverUrl)) return false
+        }
+        ctx.resourceMetadataUrl?.let {
+            if (!validateOAuthUrl(it, serverUrl)) return false
+        }
+        ctx.issuer?.let { if (!validateOAuthUrl(it, serverUrl)) return false }
+        ctx.clientId?.let {
+            if (it.isBlank() || it.length > 512 || it.any { c -> c.isISOControl() }) {
+                return false
+            }
+        }
+        ctx.scopes?.let {
+            if (it.length > 4096 || it.any { c -> c.isISOControl() }) return false
+        }
+        return true
+    }
+
+    /** Issuer comparison tolerant of case, default port, and trailing slash. */
+    internal fun issuersEqual(a: String?, b: String?): Boolean {
+        if (a == null || b == null) return false
+        fun canonical(raw: String): String? {
+            val parsed = parseHttpUrl(raw) ?: return null
+            val path = parsed.path.trimEnd('/')
+            return parsed.origin + path
+        }
+        val ca = canonical(a) ?: return false
+        return ca == canonical(b)
+    }
+
+    /**
+     * RFC 9207 mix-up defense: an `iss` on the redirect must name the
+     * discovered issuer, and must be present when the AS advertised it.
+     */
+    internal fun redirectIssuerValid(ctx: McpOAuthContext, iss: String?): Boolean = when {
+        iss != null -> issuersEqual(iss, ctx.issuer)
+        ctx.authorizationResponseIssSupported -> false
+        else -> true
+    }
+
+    private fun parseHttpUrl(raw: String): ParsedHttpUrl? {
+        if (raw.isEmpty() || raw.length > 8192) return null
+        if (raw.any { it.isWhitespace() || it.isISOControl() || it == '\\' }) return null
+        val uri = runCatching { java.net.URI(raw) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        if (scheme != "https" && scheme != "http") return null
+        if (uri.userInfo != null || uri.fragment != null) return null
+        val rawHost = uri.host?.lowercase()?.trimEnd('.')
+            ?.removePrefix("[")?.removeSuffix("]") ?: return null
+        if (rawHost.isEmpty()) return null
+        if (uri.port != -1 && uri.port !in 1..65535) return null
+        val hostClass = classifyHost(rawHost) ?: return null
+        val port = if (uri.port > 0) uri.port else if (scheme == "https") 443 else 80
+        return ParsedHttpUrl(scheme, rawHost, port, uri.path ?: "", hostClass)
+    }
+
+    private fun classifyHost(host: String): HostClass? {
+        if (host.contains(':')) return classifyIpv6(host)
+        if (host == "localhost" || host.endsWith(".localhost")) return HostClass.LOOPBACK
+        // Numeric-looking hosts must be strict dotted quads; integer/octal/hex
+        // forms (2130706433, 0177.0.0.1, 0x7f000001) are resolver-dependent.
+        if (host.all { it.isDigit() || it == '.' } || host.startsWith("0x")) {
+            val octets = parseIpv4(host) ?: return null
+            return classifyIpv4(octets)
+        }
+        if (host.startsWith(".") || host.contains("..")) return null
+        val labels = host.split('.')
+        if (labels.any { label ->
+                label.isEmpty() || label.length > 63 ||
+                    label.first() == '-' || label.last() == '-' ||
+                    !label.all { it.isLetterOrDigit() || it == '-' }
+            }
+        ) return null
+        return when {
+            host.endsWith(".local") -> HostClass.MDNS
+            labels.size == 1 -> HostClass.PRIVATE
+            host.endsWith(".internal") || host.endsWith(".lan") ||
+                host.endsWith(".home") || host.endsWith(".corp") -> HostClass.PRIVATE
+            else -> HostClass.PUBLIC
+        }
+    }
+
+    private fun parseIpv4(host: String): List<Int>? {
+        val parts = host.split('.')
+        if (parts.size != 4) return null
+        return parts.map { part ->
+            if (part.isEmpty() || part.length > 3) return null
+            if (part.length > 1 && part.first() == '0') return null
+            part.toIntOrNull()?.takeIf { it in 0..255 } ?: return null
+        }
+    }
+
+    private fun classifyIpv4(o: List<Int>): HostClass? = when {
+        o[0] == 127 -> HostClass.LOOPBACK
+        o.all { it == 0 } -> null // unspecified: never a real endpoint
+        o[0] == 10 || o[0] == 0 ||
+            (o[0] == 172 && o[1] in 16..31) ||
+            (o[0] == 192 && o[1] == 168) ||
+            (o[0] == 169 && o[1] == 254) ||
+            (o[0] == 100 && o[1] in 64..127) ||
+            (o[0] == 192 && o[1] == 0) ||
+            (o[0] == 198 && o[1] in 18..19) ||
+            o[0] >= 240 ||
+            (o[0] == 192 && o[1] == 0 && o[2] == 2) ||
+            (o[0] == 198 && o[1] == 51 && o[2] == 100) ||
+            (o[0] == 203 && o[1] == 0 && o[2] == 113) -> HostClass.PRIVATE
+        else -> HostClass.PUBLIC
+    }
+
+    private fun classifyIpv6(host: String): HostClass? {
+        if (!host.all { it.isDigit() || it in 'a'..'f' || it == ':' || it == '.' }) return null
+        val lower = host.lowercase()
+        if (lower == "::") return null
+        if (lower == "::1") return HostClass.LOOPBACK
+        // IPv4-mapped/compatible forms classify by the embedded address.
+        val embedded = lower.substringAfterLast(':', "")
+        if (embedded.contains('.')) {
+            val octets = parseIpv4(embedded) ?: return null
+            return classifyIpv4(octets)
+        }
+        val first = lower.substringBefore(':').toIntOrNull(16) ?: return null
+        return when {
+            first in 0xfe80..0xfebf -> HostClass.PRIVATE // link-local
+            first in 0xfc00..0xfdff -> HostClass.PRIVATE // unique-local
+            first in 0xff00..0xffff -> HostClass.PRIVATE // multicast/reserved-ish
+            else -> HostClass.PUBLIC
+        }
+    }
+
+    /**
+     * OAuth calls never follow redirects (a 307 would resend codes/verifiers/
+     * refresh tokens to the redirect target) and never hang on the shared
+     * client's 5-minute read timeout.
+     */
+    private fun oauthClient(client: OkHttpClient, callTimeoutSeconds: Long): OkHttpClient =
+        client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .connectTimeout(minOf(10L, callTimeoutSeconds), TimeUnit.SECONDS)
+            .readTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
+            .callTimeout(callTimeoutSeconds, TimeUnit.SECONDS)
+            .build()
+
+    private fun readBodyCapped(resp: okhttp3.Response, maxBytes: Int): String {
+        val body = resp.body ?: return ""
+        val bytes = body.byteStream().use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (out.size() + count > maxBytes) {
+                    throw McpOAuthException("OAuth response exceeded the size limit.")
+                }
+                out.write(buffer, 0, count)
+            }
+            out.toByteArray()
+        }
+        return String(bytes, body.contentType()?.charset() ?: Charsets.UTF_8)
+    }
+
+    /** Lenient JSON check: absent content type passes, a declared non-JSON one fails. */
+    private fun requireJsonContentType(resp: okhttp3.Response) {
+        val type = resp.body?.contentType() ?: return
+        val ok = type.type == "application" &&
+            (type.subtype == "json" || type.subtype.endsWith("+json"))
+        if (!ok) throw McpOAuthException("OAuth endpoint returned a non-JSON response.")
+    }
+
     // --- discovery -------------------------------------------------------------
 
     /**
@@ -143,42 +381,90 @@ object McpOAuth {
         challengeMetadataUrl: String?,
         serverUrl: String,
     ): McpOAuthContext? = withContext(Dispatchers.IO) {
+        val server = parseHttpUrl(serverUrl) ?: return@withContext null
         val candidates = buildList {
-            challengeMetadataUrl?.let { add(it) }
-            runCatching { java.net.URI(serverUrl) }.getOrNull()?.let { uri ->
-                val base = "${uri.scheme ?: "https"}://${uri.host ?: ""}" +
-                    (uri.port.takeIf { it > 0 }?.let { ":$it" } ?: "")
-                add("$base/.well-known/oauth-protected-resource${uri.path ?: ""}")
-                add("$base/.well-known/oauth-protected-resource")
-            }
-        }
+            // The challenge URL is server-controlled: only fetch it if it
+            // passes the same gate as every other OAuth endpoint.
+            challengeMetadataUrl?.takeIf { validateOAuthUrl(it, serverUrl) }
+                ?.let { add(it) }
+            val base = server.origin
+            add("$base/.well-known/oauth-protected-resource${server.path}")
+            add("$base/.well-known/oauth-protected-resource")
+        }.distinct()
         val prm = candidates.firstNotNullOfOrNull { url ->
-            fetchJson(client, url)?.takeIf { it.containsKey("authorization_servers") }
+            fetchJson(client, url, serverUrl)
+                ?.takeIf { it.containsKey("authorization_servers") }
         } ?: return@withContext null
+        // RFC 9728 §3.3: the resource must be this server, not an audience
+        // the metadata invented.
+        val resource = prm.string("resource") ?: serverUrl
+        if (!validateOAuthUrl(resource, serverUrl) ||
+            serverOrigin(resource) != server.origin
+        ) return@withContext null
         val servers = (prm["authorization_servers"] as? kotlinx.serialization.json.JsonArray)
             ?: return@withContext null
-        val issuer = servers.firstNotNullOfOrNull {
-            runCatching { it.jsonPrimitive.contentOrNull }.getOrNull()
-        }?.ifBlank { null } ?: return@withContext null
-        val asMeta = listOf(
-            "$issuer/.well-known/oauth-authorization-server",
-            "$issuer/.well-known/oauth-authorization-server" +
-                runCatching { java.net.URI(issuer).path ?: "" }.getOrDefault(""),
-        ).firstNotNullOfOrNull { fetchJson(client, it) }
-            ?: return@withContext null
-        val authEndpoint = asMeta.string("authorization_endpoint") ?: return@withContext null
-        val tokenEndpoint = asMeta.string("token_endpoint") ?: return@withContext null
         val scopes = (prm["scopes_supported"] as? kotlinx.serialization.json.JsonArray)
             ?.mapNotNull { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
             ?.joinToString(" ")?.ifBlank { null }
-        McpOAuthContext(
-            resource = prm.string("resource") ?: serverUrl,
-            authorizationEndpoint = authEndpoint,
-            tokenEndpoint = tokenEndpoint,
-            registrationEndpoint = asMeta.string("registration_endpoint"),
-            scopes = scopes,
-            resourceMetadataUrl = challengeMetadataUrl,
-        )
+        // Try each advertised issuer in order; one bad/compromised entry
+        // must not poison discovery, and none is trusted until its AS
+        // metadata names the same issuer (RFC 8414 §3.3).
+        for (entry in servers) {
+            val issuer = runCatching { entry.jsonPrimitive.contentOrNull }
+                .getOrNull()?.ifBlank { null } ?: continue
+            if (!validateOAuthUrl(issuer, serverUrl)) continue
+            val parsedIssuer = parseHttpUrl(issuer) ?: continue
+            // RFC 8414 §3.1: for a path issuer the well-known segment goes
+            // between host and path; try that before the root document so a
+            // multi-tenant AS cannot substitute another tenant's metadata.
+            val issuerPath = parsedIssuer.path.trimEnd('/')
+            val metadataUrls = buildList {
+                if (issuerPath.isNotEmpty()) {
+                    add("${parsedIssuer.origin}/.well-known/oauth-authorization-server$issuerPath")
+                }
+                add("${parsedIssuer.origin}/.well-known/oauth-authorization-server")
+            }.distinct()
+            val asMeta = metadataUrls.firstNotNullOfOrNull { url ->
+                fetchJson(client, url, serverUrl)
+                    ?.takeIf { issuersEqual(it.string("issuer"), issuer) }
+            } ?: continue
+            val authEndpoint = asMeta.string("authorization_endpoint") ?: continue
+            val tokenEndpoint = asMeta.string("token_endpoint") ?: continue
+            if (!validateOAuthUrl(authEndpoint, serverUrl) ||
+                !validateOAuthUrl(tokenEndpoint, serverUrl)
+            ) continue
+            // Optional endpoint: an invalid one is dropped, never POSTed to.
+            val registrationEndpoint = asMeta.string("registration_endpoint")
+                ?.takeIf { validateOAuthUrl(it, serverUrl) }
+            val methods = (asMeta["code_challenge_methods_supported"]
+                as? kotlinx.serialization.json.JsonArray)
+                ?.mapNotNull { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
+            if (methods != null && "S256" !in methods) continue
+            val responseTypes = (asMeta["response_types_supported"]
+                as? kotlinx.serialization.json.JsonArray)
+                ?.mapNotNull { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
+            if (responseTypes != null && "code" !in responseTypes) continue
+            val grantTypes = (asMeta["grant_types_supported"]
+                as? kotlinx.serialization.json.JsonArray)
+                ?.mapNotNull { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
+            if (grantTypes != null && "authorization_code" !in grantTypes) continue
+            val ctx = McpOAuthContext(
+                resource = resource,
+                authorizationEndpoint = authEndpoint,
+                tokenEndpoint = tokenEndpoint,
+                registrationEndpoint = registrationEndpoint,
+                scopes = scopes,
+                resourceMetadataUrl = challengeMetadataUrl
+                    ?.takeIf { validateOAuthUrl(it, serverUrl) },
+                issuer = issuer,
+                serverOrigin = server.origin,
+                authorizationResponseIssSupported =
+                    (asMeta["authorization_response_iss_parameter_supported"]
+                        as? JsonPrimitive)?.contentOrNull == "true",
+            )
+            if (validateContext(ctx, serverUrl)) return@withContext ctx
+        }
+        null
     }
 
     /**
@@ -195,29 +481,68 @@ object McpOAuth {
         scopes?.let { put("scope", it) }
     }.toString()
 
-    /** Dynamic Client Registration (RFC 7591); fills clientId/clientSecret in place. */
+    /** Dynamic Client Registration (RFC 7591); fills clientId in place. */
     suspend fun registerClient(client: OkHttpClient, ctx: McpOAuthContext): McpOAuthContext =
         withContext(Dispatchers.IO) {
             val endpoint = ctx.registrationEndpoint ?: return@withContext ctx
+            if (!validateContext(ctx, ctx.resource)) {
+                throw McpOAuthException(
+                    "The provider's OAuth endpoints failed validation; registration was not sent.",
+                )
+            }
             val body = registrationBody(ctx.scopes)
             val request = Request.Builder()
                 .url(endpoint)
                 .post(body.toRequestBody("application/json".toMediaTypeOrNull()))
                 .build()
             try {
-                client.newCall(request).execute().use { resp ->
+                oauthClient(client, 15).newCall(request).execute().use { resp ->
+                    if (resp.code in 300..399) {
+                        throw McpOAuthException(
+                            "The provider redirected app registration (HTTP ${resp.code}); " +
+                                "redirects are not followed for OAuth endpoints.",
+                        )
+                    }
                     if (!resp.isSuccessful) {
-                        val text = resp.body?.string().orEmpty().take(200)
+                        val text = readBodyCapped(resp, 64 * 1024).take(200)
+                            .filter { !it.isISOControl() }
                         throw McpOAuthException(
                             "The provider refused app registration (HTTP ${resp.code}). " +
                                 text.ifBlank { "Try again, or ask the provider for a client id." },
                         )
                     }
-                    val registered = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-                    ctx.copy(
-                        clientId = registered.string("client_id") ?: ctx.clientId,
-                        clientSecret = registered.string("client_secret"),
-                    )
+                    requireJsonContentType(resp)
+                    val registered = json.parseToJsonElement(
+                        readBodyCapped(resp, 64 * 1024),
+                    ).jsonObject
+                    // The AS must echo exactly our redirect URI; anything
+                    // else means the registration is not the one we asked for.
+                    (registered["redirect_uris"]
+                        as? kotlinx.serialization.json.JsonArray)?.let { uris ->
+                        val echoed = uris.mapNotNull {
+                            runCatching { it.jsonPrimitive.contentOrNull }.getOrNull()
+                        }
+                        if (echoed != listOf(REDIRECT_URI)) {
+                            throw McpOAuthException(
+                                "The provider registered a different redirect URI; " +
+                                    "authentication was not started.",
+                            )
+                        }
+                    }
+                    val authMethod = registered.string("token_endpoint_auth_method")
+                    if (authMethod != null && authMethod != "none") {
+                        throw McpOAuthException(
+                            "The provider requires confidential-client authentication, " +
+                                "which this app does not use for MCP sign-in.",
+                        )
+                    }
+                    val clientId = registered.string("client_id")
+                        ?: throw McpOAuthException(
+                            "The provider returned no client id during registration.",
+                        )
+                    // We register as a public client (auth method "none"), so
+                    // a client_secret the AS invents is never stored or sent.
+                    ctx.copy(clientId = clientId, clientSecret = null)
                 }
             } catch (e: McpOAuthException) {
                 throw e
@@ -243,7 +568,13 @@ object McpOAuth {
     fun createState(): String = createVerifier()
 
     /** A validated browser redirect: exactly one of [code]/[error] is set. */
-    data class Redirect(val code: String?, val state: String, val error: String?)
+    data class Redirect(
+        val code: String?,
+        val state: String,
+        val error: String?,
+        /** RFC 9207 issuer identifier, when the AS sends one. */
+        val iss: String? = null,
+    )
 
     /**
      * Strictly parses the redirect URI. The custom scheme is claimable by
@@ -271,7 +602,7 @@ object McpOAuth {
             val value = runCatching {
                 java.net.URLDecoder.decode(pair.substring(eq + 1), "UTF-8")
             }.getOrNull() ?: return null
-            if (key !in setOf("code", "state", "error") || params.put(key, value) != null) {
+            if (key !in setOf("code", "state", "error", "iss") || params.put(key, value) != null) {
                 return null
             }
         }
@@ -279,13 +610,21 @@ object McpOAuth {
         val code = params["code"]?.takeIf { it.isNotBlank() }
         val error = params["error"]?.takeIf { it.isNotBlank() }
         if ((code == null) == (error == null)) return null
-        return Redirect(code, state, error)
+        val iss = params["iss"]?.takeIf { it.isNotBlank() }
+        if (params.containsKey("iss") && iss == null) return null
+        return Redirect(code, state, error, iss)
     }
 
     fun authorizationUrl(ctx: McpOAuthContext, state: String, codeChallenge: String): String {
+        if (!validateContext(ctx, ctx.resource) || ctx.clientId.isNullOrBlank()) {
+            throw McpOAuthException(
+                "The provider's authorization endpoint failed validation; " +
+                    "sign-in was not opened.",
+            )
+        }
         val params = linkedMapOf(
             "response_type" to "code",
-            "client_id" to (ctx.clientId ?: ""),
+            "client_id" to ctx.clientId.orEmpty(),
             "redirect_uri" to REDIRECT_URI,
             "state" to state,
             "code_challenge" to codeChallenge,
@@ -314,8 +653,7 @@ object McpOAuth {
             .add("grant_type", "authorization_code")
             .add("code", code)
             .add("redirect_uri", REDIRECT_URI)
-            .add("client_id", ctx.clientId ?: "")
-            .apply { ctx.clientSecret?.let { add("client_secret", it) } }
+            .add("client_id", ctx.clientId.orEmpty())
             .add("code_verifier", verifier)
             .add("resource", ctx.resource)
             .build(),
@@ -330,8 +668,7 @@ object McpOAuth {
         FormBody.Builder()
             .add("grant_type", "refresh_token")
             .add("refresh_token", refreshToken)
-            .add("client_id", ctx.clientId ?: "")
-            .apply { ctx.clientSecret?.let { add("client_secret", it) } }
+            .add("client_id", ctx.clientId.orEmpty())
             .add("resource", ctx.resource)
             .build(),
     )
@@ -341,30 +678,58 @@ object McpOAuth {
         ctx: McpOAuthContext,
         form: FormBody,
     ): McpOAuthTokens = withContext(Dispatchers.IO) {
+        if (!validateContext(ctx, ctx.resource) || ctx.clientId.isNullOrBlank()) {
+            throw McpOAuthException(
+                "The provider's token endpoint failed validation; no credentials were sent.",
+            )
+        }
         val request = Request.Builder().url(ctx.tokenEndpoint).post(form).build()
         try {
-            client.newBuilder().callTimeout(30, TimeUnit.SECONDS).build()
-                .newCall(request).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) {
-                        val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-                        val detail = obj?.string("error_description") ?: obj?.string("error")
-                        throw McpOAuthException(
-                            "Token exchange failed (HTTP ${resp.code})" +
-                                (detail?.let { ": $it" } ?: "") + ". Try authenticating again.",
-                        )
-                    }
-                    val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-                        ?: throw McpOAuthException("Token endpoint returned an unreadable response.")
-                    val access = obj.string("access_token")
-                        ?: throw McpOAuthException("Token endpoint returned no access token.")
-                    McpOAuthTokens(
-                        accessToken = access,
-                        refreshToken = obj.string("refresh_token"),
-                        expiresAtMs = obj["expires_in"]?.jsonPrimitive?.longOrNull
-                            ?.takeIf { it > 0 }?.let { System.currentTimeMillis() + it * 1000 },
+            oauthClient(client, 30).newCall(request).execute().use { resp ->
+                if (resp.code in 300..399) {
+                    throw McpOAuthException(
+                        "The token endpoint redirected the request (HTTP ${resp.code}); " +
+                            "redirects are not followed with credentials. " +
+                            "Try authenticating again.",
                     )
                 }
+                val body = readBodyCapped(resp, 64 * 1024)
+                if (!resp.isSuccessful) {
+                    val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                    val detail = (obj?.string("error_description") ?: obj?.string("error"))
+                        ?.filter { !it.isISOControl() }?.take(200)
+                    throw McpOAuthException(
+                        "Token exchange failed (HTTP ${resp.code})" +
+                            (detail?.let { ": $it" } ?: "") + ". Try authenticating again.",
+                    )
+                }
+                requireJsonContentType(resp)
+                val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+                    ?: throw McpOAuthException("Token endpoint returned an unreadable response.")
+                val tokenType = obj.string("token_type")
+                if (tokenType != null && !tokenType.equals("Bearer", ignoreCase = true)) {
+                    throw McpOAuthException(
+                        "Token endpoint returned an unsupported token type.",
+                    )
+                }
+                val access = obj.string("access_token")
+                    ?: throw McpOAuthException("Token endpoint returned no access token.")
+                val refresh = obj.string("refresh_token")
+                if (access.length > 16_384 || (refresh?.length ?: 0) > 16_384 ||
+                    access.any { it.isISOControl() } ||
+                    refresh?.any { it.isISOControl() } == true
+                ) {
+                    throw McpOAuthException("Token endpoint returned an invalid token.")
+                }
+                McpOAuthTokens(
+                    accessToken = access,
+                    refreshToken = refresh,
+                    // Clamp instead of overflowing on absurd expires_in.
+                    expiresAtMs = obj["expires_in"]?.jsonPrimitive?.longOrNull
+                        ?.takeIf { it > 0 }
+                        ?.let { System.currentTimeMillis() + it.coerceAtMost(30L * 24 * 3600) * 1000 },
+                )
+            }
         } catch (e: McpOAuthException) {
             throw e
         } catch (e: Exception) {
@@ -379,17 +744,25 @@ object McpOAuth {
     private fun base64UrlNoPadding(bytes: ByteArray): String =
         Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
 
-    private fun fetchJson(client: OkHttpClient, url: String): JsonObject? = runCatching {
-        val request = Request.Builder()
-            .url(url)
-            .header("Accept", "application/json")
-            .get()
-            .build()
-        client.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) return@runCatching null
-            json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
-        }
-    }.getOrNull()
+    private fun fetchJson(
+        client: OkHttpClient,
+        url: String,
+        serverUrl: String,
+    ): JsonObject? {
+        if (!validateOAuthUrl(url, serverUrl)) return null
+        return runCatching {
+            val request = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .get()
+                .build()
+            oauthClient(client, 15).newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                requireJsonContentType(resp)
+                json.parseToJsonElement(readBodyCapped(resp, 256 * 1024)).jsonObject
+            }
+        }.getOrNull()
+    }
 
     private fun JsonObject.string(key: String): String? =
         (this[key] as? JsonPrimitive)?.contentOrNull?.ifBlank { null }

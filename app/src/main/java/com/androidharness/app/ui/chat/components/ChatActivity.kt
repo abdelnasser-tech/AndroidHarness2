@@ -193,8 +193,10 @@ internal fun ChatActivity(
                         // visible text or tool intent, never a bare
                         // no-summary line. Token count is secondary.
                         if (entry.fallbackText.isNotBlank()) item(key = entry.key + "-opaque") {
-                            Text(entry.fallbackText, style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            androidx.compose.foundation.text.selection.SelectionContainer {
+                                Text(entry.fallbackText, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                         if (!entry.tinyOpaque) entry.reasoningTokens?.takeIf { it > 0 }?.let { tokens ->
                             item(key = entry.key + "-tokens") {
@@ -206,9 +208,11 @@ internal fun ChatActivity(
                         }
                         entry.activityLabels.forEachIndexed { index, label ->
                             item(key = entry.key + "-activity-" + index) {
-                                Text("• " + label, style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                androidx.compose.foundation.text.selection.SelectionContainer {
+                                    Text("• " + label, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
                         }
                     } else {
@@ -283,11 +287,13 @@ internal fun ChatToolActivity(call: ToolCallData, result: ChatMessage?, running:
         if (result?.images?.isNotEmpty() == true && call.name in setOf("view_chat_image", "zoom_chat_image", "browser_read")) {
             result.images.forEach { image -> ToolResultImage(image, previewHeight = 120.dp) }
         } else if (recall != null) {
-            Text(
-                recall,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(
+                    recall,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         } else {
             if (images.isNotEmpty()) {
                 Text(
@@ -307,8 +313,10 @@ internal fun ChatToolActivity(call: ToolCallData, result: ChatMessage?, running:
                 }
                 ChatSources(listOfNotNull(ChatMessage(Role.ASSISTANT, toolCalls = listOf(call)), result), onOpenUrl)
             } else if (images.isEmpty() && !result?.text.isNullOrBlank()) {
-                Text(result!!.text.take(6_000), style = MaterialTheme.typography.bodySmall,
-                    fontFamily = com.androidharness.app.ui.theme.HarnessMono, color = MaterialTheme.colorScheme.onSurface)
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(result!!.text.take(6_000), style = MaterialTheme.typography.bodySmall,
+                        fontFamily = com.androidharness.app.ui.theme.HarnessMono, color = MaterialTheme.colorScheme.onSurface)
+                }
             } else if (images.isEmpty()) Text(stringResource(when {
                 result?.isError == true -> R.string.chat_tool_result_failed
                 result != null -> R.string.chat_tool_result_empty

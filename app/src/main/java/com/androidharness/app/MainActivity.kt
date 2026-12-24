@@ -367,6 +367,7 @@ class MainActivity : AppCompatActivity() {
                 stateParam = redirect.state,
                 code = redirect.code,
                 error = redirect.error,
+                iss = redirect.iss,
             ).fold(
                 onSuccess = { name -> android.util.Log.i("McpOAuth", "authenticated '$name'") },
                 onFailure = { e ->

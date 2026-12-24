@@ -102,6 +102,7 @@ class PluginStore(private val root: File, private val onChanged: () -> Unit = {}
         val record = InstalledPlugin(old?.id ?: UUID.randomUUID().toString(), checked.name, checked.version, checked.description,
             prepared.origin, prepared.revision, scope, scopeLabel, dirName, prepared.digest, old?.enabled ?: true, format = checked.format,
             projectOverrides = old?.projectOverrides.orEmpty(), autoUpdate = old?.autoUpdate ?: false,
+            autoUpdateOptInAt = old?.autoUpdateOptInAt ?: 0,
             checkedAt = if (old != null) System.currentTimeMillis() else 0, tools = old?.tools.orEmpty(),
             remoteRevision = prepared.revision,
             lastUpdateAttemptAt = if (old != null) System.currentTimeMillis() else 0,
@@ -172,6 +173,8 @@ class PluginStore(private val root: File, private val onChanged: () -> Unit = {}
                 enabled = false,
                 projectOverrides = emptyMap(),
                 autoUpdate = false,
+                // Restoring must not resurrect a confirmation.
+                autoUpdateOptInAt = 0,
             )
             write(records.filterNot { it in existing } + restored)
             true
@@ -216,9 +219,37 @@ class PluginStore(private val root: File, private val onChanged: () -> Unit = {}
         }
         ManagedPlugins(sources, problems)
     }
-    fun setAutoUpdate(id: String, enabled: Boolean) = synchronized(lock) {
+    /**
+     * The single choke point for explicit auto-update choices (Plugins
+     * switch, confirmation affordances, approved agent tool): turning it
+     * on stamps the opt-in provenance that lifts the legacy quarantine.
+     * Turning it off keeps the stamp as evidence the toggle was seen;
+     * re-enabling re-stamps.
+     */
+    fun setAutoUpdate(id: String, enabled: Boolean, at: Long = System.currentTimeMillis()) = synchronized(lock) {
         val records = read(); require(records.any { it.id == id }) { "Plugin no longer exists." }
-        write(records.map { if (it.id == id) it.copy(autoUpdate = enabled) else it })
+        write(records.map {
+            if (it.id == id) it.copy(
+                autoUpdate = enabled,
+                autoUpdateOptInAt = if (enabled) at else it.autoUpdateOptInAt,
+            ) else it
+        })
+    }
+    /**
+     * Bulk answer to the legacy quarantine ("Keep on for all" / "Turn off
+     * for all"): touches only unconfirmed records, returns how many.
+     */
+    fun setAutoUpdateForUnconfirmed(enabled: Boolean, at: Long = System.currentTimeMillis()): Int = synchronized(lock) {
+        val records = read()
+        val quarantined = records.filter { it.autoUpdateUnconfirmed }
+        if (quarantined.isEmpty()) return@synchronized 0
+        write(records.map {
+            if (it.autoUpdateUnconfirmed) it.copy(
+                autoUpdate = enabled,
+                autoUpdateOptInAt = if (enabled) at else it.autoUpdateOptInAt,
+            ) else it
+        })
+        quarantined.size
     }
     /** Records the state of the plugin's tools. Returns the updated record, or null when the plugin is gone. */
     fun setTools(id: String, tools: List<PluginToolStatus>): InstalledPlugin? = synchronized(lock) {

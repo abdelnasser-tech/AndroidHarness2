@@ -50,8 +50,10 @@ object WorkspaceTrust {
 
     /**
      * Everything in this workspace that can run code, each with a hash of exactly
-     * what it runs. Instructions, docs and comments are left out on purpose, so
-     * editing them never asks for approval again. A plugin's language servers and
+     * what it runs. Workspace instructions, docs and comments are left out on
+     * purpose, so editing them never asks for approval again; a plugin's own
+     * skills, agents and instructions are in its hash, because approving the
+     * plugin is what lets them reach the model. A plugin's language servers and
      * bin folders count as part of that plugin.
      */
     fun items(
@@ -83,36 +85,83 @@ object WorkspaceTrust {
                     if (server.isRemote) config.redact(server.url.orEmpty()) else config.redact((listOf(server.command) + server.args).joinToString(" ")),
                 ).joinToString(" · "))
         }
-        val owned = config.plugins.map { it.name }.toSet()
-        config.plugins.forEach { plugin ->
-            val lsp = config.languageServers.filter { it.plugin == plugin.name }
-            val bins = config.pluginBins.filter(plugin::owns)
+        // Every loaded plugin gets an item, including skills/agents-only
+        // ones that create no ConfigPlugin: their skills carry support
+        // scripts and their instructions enter the prompt, so declining
+        // (or never approving) the plugin must be able to strip them.
+        val pluginNames = (config.plugins.map { it.name } + config.pluginSummaries.map { it.name }).distinct()
+        val owned = pluginNames.toSet()
+        pluginNames.forEach { name ->
+            val plugin = config.plugins.firstOrNull { it.name == name }
+            val summary = config.pluginSummaries.firstOrNull { it.name == name }
+            val lsp = config.languageServers.filter { it.plugin == name }
+            val bins = if (plugin == null) emptyList() else config.pluginBins.filter(plugin::owns)
+            val skills = config.skills.filter { (key, skill) -> skill.plugin == name || key.startsWith("$name:") }
+            val agents = config.agents.filterKeys { it.startsWith("$name:") }
+            val instructions = config.instructions.filter { it.plugin == name }
             val body = buildString {
-                append(plugin.name).append('\n').append(plugin.root).append('\n')
-                append(plugin.hooks.sorted().joinToString(",")).append('\n').append(plugin.script).append('\n')
-                plugin.commands.forEach { append("${it.event}\u0000${it.type}\u0000${it.matcher}\u0000${it.timeout}\u0000${it.command}\n") }
-                lsp.sortedBy { it.name }.forEach { append("lsp ${it.name}\u0000${it.command}\u0000${it.args}\u0000${it.env}\n") }
+                append(name).append('\n').append(plugin?.root.orEmpty()).append('\n')
+                append(plugin?.hooks.orEmpty().sorted().joinToString(",")).append('\n')
+                append(plugin?.script.orEmpty()).append('\n')
+                plugin?.commands.orEmpty().forEach {
+                    append("${it.event}\u0000${it.type}\u0000${it.matcher}\u0000${it.timeout}\u0000${it.source}\u0000${it.command}\n")
+                }
+                // Options reach hooks as env vars and ${'$'}{user_config.*} expansions.
+                plugin?.options.orEmpty().entries.sortedBy { it.key }.forEach { append("option ${it.key}\u0000${it.value}\n") }
+                lsp.sortedBy { it.name }.forEach {
+                    append("lsp ${it.name}\u0000${it.command}\u0000${it.args}\u0000${it.env}\u0000")
+                    append(it.extensions.entries.sortedBy { e -> e.key }).append('\u0000')
+                    append(it.initializationOptions?.toString().orEmpty()).append('\n')
+                }
                 bins.sorted().forEach { append("bin $it\n") }
+                summary?.let {
+                    append("summary\u0000${it.description}\u0000${it.version}\u0000${it.skills}\u0000${it.agents}")
+                    append("\u0000${it.servers}\u0000${it.commands}\u0000${it.languageServers}\u0000${it.hooks}\u0000${it.instructions}\n")
+                }
+                skills.entries.sortedBy { it.key }.forEach { (key, skill) ->
+                    append("skill $key\u0000${sha256(skill.content)}")
+                    skill.files.entries.sortedBy { it.key }.forEach { f -> append("\u0000${f.key}:${sha256(f.value)}") }
+                    // Folder skills read support files on demand, so they are
+                    // not in [files]; digest the folder (bounded) instead.
+                    skill.directory?.let { dir ->
+                        val folder = java.io.File(dir)
+                        if (folder.isDirectory) append("\u0000dir:" + directoryDigest(folder))
+                    }
+                    append('\n')
+                }
+                agents.entries.sortedBy { it.key }.forEach { (key, agent) ->
+                    append("agent $key\u0000${agent.description}\u0000${agent.model}\u0000${agent.allowed}\u0000${agent.tools}")
+                    agent.instructions.forEach { append("\u0000${it.path}:${sha256(it.text)}") }
+                    append('\n')
+                }
+                instructions.forEach { append("instructions ${it.path}\u0000${sha256(it.text)}\n") }
+                config.references.filter { it.plugin == name }
+                    .forEach { append("reference ${it.path}\n") }
             }
             val pluginBases = listOfNotNull(
-                plugin.root.takeIf { it.isNotBlank() }?.let { java.io.File(it) },
+                plugin?.root?.takeIf { it.isNotBlank() }?.let { java.io.File(it) },
                 workspaceRoot,
             )
             val pluginDigest = codeFilesDigest(
-                plugin.commands.flatMap { tokens(it.command) } +
+                plugin?.commands.orEmpty().flatMap { tokens(it.command) } +
                     lsp.flatMap { listOf(it.command) + it.args },
                 pluginBases,
             ) + bins.sorted().joinToString("") { bin ->
                 val dir = java.io.File(bin)
                 if (dir.isDirectory) "\nbindir:$bin:" + directoryDigest(dir) else ""
             }
-            out += TrustItem("plugin:${plugin.name}", TrustItemKind.PLUGIN, plugin.name, sha256(body + pluginDigest),
-                listOf(plugin.hooks.sorted().joinToString(", "), lsp.joinToString(", ") { it.name.substringAfter(':') })
-                    .filter(String::isNotBlank).joinToString(" · "))
+            val detail = listOfNotNull(
+                plugin?.hooks?.sorted()?.joinToString(", ")?.takeIf(String::isNotBlank),
+                lsp.joinToString(", ") { it.name.substringAfter(':') }.takeIf(String::isNotBlank),
+                skills.keys.sorted().joinToString(", ").takeIf(String::isNotBlank)?.let { "skills: $it" },
+                agents.keys.sorted().joinToString(", ").takeIf(String::isNotBlank)?.let { "agents: $it" },
+                instructions.size.takeIf { it > 0 }?.let { "instructions: $it" },
+            ).joinToString(" · ")
+            out += TrustItem("plugin:$name", TrustItemKind.PLUGIN, name, sha256(body + pluginDigest), detail)
         }
         config.languageServers.filter { it.plugin !in owned }.forEach { lsp ->
             out += TrustItem("lsp:${lsp.name}", TrustItemKind.LANGUAGE_SERVER, lsp.name,
-                sha256("${lsp.command}\u0000${lsp.args}\u0000${lsp.env}" +
+                sha256("${lsp.command}\u0000${lsp.args}\u0000${lsp.env}\u0000${lsp.extensions.entries.sortedBy { it.key }}\u0000${lsp.initializationOptions?.toString().orEmpty()}" +
                     codeFilesDigest(listOf(lsp.command) + lsp.args,
                         listOfNotNull(lsp.root.takeIf { it.isNotBlank() }?.let { java.io.File(it) }, workspaceRoot))),
                 (listOf(lsp.command) + lsp.args).joinToString(" "))
@@ -133,10 +182,14 @@ object WorkspaceTrust {
     // server.js it runs never asked again. The hash now also covers the
     // contents of code files the config references (command/args/hook
     // tokens that name a file under the workspace or plugin root), bounded
-    // so a huge tree cannot stall the approval check. Files outside those
-    // roots (system binaries, npx packages) are not hashed; a referenced
-    // file that does not exist yet hashes as "missing", so creating it
-    // changes the hash and asks again.
+    // so a huge tree cannot stall the approval check. A reference that
+    // resolves outside those roots (a symlink out of the workspace, a
+    // ../ escape, an absolute path elsewhere) hashes as an external
+    // marker naming its canonical target, plus the target's content
+    // digest for script-like files, so editing or repointing it asks
+    // again; system binaries hash by path only. A referenced file that
+    // does not exist yet hashes as "missing", so creating it changes
+    // the hash and asks again.
 
     private const val MAX_CODE_FILES = 32
     private const val MAX_CODE_FILE_BYTES = 2L * 1024 * 1024
@@ -154,18 +207,28 @@ object WorkspaceTrust {
         val canonicalBases = bases.mapNotNull { runCatching { it.canonicalFile }.getOrNull() }
         if (canonicalBases.isEmpty()) return ""
         val files = linkedMapOf<String, java.io.File>()
+        val external = linkedMapOf<String, String>()
         for (raw in rawTokens) {
             val cleaned = raw.trim('\'', '"', ';', ',')
             // --config=server.js and FOO=server.js both name the file after '='.
             val token = if ('=' in cleaned && !cleaned.startsWith("/")) cleaned.substringAfter('=') else cleaned
             val expanded = expandRootVars(token, canonicalBases)
             if (!looksLikeCodeFile(expanded)) continue
-            val candidate = resolveUnderBases(expanded, canonicalBases) ?: continue
-            files[candidate.path] = candidate
-            if (files.size >= MAX_CODE_FILES) break
+            val candidate = resolveUnderBases(expanded, canonicalBases)
+            if (candidate != null) {
+                files[candidate.path] = candidate
+            } else {
+                // Outside every base: never omit it, or a symlink retarget
+                // or an edit to the outside file would stay invisible
+                // after the first approval.
+                val marker = externalMarker(expanded, canonicalBases) ?: continue
+                external[marker] = marker
+            }
+            if (files.size + external.size >= MAX_CODE_FILES) break
         }
-        if (files.isEmpty()) return ""
-        return files.values.sortedBy { it.path }.joinToString("") { file ->
+        if (files.isEmpty() && external.isEmpty()) return ""
+        return external.values.sorted().joinToString("") { "\n$it" } +
+            files.values.sortedBy { it.path }.joinToString("") { file ->
             val label = canonicalBases.firstNotNullOfOrNull { base ->
                 file.path.removePrefix(base.path + java.io.File.separator)
                     .takeIf { it != file.path }
@@ -200,6 +263,34 @@ object WorkspaceTrust {
             }
         }
         return null
+    }
+
+    private val systemPrefixes = listOf("/system/", "/vendor/", "/apex/", "/bin/", "/usr/bin/", "/usr/lib/")
+
+    /**
+     * Hash contribution of a referenced file outside every base: its
+     * canonical path (so repointing a symlink changes the hash) and, for
+     * script-like files outside system folders, its content digest (so
+     * editing the target changes it too). Null only when the token names
+     * nothing resolvable at all.
+     */
+    private fun externalMarker(token: String, bases: List<java.io.File>): String? {
+        val candidates = if (token.startsWith("/")) listOf(java.io.File(token))
+            else bases.map { java.io.File(it, token) }
+        // Prefer a candidate that exists (or is a symlink, even broken);
+        // otherwise the first candidate still names where it would appear.
+        val chosen = candidates.firstOrNull {
+            it.exists() || java.nio.file.Files.isSymbolicLink(it.toPath())
+        } ?: candidates.firstOrNull() ?: return null
+        val canonical = runCatching { chosen.canonicalFile }.getOrNull() ?: return null
+        val ext = canonical.name.substringAfterLast('.', "").lowercase()
+        val digest = when {
+            systemPrefixes.any { canonical.path.startsWith(it) } -> "system"
+            !canonical.isFile -> "missing"
+            ext in scriptExtensions || ext.isEmpty() -> fileDigest(canonical)
+            else -> "present"
+        }
+        return "external:${canonical.path}:$digest"
     }
 
     private val digestCache = mutableMapOf<String, String>()
@@ -246,15 +337,24 @@ object WorkspaceTrust {
 
     /** Bounded digest of a bin folder: file names and contents, capped count and depth. */
     internal fun directoryDigest(dir: java.io.File): String {
-        val files = runCatching {
-            dir.walkTopDown().maxDepth(3).filter { it.isFile }.take(MAX_CODE_FILES + 1).toList()
+        val entries = runCatching {
+            dir.walkTopDown().maxDepth(3)
+                .filter { it.isFile || java.nio.file.Files.isSymbolicLink(it.toPath()) }
+                .take(MAX_CODE_FILES + 1).toList()
         }.getOrDefault(emptyList())
-        if (files.isEmpty()) return ":empty"
-        val capped = files.take(MAX_CODE_FILES)
+        if (entries.isEmpty()) return ":empty"
+        val capped = entries.take(MAX_CODE_FILES)
         val body = capped.sortedBy { it.path }.joinToString("") { file ->
-            "\n" + file.path.removePrefix(dir.path + java.io.File.separator) + ":" + fileDigest(file)
+            val relative = file.path.removePrefix(dir.path + java.io.File.separator)
+            // A symlinked file hashes its target's content via fileDigest;
+            // naming the canonical target too makes a retarget visible
+            // even when the new target has identical content, and a
+            // symlinked folder (never descended) still contributes.
+            val link = if (java.nio.file.Files.isSymbolicLink(file.toPath()))
+                "->" + runCatching { file.canonicalPath }.getOrDefault("?") else ""
+            "\n" + relative + link + ":" + fileDigest(file)
         }
-        return body + if (files.size > MAX_CODE_FILES) "\n…more" else ""
+        return body + if (entries.size > MAX_CODE_FILES) "\n…more" else ""
     }
 
     /**
@@ -332,22 +432,36 @@ object WorkspaceTrust {
 
     /**
      * The configuration a run may use: only approved servers, plugins, language
-     * servers and bin folders. Instructions, skills and permissions stay as they are.
+     * servers and bin folders — and only approved plugins' skills, agents,
+     * instructions, references and summaries, so a declined plugin cannot
+     * still steer the model or hand it support scripts to run. Workspace
+     * instructions, workspace skills and permissions stay as they are.
+     * Blocking everything (no approved keys) therefore strips every plugin
+     * component, including skills-only plugins.
      */
     fun restrict(config: HarnessConfig, approvedKeys: Set<String>): HarnessConfig {
         val plugins = config.plugins.filter { "plugin:${it.name}" in approvedKeys }
         val pluginNames = plugins.map { it.name }.toSet()
-        val allPluginNames = config.plugins.map { it.name }.toSet()
+        val allPluginNames = (config.plugins.map { it.name } + config.pluginSummaries.map { it.name }).toSet()
+        val approvedPluginNames = allPluginNames.filter { "plugin:$it" in approvedKeys }.toSet()
+        val unapproved = allPluginNames - approvedPluginNames
+        fun belongsToUnapproved(key: String, owner: String?): Boolean =
+            owner in unapproved || unapproved.any { key.startsWith("$it:") }
         return config.copy(
             servers = config.servers.filter { "server:${it.name}" in approvedKeys },
             plugins = plugins,
             languageServers = config.languageServers.filter {
-                if (it.plugin in allPluginNames) it.plugin in pluginNames else "lsp:${it.name}" in approvedKeys
+                if (it.plugin in allPluginNames) it.plugin in approvedPluginNames else "lsp:${it.name}" in approvedKeys
             },
             pluginBins = config.pluginBins.filter { bin ->
                 val owner = config.plugins.firstOrNull { it.owns(bin) }
                 if (owner != null) owner.name in pluginNames else "bin:$bin" in approvedKeys
             },
+            skills = config.skills.filterNot { (key, skill) -> belongsToUnapproved(key, skill.plugin) },
+            agents = config.agents.filterNot { (key, _) -> belongsToUnapproved(key, null) },
+            instructions = config.instructions.filterNot { it.plugin in unapproved },
+            references = config.references.filterNot { it.plugin in unapproved },
+            pluginSummaries = config.pluginSummaries.filter { it.name in approvedPluginNames },
         )
     }
 }
