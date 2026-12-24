@@ -710,6 +710,25 @@ class ToolSchemaSnapshotStore(
         const val FORMAT_VERSION = 2
         private const val TMP_STALE_MS = 60_000L
 
+        /**
+         * True when this request's prefix head is already cold for a
+         * reason ahead of the tool list, so adopting pending schema
+         * changes now costs no extra cache: a system-section change
+         * (tools sit after the whole system prompt on the wire, so
+         * everything behind it is cold anyway) or a provider/model
+         * switch (different cache namespace). A restart with an
+         * unchanged system, an append, or a history-only divergence
+         * keeps a warm head and must NOT adopt: the frozen tools are
+         * part of that warm prefix. [label] is the CachePrefixLogger
+         * firstDiff label for the request about to be sent.
+         */
+        internal fun headAlreadyCold(label: String): Boolean =
+            label.split('+').any { component ->
+                component.startsWith("system[") ||
+                    component.startsWith("systemCount(") ||
+                    component == "firstRequestProviderSwitch"
+            }
+
         /** Recall tools a direct call may run without a prior tool_search load. */
         private val DIRECT_CALL_RECALL = setOf("search_chats", "recent_chats", "read_chat_snippet")
         // 128 sessions: evicting a live chat's attached schemas forces a

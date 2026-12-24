@@ -851,4 +851,34 @@ class CacheKeepaliveTest {
         assertTrue(storage.contains("\"cache_keepalive_enabled\""))
         assertTrue(storage.contains("\"meta_cache_retention_24h\""))
     }
+
+    @Test
+    fun `coveredNow is this chat only, captured before the turn cancel`() {
+        // No record (the 2026-12-24 cold request): another chat being
+        // armed must not read as this chat covered.
+        assertFalse(keepaliveCoveredForTurn(null))
+        val armed = KeepaliveRecord(sessionId = "s", state = "scheduled")
+        assertTrue(keepaliveCoveredForTurn(armed))
+        assertTrue(keepaliveCoveredForTurn(armed.copy(state = "queued")))
+        // The turn-start cancel stops the record before diagnostics
+        // run; coverage survives in coveredBeforeTurn, idempotently.
+        val cancelled = keepaliveAfterCancel(armed, "new user turn", 1_000L)
+        assertEquals("stopped", cancelled.state)
+        assertTrue(cancelled.coveredBeforeTurn)
+        assertTrue(keepaliveCoveredForTurn(cancelled))
+        assertTrue(keepaliveAfterCancel(cancelled, "new user turn", 2_000L)
+            .coveredBeforeTurn)
+        // A chat that was never armed stays uncovered, and any other
+        // stop reason clears stale coverage.
+        val idle = KeepaliveRecord(sessionId = "s", state = "stopped")
+        assertFalse(keepaliveAfterCancel(idle, "new user turn", 1_000L)
+            .coveredBeforeTurn)
+        assertFalse(keepaliveAfterCancel(cancelled, "history truncated", 3_000L)
+            .coveredBeforeTurn)
+        // Persisted across process death; legacy JSON defaults false.
+        val restored = KeepaliveRecord.fromJson(cancelled.toJson())
+        assertTrue(restored!!.coveredBeforeTurn)
+        val legacy = cancelled.toJson().apply { remove("coveredBeforeTurn") }
+        assertFalse(KeepaliveRecord.fromJson(legacy)!!.coveredBeforeTurn)
+    }
 }

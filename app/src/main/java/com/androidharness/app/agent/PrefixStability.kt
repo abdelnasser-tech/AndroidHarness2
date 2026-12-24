@@ -49,11 +49,35 @@ data class PrefixSettings(
      * card and auto-continue switches gate execution and ride the
      * committed harness context, so they are excluded.
      */
-    fun hashInput(): String =
+    fun hashInput(
+        isChat: Boolean = false,
+        componentsSwapPossible: Boolean = true,
+    ): String {
         // cavemanInstalled is file/plugin state and defers in
-        // FrozenSystemCache; intensity and wenyan are user settings.
-        // deferTools changes tool splitting, not system bytes.
-        "$componentsOnDemand|${cavemanIntensity.name}|$cavemanWenyan"
+        // FrozenSystemCache, so it stays out: installing must not
+        // rebuild a warm prefix. deferTools changes tool splitting,
+        // not system bytes. The rest is canonicalized to what can
+        // actually move bytes in this conversation kind:
+        // - componentsOnDemand only swaps text when visual_guide is
+        //   attached; without it the toggle is byte-neutral.
+        // - caveman never enters Chat text (RunSystemPrompt applies
+        //   it Code-only), so Chat hashes ignore it entirely --
+        //   settingsHash is not blanked for Chat in
+        //   FrozenSystemCache, so the raw fields rebuilt Chat
+        //   prefixes on a Code-only style change.
+        // - wenyan only picks the language rule inside a non-OFF
+        //   caveman block; at OFF it is byte-neutral.
+        val components = componentsOnDemand && componentsSwapPossible
+        // Encoding keeps the pre-narrowing shape for the default
+        // state, so unchanged settings hash identically across the
+        // upgrade and warm sessions do not rebuild once for this.
+        val caveman = when {
+            isChat -> "OFF|false"
+            cavemanIntensity == CavemanIntensity.OFF -> "OFF|false"
+            else -> "${cavemanIntensity.name}|$cavemanWenyan"
+        }
+        return "$components|$caveman"
+    }
 
     companion object {
         fun from(settings: AppSettings): PrefixSettings = PrefixSettings(

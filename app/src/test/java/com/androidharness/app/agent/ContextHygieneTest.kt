@@ -110,6 +110,42 @@ class ContextHygieneTest {
     }
 
     @Test
+    fun `fold truncation replays on db reload instead of resurrecting`() {
+        val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
+            ChatMessage(role = Role.TOOL, text = "keep-$i", toolCallId = "n$i", toolName = "grep")
+        }
+        val history = (1..8).map { dump(it) } + recent +
+            ChatMessage(Role.ASSISTANT, "done") + ChatMessage(Role.USER, "next")
+        // The compaction fold truncates the oldest five in the
+        // working copy; the DB still holds the full dumps.
+        val folded = ContextHygiene.shrinkToolResults(history,
+            imagePressure = ContextHygiene.ImagePressure(
+                policyEvictionAllowed = true, compactionFoldAvailable = true))
+        assertEquals(5, folded.count { it.text.contains("[truncated") })
+        val keys = ContextHygiene.truncatedToolKeys(folded)
+        assertEquals(5, keys.size)
+        // Next turn / restart: history reloads full from the DB and
+        // the fold-only gate rewrites nothing, so without replay the
+        // dumps resurrect at their old indices (device msg[8] TOOL).
+        val reloaded = ContextHygiene.shrinkToolResults(history)
+        assertEquals(0, reloaded.count { it.text.contains("[truncated") })
+        // With the persisted boundary replayed, the sent bytes are
+        // exactly the folded bytes, appends aside.
+        val replayed = ContextHygiene.shrinkToolResults(
+            history + ChatMessage(Role.USER, "and another"),
+            replayTruncatedKeys = keys)
+        assertEquals(folded.map { it.text }, replayed.dropLast(1).map { it.text })
+        // A different result under a recycled call id does not replay.
+        val recycled = history.mapIndexed { index, message ->
+            if (index == 0) message.copy(text = "other-" + "y".repeat(20_000)) else message
+        }
+        val notReplayed = ContextHygiene.shrinkToolResults(
+            recycled, replayTruncatedKeys = keys)
+        assertFalse(notReplayed[0].text.contains("[truncated"))
+        assertEquals(4, notReplayed.count { it.text.contains("[truncated") })
+    }
+
+    @Test
     fun `batch removal is quantized to high low spans`() {
         val high = ContextHygiene.STALE_HIGH_WATER_CHARS
         val low = ContextHygiene.STALE_LOW_WATER_CHARS

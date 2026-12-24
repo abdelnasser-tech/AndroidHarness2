@@ -1,5 +1,15 @@
 # Changelog
 
+## 4.1-83 (versionCode 123) — 2026-12-24
+
+### Fixed
+- **Cache rebuild attribution and narrower keys**: identity now names the non-volatile fields that forced a frozen-system rebuild (`systemKeyChanged=`); caveman/wenyan/components and kind-irrelevant conversation/memory inputs no longer rebuild byte-identical prefixes; restart deferral survives missing/corrupt/legacy last-used records; snapshot eviction follows serve recency with a decoupled disk session cap.
+- **Pending tool schemas adopt when the head is already cold** instead of accumulating across updates until compaction.
+- **keepaliveCoveredNow is per-chat truth**, captured before the turn-start cancel, not the global armed count.
+- **Content-policy 400s no longer strip-retry** cache fields futilely; the failure explains the provider filter and recovery (retry, edit last tool result, compact, switch model/provider).
+- **Fold-truncated tool dumps no longer resurrect on the next turn or restart**: stale-tool truncation ran on the compaction fold's working copy only, while history reloads full output from the DB every turn and the batch gate is fold-only below the hard ceiling, so the next request resent the full dump at its old index and rewrote the whole suffix behind it (device: history changed at msg[8](TOOL), tail distance 172, on the restart request). The truncation boundary now persists as hashed keys beside the prefix snapshot, mirroring image-eviction replay, and replays on every turn's first round and in keepalive reconstruction. Cache diagnostics name the mutation source (`toolTruncationResurrected` / `toolTruncated`) instead of an anonymous text change.
+- **Deferred prompt-template changes adopt at compaction fold**: app-update template and other volatile frozen-system changes were deferred for warm chats with no adoption point short of a new chat or an incidental non-volatile rebuild, which could silently adopt them at full warm size (303k tokens at 0% cached after a restart). A compaction fold (automatic or manual) now marks the session so the next turn adopts pending template/volatile changes while the post-fold prefix is short, mirroring tool-schema fold adoption. Nothing pending means no rebuild; losing the mark to process death only resumes deferral.
+
 ## 4.1-82 (versionCode 122) — 2026-12-24
 
 ### Fixed

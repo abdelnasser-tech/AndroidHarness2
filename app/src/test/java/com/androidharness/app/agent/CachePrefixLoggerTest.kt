@@ -80,6 +80,57 @@ class CachePrefixLoggerTest {
         }
     }
 
+    @Test fun `truncated tool keys persist and replay after restart`() {
+        val dir = Files.createTempDirectory("cache-prefix-trunc").toFile()
+        try {
+            CachePrefixLogger.resetMemoryForTest()
+            CachePrefixLogger.init(dir)
+            val dump = ChatMessage(Role.TOOL, "dump-" + "x".repeat(20_000),
+                toolCallId = "c1", toolName = "shell")
+            val folded = ContextHygiene.shrinkToolResults(
+                (1..8).map {
+                    ChatMessage(Role.TOOL, "dump-$it-" + "x".repeat(20_000),
+                        toolCallId = "c$it", toolName = "shell")
+                } + (1..ContextHygiene.RECENT_FULL_TOOLS).map {
+                    ChatMessage(Role.TOOL, "keep-$it",
+                        toolCallId = "n$it", toolName = "grep")
+                } + ChatMessage(Role.USER, "next"),
+                imagePressure = ContextHygiene.ImagePressure(
+                    policyEvictionAllowed = true, compactionFoldAvailable = true))
+            CachePrefixLogger.record("session-trunc", "sys", emptyList(),
+                folded, identity = "id1")
+            // In-process and after restart the boundary is the last
+            // sent request's, because history reloads every turn.
+            assertEquals(ContextHygiene.truncatedToolKeys(folded),
+                CachePrefixLogger.lastTruncatedToolKeys("session-trunc"))
+            CachePrefixLogger.resetMemoryForTest()
+            CachePrefixLogger.init(dir)
+            assertEquals(ContextHygiene.truncatedToolKeys(folded),
+                CachePrefixLogger.lastTruncatedToolKeys("session-trunc"))
+            assertTrue(CachePrefixLogger.lastTruncatedToolKeys("nope").isEmpty())
+            assertTrue(dump.text.length > ContextHygiene.STALE_TOOL_CHARS)
+        } finally {
+            CachePrefixLogger.resetMemoryForTest()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun `tool truncation mutation names its source`() {
+        val truncated = ChatMessage(Role.TOOL, "x".repeat(3_900),
+            toolCallId = "c1", toolName = "shell")
+        val full = truncated.copy(text = "x".repeat(20_000))
+        val before = CachePrefixLogger.snapshot(
+            "system", emptyList(), listOf(truncated), sentAt = 1_000L)
+        val after = CachePrefixLogger.snapshot(
+            "system", emptyList(), listOf(full), sentAt = 2_000L)
+        val detail = CachePrefixLogger.identityDetail(before, after, now = 2_000L)!!
+        assertTrue(detail, detail.contains(
+            "msgMutation=0:toolTruncationResurrected:chars3900->20000:count1->1"))
+        val reverse = CachePrefixLogger.identityDetail(after, before, now = 2_000L)!!
+        assertTrue(reverse, reverse.contains(
+            "msgMutation=0:toolTruncated:chars20000->3900:count1->1"))
+    }
+
     @Test fun `legacy shared tsv migrates to per session files`() {
         val dir = Files.createTempDirectory("cache-prefix-legacy").toFile()
         try {

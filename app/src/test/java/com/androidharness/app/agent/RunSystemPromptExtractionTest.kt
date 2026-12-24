@@ -115,7 +115,7 @@ class RunSystemPromptExtractionTest {
             "projectConfig.prompt(runContext.agent) + projectConfig.autoLoad.joinToString(\",\")",
             "workspaceDisplayPath = workspace.displayPath,",
             "conversation.effectiveInstructions(chatInstructions) +",
-            "settingsHash = FrozenSystemCache.sha256(prefixSettings.hashInput()),",
+            "settingsHash = FrozenSystemCache.sha256(prefixSettings.hashInput(",
             "worldBookPlan.frozenPrepend + \"\\u0000\" + worldBookPlan.frozenAppend",
             "bodiesHash = bodiesHash,",
             "templateVersion = FrozenSystemCache.TEMPLATE_VERSION,",

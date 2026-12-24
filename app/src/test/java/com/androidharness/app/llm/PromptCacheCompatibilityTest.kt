@@ -386,6 +386,95 @@ class PromptCacheCompatibilityTest {
         assertEquals(0, PromptCachePolicy.downgradeLevel(model, "chat"))
     }
 
+    @Test fun `content policy 400 never strip-retries and surfaces plain language`() = runBlocking {
+        // The exact Meta shape: code content_policy_violation, param prompt.
+        val raw = "HTTP 400: {\"error\":{\"code\":\"content_policy_violation\"," +
+            "\"message\":\"The response was filtered due to the prompt triggering " +
+            "our content management policy.\",\"param\":\"prompt\"," +
+            "\"type\":\"invalid_request_error\"}}"
+        for ((type, baseUrl, api) in listOf(
+            Triple(ProviderType.OPENAI_RESPONSES, "https://api.meta.ai/v1", "responses"),
+            Triple(ProviderType.OPENAI_COMPAT, "https://api.openai.com/v1", "chat"),
+        )) {
+            val strips = mutableListOf<Int>()
+            val model = "content-policy-model-${System.nanoTime()}"
+            val delegate = object : LlmProvider {
+                override fun streamChat(
+                    config: ProviderConfig, apiKey: String, systemPrompt: String,
+                    messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions,
+                ) = kotlinx.coroutines.flow.flow<StreamEvent> {
+                    strips += options.cacheStrip
+                    emit(StreamEvent.Failure(raw, 400, errorCode = "content_policy_violation"))
+                }
+            }
+            val events = CacheFieldFallbackProvider(delegate).streamChat(
+                ProviderConfig("t", "T", type, baseUrl, model),
+                "k", "sys", listOf(ChatMessage(Role.USER, "hi")), emptyList(), RequestOptions(),
+            ).toList()
+            // One attempt only: stripping cache fields cannot un-filter a prompt.
+            assertEquals(listOf(0), strips)
+            val failure = events.filterIsInstance<StreamEvent.Failure>().single()
+            assertEquals(400, failure.code)
+            assertEquals("content_policy_violation", failure.errorCode)
+            assertEquals(false, failure.retryable)
+            assertTrue("filtered this prompt" in failure.message)
+            assertTrue("content_policy_violation" in failure.message)
+            assertTrue("recent tool output" in failure.message)
+            assertTrue("compact the chat" in failure.message)
+            assertTrue("switch model/provider" in failure.message)
+            assertFalse("Retried without" in failure.message)
+            assertFalse("{\"error\"" in failure.message)
+            assertEquals(0, PromptCachePolicy.downgradeLevel(model, api, baseUrl))
+        }
+    }
+
+    @Test fun `content policy detection by message and thrown ApiException`() = runBlocking {
+        // Message-only detection: generic type, but param names the prompt.
+        assertTrue(isContentPolicyRejection(StreamEvent.Failure(
+            "HTTP 400: {\"error\":{\"code\":null,\"message\":\"invalid\"," +
+                "\"param\":\"prompt\",\"type\":\"invalid_request_error\"}}",
+            400, errorCode = "invalid_request_error")))
+        assertTrue(isContentPolicyRejection(StreamEvent.Failure(
+            "The response was filtered due to the prompt triggering our " +
+                "content management policy.", 400)))
+        // The generic field rejection the strip loop exists for is untouched.
+        assertFalse(isContentPolicyRejection(StreamEvent.Failure(
+            "HTTP 400: {\"error\":{\"code\":null,\"message\":\"The request " +
+                "contains invalid parameters.\",\"param\":null," +
+                "\"type\":\"invalid_request_error\"}}",
+            400, errorCode = "invalid_request_error")))
+        assertFalse(isContentPolicyRejection(StreamEvent.Failure(
+            "Unsupported parameter: prompt_cache_retention", 400)))
+        // Non-400s are never reclassified.
+        assertFalse(isContentPolicyRejection(StreamEvent.Failure(
+            "content_policy_violation", 403, errorCode = "content_policy_violation")))
+
+        // Thrown ApiException path: errorCode is parsed from the body and
+        // the strip loop still makes exactly one attempt.
+        val strips = mutableListOf<Int>()
+        val delegate = object : LlmProvider {
+            override fun streamChat(
+                config: ProviderConfig, apiKey: String, systemPrompt: String,
+                messages: List<ChatMessage>, tools: List<ToolSchema>, options: RequestOptions,
+            ) = kotlinx.coroutines.flow.flow<StreamEvent> {
+                strips += options.cacheStrip
+                throw ApiException(400,
+                    "{\"error\":{\"code\":\"content_policy_violation\"," +
+                        "\"message\":\"filtered\",\"param\":\"prompt\"," +
+                        "\"type\":\"invalid_request_error\"}}")
+            }
+        }
+        val events = CacheFieldFallbackProvider(delegate).streamChat(
+            ProviderConfig("t", "T", ProviderType.OPENAI_RESPONSES,
+                "https://api.meta.ai/v1", "content-policy-thrown-${System.nanoTime()}"),
+            "k", "sys", listOf(ChatMessage(Role.USER, "hi")), emptyList(), RequestOptions(),
+        ).toList()
+        assertEquals(listOf(0), strips)
+        val failure = events.filterIsInstance<StreamEvent.Failure>().single()
+        assertEquals("content_policy_violation", failure.errorCode)
+        assertTrue("filtered this prompt" in failure.message)
+    }
+
     @Test fun `named level then generic 400s persists only the named level`() = runBlocking {
         // Level-1 named evidence, then unrelated generic 400s exhaust the
         // strip loop: the persisted downgrade must stay at 1, not latch

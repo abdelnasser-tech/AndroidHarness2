@@ -173,7 +173,10 @@ internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): Str
                     " Tail also changed: ephemeral tail content or placement after history, which does not bust the prefix before it."
                 else ""
         "divergenceClass=systemChanged" in identity ->
-            " System changed before tools and history, so the prefix diverged locally, not by provider eviction."
+            " System changed before tools and history, so the prefix diverged locally, not by provider eviction. " +
+                "Volatile-only skill-catalog, worldbook, and file-body changes are deferred while the frozen " +
+                "system is pinned, so this was an intentional non-volatile rebuild or a different frozen " +
+                "snapshot adopted after restart/new session, not routine volatile churn."
         "divergenceClass=providerChanged" in identity ->
             " Provider endpoint, model, or wire protocol changed since the previous " +
                 "request, so a cold prefix is expected from that recorded change, " +
@@ -534,6 +537,64 @@ private fun msgChangePhrase(
         "(a history system message, not the system prompt)$growth$prompt"
 }
 
+/**
+ * Wording for a frozen-system change. The old parenthetical
+ * "(skills, settings, agent or worldbook)" blamed volatile inputs
+ * that cannot rebuild a pinned system in-session: FrozenSystemCache
+ * defers skill-catalog, worldbook-system, file-body, project-config,
+ * enabled-skill, and template-version changes while pinned. A
+ * recorded system change is therefore either an intentional
+ * non-volatile rebuild (settings, mode/conversation, pinned
+ * instructions, agent-context toggles) or a different snapshot
+ * adopted when pinning did not carry over (restart, new session,
+ * app update, where deferred volatile content is picked up). The
+ * row records no per-input reason, so name the class the available
+ * identity fields prove and say the exact input is unrecorded
+ * instead of guessing one from a list.
+ */
+private fun systemChangePhrase(
+    component: String,
+    components: List<String>,
+    row: UsageEventEntity?,
+    counts: Pair<String?, String?> = null to null,
+): String {
+    val base = when {
+        component.startsWith("systemCount(") ->
+            "System section count changed (${counts.first}->${counts.second})"
+        component == "system" -> "System prefix changed"
+        else -> "System prefix changed at $component"
+    }
+    val identity = row?.cacheIdentity
+    val versionChange = identityField(identity, "appVersion")
+        ?.split("->")?.takeIf { it.size == 2 && it[0] != it[1] }
+    val restart = components.any { it in CacheDiagnostics.FIRST_REQUEST_LABELS } ||
+        identityField(identity, "processAgeMin") == "0"
+    val qualifier = when {
+        "compaction" in components ->
+            ": the fold does not rebuild the frozen system, so this was an " +
+                "intentional non-volatile rebuild on top of the folded-history " +
+                "cold start, not volatile skill/worldbook/file churn, which is " +
+                "deferred while pinned"
+        versionChange != null ->
+            ": app updated ${versionChange[0]}->${versionChange[1]} and a " +
+                "different frozen snapshot was adopted (new prompt template " +
+                "and/or deferred volatile content picked up); an intentional " +
+                "rebuild, exact input not recorded"
+        restart ->
+            ": a different frozen snapshot was adopted after restart — either " +
+                "an intentional non-volatile input changed (settings, " +
+                "mode/conversation, pinned instructions, agent context) or " +
+                "volatile skill/worldbook/file content deferred while the old " +
+                "process was pinned was picked up; exact input not recorded"
+        else ->
+            ": an intentional non-volatile rebuild (settings, " +
+                "mode/conversation, pinned instructions, or agent context), " +
+                "not volatile skill/worldbook/file churn, which is deferred " +
+                "while pinned; exact input not recorded"
+    }
+    return base + qualifier
+}
+
 private fun componentPhrase(
     component: String,
     components: List<String>,
@@ -586,16 +647,10 @@ private fun componentPhrase(
         component == "firstRequestNoSnapshot" || component == "firstRequest" ->
             "First request since app restart or snapshot reset; no snapshot " +
                 "proves the prefix unchanged, so the cause is unknown"
-        component == "system" ->
-            "System prefix changed (skills, settings, agent or worldbook)" +
-                if ("compaction" in components)
-                    ", an avoidable change on top of the folded-history cold start" else ""
-        component.startsWith("system[") ->
-            "System prefix changed at $component (skills, settings, agent or worldbook)" +
-                if ("compaction" in components)
-                    ", an avoidable change on top of the folded-history cold start" else ""
+        component == "system" || component.startsWith("system[") ->
+            systemChangePhrase(component, components, row)
         component.startsWith("systemCount(") ->
-            "System section count changed ($from->$to; skills, settings, agent or worldbook)"
+            systemChangePhrase(component, components, row, from to to)
         component == "tools" ->
             "Tool set changed (plugins, MCP or deferred tools)"
         component.startsWith("tools[") ->

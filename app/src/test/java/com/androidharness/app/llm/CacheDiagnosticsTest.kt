@@ -218,6 +218,21 @@ class CacheDiagnosticsTest {
     }
 
     @Test
+    fun `systemKeyChanged field list survives sanitizing, free text does not`() {
+        assertEquals(
+            "system=changed;systemKeyChanged=settingsHash,conversationHash",
+            CacheDiagnostics.sanitizeIdentityDetail(
+                "system=changed;systemKeyChanged=settingsHash,conversationHash"))
+        assertEquals(
+            "systemKeyChanged=initial",
+            CacheDiagnostics.sanitizeIdentityDetail("systemKeyChanged=initial"))
+        assertNull(CacheDiagnostics.sanitizeIdentityDetail(
+            "systemKeyChanged=be terse please"))
+        assertNull(CacheDiagnostics.sanitizeIdentityDetail(
+            "systemKeyChanged=settingsHash,/home/user/secret"))
+    }
+
+    @Test
     fun `migration 31 to 32 adds only cache identity`() {
         val statements = mutableListOf<String>()
         val db = java.lang.reflect.Proxy.newProxyInstance(

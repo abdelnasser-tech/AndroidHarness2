@@ -2961,6 +2961,10 @@ class ChatViewModel(
                 val before = c.sessions.commitCompaction(sid, summary, snapshot, retained,
                     snapshot.history.drop(snapshot.history.size - retained).firstOrNull { it.id != null }?.id)
                 committed = true
+                // Manual fold is the same cheap adoption point as an
+                // automatic one: pending template/volatile system
+                // changes adopt next turn on the short post-fold prefix.
+                c.engine.markFoldAdoption(sid)
                 c.runManager.controls.update(sid) { it.copy(summaryOverride = summary, contextAfter = before) }
                 val fresh = c.engine.estimateFor(com.androidharness.app.agent.ContextHygiene.forModel(
                     c.sessions.historyFor(sid).second, contextTokens = current.maxContextTokens), chatWorkspace(), current.mode,

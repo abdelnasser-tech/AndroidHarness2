@@ -107,6 +107,15 @@ object CachePrefixLogger {
          * re-deriving it from cold-start caps. Empty for legacy rows.
          */
         val evictedImageKeys: List<String> = emptyList(),
+        /**
+         * Hashed keys of tool results this request had already
+         * truncated (ContextHygiene.truncatedToolKeys). Persisted in
+         * a sidecar beside the snapshot row so the next turn or
+         * restart replays the exact truncation boundary instead of
+         * resurrecting full tool dumps from the DB at their old
+         * indices. Empty for legacy rows.
+         */
+        val truncatedToolKeys: List<String> = emptyList(),
         val sentAt: Long = 0L,
         val appVersionCode: Int = 0,
         val tailHash: String = "",
@@ -384,6 +393,10 @@ object CachePrefixLogger {
     private fun evictedFile(sessionHash: String): File? =
         storeDir?.let { File(it, "$sessionHash.evict") }
 
+    /** Truncated-tool key sidecar, same shape as the eviction sidecar. */
+    private fun truncatedFile(sessionHash: String): File? =
+        storeDir?.let { File(it, "$sessionHash.trunc") }
+
     /** Persisted snapshot for [sessionHash], from memory or its disk file. */
     private fun loadPersisted(sessionHash: String): Snapshot? {
         synchronized(persisted) {
@@ -403,7 +416,13 @@ object CachePrefixLogger {
                 .orEmpty().filter { it.matches(Regex("[0-9a-f]{16}")) }
                 .take(2000)
         }.getOrDefault(emptyList())
-        val withEvicted = snapshot.copy(evictedImageKeys = evicted)
+        val truncated = runCatching {
+            truncatedFile(sessionHash)?.takeIf { it.exists() }?.readLines()
+                .orEmpty().filter { it.matches(Regex("[0-9a-f]{16}")) }
+                .take(2000)
+        }.getOrDefault(emptyList())
+        val withEvicted = snapshot.copy(
+            evictedImageKeys = evicted, truncatedToolKeys = truncated)
         persisted[sessionHash] = withEvicted
         return withEvicted
     }
@@ -444,6 +463,17 @@ object CachePrefixLogger {
                 evictTarget.delete()
                 evictTmp.renameTo(evictTarget)
             }
+            val truncTarget = File(dir, "$sessionHash.trunc")
+            val truncTmp = File(dir, "$sessionHash.trunc.tmp")
+            java.io.FileOutputStream(truncTmp).use { out ->
+                out.write(snap.truncatedToolKeys.joinToString("\n")
+                    .toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+            }
+            if (!truncTmp.renameTo(truncTarget)) {
+                truncTarget.delete()
+                truncTmp.renameTo(truncTarget)
+            }
             val files = dir.listFiles { f -> f.name.endsWith(".tsv") }?.toList().orEmpty()
             if (files.size > MAX_PERSISTED_SESSIONS) {
                 files.filter { it != target }
@@ -452,6 +482,7 @@ object CachePrefixLogger {
                     .forEach {
                         it.delete()
                         File(dir, it.name.removeSuffix(".tsv") + ".evict").delete()
+                        File(dir, it.name.removeSuffix(".tsv") + ".trunc").delete()
                     }
             }
         }
@@ -544,6 +575,22 @@ object CachePrefixLogger {
             if (slots.entries.any { it.key == key }) return null
         }
         return loadPersisted(hash(sessionId))?.evictedImageKeys?.toSet()
+    }
+
+    /**
+     * Truncated-tool keys from the last main request actually sent,
+     * in this process or persisted. Unlike image eviction this is
+     * not restart-only: history reloads from the DB every turn, so
+     * the boundary must replay on every turn's first round or the
+     * full dump resurrects in-process too. Empty when nothing was
+     * truncated or no snapshot survived.
+     */
+    fun lastTruncatedToolKeys(sessionId: String): Set<String> {
+        val key = slotKey(sessionId, "main")
+        val snapshot = synchronized(slots) {
+            slots.entries.firstOrNull { it.key == key }?.value?.current
+        } ?: loadPersisted(hash(sessionId))
+        return snapshot?.truncatedToolKeys?.toSet().orEmpty()
     }
 
     private fun slotKey(sessionId: String, kind: String): String {
@@ -1009,6 +1056,7 @@ object CachePrefixLogger {
                 else sanitized
             },
             evictedImageKeys = ContextHygiene.evictedImageKeys(messages).toList(),
+            truncatedToolKeys = ContextHygiene.truncatedToolKeys(messages).toList(),
             sentAt = sentAt,
             appVersionCode = appVersionCode,
             // Offset from the end captures tail placement without making
@@ -1233,6 +1281,23 @@ object CachePrefixLogger {
                 before.getOrNull(2) != after.getOrNull(2) ||
                     before.getOrNull(3) != after.getOrNull(3) -> "imageBoundaryChanged"
                 before.getOrNull(4) != after.getOrNull(4) -> "toolCallsChanged"
+                // A TOOL result crossing the stale-truncation cap in
+                // either direction names its source instead of reading
+                // as an anonymous text edit: growth past the cap is a
+                // DB reload resurrecting a dump the sent prefix had
+                // truncated, shrink to the cap is the batch itself.
+                before.getOrNull(0) == "TOOL" &&
+                    (before.getOrNull(1)?.toIntOrNull() ?: Int.MAX_VALUE) <=
+                        ContextHygiene.STALE_TOOL_CHARS &&
+                    (after.getOrNull(1)?.toIntOrNull() ?: 0) >
+                        ContextHygiene.STALE_TOOL_CHARS ->
+                    "toolTruncationResurrected"
+                before.getOrNull(0) == "TOOL" &&
+                    (before.getOrNull(1)?.toIntOrNull() ?: 0) >
+                        ContextHygiene.STALE_TOOL_CHARS &&
+                    (after.getOrNull(1)?.toIntOrNull() ?: Int.MAX_VALUE) <=
+                        ContextHygiene.STALE_TOOL_CHARS ->
+                    "toolTruncated"
                 before.getOrNull(1) != after.getOrNull(1) -> "textChanged"
                 else -> "wireStateChanged"
             }
