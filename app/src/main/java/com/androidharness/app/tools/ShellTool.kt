@@ -186,8 +186,11 @@ internal fun shellSigpipeTruncated(
     timedOut: Boolean,
 ): Boolean {
     if (exitCode != 141 || timedOut || stdout.isBlank()) return false
-    return Regex("""\|(?!\|)\s*(?:\S+/)?head\b""").containsMatchIn(command) ||
-        Regex("""\|(?!\|)\s*(?:\S+/)?grep\b[^|;]*\s(?:-m\s*\d+|--max-count[= ]\d+|-[a-zA-Z]*m\d+)""")
+    // (?<!\|) as well as (?!\|): with only the lookahead, the second
+    // "|" of "false || head -1 file" still matched as a pipe into
+    // head, turning a fallback command into truncated success.
+    return Regex("""(?<!\|)\|(?!\|)\s*(?:\S+/)?head\b""").containsMatchIn(command) ||
+        Regex("""(?<!\|)\|(?!\|)\s*(?:\S+/)?grep\b[^|;]*\s(?:-m\s*\d+|--max-count[= ]\d+|-[a-zA-Z]*m\d+)""")
             .containsMatchIn(command)
 }
 

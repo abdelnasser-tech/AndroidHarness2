@@ -38,6 +38,9 @@ class ShellAccessTest {
             "dumpsys activity activities | grep -m 5 PlayerActivity", 141, "x", false))
         assertTrue(shellSigpipeTruncated(
             "logcat -d | grep -m5 error", 141, "x", false))
+        // A real pipe after a fallback still counts.
+        assertTrue(shellSigpipeTruncated(
+            "dumpsys package x || dumpsys | head", 141, "x", false))
         val note = shellSigpipeNote(cmd)
         assertTrue(note.contains("SIGPIPE"))
         assertTrue(note.contains("truncated success, not a failure"))
@@ -53,6 +56,8 @@ class ShellAccessTest {
         assertFalse(shellSigpipeTruncated("dumpsys | head", 1, "out", false))
         assertFalse(shellSigpipeTruncated("dumpsys | grep PlayerActivity", 141, "out", false))
         assertFalse(shellSigpipeTruncated("false || head -1 file", 141, "out", false))
+        assertFalse(shellSigpipeTruncated("false||head -1 file", 141, "out", false))
+        assertFalse(shellSigpipeTruncated("false || grep -m1 x file", 141, "out", false))
     }
 
     @Test fun `timeout clamp is explained`() {
