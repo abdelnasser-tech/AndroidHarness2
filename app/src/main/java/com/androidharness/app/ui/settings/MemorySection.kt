@@ -20,7 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.semantics.onDismiss
+import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
@@ -770,7 +770,7 @@ internal fun MemoryEditDialog(
                 tonalElevation = 6.dp,
                 modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight()
                     .pointerInput(Unit) { detectTapGestures { } }
-                    .semantics { onDismiss { dismissRequest(); true } },
+                    .semantics { dismiss(null) { dismissRequest(); true } },
             ) {
                 Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 16.dp)) {
                     Text(
