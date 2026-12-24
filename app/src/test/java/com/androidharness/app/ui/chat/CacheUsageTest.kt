@@ -893,6 +893,69 @@ class CacheUsageTest {
         assertNull(problemCacheExportText(emptyList()))
     }
 
+    @Test fun `export carries pending schemas scope note and recorded facts`() {
+        // Panel facts the export used to drop: schemas held for the
+        // next fold, the headline-scope note beside aux rows, and
+        // each problem row's recorded class/protocol/attempt/
+        // downgrade/output plus exact firstDiff components.
+        val identity = "system=same;tools=same;toolSchemaPendingFold=2;" +
+            "toolSchemaPendingFoldNames=file_read,shell_run"
+        val cold = row(342201, 0, model = "muse-ember-1.1").copy(
+            firstDiff = "firstRequestRestart+append(+4)+key",
+            cacheClass = "main", protocol = "OPENAI_RESPONSES",
+            attemptKind = "retry", downgradeLevel = 2,
+            cacheIdentity = identity)
+        val aux = row(5000, 0, model = "vision-model").copy(cacheClass = "vision")
+        val text = problemCacheExportText(listOf(cold, aux))!!
+        assertTrue(text.contains(
+            "Pending tool schemas: 2 held for adoption at the next compact " +
+                "(file_read, shell_run)"))
+        assertTrue(text.contains("Headline rate covers main requests only"))
+        assertTrue(text.contains("Diagnostics only"))
+        assertTrue(text.contains("Recorded: class main"))
+        assertTrue(text.contains("protocol OPENAI_RESPONSES"))
+        assertTrue(text.contains("attempt retry"))
+        assertTrue(text.contains("downgrade level 2"))
+        assertTrue(text.contains("output 50 tokens"))
+        assertTrue(text.contains(
+            "firstDiff firstRequestRestart+append(+4)+key"))
+        // Healthy aux row omitted, and its model must not headline
+        // an export it is not part of.
+        assertFalse(text.contains("Request 2"))
+        assertFalse(text.contains("vision-model"))
+        assertTrue(text.contains("Model: muse-ember-1.1"))
+    }
+
+    @Test fun `export redacts free text from legacy rows at the boundary`() {
+        // Identity/firstDiff are sanitized at insert, but a legacy or
+        // hand-edited row must not smuggle prompt text, a URL, or a
+        // key into a clipboard/share export. Allowlisted fields and
+        // the problem classification survive.
+        val poisoned = row(300000, 0,
+            model = "muse-ember-1.1 https://evil.example/v1?key=sk-secret").copy(
+            firstDiff = "key+promptTextSecretFragment",
+            cacheClass = "main;dropEverything",
+            protocol = "https://evil.example",
+            attemptKind = "retry;sk-secret",
+            cacheIdentity = "system=same;routingKey=changed;" +
+                "apiKey=sk-secret;note=my private prompt text;" +
+                "endpoint=https://evil.example")
+        val text = problemCacheExportText(listOf(poisoned))!!
+        assertFalse(text.contains("sk-secret"))
+        assertFalse(text.contains("evil.example"))
+        assertFalse(text.contains("private prompt"))
+        assertFalse(text.contains("promptTextSecretFragment"))
+        assertFalse(text.contains("dropEverything"))
+        assertTrue(text.contains("Model: muse-ember-1.1"))
+        assertTrue(text.contains("Identity: system=same;routingKey=changed."))
+        assertTrue(text.contains("firstDiff key"))
+        assertTrue(text.contains("Problems:"))
+        // Model bounded to one capped line, never a raw paste.
+        assertEquals(80, exportModelName("x".repeat(200)).length)
+        assertEquals("a b", exportModelName("a\u0007  b"))
+        assertEquals("a b", exportModelName("a\nb"))
+    }
+
     @Test fun `copy problem cache text is null when no problems`() {
         val rows = listOf(
             row(100000, 99000).copy(firstDiff = "append(+1)", cacheClass = "main"),

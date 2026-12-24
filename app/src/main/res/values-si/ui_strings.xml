@@ -444,6 +444,7 @@
     <string name="ui_share_problem_cache">"ගැටළු හැඹිලිය බෙදාගන්න"</string>
     <string name="ui_share_problem_cache_none">"ගැටළු හැඹිලිය බෙදාගන්න (නැත)"</string>
     <string name="ui_problem_cache_requests">"AH2 ගැටළු හැඹිලි ඉල්ලීම්"</string>
+    <string name="ui_problem_cache_diagnostics_only">"රෝග විනිශ්චය පමණි: ගණන් සහ හැඹිලි අනන්‍යතා ක්ෂේත්‍ර, ප්‍රේරක හෝ පණිවිඩ අන්තර්ගතය නැත."</string>
     <string name="ui_drop_last_tool_result">"අවසාන මෙවලම් ප්‍රතිඵලය ඉවත් කරන්න"</string>
     <string name="ui_last_completed">" · අවසන් කිරීම"</string>
     <string name="ui_hide_cache_details">"Cache විස්තර සැඟවීම්"</string>
@@ -1879,10 +1880,12 @@
     <string name="ui_loop_breaker_fix_binary">"ඒ වෙනුවට ගොනු තොරතුරු හෝ ආකෘති-විශේෂිත මෙවලමක් භාවිතා කරන්න."</string>
     <string name="ui_loop_breaker_fix_generic">"නැවත උත්සාහ කිරීමට පෙර මෙවලම, තර්ක හෝ තත්ත්වය වෙනස් කරන්න."</string>
     <string name="ui_huge_context_cold_warning">"විශාල සන්දර්භය (%1$s ටෝකන්): එක් සීතල කෑෂ් අහිමිවීමක් සියල්ල කෑෂ් නොමැතිව නැවත අය කරයි. සංයුක්ත කිරීම ඊළඟ ඉල්ලීම ~160K දක්වා සීමා කරයි; නැවත ආරම්භයට හෝ දිගු නිෂ්ක්‍රීයතාවට පෙර වටී."</string>
+    <string name="ui_huge_context_cold_warning_cost">"විශාල සන්දර්භය (%1$s ටෝකන): එක් සීතල හැඹිලි අහිමිවීමක් සියල්ල හැඹිලි රහිතව නැවත අය කරයි, ආසන්න වශයෙන් %2$s. සංයුක්ත කිරීම ඊළඟ ඉල්ලීම 160K ආසන්නයේ සීමා කරයි; නැවත ආරම්භයට හෝ දිගු නිෂ්ක්‍රීය කාලයට පෙර වටී."</string>
     <string name="ui_cost_guard_title">මෙම වාරය සීතලව යා හැක</string>
     <string name="ui_cost_guard_body">ආදාන ටෝකන %1$s ක් පමණ හැඹිලියකින් තොරව අය වේ: සීතල ඇස්තමේන්තුව %2$s, හැඹිලිය උණුසුම් නම් %3$s. පළමුව සංයුක්ත කිරීමෙන් සම්පූර්ණ මිල ගෙවීමට පෙර උපසර්ගය කුඩා වේ.</string>
     <string name="ui_cost_guard_reason_first">මෙම කතාබහේ හැඹිලිය තවම කිසිදු ඉල්ලීමක් උණුසුම් කර නැත.</string>
     <string name="ui_cost_guard_reason_model">අවසාන ඉල්ලීමෙන් පසු ආකෘතිය වෙනස් වී ඇත, උණුසුම් හැඹිලිය පෙර ආකෘතියට අයත්ය.</string>
+    <string name="ui_cost_guard_reason_provider">අවසාන ඉල්ලීමෙන් පසු සපයන්නා වෙනස් වී ඇත, එබැවින් උණුසුම් හැඹිලිය පෙර සපයන්නාට අයත් වේ, එකම මාදිලි නාමය වුවද.</string>
     <string name="ui_cost_guard_reason_idle">මිනිත්තු %1$s ක් කිසිවක් හැඹිලිය උණුසුම් කර නැත, බොහෝවිට කල් ඉකුත් වී ඇත.</string>
     <string name="ui_cost_guard_compact_first">පළමුව සංයුක්ත කරන්න</string>
     <string name="ui_cost_guard_send_anyway">එසේ වුවත් යවන්න</string>

@@ -1,5 +1,7 @@
 package com.androidharness.app.tools
 
+import com.androidharness.app.workspace.FsNode
+
 /**
  * Fresh tool-result cap with lossless spill.
  *
@@ -41,6 +43,63 @@ internal object ToolOutputSpill {
             .digest(output.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }.take(16)
         return ".harness/tool-output/$safe-$hash.txt"
+    }
+
+    /**
+     * Write [full] to [path] so the final path only ever holds the
+     * complete text or nothing new: write a temp sibling, verify it,
+     * then rename over the final name. A plain writeText was atomic
+     * on the file and SSH filesystems but truncates in place on SAF,
+     * so process death mid-rewrite of an identical spill destroyed
+     * the previously complete file an earlier history notice points
+     * at, and a provider short-write could leave a partial file
+     * under a notice claiming the full output. An already-complete
+     * file at [path] is left untouched. Returns [path] on verified
+     * success, null on any failure (caller keeps the full output).
+     */
+    fun writeAtomically(resolve: (String) -> FsNode, path: String, full: String): String? {
+        val expectedBytes = full.toByteArray(Charsets.UTF_8).size.toLong()
+        fun verified(node: FsNode): Boolean {
+            if (!node.exists || !node.isFile) return false
+            // A wildly wrong length cannot be [full]; don't read it.
+            // A plausible length still needs the content check:
+            // same-size corrupt bytes would pass a length test, and
+            // some providers report a stale length for good bytes.
+            if (node.length > expectedBytes * 2 + 1024) return false
+            return runCatching { node.readText() == full }.getOrDefault(false)
+        }
+        var tempPath: String? = null
+        return try {
+            if (verified(resolve(path))) return path
+            val temp = "$path.tmp-" + java.util.UUID.randomUUID()
+            tempPath = temp
+            val tempNode = resolve(temp)
+            tempNode.writeText(full)
+            if (!verified(resolve(temp))) {
+                runCatching { resolve(temp).delete() }
+                return null
+            }
+            val finalName = path.substringAfterLast('/')
+            val renamed = runCatching { resolve(temp).renameTo(finalName) }
+                .getOrDefault(false) || run {
+                // SAF/SSH rename refuses an existing destination.
+                // The existing file is not verified-complete (checked
+                // above), so replacing it loses nothing sound.
+                val existing = resolve(path)
+                if (existing.exists) existing.delete()
+                runCatching { resolve(temp).renameTo(finalName) }.getOrDefault(false)
+            }
+            if (!renamed || !verified(resolve(path))) {
+                runCatching { resolve(temp).delete() }
+                // Never leave a partial file under the notice path.
+                runCatching { resolve(path).takeIf { !verified(it) }?.delete() }
+                return null
+            }
+            path
+        } catch (_: Exception) {
+            tempPath?.let { runCatching { resolve(it).delete() } }
+            null
+        }
     }
 
     /**

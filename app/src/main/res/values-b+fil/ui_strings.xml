@@ -444,6 +444,7 @@
     <string name="ui_share_problem_cache">"Ibahagi ang problem cache"</string>
     <string name="ui_share_problem_cache_none">"Ibahagi ang problem cache (wala)"</string>
     <string name="ui_problem_cache_requests">"Mga problemang cache request ng AH2"</string>
+    <string name="ui_problem_cache_diagnostics_only">"Diagnostics lang: mga bilang at cache identity field, walang prompt o nilalaman ng mensahe."</string>
     <string name="ui_drop_last_tool_result">"Alisin ang huling resulta ng kasangkapan"</string>
     <string name="ui_last_completed">" · huling natapos"</string>
     <string name="ui_hide_cache_details">"Itago ang mga detalye ng cache"</string>
@@ -1879,10 +1880,12 @@
     <string name="ui_loop_breaker_fix_binary">"Gamitin ang impormasyon ng file o tool na partikular sa format."</string>
     <string name="ui_loop_breaker_fix_generic">"Baguhin ang tool, mga argumento, o estado bago subukang muli."</string>
     <string name="ui_huge_context_cold_warning">"Malaking context (%1$s token): isang cold cache miss ay muling sisingilin lahat nang walang cache. Nililimitahan ng compact ang susunod na request sa ~160K; sulit bago mag-restart o mahabang idle."</string>
+    <string name="ui_huge_context_cold_warning_cost">"Malaking context (%1$s tokens): ang isang cold cache miss ay muling sisingilin ang lahat nang walang cache, mga %2$s. Nililimitahan ng compaction ang susunod na request sa halos 160K; sulit bago mag-restart o mahabang idle."</string>
     <string name="ui_cost_guard_title">Maaaring malamig ang turn na ito</string>
     <string name="ui_cost_guard_body">Mga %1$s input token ang sisingilin nang walang cache: tinatayang %2$s kung malamig, kumpara sa %3$s kung mainit ang cache. Ang pag-compact muna ay nagpapaliit ng prefix bago mo bayaran nang buo.</string>
     <string name="ui_cost_guard_reason_first">Wala pang request na nagpainit ng cache ng chat na ito.</string>
     <string name="ui_cost_guard_reason_model">Nagbago ang modelo mula sa huling request, kaya ang mainit na cache ay sa dating modelo.</string>
+    <string name="ui_cost_guard_reason_provider">Nagbago ang provider mula noong huling request, kaya ang mainit na cache ay sa dating provider, kahit pareho ang pangalan ng modelo.</string>
     <string name="ui_cost_guard_reason_idle">Walang nagpainit ng cache sa loob ng %1$s minuto, kaya malamang nag-expire na ito.</string>
     <string name="ui_cost_guard_compact_first">I-compact muna</string>
     <string name="ui_cost_guard_send_anyway">Ipadala pa rin</string>

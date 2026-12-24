@@ -257,6 +257,16 @@ internal fun buildGitResult(
                 append("--- stderr ---\n").append(err)
             }
             if (text.isEmpty() && err.isEmpty()) append("(no output)")
+            // Capture cap (24k/stream) dropped output: the gobbler
+            // marker may sit outside what survived, so say it here
+            // with the true totals when the runner reported them.
+            if (res.stdoutTruncated || res.stderrTruncated) {
+                fun total(t: Long?) = t?.let { " of $it chars" } ?: ""
+                append("\n[note: capture capped and output was dropped")
+                if (res.stdoutTruncated) append("; stdout${total(res.stdoutTotalChars)}")
+                if (res.stderrTruncated) append("; stderr${total(res.stderrTotalChars)}")
+                append(". Do not claim anything is absent; narrow the git command.]")
+            }
             // Same shape as the shell tool, so a failed git call never reads like a success.
             if (res.timedOut) append("\nexit code: killed (timeout)")
             else if (res.exitCode != 0) append("\nexit code: ").append(res.exitCode)

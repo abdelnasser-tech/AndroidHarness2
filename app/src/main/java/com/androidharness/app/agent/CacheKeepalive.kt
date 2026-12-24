@@ -14,6 +14,7 @@ import com.androidharness.app.HarnessApp
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
 import com.androidharness.app.llm.ModelsDev
+import com.androidharness.app.llm.PolicyBlock
 import com.androidharness.app.llm.PromptCachePolicy
 import com.androidharness.app.llm.ProviderConfig
 import com.androidharness.app.llm.ProviderFactory
@@ -22,6 +23,7 @@ import com.androidharness.app.llm.ProviderType
 import com.androidharness.app.llm.RequestOptions
 import com.androidharness.app.llm.ResponsesInputDedupe
 import com.androidharness.app.llm.StreamEvent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +31,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -513,6 +517,97 @@ internal fun keepaliveShouldArmAfterTurn(
     policyBlocked: Boolean,
 ): Boolean = lastMainInputTokens > 0 && !policyBlocked
 
+/**
+ * Stop reasons that end coverage for a reason that can pass on
+ * its own — the global spend window slides, the user re-enables
+ * keepalive/retention, a worker or network failure clears — as
+ * opposed to terminal stops (budget/duration/ping caps, eviction,
+ * provider or key change, new user turn) where re-arming would
+ * either overspend or replay a prefix whose scope changed. A
+ * policy failure is never transient: re-arming would resend the
+ * blocked history unchanged and risk the API key.
+ */
+internal fun keepaliveTransientStop(detail: String): Boolean {
+    if (PolicyBlock.isPolicyText(detail)) return false
+    val text = detail.trim()
+    return text.startsWith("global keepalive cost cap reached") ||
+        text.startsWith("keepalive worker failed") ||
+        text.startsWith("ping failed") ||
+        text.startsWith("arming failed") ||
+        text == "disabled in settings" ||
+        text == "24h retention is off"
+}
+
+/**
+ * When the global spend window will have slid enough for one
+ * more ping reserving [reserveUsd], or null when that moment is
+ * past this idle period's duration cap (terminal: the chat will
+ * be cold by then anyway and the next main turn re-arms). The
+ * global cap used to stop the chat permanently even though the
+ * ledger is a rolling 10h window: a chat blocked at hour one
+ * stayed uncovered for the remaining nine hours its own budget
+ * still allowed, with no trigger ever re-checking.
+ */
+internal fun keepaliveGlobalCapRetryAt(
+    entries: List<Pair<Long, Double>>,
+    now: Long,
+    reserveUsd: Double,
+    startedAt: Long,
+): Long? {
+    val deadline = (if (startedAt > 0) startedAt else now) +
+        CacheKeepalivePolicy.MAX_DURATION_MS
+    if (now > deadline) return null
+    val spent = keepaliveGlobalSpendUsd(entries, now)
+    val excess = spent + reserveUsd.coerceAtLeast(0.0) -
+        CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD
+    if (excess <= CacheKeepalivePolicy.COST_EPSILON_USD) return now
+    var freed = 0.0
+    val inWindow = entries
+        .filter { it.first >= now - CacheKeepalivePolicy.MAX_DURATION_MS && it.second > 0.0 }
+        .sortedBy { it.first }
+    for ((at, cost) in inWindow) {
+        freed += cost
+        if (freed + CacheKeepalivePolicy.COST_EPSILON_USD >= excess) {
+            val retryAt = at + CacheKeepalivePolicy.MAX_DURATION_MS
+            return retryAt.takeIf { it <= deadline }
+        }
+    }
+    return null
+}
+
+/**
+ * Whether a stopped record may re-arm on foreground without a
+ * new main turn. Only transient stops, only with the exact
+ * prefix identity still recorded (the ping re-verifies it by
+ * hash before billing, falling back to reconstruction since a
+ * stop purges the stored bytes), only inside the idle period's
+ * duration/budget/ping caps, and only while the user has
+ * keepalive and retention on. Anything else stays stopped until
+ * the next main turn arms it fresh.
+ */
+internal fun keepaliveShouldRearmTransient(
+    record: KeepaliveRecord,
+    now: Long,
+    enabled: Boolean,
+    retentionOn: Boolean,
+    maxPings: Int,
+): Boolean {
+    if (!enabled || !retentionOn) return false
+    if (record.state != "stopped") return false
+    if (!keepaliveTransientStop(record.detail)) return false
+    if (!record.exactOptions || record.systemHash.isNullOrBlank()) return false
+    val economics = CacheKeepalivePolicy.economics(
+        record.model.orEmpty(), record.contextTokens, record.maxOutputTokens)
+        ?: return false
+    val startedAt = if (record.startedAt > 0) record.startedAt else record.lastMainAt
+    if (startedAt <= 0) return false
+    return CacheKeepalivePolicy.shouldContinueReason(
+        record.pingsSent, maxPings, startedAt, now, record.totalCostUsd,
+        CacheKeepalivePolicy.nextPingReserveUsd(economics, record.lastCostUsd),
+        CacheKeepalivePolicy.maxTotalCostUsd(economics),
+    ) == null
+}
+
 /** Selection candidate: recency is last main turn, not last ping. */
 internal fun keepaliveCandidate(
     record: KeepaliveRecord,
@@ -546,13 +641,33 @@ internal fun appendKeepaliveSpend(
     (now to costUsd.coerceAtLeast(0.0)))
     .takeLast(512)
 
+/**
+ * Final-turn tail a ping may append after the captured prefix,
+ * in estimated tokens. The tail bills at the full input price on
+ * the first ping (it was never in the warmed prefix), while the
+ * reserve prices the bound at the cached rate, so an unbounded
+ * tail — a huge tool result committed after the last main
+ * request, before a cancel — could blow the per-chat budget and
+ * the global ceiling in one ping. Past the bound the tail is
+ * dropped: the captured prefix still re-warms, and the next main
+ * turn pays the tail fresh once, exactly as it would after an
+ * eviction. Image tails drop too; image tokens are unpriced here.
+ */
+internal const val KEEPALIVE_MAX_TAIL_TOKENS = 4_096
+
 internal fun cacheKeepaliveMessages(
     captured: List<ChatMessage>,
     persistedAfterCapture: List<ChatMessage>,
+    maxTailChars: Int = KEEPALIVE_MAX_TAIL_TOKENS * 4,
 ): List<ChatMessage> {
     val stable = captured.filterNot { it.ephemeral }
     val capturedIds = stable.map { it.id }.toSet()
-    val finalTurn = persistedAfterCapture.filter { it.id !in capturedIds }
+    val tail = persistedAfterCapture.filter { it.id !in capturedIds }
+    val tailChars = tail.sumOf { it.text.length + it.thinking.length }
+    val finalTurn = if (tail.any { it.images.isNotEmpty() } ||
+        tailChars > maxTailChars.coerceAtLeast(0)) {
+        emptyList()
+    } else tail
     return stable + finalTurn + ChatMessage(
         role = Role.USER,
         text = "Cache keepalive. Reply OK. Do not call tools.",
@@ -578,9 +693,20 @@ internal fun cacheKeepaliveMessages(
  * attempt are reset so the ping is its own debug-console request,
  * stamped with the recorded key slot it actually sends on.
  */
-/** Duplicate-item 400s are recoverable: dedupe, retry once, keep schedule. */
-internal fun shouldRetryKeepaliveDuplicate(failure: String?, attempt: Int): Boolean =
-    attempt == 1 && ResponsesInputDedupe.isDuplicateItemError(failure)
+/**
+ * Duplicate-item 400s are recoverable: dedupe, retry once, keep
+ * schedule. Only when the first attempt reported no usage: a
+ * failure after usage already billed, and retrying would bill a
+ * second ping whose predecessor cost no ledger recorded, leaking
+ * past the per-chat budget and the global ceiling.
+ */
+internal fun shouldRetryKeepaliveDuplicate(
+    failure: String?,
+    attempt: Int,
+    usageReceived: Boolean = false,
+): Boolean =
+    attempt == 1 && !usageReceived &&
+        ResponsesInputDedupe.isDuplicateItemError(failure)
 
 internal fun keepalivePingDetail(
     ping: Int, idleMinutes: Int, hitPercent: Double,
@@ -1123,6 +1249,14 @@ class CacheKeepaliveManager(
     // network or suspend call; synchronized monitors are reentrant,
     // so nested load/save/promote calls under the lock are fine.
     private val recordsLock = Any()
+    // One ping at a time across chats: the global ceiling check
+    // reads the spend ledger, then the network call bills, then
+    // the ledger records it. Three workers racing that sequence
+    // each checked the same pre-spend ledger and could all bill
+    // past the ceiling. Serializing makes each check see the
+    // previous ping's actual spend; a queued ping re-checks every
+    // cap when it runs, so lateness never becomes overspend.
+    private val pingMutex = Mutex()
     // Foreground orphan sweep (see recoverOnForeground): session
     // existence is a suspend DB read, so it cannot run under
     // recordsLock or on the caller's thread.
@@ -1531,6 +1665,52 @@ class CacheKeepaliveManager(
         if (changed) saveRecords(recovered)
         promoteQueued()
         purgeOrphanedRecords()
+        // Uncovered chats whose stop was transient (global cap,
+        // toggle off then on, worker/network failure, arming
+        // exception) re-arm here instead of waiting for a main
+        // turn that may be hours away — by then the prefix is
+        // cold and coverage was pointless. Settings are a Flow,
+        // so this leg is async; the ping itself re-checks every
+        // gate and verifies the exact prefix before billing.
+        if (recovered.values.any {
+                it.state == "stopped" && keepaliveTransientStop(it.detail)
+            }) sweepScope.launch {
+            val settings = runCatching {
+                container.settings.settings.first()
+            }.getOrNull() ?: return@launch
+            if (!settings.cacheKeepaliveEnabled ||
+                !settings.metaCacheRetention24h) return@launch
+            synchronized(recordsLock) {
+                val rearmedAt = System.currentTimeMillis()
+                val current = loadRecords()
+                var anyRearmed = false
+                for ((sessionId, record) in current.toMap()) {
+                    if (!keepaliveShouldRearmTransient(
+                            record, rearmedAt,
+                            enabled = true, retentionOn = true,
+                            maxPings = settings.cacheKeepaliveMaxPings)) {
+                        continue
+                    }
+                    val interval = record.currentIntervalMinutes
+                        .takeIf { it > 0 }
+                        ?: CacheKeepalivePolicy.START_INTERVAL_MINUTES
+                    current[sessionId] = record.copy(
+                        state = "scheduled",
+                        nextPingAt = maxOf(
+                            rearmedAt,
+                            record.lastMainAt + interval * 60_000L),
+                        detail = "rearmed after transient stop: " +
+                            record.detail.take(80),
+                        coveredBeforeTurn = false,
+                    )
+                    anyRearmed = true
+                }
+                if (anyRearmed) {
+                    saveRecords(current)
+                    promoteQueued()
+                }
+            }
+        }
         }
 
     /**
@@ -1669,7 +1849,35 @@ class CacheKeepaliveManager(
         promoteQueued()
         }
 
+    /**
+     * Arming must never fail silently. RunManager calls this
+     * synchronously in its NonCancellable finally and swallows
+     * exceptions there, so a throw anywhere below (settings read,
+     * session lookup, prefix store, WorkManager enqueue) used to
+     * leave the just-used chat with no record at all — the exact
+     * keepaliveState=none shape the r6 arming fix chased, through
+     * a different door. Record the failure as a transient stop:
+     * diagnostics name it, and foreground recovery re-arms it
+     * when the exact prefix identity survived.
+     */
     suspend fun scheduleAfterMainTurn(sessionId: String, config: ProviderConfig, inputTokens: Int) {
+        try {
+            scheduleAfterMainTurnInternal(sessionId, config, inputTokens)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            runCatching {
+                recordGateStop(
+                    sessionId,
+                    "arming failed: " + e.javaClass.simpleName + ": " +
+                        ResponsesInputDedupe.sanitizeError(
+                            e.message ?: "unknown"),
+                    config, inputTokens)
+            }
+        }
+    }
+
+    private suspend fun scheduleAfterMainTurnInternal(sessionId: String, config: ProviderConfig, inputTokens: Int) {
         val settings = container.settings.settings.first()
         // Record the successful main request identity now, while the exact
         // captured request is in memory: provider, model, protocol, the key
@@ -1835,7 +2043,10 @@ class CacheKeepaliveManager(
         )
     }
 
-    suspend fun ping(sessionId: String, generation: String) {
+    suspend fun ping(sessionId: String, generation: String) =
+        pingMutex.withLock { pingInternal(sessionId, generation) }
+
+    private suspend fun pingInternal(sessionId: String, generation: String) {
         var record = loadRecords()[sessionId] ?: return
         if (record.generation != generation) return
         if (record.state != "scheduled") return
@@ -2037,12 +2248,36 @@ class CacheKeepaliveManager(
             CacheKeepalivePolicy.nextPingReserveUsd(economics, status.lastCostUsd),
             CacheKeepalivePolicy.maxTotalCostUsd(economics),
         )?.let { return stop(it, sessionId, record.generation) }
+        val globalEntries = loadGlobalSpend()
         val globalSpent = keepaliveGlobalSpendUsd(
-            loadGlobalSpend(), System.currentTimeMillis())
-        if (globalSpent + CacheKeepalivePolicy.globalReserveUsd(
-                economics, status.lastCostUsd) >
-            CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD) {
-            return stop("global keepalive cost cap reached", sessionId, record.generation)
+            globalEntries, System.currentTimeMillis())
+        val globalReserve = CacheKeepalivePolicy.globalReserveUsd(
+            economics, status.lastCostUsd)
+        if (globalSpent + globalReserve >
+            CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD +
+            CacheKeepalivePolicy.COST_EPSILON_USD) {
+            // The cap is a rolling window, not a verdict on this
+            // chat: defer to when the window slides instead of
+            // stopping (which also purged the stored prefix) and
+            // leaving the chat uncovered for the rest of its own
+            // budget. Terminal only when the slide lands past
+            // this idle period's duration cap.
+            val retryAt = keepaliveGlobalCapRetryAt(
+                globalEntries, System.currentTimeMillis(),
+                globalReserve, startedAt)
+            if (retryAt == null) {
+                return stop(
+                    "global keepalive cost cap reached",
+                    sessionId, record.generation)
+            }
+            updateRecord(record.copy(
+                state = "scheduled",
+                nextPingAt = retryAt,
+                detail = "global keepalive cost cap reached; " +
+                    "rechecking when the spend window slides",
+            ), onlyIfGeneration = true)
+            promoteQueued()
+            return
         }
 
         // Reuse the recorded key identity, never the first enabled key: a
@@ -2135,7 +2370,7 @@ class CacheKeepaliveManager(
             } catch (e: Exception) {
                 failure = e.message ?: e.javaClass.simpleName
             }
-            if (!shouldRetryKeepaliveDuplicate(failure, attempt)) break
+            if (!shouldRetryKeepaliveDuplicate(failure, attempt, usage != null)) break
             val again = ResponsesInputDedupe.sanitizeMessages(pingMessages)
             dedupedCount += again.duplicateCount
             pingMessages = again.messages
@@ -2151,7 +2386,56 @@ class CacheKeepaliveManager(
             }
         }
         val observed = usage
+        // Price whatever usage arrived, success or failure: a
+        // stream that reported usage and then failed still
+        // billed, and leaving it out of the per-chat total and
+        // the global ledger let repeated billed failures spend
+        // past both ceilings unrecorded.
+        val prices = observed?.let {
+            ModelsDev.metaCachePrices(current.model, it.inputTokens.toLong())
+        }
+        val cost = if (prices == null || observed == null) 0.0 else {
+            val fresh = (observed.inputTokens - observed.cachedInputTokens).coerceAtLeast(0)
+            fresh * prices.input / 1_000_000.0 +
+                observed.cachedInputTokens * (prices.read ?: prices.input) / 1_000_000.0 +
+                observed.outputTokens * (prices.output ?: 0.0) / 1_000_000.0
+        }
         if (failure != null || observed == null) {
+            if (observed != null) {
+                val failedDiagnostics = cacheDiagnosticsFor(
+                    current, options, observed.inputTokens, firstDiff,
+                    pending.identityDetailWithKey(record.keyId, keySlot),
+                )
+                container.sessions.addUsage(
+                    sessionId,
+                    observed.inputTokens.toLong(),
+                    observed.outputTokens.toLong(),
+                    observed.cachedInputTokens.toLong(),
+                    observed.cacheWriteTokens.toLong(),
+                )
+                container.sessions.recordUsage(
+                    sessionId = sessionId,
+                    providerName = current.name,
+                    model = current.model,
+                    input = observed.inputTokens.toLong(),
+                    output = observed.outputTokens.toLong(),
+                    cached = observed.cachedInputTokens.toLong(),
+                    cacheWrite = observed.cacheWriteTokens.toLong(),
+                    turnId = "keepalive:${UUID.randomUUID()}",
+                    cacheReported = observed.cacheReported,
+                    cachePrices = prices,
+                    diagnostics = failedDiagnostics,
+                )
+                recordGlobalSpend(cost)
+                updateRecord(record.copy(
+                    pingsSent = status.pingsSent + 1,
+                    lastPingAt = System.currentTimeMillis(),
+                    lastInputTokens = observed.inputTokens,
+                    lastCachedTokens = observed.cachedInputTokens,
+                    lastCostUsd = cost,
+                    totalCostUsd = status.totalCostUsd + cost,
+                ), onlyIfGeneration = true)
+            }
             return stop(
                 keepaliveFailureDetail(
                     failure ?: "no usage returned", dedupedCount, recoveredDuplicate),
@@ -2159,13 +2443,6 @@ class CacheKeepaliveManager(
         }
         CachePrefixLogger.commit(pending)
 
-        val prices = ModelsDev.metaCachePrices(current.model, observed.inputTokens.toLong())
-        val cost = if (prices == null) 0.0 else {
-            val fresh = (observed.inputTokens - observed.cachedInputTokens).coerceAtLeast(0)
-            fresh * prices.input / 1_000_000.0 +
-                observed.cachedInputTokens * (prices.read ?: prices.input) / 1_000_000.0 +
-                observed.outputTokens * (prices.output ?: 0.0) / 1_000_000.0
-        }
         val turnId = "keepalive:${UUID.randomUUID()}"
         val diagnostics = cacheDiagnosticsFor(
             current, options, observed.inputTokens, firstDiff,
@@ -2257,29 +2534,53 @@ class CacheKeepaliveManager(
                     loadGlobalSpend(), System.currentTimeMillis()) +
                 CacheKeepalivePolicy.globalReserveUsd(
                     economics, cost) >
-                CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD) {
+                CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD +
+                CacheKeepalivePolicy.COST_EPSILON_USD) {
                 "global keepalive cost cap reached"
             } else null
         }
+        // Same rolling-window deferral as the pre-ping check: a
+        // global-cap stop after a successful ping keeps the chat
+        // scheduled for when the window slides, unless that lands
+        // past the duration cap. The stored prefix survives
+        // because this path never goes through stop().
+        val globalRetryAt = if (
+            stopDetail == "global keepalive cost cap reached") {
+            keepaliveGlobalCapRetryAt(
+                loadGlobalSpend(), pingFinishedAt,
+                CacheKeepalivePolicy.globalReserveUsd(economics, cost),
+                startedAt)
+        } else null
+        val deferredForGlobalCap = globalRetryAt != null
         val updatedStatus = status.copy(
-            state = if (stopDetail == null) "scheduled" else "stopped",
+            state = if (stopDetail == null || deferredForGlobalCap) {
+                "scheduled"
+            } else "stopped",
             pingsSent = status.pingsSent + 1,
             lastPingAt = pingFinishedAt,
             lastInputTokens = observed.inputTokens,
             lastCachedTokens = observed.cachedInputTokens,
             lastCostUsd = cost,
             totalCostUsd = totalCostUsd,
-            detail = stopDetail ?: pingDetail,
+            detail = if (deferredForGlobalCap) {
+                "global keepalive cost cap reached; " +
+                    "rechecking when the spend window slides"
+            } else stopDetail ?: pingDetail,
         )
         record = record.copy(
             state = updatedStatus.state, pingsSent = updatedStatus.pingsSent,
             lastPingAt = updatedStatus.lastPingAt, lastInputTokens = updatedStatus.lastInputTokens,
             lastCachedTokens = updatedStatus.lastCachedTokens, lastCostUsd = updatedStatus.lastCostUsd,
             totalCostUsd = updatedStatus.totalCostUsd, detail = updatedStatus.detail,
-            nextPingAt = if (stopDetail == null) {
-                pingFinishedAt + TimeUnit.MINUTES.toMillis(nextInterval.toLong())
-            } else 0L,
-            stoppedAt = if (stopDetail == null) record.stoppedAt else pingFinishedAt,
+            nextPingAt = when {
+                deferredForGlobalCap -> globalRetryAt ?: 0L
+                stopDetail == null ->
+                    pingFinishedAt + TimeUnit.MINUTES.toMillis(nextInterval.toLong())
+                else -> 0L
+            },
+            stoppedAt = if (stopDetail == null || deferredForGlobalCap) {
+                record.stoppedAt
+            } else pingFinishedAt,
             consecutiveFullHits = fullHitStreak,
             currentIntervalMinutes = nextInterval,
             // This ping ran under the current build; stamp it so
@@ -2309,7 +2610,7 @@ class CacheKeepaliveManager(
                         appVersionChanged = appVersionChanged(record),
                         hitPercent = hit,
                         costUsd = cost,
-                        stopReason = stopDetail ?: "none",
+                        stopReason = if (deferredForGlobalCap) "globalCapDeferred" else stopDetail ?: "none",
                     ),
             )
         }
@@ -2386,6 +2687,10 @@ internal fun keepalivePriorDetail(
 }
 
 internal fun isRecoverableStaleStop(detail: String): Boolean {
+    // A policy failure must never re-arm: the ping would resend
+    // the blocked history unchanged and risk the API key, however
+    // the failure detail is phrased.
+    if (PolicyBlock.isPolicyText(detail)) return false
     val text = detail.lowercase()
     return "duplicate" in text && ("400" in text || "item" in text) ||
         "ping failed, not retried" in text

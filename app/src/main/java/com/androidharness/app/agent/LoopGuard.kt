@@ -137,6 +137,10 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         /** Succeeded but carried nothing usable: empty/short/generic or
          *  no-result output, or a dedupe pointer to an earlier result. */
         val uselessSuccess: Boolean = false,
+        /** Deterministic loop-breaker refusal: the model retried a call
+         *  already blocked twice. Escalation wording changes per attempt,
+         *  so result/error fingerprints cannot track it. */
+        val loopBreakerRefusal: Boolean = false,
     )
 
     private data class TextEntry(val fingerprint: String, val tokens: Set<String>)
@@ -169,6 +173,10 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
      *  epochs (varied reads between repeats must not launder them);
      *  cleared only by hard progress, when a re-check is legitimate. */
     private val uselessCounts = LinkedHashMap<String, Int>()
+    /** Loop-breaker refusals by exact signature. Like [uselessCounts],
+     *  survives soft progress and todo flips; cleared only by a distinct
+     *  mutation, when state actually changed. */
+    private val breakerCounts = LinkedHashMap<String, Int>()
 
     fun reset() {
         synchronized(this) {
@@ -194,6 +202,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             seenResultFps.clear()
             seenMutationSigs.clear()
             uselessCounts.clear()
+            breakerCounts.clear()
         }
     }
 
@@ -277,9 +286,46 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         // does not make the repeat useful. Hard progress clears the
         // counts (state changed; a re-check is legitimate) and a round
         // containing it is never itself counted.
-        if (hardProgress) {
+        // A todo flip is bookkeeping, not state change: it must not
+        // launder useless repeats or ignored breakers (device turn:
+        // todo_write interleaved with identical file_info retries).
+        val distinctMutation = infos.any { it.distinctMutation }
+        if (distinctMutation) {
             uselessCounts.clear()
+            breakerCounts.clear()
         } else {
+            var breakerWorst: CallEntry? = null
+            var breakerWorstCount = 0
+            for (info in infos) {
+                if (!info.loopBreakerRefusal) continue
+                val count = (breakerCounts[info.exactSig] ?: 0) + 1
+                breakerCounts[info.exactSig] = count
+                while (breakerCounts.size > MAX_SEEN) {
+                    val it = breakerCounts.iterator()
+                    it.next()
+                    it.remove()
+                }
+                if (count > breakerWorstCount) {
+                    breakerWorst = info
+                    breakerWorstCount = count
+                }
+            }
+            if (breakerWorst != null && breakerWorstCount >= 2) {
+                appendRound(infos, text, thinking)
+                strikes += 1
+                stage = when (strikes) {
+                    1 -> LoopGuardStage.STEER
+                    2 -> LoopGuardStage.ANSWER_ONLY
+                    else -> LoopGuardStage.STOP
+                }
+                lastReason = LoopGuardReason.ERROR_THRASHING
+                return verdict(
+                    stage,
+                    LoopGuardReason.ERROR_THRASHING,
+                    "The loop breaker blocked the same ${breakerWorst.name} call " +
+                        "$breakerWorstCount times and it was retried unchanged anyway",
+                )
+            }
             var worst: CallEntry? = null
             var worstCount = 0
             for (info in infos) {
@@ -690,9 +736,18 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             DISCOVERY_MARKERS.any { it in result.output }
         ) DISCOVERY_HINT.find(result.output)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }
             ?: call.name else null
-        val errorFp = if (discoveryHint == null && result != null && !result.ok &&
-            normalizedResult != null && normalizedResult.length >= MIN_ERROR_CHARS
-        ) fingerprint(normalizedResult) else null
+        val loopBreakerRefusal = result != null && !result.ok &&
+            result.output.trimStart().startsWith("Loop breaker:", ignoreCase = true)
+        val errorFp = when {
+            // Escalation suffixes (STOP / HARD STOP / counts) change the
+            // bytes per attempt; fingerprint the refusal itself so
+            // same-error detection sees one error, not three.
+            loopBreakerRefusal -> fingerprint("loop breaker " + call.name)
+            discoveryHint == null && result != null && !result.ok &&
+                normalizedResult != null && normalizedResult.length >= MIN_ERROR_CHARS ->
+                fingerprint(normalizedResult)
+            else -> null
+        }
 
         val newResult = ok == true && resultFp != null && resultFp !in seenResultFps
         val pollNumbersMoved = polling && ok == true &&
@@ -738,11 +793,15 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             mutationCandidate = mutationCandidate,
             distinctMutation = distinctMutation,
             todoChanged = todoChanged,
-            progressResult = newResult || pollNumbersMoved,
+            // A useless success is never progress, even when its pointer
+            // text is new: counting it reset strikes/epoch, so dedupe and
+            // loop-guard refusals laundered the loop they reported.
+            progressResult = (newResult && !uselessSuccess) || pollNumbersMoved,
             sleepSeconds = sleepSecondsIn(command),
             timedOut = result != null && !result.ok && TIMEOUT_MARKER.containsMatchIn(result.output),
             discoveryHint = discoveryHint,
             uselessSuccess = uselessSuccess,
+            loopBreakerRefusal = loopBreakerRefusal,
         )
     }
 
@@ -1347,6 +1406,11 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         private val USELESS_RESULT = Regex(
             "no results|no matches|no match found|nothing found|no output|" +
                 "deduped this exact|already ran in this turn|" +
+                // Refusals and already-loaded pointers (device turn:
+                // repeated tool_search select:file_history): success
+                // carrying no new information, however long the note is.
+                "requested repeatedly in this turn|already loaded earlier|" +
+                "^loop guard this exact|" +
                 "^(no|nothing|empty|unchanged|already up to date|not found)\\b",
         )
         private val DISCOVERY_MARKERS = listOf(

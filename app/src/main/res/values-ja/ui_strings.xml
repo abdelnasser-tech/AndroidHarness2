@@ -444,6 +444,7 @@
     <string name="ui_share_problem_cache">"問題キャッシュを共有"</string>
     <string name="ui_share_problem_cache_none">"問題キャッシュを共有（なし）"</string>
     <string name="ui_problem_cache_requests">"AH2 問題キャッシュリクエスト"</string>
+    <string name="ui_problem_cache_diagnostics_only">"診断情報のみ：件数とキャッシュ識別フィールド。プロンプトやメッセージの内容は含まれません。"</string>
     <string name="ui_drop_last_tool_result">"最後のツール結果を削除"</string>
     <string name="ui_last_completed">" · 最後に完了"</string>
     <string name="ui_hide_cache_details">"キャッシュ詳細を非表示"</string>
@@ -1877,10 +1878,12 @@
     <string name="ui_loop_breaker_fix_binary">"ファイル情報または形式専用ツールを使ってください。"</string>
     <string name="ui_loop_breaker_fix_generic">"再試行の前にツール、引数、または状態を変更してください。"</string>
     <string name="ui_huge_context_cold_warning">"巨大なコンテキスト（%1$s トークン）：コールドキャッシュミス1回で全て未キャッシュ課金されます。圧縮で次回は約160Kに制限。再起動や長時間の放置前に有効です。"</string>
+    <string name="ui_huge_context_cold_warning_cost">"巨大なコンテキスト（%1$s トークン）：コールドキャッシュミスが1回あると全てキャッシュなしで再請求されます。約 %2$s。圧縮すると次のリクエストは約160Kに抑えられます。再起動や長いアイドルの前に行う価値があります。"</string>
     <string name="ui_cost_guard_title">このターンはコールドで送信される可能性があります</string>
     <string name="ui_cost_guard_body">約 %1$s 入力トークンがキャッシュなしで課金されます：コールド推定 %2$s、キャッシュが温かい場合 %3$s。先に圧縮すると全額を払う前にプレフィックスが小さくなります。</string>
     <string name="ui_cost_guard_reason_first">このチャットのキャッシュを温めたリクエストはまだありません。</string>
     <string name="ui_cost_guard_reason_model">前回のリクエストからモデルが変わったため、温かいキャッシュは前のモデルのものです。</string>
+    <string name="ui_cost_guard_reason_provider">前回のリクエストからプロバイダーが変わったため、温かいキャッシュは前のプロバイダーのものです。モデル名が同じでも同様です。</string>
     <string name="ui_cost_guard_reason_idle">%1$s 分間キャッシュを温めるものがなく、期限切れの可能性があります。</string>
     <string name="ui_cost_guard_compact_first">先に圧縮</string>
     <string name="ui_cost_guard_send_anyway">それでも送信</string>

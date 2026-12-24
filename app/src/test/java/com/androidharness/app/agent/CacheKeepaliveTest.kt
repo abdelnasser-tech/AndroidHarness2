@@ -1055,4 +1055,151 @@ class CacheKeepaliveTest {
         }
         assertFalse(keepalive.contains("evidenceAppVersion"))
     }
+
+    @Test
+    fun `transient stops rearm and terminal or policy stops never do`() {
+        for (detail in listOf(
+            "global keepalive cost cap reached",
+            "global keepalive cost cap reached; rechecking when the spend window slides",
+            "keepalive worker failed before pinging: IOException: boom",
+            "ping failed, not retried: HTTP 500 boom",
+            "ping failed after dedupe retry: HTTP 500 boom",
+            "arming failed: IllegalStateException: boom",
+            "disabled in settings",
+            "24h retention is off",
+        )) assertTrue(detail, keepaliveTransientStop(detail))
+        for (detail in listOf(
+            "keepalive cached-spend budget reached",
+            "keepalive duration cap reached (10h idle period)",
+            "max pings cap reached (24 of 24)",
+            "cache had evicted, ping repopulated it",
+            "provider or model changed",
+            "recorded provider key unavailable or changed",
+            "new user turn arrived",
+            "not eligible: context 50000 tokens is below the minimum",
+            // Policy failures never re-arm, however phrased: the
+            // ping would resend blocked history unchanged.
+            "ping failed, not retried: HTTP 403 user_blocked",
+            "ping failed, not retried: content_policy_violation",
+        )) assertFalse(detail, keepaliveTransientStop(detail))
+        assertFalse(isRecoverableStaleStop(
+            "ping failed, not retried: HTTP 403 user_blocked"))
+    }
+
+    @Test
+    fun `global cap defers to when the spend window slides`() {
+        val hour = 3_600_000L
+        val now = 100 * hour
+        // Spent 0.16 in the window; the oldest entry expiring in
+        // one hour frees more than the excess over the cap.
+        val entries = listOf(now - 9 * hour to 0.10, now - hour to 0.06)
+        assertEquals(
+            now + hour,
+            keepaliveGlobalCapRetryAt(entries, now, 0.001, startedAt = now - hour))
+        // Same window, but this idle period's duration cap lands
+        // before the slide: terminal, no deferral.
+        assertNull(keepaliveGlobalCapRetryAt(
+            entries, now, 0.001, startedAt = now - 19 * hour / 2))
+        // Under the cap already: retry now.
+        assertEquals(
+            now,
+            keepaliveGlobalCapRetryAt(
+                listOf(now - hour to 0.10), now, 0.001, startedAt = now - hour))
+        // The first expiry frees too little; wait for the second.
+        assertEquals(
+            now + 2 * hour,
+            keepaliveGlobalCapRetryAt(
+                listOf(now - 9 * hour to 0.005, now - 8 * hour to 0.20),
+                now, 0.0, startedAt = now - hour))
+    }
+
+    @Test
+    fun `uncovered transient record rearms only inside every cap`() {
+        val hour = 3_600_000L
+        val now = 100 * hour
+        val stopped = KeepaliveRecord(
+            sessionId = "chat", state = "stopped",
+            model = "muse-ember-1.1", exactOptions = true,
+            systemHash = "system", contextTokens = 400_000,
+            lastMainAt = now - hour, startedAt = now - hour,
+            pingsSent = 2, totalCostUsd = 0.001,
+            detail = "global keepalive cost cap reached",
+        )
+        assertTrue(keepaliveShouldRearmTransient(
+            stopped, now, enabled = true, retentionOn = true, maxPings = 24))
+        assertFalse(keepaliveShouldRearmTransient(
+            stopped, now, enabled = false, retentionOn = true, maxPings = 24))
+        assertFalse(keepaliveShouldRearmTransient(
+            stopped, now, enabled = true, retentionOn = false, maxPings = 24))
+        assertFalse(keepaliveShouldRearmTransient(
+            stopped.copy(detail = "keepalive cached-spend budget reached"),
+            now, enabled = true, retentionOn = true, maxPings = 24))
+        assertFalse(keepaliveShouldRearmTransient(
+            stopped.copy(exactOptions = false),
+            now, enabled = true, retentionOn = true, maxPings = 24))
+        assertFalse(keepaliveShouldRearmTransient(
+            stopped.copy(systemHash = null),
+            now, enabled = true, retentionOn = true, maxPings = 24))
+        assertFalse(keepaliveShouldRearmTransient(
+            stopped.copy(startedAt = now - 11 * hour),
+            now, enabled = true, retentionOn = true, maxPings = 24))
+        assertFalse(keepaliveShouldRearmTransient(
+            stopped.copy(totalCostUsd = 1.0),
+            now, enabled = true, retentionOn = true, maxPings = 24))
+        assertFalse(keepaliveShouldRearmTransient(
+            stopped.copy(pingsSent = 24),
+            now, enabled = true, retentionOn = true, maxPings = 24))
+        assertFalse(keepaliveShouldRearmTransient(
+            stopped.copy(state = "scheduled"),
+            now, enabled = true, retentionOn = true, maxPings = 24))
+    }
+
+    @Test
+    fun `billed ping never retries and oversized tail never rides`() {
+        val failure = "HTTP 400 Duplicate item found. Try again"
+        assertTrue(shouldRetryKeepaliveDuplicate(
+            failure, attempt = 1, usageReceived = false))
+        // Usage already arrived: that attempt billed, a retry
+        // would bill again past both ceilings.
+        assertFalse(shouldRetryKeepaliveDuplicate(
+            failure, attempt = 1, usageReceived = true))
+        val captured = listOf(ChatMessage(Role.USER, "first", id = "u1"))
+        val hugeTail = listOf(ChatMessage(
+            Role.TOOL, "x".repeat(KEEPALIVE_MAX_TAIL_TOKENS * 4 + 1), id = "t1"))
+        assertEquals(
+            listOf("first", "Cache keepalive. Reply OK. Do not call tools."),
+            cacheKeepaliveMessages(captured, hugeTail).map { it.text })
+        val imageTail = listOf(ChatMessage(
+            Role.ASSISTANT, "look", id = "a1",
+            images = listOf(com.androidharness.app.core.ImageRef(
+                name = "a.png", mime = "image/png"))))
+        assertEquals(
+            listOf("first", "Cache keepalive. Reply OK. Do not call tools."),
+            cacheKeepaliveMessages(captured, imageTail).map { it.text })
+        val smallTail = listOf(ChatMessage(Role.ASSISTANT, "final", id = "a2"))
+        assertEquals(
+            listOf("first", "final", "Cache keepalive. Reply OK. Do not call tools."),
+            cacheKeepaliveMessages(captured, smallTail).map { it.text })
+    }
+
+    @Test
+    fun `arming failure traces and pings serialize against the ceiling`() {
+        // Source pins (manager is Android-bound): a schedule throw
+        // records a transient stop instead of leaving no record,
+        // pings serialize so the global check sees prior spend,
+        // the global cap defers instead of stopping, and billed
+        // failure usage lands in the ledger beside success usage.
+        val source = java.io.File(
+            "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt")
+            .takeIf { it.isFile }?.readText()
+            ?: java.io.File(
+                "app/src/main/java/com/androidharness/app/agent/CacheKeepalive.kt")
+                .readText()
+        assertTrue(source.contains("arming failed: "))
+        assertTrue(source.contains("pingMutex.withLock"))
+        assertTrue(source.contains(
+            "rechecking when the spend window slides"))
+        assertTrue(source.contains("keepaliveShouldRearmTransient("))
+        assertTrue(source.split("recordGlobalSpend(cost)").size - 1 >= 2)
+    }
 }

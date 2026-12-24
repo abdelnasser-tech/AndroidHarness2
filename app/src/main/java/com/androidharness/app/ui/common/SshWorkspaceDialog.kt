@@ -73,10 +73,12 @@ fun SshWorkspaceDialog(container: AppContainer, existing: SshFs? = null, onSelec
                         TextButton(onClick = { showSetup = !showSetup }) { Text(uiContext.getString(R.string.ui_set_up_termux)) }
                         if (showSetup) SelectionContainer { Text("pkg install openssh git\npasswd\nwhoami\nsshd\n\nCheck the fingerprint using:\nfor key in \$PREFIX/etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf \"\$key\" -E sha256; done\n\nProjects can stay in Termux's home folder. Configure Git identity and GitHub authentication in Termux.") }
                     }
-                    OutlinedTextField(config.host, { edit(config.copy(host = it.trim())) }, label = { Text(uiContext.getString(R.string.ui_host)) }, enabled = !busy && !config.termux, singleLine = true)
+                    OutlinedTextField(config.host, { edit(config.copy(host = it.trim())) }, label = { Text(uiContext.getString(R.string.ui_host)) }, enabled = !busy && !config.termux, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false))
                     var port by remember(config.termux) { mutableStateOf(config.port.toString()) }
                     OutlinedTextField(port, { port = it; edit(config.copy(port = it.toIntOrNull() ?: 0)) }, label = { Text(uiContext.getString(R.string.ui_port)) }, enabled = !busy, singleLine = true)
-                    OutlinedTextField(config.username, { edit(config.copy(username = it.trim())) }, label = { Text(uiContext.getString(R.string.ui_username)) }, enabled = !busy, singleLine = true)
+                    OutlinedTextField(config.username, { edit(config.copy(username = it.trim())) }, label = { Text(uiContext.getString(R.string.ui_username)) }, enabled = !busy, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false))
                     Row {
                         FilterChip(!keyMode, { keyMode = false; edit(config.copy(privateKey = "", passphrase = "")) }, enabled = !busy, label = { Text(uiContext.getString(R.string.settings_backup_password)) })
                         Spacer(Modifier.width(8.dp))

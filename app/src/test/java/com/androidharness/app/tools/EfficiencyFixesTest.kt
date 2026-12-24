@@ -3,6 +3,8 @@ package com.androidharness.app.tools
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.File
+import com.androidharness.app.workspace.FileFs
+import com.androidharness.app.workspace.FsNode
 
 class EfficiencyFixesTest {
     @Test fun `huge result caps head tail and spills full`() {
@@ -79,5 +81,58 @@ class EfficiencyFixesTest {
         // Intentional handling still wins.
         assertEquals(0, run(ShellPipefail.wrap("false | true || true")))
         assertEquals(0, run(ShellPipefail.wrap("echo ok | grep -q ok")))
+    }
+
+    @Test fun `spill write is atomic verified and idempotent`() {
+        val root = java.nio.file.Files.createTempDirectory("spill-atomic").toFile()
+        try {
+            val fs = FileFs(root)
+            val full = "x".repeat(30_000)
+            val path = ToolOutputSpill.spillPath("call_1", full)
+            assertEquals(path, ToolOutputSpill.writeAtomically(fs::resolve, path, full))
+            assertEquals(full, fs.resolve(path).readText())
+            // No temp siblings left behind.
+            val dir = File(root, ".harness/tool-output")
+            assertEquals(listOf(File(path).name), dir.list()!!.toList())
+            // Already complete: not rewritten (a truncating rewrite
+            // is how a complete spill became partial on SAF).
+            val file = File(root, path)
+            val old = System.currentTimeMillis() - 60_000
+            assertTrue(file.setLastModified(old))
+            assertEquals(path, ToolOutputSpill.writeAtomically(fs::resolve, path, full))
+            assertEquals(old, file.lastModified())
+            // Partial file under the notice path is replaced whole.
+            file.writeText("partial")
+            assertEquals(path, ToolOutputSpill.writeAtomically(fs::resolve, path, full))
+            assertEquals(full, file.readText())
+            // Same-size corrupt bytes are not trusted on length.
+            file.writeText("y".repeat(full.length))
+            assertEquals(path, ToolOutputSpill.writeAtomically(fs::resolve, path, full))
+            assertEquals(full, file.readText())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun `failed spill write leaves no partial final or temp`() {
+        val root = java.nio.file.Files.createTempDirectory("spill-fail").toFile()
+        try {
+            val fs = FileFs(root)
+            val full = "x".repeat(30_000)
+            val path = ToolOutputSpill.spillPath("call_2", full)
+            // Sabotage: temp write dies halfway, like process death
+            // or a provider short-write.
+            val sabotage: (String) -> FsNode = { p ->
+                val node = fs.resolve(p)
+                object : FsNode by node {
+                    override fun writeText(content: String) {
+                        node.writeText(content.take(100))
+                        error("died mid-write")
+                    }
+                }
+            }
+            assertNull(ToolOutputSpill.writeAtomically(sabotage, path, full))
+            assertFalse(fs.resolve(path).exists)
+            val dir = File(root, ".harness/tool-output")
+            assertTrue(dir.list().isNullOrEmpty())
+        } finally { root.deleteRecursively() }
     }
 }

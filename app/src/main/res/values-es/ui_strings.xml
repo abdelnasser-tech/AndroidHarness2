@@ -444,6 +444,7 @@
     <string name="ui_share_problem_cache">"Compartir caché con problemas"</string>
     <string name="ui_share_problem_cache_none">"Compartir caché con problemas (ninguna)"</string>
     <string name="ui_problem_cache_requests">"Solicitudes de caché con problemas de AH2"</string>
+    <string name="ui_problem_cache_diagnostics_only">"Solo diagnóstico: recuentos y campos de identidad de caché, sin contenido de mensajes ni instrucciones."</string>
     <string name="ui_drop_last_tool_result">"Eliminar el último resultado de herramienta"</string>
     <string name="ui_last_completed">" · último completado"</string>
     <string name="ui_hide_cache_details">"Ocultar detalles de caché"</string>
@@ -1879,10 +1880,12 @@
     <string name="ui_loop_breaker_fix_binary">"Usa la información del archivo o una herramienta específica del formato."</string>
     <string name="ui_loop_breaker_fix_generic">"Cambia la herramienta, los argumentos o el estado antes de reintentar."</string>
     <string name="ui_huge_context_cold_warning">"Contexto enorme (%1$s tokens): un fallo de caché en frío lo refactura todo sin caché. Compactar limita la siguiente solicitud a ~160K; vale la pena antes de reiniciar o una pausa larga."</string>
+    <string name="ui_huge_context_cold_warning_cost">"Contexto enorme (%1$s tokens): un fallo de caché en frío refactura todo sin caché, unos %2$s. Compactar limita la siguiente solicitud a unos 160K; vale la pena antes de reiniciar o de una larga inactividad."</string>
     <string name="ui_cost_guard_title">Este turno puede salir en frío</string>
     <string name="ui_cost_guard_body">Unos %1$s tokens de entrada se facturarían sin caché: est. %2$s en frío, frente a %3$s con la caché caliente. Compactar primero reduce el prefijo antes de pagar el precio completo.</string>
     <string name="ui_cost_guard_reason_first">Ninguna solicitud ha calentado aún la caché de este chat.</string>
     <string name="ui_cost_guard_reason_model">El modelo cambió desde la última solicitud, así que la caché caliente es del modelo anterior.</string>
+    <string name="ui_cost_guard_reason_provider">El proveedor cambió desde la última solicitud, así que la caché caliente pertenece al proveedor anterior, incluso con el mismo nombre de modelo.</string>
     <string name="ui_cost_guard_reason_idle">Nada ha calentado la caché en %1$s minutos, probablemente expiró.</string>
     <string name="ui_cost_guard_compact_first">Compactar primero</string>
     <string name="ui_cost_guard_send_anyway">Enviar de todos modos</string>

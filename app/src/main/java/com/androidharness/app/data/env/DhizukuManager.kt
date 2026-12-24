@@ -149,7 +149,9 @@ class DhizukuManager internal constructor(
             // Bound stream drain time, including commands that leave a descendant holding a pipe.
             outThread.join(500)
             errThread.join(500)
-            PrivilegedResult(if (finished) process.exitValue() else -1, !finished, out.text(), err.text(), idleTimedOut = idleTimedOut)
+            PrivilegedResult(if (finished) process.exitValue() else -1, !finished, out.text(), err.text(),
+                idleTimedOut = idleTimedOut,
+                stdoutTruncated = out.truncated, stderrTruncated = err.truncated)
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) {
             mutableState.value = DhizukuConnection(DhizukuStatus.ERROR)
@@ -171,6 +173,8 @@ class DhizukuManager internal constructor(
 
     private class LimitedCapture {
         private val bytes = ByteArrayOutputStream()
+        @Volatile var truncated: Boolean = false
+            private set
         @Volatile var lastWriteAtMs: Long = System.currentTimeMillis()
             private set
         fun read(stream: InputStream) = thread(isDaemon = true, name = "Dhizuku-output") {
@@ -180,7 +184,11 @@ class DhizukuManager internal constructor(
                     val count = stream.read(buffer)
                     if (count < 0) break
                     if (count > 0) lastWriteAtMs = System.currentTimeMillis()
-                    synchronized(bytes) { bytes.write(buffer, 0, minOf(count, 60_000 - bytes.size())) }
+                    synchronized(bytes) {
+                        val keep = minOf(count, 60_000 - bytes.size()).coerceAtLeast(0)
+                        if (keep < count) truncated = true
+                        bytes.write(buffer, 0, keep)
+                    }
                 }
             }
         }

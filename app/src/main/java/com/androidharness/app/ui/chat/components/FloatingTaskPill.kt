@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.outlined.Block
@@ -80,6 +81,31 @@ import com.androidharness.app.ui.theme.expressiveEffectsSpec
 import com.androidharness.app.ui.theme.expressiveSpatialSpec
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** Task pill/panel sizes: status glyphs read at arm's length, targets meet 48dp. */
+internal object TaskUiSizes {
+    /** Smallest status/control glyph in the task UI. */
+    val MIN_ICON = 20.dp
+    /** Slot every row status icon sits in. */
+    val STATUS_SLOT = 24.dp
+    /** Minimum touch target: pill, collapse button, completed-count row. */
+    val TOUCH_TARGET = 48.dp
+    val PILL_HEIGHT = 48.dp
+    val RING = 34.dp
+    /** Widest the pill label may grow before it ellipsizes. */
+    val PILL_TEXT_MAX = 200.dp
+}
+
+/** Pill label width cap for a screen: chrome is margins + ring + paddings. */
+internal fun taskPillTextMaxWidth(screenWidth: Dp): Dp =
+    (screenWidth - 32.dp - 61.dp).coerceIn(100.dp, TaskUiSizes.PILL_TEXT_MAX)
+
+/** Ring count size: bigger than the old 9sp, shrinking only for 2-3 digit totals. */
+internal fun taskRingCountSp(done: Int, total: Int): Int = when {
+    total >= 100 || done >= 100 -> 9
+    total >= 10 || done >= 10 -> 10
+    else -> 11
+}
 
 /** When the floating task list opens by itself, and for how long. */
 internal object TaskPeek {
@@ -290,10 +316,11 @@ private fun taskPillSize(labels: List<String>): IntSize {
     val measurer = rememberTextMeasurer()
     val style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium)
     val widest = labels.maxOf { measurer.measure(AnnotatedString(it), style = style, maxLines = 1).size.width }
-    val maxWidth = (LocalConfiguration.current.screenWidthDp.dp - 32.dp - 57.dp).coerceIn(100.dp, 160.dp)
+    val maxWidth = taskPillTextMaxWidth(LocalConfiguration.current.screenWidthDp.dp)
     return with(density) {
         val textWidth = widest.coerceAtMost(maxWidth.roundToPx())
-        IntSize(5.dp.roundToPx() + RING.roundToPx() + 8.dp.roundToPx() + textWidth + 14.dp.roundToPx(), 40.dp.roundToPx())
+        IntSize(5.dp.roundToPx() + RING.roundToPx() + 8.dp.roundToPx() + textWidth + 14.dp.roundToPx(),
+            TaskUiSizes.PILL_HEIGHT.roundToPx())
     }
 }
 
@@ -301,7 +328,7 @@ private fun taskPillSize(labels: List<String>): IntSize {
 @Composable
 private fun taskPanelWidth(): Dp = (LocalConfiguration.current.screenWidthDp.dp - 32.dp).coerceIn(0.dp, 280.dp)
 
-private val RING = 30.dp
+private val RING = TaskUiSizes.RING
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -364,14 +391,14 @@ internal fun FloatingTaskPill(
                     shape = RoundedCornerShape(20.dp), color = scheme.surfaceContainerHigh, shadowElevation = 9.dp) {
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 6.dp)) {
                         // One line of header: the title and the count, then the collapse button.
-                        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = TaskUiSizes.TOUCH_TARGET).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             AnimatedContent(headerSummary, Modifier.weight(1f), label = "Task summary", transitionSpec = {
                                 (slideInVertically(expressiveDefaultSpatialSpec()) { it / 2 } + fadeIn(expressiveEffectsSpec())) togetherWith
                                     (slideOutVertically(expressiveEffectsSpec()) { -it / 2 } + fadeOut(tween(90)))
                             }) { text -> Text(text, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium,
                                 color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            IconButton(onClick = onToggle, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Default.Remove, stringResource(R.string.ui_collapse_task_list), Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
+                            IconButton(onClick = onToggle, modifier = Modifier.size(TaskUiSizes.TOUCH_TARGET)) {
+                                Icon(Icons.Default.Remove, stringResource(R.string.ui_collapse_task_list), Modifier.size(TaskUiSizes.MIN_ICON), tint = scheme.onSurfaceVariant)
                             }
                         }
                         val presentation = TodoPanel.presentation(todos, showCompleted)
@@ -384,21 +411,28 @@ internal fun FloatingTaskPill(
                                 }
                             }
                             if (presentation.completedCount > 0) {
+                                val completedToggleLabel = stringResource(
+                                    if (showCompleted) R.string.ui_collapse_task_list else R.string.ui_expand_task_list)
                                 Row(Modifier.fillMaxWidth()
+                                    .heightIn(min = TaskUiSizes.TOUCH_TARGET)
                                     .clip(RoundedCornerShape(5.dp))
                                     .background(scheme.surfaceContainerLowest)
-                                    .clickable { showCompleted = !showCompleted }
+                                    .clickable(role = Role.Button, onClickLabel = completedToggleLabel) {
+                                        showCompleted = !showCompleted
+                                    }
                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Box(Modifier.size(18.dp).background(success, CircleShape), contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Filled.Check, null, Modifier.size(12.dp), tint = scheme.surface)
+                                    Box(Modifier.size(TaskUiSizes.STATUS_SLOT).background(success, CircleShape),
+                                        contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Filled.Check, null, Modifier.size(TaskUiSizes.MIN_ICON), tint = scheme.surface)
                                     }
                                     Text(stringResource(R.string.ui_todo_completed_count, presentation.completedCount),
                                         style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f))
-                                    Text(if (showCompleted) "-" else "+", style = MaterialTheme.typography.bodySmall,
-                                        color = scheme.onSurfaceVariant)
+                                    Icon(if (showCompleted) Icons.Filled.Remove else Icons.Filled.Add, null,
+                                        Modifier.size(TaskUiSizes.MIN_ICON), tint = scheme.onSurfaceVariant)
                                 }
                             }
                             presentation.completedRows.forEachIndexed { position, row ->
@@ -524,13 +558,14 @@ private fun TaskRing(progress: Float, done: Int, total: Int, allDone: Boolean, j
                 when (state) {
                     RingFace.ALL_DONE -> Box(Modifier.size(RING).background(success, MaterialShapes.Cookie9Sided.toShape()),
                         contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.Check, null, Modifier.size(15.dp), tint = scheme.surface)
+                        Icon(Icons.Filled.Check, null, Modifier.size(TaskUiSizes.MIN_ICON), tint = scheme.surface)
                     }
                     RingFace.JUST_FINISHED -> Box(Modifier.size(RING), contentAlignment = Alignment.Center) {
                         com.androidharness.app.ui.common.AppCircularProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxSize(),
                             color = success, trackColor = scheme.surfaceContainerLow)
-                        Box(Modifier.size(20.dp).background(success, CircleShape), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Check, null, Modifier.size(12.dp), tint = scheme.surface)
+                        Box(Modifier.size(TaskUiSizes.STATUS_SLOT).background(success, CircleShape),
+                            contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Check, null, Modifier.size(TaskUiSizes.MIN_ICON), tint = scheme.surface)
                         }
                     }
                     RingFace.PROGRESS -> Box(Modifier.size(RING), contentAlignment = Alignment.Center) {
@@ -541,8 +576,11 @@ private fun TaskRing(progress: Float, done: Int, total: Int, allDone: Boolean, j
                             (slideInVertically(expressiveDefaultSpatialSpec()) { it } + fadeIn(expressiveEffectsSpec())) togetherWith
                                 (slideOutVertically(expressiveEffectsSpec()) { -it } + fadeOut(tween(90)))
                         }) { count ->
-                            Text("$count/$total", style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp), fontWeight = FontWeight.SemiBold,
-                                color = scheme.onSurface, maxLines = 1)
+                            val countSp = taskRingCountSp(count, total)
+                            Text("$count/$total",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = countSp.sp, lineHeight = (countSp + 1).sp),
+                                fontWeight = FontWeight.SemiBold, color = scheme.onSurface,
+                                maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -612,7 +650,7 @@ private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, c
             }) { state ->
                 when (state) {
                     TodoItem.Status.COMPLETED -> Box(Modifier.size(24.dp).background(success, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tint = scheme.surface)
+                        Icon(Icons.Filled.Check, null, Modifier.size(TaskUiSizes.MIN_ICON), tint = scheme.surface)
                     }
                     // Play glyph = 24dp * 0.9 = 21.6dp, matching text height.
                     TodoItem.Status.IN_PROGRESS -> MorphingStatusBadge(WorkState.Running, Icons.Outlined.PlayArrow, size = 24.dp, showOutcome = false, iconFraction = 0.9f)
@@ -632,6 +670,7 @@ private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, c
                 TodoItem.Status.BLOCKED -> scheme.onTertiaryContainer
                 TodoItem.Status.DEFERRED -> scheme.onSurfaceVariant
             },
+            maxLines = 4, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f))
     }
 }

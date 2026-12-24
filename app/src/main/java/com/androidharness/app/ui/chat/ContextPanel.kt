@@ -160,11 +160,19 @@ fun ContextUsageContent(state: ChatUiState) {
         }
 
         if (com.androidharness.app.agent.AutoCompaction
-                .isHugeContext(used.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()))
-            Text(uiContext.getString(R.string.ui_huge_context_cold_warning,
-                formatTokenCount(used)),
+                .isHugeContext(used.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())) {
+            val coldMiss = if (usesChatGptPlan) null
+                else TurnCostGuard.coldMissCostUsd(model, used, providerKey)
+            Text(
+                if (coldMiss != null) uiContext.getString(
+                    R.string.ui_huge_context_cold_warning_cost,
+                    formatTokenCount(used),
+                    String.format(java.util.Locale.US, "$%.4f", coldMiss))
+                else uiContext.getString(R.string.ui_huge_context_cold_warning,
+                    formatTokenCount(used)),
                 style = MaterialTheme.typography.bodySmall, color = scheme.tertiary,
                 modifier = Modifier.padding(horizontal = 4.dp))
+        }
 
         Surface(color = scheme.surfaceContainerLow, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth()) {
             Box(Modifier.padding(16.dp)) {

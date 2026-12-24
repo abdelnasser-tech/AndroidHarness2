@@ -293,7 +293,10 @@ class DeviceAccessManager(
         val builder = linuxEnv.shellProcessBuilder(command)
         val rootEnv = linuxEnv.processEnv() + mapOf("HARNESS_TMP_LIB" to "${linuxEnv.prefix}/lib", "HARNESS_TMP_BIN" to "${linuxEnv.prefix}/bin")
         val result = root.run(builder.command().toTypedArray(), rootEnv.map { "${it.key}=${it.value}" }.toTypedArray(), cwd.path, timeoutMs, maxOutput, onProgress) ?: return null
-        return ShellRunResult(result.exitCode, result.timedOut, result.output, result.stderr, ExecutionTier.ROOT, null, idleTimedOut = result.idleTimedOut)
+        return ShellRunResult(result.exitCode, result.timedOut, result.output, result.stderr, ExecutionTier.ROOT, null,
+            idleTimedOut = result.idleTimedOut, stdoutTruncated = result.stdoutTruncated,
+            stderrTruncated = result.stderrTruncated, stdoutTotalChars = result.stdoutTotalChars,
+            stderrTotalChars = result.stderrTotalChars)
     }
 
     /** A self-update is one manual action. Only an unavailable, undispatched call may fall back. */

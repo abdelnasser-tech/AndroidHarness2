@@ -84,4 +84,24 @@ class ShellAccessTest {
         assertTrue(capped.startsWith("x".repeat(59) + "\n[TRUNCATED: showing first 59 and last 40 of"))
         assertFalse(capped.contains("\uD83D"))
     }
+
+    @Test fun `capture floor trusts the truncation flag over trimmed length`() {
+        // The r7 residual: capture capped, then trailing newlines
+        // trimmed the captured text far under the cap, so the length
+        // heuristic claimed an exact total. The flag + true total
+        // must win regardless of captured length.
+        assertEquals(586_182, shellCaptureFloor(true, 586_182, 90_000, 200_000))
+        // Byte-capped routes report the flag without a char total:
+        // the pre-trim captured length is the provable floor.
+        assertEquals(60_000, shellCaptureFloor(true, null, 60_000, 200_000))
+        // No flag, under cap: nothing dropped.
+        assertNull(shellCaptureFloor(false, 90_000, 90_000, 200_000))
+        assertNull(shellCaptureFloor(false, null, 90_000, 200_000))
+        // Legacy runner without a flag: length-at-cap heuristic.
+        assertEquals(200_000, shellCaptureFloor(false, null, 200_000, 200_000))
+        assertEquals(200_000, shellCaptureFloor(false, null, 199_999, 200_000))
+        // Absurd totals clamp instead of overflowing the marker.
+        assertEquals(Int.MAX_VALUE,
+            shellCaptureFloor(true, Long.MAX_VALUE, 1, 200_000))
+    }
 }

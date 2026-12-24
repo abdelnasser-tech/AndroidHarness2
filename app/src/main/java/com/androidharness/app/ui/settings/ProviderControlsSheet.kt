@@ -90,14 +90,16 @@ internal fun ProviderControlsSheet(container: AppContainer, connection: Provider
                                 onClick = { proxy = proxy.copy(type = type) }, label = { Text(if (type == ProviderProxyType.HTTP) "HTTP" else "SOCKS5") }) }
                         }
                         OutlinedTextField(proxy.host, { proxy = proxy.copy(host = it.take(254).trim()) }, enabled = !saving, singleLine = true,
-                            label = { Text(stringResource(R.string.provider_proxy_host)) }, modifier = Modifier.fillMaxWidth())
+                            label = { Text(stringResource(R.string.provider_proxy_host)) }, modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false))
                         OutlinedTextField(port, { port = it.filter(Char::isDigit).take(5) }, enabled = !saving, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), label = { Text(stringResource(R.string.provider_proxy_port)) }, modifier = Modifier.fillMaxWidth())
                         if (proxy.type == ProviderProxyType.HTTP) {
                             OutlinedTextField(proxy.username, { proxy = proxy.copy(username = it.take(1025)) }, enabled = !saving, singleLine = true,
-                                label = { Text(stringResource(R.string.provider_proxy_username)) }, modifier = Modifier.fillMaxWidth())
+                                label = { Text(stringResource(R.string.provider_proxy_username)) }, modifier = Modifier.fillMaxWidth(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false))
                             OutlinedTextField(proxy.password, { proxy = proxy.copy(password = it.take(4097)) }, enabled = !saving, singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                                 label = { Text(stringResource(R.string.provider_proxy_password)) }, modifier = Modifier.fillMaxWidth())
                         } else Text(stringResource(R.string.provider_socks_no_login), style = MaterialTheme.typography.bodySmall)
                     }

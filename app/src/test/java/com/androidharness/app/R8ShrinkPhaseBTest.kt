@@ -146,4 +146,37 @@ class R8ShrinkPhaseBTest {
         assertFalse(publish.contains("r8-mapping"))
         assertFalse(publish.contains("mapping.txt"))
     }
+
+    @Test
+    fun releaseWorkflowEveryStepHasTimeout() {
+        val workflow = File("../.github/workflows/androidharness2-build.yml").readText()
+        // A hanging step must name itself via its own timeout instead
+        // of silently eating the whole job cap (first R8 release).
+        val steps = Regex("(?m)^ {6}- name: ").findAll(workflow).count()
+        val stepTimeouts = Regex("(?m)^ {8}timeout-minutes: ").findAll(workflow).count()
+        assertTrue("steps=$steps timeouts=$stepTimeouts", steps > 0 && steps == stepTimeouts)
+    }
+
+    @Test
+    fun releaseWorkflowAssembleSummaryAndCacheKey() {
+        val workflow = File("../.github/workflows/androidharness2-build.yml").readText()
+        // Summary makes a slow run diagnosable from the run page:
+        // elapsed, cache exact-vs-restored, APK/mapping sizes, ccache.
+        assertTrue(workflow.contains("Assemble step summary"))
+        assertTrue(workflow.contains("GITHUB_STEP_SUMMARY"))
+        assertTrue(workflow.contains("steps.cxx-cache.outputs.cache-matched-key"))
+        assertTrue(workflow.contains("ccache --show-stats"))
+        // Native cache key must not hash build.gradle.kts: the version
+        // bump changes it every release, guaranteeing an exact miss.
+        assertTrue(
+            workflow.contains(
+                "hashFiles('app/src/main/cpp/**', 'gradle.properties')"
+            )
+        )
+        assertFalse(workflow.contains("'app/build.gradle.kts', 'gradle.properties'"))
+        // Mapping uploads even when sanity fails (debugging evidence).
+        val upload = workflow.substringAfter("Upload R8 mapping file")
+            .substringBefore("- name:")
+        assertTrue(upload.contains("if: always()"))
+    }
 }

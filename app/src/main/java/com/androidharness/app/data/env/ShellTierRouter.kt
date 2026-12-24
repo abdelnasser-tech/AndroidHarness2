@@ -63,6 +63,11 @@ data class ShellRunResult(
     val note: String?,
     /** Killed by the no-output/no-CPU hang watchdog before the total timeout. */
     val idleTimedOut: Boolean = false,
+    /** Capture dropped output past its cap; see [PrivilegedResult]. */
+    val stdoutTruncated: Boolean = false,
+    val stderrTruncated: Boolean = false,
+    val stdoutTotalChars: Long? = null,
+    val stderrTotalChars: Long? = null,
 )
 
 /**
@@ -282,6 +287,10 @@ class ShellTierRouter(
                 rawStderr = fb.rawStderr,
                 tier = ExecutionTier.APP_LINUX,
                 idleTimedOut = fb.idleTimedOut,
+                stdoutTruncated = fb.stdoutTruncated,
+                stderrTruncated = fb.stderrTruncated,
+                stdoutTotalChars = fb.stdoutTotalChars,
+                stderrTotalChars = fb.stderrTotalChars,
                 note = "[note: Shizuku's privileged runner was unavailable, so this ran as the app user: expect permission errors on this directory]",
             )
         }
@@ -293,7 +302,10 @@ class ShellTierRouter(
                 "[note: this privileged sh route has no Linux toolchain on its PATH: the deployed shell-user copy is unavailable and this UID cannot enter the app-private prefix. bash/git/python3/node are installed and still work in the app shell and the root route; do not conclude they are missing]"
             else -> "[note: privileged shell running /system/bin/sh only: install the Linux environment in Settings → Terminal for bash/git/python/node here]"
         }
-        return ShellRunResult(r.exitCode, r.timedOut, r.output, r.stderr, ExecutionTier.PRIVILEGED, note, idleTimedOut = r.idleTimedOut)
+        return ShellRunResult(r.exitCode, r.timedOut, r.output, r.stderr, ExecutionTier.PRIVILEGED, note,
+            idleTimedOut = r.idleTimedOut, stdoutTruncated = r.stdoutTruncated,
+            stderrTruncated = r.stderrTruncated, stdoutTotalChars = r.stdoutTotalChars,
+            stderrTotalChars = r.stderrTotalChars)
     }
 
     // --- app-uid tier ------------------------------------------------------
@@ -421,6 +433,10 @@ class ShellTierRouter(
             tier,
             permissionNote(cwd, tier) ?: StorageGate.commandNote(command, failed = timedOut || exitCode != 0),
             idleTimedOut = idleTimedOut,
+            stdoutTruncated = outState.truncated,
+            stderrTruncated = errState.truncated,
+            stdoutTotalChars = outState.totalChars,
+            stderrTotalChars = errState.totalChars,
         )
     }
 
