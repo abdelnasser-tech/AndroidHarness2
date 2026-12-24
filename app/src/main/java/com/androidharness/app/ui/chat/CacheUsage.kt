@@ -82,7 +82,8 @@ internal data class CacheUsageSummary(
     /** Request counts under the same semantics as [label]. */
     val countsLabel: String
         get() = "$hits hits (\u226590%) · $partials partial · $misses misses" +
-            if (unknown > 0) " · $unknown unreported" else ""
+            (if (unknown > 0) " · $unknown unreported" else "") +
+            if (noSupport > 0) " · $noSupport no cache support" else ""
 }
 
 /** Two decimals, reserving 100% for a fully cached prompt and 0% for a true miss. */
@@ -1015,7 +1016,7 @@ private fun healthyAppendHistory(
     } ?: return true
     // Early divergence rewrites most of the prefix even at a high
     // hit on a short request; deep history finalization does not.
-    return index >= 16
+    return index >= 16 && from - index <= 32
 }
 
 internal fun cacheProblemKinds(
@@ -1521,8 +1522,7 @@ internal fun cacheUsageSummary(rows: List<UsageEventEntity>): CacheUsageSummary 
     val noSupport = headline.count(::hasNoCacheSupport)
     val known = headline.filter { validCacheUsage(it) && !hasNoCacheSupport(it) }
     return CacheUsageSummary(
-        input = known.sumOf { it.inputTokens } +
-            headline.filter(::hasNoCacheSupport).sumOf { it.inputTokens },
+        input = known.sumOf { it.inputTokens },
         cached = known.sumOf { it.cachedTokens.coerceIn(0, it.inputTokens) },
         hits = known.count { isCacheHit(it.cachedTokens, it.inputTokens) },
         partials = known.count { isCachePartial(it.cachedTokens, it.inputTokens) },
