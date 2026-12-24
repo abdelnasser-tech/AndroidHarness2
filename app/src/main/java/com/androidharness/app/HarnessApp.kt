@@ -5,7 +5,6 @@ import android.content.Context
 import androidx.compose.foundation.ComposeFoundationFlags
 import androidx.compose.foundation.ExperimentalFoundationApi
 import com.androidharness.app.agent.AgentEngine
-import com.androidharness.app.agent.TodoStore
 import com.androidharness.app.data.ChatBackupManager
 import com.androidharness.app.data.DailyBackupManager
 import com.androidharness.app.data.FullBackup
@@ -19,7 +18,6 @@ import com.androidharness.app.data.ProviderRepository
 import com.androidharness.app.data.SettingsRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
 import java.util.concurrent.atomic.AtomicReference
 
 // Fire-and-forget IO scopes all come from BackgroundWork: supervised,
@@ -262,9 +260,12 @@ class AppContainer(val appContext: Context) {
     /** Delegates to [buildCheckpoints] in DataWorkspaceManagers.kt. */
     val checkpoints = buildCheckpoints()
 
-    val todoStore = TodoStore(java.io.File(appContext.filesDir, "todos"))
-    val repoMap = com.androidharness.app.repomap.RepoMapCache()
-    internal val fetchClient = OkHttpClient()
+    /** Delegates to [buildTodoStore] in UpdatesSyncWiring.kt. */
+    val todoStore = buildTodoStore()
+    /** Delegates to [buildRepoMap] in UpdatesSyncWiring.kt. */
+    val repoMap = buildRepoMap()
+    /** Delegates to [buildFetchClient] in UpdatesSyncWiring.kt. */
+    internal val fetchClient = buildFetchClient()
     /** Environment managers delegate to EnvironmentManagers.kt; declaration order unchanged. */
     val linuxEnv = buildLinuxEnv()
     val wirelessAdb = buildWirelessAdb()
@@ -279,18 +280,16 @@ class AppContainer(val appContext: Context) {
 
     init { installDeployListener() }
 
-    val updates = com.androidharness.app.data.update.UpdateManager(appContext, deviceAccess)
-    internal val sync by lazy { com.androidharness.app.data.transfer.SyncManager(keys, sshConnections) { fs, action ->
-        runManager.withIdleWorkspace(fs, "Stop running tasks in this workspace before syncing files.", action)
-    } }
-    internal val ftpShare by lazy { com.androidharness.app.data.transfer.FtpShareManager(appContext) { fs, action ->
-        runManager.withIdleWorkspace(fs, "Stop running tasks in this workspace before changing shared files.", action)
-    } }
-    val backgroundProcesses = com.androidharness.app.data.BgProcessStore(
-        appContext, linuxEnv, shizuku, workspaceRoot = workspace.appPrivateRoot, deviceAccess = deviceAccess,
-    )
+    /** Delegates to [buildUpdates] in UpdatesSyncWiring.kt. */
+    val updates = buildUpdates()
+    /** Delegates to [buildSync] in UpdatesSyncWiring.kt; still lazy. */
+    internal val sync by lazy { buildSync() }
+    /** Delegates to [buildFtpShare] in UpdatesSyncWiring.kt; still lazy. */
+    internal val ftpShare by lazy { buildFtpShare() }
+    /** Delegates to [buildBackgroundProcesses] in UpdatesSyncWiring.kt. */
+    val backgroundProcesses = buildBackgroundProcesses()
 
-    init { deviceAccess.stopBackgroundTasks = backgroundProcesses::stopPrivilegedTasks }
+    init { wireBackgroundProcessStop() }
 
     @Volatile
     internal var projectSkillsDir: java.io.File? = null
