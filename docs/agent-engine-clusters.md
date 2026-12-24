@@ -44,3 +44,27 @@ settings, or cache-prefix change; no behavior change by construction
 4. Subagent cluster, only with prefix-inheritance tests.
 5. `run()` and prompt construction last, in small verbatim pieces with
    byte-identity pins.
+
+## Prompt-cluster audit (ah2-pool-promptaudit, base 0f1cfdd, engine 3,838 lines)
+
+| Cluster | Span | Lines | Risk | Notes |
+|---|---:|---:|---|---|
+| prepareRun | 1367-1638 | ~272 | High | Orchestrates frozen prefix, registry, compaction; many engine members. Extract last, behind byte pins. |
+| runSystemPrompt | 1639-1751 | ~113 | High | Frozen-system build/adoption. |
+| commitHarnessContext | 1752-1822 | ~71 | High | Commits stable context once per version. |
+| estimateAndMaybeCompact / runRegistry / roundRequest | 1823-2134 | ~312 | High | Fold + request assembly. |
+| stableBlock/tailBlock/loopTail | 2341-2397 | ~42 | Low | Pure builders. **Extracted this slice** to PromptBlocks.kt with byte-exact tests. |
+| chatSystemPrompt | 3499-3551 | ~53 | High | Chat prefix bytes. |
+| systemPrompt | 3552-3677 | ~126 | High | Code prefix bytes. |
+| readWorkspaceDoc/modelIdentity | 3678-3695 | ~18 | Low | Pure-ish. **Extracted this slice.** |
+| runtimeEnvironment | 3698-3795 | ~98 | High | Live-environment prefix text; device/linux/shizuku members. Host-seam candidate next. |
+
+Audit find (not changed): saved-memory wording exists in three places
+(stableBlock, chatSystemPrompt, systemPrompt) with differing separator
+bytes/headings — drift risk; unifying is a deliberate prefix-byte change
+per path, not a refactor, so it needs its own decision.
+
+This slice: PromptBlocks.kt (59 lines), engine 3,838 -> 3,806, delegates
+keep every call site; string-literal multiset old engine == new
+engine+PromptBlocks (script-verified); PromptBlocksTest pins output
+bytes exactly.
