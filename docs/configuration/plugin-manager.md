@@ -8,17 +8,17 @@ Open **Settings → Coding → Plugins**. Plugins extend **Code** runs. Personal
 
 The review lists bundled instruction files, skill names, MCP servers and hooks. Choose the selected project or Global. Project scope follows the workspace identity, rather than the chat that opened Settings. A project installation overrides a global installation of the same plugin name; other plugins remain active. Updates keep the installation's identity, scope and enabled state.
 
-Changes apply to the next Code run. Running turns keep their captured configuration and immutable bundle files. Updating or uninstalling a plugin does not edit `harness.json`, remove project files, or remove unrelated MCP settings. Files from superseded installations are reclaimed at the next app process start. Installed bundles are app-private and are not automatically shared with collaborators or included in the existing settings-backup format.
+Changes apply to the next Code run. Running turns keep their captured configuration and immutable bundle files. Updating or uninstalling a plugin does not edit `harness.json`, remove project files, or remove unrelated MCP settings. Files from superseded installations are reclaimed at the next app process start. Installed bundles are app-private and are not automatically shared with collaborators or included in settings exports; full and daily in-app backups do include plugin records and files, restored disabled.
 
 ## Sources
 
 **npm:** enter `plugin-name`, `@team/plugin`, `plugin-name@1.2.0` or `@team/plugin@beta`. Exact versions and tags are supported; dependency ranges, shell commands such as `npx …`, arbitrary registry URLs and dependency installation are not. The installer uses the registry API and checks the archive against its published integrity hash. It never executes npm lifecycle scripts. For community discovery, publishers can add `"keywords": ["androidharness-plugin"]` to `package.json`.
 
-**GitHub:** enter `owner/repository` or its `https://github.com/owner/repository` URL. Optional fields select a branch, tag, commit and bundle subfolder. The requested ref is resolved to an immutable commit before the archive is downloaded. A connected GitHub account supplies access to private repositories when its token permits it. Updates explicitly resolve the chosen ref again; there is no silent background code update.
+**GitHub:** enter `owner/repository` or its `https://github.com/owner/repository` URL. Optional fields select a branch, tag, commit and bundle subfolder. The requested ref is resolved to an immutable commit before the archive is downloaded. A connected GitHub account supplies access to private repositories when its token permits it. Updates explicitly resolve the chosen ref again. A plugin with its auto-update toggle on also updates in the background; with the toggle off there is no silent background code update.
 
 **Local:** choose an archive or a folder using the Android file picker. Imports copy their files into app storage; they do not continue reading mutable source files during runs. A folder whose root contains a valid `SKILL.md` is adapted into a skill-only bundle, including its supporting files. To update a local installation, choose its replacement source and review it again.
 
-Downloads are limited to 25 MiB, expanded bundles to 64 MiB, individual files to 16 MiB, entries to 2048 and nesting to 24 levels. Archive extraction rejects escaping paths, links, duplicate paths and special files. Unsupported or damaged bundles fail before changing an existing installation.
+Archive limits are generous (8 GiB download and per-file, 32 GiB expanded, 20,000,000 entries, nesting to 256 levels; one download path caps at 256 MiB), so treat bundle size as a trust decision, not a safety bound. Archive extraction rejects escaping paths, links, duplicate paths and special files. Unsupported or damaged bundles fail before changing an existing installation.
 
 ## Bundle format
 
@@ -54,9 +54,9 @@ server.js                 # optional, self-contained MCP server
 }
 ```
 
-`name` is a stable identifier containing 1–64 lowercase letters, digits or hyphens, starting with a letter or digit. `version` is required. Optional metadata includes `description`, `author` and `homepage`. At least one instruction, valid skill, MCP server or hook is required. Unknown manifest fields are rejected. The [manifest schema](plugin.schema.json) describes the supported structure.
+`name` is a stable identifier containing 1–64 lowercase letters, digits or hyphens, starting with a letter or digit. `version` may be empty. Optional metadata includes `description`, `author` and `homepage`. At least one instruction, valid skill, MCP server, hook, agent, command hook, language server or binary is required. Unknown manifest fields are warned about and ignored. The [manifest schema](plugin.schema.json) describes the common structure; newer fields (`agents`, `commandHooks`, `lsp`, `bin`, `settings`, `tools`) may not be in it yet.
 
-`instructions` contains relative UTF-8 file paths, up to 64 KiB per file and 64,000 bytes in total. Their text joins the Code system prompt. Keep large background material in project references instead. `skills` contains folders of skill subdirectories, each with `SKILL.md`; duplicate skill names inside one bundle are rejected. Explicit project skills retain priority over plugin skills.
+`instructions` contains relative UTF-8 file paths. Their text joins the Code system prompt within a 64,000-character budget; overflow is demoted to references instead of being rejected. Keep large background material in project references instead. `skills` contains folders of skill subdirectories, each with `SKILL.md`; duplicate skill names inside one bundle are rejected. Explicit project skills retain priority over plugin skills.
 
 `mcp` follows the workspace configuration MCP format. Server identifiers are namespaced by plugin name to prevent unrelated bundles from replacing each other's tools. Local server paths can use `{plugin:root}`, for example:
 

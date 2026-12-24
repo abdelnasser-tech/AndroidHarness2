@@ -1,6 +1,6 @@
-# Contributing to AndroidHarness
+# Contributing to AndroidHarness 2
 
-Thanks for helping make AndroidHarness better. Bug fixes, tests, UI improvements, and clearer documentation are all welcome. You don't need to know the whole app to make a useful change.
+Thanks for helping make AndroidHarness 2 better. Bug fixes, tests, UI improvements, and clearer documentation are all welcome. You don't need to know the whole app to make a useful change.
 
 ## Before you start
 
@@ -10,14 +10,14 @@ If you're reporting a bug, tell us what you tried, what you expected, and what h
 
 ## Build and test
 
-You'll need JDK 17 or newer and the Android SDK. The app is a Kotlin and Jetpack Compose project with a single `app` module.
+You'll need JDK 17 or newer (CI uses JDK 21) and the Android SDK with platform 37. The pinned NDK 27.2.12479018 builds the native local-model code; without that exact NDK the build configures without native code and the APK has no on-device model runtime. The app is a Kotlin and Jetpack Compose project with a single `app` module in the default distribution (the Play distribution adds a `:local_gpu` dynamic feature), arm64-v8a only, Android 8.0+ (minSdk 26).
 
 ```bash
 ./gradlew :app:assembleDebug
 ./gradlew :app:testDebugUnitTest
 ```
 
-Tests live under `app/src/test` and device tests under `app/src/androidTest`. If your change needs a real device to verify, say what you tested and what you couldn't test. GitHub Actions runs the unit tests and builds the debug APK.
+Tests live under `app/src/test` and device tests under `app/src/androidTest`. If your change needs a real device to verify, say what you tested and what you couldn't test. GitHub Actions runs the unit tests and builds the debug APK on pull requests and nightly; the signed release APK and GPU runtime packages are built by manually dispatched workflows.
 
 ## Translations
 
@@ -29,7 +29,7 @@ Join the project, pick a language, and translate as much or as little as you lik
 
 - English, in `app/src/main/res/values/`, is the source of truth. Missing translations fall back to English at runtime.
 - Existing translations live in `app/src/main/res/values-<locale>/`, for example `values-zh-rCN` for Simplified Chinese.
-- The app uses two string files, `strings.xml` and `ui_extra_strings.xml`. POEditor covers both.
+- English strings are split across many files in `app/src/main/res/values/` (for example `strings.xml`, `ui_extra_strings.xml`, `workspace_project_strings.xml`); each locale mirrors the same file names. Add a new string to every locale file too (English text is acceptable as a placeholder) so locales stay in step.
 - Keep placeholders such as `%1$s` and `%d` exactly as they are, and keep XML escaping (for example `\'`). Changing them breaks formatted text.
 - Community translations are reviewed before they ship in a release.
 - To see your work in the app, open **Settings → Language → App language** and choose the language; the system language is also honored.
