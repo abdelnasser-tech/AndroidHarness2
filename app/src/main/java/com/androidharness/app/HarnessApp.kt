@@ -436,51 +436,21 @@ class AppContainer(val appContext: Context) {
     @Volatile
     private var projectSkillsDir: java.io.File? = null
     internal val disabledSkills = AtomicReference<Set<String>>(emptySet())
-    private val webSearchProvider = AtomicReference("keyless")
-    private val disabledSearchProviders = AtomicReference<Set<String>>(emptySet())
-    private val searchKeyMigrated = AtomicBoolean(false)
+    private val search = SearchSetupResolver(keys, settings)
 
-    /**
-     * Every search provider web_search may use, resolved per call so Settings changes
-     * apply to the very next search without a restart. Tool descriptions read this
-     * without rotating keys so listing the tools does not skip a key's turn.
-     */
+    /** Delegates to [SearchSetupResolver.setup]; see there for policy. */
     val searchSetup: com.androidharness.app.tools.SearchSetup
-        get() = buildSearchSetup(disabledSearchProviders.get(), rotate = false)
+        get() = search.setup
 
-    /** The provider web_fetch borrows page extraction from: Tavily when it is on, else the first ready one. */
+    /** Delegates to [SearchSetupResolver.apiConfig]; see there for policy. */
     val searchApiConfig: com.androidharness.app.tools.SearchApiConfig?
-        get() = searchSetup.let { it.config("tavily") ?: it.apis.firstOrNull() }
+        get() = search.apiConfig
 
-    private fun buildSearchSetup(disabled: Set<String>, rotate: Boolean): com.androidharness.app.tools.SearchSetup {
-        val apis = com.androidharness.app.tools.SearchProviders.apis.filter { it.id !in disabled }.mapNotNull { info ->
-            searchApiConfigFor(info.id, rotate).takeIf { it.keys.isNotEmpty() || info.sharedKey != null }
-        }
-        return com.androidharness.app.tools.SearchSetup(apis, keyless = com.androidharness.app.tools.SearchProviders.KEYLESS !in disabled)
-    }
-
-    /**
-     * Enabled keys in stable order: last-successful key first, the rest are
-     * failover. Tool descriptions read it without [rotate] so they do not skip a turn.
-     */
-    private fun searchApiConfigFor(provider: String, rotate: Boolean = true): com.androidharness.app.tools.SearchApiConfig {
-        val pool = runCatching { keys.searchKeyPool(provider) }.getOrNull()
-            ?: return com.androidharness.app.tools.SearchApiConfig(provider, keys.searchApiKey(provider).orEmpty())
-        val ordered = (if (rotate) com.androidharness.app.llm.RotatingKeyProvider.orderedKeys("search:$provider", pool)
-            else pool.keys.filter { it.enabled }).map { it.value }
-        return com.androidharness.app.tools.SearchApiConfig(provider, ordered.firstOrNull().orEmpty(), ordered.drop(1))
-    }
-
-    private suspend fun resolveSearchSetup(): com.androidharness.app.tools.SearchSetup {
-        val current = settings.settings.first()
-        keys.migrateLegacySearchKey(current.webSearchProvider)
-        webSearchProvider.set(current.webSearchProvider)
-        disabledSearchProviders.set(current.disabledSearchProviders)
-        return buildSearchSetup(current.disabledSearchProviders, rotate = true)
-    }
+    private suspend fun resolveSearchSetup(): com.androidharness.app.tools.SearchSetup =
+        search.resolveSetup()
 
     private suspend fun resolveSearchApiConfig(): com.androidharness.app.tools.SearchApiConfig? =
-        resolveSearchSetup().let { it.config("tavily") ?: it.apis.firstOrNull() }
+        search.resolveApiConfig()
 
     internal val cavemanSettings = AtomicReference(com.androidharness.app.data.AppSettings())
     val skills = com.androidharness.app.skills.SkillStore(
@@ -664,13 +634,7 @@ class AppContainer(val appContext: Context) {
                 cavemanSettings.set(it)
                 jadxMcpEnabled.set(it.jadxMcpEnabled)
                 if (!it.jadxMcpEnabled) jadx.shutdown()
-                // The search key store moved to per-provider slots; attribute
-                // the pre-split key to whichever provider was active first.
-                if (searchKeyMigrated.compareAndSet(false, true)) {
-                    keys.migrateLegacySearchKey(it.webSearchProvider)
-                }
-                webSearchProvider.set(it.webSearchProvider)
-                disabledSearchProviders.set(it.disabledSearchProviders)
+                search.onSettings(it)
             }
         }
         ioScope.launch {
