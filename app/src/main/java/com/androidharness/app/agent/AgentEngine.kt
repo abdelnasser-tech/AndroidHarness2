@@ -427,22 +427,17 @@ class AgentEngine(
         var pendingTailNotes = LatestInputGuard.envelope(
             history.lastOrNull { it.role == Role.USER }?.text.orEmpty(), turnId)
         var pendingNudgeTail = ""
-        suspend fun takeSteering(): Boolean {
-            val messages = steering?.take().orEmpty()
-            if (messages.isNotEmpty()) priorSubstantiveReport = false
-            for (message in messages) {
-                working += Steering.forModel(message)
-                emit(AgentEvent.UserMessageInjected(message))
-            }
-            if (messages.isNotEmpty()) {
-                pendingTailNotes += LatestInputGuard.envelope(messages.last().text, turnId)
-                // A mid-run user message may report an external fix; an
-                // identical retry after it is legitimate, not a loop.
-                deterministicFailures.invalidate()
-                toolCallCache.invalidate()
-            }
-            return messages.isNotEmpty()
-        }
+        suspend fun takeSteering(): Boolean = RunLoopHelpers.takeSteering(
+            RunLoopHelpers.SteeringHost(
+                steering = steering,
+                working = working,
+                turnId = turnId,
+                emit = emit,
+                clearPriorSubstantiveReport = { priorSubstantiveReport = false },
+                appendPendingTailNotes = { pendingTailNotes += it },
+                invalidateDeterministicFailures = { deterministicFailures.invalidate() },
+                invalidateToolCallCache = { toolCallCache.invalidate() },
+            ))
 
         resumePendingQuestion(working) { emit(it) }
         // Set once the model sends the file block marker without the block; later rounds use plain writes.
@@ -474,13 +469,14 @@ class AgentEngine(
             // Hygiene then runs on the folded tail before the main
             // request, while that prefix is already cold by design.
             val summary = summarySettings()
-            val deferHygiene = iterations > 1 || AutoCompaction.likelyBeforeHygiene(
+            val deferHygiene = RunLoopHelpers.deferHygiene(iterations) {
+                AutoCompaction.likelyBeforeHygiene(
                 summary, working, systemPrompt.length.toLong(),
                 budget.limit, requestOptions.maxOutputTokens,
                 budget.recovery.forceCompaction, { budget.recovery.scaled(it) },
                 learnedRatios[TextFileWrites.modelKey(config.id, config.model)],
                 estimateAnchor, TextFileWrites.modelKey(config.id, config.model),
-                AutoCompaction.cacheEconomics(config.baseUrl, config.model, budget.limit))
+                AutoCompaction.cacheEconomics(config.baseUrl, config.model, budget.limit)) }
             // Images evict only under real pressure. With summaries
             // on, context pressure folds through compaction instead:
             // evicting at the boundary first would re-bill the suffix
@@ -501,7 +497,7 @@ class AgentEngine(
             // Full access additionally lifts every sandbox layer for the
             // tools this round executes.
             val effectiveMode = permissionMode()
-            val sandboxOff = !conversation.isChat && effectiveMode == PermissionMode.FULL_ACCESS
+            val sandboxOff = RunLoopHelpers.sandboxOff(conversation.isChat, effectiveMode)
             replySettings = prefixSettings.applyTo(cavemanSettings())
             // Frozen per session across executions: getOrBuild returns the
             // identical String while key inputs are unchanged. Mode and
@@ -598,9 +594,7 @@ class AgentEngine(
                     catalogComplete = catalogComplete,
                 )
                 tools = adopted.attached
-                blockedTools = adopted.blockedTools + blockedTools.filterKeys {
-                    it == "todo_write" || it == "view_chat_image" || it == "zoom_chat_image"
-                }
+                blockedTools = RunLoopHelpers.foldBlockedTools(adopted.blockedTools, blockedTools)
                 if (replySettings.deferTools && adopted.deferralActive) {
                     roundRegistry = roundRegistry.withExtra(listOf(
                         com.androidharness.app.tools.ToolSearchTool(
@@ -618,8 +612,7 @@ class AgentEngine(
             if (compactionStep.compacted) {
                 pendingPrefix = RunLoopHelpers.pendingPrefix(sessionId, requestSystemPrompt, tools,
                     workingForProvider, config, requestOptions,
-                    listOfNotNull("compaction", compactionStep.imageEvictionLabel)
-                        .joinToString("+")) {
+                    RunLoopHelpers.compactionChangeLabel(compactionStep.imageEvictionLabel)) {
                     requestIdentity(sessionId, config, requestOptions) }
             }
             budget.settle()
