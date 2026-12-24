@@ -99,6 +99,35 @@ data class HarnessConfig(
     fun skillEnabled(name: String): Boolean =
         (enabledSkills.isEmpty() || enabledSkills.any { ConfigGlob.matches(it, name) }) &&
             disabledSkills.none { ConfigGlob.matches(it, name) }
+    /**
+     * The same config with Settings-disabled skills removed from the
+     * model-visible plugin summaries. The loader only knows the project
+     * config's own skills enable/disable lists, so a skill the user
+     * switched off in Settings → Skills was still named as available in
+     * the "# Plugins" prompt section even though the skill catalog
+     * (which does consult Settings) had already dropped it. Names match
+     * exactly, as everywhere else: Settings stores the listed name
+     * (plugin:skill), the same name the summary carries. A plugin whose
+     * only reachable components were those skills drops out entirely
+     * instead of being named as active with nothing to use. Order is
+     * preserved and an empty disabled set returns this config unchanged,
+     * so the frozen prompt bytes only change when the toggle state does
+     * (which already rekeys the frozen system via the enabled-skill list
+     * and catalog hash); existing chats keep their exact bytes.
+     */
+    fun hidingDisabledSkills(settingsDisabled: Set<String>): HarnessConfig {
+        if (settingsDisabled.isEmpty() || pluginSummaries.isEmpty()) return this
+        return copy(pluginSummaries = pluginSummaries.mapNotNull { plugin ->
+            val skills = plugin.skills.filterNot { it in settingsDisabled }
+            if (skills.size == plugin.skills.size) return@mapNotNull plugin
+            val kept = plugin.copy(skills = skills)
+            kept.takeIf {
+                it.skills.isNotEmpty() || it.agents.isNotEmpty() || it.servers.isNotEmpty() ||
+                    it.commands.isNotEmpty() || it.languageServers.isNotEmpty() ||
+                    it.hooks > 0 || it.instructions > 0
+            }
+        })
+    }
     fun prompt(agent: String = defaultAgent): String = buildString {
         instructions.forEach { append("\n# Project instructions: ${it.path}\n${it.text}\n") }
         if (pluginSummaries.isNotEmpty()) {
@@ -504,7 +533,11 @@ class HarnessConfigLoader(
                             skillDisable.none { ConfigGlob.matches(it, skill) }
                     }.sorted(),
                     agents = stagedAgents.keys.sorted(),
-                    servers = stagedServerSources.values.map { it.name }.sorted(),
+                    // A server the manifest switches off is not reachable,
+                    // so the summary must not name it as available.
+                    servers = stagedServerSources.entries
+                        .filter { stagedServers[it.key]?.get("enabled")?.json?.jsonPrimitive?.booleanOrNull != false }
+                        .map { it.value.name }.sorted(),
                     commands = stagedBins.flatMap { dir ->
                         java.io.File(dir).listFiles().orEmpty().filter { it.isFile }.map { it.name }
                     }.filter { Regex("[A-Za-z0-9_][A-Za-z0-9_.-]*").matches(it) }

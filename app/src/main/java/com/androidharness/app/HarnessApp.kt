@@ -695,7 +695,8 @@ class AppContainer(val appContext: Context) {
             settingsTools = true,
             memoryEnabled = app.memoryEnabled,
             worldBookEnabled = app.worldBookEnabled,
-            skillsCount = runCatching { skills.list().size }.getOrDefault(0),
+            // "Skills available" must not count Settings-disabled ones.
+            skillsCount = runCatching { skills.list().count { it.enabled } }.getOrDefault(0),
             deferTools = app.deferTools,
             summaryEnabled = app.summaryEnabled,
             appUid = android.os.Process.myUid(),

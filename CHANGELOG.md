@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Settings-disabled skills are no longer named as available**: the skill catalog already dropped a skill switched off in Settings → Skills, but the "# Plugins" system-prompt summary still listed it under its (enabled) plugin, because the config loader only knows the project config's own skills enable/disable lists and cannot see Settings toggles — so the model was told to load a skill that could only fail as disabled. Run preparation now removes Settings-disabled skills from the plugin summaries (exact listed-name match, plugin:skill, as everywhere else); a plugin whose only reachable components were those skills drops out of the summary entirely instead of being named active with nothing to use, while a plugin with other components stays, minus the skill. An empty or unrelated disabled set leaves the prompt bytes identical, order is preserved, and a toggle already rekeyed the frozen system via the enabled-skill list and catalog hash, so existing chats keep their exact bytes and the corrected summary adopts through the same frozen rebuild. Sibling summaries audited: a manifest-disabled MCP server is no longer named in the plugin summary, skills_list names no disabled skill (it previously listed them flagged "[disabled]"; its one-line description change adopts in new chats or at fold), and env_status "Skills available" counts enabled skills only. The catalog, slash picker, and skill_view already handled disabled correctly. No new or renamed settings.
+
 ## 4.1-79 (versionCode 119)
 
 ### Fixed
