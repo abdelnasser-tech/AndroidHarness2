@@ -363,7 +363,7 @@ class PrefixStressTest {
     }
 
     @Test
-    fun `compaction fold adopts pending schemas once then stability holds`() = runBlocking {
+    fun `compaction fold preserves exact schemas then stability holds`() = runBlocking {
         val dir = Files.createTempDirectory("prefix-stress-fold").toFile()
         val frozen = FrozenSystemCache(File(dir, "frozen-system"))
         val toolStore = ToolSchemaSnapshotStore(File(dir, "tool-schemas"))
@@ -400,8 +400,8 @@ class PrefixStressTest {
             candidates = candidates(pluginOn = false, shellDescription = "New shell."),
             loaded = emptyList(), searchLoaded = emptyList(), deferEnabled = true,
         )
-        assertEquals("New shell.", adopted.attached.first { it.name == "shell" }.description)
-        assertTrue(adopted.pendingSchemaChanges.isEmpty())
+        assertEquals(before.attached, adopted.attached)
+        assertTrue("shell" in adopted.pendingSchemaChanges)
         val systemAfterFold = frozen.getOrBuild(
             session, inputs("wb-2", "bodies-2", listOf("alpha", "beta"), true, "settings"),
         ) { builds++; "REBUILT AT FOLD - must not serve" }

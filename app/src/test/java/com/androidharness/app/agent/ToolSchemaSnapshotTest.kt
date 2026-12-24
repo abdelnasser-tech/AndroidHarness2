@@ -610,8 +610,7 @@ class ToolSchemaSnapshotTest {
             loadedRaw = emptyList(), searchLoadedRaw = emptyList(),
             deferEnabled = true)
         assertEquals(names(existing.attached), names(folded.attached))
-        // Content still adopts in place (huge live git_diff schema).
-        assertTrue(folded.attached[0].description.length > 50_000)
+        assertEquals(existing.attached, folded.attached)
     }
 
     @Test
@@ -789,7 +788,8 @@ class ToolSchemaSnapshotTest {
             existing, chat = false, candidatesRaw = base,
             loadedRaw = listOf("gone_tool"),
             searchLoadedRaw = listOf("gone_tool"), deferEnabled = true)
-        assertEquals("Attached form.",
+        assertEquals("Attached form.", folded.attached[0].description)
+        assertEquals("Deferred form.",
             folded.knownDeferred.first { it.name == "gone_tool" }.description)
     }
 
