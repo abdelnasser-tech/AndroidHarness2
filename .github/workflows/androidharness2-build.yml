@@ -16,6 +16,12 @@ name: AndroidHarness 2 build
 #   - no --no-daemon; assemble JVM 6g so R8 is not GC-bound on the 4g
 #     default, Kotlin daemon capped 4g for runner headroom.
 #   - concurrency queues duplicate dispatches, never cancels mid-assemble.
+#
+# Signing isolation: the assemble job builds an UNSIGNED release APK and
+# never sees the production keystore or its passwords, so no Gradle,
+# plugin or dependency code executes next to the release identity. A
+# separate sign job (no checkout, no Gradle) downloads the unsigned APK,
+# signs it with apksigner, and runs the identity verification gate.
 
 on:
   workflow_dispatch:
@@ -34,6 +40,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Version guard (monotonic versionCode, changelog head)
         run: |
           git fetch --depth=1 origin main
@@ -79,6 +87,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
@@ -108,75 +118,42 @@ jobs:
           key: ah2-cxx-${{ runner.os }}-ndk27.2.12479018-${{ hashFiles('app/src/main/cpp/**', 'app/build.gradle.kts', 'gradle.properties') }}
           restore-keys: |
             ah2-cxx-${{ runner.os }}-ndk27.2.12479018-
-      - name: Restore signing keystore from secret
-        env:
-          APP2_KEYSTORE_BASE64: ${{ secrets.APP2_KEYSTORE_BASE64 }}
-        run: |
-          mkdir -p signing-keys
-          printf '%s' "$APP2_KEYSTORE_BASE64" | base64 --decode > signing-keys/app2.keystore
-          test -s signing-keys/app2.keystore
-      - name: Build signed release APK
+      # Unsigned on purpose: no keystore or signing passwords exist in
+      # this job. assembleRelease refuses to run without the keystore
+      # (app/build.gradle.kts), so the init script registers an explicit
+      # assembleUnsignedRelease task that packages the release variant
+      # with no signing config; AGP names the output *-unsigned.apk and
+      # the sign job below is the only place the production key appears.
+      - name: Build unsigned release APK
         timeout-minutes: 50
         env:
-          APP2_STORE_PASSWORD: ${{ secrets.APP2_STORE_PASSWORD }}
-          APP2_KEY_PASSWORD: ${{ secrets.APP2_KEY_PASSWORD }}
           AH2_CCACHE: "1"
           CCACHE_DIR: ~/.ccache
           CCACHE_MAXSIZE: 2G
         run: >-
-          ./gradlew :app:assembleRelease --parallel --build-cache --stacktrace
+          ./gradlew :app:assembleUnsignedRelease
+          -I .github/scripts/unsigned-release.init.gradle
+          --parallel --build-cache --stacktrace
           -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
           -Dkotlin.daemon.jvmargs=-Xmx4g
-      - name: Verify APK identity
+      - name: Check unsigned APK produced
         run: |
           set -euo pipefail
-          APK=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)
-          test -n "${APK}" && test -s "${APK}"
-          echo "Built APK: ${APK} ($(stat -c%s "${APK}") bytes)"
-          sha256sum "${APK}"
-          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          AAPT=$(find "${SDK}/build-tools" -maxdepth 2 -name aapt | sort -V | tail -n 1 || true)
-          APKSIGNER=$(find "${SDK}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1 || true)
-          if [ -n "${AAPT}" ]; then
-            "${AAPT}" dump badging "${APK}" | grep -E "^package:|^application-label:" || true
-            PKG=$("${AAPT}" dump badging "${APK}" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-            echo "Package: ${PKG}"
-            if [ "${PKG}" != "com.androidharness.app2" ]; then
-              echo "::error::Package is ${PKG}, expected com.androidharness.app2 (side-by-side). Failing."
-              exit 1
-            fi
-          fi
-          if [ -n "${APKSIGNER}" ]; then
-            CERTS=$("${APKSIGNER}" verify --print-certs "${APK}")
-            echo "${CERTS}" | grep -iE "SHA-256|Signer"
-            echo "${CERTS}" | grep -qiE "SHA-256 digest: [0-9a-f]{64}"
-            # Pinned signer: a different key cannot install over the
-            # delivered app, so fail here instead of on device.
-            echo "${CERTS}" | grep -qi "SHA-256 digest: ade62a2a5fb32585a4bbe2642c3c0aa79d6910e7a49e9d57bef5cfe0bf05aa25"
-          fi
-          # Cache field names must survive minification into the dex.
-          unzip -p "${APK}" 'classes*.dex' > /tmp/ah2-dex.bin
-          grep -a -q "prompt_cache_key" /tmp/ah2-dex.bin
-          grep -a -q "prompt_cache_retention" /tmp/ah2-dex.bin
-          grep -a -q "safety_identifier" /tmp/ah2-dex.bin
-          echo "Dex cache strings present"
-          # arm64-v8a only: any other ABI in the APK fails the gate.
-          LIBS=$(unzip -l "${APK}" 'lib/*' | awk '{print $4}' | grep '^lib/' || true)
-          echo "Native libs:"; echo "${LIBS}"
-          if echo "${LIBS}" | grep -v '^lib/arm64-v8a/' | grep -q .; then
-            echo "::error::Non-arm64-v8a native library present. Failing."
+          mapfile -t APKS < <(find app/build/outputs/apk/release -maxdepth 1 -name '*-unsigned.apk')
+          if [ "${#APKS[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one *-unsigned.apk, found ${#APKS[@]}: ${APKS[*]:-none}. Failing."
             exit 1
           fi
-          echo "${LIBS}" | grep -q '^lib/arm64-v8a/' || { echo "::error::No arm64-v8a libs. Failing."; exit 1; }
-      - name: Remove keystore
-        if: always()
-        run: rm -f signing-keys/app2.keystore
-      - name: Upload release APK
+          test -s "${APKS[0]}"
+          echo "Unsigned APK: ${APKS[0]} ($(stat -c%s "${APKS[0]}") bytes)"
+          sha256sum "${APKS[0]}"
+      - name: Upload unsigned release APK (for sign job)
         uses: actions/upload-artifact@v7
         with:
-          name: androidharness2-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          name: androidharness2-release-apk-unsigned
+          path: app/build/outputs/apk/release/*-unsigned.apk
           if-no-files-found: error
+          retention-days: 7
       - name: Upload GPU runtime package
         uses: actions/upload-artifact@v7
         with:
@@ -210,12 +187,140 @@ jobs:
             -f content="$(base64 -w0 "${PKG}")" \
             --jq .content.name
 
-  # Delivery gate: artifact exists once assemble finishes, but the run
-  # only succeeds when unit tests pass too.
+  # Signing isolation: this job holds the production keystore, so it runs
+  # no repo code at all -- no checkout, no Gradle, no dependency code. It
+  # only downloads the unsigned APK artifact, signs it with apksigner from
+  # the runner's Android SDK, and runs the identity gate. It waits for the
+  # unit tests as well as assemble so a failing build is never signed.
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [assemble, test]
+    permissions:
+      contents: read
+    steps:
+      - name: Download unsigned release APK
+        uses: actions/download-artifact@v7
+        with:
+          name: androidharness2-release-apk-unsigned
+          path: unsigned
+      - name: Set up JDK 21 (apksigner runtime)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Restore signing keystore from secret
+        env:
+          APP2_KEYSTORE_BASE64: ${{ secrets.APP2_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$APP2_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/app2.keystore"
+          test -s "$RUNNER_TEMP/app2.keystore"
+      - name: Sign release APK
+        env:
+          APP2_STORE_PASSWORD: ${{ secrets.APP2_STORE_PASSWORD }}
+          APP2_KEY_PASSWORD: ${{ secrets.APP2_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mapfile -t APKS < <(find unsigned -maxdepth 1 -name '*-unsigned.apk')
+          if [ "${#APKS[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one *-unsigned.apk, found ${#APKS[@]}: ${APKS[*]:-none}. Failing."
+            exit 1
+          fi
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          APKSIGNER=$(find "${SDK}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1 || true)
+          if [ -z "${APKSIGNER}" ]; then
+            echo "::error::apksigner not found under ${SDK}/build-tools. Failing."
+            exit 1
+          fi
+          mkdir -p signed
+          # AGP already zipaligns the unsigned APK (including native-lib
+          # page alignment); apksigner preserves stored-entry alignment,
+          # so sign directly instead of re-running zipalign, which could
+          # downgrade 16 KB native alignment. Alignment is verified in
+          # the identity gate below. v2+v3 only, matching AGP signing for
+          # minSdk 26 (no v1 JAR signature needed at API 24+).
+          "${APKSIGNER}" sign \
+            --ks "$RUNNER_TEMP/app2.keystore" \
+            --ks-key-alias androidharness2 \
+            --ks-pass env:APP2_STORE_PASSWORD \
+            --key-pass env:APP2_KEY_PASSWORD \
+            --min-sdk-version 26 \
+            --v1-signing-enabled false \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out signed/app-release.apk \
+            "${APKS[0]}"
+          test -s signed/app-release.apk
+      - name: Verify APK identity
+        run: |
+          set -euo pipefail
+          mapfile -t APKS < <(find signed -maxdepth 1 -name '*.apk')
+          if [ "${#APKS[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one signed APK, found ${#APKS[@]}: ${APKS[*]:-none}. Failing."
+            exit 1
+          fi
+          APK="${APKS[0]}"
+          test -s "${APK}"
+          echo "Signed APK: ${APK} ($(stat -c%s "${APK}") bytes)"
+          sha256sum "${APK}"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          AAPT=$(find "${SDK}/build-tools" -maxdepth 2 -name aapt | sort -V | tail -n 1 || true)
+          APKSIGNER=$(find "${SDK}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1 || true)
+          ZIPALIGN=$(find "${SDK}/build-tools" -maxdepth 2 -name zipalign | sort -V | tail -n 1 || true)
+          # Missing verification tools fail the gate; they must never
+          # silently skip the package/signer checks below.
+          for TOOL in AAPT APKSIGNER ZIPALIGN; do
+            if [ -z "${!TOOL}" ]; then
+              echo "::error::${TOOL} not found under ${SDK}/build-tools; identity gate cannot run. Failing."
+              exit 1
+            fi
+          done
+          "${ZIPALIGN}" -c 4 "${APK}"
+          "${AAPT}" dump badging "${APK}" | grep -E "^package:|^application-label:" || true
+          PKG=$("${AAPT}" dump badging "${APK}" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          echo "Package: ${PKG}"
+          if [ "${PKG}" != "com.androidharness.app2" ]; then
+            echo "::error::Package is ${PKG}, expected com.androidharness.app2 (side-by-side). Failing."
+            exit 1
+          fi
+          CERTS=$("${APKSIGNER}" verify --print-certs "${APK}")
+          echo "${CERTS}" | grep -iE "SHA-256|Signer"
+          echo "${CERTS}" | grep -qiE "SHA-256 digest: [0-9a-f]{64}"
+          # Pinned signer: a different key cannot install over the
+          # delivered app, so fail here instead of on device.
+          echo "${CERTS}" | grep -qi "SHA-256 digest: ade62a2a5fb32585a4bbe2642c3c0aa79d6910e7a49e9d57bef5cfe0bf05aa25"
+          # Cache field names must survive minification into the dex.
+          unzip -p "${APK}" 'classes*.dex' > /tmp/ah2-dex.bin
+          grep -a -q "prompt_cache_key" /tmp/ah2-dex.bin
+          grep -a -q "prompt_cache_retention" /tmp/ah2-dex.bin
+          grep -a -q "safety_identifier" /tmp/ah2-dex.bin
+          echo "Dex cache strings present"
+          # arm64-v8a only: any other ABI in the APK fails the gate.
+          LIBS=$(unzip -l "${APK}" 'lib/*' | awk '{print $4}' | grep '^lib/' || true)
+          echo "Native libs:"; echo "${LIBS}"
+          if echo "${LIBS}" | grep -v '^lib/arm64-v8a/' | grep -q .; then
+            echo "::error::Non-arm64-v8a native library present. Failing."
+            exit 1
+          fi
+          echo "${LIBS}" | grep -q '^lib/arm64-v8a/' || { echo "::error::No arm64-v8a libs. Failing."; exit 1; }
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/app2.keystore"
+      - name: Upload release APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: androidharness2-release-apk
+          path: signed/*.apk
+          if-no-files-found: error
+
+  # Delivery gate: signed artifact exists once the sign job finishes,
+  # but the run only succeeds when unit tests pass too.
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [test, assemble]
+    needs: [test, assemble, sign]
     steps:
       - name: Tests and signed assemble both green
-        run: echo "Unit tests passed and signed release APK assembled and identity-verified."
+        run: echo "Unit tests passed and signed release APK assembled, signed in isolation, and identity-verified."

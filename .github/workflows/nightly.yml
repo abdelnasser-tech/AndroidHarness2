@@ -15,8 +15,11 @@ on:
       - "app/**"
       - ".github/workflows/nightly.yml"
 
+# GPU publishing uses the AH2_GPU_PUBLISH_TOKEN secret (write on
+# AH2-GPU-Runtime), never GITHUB_TOKEN; nothing here pushes to this
+# repo, so the workflow token is read-only.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: nightly-build
@@ -28,6 +31,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 21
         uses: actions/setup-java@v6
