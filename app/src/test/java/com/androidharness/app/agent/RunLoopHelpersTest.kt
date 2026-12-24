@@ -1,5 +1,7 @@
 package com.androidharness.app.agent
 
+import com.androidharness.app.core.ChatMessage
+import com.androidharness.app.core.Role
 import com.androidharness.app.llm.ProviderConfig
 import com.androidharness.app.llm.ProviderType
 import com.androidharness.app.llm.RequestOptions
@@ -10,16 +12,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 
 /**
  * Pins the run() sub-clusters extracted verbatim into RunLoopHelpers:
- * image-relief count, execution workspace, round blocked tools, stall
- * windows, image-count hard cap, and the pending cache-prefix call
- * shape. The loop's streaming/steering/guard/fold order stays in
- * AgentEngine; these helpers must not drift, because blocked-tool
- * wording rides the ephemeral tail and the pending-prefix identity is
- * the cache diagnostic record.
+ * steering intake, round-preparation decisions, image-relief count,
+ * execution workspace, round blocked tools, stall windows, image-count
+ * hard cap, and the pending cache-prefix call shape. The loop's
+ * streaming/guard/fold order stays in AgentEngine; these helpers must
+ * not drift, because steering appends to the cached history tail,
+ * blocked-tool wording rides the ephemeral tail, and the
+ * pending-prefix identity is the cache diagnostic record.
  */
 class RunLoopHelpersTest {
 
@@ -142,5 +146,128 @@ class RunLoopHelpersTest {
         // Blocked-tool wording lives only in the helper now.
         assertFalse(engine.contains("Loop guard: todo_write is blocked"))
         assertTrue(helpers.contains("Loop guard: todo_write is blocked"))
+    }
+
+    @Test
+    fun takeSteeringEmptyInboxTouchesNothing() = runBlocking {
+        val working = mutableListOf<ChatMessage>()
+        val events = mutableListOf<AgentEvent>()
+        var touched = 0
+        val host = RunLoopHelpers.SteeringHost(
+            steering = null,
+            working = working,
+            turnId = "turn-1",
+            emit = { events += it },
+            clearPriorSubstantiveReport = { touched++ },
+            appendPendingTailNotes = { touched++ },
+            invalidateDeterministicFailures = { touched++ },
+            invalidateToolCallCache = { touched++ },
+        )
+        assertFalse(RunLoopHelpers.takeSteering(host))
+        assertTrue(working.isEmpty())
+        assertTrue(events.isEmpty())
+        assertEquals(0, touched)
+        // An inbox that returns nothing behaves identically.
+        val empty = host.copy(steering = SteeringInbox { emptyList() })
+        assertFalse(RunLoopHelpers.takeSteering(empty))
+        assertEquals(0, touched)
+    }
+
+    @Test
+    fun takeSteeringAppendsEmitsAndInvalidatesInOrder() = runBlocking {
+        val first = ChatMessage(Role.USER, "first fix", id = "steer-1")
+        val second = ChatMessage(Role.USER, "second fix", id = "steer-2")
+        val working = mutableListOf(ChatMessage(Role.USER, "original"))
+        val order = mutableListOf<String>()
+        var tailNotes = "seed"
+        val host = RunLoopHelpers.SteeringHost(
+            steering = SteeringInbox { listOf(first, second) },
+            working = working,
+            turnId = "turn-9",
+            emit = { event ->
+                order += "emit:" + (event as AgentEvent.UserMessageInjected).message.text
+            },
+            clearPriorSubstantiveReport = { order += "clearPrior" },
+            appendPendingTailNotes = { tailNotes += it; order += "tail" },
+            invalidateDeterministicFailures = { order += "invalidateFailures" },
+            invalidateToolCallCache = { order += "invalidateCache" },
+        )
+        assertTrue(RunLoopHelpers.takeSteering(host))
+        // Prior-report clear first, one emit per message in order, then
+        // the tail envelope and both invalidations.
+        assertEquals(
+            listOf("clearPrior", "emit:first fix", "emit:second fix",
+                "tail", "invalidateFailures", "invalidateCache"),
+            order)
+        // History appends the model-facing wrapped form, append-only.
+        assertEquals(3, working.size)
+        assertEquals("original", working[0].text)
+        assertTrue(working[1].text.startsWith("<steering_message>"))
+        assertTrue(working[1].text.contains("first fix"))
+        assertTrue(working[2].text.contains("second fix"))
+        // Tail envelope is for the newest message only, appended.
+        assertTrue(tailNotes.startsWith("seed"))
+        assertTrue(tailNotes.contains("second fix"))
+        assertFalse(tailNotes.contains("first fix"))
+        assertTrue(tailNotes.contains("turn=turn-9"))
+    }
+
+    @Test
+    fun roundPreparationDecisions() {
+        // Hygiene: past round one always deferred, likely-check skipped.
+        assertTrue(RunLoopHelpers.deferHygiene(2) { error("must not evaluate") })
+        assertTrue(RunLoopHelpers.deferHygiene(1) { true })
+        assertFalse(RunLoopHelpers.deferHygiene(1) { false })
+        // Sandbox off: Code + Full access only.
+        assertTrue(RunLoopHelpers.sandboxOff(false, PermissionMode.FULL_ACCESS))
+        assertFalse(RunLoopHelpers.sandboxOff(true, PermissionMode.FULL_ACCESS))
+        assertFalse(RunLoopHelpers.sandboxOff(false, PermissionMode.CONFIRM_RISKY))
+        // Fold merge: surviving additions win, others are dropped.
+        val merged = RunLoopHelpers.foldBlockedTools(
+            mapOf("todo_write" to "adopted", "shell" to "adopted shell"),
+            mapOf(
+                "todo_write" to "loop guard",
+                "view_chat_image" to "no vision",
+                "zoom_chat_image" to "no zoom",
+                "edit_file" to "dropped",
+            ))
+        assertEquals(
+            mapOf(
+                "todo_write" to "loop guard",
+                "shell" to "adopted shell",
+                "view_chat_image" to "no vision",
+                "zoom_chat_image" to "no zoom",
+            ),
+            merged)
+        // Compaction change label.
+        assertEquals("compaction", RunLoopHelpers.compactionChangeLabel(null))
+        assertEquals("compaction+images-3",
+            RunLoopHelpers.compactionChangeLabel("images-3"))
+    }
+
+    @Test
+    fun steeringAndRoundPrepCallSites() {
+        val engine = source("AgentEngine.kt")
+        val helpers = source("RunLoopHelpers.kt")
+        // Steering intake delegates once; delegate + both loop call sites.
+        assertEquals(1, engine.split("RunLoopHelpers.takeSteering(").size - 1)
+        assertEquals(3, engine.split("takeSteering()").size - 1)
+        assertFalse(engine.contains("Steering.forModel("))
+        assertTrue(helpers.contains("host.working += Steering.forModel(message)"))
+        assertTrue(helpers.contains("LatestInputGuard.envelope(messages.last().text, host.turnId)"))
+        // Host callbacks are the loop's own vars/caches.
+        assertTrue(engine.contains("clearPriorSubstantiveReport = { priorSubstantiveReport = false }"))
+        assertTrue(engine.contains("appendPendingTailNotes = { pendingTailNotes += it }"))
+        assertTrue(engine.contains("invalidateDeterministicFailures = { deterministicFailures.invalidate() }"))
+        assertTrue(engine.contains("invalidateToolCallCache = { toolCallCache.invalidate() }"))
+        // Round-preparation pieces delegate once each.
+        for (call in listOf(
+            "RunLoopHelpers.deferHygiene(iterations)",
+            "RunLoopHelpers.sandboxOff(conversation.isChat, effectiveMode)",
+            "RunLoopHelpers.foldBlockedTools(adopted.blockedTools, blockedTools)",
+            "RunLoopHelpers.compactionChangeLabel(compactionStep.imageEvictionLabel)",
+        )) {
+            assertEquals(call, 1, engine.split(call).size - 1)
+        }
     }
 }

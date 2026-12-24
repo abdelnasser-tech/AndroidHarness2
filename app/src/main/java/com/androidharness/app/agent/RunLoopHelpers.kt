@@ -8,14 +8,16 @@ import com.androidharness.app.workspace.UnboundedFileFs
 import com.androidharness.app.workspace.WorkspaceFs
 
 /**
- * Small pure sub-clusters of the run() main loop, extracted verbatim from
- * AgentEngine: image-relief count, execution workspace selection, round
- * blocked-tool additions, pending cache-prefix preparation, stall
- * windows, and the image-count hard cap. The loop itself (streaming,
- * steering, guards, fold triggers) stays in AgentEngine; these helpers
- * take every input explicitly and preserve the original evaluation
- * order and laziness, so request bytes, cache identity, and event
- * sequence are unchanged.
+ * Small sub-clusters of the run() main loop, extracted verbatim from
+ * AgentEngine: steering intake (behind a host seam), round-preparation
+ * decisions (hygiene deferral, sandbox-off, fold blocked-tool merge,
+ * compaction change label), image-relief count, execution workspace
+ * selection, round blocked-tool additions, pending cache-prefix
+ * preparation, stall windows, and the image-count hard cap. The loop
+ * itself (streaming, guards, fold triggers) stays in AgentEngine;
+ * these helpers take every input explicitly and preserve the original
+ * evaluation order and laziness, so request bytes, cache identity,
+ * and event sequence are unchanged.
  */
 internal object RunLoopHelpers {
 
@@ -116,4 +118,74 @@ internal object RunLoopHelpers {
      */
     fun imageCountHardMax(present: Int, statedCap: Int?): Int =
         minOf(present - 1, statedCap ?: (present - 1)).coerceAtLeast(1)
+
+    /**
+     * Engine dependencies for steering intake. Callbacks read/write the
+     * run loop's own vars at call time, exactly as the local function
+     * did; [working] is the loop's history list itself.
+     */
+    data class SteeringHost(
+        val steering: SteeringInbox?,
+        val working: MutableList<ChatMessage>,
+        val turnId: String,
+        val emit: suspend (AgentEvent) -> Unit,
+        val clearPriorSubstantiveReport: () -> Unit,
+        val appendPendingTailNotes: (String) -> Unit,
+        val invalidateDeterministicFailures: () -> Unit,
+        val invalidateToolCallCache: () -> Unit,
+    )
+
+    /**
+     * Messages sent while the previous step ran join here, after its
+     * tool results and before the next request, so nothing in flight
+     * is interrupted and the cached prefix stays unchanged. Returns
+     * whether any steering message was taken.
+     */
+    suspend fun takeSteering(host: SteeringHost): Boolean {
+        val messages = host.steering?.take().orEmpty()
+        if (messages.isNotEmpty()) host.clearPriorSubstantiveReport()
+        for (message in messages) {
+            host.working += Steering.forModel(message)
+            host.emit(AgentEvent.UserMessageInjected(message))
+        }
+        if (messages.isNotEmpty()) {
+            host.appendPendingTailNotes(
+                LatestInputGuard.envelope(messages.last().text, host.turnId))
+            // A mid-run user message may report an external fix; an
+            // identical retry after it is legitimate, not a loop.
+            host.invalidateDeterministicFailures()
+            host.invalidateToolCallCache()
+        }
+        return messages.isNotEmpty()
+    }
+
+    /**
+     * Hygiene deferral for one round: always deferred past the first
+     * round; on the first round only when auto-compaction is likely to
+     * fold first. [likelyBeforeHygiene] is not evaluated past round
+     * one, exactly as the inline short-circuit did.
+     */
+    fun deferHygiene(iterations: Int, likelyBeforeHygiene: () -> Boolean): Boolean =
+        iterations > 1 || likelyBeforeHygiene()
+
+    /** Full access lifts every sandbox layer, Code only, never Chat. */
+    fun sandboxOff(isChat: Boolean, effectiveMode: PermissionMode): Boolean =
+        !isChat && effectiveMode == PermissionMode.FULL_ACCESS
+
+    /**
+     * Blocked tools after fold schema adoption: the adopted snapshot's
+     * blocked set, plus the loop-guard/vision additions that must
+     * survive adoption (surviving additions win on a name clash,
+     * map-plus order preserved).
+     */
+    fun foldBlockedTools(
+        adoptedBlockedTools: Map<String, String>,
+        blockedTools: Map<String, String>,
+    ): Map<String, String> = adoptedBlockedTools + blockedTools.filterKeys {
+        it == "todo_write" || it == "view_chat_image" || it == "zoom_chat_image"
+    }
+
+    /** Pending-prefix change label for the post-fold request. */
+    fun compactionChangeLabel(imageEvictionLabel: String?): String =
+        listOfNotNull("compaction", imageEvictionLabel).joinToString("+")
 }
