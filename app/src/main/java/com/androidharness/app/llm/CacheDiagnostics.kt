@@ -351,6 +351,12 @@ data class CacheDiagnostics(
             "prefixFloorChars", "divergenceClass", "keySlot",
             "toolSchemaPendingFold", "toolSchemaPendingFoldNames", "toolFreeze",
             "systemKeyChanged",
+            // Legacy-subagent sharding evidence (builder 9): route taken,
+            // iteration within the spawn, shared-head hash, shard hash,
+            // and sends in the trailing 60s across same-session spawns.
+            // Hashes/labels/counts only; decides shard vs shared key.
+            "subagentRoute", "subagentIter", "subagentHead",
+            "subagentShard", "subagentBurst60s",
         )
         private val IDENTITY_VALUE = Regex(
             "same|changed|unknown|append\\(\\+\\d{1,6}\\)|sent|notSent|" +

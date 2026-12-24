@@ -197,6 +197,8 @@ class AnthropicProvider(
         var cacheReported = false
         var cacheWriteTokens = 0
         var stopReason: String? = null
+        var stopDetail: String? = null
+        var refusalEmitted = false
 
         fun updateUsage(usage: JsonObject?) {
             if (usage == null) return
@@ -300,8 +302,19 @@ class AnthropicProvider(
                 }
 
                 "message_delta" -> {
-                    event["delta"]?.jsonObjectOrAbsent()?.get("stop_reason")
+                    val delta = event["delta"]?.jsonObjectOrAbsent()
+                    delta?.get("stop_reason")
                         ?.jsonPrimitive?.contentOrNull?.let { stopReason = it }
+                    // Refusal verdicts carry stop_details {type:"refusal",
+                    // category, explanation}; keep the explanation for the
+                    // terminal failure wording. A refusal-typed detail is
+                    // a verdict even if a gateway drops stop_reason.
+                    delta?.get("stop_details")?.jsonObjectOrAbsent()?.let { details ->
+                        details["explanation"]?.jsonPrimitive?.contentOrNull
+                            ?.takeIf { it.isNotBlank() }?.let { stopDetail = it }
+                        if (details["type"]?.jsonPrimitive?.contentOrNull == "refusal" &&
+                            stopReason == null) stopReason = "refusal"
+                    }
                     // Counts are cumulative; keep the final snapshot, never add deltas.
                     updateUsage(event["usage"]?.jsonObjectOrAbsent())
                     null
@@ -322,6 +335,16 @@ class AnthropicProvider(
             if (event is StreamEvent.Done) {
                 pendingUsage?.let { emit(it) }
                 pendingUsage = null
+                // stop_reason=refusal is a policy verdict on this exact
+                // history, not a finish: terminal failure, no Done (a
+                // Done would let the engine nudge and resend it), no
+                // native state to replay. Usage above still surfaces.
+                val refusal = PolicyBlock.anthropicRefusalFailure(stopReason, stopDetail)
+                if (refusal != null) {
+                    refusalEmitted = true
+                    emit(refusal)
+                    return@collect
+                }
                 if (config != null && nativeBlocks.isNotEmpty()) emit(StreamEvent.ResponseState(
                     com.androidharness.app.core.ProviderMessageState.of(config, "anthropic", nativeBlocks.values.map(::JsonObject))))
             }
@@ -329,6 +352,9 @@ class AnthropicProvider(
         }
         // Some gateways close cleanly without a message_stop event.
         pendingUsage?.let { emit(it) }
+        if (!refusalEmitted) {
+            PolicyBlock.anthropicRefusalFailure(stopReason, stopDetail)?.let { emit(it) }
+        }
     }
 
     // ------------------------------------------------------------------

@@ -435,6 +435,7 @@
     <string name="ui_changes_are_saved_immediately">"การเปลี่ยนแปลงจะถูกบันทึกทันที"</string>
     <string name="ui_cache_hit">"แคชโดน"</string>
     <string name="ui_cache_missed">"แคชพลาด"</string>
+    <string name="ui_cache_partial">"Cache partial"</string>
     <string name="ui_last_completed">" · เสร็จสิ้นครั้งล่าสุด"</string>
     <string name="ui_hide_cache_details">"ซ่อนรายละเอียดแคช"</string>
     <string name="ui_show_cache_details">"แสดงรายละเอียดแคช"</string>

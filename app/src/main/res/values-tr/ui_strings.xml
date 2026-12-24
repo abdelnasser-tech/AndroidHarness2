@@ -435,6 +435,7 @@
     <string name="ui_changes_are_saved_immediately">"Değişiklikler hemen kaydedilir."</string>
     <string name="ui_cache_hit">"Önbellek isabeti"</string>
     <string name="ui_cache_missed">"Önbellek kaçırıldı"</string>
+    <string name="ui_cache_partial">"Cache partial"</string>
     <string name="ui_last_completed">" · son tamamlanan"</string>
     <string name="ui_hide_cache_details">"Önbellek ayrıntılarını gizle"</string>
     <string name="ui_show_cache_details">"Önbellek ayrıntılarını göster"</string>

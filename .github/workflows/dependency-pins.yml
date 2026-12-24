@@ -1,0 +1,107 @@
+name: Dependency pins (generate)
+
+# Generates Gradle dependency lockfiles and SHA-256 verification
+# metadata on CI, where a full resolution exists, and uploads them as
+# an artifact for review. This workflow never commits: contents stays
+# read-only, and a human reviews the generated diff (especially the
+# JitPack libsu entries) before committing the files. Once
+# gradle.lockfile files and gradle/verification-metadata.xml are
+# committed, enable lockAllConfigurations() in the root build file
+# (see "Dependency updates" in CONTRIBUTING.md) and this workflow
+# becomes the regeneration path after version changes.
+#
+# Manual dispatch only: generation resolves and builds the app, which
+# is far too heavy to run on every pull request.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-pins
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle (caching)
+        uses: gradle/actions/setup-gradle@v6
+
+      # Same toolchain as the PR build: the runner image does not carry
+      # the pinned NDK, and AGP refuses to configure without it.
+      - name: Install pinned NDK
+        run: "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager --install 'ndk;27.2.12479018'"
+
+      - name: Install Vulkan shader compiler
+        run: sudo apt-get update && sudo apt-get install -y glslc
+
+      # Lockfiles for both distributions. The init script activates
+      # locking for generation only; normal builds stay unlocked until
+      # the generated lockfiles are committed and reviewed.
+      - name: Generate lockfiles (github distribution)
+        run: >-
+          ./gradlew -I .github/scripts/dependency-locking.init.gradle
+          dependencies --write-locks --no-daemon --stacktrace
+
+      - name: Generate lockfiles (play distribution)
+        run: >-
+          ./gradlew -I .github/scripts/dependency-locking.init.gradle
+          -Pdistribution=play dependencies --write-locks
+          --no-daemon --stacktrace
+
+      # Verification metadata must cover every artifact a real build
+      # resolves, so generate it from actual assemble/test runs.
+      # assembleRelease would fail without the production keystore by
+      # design, so use the same unsigned-release init script as the
+      # release workflow; it resolves the identical release graph.
+      - name: Generate verification metadata (github distribution)
+        run: >-
+          ./gradlew --write-verification-metadata sha256
+          -I .github/scripts/unsigned-release.init.gradle
+          :app:assembleDebug :app:assembleUnsignedRelease
+          :app:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Generate verification metadata (play distribution)
+        run: >-
+          ./gradlew --write-verification-metadata sha256
+          -Pdistribution=play
+          -I .github/scripts/unsigned-release.init.gradle
+          :app:assembleUnsignedRelease :local_gpu:assembleRelease
+          --no-daemon --stacktrace
+
+      # Fail loudly instead of uploading pins that silently omit the
+      # one JitPack dependency this exercise exists to pin.
+      - name: Check libsu is pinned
+        run: |
+          set -euo pipefail
+          grep -R "com.github.topjohnwu.libsu" \
+            app/gradle.lockfile gradle/verification-metadata.xml
+          grep -c "sha256" gradle/verification-metadata.xml
+          ls -l gradle.lockfile app/gradle.lockfile \
+            local_gpu/gradle.lockfile gradle/verification-metadata.xml
+
+      - name: Upload generated pins for review
+        uses: actions/upload-artifact@v7
+        with:
+          name: dependency-pins
+          if-no-files-found: error
+          path: |
+            gradle.lockfile
+            app/gradle.lockfile
+            local_gpu/gradle.lockfile
+            gradle/verification-metadata.xml

@@ -41,10 +41,28 @@ import com.androidharness.app.llm.ModelsDev
 import com.androidharness.app.ui.theme.LocalStatusColors
 import java.util.Locale
 
+/**
+ * Headline outcome semantics, shared by the per-request counts, the
+ * summary label, and the pill so they can never disagree with the exact
+ * percent beside them: a hit is at least 90 percent cached (the same
+ * high-hit bar problem classification uses), a partial is some cached
+ * tokens below that bar, and a miss is exactly zero. Counting any
+ * cached>0 as a hit called 1 cached token of 300,000 a hit beside a
+ * <0.01 percent headline. Problem classification stays event-based and
+ * separate: a healthy append at 89 percent counts partial here without
+ * becoming a problem row.
+ */
+internal fun isCacheHit(cached: Long, input: Long): Boolean =
+    input > 0 && cached * 100 >= input * 90
+
+internal fun isCachePartial(cached: Long, input: Long): Boolean =
+    input > 0 && cached > 0 && !isCacheHit(cached, input)
+
 internal data class CacheUsageSummary(
     val input: Long,
     val cached: Long,
     val hits: Int,
+    val partials: Int,
     val misses: Int,
     val unknown: Int,
 ) {
@@ -52,8 +70,14 @@ internal data class CacheUsageSummary(
     val label: String get() = when {
         rate == null -> "Cache unavailable"
         cached == 0L -> "Cache missed"
-        else -> "Cache hit · ${cachePercentage(cached, input)}%"
-    } + if (unknown > 0 && rate != null) " · partial" else ""
+        isCacheHit(cached, input) -> "Cache hit · ${cachePercentage(cached, input)}%"
+        else -> "Cache partial · ${cachePercentage(cached, input)}%"
+    } + if (unknown > 0 && rate != null) " · partial data" else ""
+
+    /** Request counts under the same semantics as [label]. */
+    val countsLabel: String
+        get() = "$hits hits (\u226590%) · $partials partial · $misses misses" +
+            if (unknown > 0) " · $unknown unreported" else ""
 }
 
 /** Two decimals, reserving 100% for a fully cached prompt and 0% for a true miss. */
@@ -740,6 +764,22 @@ internal fun validCacheUsage(row: UsageEventEntity): Boolean = row.cacheReported
     row.inputTokens > 0 && row.cachedTokens in 0..row.inputTokens &&
     row.cacheWriteTokens in 0..(row.inputTokens - row.cachedTokens)
 
+/** Session hit-rate totals derived from usage_events, reported rows only. */
+internal data class ReportedCacheTotals(val input: Long, val cached: Long)
+
+/**
+ * Unreported/invalid rows are unknown, never 0-cached misses: counting
+ * their input in the denominator understated the session hit rate.
+ * Null when there are no events at all (legacy session, no evidence —
+ * caller falls back to session totals); non-null zero totals when
+ * events exist but none reported valid cache usage (rate unknown).
+ */
+internal fun reportedCacheTotals(events: List<UsageEventEntity>): ReportedCacheTotals? {
+    if (events.isEmpty()) return null
+    val valid = events.filter(::validCacheUsage)
+    return ReportedCacheTotals(valid.sumOf { it.inputTokens }, valid.sumOf { it.cachedTokens })
+}
+
 /** Per-request denominator detail. Null when usage was not reported or is invalid. */
 internal data class CacheRequestDetail(
     val totalInput: Long,
@@ -1089,6 +1129,7 @@ internal fun problemCacheCopyText(
         appendLine(
             "Headline: ${summary.label} · ${cacheTokenCount(summary.cached)} of " +
                 "${cacheTokenCount(summary.input)} headline input tokens cached · " +
+                "headline requests: ${summary.countsLabel} · " +
                 "problems on ${problems.size} of ${rows.size} requests. Healthy requests omitted.")
         if (models.isNotEmpty()) appendLine("Model: ${models.joinToString(", ")}")
         costLabel?.takeIf { it.isNotBlank() }?.let { appendLine("Input cost this turn: $it") }
@@ -1210,7 +1251,8 @@ internal fun cacheUsageSummary(rows: List<UsageEventEntity>): CacheUsageSummary 
     return CacheUsageSummary(
         input = known.sumOf { it.inputTokens },
         cached = known.sumOf { it.cachedTokens.coerceIn(0, it.inputTokens) },
-        hits = known.count { it.cachedTokens > 0 },
+        hits = known.count { isCacheHit(it.cachedTokens, it.inputTokens) },
+        partials = known.count { isCachePartial(it.cachedTokens, it.inputTokens) },
         misses = known.count { it.cachedTokens <= 0 },
         unknown = headline.size - known.size,
     )
@@ -1351,8 +1393,10 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
     val savings = totals.knownSavings
     val scheme = MaterialTheme.colorScheme
     val successColor = LocalStatusColors.current.success
-    val hit = indicator.rate != null && indicator.cached > 0
+    val hit = indicator.rate != null && isCacheHit(indicator.cached, indicator.input)
+    val partial = indicator.rate != null && isCachePartial(indicator.cached, indicator.input)
     val missed = indicator.rate != null && indicator.cached == 0L
+    val warningColor = LocalStatusColors.current.warning
     val rate = (indicator.rate ?: 0.0).toFloat() / 100f
     // Fills from empty the first time it shows, then glides to each new request's rate.
     val ring = remember { Animatable(0f) }
@@ -1399,15 +1443,22 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (indicator.rate != null) CacheRing({ ring.value }, if (hit) successColor else scheme.error, scheme.outlineVariant.copy(alpha = .5f),
+                if (indicator.rate != null) CacheRing({ ring.value },
+                    if (hit) successColor else if (partial) warningColor else scheme.error,
+                    scheme.outlineVariant.copy(alpha = .5f),
                     hit, Modifier.size(20.dp).semantics {
-                        contentDescription = uiContext.getString(if (hit) R.string.ui_cache_hit else R.string.ui_cache_missed)
+                        contentDescription = uiContext.getString(when {
+                            hit -> R.string.ui_cache_hit
+                            partial -> R.string.ui_cache_partial
+                            else -> R.string.ui_cache_missed
+                        })
                     })
                 Text(
                     when {
                         indicator.rate == null -> indicator.label
                         missed -> uiContext.getString(R.string.ui_cache_missed)
-                        else -> uiContext.getString(R.string.ui_cache_hit) + " · " +
+                        else -> uiContext.getString(
+                            if (partial) R.string.ui_cache_partial else R.string.ui_cache_hit) + " · " +
                             (if (ring.value >= rate - 0.0005f) cachePercentage(indicator.cached, indicator.input)
                              else String.format(Locale.US, "%.1f", ring.value * 100f)) + "%"
                     },
@@ -1447,7 +1498,8 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
                     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(if (summary.rate == null) "–" else cachePercentage(summary.cached, summary.input) + "%",
                             style = MaterialTheme.typography.headlineMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                            color = if (summary.cached > 0) successColor else scheme.error)
+                            color = if (isCacheHit(summary.cached, summary.input)) successColor
+                                else if (isCachePartial(summary.cached, summary.input)) warningColor else scheme.error)
                         Text(uiContext.getString(R.string.ui_of_input_tokens_served_from_cache, (summary.cached).toString(), (summary.input).toString()),
                             style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 5.dp))
                     }
@@ -1455,7 +1507,9 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
                     val target = ((summary.rate ?: 0.0) / 100.0).toFloat()
                     LaunchedEffect(target) { meter.animateTo(target, spring(dampingRatio = 0.75f, stiffness = 90f)) }
                     com.androidharness.app.ui.common.AppLinearProgressIndicator(progress = { meter.value }, modifier = Modifier.fillMaxWidth(),
-                        color = if (summary.cached > 0) successColor else scheme.error, trackColor = scheme.surfaceContainerHighest)
+                        color = if (isCacheHit(summary.cached, summary.input)) successColor
+                            else if (isCachePartial(summary.cached, summary.input)) warningColor else scheme.error,
+                        trackColor = scheme.surfaceContainerHighest)
                     lastCacheRequestDetail(rows)?.let { last ->
                         Text("Cumulative this turn: " +
                             (if (summary.rate == null) "unavailable" else cachePercentage(summary.cached, summary.input) + "%") +
@@ -1464,6 +1518,8 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
                             "${cacheTokenCount(last.notCached)} not cached)",
                             style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     }
+                    if (summary.rate != null) Text("Headline requests: ${summary.countsLabel}",
+                        style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     if (running) Text(uiContext.getString(R.string.ui_last_completed_request, (indicator.label).toString()),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     val costLabel = uiContext.getString(R.string.ui_input_cost_this_turn)
@@ -1657,7 +1713,12 @@ private fun CacheRequestRow(index: Int, row: UsageEventEntity, success: androidx
         }
         Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(scheme.surfaceContainerHighest)) {
             if (valid) Box(Modifier.fillMaxHeight().fillMaxWidth(fill.value.coerceIn(0f, 1f)).clip(CircleShape)
-                .background(if (row.cachedTokens > 0) success else scheme.error))
+                .background(when {
+                    isCacheHit(row.cachedTokens, row.inputTokens) -> success
+                    isCachePartial(row.cachedTokens, row.inputTokens) ->
+                        LocalStatusColors.current.warning
+                    else -> scheme.error
+                }))
         }
         // Healthy rows: compact numbers only, no explanation. Problem
         // rows keep the full denominator detail and explanation.

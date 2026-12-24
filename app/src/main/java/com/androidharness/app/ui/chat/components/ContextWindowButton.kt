@@ -125,7 +125,8 @@ internal fun ContextWindowPopover(
         formatTokenCount((limit - used).coerceAtLeast(0)))
     val cacheHitRate = when {
         state.usage.requests == 0L && state.busy -> stringResource(R.string.ui_calculating)
-        state.usage.totalInput > 0 -> "%.1f%%".format(state.usage.avgCacheHitRate * 100)
+        state.usage.avgCacheHitRate != null -> "%.1f%%".format(state.usage.avgCacheHitRate!! * 100)
+        state.usage.totalInput > 0 -> stringResource(R.string.ui_unknown)
         else -> "0.0%"
     }
     val pending = stringResource(R.string.context_window_pending)

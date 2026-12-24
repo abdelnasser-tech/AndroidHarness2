@@ -517,6 +517,18 @@ interface HarnessDao {
     @Query("UPDATE messages SET text = :text WHERE id = :messageId")
     suspend fun updateMessageText(messageId: String, text: String)
 
+    /**
+     * Drops a tool result's content in place: the row (and its
+     * toolCallId pairing with the assistant call) survives so the
+     * history stays provider-valid, but text, images, artifact and
+     * thinking are gone.
+     */
+    @Query(
+        "UPDATE messages SET text = :text, imagesJson = '[]', artifactJson = NULL, " +
+            "thinking = '' WHERE sessionId = :sessionId AND id = :messageId AND role = 'TOOL'",
+    )
+    suspend fun dropToolResultContent(sessionId: String, messageId: String, text: String): Int
+
     @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE id = :messageId)")
     suspend fun messageExists(messageId: String): Boolean
 

@@ -1,0 +1,87 @@
+package com.androidharness.app
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Source pins for dependency pinning.
+ *
+ * libsu is the one JitPack dependency: JitPack builds artifacts on
+ * demand from a git tag, so it gets the strongest pin available today —
+ * JitPack scoped to its group in settings, and a strict version
+ * constraint no transitive request can move. Full dependency locking
+ * and SHA-256 verification metadata are generated on CI by the
+ * dependency-pins workflow (they need a complete Gradle resolution and
+ * must never be hand-written); these pins keep that generation path,
+ * and the honest "not active yet" documentation, from rotting away
+ * before the generated files land.
+ */
+class DependencyPinsTest {
+    private val appBuild = File("build.gradle.kts").readText()
+    private val settings = File("../settings.gradle.kts").readText()
+    private val catalog = File("../gradle/libs.versions.toml").readText()
+    private val workflow = File("../.github/workflows/dependency-pins.yml").readText()
+    private val initScript =
+        File("../.github/scripts/dependency-locking.init.gradle").readText()
+    private val contributing = File("../CONTRIBUTING.md").readText()
+
+    @Test
+    fun jitpackStaysScopedToLibsuGroup() {
+        assertTrue(settings.contains("maven(\"https://jitpack.io\")"))
+        assertTrue(
+            settings.contains(
+                "content { includeGroup(\"com.github.topjohnwu.libsu\") }",
+            ),
+        )
+        assertTrue(
+            settings.contains(
+                "repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)",
+            ),
+        )
+    }
+
+    @Test
+    fun libsuIsStrictlyPinnedToCatalogVersion() {
+        val catalogVersion = Regex("""(?m)^libsu = "([^"]+)"""")
+            .find(catalog)?.groupValues?.get(1)
+        assertTrue("libsu version missing from catalog", catalogVersion != null)
+        val strictPins = Regex("""strictly\("([^"]+)"\)""")
+            .findAll(appBuild).map { it.groupValues[1] }.toList()
+        // core and service, both strict, both the catalog version.
+        assertEquals(listOf(catalogVersion, catalogVersion), strictPins)
+        assertTrue(appBuild.contains("implementation(libs.libsu.core) {"))
+        assertTrue(appBuild.contains("implementation(libs.libsu.service) {"))
+    }
+
+    @Test
+    fun ciGeneratesLockfilesAndVerificationMetadata() {
+        // Manual dispatch only, read-only: generation uploads an
+        // artifact for human review, it never commits pins itself.
+        assertTrue(workflow.contains("workflow_dispatch:"))
+        assertTrue(workflow.contains("contents: read"))
+        assertTrue(workflow.contains("dependencies --write-locks"))
+        assertTrue(workflow.contains("-Pdistribution=play"))
+        assertTrue(workflow.contains("--write-verification-metadata sha256"))
+        // assembleRelease fails without the production keystore by
+        // design; generation must use the unsigned-release path.
+        assertTrue(workflow.contains(":app:assembleUnsignedRelease"))
+        assertTrue(workflow.contains("unsigned-release.init.gradle"))
+        // The generated pins must prove libsu is actually pinned, and
+        // a missing file must fail the run, not upload a partial set.
+        assertTrue(workflow.contains("com.github.topjohnwu.libsu"))
+        assertTrue(workflow.contains("if-no-files-found: error"))
+        assertTrue(workflow.contains("gradle/verification-metadata.xml"))
+    }
+
+    @Test
+    fun lockingActivationStaysInGenerationInitScript() {
+        assertTrue(initScript.contains("lockAllConfigurations()"))
+        assertTrue(workflow.contains("dependency-locking.init.gradle"))
+        // Docs must not claim locking is active before the generated
+        // files are committed; that false claim is what this slice
+        // exists to correct.
+        assertTrue(contributing.contains("are **not active yet**"))
+    }
+}

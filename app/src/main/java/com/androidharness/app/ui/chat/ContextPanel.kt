@@ -166,7 +166,7 @@ fun ContextUsageContent(state: ChatUiState) {
 
         Text(uiContext.getString(R.string.ui_session_tokens), style = MaterialTheme.typography.labelLarge,
             color = scheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
-        val hitRate = if (state.usage.totalInput > 0) state.usage.avgCacheHitRate.toFloat() else 0f
+        val hitRate = state.usage.avgCacheHitRate
         val tiles = buildList<Triple<String, Long?, String?>> {
             add(Triple(uiContext.getString(R.string.ui_fresh_input_tokens), freshInput, null))
             add(Triple(uiContext.getString(R.string.ui_cached_tokens_hits), state.usage.totalCached, null))
@@ -174,7 +174,12 @@ fun ContextUsageContent(state: ChatUiState) {
             add(Triple(uiContext.getString(R.string.ui_output_tokens), state.usage.totalOutput, null))
             add(Triple(uiContext.getString(R.string.context_requests_short), null, state.usage.requests.toString()))
             add(Triple(uiContext.getString(R.string.context_cache_hit_rate_short), null,
-                if (state.usage.requests == 0L && state.busy) uiContext.getString(R.string.ui_calculating) else "%.1f%%".format(hitRate * 100)))
+                when {
+                    state.usage.requests == 0L && state.busy -> uiContext.getString(R.string.ui_calculating)
+                    hitRate != null -> "%.1f%%".format(hitRate * 100)
+                    state.usage.totalInput > 0 -> uiContext.getString(R.string.ui_unknown)
+                    else -> "0.0%"
+                }))
         }
         tiles.chunked(2).forEachIndexed { row, pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

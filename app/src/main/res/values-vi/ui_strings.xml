@@ -435,6 +435,7 @@
     <string name="ui_changes_are_saved_immediately">"Những thay đổi được lưu ngay lập tức."</string>
     <string name="ui_cache_hit">"Lượt truy cập bộ đệm"</string>
     <string name="ui_cache_missed">"Bộ nhớ đệm bị thiếu"</string>
+    <string name="ui_cache_partial">"Cache partial"</string>
     <string name="ui_last_completed">" · hoàn thành lần cuối"</string>
     <string name="ui_hide_cache_details">"Ẩn chi tiết bộ đệm"</string>
     <string name="ui_show_cache_details">"Hiển thị chi tiết bộ đệm"</string>

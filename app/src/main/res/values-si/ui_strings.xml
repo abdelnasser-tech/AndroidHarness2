@@ -435,6 +435,7 @@
     <string name="ui_changes_are_saved_immediately">"වෙනස්කම් වහාම සුරක්ෂිත වෙනවා."</string>
     <string name="ui_cache_hit">"කැබිනට් Hit"</string>
     <string name="ui_cache_missed">"Cache අතුරුදහන්"</string>
+    <string name="ui_cache_partial">"Cache partial"</string>
     <string name="ui_last_completed">" · අවසන් කිරීම"</string>
     <string name="ui_hide_cache_details">"Cache විස්තර සැඟවීම්"</string>
     <string name="ui_show_cache_details">"Cache විස්තර පෙන්වන්න"</string>

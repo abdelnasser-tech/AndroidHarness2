@@ -46,6 +46,44 @@ class PausedReasonTest {
         assertTrue(PausedReason.hasMore(reason))
     }
 
+    private val policyReason =
+        "The provider filtered this prompt under its content policy " +
+            "(code: content_policy_violation). Do not resend it unchanged"
+
+    @Test fun `policy block gates resend to the same model only`() {
+        // Continue / retry as-is, and an explicit pick of the blocked model.
+        assertTrue(PausedReason.policyResendBlocked(policyReason, null, null, "meta", "ember"))
+        assertTrue(PausedReason.policyResendBlocked(policyReason, "meta", "ember", "meta", "ember"))
+        // Unknown target model on the blocked provider cannot prove a switch.
+        assertTrue(PausedReason.policyResendBlocked(policyReason, "meta", null, "meta", "ember"))
+        // Switching model or provider is the named recovery.
+        assertFalse(PausedReason.policyResendBlocked(policyReason, "meta", "spark", "meta", "ember"))
+        assertFalse(PausedReason.policyResendBlocked(policyReason, "other", "ember", "meta", "ember"))
+        // No recorded blocked identity: an explicit pick is a switch,
+        // but resending as-is still fails closed.
+        assertFalse(PausedReason.policyResendBlocked(policyReason, "meta", "ember", null, null))
+        assertTrue(PausedReason.policyResendBlocked(policyReason, null, null, null, null))
+    }
+
+    @Test fun `user blocked gates every model on the restricted provider`() {
+        val reason = "HTTP 403 user_blocked: the API key has been restricted"
+        assertTrue(PausedReason.isUserBlocked(reason))
+        assertFalse(PausedReason.isUserBlocked(policyReason))
+        assertTrue(PausedReason.policyResendBlocked(reason, "meta", "spark", "meta", "ember"))
+        assertFalse(PausedReason.policyResendBlocked(reason, "other", "ember", "meta", "ember"))
+        // Unprovable provider switch fails closed.
+        assertTrue(PausedReason.policyResendBlocked(reason, "other", "ember", null, null))
+    }
+
+    @Test fun `non policy reasons never gate resend`() {
+        assertFalse(PausedReason.policyResendBlocked("Stream stalled", null, null, "meta", "ember"))
+        assertFalse(PausedReason.policyResendBlocked(null, "meta", "ember", "meta", "ember"))
+        // The post-compaction note lifts the gate.
+        assertFalse(PausedReason.policyResendBlocked(
+            "Chat compacted after a content-policy block. Continuing sends the compacted history.",
+            "meta", "ember", "meta", "ember"))
+    }
+
     @Test fun `a string error field is used as the lead`() {
         val reason = "{\"error\":\"quota exhausted\"}"
         assertEquals("quota exhausted", PausedReason.summary(reason))

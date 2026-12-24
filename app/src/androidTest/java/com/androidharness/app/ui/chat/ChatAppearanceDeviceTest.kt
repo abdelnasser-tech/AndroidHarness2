@@ -125,7 +125,7 @@ class ChatAppearanceDeviceTest {
                     assertTrue("File receipt precedes work summary", file.top < activity.top)
                 }
                 await("Thinking level"); await("Message actions"); await(voiceLabel)
-                reveal("50 tk/s"); reveal("Cache hit · 40%")
+                reveal("50 tk/s"); reveal("Cache partial · 40%")
                 if (find(instrumentation.uiAutomation.rootInActiveWindow, "Scroll to latest", false) != null) {
                     tap("Scroll to latest")
                     SystemClock.sleep(350)
@@ -134,12 +134,12 @@ class ChatAppearanceDeviceTest {
                 assertTrue("Token speed must align with the left content edge",
                     kotlin.math.abs(speedBounds.left - answer.left) <= 4 * instrumentation.targetContext.resources.displayMetrics.density)
                 screenshot("workspace-light")
-                tap("Cache hit · 40%")
+                tap("Cache partial · 40%")
                 await("800 of 2000 input tokens served from cache")
                 if (instrumentation.targetContext.resources.configuration.fontScale <= 1f) {
                     await("Request 1"); await("Request 2"); await("Cache miss")
                 }
-                tap("Cache hit · 40%")
+                tap("Cache partial · 40%")
                 tap("Expand activity")
                 await("Read", contains = true)
                 tap("Collapse activity")

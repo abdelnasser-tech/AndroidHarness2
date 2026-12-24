@@ -126,7 +126,19 @@ internal fun searchBackendFor(config: SearchApiConfig?): SearchBackend? =
  * original web_search implementation). Throws ToolFailure when every engine
  * comes up empty so the caller can report the whole chain.
  */
-internal class KeylessSearchBackend : SearchBackend {
+internal class KeylessSearchBackend(
+    /**
+     * Tried in order, once each, only when every HTML engine came up empty:
+     * Exa's keyless MCP search, then Marginalia on its shared "public" key.
+     * Both are free but rate limited, so they stay behind the HTML chain
+     * instead of spending that budget on every search. (Mojeek is paid and
+     * deliberately not a keyless source.)
+     */
+    private val fallbacks: List<SearchBackend> = listOf(
+        ExaKeylessMcpBackend(),
+        MarginaliaApiBackend(emptyList()),
+    ),
+) : SearchBackend {
     override val label = "keyless engines"
 
     private val allEngines = listOf("duckduckgo", "bing", "brave", "google")
@@ -209,8 +221,22 @@ internal class KeylessSearchBackend : SearchBackend {
         if (collected.isNotEmpty()) {
             return@withContext SearchOutcome(collected, via = used.joinToString("+"))
         }
+        // HTML engines are blocked or empty (the usual failure). Fall through
+        // to the keyless APIs, once each: a 429 there is terminal for that
+        // source, never resent, and its cooldown fails later searches fast.
+        for (fallback in fallbacks) {
+            try {
+                val outcome = fallback.fetch(searchClient, query, count, options)
+                if (outcome.results.isNotEmpty()) return@withContext outcome
+                errors[fallback.label] = "returned no results"
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                errors[fallback.label] = e.message ?: "failed"
+            }
+        }
         throw ToolFailure(
-            "All keyless engines failed. Tried: ${chain.joinToString(", ")}. " +
+            "All keyless engines failed. Tried: ${(chain + fallbacks.map { it.label }).joinToString(", ")}. " +
                 "Details: ${errors.entries.joinToString("; ") { "${it.key}: ${it.value}" }}. " +
                 "You can also use browser_read on a search URL or web_fetch a known URL.",
         )

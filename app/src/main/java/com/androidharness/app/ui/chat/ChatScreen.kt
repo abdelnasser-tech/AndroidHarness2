@@ -564,6 +564,8 @@ private fun ChatScreenContent(
     var confirmFromDraft by remember { mutableStateOf(false) }
     // Set while the retry choice (same model or another) is open; runs the chosen retry.
     var retryRequest by remember { mutableStateOf<((com.androidharness.app.data.ModelShortcut?) -> Unit)?>(null) }
+    // False when the pending retry follows a policy block on the current model.
+    var retrySameModelAllowed by remember { mutableStateOf(true) }
     var confirmingEdit by remember { mutableStateOf<Pair<ChatMessage, String>?>(null) }
     var confirmingDelete by remember { mutableStateOf<ChatMessage?>(null) }
     var showUndoDialog by remember { mutableStateOf(false) }
@@ -1011,6 +1013,7 @@ private fun ChatScreenContent(
             onRetry = { retryRequest = null; runRetry(null) },
             onRetryWith = { choice -> retryRequest = null; runRetry(choice) },
             onDismiss = { retryRequest = null },
+            allowSameModel = retrySameModelAllowed,
         )
     }
 
@@ -2281,7 +2284,7 @@ private fun ChatScreenContent(
                                                         onClick = { viewModel.container.tts.toggle(id, replyText) }) }
                                                     if (message.turnId != null && message.turnId == latestUserTurnId) {
                                                         IconButton(
-                                                            onClick = { retryRequest = { model -> viewModel.regenerate(message, model) } },
+                                                            onClick = { retrySameModelAllowed = true; retryRequest = { model -> viewModel.regenerate(message, model) } },
                                                             enabled = !state.busy && !state.conversationSaving,
                                                         ) {
                                                             Icon(Icons.Outlined.Refresh, uiContext.getString(R.string.ui_regenerate),
@@ -2292,7 +2295,7 @@ private fun ChatScreenContent(
                                                         onFork = { viewModel.requestFork(message) { onNavigateToSession(it) } },
                                                         onUndo = null,
                                                         onRegenerate = if (!state.busy && com.androidharness.app.core.ChatTurnActions.userMessageFor(state.messages, message.turnId) != null)
-                                                            ({ retryRequest = { model -> viewModel.regenerate(message, model) } }) else null,
+                                                            ({ retrySameModelAllowed = true; retryRequest = { model -> viewModel.regenerate(message, model) } }) else null,
                                                         onDelete = if (!state.busy) ({ confirmingDelete = message }) else null,
                                                         copyText = replyText,
                                                         turnMessages = conversationTurn,
@@ -2428,7 +2431,7 @@ private fun ChatScreenContent(
                                                         onFork = { viewModel.requestFork(message) { onNavigateToSession(it) } },
                                                         onUndo = if (canRewind) ({ message.turnId?.let { confirmRewindTurn = it } }) else null,
                                                         onRegenerate = if (!state.busy && com.androidharness.app.core.ChatTurnActions.userMessageFor(state.messages, message.turnId) != null)
-                                                            ({ retryRequest = { model -> viewModel.regenerate(message, model) } }) else null,
+                                                            ({ retrySameModelAllowed = true; retryRequest = { model -> viewModel.regenerate(message, model) } }) else null,
                                                         onDelete = if (!state.busy) ({ confirmingDelete = message }) else null,
                                                         copyText = message.text,
                                                         turnMessages = state.messages.filter { it.turnId != null && it.turnId == message.turnId }.ifEmpty { listOf(message) },
@@ -2657,11 +2660,22 @@ private fun ChatScreenContent(
                             com.androidharness.app.ui.chat.components.ChatRecovery(
                                 state.taskControl.reason,
                                 onContinue = viewModel::resumeInterruptedTask,
-                                onRetry = { retryRequest = { model -> viewModel.retryLatestResponse(model) } },
+                                onRetry = {
+                                    // After a policy block the dialog must
+                                    // not offer the model that filtered
+                                    // this history (unless already switched).
+                                    retrySameModelAllowed = !PausedReason.policyResendBlocked(
+                                        state.taskControl.reason,
+                                        state.activeProviderId, state.activeModel,
+                                        state.taskControl.provider?.id ?: state.activeProviderId,
+                                        state.taskControl.provider?.model ?: state.activeModel)
+                                    retryRequest = { model -> viewModel.retryLatestResponse(model) }
+                                },
                                 provider = state.taskControl.provider,
                                 onEditPrompt = { showResumePrompt = true },
                                 onResetPrompt = state.taskControl.resumePrompt?.let { { viewModel.saveResumePrompt(null) } },
-                                customPrompt = state.taskControl.resumePrompt != null || state.resumePrompt.isNotBlank())
+                                customPrompt = state.taskControl.resumePrompt != null || state.resumePrompt.isNotBlank(),
+                                onCompact = viewModel::compactChat)
                             state.sessionId?.let { sid ->
                                 com.androidharness.app.ui.chat.components.ChatAnswerVersions(
                                     sid, state.messages, viewModel.container.sessions, enabled = true,
@@ -2682,6 +2696,9 @@ private fun ChatScreenContent(
                                 onDismiss = viewModel::dismissPausedTask,
                                 onWaitLonger = { showStallTimeout = true },
                                 onCompact = { viewModel.send("/compact") },
+                                onDropLastToolResult =
+                                    if (com.androidharness.app.data.lastDroppableToolResult(state.messages) != null)
+                                        viewModel::dropLastToolResultAndResume else null,
                             )
                         }
                     }
@@ -3644,7 +3661,8 @@ private fun CostDialog(
                 Text(uiContext.getString(R.string.ui_output, (formatTokenCount(state.usage.totalOutput)).toString()))
                 val hitRateStr = when {
                     state.usage.requests == 0L && state.busy -> uiContext.getString(R.string.ui_calculating)
-                    state.usage.totalInput > 0 -> "${"%.1f".format(state.usage.avgCacheHitRate * 100)}%"
+                    state.usage.avgCacheHitRate != null -> "${"%.1f".format(state.usage.avgCacheHitRate!! * 100)}%"
+                    state.usage.totalInput > 0 -> uiContext.getString(R.string.ui_unknown)
                     else -> "0.0%"
                 }
                 Text(uiContext.getString(R.string.ui_overall_cache_hit_rate_640, (hitRateStr).toString()))

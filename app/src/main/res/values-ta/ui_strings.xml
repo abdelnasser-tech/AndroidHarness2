@@ -435,6 +435,7 @@
     <string name="ui_changes_are_saved_immediately">"மாற்றங்கள் உடனடியாக சேமிக்கப்படும்."</string>
     <string name="ui_cache_hit">"கேச் ஹிட்"</string>
     <string name="ui_cache_missed">"தற்காலிக சேமிப்பு தவறிவிட்டது"</string>
+    <string name="ui_cache_partial">"Cache partial"</string>
     <string name="ui_last_completed">" · கடைசியாக முடிந்தது"</string>
     <string name="ui_hide_cache_details">"கேச் விவரங்களை மறை"</string>
     <string name="ui_show_cache_details">"தற்காலிக சேமிப்பு விவரங்களைக் காட்டு"</string>

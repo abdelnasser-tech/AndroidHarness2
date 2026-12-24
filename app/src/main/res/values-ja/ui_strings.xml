@@ -435,6 +435,7 @@
     <string name="ui_changes_are_saved_immediately">"変更はすぐに保存されます。"</string>
     <string name="ui_cache_hit">"キャッシュヒット"</string>
     <string name="ui_cache_missed">"キャッシュミス"</string>
+    <string name="ui_cache_partial">"Cache partial"</string>
     <string name="ui_last_completed">" · 最後に完了"</string>
     <string name="ui_hide_cache_details">"キャッシュ詳細を非表示"</string>
     <string name="ui_show_cache_details">"キャッシュ詳細を表示"</string>

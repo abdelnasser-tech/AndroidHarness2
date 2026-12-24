@@ -92,8 +92,8 @@ android {
         applicationId = "com.androidharness.app2"
         minSdk = 26
         targetSdk = 36
-        versionCode = 124
-        versionName = "4.1-84"
+        versionCode = 125
+        versionName = "4.1-85"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         buildConfigField("boolean", "PLAY_DISTRIBUTION", (distributionChannel == "play").toString())
         // arm64-v8a only per user decision Dec 19, 2026 (Galaxy S25
@@ -309,6 +309,23 @@ dependencies {
     implementation(libs.backdrop)
     if (distributionChannel == "play") implementation(libs.play.feature.delivery)
     constraints {
+        // libsu is the one JitPack dependency (settings.gradle.kts scopes
+        // JitPack to its group). JitPack builds artifacts on demand from
+        // a git tag, so a transitive request must never be able to move
+        // it: strictly pins core/service to the catalog version until
+        // dependency locking + verification metadata land (see
+        // "Dependency updates" in CONTRIBUTING.md; generation runs in
+        // the dependency-pins workflow because it needs a full Gradle
+        // resolution). Keep the literal in step with `libsu` in
+        // gradle/libs.versions.toml — DependencyPinsTest pins both.
+        implementation(libs.libsu.core) {
+            version { strictly("6.0.0") }
+            because("JitPack-only dependency; never float off the reviewed tag")
+        }
+        implementation(libs.libsu.service) {
+            version { strictly("6.0.0") }
+            because("JitPack-only dependency; never float off the reviewed tag")
+        }
         // dev.cel asks for Guava 33.6 and room-compiler for 33.2.1. 33.7.2 is
         // the first release that stops sizing collection arrays from the
         // declared element count during deserialization (CVE-2026-102554).

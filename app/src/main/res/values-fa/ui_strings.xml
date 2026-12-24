@@ -435,6 +435,7 @@
     <string name="ui_changes_are_saved_immediately">"تغییرات بلافاصله ذخیره می شوند."</string>
     <string name="ui_cache_hit">"ضربه کش"</string>
     <string name="ui_cache_missed">"حافظه پنهان از دست رفت"</string>
+    <string name="ui_cache_partial">"Cache partial"</string>
     <string name="ui_last_completed">"· آخرین تکمیل"</string>
     <string name="ui_hide_cache_details">"پنهان کردن جزئیات حافظه پنهان"</string>
     <string name="ui_show_cache_details">"نمایش جزئیات حافظه پنهان"</string>

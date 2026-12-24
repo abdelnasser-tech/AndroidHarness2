@@ -29,10 +29,14 @@ plugins {
     alias(libs.plugins.ksp) apply false
 }
 
-// Dependency locking: the resolved transitive graph is pinned in each
-// project's gradle.lockfile, so a re-published or newly-released transitive
-// artifact cannot enter a build silently. Lockfiles are generated, never
-// hand-edited: after any version change run
-//   ./gradlew dependencies --write-locks
-// (and the -Pdistribution=play variant) and review the lockfile diff.
-// See "Dependency updates" in CONTRIBUTING.md.
+// Dependency locking is NOT active yet: no gradle.lockfile or
+// gradle/verification-metadata.xml is committed, and enabling
+// lockAllConfigurations() before those generated files land would fail
+// every build for missing lock state. The dependency-pins workflow
+// (.github/workflows/dependency-pins.yml) generates both on CI — where a
+// full Gradle resolution exists — and uploads them for review; once they
+// are committed, activate locking here with
+//   dependencyLocking { lockAllConfigurations() }
+// in an allprojects block and drop the workflow's init-script activation.
+// Until then the JitPack libsu artifacts are strictly pinned in
+// app/build.gradle.kts. See "Dependency updates" in CONTRIBUTING.md.

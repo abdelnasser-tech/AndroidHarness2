@@ -433,6 +433,7 @@
     <string name="ui_changes_are_saved_immediately">"Изменения сохраняются сразу."</string>
     <string name="ui_cache_hit">"Из кэша"</string>
     <string name="ui_cache_missed">"Вне кэша"</string>
+    <string name="ui_cache_partial">"Cache partial"</string>
     <string name="ui_last_completed">" · последний завершённый"</string>
     <string name="ui_hide_cache_details">"Скрыть сведения о кэше"</string>
     <string name="ui_show_cache_details">"Показать сведения о кэше"</string>

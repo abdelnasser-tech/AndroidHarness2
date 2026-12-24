@@ -61,19 +61,31 @@ data class UsageStats(
     val totalCacheWrite: Long = 0,
     val requests: Long = 0,
     val lastInput: Long = 0,
+    /** usage_events-derived totals over cache-reported rows only; null = no events yet/legacy. */
+    val reportedInput: Long? = null,
+    val reportedCached: Long = 0,
+    /** Session [reportedInput] belongs to, so a switch never leaks the prior rate. */
+    val reportedSessionId: String? = null,
 ) {
     /**
-     * Share of prompt tokens served from the provider's prompt cache.
-     * totalInput is the TOTAL prompt size (uncached + cache reads + cache
-     * writes), so this counts cache writes as misses, the honest rate.
+     * Share of prompt tokens served from the provider's prompt cache,
+     * over rows that actually reported cache usage. Session totals count
+     * unreported rows as 0 cached, understating the rate, so they are
+     * only the fallback for legacy sessions with no usage_events.
+     * Null = unknown (events exist, none reported); never a fake 0%.
+     * Input is the TOTAL prompt size, so cache writes count as misses.
+     * Clamped: legacy totals can exceed input; >100% is a lying counter.
      */
-    val avgCacheHitRate: Double
-        // Clamped: legacy session totals recorded before addUsage
-        // clamped invalid provider counts can exceed the input total,
-        // and a hit rate over 100% is a lying counter.
-        get() = if (totalInput > 0)
-            (totalCached.toDouble() / totalInput.toDouble()).coerceIn(0.0, 1.0)
-        else 0.0
+    val avgCacheHitRate: Double?
+        get() = when {
+            reportedInput != null ->
+                if (reportedInput > 0)
+                    (reportedCached.toDouble() / reportedInput.toDouble()).coerceIn(0.0, 1.0)
+                else null
+            totalInput > 0 ->
+                (totalCached.toDouble() / totalInput.toDouble()).coerceIn(0.0, 1.0)
+            else -> null
+        }
 }
 
 sealed interface NavEvent {
@@ -493,9 +505,20 @@ class ChatViewModel(
         }
         viewModelScope.launch {
             sessionIdFlow.flatMapLatest { sid ->
-                if (sid == null) flowOf(emptyList()) else c.sessions.usageEventsFor(sid)
-            }.collect { events ->
-                _state.update { it.copy(turnCacheUsage = events.filter { row -> row.turnId != null }.groupBy { row -> row.turnId!! }) }
+                if (sid == null) flowOf<Pair<String?, List<com.androidharness.app.data.db.UsageEventEntity>>>(null to emptyList())
+                else c.sessions.usageEventsFor(sid).map { events -> sid to events }
+            }.collect { (sid, events) ->
+                val reported = reportedCacheTotals(events)
+                _state.update {
+                    it.copy(
+                        turnCacheUsage = events.filter { row -> row.turnId != null }.groupBy { row -> row.turnId!! },
+                        usage = it.usage.copy(
+                            reportedInput = reported?.input,
+                            reportedCached = reported?.cached ?: 0,
+                            reportedSessionId = sid,
+                        ),
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -614,7 +637,15 @@ class ChatViewModel(
             }.collect { s ->
                 if (s != null) {
                     _state.update {
-                        it.copy(sessionTitle = s.title, usage = s.toUsageStats(),
+                        // Keep usage_events-derived reported totals for this
+                        // session; the sessions row alone would resurrect
+                        // the unreported-as-zero denominator.
+                        val keepReported = it.usage.reportedSessionId == s.id
+                        it.copy(sessionTitle = s.title, usage = s.toUsageStats().copy(
+                            reportedInput = if (keepReported) it.usage.reportedInput else null,
+                            reportedCached = if (keepReported) it.usage.reportedCached else 0,
+                            reportedSessionId = if (keepReported) s.id else null,
+                        ),
                             conversation = if (it.conversationSaving) it.conversation else
                                 com.androidharness.app.data.ConversationConfig.decode(s.conversationJson), conversationReady = true)
                     }
@@ -1293,6 +1324,15 @@ class ChatViewModel(
     fun resumeInterruptedTask() {
         val sid = sessionId ?: return
         if (selectingAnswerVersion || steering || compactionJob?.isActive == true || c.runManager.isRunning(sid)) return
+        // Resume resends the saved history to the saved provider; after
+        // a policy block that repeats the violation. The paused card
+        // hides Resume and chat recovery hides Continue, and this gate
+        // holds even if a stale control reaches here. Compaction
+        // rewrites the reason, which lifts the gate.
+        if (PausedReason.isPolicyBlock(_state.value.taskControl.reason)) {
+            _state.update { it.copy(error = c.appContext.getString(R.string.chat_policy_resend_blocked)) }
+            return
+        }
         steering = true
         viewModelScope.launch {
             try { resumeTaskNow(sid) }
@@ -1330,6 +1370,30 @@ class ChatViewModel(
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             try { c.runManager.dismissPausedTask(sid) }
             catch (e: Exception) { _state.update { it.copy(error = e.message) } }
+        }
+    }
+
+    /**
+     * Policy-block recovery in one tap: drop the last tool result,
+     * then resume. If nothing was droppable the history is unchanged,
+     * so it must NOT resume — that resend is what the card hides
+     * Resume to prevent.
+     */
+    fun dropLastToolResultAndResume() {
+        val sid = sessionId ?: return
+        if (selectingAnswerVersion || steering || compactionJob?.isActive == true || c.runManager.isRunning(sid)) return
+        steering = true
+        viewModelScope.launch {
+            try {
+                val dropped = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    c.sessions.dropLastToolResult(sid)
+                }
+                if (!dropped) {
+                    _state.update { it.copy(error =
+                        "No tool result left to drop. Compact the chat or switch model/provider instead.") }
+                } else resumeTaskNow(sid)
+            } catch (e: Exception) { _state.update { it.copy(error = e.message) } }
+            finally { steering = false }
         }
     }
 
@@ -2598,8 +2662,30 @@ class ChatViewModel(
 
     fun retryLatestResponse(retryModel: com.androidharness.app.data.ModelShortcut? = null) {
         if (_state.value.busy || !_state.value.conversation.isChat) return
+        // A policy-blocked history must not go back to the model that
+        // filtered it: repeated violations can restrict the API key.
+        // Retrying on a different model/provider, or after switching
+        // the chat's own model away from the blocked one, stays open.
+        val s = _state.value
+        val blocked = s.taskControl.provider
+        if (PausedReason.policyResendBlocked(
+                s.taskControl.reason,
+                retryModel?.providerId ?: s.activeProviderId,
+                retryModel?.modelId ?: s.activeModel,
+                blocked?.id ?: s.activeProviderId,
+                blocked?.model ?: s.activeModel,
+            )) {
+            _state.update { it.copy(error = c.appContext.getString(R.string.chat_policy_resend_blocked)) }
+            return
+        }
         val question = _state.value.messages.lastOrNull { it.role == Role.USER } ?: return
         editAndResend(question, question.text, retryModel)
+    }
+
+    /** Compacts from the recovery card; chat mode has no `/compact` slash command. */
+    fun compactChat() {
+        if (_state.value.busy || startingRun || compactionJob?.isActive == true) return
+        compactionJob = viewModelScope.launch { forceCompact() }
     }
 
     fun selectAnswerVersion(expectedUserId: String, versionId: String) {
@@ -2971,7 +3057,16 @@ class ChatViewModel(
                 // changes and pending tool-schema changes adopt next
                 // turn on the short post-fold prefix.
                 c.engine.markFoldAdoption(sid)
-                c.runManager.controls.update(sid) { it.copy(summaryOverride = summary, contextAfter = before) }
+                c.runManager.controls.update(sid) {
+                    // The history changed, so a policy-block reason no
+                    // longer gates resume/retry; keep the card up with
+                    // a plain note so Resume sends the compacted history.
+                    val reason = if (PausedReason.isPolicyBlock(it.reason))
+                        "Chat compacted after a content-policy block. " +
+                            "Continuing sends the compacted history."
+                    else it.reason
+                    it.copy(summaryOverride = summary, contextAfter = before, reason = reason)
+                }
                 val fresh = c.engine.estimateFor(com.androidharness.app.agent.ContextHygiene.forModel(
                     c.sessions.historyFor(sid).second, contextTokens = current.maxContextTokens), chatWorkspace(), current.mode,
                     current.permissionMode == PermissionMode.FULL_ACCESS, conversation = current.conversation,

@@ -46,6 +46,27 @@ private const val LEGACY_CONTINUED_IN_CODE_PREFIX = "Continued from Chat."
 internal fun isCodeHandoffGreeting(text: String): Boolean =
     text.startsWith(CONTINUED_IN_CODE_PREFIX) || text.startsWith(LEGACY_CONTINUED_IN_CODE_PREFIX)
 
+/**
+ * Placeholder left where a tool result was dropped after a provider
+ * content-policy block. The row keeps its toolCallId so the assistant
+ * call stays paired; only the (presumed filtered) content goes.
+ */
+internal const val DROPPED_TOOL_RESULT_TEXT =
+    "[Tool result removed by the user after a provider content-policy block. " +
+        "Its content is unavailable; do not repeat the same call unchanged. " +
+        "Continue without it or ask the user.]"
+
+/**
+ * The newest persisted tool result that still carries content, or
+ * null. Already-dropped placeholders are skipped, so tapping Drop
+ * again after another block removes the next-oldest result.
+ */
+internal fun lastDroppableToolResult(messages: List<ChatMessage>): ChatMessage? =
+    messages.lastOrNull {
+        it.role == Role.TOOL && it.id != null &&
+            (it.text != DROPPED_TOOL_RESULT_TEXT || it.images.isNotEmpty())
+    }
+
 internal fun clampForStorage(s: String, max: Int = MAX_PERSISTED_FIELD_CHARS): String =
     if (s.length <= max) s
     else s.substring(0, max) + "\n[truncated for storage safety]"
@@ -926,6 +947,26 @@ class SessionRepository(
      * Used when editing a past message: the conversation is truncated
      * there and resent.
      */
+    /**
+     * One-tap policy-block recovery: drops the newest tool result's
+     * content (the usual filter trigger) and returns true, or false
+     * when nothing is left to drop — the caller must not resend the
+     * unchanged history in that case. Keepalive/side context are
+     * purged via [onSessionHistoryTruncated] so no stored prefix can
+     * replay the filtered bytes.
+     */
+    suspend fun dropLastToolResult(sessionId: String): Boolean {
+        val target = lastDroppableToolResult(messages(sessionId)) ?: return false
+        val updated = db.dao().dropToolResultContent(
+            sessionId, target.id!!, DROPPED_TOOL_RESULT_TEXT)
+        if (updated == 0) return false
+        // The decoded-message cache keys on id + tool JSON, not text,
+        // so the dropped content would otherwise keep being served.
+        clearMessageCache()
+        onSessionHistoryTruncated?.invoke(sessionId)
+        return true
+    }
+
     suspend fun truncateFrom(sessionId: String, messageId: String) {
         db.withTransaction {
             val session = db.dao().session(sessionId)

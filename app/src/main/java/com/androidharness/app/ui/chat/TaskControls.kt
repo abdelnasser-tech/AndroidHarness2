@@ -63,6 +63,8 @@ fun TaskProgressCard(
     onWaitLonger: (() -> Unit)? = null,
     /** Compacts the chat; offered instead of Resume after a policy block. */
     onCompact: (() -> Unit)? = null,
+    /** Drops the last tool result and resumes; null hides it (nothing left to drop). */
+    onDropLastToolResult: (() -> Unit)? = null,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     if (!shouldShowTaskProgress(record, busy)) return
@@ -111,8 +113,13 @@ fun TaskProgressCard(
                     else TextButton(onClick = onSettings) { Text(uiContext.getString(R.string.ui_context_limits)) }
                     if (PausedReason.isPolicyBlock(record.reason)) {
                         // No Resume: it would resend the identical
-                        // filtered history. Compaction bisects and
-                        // omits the filtered segment instead.
+                        // filtered history. Drop removes the last
+                        // tool result (the usual trigger) and resumes;
+                        // compaction bisects and omits the filtered
+                        // segment instead. Both change the history.
+                        if (onDropLastToolResult != null) TextButton(onClick = onDropLastToolResult) {
+                            Text("Drop last tool result")
+                        }
                         if (onCompact != null) FilledTonalButton(onClick = onCompact) {
                             Text("Compact chat")
                         }

@@ -435,6 +435,7 @@
     <string name="ui_changes_are_saved_immediately">"변경 사항은 즉시 저장됩니다."</string>
     <string name="ui_cache_hit">"캐시 적중"</string>
     <string name="ui_cache_missed">"캐시 누락"</string>
+    <string name="ui_cache_partial">"Cache partial"</string>
     <string name="ui_last_completed">" · 마지막으로 완료됨"</string>
     <string name="ui_hide_cache_details">"캐시 세부정보 숨기기"</string>
     <string name="ui_show_cache_details">"캐시 세부정보 표시"</string>

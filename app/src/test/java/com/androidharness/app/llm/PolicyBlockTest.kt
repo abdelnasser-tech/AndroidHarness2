@@ -152,6 +152,70 @@ class PolicyBlockTest {
         assertEquals(false, recoverable)
     }
 
+    @Test fun `anthropic stop_reason refusal is terminal failure without done`() = runBlocking {
+        val anthropic = AnthropicProvider(okhttp3.OkHttpClient(), json)
+        val events = anthropic.parseStream(flowOf(
+            el("""{"type":"message_start","message":{"usage":{"input_tokens":100,"output_tokens":1}}}"""),
+            el("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"I can't"}}"""),
+            el("""{"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":"Request refused."}},"usage":{"output_tokens":5}}"""),
+            el("""{"type":"message_stop"}"""),
+        )).toList()
+        val failure = events.filterIsInstance<StreamEvent.Failure>().single()
+        assertEquals("content_policy_violation", failure.errorCode)
+        assertEquals(false, failure.retryable)
+        assertTrue("stop_reason=refusal" in failure.message)
+        assertTrue("Request refused." in failure.message)
+        assertTrue("Do not resend it unchanged" in failure.message)
+        assertTrue(events.none { it is StreamEvent.Done })
+        assertTrue(events.none { it is StreamEvent.ResponseState })
+        // Usage still surfaces for cost accounting.
+        assertEquals(100, events.filterIsInstance<StreamEvent.Usage>().single().inputTokens)
+        assertTrue(PolicyBlock.isBlock(failure))
+        assertTrue(PausedReason.isPolicyBlock(failure.message))
+    }
+
+    @Test fun `anthropic refusal without message_stop still fails and end_turn still finishes`() = runBlocking {
+        val anthropic = AnthropicProvider(okhttp3.OkHttpClient(), json)
+        val refused = anthropic.parseStream(flowOf(
+            el("""{"type":"message_delta","delta":{"stop_details":{"type":"refusal","explanation":"No."}},"usage":{"output_tokens":1}}"""),
+        )).toList()
+        assertEquals(1, refused.filterIsInstance<StreamEvent.Failure>().size)
+        assertTrue(refused.none { it is StreamEvent.Done })
+
+        val finished = anthropic.parseStream(flowOf(
+            el("""{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}"""),
+            el("""{"type":"message_stop"}"""),
+        )).toList()
+        assertTrue(finished.none { it is StreamEvent.Failure })
+        assertEquals("end_turn", finished.filterIsInstance<StreamEvent.Done>().single().finishReason)
+    }
+
+    @Test fun `gemini safety finish and block reason are terminal`() {
+        val finish = PolicyBlock.geminiSafetyFailure("SAFETY")!!
+        assertEquals("content_policy_violation", finish.errorCode)
+        assertEquals(false, finish.retryable)
+        assertTrue("finishReason=SAFETY" in finish.message)
+        assertTrue("Do not resend it unchanged" in finish.message)
+        assertTrue(PolicyBlock.isBlock(finish))
+        assertTrue(PausedReason.isPolicyBlock(finish.message))
+        assertEquals(FallbackFailureKind.TERMINAL, fallbackFailureKind(finish))
+        assertFalse(RetryPolicy.isRetryable(null, finish.message, null))
+
+        // Prompt-level verdict wins and carries Gemini's message.
+        val blocked = PolicyBlock.geminiSafetyFailure("STOP", "SAFETY", "Blocked by safety.")!!
+        assertTrue("blockReason=SAFETY" in blocked.message)
+        assertTrue("Blocked by safety." in blocked.message)
+        assertTrue(PolicyBlock.geminiSafetyFailure(null, "PROHIBITED_CONTENT") != null)
+
+        // Ordinary finishes are not policy blocks.
+        assertEquals(null, PolicyBlock.geminiSafetyFailure("STOP"))
+        assertEquals(null, PolicyBlock.geminiSafetyFailure("MAX_TOKENS"))
+        assertEquals(null, PolicyBlock.geminiSafetyFailure(null, "OTHER"))
+        assertEquals(null, PolicyBlock.geminiSafetyFailure(null, "BLOCK_REASON_UNSPECIFIED"))
+        assertEquals(null, PolicyBlock.anthropicRefusalFailure("end_turn"))
+        assertEquals(null, PolicyBlock.anthropicRefusalFailure("max_tokens"))
+    }
+
     @Test fun `paused card recognizes stored policy reasons`() {
         assertTrue(PausedReason.isPolicyBlock(
             "The provider filtered this prompt under its content policy (HTTP 400; " +

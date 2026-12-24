@@ -1501,12 +1501,12 @@
     <string name="restore_everything_merge">병합</string>
     <string name="restore_everything_replace">교체</string>
     <string name="cache_keepalive_title">Meta 캐시 keepalive</string>
-    <string name="cache_keepalive_on">켜짐: 큰 Ember 1.1 채팅이 유휴 상태가 되면 자격을 갖춘 가장 큰 채팅 최대 3개에 대해 정확한 캐시된 접두사를 재생합니다. 첫 ping은 유휴 25분 후, 이후 완전 히트 후 30분마다입니다(더 긴 선택 간격은 유지됩니다). 위의 Meta 24h 캐시 보존이 켜져 있어야 합니다. 보존이 꺼져 있으면 ping이 전송되지 않습니다. 제거와 라우팅은 확률적이므로 이는 가능성을 높일 뿐 히트를 보장하지 않습니다. Ember 전용, 상한이 적용됩니다.</string>
+    <string name="cache_keepalive_on">켜짐: 큰 Ember 1.1 채팅이 유휴 상태가 되면 자격을 갖춘 가장 큰 채팅 최대 3개에 대해 정확한 캐시된 접두사를 재생합니다. 첫 ping은 유휴 25분 후, 이후 완전 히트 후 간격 프로브가 길어집니다(30, 45, 60, 90, 최대 120분). 이는 24h 보존이 접두사를 유지함이 입증되는 동안이며, 제거 후에는 입증된 가장 큰 간격으로 제한됩니다(더 긴 선택 간격은 유지됩니다). 위의 Meta 24h 캐시 보존이 켜져 있어야 합니다. 보존이 꺼져 있으면 ping이 전송되지 않습니다. 제거와 라우팅은 확률적이므로 이는 가능성을 높일 뿐 히트를 보장하지 않습니다. Ember 전용, 상한이 적용됩니다.</string>
     <string name="cache_keepalive_off">꺼짐: 백그라운드 캐시 ping이 전송되지 않습니다. 유휴 Meta 캐시가 제거될 수 있으며 다음 턴은 캐시 없이 청구됩니다.</string>
     <string name="cache_keepalive_interval">유휴 간격</string>
     <string name="cache_keepalive_max_pings">유휴 기간당 최대 ping</string>
     <string name="cache_keepalive_status">상태: %1$s. Ping: %2$d. 마지막 히트: %3$s%%. 마지막 비용: %4$s. 이 유휴 기간 합계: %5$s. %6$s</string>
-    <string name="cache_keepalive_cost_disclosure">비용 공개: 각 ping은 사고가 꺼지고 출력 토큰이 하나인 실제 청구되는 Meta 요청입니다. 캐시된 Ember 토큰 850k에서는 약 $0.0017로, 콜드 미스 한 번의 추가 약 $0.058와 비교됩니다. 채팅당 ping 지출은 콜드 미스 절약의 절반으로 예산이 책정됩니다(약 16 ping, 약 7.9시간 유휴를 커버, 10시간 상한). 최대 3개 채팅이 $0.15 전역 상한을 공유합니다. 연속 ping 중간에 캐시가 제거되면 이전 ping에 더해 캐시 없이 청구될 수 있어 최악의 경우 합계가 콜드 미스 한 번을 초과할 수 있습니다. 예산은 최악의 경우 상한이 아니라 가장 낮은 기대 비용으로 설정됩니다. 20분 간격은 완전히 빗나갔고 227분 간격은 히트했으므로 어떤 간격도 따뜻함을 보장하지 않습니다. Ping 및 복귀 히트율, 유휴 간격, 토큰 수는 제거 곡선을 배우기 위해 기록됩니다. WorkManager는 프로세스 종료와 앱 업데이트를 견디고 포그라운드에서 다시 설정되지만 Android Doze는 ping을 지연시킬 수 있고 강제 중지는 앱이 다시 열릴 때까지 백그라운드 작업을 막습니다. Ping 텍스트는 채팅 기록에 추가되지 않습니다.</string>
+    <string name="cache_keepalive_cost_disclosure">비용 공개: 각 ping은 사고가 꺼지고 출력 토큰이 하나인 실제 청구되는 Meta 요청입니다. 캐시된 Ember 토큰 850k에서는 약 $0.0017로, 콜드 미스 한 번의 추가 약 $0.058와 비교됩니다. 채팅당 ping 지출은 콜드 미스 절약의 절반으로 예산이 책정됩니다(약 16 ping. 간격 프로브는 보존이 더 긴 간격을 입증함에 따라 커버를 10시간 상한 쪽으로 늘리므로, 더 긴 간격이 입증되면 일반적인 지출이 줄어듭니다). 최대 3개 채팅이 $0.15 전역 상한을 공유합니다. 연속 ping 중간에 캐시가 제거되면 이전 ping에 더해 캐시 없이 청구될 수 있어 최악의 경우 합계가 콜드 미스 한 번을 초과할 수 있습니다. 예산은 최악의 경우 상한이 아니라 가장 낮은 기대 비용으로 설정됩니다. 20분 간격은 완전히 빗나갔고 227분 간격은 히트했으므로 어떤 간격도 따뜻함을 보장하지 않습니다. Ping 및 복귀 히트율, 유휴 간격, 토큰 수는 제거 곡선을 배우기 위해 기록됩니다. WorkManager는 프로세스 종료와 앱 업데이트를 견디고 포그라운드에서 다시 설정되지만 Android Doze는 ping을 지연시킬 수 있고 강제 중지는 앱이 다시 열릴 때까지 백그라운드 작업을 막습니다. Ping 텍스트는 채팅 기록에 추가되지 않습니다.</string>
     <string name="meta_reasoning_summary_title">Meta 추론 요약</string>
     <string name="meta_reasoning_summary_desc">정확한 Meta Responses 전용. 상세는 생각에 더 많은 추론 구조를 보존합니다. 원시 사고 과정은 비공개로 유지됩니다.</string>
     <string name="meta_reasoning_summary_auto">자동</string>

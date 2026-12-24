@@ -435,6 +435,7 @@
     <string name="ui_changes_are_saved_immediately">"Ang mga pagbabago ay nai-save kaagad."</string>
     <string name="ui_cache_hit">"Cache hit"</string>
     <string name="ui_cache_missed">"Hindi nakuha ang cache"</string>
+    <string name="ui_cache_partial">"Cache partial"</string>
     <string name="ui_last_completed">" · huling natapos"</string>
     <string name="ui_hide_cache_details">"Itago ang mga detalye ng cache"</string>
     <string name="ui_show_cache_details">"Ipakita ang mga detalye ng cache"</string>
