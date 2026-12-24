@@ -1490,7 +1490,12 @@ private fun cacheMoney(cost: Double): String = when {
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = false, speed: TurnSpeed? = null) {
+internal fun CacheUsageFooter(
+    rows: List<UsageEventEntity>,
+    running: Boolean = false,
+    speed: TurnSpeed? = null,
+    onAdoptPendingSchemas: (() -> Unit)? = null,
+) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val clipboard = LocalClipboardManager.current
     var copiedProblemCache by remember(rows) { mutableStateOf(false) }
@@ -1659,6 +1664,23 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
                     val hasProblems = problemKinds.any { it.isNotEmpty() }
                     cacheProblemSummary(rows)?.let { problemSummary ->
                         Text(problemSummary, style = MaterialTheme.typography.labelSmall, color = scheme.error)
+                    }
+                    pendingToolSchemaFold(rows)?.let { pending ->
+                        Text(
+                            uiContext.getString(
+                                R.string.ui_pending_tool_schemas,
+                                pending.count.toString(),
+                                pending.names.joinToString(", "),
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                        if (onAdoptPendingSchemas != null) OutlinedButton(
+                            onClick = onAdoptPendingSchemas,
+                            enabled = !running,
+                        ) {
+                            Text(uiContext.getString(R.string.ui_adopt_at_compact))
+                        }
                     }
                     // One tap copies every problem request in full.
                     // It sits above the request rows, inside the
