@@ -605,6 +605,35 @@ class HistoryCompactorTest {
             HistoryCompactor.ColdReason.WARM_FAILED, null))
     }
 
+    @Test fun `every summary prompt preserves decision-grade detail verbatim`() {
+        // At the 0.90 fold on a 1M window roughly 840k tokens of history
+        // become a ~12k-char summary (210:1), so the preserve list is
+        // the detail policy. All four prompt shapes (warm, transcript,
+        // merge via transcript, compression) must carry the same list:
+        // exact values character-for-character, rejected options with
+        // why, and open threads beyond unresolved errors.
+        val prompts = listOf(
+            HistoryCompactor.warmInstruction(12_000, null),
+            HistoryCompactor.warmInstruction(12_000, "a user message beginning \"ship it\""),
+            HistoryCompactor.transcriptPrompt(12_000),
+            HistoryCompactor.compressionPrompt(12_000, "prior summary"),
+        )
+        for (prompt in prompts) {
+            assertTrue(prompt.contains(HistoryCompactor.PRESERVE_DETAIL))
+            assertTrue(prompt.contains("character-for-character"))
+            assertTrue(prompt.contains("never round or paraphrase an identifier"))
+            assertTrue(prompt.contains("options rejected with why"))
+            assertTrue(prompt.contains("pending questions"))
+            assertTrue(prompt.contains("owed verification"))
+            assertTrue(prompt.contains("standing instructions"))
+        }
+        // The summary budget itself is unchanged: detail is preserved by
+        // reallocating the same ask, not by inflating fold cost.
+        assertEquals(12_000, HistoryCompactor.summaryPromptChars(1_000_000))
+        assertEquals(32_000, HistoryCompactor.acceptedSummaryChars(1_000_000))
+        assertEquals(32_000, HistoryCompactor.compressionTriggerChars(1_000_000))
+    }
+
     @Test fun `capped summary keeps head and tail`() {
         val text = "HEAD" + "x".repeat(10_000) + "NEXT STEPS"
         val capped = HistoryCompactor.capSummary(text, 1_000)
