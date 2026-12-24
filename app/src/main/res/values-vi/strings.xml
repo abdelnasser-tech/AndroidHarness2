@@ -1024,9 +1024,9 @@
     <string name="auto_compact_invalid">Nhập tỷ lệ từ 0.1 đến 0.95, hoặc phần trăm như 75%.</string>
     <string name="summary_settings_title">Cài đặt tóm tắt</string>
     <string name="summary_settings_enable">Bật tóm tắt cuộc trò chuyện</string>
-    <string name="summary_settings_enable_desc">Trò chuyện và Mã. Nén theo tỷ lệ tóm tắt, hoặc theo số lượng tin nhắn khi mức sử dụng ngữ cảnh đạt 90 phần trăm giới hạn đó. /autocompact theo từng cuộc trò chuyện đặt tỷ lệ.</string>
+    <string name="summary_settings_enable_desc">Trò chuyện và Mã. Nén theo tỷ lệ tóm tắt, hoặc theo số lượng tin nhắn khi mức sử dụng ngữ cảnh đạt 90 phần trăm giới hạn hiệu quả. Trên các cửa sổ lớn giá cố định với lượt đọc bộ đệm rẻ (như Ember 1.1 ở 1M), tỷ lệ 0.75 trở lên sẽ hoãn việc gấp đến 0.90 để tiết kiệm tiền; tỷ lệ thấp hơn không bao giờ bị nâng lên. /autocompact theo từng cuộc trò chuyện đặt tỷ lệ.</string>
     <string name="summary_settings_token_threshold">Tỷ lệ tóm tắt</string>
-    <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
+    <string name="summary_settings_token_threshold_desc">Phần ngữ cảnh khả dụng kích hoạt tóm tắt (0.1 đến 0.95, mặc định 0.75). Không gian cho câu trả lời được dành riêng. Ở mức 0.75 trở lên trên cửa sổ lớn bộ đệm rẻ, việc gấp bị hoãn đến 0.90.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Kích hoạt tóm tắt theo số lượng tin nhắn</string>
     <string name="summary_settings_by_message_count_desc">Cũng kích hoạt bản tóm tắt theo số tin nhắn kể từ bản tóm tắt nén gần nhất, nhưng chỉ khi mức sử dụng ngữ cảnh đạt 90 phần trăm giới hạn tỷ lệ tóm tắt. Nén khi mức sử dụng token thấp sẽ phá hủy bộ nhớ đệm prompt và tốn kém hơn phần tiết kiệm được, vì vậy chỉ riêng số tin nhắn sẽ không bao giờ kích hoạt nó.</string>
@@ -1494,7 +1494,7 @@
     <string name="restore_everything_merge">Hợp nhất</string>
     <string name="restore_everything_replace">Thay thế</string>
     <string name="cache_keepalive_title">Keepalive bộ nhớ đệm Meta</string>
-    <string name="cache_keepalive_on">Bật: khi các cuộc trò chuyện Ember 1.1 lớn trở nên không hoạt động, tiền tố đã lưu đệm chính xác được phát lại cho tối đa 3 cuộc trò chuyện đủ điều kiện lớn nhất, ping đầu tiên sau 25 phút không hoạt động rồi mỗi 30 phút sau một lần trúng đầy đủ (khoảng đã chọn dài hơn được giữ nguyên). Việc loại bỏ và định tuyến mang tính xác suất, nên điều này cải thiện cơ hội và không đảm bảo trúng. Chỉ Ember, áp dụng giới hạn.</string>
+    <string name="cache_keepalive_on">Bật: khi các cuộc trò chuyện Ember 1.1 lớn trở nên không hoạt động, tiền tố đã lưu đệm chính xác được phát lại cho tối đa 3 cuộc trò chuyện đủ điều kiện lớn nhất, ping đầu tiên sau 25 phút không hoạt động rồi mỗi 30 phút sau một lần trúng đầy đủ (khoảng đã chọn dài hơn được giữ nguyên). Yêu cầu tính năng giữ bộ đệm Meta 24h ở trên được bật; khi tắt giữ, không có ping nào được gửi. Việc loại bỏ và định tuyến mang tính xác suất, nên điều này cải thiện cơ hội và không đảm bảo trúng. Chỉ Ember, áp dụng giới hạn.</string>
     <string name="cache_keepalive_off">Tắt: không gửi ping bộ nhớ đệm nền nào. Bộ nhớ đệm Meta không hoạt động có thể bị loại bỏ và lượt tiếp theo bị tính phí không có bộ nhớ đệm.</string>
     <string name="cache_keepalive_interval">Khoảng không hoạt động</string>
     <string name="cache_keepalive_max_pings">Số ping tối đa mỗi giai đoạn không hoạt động</string>

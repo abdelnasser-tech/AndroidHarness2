@@ -1025,9 +1025,9 @@
     <string name="auto_compact_invalid">Gib ein Verhältnis von 0.1 bis 0.95 ein, oder einen Prozentsatz wie 75%.</string>
     <string name="summary_settings_title">Einstellungen zur Zusammenfassung</string>
     <string name="summary_settings_enable">Konversationszusammenfassung aktivieren</string>
-    <string name="summary_settings_enable_desc">Chat und Code. Komprimiert beim Zusammenfassungsverhältnis oder nach Nachrichtenanzahl, sobald die Kontextnutzung 90 Prozent dieser Grenze erreicht. /autocompact pro Chat legt das Verhältnis fest.</string>
+    <string name="summary_settings_enable_desc">Chat und Code. Komprimiert beim Zusammenfassungsverhältnis oder nach Nachrichtenanzahl, sobald die Kontextnutzung 90 Prozent der effektiven Grenze erreicht. Bei großen Fenstern mit Festpreis und günstigen Cache-Lesezugriffen (wie Ember 1.1 bei 1M) verschiebt ein Verhältnis von 0.75 oder höher das Falten auf 0.90, um Geld zu sparen; ein niedrigeres Verhältnis wird nie angehoben. /autocompact pro Chat legt das Verhältnis fest.</string>
     <string name="summary_settings_token_threshold">Zusammenfassungsverhältnis</string>
-    <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
+    <string name="summary_settings_token_threshold_desc">Anteil des verfügbaren Kontexts, der eine Zusammenfassung auslöst (0.1 bis 0.95, Standard 0.75). Antwortspielraum bleibt reserviert. Ab 0.75 verschiebt sich das Falten bei einem großen Fenster mit günstigem Cache auf 0.90.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Zusammenfassung nach Nachrichtenanzahl auslösen</string>
     <string name="summary_settings_by_message_count_desc">Zusammenfassung auch anhand der Nachrichten seit der letzten Komprimierungszusammenfassung auslösen, aber erst, wenn die Kontextnutzung 90 Prozent der Grenze des Zusammenfassungsverhältnisses erreicht. Komprimieren bei geringer Tokennutzung zerstört den Prompt-Cache und kostet mehr, als es spart, sodass die Nachrichtenzahl allein sie niemals auslöst.</string>
@@ -1507,7 +1507,7 @@
     <string name="restore_everything_merge">Zusammenführen</string>
     <string name="restore_everything_replace">Ersetzen</string>
     <string name="cache_keepalive_title">Meta-Cache-Keepalive</string>
-    <string name="cache_keepalive_on">Ein: Wenn große Ember-1.1-Chats inaktiv werden, werden exakte zwischengespeicherte Präfixe für bis zu 3 der größten geeigneten Chats erneut gesendet, erster Ping nach 25 inaktiven Minuten, danach alle 30 Minuten nach einem vollständigen Treffer (ein längeres gewähltes Intervall bleibt erhalten). Verdrängung und Routing sind probabilistisch; dies verbessert die Chancen und garantiert keinen Treffer. Nur Ember, Obergrenzen gelten.</string>
+    <string name="cache_keepalive_on">Ein: Wenn große Ember-1.1-Chats inaktiv werden, werden exakte zwischengespeicherte Präfixe für bis zu 3 der größten geeigneten Chats erneut gesendet, erster Ping nach 25 inaktiven Minuten, danach alle 30 Minuten nach einem vollständigen Treffer (ein längeres gewähltes Intervall bleibt erhalten). Erfordert, dass die Meta-24h-Cache-Aufbewahrung oben eingeschaltet ist; bei ausgeschalteter Aufbewahrung werden keine Pings gesendet. Verdrängung und Routing sind probabilistisch; dies verbessert die Chancen und garantiert keinen Treffer. Nur Ember, Obergrenzen gelten.</string>
     <string name="cache_keepalive_off">Aus: Es werden keine Cache-Pings im Hintergrund gesendet. Inaktiver Meta-Cache kann verdrängt werden und der nächste Turn wird ohne Cache abgerechnet.</string>
     <string name="cache_keepalive_interval">Inaktivitätsintervall</string>
     <string name="cache_keepalive_max_pings">Maximale Pings pro Inaktivitätsphase</string>

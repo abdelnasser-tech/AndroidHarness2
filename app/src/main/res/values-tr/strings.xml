@@ -1025,9 +1025,9 @@
     <string name="auto_compact_invalid">0.1 ile 0.95 arasında bir oran veya 75% gibi bir yüzde girin.</string>
     <string name="summary_settings_title">Özet ayarları</string>
     <string name="summary_settings_enable">Konuşma özetini etkinleştir</string>
-    <string name="summary_settings_enable_desc">Sohbet ve Kod. Özet oranında veya bağlam kullanımı o sınırın yüzde 90\'ına ulaştığında mesaj sayısına göre sıkıştırır. Sohbet başına /autocompact oranı belirler.</string>
+    <string name="summary_settings_enable_desc">Sohbet ve Kod. Özet oranında veya bağlam kullanımı etkili sınırın yüzde 90\'ına ulaştığında mesaj sayısına göre sıkıştırır. Ucuz önbellek okumalı büyük sabit fiyatlı pencerelerde (1M\'de Ember 1.1 gibi), 0.75 veya daha yüksek bir oran para tasarrufu için katlamayı 0.90\'a erteler; daha düşük bir oran asla yükseltilmez. Sohbet başına /autocompact oranı belirler.</string>
     <string name="summary_settings_token_threshold">Özet oranı</string>
-    <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
+    <string name="summary_settings_token_threshold_desc">Özeti tetikleyen kullanılabilir bağlamın payı (0.1 ile 0.95 arası, varsayılan 0.75). Yanıt için alan ayrılır. Ucuz önbellekli büyük bir pencerede 0.75 veya üzerinde katlama 0.90\'a ertelenir.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Özeti mesaj sayısına göre tetikle</string>
     <string name="summary_settings_by_message_count_desc">Özeti, son sıkıştırma özetinden sonraki mesajlara göre de başlat, ancak yalnızca bağlam kullanımı özet oranı sınırının yüzde 90\'ına ulaştığında. Düşük token kullanımında sıkıştırmak prompt önbelleğini yok eder ve tasarruf ettiğinden daha fazlaya mal olur, bu nedenle mesaj sayısı tek başına bunu asla başlatmaz.</string>
@@ -1507,7 +1507,7 @@
     <string name="restore_everything_merge">Birleştir</string>
     <string name="restore_everything_replace">Değiştir</string>
     <string name="cache_keepalive_title">Meta önbellek keepalive</string>
-    <string name="cache_keepalive_on">Açık: büyük Ember 1.1 sohbetleri boşta kaldığında, en büyük uygun 3 sohbete kadar tam önbelleğe alınmış önekler yeniden gönderilir, ilk ping 25 boşta dakika sonra, ardından tam isabetten sonra her 30 dakikada bir (daha uzun seçili aralık korunur). Tahliye ve yönlendirme olasılıksaldır, bu yüzden bu şansı artırır ve isabeti garanti etmez. Yalnızca Ember, sınırlar geçerlidir.</string>
+    <string name="cache_keepalive_on">Açık: büyük Ember 1.1 sohbetleri boşta kaldığında, en büyük uygun 3 sohbete kadar tam önbelleğe alınmış önekler yeniden gönderilir, ilk ping 25 boşta dakika sonra, ardından tam isabetten sonra her 30 dakikada bir (daha uzun seçili aralık korunur). Yukarıdaki Meta 24h önbellek saklamanın açık olmasını gerektirir; saklama kapalıyken ping gönderilmez. Tahliye ve yönlendirme olasılıksaldır, bu yüzden bu şansı artırır ve isabeti garanti etmez. Yalnızca Ember, sınırlar geçerlidir.</string>
     <string name="cache_keepalive_off">Kapalı: arka planda önbellek pingi gönderilmez. Boştaki Meta önbelleği tahliye edilebilir ve sonraki tur önbelleksiz faturalandırılır.</string>
     <string name="cache_keepalive_interval">Boşta kalma aralığı</string>
     <string name="cache_keepalive_max_pings">Boşta kalma dönemi başına maksimum ping</string>

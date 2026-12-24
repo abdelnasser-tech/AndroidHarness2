@@ -1029,9 +1029,9 @@
     <string name="auto_compact_invalid">أدخل نسبة من 0.1 إلى 0.95، أو نسبة مئوية مثل 75%.</string>
     <string name="summary_settings_title">إعدادات الملخص</string>
     <string name="summary_settings_enable">تفعيل ملخص المحادثة</string>
-    <string name="summary_settings_enable_desc">المحادثة والبرمجة. يضغط عند نسبة الملخص، أو حسب عدد الرسائل بمجرد وصول استخدام السياق إلى 90 بالمئة من ذلك الحد. يضبط /autocompact لكل محادثة النسبة.</string>
+    <string name="summary_settings_enable_desc">المحادثة والبرمجة. يضغط عند نسبة الملخص، أو حسب عدد الرسائل بمجرد وصول استخدام السياق إلى 90 بالمئة من الحد الفعلي. في النوافذ الكبيرة ذات السعر الثابت وقراءات ذاكرة التخزين المؤقت الرخيصة (مثل Ember 1.1 عند 1M)، تؤجل نسبة 0.75 أو أعلى الطي إلى 0.90 لتوفير المال؛ ولا تُرفع نسبة أقل أبدًا. يضبط /autocompact لكل محادثة النسبة.</string>
     <string name="summary_settings_token_threshold">نسبة الملخص</string>
-    <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
+    <string name="summary_settings_token_threshold_desc">حصة السياق المتاح التي تُطلق ملخصًا (0.1 إلى 0.95، الافتراضي 0.75). يُحتفظ بهامش للرد. عند 0.75 أو أعلى في نافذة كبيرة رخيصة التخزين المؤقت يتأجل الطي إلى 0.90.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">تشغيل الملخص حسب عدد الرسائل</string>
     <string name="summary_settings_by_message_count_desc">شغّل الملخص أيضًا حسب الرسائل منذ آخر ملخص ضغط، ولكن فقط عندما يصل استخدام السياق إلى 90 بالمئة من حد نسبة الملخص. يؤدي الضغط عند استخدام منخفض للرموز إلى إتلاف ذاكرة التخزين المؤقت للمطالبة ويكلف أكثر مما يوفر، لذا لا يؤدي عدد الرسائل وحده أبدًا إلى تشغيله.</string>
@@ -1559,7 +1559,7 @@
     <string name="restore_everything_merge">دمج</string>
     <string name="restore_everything_replace">استبدال</string>
     <string name="cache_keepalive_title">إبقاء ذاكرة Meta المؤقتة حية</string>
-    <string name="cache_keepalive_on">تشغيل: عندما تصبح محادثات Ember 1.1 الكبيرة خاملة، تُعاد البادئات المخزنة مؤقتًا بدقة لما يصل إلى 3 من أكبر المحادثات المؤهلة، أول ping بعد 25 دقيقة خمول ثم كل 30 دقيقة بعد إصابة كاملة (يُحتفظ بفاصل مختار أطول). الإخلاء والتوجيه احتماليان، لذا يحسّن هذا الفرص ولا يضمن الإصابة. Ember فقط، تنطبق الحدود.</string>
+    <string name="cache_keepalive_on">تشغيل: عندما تصبح محادثات Ember 1.1 الكبيرة خاملة، تُعاد البادئات المخزنة مؤقتًا بدقة لما يصل إلى 3 من أكبر المحادثات المؤهلة، أول ping بعد 25 دقيقة خمول ثم كل 30 دقيقة بعد إصابة كاملة (يُحتفظ بفاصل مختار أطول). يتطلب تفعيل احتفاظ Meta بالذاكرة المؤقتة 24h أعلاه؛ ومع إيقاف الاحتفاظ لا تُرسل أي ping. الإخلاء والتوجيه احتماليان، لذا يحسّن هذا الفرص ولا يضمن الإصابة. Ember فقط، تنطبق الحدود.</string>
     <string name="cache_keepalive_off">إيقاف: لا تُرسل pingات ذاكرة مؤقتة في الخلفية. قد تُخلى ذاكرة Meta المؤقتة الخاملة ويُحاسب الدور التالي دون ذاكرة مؤقتة.</string>
     <string name="cache_keepalive_interval">فاصل الخمول</string>
     <string name="cache_keepalive_max_pings">الحد الأقصى للـ ping في فترة الخمول</string>

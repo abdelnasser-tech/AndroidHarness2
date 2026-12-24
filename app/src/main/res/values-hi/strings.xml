@@ -1025,9 +1025,9 @@
     <string name="auto_compact_invalid">"0.1 से 0.95 तक का अनुपात दर्ज करें, या 75% जैसा प्रतिशत दर्ज करें।"</string>
     <string name="summary_settings_title">सारांश सेटिंग्स</string>
     <string name="summary_settings_enable">वार्तालाप सारांश सक्षम करें</string>
-    <string name="summary_settings_enable_desc">चैट और कोड। सारांश अनुपात पर, या संदर्भ उपयोग उस सीमा के 90 प्रतिशत तक पहुँचने पर संदेश संख्या के आधार पर संक्षिप्त करता है। प्रति-चैट /autocompact अनुपात सेट करता है।</string>
+    <string name="summary_settings_enable_desc">चैट और कोड। सारांश अनुपात पर, या संदर्भ उपयोग प्रभावी सीमा के 90 प्रतिशत तक पहुँचने पर संदेश संख्या के आधार पर संक्षिप्त करता है। सस्ते कैश रीड वाली बड़ी फ्लैट-कीमत विंडो पर (जैसे 1M पर Ember 1.1), 0.75 या अधिक का अनुपात पैसे बचाने के लिए फोल्ड को 0.90 तक टाल देता है; कम अनुपात कभी नहीं बढ़ाया जाता। प्रति-चैट /autocompact अनुपात सेट करता है।</string>
     <string name="summary_settings_token_threshold">सारांश अनुपात</string>
-    <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
+    <string name="summary_settings_token_threshold_desc">उपलब्ध संदर्भ का वह हिस्सा जो सारांश शुरू करता है (0.1 से 0.95, डिफ़ॉल्ट 0.75)। उत्तर के लिए जगह आरक्षित रहती है। बड़ी सस्ती-कैश विंडो पर 0.75 या अधिक होने पर फोल्ड 0.90 तक टल जाता है।</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">संदेश संख्या के आधार पर सारांश शुरू करें</string>
     <string name="summary_settings_by_message_count_desc">अंतिम कॉम्पैक्शन सारांश के बाद के संदेशों के आधार पर भी सारांश शुरू करें, लेकिन केवल तब जब संदर्भ उपयोग सारांश अनुपात की सीमा के 90 प्रतिशत तक पहुँच जाए। कम टोकन उपयोग पर कॉम्पैक्ट करना प्रॉम्प्ट कैश को नष्ट कर देता है और बचत से अधिक खर्च होता है, इसलिए केवल संदेशों की संख्या कभी भी इसे शुरू नहीं करती।</string>
@@ -1507,7 +1507,7 @@
     <string name="restore_everything_merge">मर्ज करें</string>
     <string name="restore_everything_replace">बदलें</string>
     <string name="cache_keepalive_title">Meta कैश keepalive</string>
-    <string name="cache_keepalive_on">चालू: जब बड़ी Ember 1.1 चैट निष्क्रिय हो जाती हैं, तो सबसे बड़ी योग्य चैट में से अधिकतम 3 के लिए सटीक कैश किए गए उपसर्ग दोहराए जाते हैं, पहला ping 25 निष्क्रिय मिनट पर, फिर पूर्ण हिट के बाद हर 30 मिनट पर (लंबा चुना गया अंतराल रखा जाता है)। निष्कासन और रूटिंग संभाव्य हैं, इसलिए यह संभावना बढ़ाता है और हिट की गारंटी नहीं देता। केवल Ember, सीमाएँ लागू होती हैं।</string>
+    <string name="cache_keepalive_on">चालू: जब बड़ी Ember 1.1 चैट निष्क्रिय हो जाती हैं, तो सबसे बड़ी योग्य चैट में से अधिकतम 3 के लिए सटीक कैश किए गए उपसर्ग दोहराए जाते हैं, पहला ping 25 निष्क्रिय मिनट पर, फिर पूर्ण हिट के बाद हर 30 मिनट पर (लंबा चुना गया अंतराल रखा जाता है)। ऊपर Meta 24h कैश प्रतिधारण चालू होना आवश्यक है; प्रतिधारण बंद होने पर कोई ping नहीं भेजा जाता। निष्कासन और रूटिंग संभाव्य हैं, इसलिए यह संभावना बढ़ाता है और हिट की गारंटी नहीं देता। केवल Ember, सीमाएँ लागू होती हैं।</string>
     <string name="cache_keepalive_off">बंद: कोई पृष्ठभूमि कैश ping नहीं भेजा जाता। निष्क्रिय Meta कैश निष्कासित हो सकता है और अगला टर्न बिना कैश बिल होगा।</string>
     <string name="cache_keepalive_interval">निष्क्रिय अंतराल</string>
     <string name="cache_keepalive_max_pings">प्रति निष्क्रिय अवधि अधिकतम ping</string>

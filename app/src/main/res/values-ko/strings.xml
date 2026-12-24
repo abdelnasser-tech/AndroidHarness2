@@ -1024,9 +1024,9 @@
     <string name="auto_compact_invalid">"0.1부터 0.95까지의 비율이나 75% 같은 백분율을 입력하세요."</string>
     <string name="summary_settings_title">요약 설정</string>
     <string name="summary_settings_enable">대화 요약 사용</string>
-    <string name="summary_settings_enable_desc">채팅 및 코드. 요약 비율에서 압축하거나, 컨텍스트 사용량이 해당 제한의 90퍼센트에 도달하면 메시지 수로 압축합니다. 채팅별 /autocompact로 비율을 설정합니다.</string>
+    <string name="summary_settings_enable_desc">채팅 및 코드. 요약 비율에서 압축하거나, 컨텍스트 사용량이 유효 제한의 90퍼센트에 도달하면 메시지 수로 압축합니다. 캐시 읽기가 저렴한 큰 정액 창(1M의 Ember 1.1 등)에서는 0.75 이상의 비율이면 비용 절감을 위해 접기가 0.90까지 연기됩니다. 더 낮은 비율은 절대 올려지지 않습니다. 채팅별 /autocompact로 비율을 설정합니다.</string>
     <string name="summary_settings_token_threshold">요약 비율</string>
-    <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
+    <string name="summary_settings_token_threshold_desc">요약을 트리거하는 사용 가능한 컨텍스트의 비율(0.1에서 0.95, 기본값 0.75). 응답 여유가 예약됩니다. 캐시가 저렴한 큰 창에서 0.75 이상이면 접기가 0.90까지 연기됩니다.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">메시지 수로 요약 시작</string>
     <string name="summary_settings_by_message_count_desc">마지막 압축 요약 이후의 메시지 수로도 요약을 시작하되, 컨텍스트 사용량이 요약 비율 한도의 90퍼센트에 도달한 경우에만 시작합니다. 토큰 사용량이 낮을 때 압축하면 프롬프트 캐시가 파괴되고 절약되는 비용보다 더 많은 비용이 들므로, 메시지 수만으로는 절대 시작되지 않습니다.</string>
@@ -1494,7 +1494,7 @@
     <string name="restore_everything_merge">병합</string>
     <string name="restore_everything_replace">교체</string>
     <string name="cache_keepalive_title">Meta 캐시 keepalive</string>
-    <string name="cache_keepalive_on">켜짐: 큰 Ember 1.1 채팅이 유휴 상태가 되면 자격을 갖춘 가장 큰 채팅 최대 3개에 대해 정확한 캐시된 접두사를 재생합니다. 첫 ping은 유휴 25분 후, 이후 완전 히트 후 30분마다입니다(더 긴 선택 간격은 유지됩니다). 제거와 라우팅은 확률적이므로 이는 가능성을 높일 뿐 히트를 보장하지 않습니다. Ember 전용, 상한이 적용됩니다.</string>
+    <string name="cache_keepalive_on">켜짐: 큰 Ember 1.1 채팅이 유휴 상태가 되면 자격을 갖춘 가장 큰 채팅 최대 3개에 대해 정확한 캐시된 접두사를 재생합니다. 첫 ping은 유휴 25분 후, 이후 완전 히트 후 30분마다입니다(더 긴 선택 간격은 유지됩니다). 위의 Meta 24h 캐시 보존이 켜져 있어야 합니다. 보존이 꺼져 있으면 ping이 전송되지 않습니다. 제거와 라우팅은 확률적이므로 이는 가능성을 높일 뿐 히트를 보장하지 않습니다. Ember 전용, 상한이 적용됩니다.</string>
     <string name="cache_keepalive_off">꺼짐: 백그라운드 캐시 ping이 전송되지 않습니다. 유휴 Meta 캐시가 제거될 수 있으며 다음 턴은 캐시 없이 청구됩니다.</string>
     <string name="cache_keepalive_interval">유휴 간격</string>
     <string name="cache_keepalive_max_pings">유휴 기간당 최대 ping</string>

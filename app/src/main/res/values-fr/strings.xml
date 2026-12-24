@@ -1026,9 +1026,9 @@
     <string name="auto_compact_invalid">"Saisissez un ratio de 0.1 à 0.95, ou un pourcentage comme 75%."</string>
     <string name="summary_settings_title">Paramètres du résumé</string>
     <string name="summary_settings_enable">Activer le résumé de conversation</string>
-    <string name="summary_settings_enable_desc">Discussion et Code. Compacte au ratio de résumé, ou selon le nombre de messages dès que l’utilisation du contexte atteint 90 pour cent de cette limite. /autocompact par discussion définit le ratio.</string>
+    <string name="summary_settings_enable_desc">Discussion et Code. Compacte au ratio de résumé, ou selon le nombre de messages dès que l’utilisation du contexte atteint 90 pour cent de la limite effective. Sur les grandes fenêtres à prix fixe avec lectures de cache bon marché (comme Ember 1.1 à 1M), un ratio de 0.75 ou plus reporte le pliage à 0.90 pour économiser de l’argent ; un ratio inférieur n’est jamais relevé. /autocompact par discussion définit le ratio.</string>
     <string name="summary_settings_token_threshold">Ratio de résumé</string>
-    <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
+    <string name="summary_settings_token_threshold_desc">Part du contexte disponible qui déclenche un résumé (0.1 à 0.95, par défaut 0.75). Une marge de réponse est réservée. À 0.75 ou plus sur une grande fenêtre à cache bon marché, le pliage est reporté à 0.90.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Déclencher le résumé selon le nombre de messages</string>
     <string name="summary_settings_by_message_count_desc">Déclencher aussi le résumé selon les messages depuis le dernier résumé de compaction, mais seulement lorsque l\'utilisation du contexte atteint 90 pour cent de la limite du ratio de résumé. Compacter avec une faible utilisation de tokens détruit le cache du prompt et coûte plus qu\'il ne permet d\'économiser, donc le nombre de messages seul ne le déclenche jamais.</string>
@@ -1520,7 +1520,7 @@
     <string name="restore_everything_merge">Fusionner</string>
     <string name="restore_everything_replace">Remplacer</string>
     <string name="cache_keepalive_title">Keepalive du cache Meta</string>
-    <string name="cache_keepalive_on">Activé : lorsque de grandes discussions Ember 1.1 deviennent inactives, les préfixes exacts en cache sont rejoués pour jusqu\'à 3 des plus grandes discussions éligibles, premier ping après 25 minutes d\'inactivité puis toutes les 30 minutes après un succès complet (un intervalle sélectionné plus long est conservé). L\'éviction et le routage sont probabilistes, donc cela améliore les chances sans garantir un succès. Ember uniquement, plafonds applicables.</string>
+    <string name="cache_keepalive_on">Activé : lorsque de grandes discussions Ember 1.1 deviennent inactives, les préfixes exacts en cache sont rejoués pour jusqu\'à 3 des plus grandes discussions éligibles, premier ping après 25 minutes d\'inactivité puis toutes les 30 minutes après un succès complet (un intervalle sélectionné plus long est conservé). Nécessite que la rétention du cache Meta 24h ci-dessus soit activée ; rétention désactivée, aucun ping n\'est envoyé. L\'éviction et le routage sont probabilistes, donc cela améliore les chances sans garantir un succès. Ember uniquement, plafonds applicables.</string>
     <string name="cache_keepalive_off">Désactivé : aucun ping de cache en arrière-plan n\'est envoyé. Le cache Meta inactif peut être évincé et le tour suivant est facturé sans cache.</string>
     <string name="cache_keepalive_interval">Intervalle d\'inactivité</string>
     <string name="cache_keepalive_max_pings">Pings maximum par période d\'inactivité</string>
