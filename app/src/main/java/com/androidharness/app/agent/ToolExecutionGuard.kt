@@ -142,7 +142,11 @@ internal object ToolExecutionGuard {
                 // State may have changed; earlier reads and deterministic
                 // failure counts are stale, so a retry is legitimate again.
                 toolCallCache.invalidate()
-                deterministicFailures.invalidate()
+                // Only a successful change can fix a deterministic
+                // failure, and only one it plausibly touches: a failed
+                // or unrelated mutation must not reset the breaker.
+                if (result.ok) deterministicFailures.noteStateChange(
+                    call.name + " " + call.argumentsJson)
                 if (call.name == "skill_manage") {
                     sessionSkillLoads.keys.removeIf { it.startsWith("$skillScope|") }
                 }
@@ -229,7 +233,8 @@ internal object ToolExecutionGuard {
             if (result.image != null) result else result.copy(
                 output = com.androidharness.app.tools.ToolOutputSpill.cap(call.name, result.output) { full ->
                     val path = com.androidharness.app.tools.ToolOutputSpill.spillPath(call.id, full)
-                    runCatching { workspace.resolve(path).writeText(full); path }.getOrNull()
+                    com.androidharness.app.tools.ToolOutputSpill
+                        .writeAtomically(workspace::resolve, path, full)
                 },
             )
         }.let { result ->

@@ -142,7 +142,8 @@ private fun SyncConnectionDialog(c: AppContainer, initial: SyncProfile, onDismis
                 if (draft.protocol == SyncProtocol.SFTP) TransferToggle(stringResource(R.string.sync_use_private_key), keyMode, { keyMode = it }, !busy)
                 if (keyMode && draft.protocol == SyncProtocol.SFTP) {
                     OutlinedTextField(draft.privateKey, { draft = draft.copy(privateKey = it) }, label = { Text(stringResource(R.string.sync_private_key)) }, enabled = !busy,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 200.dp), visualTransformation = PasswordVisualTransformation())
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 200.dp), visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false))
                     TransferField(draft.passphrase, { draft = draft.copy(passphrase = it) }, R.string.sync_key_passphrase, busy, secret = true)
                 } else TransferField(draft.password, { draft = draft.copy(password = it) }, R.string.transfer_password, busy, secret = true)
                 TransferField(draft.remoteFolder, { draft = draft.copy(remoteFolder = it) }, R.string.sync_remote_folder, busy)
@@ -207,7 +208,8 @@ internal fun FtpServerSection(c: AppContainer) {
                 Text(stringResource(R.string.ftp_server_login_status, state.username, state.clients))
                 OutlinedTextField(c.ftpShare.passwordForActiveShare().orEmpty(), {}, readOnly = true, singleLine = true,
                     label = { Text(stringResource(R.string.transfer_password)) }, modifier = Modifier.fillMaxWidth(),
-                    visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation())
+                    visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
                 TextButton(onClick = { reveal = !reveal }) { Text(stringResource(if (reveal) R.string.transfer_hide_password else R.string.transfer_show_password)) }
                 Text(stringResource(if (state.readOnly) R.string.ftp_server_read_only else R.string.ftp_server_writable))
                 Text(stringResource(R.string.ftp_server_background_hint), style = MaterialTheme.typography.bodySmall)
@@ -219,7 +221,7 @@ internal fun FtpServerSection(c: AppContainer) {
                 TransferField(username, { username = it.take(100) }, R.string.transfer_username, false)
                 OutlinedTextField(password, { password = it.take(256) }, singleLine = true, label = { Text(stringResource(R.string.transfer_password)) },
                     visualTransformation = if (reveal) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false), modifier = Modifier.fillMaxWidth())
                 TextButton(onClick = { reveal = !reveal }) { Text(stringResource(if (reveal) R.string.transfer_hide_password else R.string.transfer_show_password)) }
                 TransferToggle(stringResource(R.string.ftp_server_allow_lan), lan, { lan = it })
                 TransferToggle(stringResource(R.string.ftp_server_read_only), readOnly, { readOnly = it })
@@ -252,7 +254,7 @@ private fun WorkspaceChoice(projects: List<ProjectEntity>, selected: ProjectEnti
 @Composable
 private fun TransferField(value: String, onChange: (String) -> Unit, label: Int, busy: Boolean, secret: Boolean = false, number: Boolean = false) {
     OutlinedTextField(value, onChange, label = { Text(stringResource(label)) }, enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth(),
-        keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else if (number) KeyboardType.Number else KeyboardType.Text),
+        keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else if (number) KeyboardType.Number else KeyboardType.Ascii, autoCorrectEnabled = false),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None)
 }
 @Composable

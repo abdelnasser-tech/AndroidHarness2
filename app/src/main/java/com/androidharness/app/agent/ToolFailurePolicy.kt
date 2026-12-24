@@ -180,6 +180,11 @@ internal fun withRecoveryHint(result: ToolResult): ToolResult {
     return result.copy(output = result.output.trimEnd() + "\n" + hint)
 }
 
+private val PATH_ERROR_CLASSES = setOf(
+    "not_found", "not_a_file", "not_a_directory", "protected_path",
+    "image_text_read", "binary_text_read", "unsupported_image",
+)
+
 /**
  * Same tool, same canonical args, same deterministic error: two real
  * executions maximum, third blocked. A different error resets that call's
@@ -187,7 +192,15 @@ internal fun withRecoveryHint(result: ToolResult): ToolResult {
  * state changes is legitimate. Signatures stay in memory only.
  */
 internal class DeterministicToolFailureLoop {
-    data class State(val count: Int, val errorClass: String, val hint: String, val blockedAttempts: Int = 0) {
+    data class State(
+        val count: Int,
+        val errorClass: String,
+        val hint: String,
+        val blockedAttempts: Int = 0,
+        /** Path the failure named, when it named one. Scopes state-change
+         *  invalidation to failures the change could actually fix. */
+        val targetPath: String? = null,
+    ) {
         val blockedCount: Int get() = blockedAttempts
     }
     private val lock = Any()
@@ -222,11 +235,16 @@ internal class DeterministicToolFailureLoop {
             clear(signature)
             return null
         }
+        // Only path failures carry a target: namedPath would otherwise
+        // read "Unknown tool: frobnicate" as a path and scope its
+        // invalidation to changes mentioning the tool name.
+        val target = if (errorClass in PATH_ERROR_CLASSES) namedPath(result) else null
         return synchronized(lock) {
             val previous = states[signature]
             val next = if (previous?.errorClass == errorClass)
-                previous.copy(count = previous.count + 1, hint = hint)
-            else State(1, errorClass, hint)
+                previous.copy(count = previous.count + 1, hint = hint,
+                    targetPath = target ?: previous.targetPath)
+            else State(1, errorClass, hint, targetPath = target)
             states[signature] = next
             next
         }
@@ -234,6 +252,26 @@ internal class DeterministicToolFailureLoop {
 
     fun clear(signature: String) = synchronized(lock) { states.remove(signature) }
     fun invalidate() = synchronized(lock) { states.clear() }
+
+    /**
+     * A successful state-changing call ran. Clear only failures it could
+     * plausibly fix: non-path failures (a plugin install can fix an
+     * unknown tool) and path failures whose target, parent, or file name
+     * the change mentions (write_file/file_restore/create_dir/shell on
+     * that path). An unrelated mutation must not reset the breaker:
+     * on device a root shell inspecting an unrelated backup between
+     * file_info(pass-diag/counts.py) repeats wiped the count, so the
+     * identical missing-file call executed a third time before blocking.
+     */
+    fun noteStateChange(changedText: String) = synchronized(lock) {
+        val changed = changedText.replace('\\', '/')
+        states.entries.removeIf { (_, state) ->
+            val target = state.targetPath?.replace('\\', '/') ?: return@removeIf true
+            val parent = parentOf(target)
+            target in changed || baseOf(target) in changed ||
+                (parent != "." && parent in changed)
+        }
+    }
     fun count(signature: String): Int = synchronized(lock) { states[signature]?.count ?: 0 }
 
     companion object {

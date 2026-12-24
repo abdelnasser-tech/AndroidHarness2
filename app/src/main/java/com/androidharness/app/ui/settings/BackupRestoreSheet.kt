@@ -250,7 +250,7 @@ private fun ExportFlow(container: AppContainer, onWorking: (Boolean) -> Unit, on
                             EncryptedBackupStream.MIN_PASSWORD_LENGTH.toString())) },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                         shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
@@ -259,7 +259,7 @@ private fun ExportFlow(container: AppContainer, onWorking: (Boolean) -> Unit, on
                         label = { Text(stringResource(R.string.backup_encrypt_confirm)) },
                         singleLine = true,
                         visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                         shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth(),
                     )
                     if (!passwordReady && encryptConfirm.isNotEmpty()) {
@@ -557,7 +557,7 @@ private fun RestoreFlow(
                     label = { Text(stringResource(R.string.restore_encrypted_password)) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                     shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth(),
                 )
                 passwordError?.let {

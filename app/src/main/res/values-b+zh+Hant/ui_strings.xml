@@ -442,6 +442,7 @@
     <string name="ui_share_problem_cache">"分享問題快取"</string>
     <string name="ui_share_problem_cache_none">"分享問題快取（無）"</string>
     <string name="ui_problem_cache_requests">"AH2 問題快取請求"</string>
+    <string name="ui_problem_cache_diagnostics_only">"僅診斷資訊：計數與快取身分欄位，不含提示或訊息內容。"</string>
     <string name="ui_drop_last_tool_result">"移除最後一個工具結果"</string>
     <string name="ui_last_completed">" · 上次完成"</string>
     <string name="ui_hide_cache_details">"隱藏快取詳情"</string>
@@ -1877,10 +1878,12 @@
     <string name="ui_loop_breaker_fix_binary">"改用檔案資訊或特定格式的工具。"</string>
     <string name="ui_loop_breaker_fix_generic">"重試前請變更工具、引數或狀態。"</string>
     <string name="ui_huge_context_cold_warning">"龐大上下文（%1$s 個 token）：一次冷快取未命中會全部以未快取價格重計。壓縮可將下一個請求限制在約 160K；重啟或長時間閒置前值得執行。"</string>
+    <string name="ui_huge_context_cold_warning_cost">"龐大上下文（%1$s 個 token）：一次冷快取未命中會將全部未快取地重新計費，約 %2$s。壓縮可將下一個請求限制在約 160K；重新啟動或長時間閒置前值得先做。"</string>
     <string name="ui_cost_guard_title">這一輪可能冷啟動送出</string>
     <string name="ui_cost_guard_body">約 %1$s 個輸入 token 將以未快取計費：冷啟動估計 %2$s，快取溫熱時估計 %3$s。先壓縮可縮小前綴，再支付全額。</string>
     <string name="ui_cost_guard_reason_first">尚無請求為此對話的快取預熱。</string>
     <string name="ui_cost_guard_reason_model">自上次請求後模型已變更，溫熱快取屬於先前的模型。</string>
+    <string name="ui_cost_guard_reason_provider">自上次請求以來供應商已變更，因此熱快取屬於先前的供應商，即使模型名稱相同。</string>
     <string name="ui_cost_guard_reason_idle">已 %1$s 分鐘無任何請求為快取預熱，可能已過期。</string>
     <string name="ui_cost_guard_compact_first">先壓縮</string>
     <string name="ui_cost_guard_send_anyway">仍要送出</string>

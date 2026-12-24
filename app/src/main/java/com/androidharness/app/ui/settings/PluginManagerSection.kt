@@ -653,7 +653,7 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                             Text(stringResource(R.string.pm_add_title), style = MaterialTheme.typography.titleLarge)
                             Text(stringResource(R.string.pm_paste_hint), style = MaterialTheme.typography.bodyMedium)
                             OutlinedTextField(input, { input = it.take(4000) }, Modifier.fillMaxWidth(), enabled = !busy, minLines = 2, maxLines = 6,
-                                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                                keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Ascii, autoCorrectEnabled = false),
                                 label = { Text(stringResource(R.string.pm_paste_label)) }, textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace))
                             PluginInstallButton(enabled = !busy && input.isNotBlank(), preparing = preparingInput, progress = progress,
                                 onClick = { submit(input) })

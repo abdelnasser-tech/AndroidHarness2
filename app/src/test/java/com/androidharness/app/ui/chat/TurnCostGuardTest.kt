@@ -17,8 +17,10 @@ class TurnCostGuardTest {
         rowModel: String = model,
         cacheClass: String? = "main",
         rowId: Long = 1,
+        provider: String = "p",
+        session: String = "s",
     ) = UsageEventEntity(
-        rowId = rowId, sessionId = "s", providerName = "p", model = rowModel,
+        rowId = rowId, sessionId = session, providerName = provider, model = rowModel,
         inputTokens = input, outputTokens = 0, cachedTokens = input,
         createdAt = now - ageMinutes * 60_000L, cacheClass = cacheClass,
     )
@@ -27,7 +29,11 @@ class TurnCostGuardTest {
         rows: List<UsageEventEntity>,
         estimate: Int? = null,
         acked: Set<String> = emptySet(),
-    ) = TurnCostGuard.evaluate("s", rows, estimate, model, null, now, acked)
+        providerName: String? = null,
+        historyTokens: Int? = null,
+        sessionId: String? = "s",
+    ) = TurnCostGuard.evaluate(sessionId, rows, estimate, model, null, now, acked,
+        providerName = providerName, historyTokens = historyTokens)
 
     @Test fun longIdleColdReturnWarns() {
         // Device shape: 586,182 tokens cold after a long gap.
@@ -72,5 +78,66 @@ class TurnCostGuardTest {
     @Test fun projectionUsesLargerOfEstimateAndLastRow() {
         val warning = evaluate(listOf(row(10_000, ageMinutes = 400)), estimate = 50_000)
         assertEquals(50_000L, warning?.projectedTokens)
+    }
+
+    @Test fun switchBackToRecentlyWarmModelDoesNotWarn() {
+        // Dual-planning alternates models every turn; the newest row
+        // being another model must not hide this model's warm prefix.
+        assertNull(evaluate(listOf(
+            row(586_182, ageMinutes = 10, rowId = 1),
+            row(586_182, ageMinutes = 5, rowModel = "other-model", rowId = 2),
+        )))
+    }
+
+    @Test fun longIdleMeasuredFromSameModelRow() {
+        val warning = evaluate(listOf(
+            row(586_182, ageMinutes = 400, rowId = 1),
+            row(586_182, ageMinutes = 5, rowModel = "other-model", rowId = 2),
+        ))
+        assertEquals(TurnCostGuard.Reason.LONG_IDLE, warning?.reason)
+        assertEquals(400L, warning?.idleMinutes)
+    }
+
+    @Test fun providerSwitchSameModelWarns() {
+        val warning = evaluate(
+            listOf(row(586_182, ageMinutes = 5, provider = "old-endpoint")),
+            providerName = "new-endpoint")
+        assertEquals(TurnCostGuard.Reason.PROVIDER_CHANGED, warning?.reason)
+        // Same provider stays warm; unnamed provider keeps old behavior.
+        assertNull(evaluate(
+            listOf(row(586_182, ageMinutes = 5, provider = "old-endpoint")),
+            providerName = "old-endpoint"))
+        assertNull(evaluate(listOf(row(586_182, ageMinutes = 5, provider = "old-endpoint"))))
+    }
+
+    @Test fun otherSessionRowsAreNotWarmEvidence() {
+        // Stale rows from the previously open chat after a switch.
+        val warning = evaluate(
+            listOf(row(586_182, ageMinutes = 5, session = "other")),
+            estimate = 586_182, historyTokens = 500_000)
+        assertEquals(TurnCostGuard.Reason.NO_PRIOR_REQUEST, warning?.reason)
+        // A brand-new unsaved chat ignores passed rows entirely.
+        assertNull(evaluate(
+            listOf(row(586_182, ageMinutes = 5)),
+            estimate = 30_000, historyTokens = 0, sessionId = null))
+    }
+
+    @Test fun firstSendWarnsOnlyWithCompactableHistory() {
+        // $3/M: a 30k system+tools prefix clears the money threshold
+        // on every new chat, but compacting empty history cannot
+        // shrink it, so no dialog.
+        assertNull(evaluate(emptyList(), estimate = 30_000, historyTokens = 0))
+        assertNull(evaluate(emptyList(), estimate = 90_000,
+            historyTokens = TurnCostGuard.MIN_FIRST_SEND_HISTORY_TOKENS - 1))
+        // Imported/forked chat: large history, compact-first helps.
+        val warning = evaluate(emptyList(), estimate = 586_182, historyTokens = 550_000)
+        assertEquals(TurnCostGuard.Reason.NO_PRIOR_REQUEST, warning?.reason)
+    }
+
+    @Test fun coldMissCostUsdPricesHugeContext() {
+        // Sonnet $3/M: 400k cold re-bills $1.20.
+        assertEquals(1.20, TurnCostGuard.coldMissCostUsd(model, 400_000, null)!!, 0.001)
+        assertNull(TurnCostGuard.coldMissCostUsd(null, 400_000, null))
+        assertNull(TurnCostGuard.coldMissCostUsd(model, 0, null))
     }
 }

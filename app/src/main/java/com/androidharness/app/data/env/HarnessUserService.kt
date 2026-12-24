@@ -527,6 +527,11 @@ class HarnessUserService() : IHarnessService.Stub() {
             append("exit=").append(exit).append('\n')
             // timeout=2 is the hang watchdog: no output and no CPU progress.
             append("timeout=").append(if (idleTimedOut) 2 else if (timedOut) 1 else 0).append('\n')
+            // True per-stream totals: without them the caller could
+            // only guess capture truncation from captured length,
+            // and trailing-newline trimming defeated that guess.
+            append("capture=").append(outState.totalChars).append(',')
+                .append(errState.totalChars).append('\n')
             append(stdout)
             if (stdout.isNotEmpty() && !stdout.endsWith("\n")) append('\n')
             append(STDERR_SEPARATOR).append('\n')

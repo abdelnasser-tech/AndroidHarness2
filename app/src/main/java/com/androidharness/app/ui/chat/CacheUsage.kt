@@ -30,13 +30,13 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Share
+import com.androidharness.app.core.CopyText
+import com.androidharness.app.ui.common.copyToClipboard
 import com.androidharness.app.ui.common.shareText
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import com.androidharness.app.data.db.UsageEventEntity
 import com.androidharness.app.llm.CacheDiagnostics
 import com.androidharness.app.llm.ModelsDev
@@ -1238,13 +1238,49 @@ internal fun cacheProblemSummary(rows: List<UsageEventEntity>): String? {
 
 
 /**
+ * Model names are user-configured free text, unlike the allowlisted
+ * diagnostics beside them. Bound them at the export boundary: one
+ * line, no control characters, capped length, so a pasted endpoint
+ * URL or key in a model field cannot ride along in a shared export.
+ */
+internal fun exportModelName(raw: String): String =
+    raw.map { if (it.isISOControl()) ' ' else it }.joinToString("")
+        .split(Regex("\\s+"))
+        .filter { token ->
+            token.isNotEmpty() && token.length <= 48 &&
+                "://" !in token && '=' !in token && '?' !in token &&
+                !token.contains("sk-", ignoreCase = true)
+        }
+        .joinToString(" ").take(80).trim()
+
+/**
+ * Row as the export may see it. Identity and firstDiff are sanitized
+ * at insert, but the export is the boundary where diagnostics leave
+ * the app (clipboard, share sheet), so re-derive both from their
+ * allowlists here: a legacy or hand-edited row cannot smuggle free
+ * text (prompt fragments, URLs, session ids, keys) into a share.
+ */
+private fun exportSafeRow(row: UsageEventEntity): UsageEventEntity = row.copy(
+    model = exportModelName(row.model),
+    firstDiff = CacheDiagnostics.sanitizeFirstDiff(row.firstDiff),
+    cacheIdentity = CacheDiagnostics.sanitizeIdentityDetail(row.cacheIdentity),
+    protocol = row.protocol?.takeIf { it in CacheDiagnostics.PROTOCOLS },
+    cacheClass = row.cacheClass?.takeIf { it in CacheDiagnostics.CACHE_CLASSES },
+    attemptKind = row.attemptKind?.takeIf { it in CacheDiagnostics.ATTEMPT_KINDS },
+)
+
+/**
  * Plain text for one-tap copy of every problem request, in recorded
  * order, with the same full detail and explanation the problem rows
- * show. Healthy rows are omitted entirely. Null when there are no
- * problem requests, so the copy action can stay disabled with a clear
- * empty state instead of copying a header with nothing under it.
- * Diagnostics only: counts, classes, kinds, and explanations, never
- * prompt or message contents.
+ * show, plus the panel facts a reader needs to interpret them
+ * without the app: pending tool schemas, headline scope, and each
+ * row's recorded class/protocol/attempt/downgrade/output and exact
+ * firstDiff components. Healthy rows are omitted entirely. Null
+ * when there are no problem requests, so the copy action can stay
+ * disabled with a clear empty state instead of copying a header
+ * with nothing under it. Diagnostics only: counts, classes, kinds,
+ * and explanations, never prompt or message contents; every
+ * free-text field passes [exportSafeRow] first.
  */
 internal fun problemCacheCopyText(
     rows: List<UsageEventEntity>,
@@ -1255,25 +1291,61 @@ internal fun problemCacheCopyText(
     val problems = rows.indices.filter { kindsByRow[it].isNotEmpty() }
     if (problems.isEmpty()) return null
     val summary = cacheUsageSummary(rows)
-    val models = rows.map { it.model }.filter { it.isNotBlank() }.distinct()
+    // Models of the problem rows only: naming a healthy row's model
+    // in the header misattributes the problems below it.
+    val models = problems.map { exportModelName(rows[it].model) }
+        .filter { it.isNotBlank() }.distinct()
     return buildString {
         appendLine("AH2 problem cache requests")
         appendLine(
-            "Headline: ${summary.label} · ${cacheTokenCount(summary.cached)} of " +
-                "${cacheTokenCount(summary.input)} headline input tokens cached · " +
-                "headline requests: ${summary.countsLabel} · " +
+            "Headline: ${summary.label} \u00b7 ${cacheTokenCount(summary.cached)} of " +
+                "${cacheTokenCount(summary.input)} headline input tokens cached \u00b7 " +
+                "headline requests: ${summary.countsLabel} \u00b7 " +
                 "problems on ${problems.size} of ${rows.size} requests. Healthy requests omitted.")
         if (models.isNotEmpty()) appendLine("Model: ${models.joinToString(", ")}")
         costLabel?.takeIf { it.isNotBlank() }?.let { appendLine("Input cost this turn: $it") }
         savingsLabel?.takeIf { it.isNotBlank() }?.let { appendLine("Cache savings this turn: $it") }
+        // Panel facts the export used to drop: schemas held for the
+        // next fold explain a later tools change, and the headline
+        // scope note keeps aux rows from looking like headline rows.
+        pendingToolSchemaFold(rows.map(::exportSafeRow))?.let { pending ->
+            appendLine(
+                "Pending tool schemas: ${pending.count} held for adoption at the " +
+                    "next compact" +
+                    if (pending.names.isNotEmpty())
+                        " (${pending.names.joinToString(", ")})" else "")
+        }
+        if (rows.any { !isMainCacheRow(it) } && rows.any(::isMainCacheRow)) appendLine(
+            "Headline rate covers main requests only. Compaction, subagent, " +
+                "vision and other auxiliary requests are labeled below and " +
+                "counted in cost, not in the headline hit rate.")
+        appendLine(
+            "Diagnostics only: counts, classes and allowlisted identity " +
+                "fields; no prompt or message contents.")
         for (index in problems) {
-            val row = rows[index]
+            val row = exportSafeRow(rows[index])
             val kinds = kindsByRow[index]
             appendLine()
             append("Request ${index + 1}")
-            cacheClassLabel(row)?.let { append(" · $it") }
+            cacheClassLabel(row)?.let { append(" \u00b7 $it") }
             appendLine()
             appendLine("Problems: " + kinds.joinToString(", ") { CACHE_PROBLEM_LABELS[it] ?: it })
+            // Recorded facts, allowlisted or numeric only. The exact
+            // firstDiff components are the evidence the explanation
+            // paraphrases; without them a shared export cannot be
+            // checked against the classifier.
+            val facts = buildList {
+                if (models.size > 1 && row.model.isNotBlank()) add("model ${row.model}")
+                row.cacheClass?.let { add("class $it") }
+                row.protocol?.let { add("protocol $it") }
+                row.attemptKind?.let { add("attempt $it") }
+                if (row.downgradeLevel > 0) add("downgrade level ${row.downgradeLevel}")
+                add("output ${cacheTokenCount(row.outputTokens)} tokens")
+                CacheDiagnostics.firstDiffComponents(row.firstDiff)
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { add("firstDiff ${it.joinToString("+")}") }
+            }
+            appendLine("Recorded: " + facts.joinToString(" \u00b7 "))
             appendLine(cacheRequestDetailLine(row)
                 ?: "Cache usage was not reported or was invalid for this request.")
             cacheMissReason(row, force = true)?.let { appendLine(it) }
@@ -1293,9 +1365,11 @@ internal fun problemCacheCopyText(
  * One-tap export payload shared by Copy and Share so both actions
  * send byte-identical problem-request text. Null when healthy, so
  * both actions stay disabled instead of exporting an empty header.
- * Share goes through the common shareText helper, which falls back
- * to a shared .txt file past the clipboard/intent size cap rather
- * than truncating diagnostics silently.
+ * Both go through helpers with the same size rule: past the
+ * clipboard/intent cap the full text travels as a shared .txt file
+ * rather than truncating diagnostics silently (Copy used to write
+ * the clipboard directly and could lose an oversized export with
+ * no sign anything was missing).
  */
 internal fun problemCacheExportText(
     rows: List<UsageEventEntity>,
@@ -1530,7 +1604,6 @@ internal fun CacheUsageFooter(
     onAdoptPendingSchemas: (() -> Unit)? = null,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
-    val clipboard = LocalClipboardManager.current
     var copiedProblemCache by remember(rows) { mutableStateOf(false) }
     val speedLabel = turnPerformanceLabel(null, speed?.copy(firstTokenMs = null))
     if (rows.isEmpty() && speedLabel.isBlank()) return
@@ -1744,8 +1817,18 @@ internal fun CacheUsageFooter(
                         OutlinedButton(
                             onClick = {
                                 exportText()?.let { text ->
-                                    clipboard.setText(AnnotatedString(text))
-                                    copiedProblemCache = true
+                                    // Same size rule as Share: past the
+                                    // clipboard cap the full export
+                                    // shares as a file (with toast)
+                                    // instead of silently failing, and
+                                    // the button must not claim Copied
+                                    // for a payload that went to a file.
+                                    copyToClipboard(
+                                        uiContext,
+                                        uiContext.getString(R.string.ui_problem_cache_requests),
+                                        text,
+                                    )
+                                    copiedProblemCache = !CopyText.needsFile(text)
                                 }
                             },
                             enabled = hasProblems,
@@ -1795,6 +1878,8 @@ internal fun CacheUsageFooter(
                             )
                         }
                     }
+                    Text(uiContext.getString(R.string.ui_problem_cache_diagnostics_only),
+                        style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     if (summary.unknown > 0) Text(uiContext.getString(R.string.ui_requests_did_not_report_cache_usage_excluded, (summary.unknown).toString()),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     // Aux rows are in the cost total above but not in the

@@ -1054,6 +1054,8 @@ private fun ChatScreenContent(
                 uiContext.getString(R.string.ui_cost_guard_reason_first)
             TurnCostGuard.Reason.MODEL_CHANGED ->
                 uiContext.getString(R.string.ui_cost_guard_reason_model)
+            TurnCostGuard.Reason.PROVIDER_CHANGED ->
+                uiContext.getString(R.string.ui_cost_guard_reason_provider)
             TurnCostGuard.Reason.LONG_IDLE -> uiContext.getString(
                 R.string.ui_cost_guard_reason_idle,
                 (warning.idleMinutes ?: 0L).toString())

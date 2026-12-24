@@ -55,3 +55,57 @@ class TodoPanelTest {
         assertEquals(8, expanded.completedRows.last().index)
     }
 }
+
+class TaskUiSizesTest {
+    @Test fun statusGlyphsAndTargetsMeetFloors() {
+        // Device 2026-12-24: play glyph and ring count read as specks;
+        // pill was 40dp tall, collapse button 32dp, completed row ~30dp.
+        assertTrue(TaskUiSizes.MIN_ICON.value >= 20f)
+        assertTrue(TaskUiSizes.STATUS_SLOT.value >= 24f)
+        assertTrue(TaskUiSizes.TOUCH_TARGET.value >= 48f)
+        assertTrue(TaskUiSizes.PILL_HEIGHT.value >= 48f)
+        assertTrue(TaskUiSizes.RING.value >= 34f)
+        // Play glyph inside the slot: 24dp * 0.9 = 21.6dp.
+        assertTrue(TaskUiSizes.STATUS_SLOT.value * 0.9f >= 20f)
+    }
+
+    @Test fun ringCountShrinksOnlyForWideTotals() {
+        assertEquals(11, taskRingCountSp(4, 5))
+        assertEquals(11, taskRingCountSp(0, 9))
+        assertEquals(10, taskRingCountSp(4, 12))
+        assertEquals(10, taskRingCountSp(10, 10))
+        assertEquals(9, taskRingCountSp(40, 100))
+    }
+
+    @Test fun pillLabelCapFitsScreenChrome() {
+        // 360dp phone: cap hits the 200dp ceiling, pill total 261dp.
+        assertEquals(200f, taskPillTextMaxWidth(
+            androidx.compose.ui.unit.Dp(360f)).value, 0.01f)
+        // Narrow screen: label shrinks so margins + chrome still fit.
+        assertEquals(107f, taskPillTextMaxWidth(
+            androidx.compose.ui.unit.Dp(200f)).value, 0.01f)
+        // Tiny screen floors at 100dp rather than going negative.
+        assertEquals(100f, taskPillTextMaxWidth(
+            androidx.compose.ui.unit.Dp(120f)).value, 0.01f)
+    }
+
+    @Test fun noSmallGlyphsOrTargetsLeftInTaskUi() {
+        val source = java.io.File(
+            "src/main/java/com/androidharness/app/ui/chat/components/FloatingTaskPill.kt",
+        ).takeIf { it.isFile }?.readText()
+            ?: java.io.File(
+                "app/src/main/java/com/androidharness/app/ui/chat/components/FloatingTaskPill.kt",
+            ).readText()
+        // No literal icon size under the 20dp floor anywhere in the file.
+        val small = Regex("""Modifier\.size\((\d+)\.dp\)""").findAll(source)
+            .map { it.groupValues[1].toInt() }.filter { it < 20 }.toList()
+        assertEquals(emptyList<Int>(), small)
+        assertTrue(source.contains("heightIn(min = TaskUiSizes.TOUCH_TARGET)"))
+        assertTrue(source.contains("Modifier.size(TaskUiSizes.TOUCH_TARGET)"))
+        assertTrue(source.contains("TaskUiSizes.PILL_HEIGHT.roundToPx()"))
+        // Truncation: pill label, header, completed count, task rows.
+        assertTrue(source.contains("maxLines = 4, overflow = TextOverflow.Ellipsis"))
+        assertEquals(3, Regex("maxLines = 1, overflow = TextOverflow\\.Ellipsis")
+            .findAll(source).count())
+    }
+}

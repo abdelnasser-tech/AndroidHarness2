@@ -444,6 +444,7 @@
     <string name="ui_share_problem_cache">"Kongsi cache bermasalah"</string>
     <string name="ui_share_problem_cache_none">"Kongsi cache bermasalah (tiada)"</string>
     <string name="ui_problem_cache_requests">"Permintaan cache bermasalah AH2"</string>
+    <string name="ui_problem_cache_diagnostics_only">"Diagnostik sahaja: kiraan dan medan identiti cache, tiada kandungan prompt atau mesej."</string>
     <string name="ui_drop_last_tool_result">"Buang hasil alat terakhir"</string>
     <string name="ui_last_completed">" · terakhir selesai"</string>
     <string name="ui_hide_cache_details">"Sembunyikan butiran cache"</string>
@@ -1877,10 +1878,12 @@
     <string name="ui_loop_breaker_fix_binary">"Gunakan maklumat fail atau alat khusus format."</string>
     <string name="ui_loop_breaker_fix_generic">"Tukar alat, argumen atau keadaan sebelum mencuba lagi."</string>
     <string name="ui_huge_context_cold_warning">"Konteks besar (%1$s token): satu cache miss sejuk mengenakan semula semuanya tanpa cache. Compact mengehadkan permintaan seterusnya ~160K; berbaloi sebelum restart atau jeda lama."</string>
+    <string name="ui_huge_context_cold_warning_cost">"Konteks besar (%1$s token): satu cold cache miss mengebil semula semuanya tanpa cache, kira-kira %2$s. Pemadatan mengehadkan permintaan seterusnya kepada kira-kira 160K; berbaloi sebelum mulakan semula atau melahu lama."</string>
     <string name="ui_cost_guard_title">Giliran ini mungkin dihantar sejuk</string>
     <string name="ui_cost_guard_body">Kira-kira %1$s token input akan dicaj tanpa cache: anggaran %2$s sejuk, berbanding %3$s jika cache panas. Memampatkan dahulu mengecilkan awalan sebelum membayar harga penuh.</string>
     <string name="ui_cost_guard_reason_first">Tiada permintaan yang memanaskan cache sembang ini lagi.</string>
     <string name="ui_cost_guard_reason_model">Model berubah sejak permintaan terakhir, cache panas milik model sebelumnya.</string>
+    <string name="ui_cost_guard_reason_provider">Pembekal telah berubah sejak permintaan terakhir, jadi cache panas milik pembekal sebelumnya, walaupun nama model sama.</string>
     <string name="ui_cost_guard_reason_idle">Tiada yang memanaskan cache selama %1$s minit, mungkin telah tamat tempoh.</string>
     <string name="ui_cost_guard_compact_first">Mampatkan dahulu</string>
     <string name="ui_cost_guard_send_anyway">Hantar juga</string>

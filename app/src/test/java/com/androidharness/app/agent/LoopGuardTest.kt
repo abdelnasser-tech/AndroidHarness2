@@ -401,6 +401,64 @@ class LoopGuardTest {
         assertEquals(LoopGuardReason.USELESS_REPEAT, steer.reason)
     }
 
+    @Test fun refusalAndAlreadyLoadedNotesAreUselessNotProgress() {
+        // Device turn: tool_search select:file_history repeated, each
+        // success only saying the tool was already loaded, then the
+        // dedupe loop-guard refusal. Both notes are long and new, so
+        // they used to count as soft progress and reset strikes.
+        val guard = LoopGuard()
+        val loaded = "Loaded tools: file_history\nCall each loaded tool by its exact name. " +
+            "- file_history: already loaded earlier in this conversation; use the schema from that result."
+        val search = { call("tool_search", "{\"query\":\"select:file_history\"}") }
+        val first = round(guard, search(), ok(loaded))
+        assertStage(LoopGuardStage.NONE, first)
+        assertEquals(0, first.epoch)
+        val steer = round(guard, search(), ok(loaded))
+        assertStage(LoopGuardStage.STEER, steer)
+        assertEquals(LoopGuardReason.USELESS_REPEAT, steer.reason)
+
+        val guard2 = LoopGuard()
+        val refusal = "Loop guard: this exact tool_search call has now been requested " +
+            "repeatedly in this turn. It was not re-run. The first result above is " +
+            "unchanged because no mutating call ran in between. Stop repeating it."
+        assertStage(LoopGuardStage.NONE, round(guard2, search(), ok(refusal)))
+        val steer2 = round(guard2, search(), ok(refusal))
+        assertStage(LoopGuardStage.STEER, steer2)
+        assertEquals(LoopGuardReason.USELESS_REPEAT, steer2.reason)
+    }
+
+    @Test fun ignoredBreakerEscalatesAcrossSoftProgressAndTodoFlip() {
+        // Device turn: file_info(pass-diag/counts.py) blocked three
+        // times, interleaved with tool_search successes and todo
+        // updates, escalation wording changing each attempt. Neither
+        // soft progress nor a todo flip may launder the refusals.
+        val guard = LoopGuard()
+        val info = { call("file_info", "{\"path\":\"pass-diag/counts.py\"}") }
+        val blocked = "Loop breaker: this exact file_info call already failed 2 times " +
+            "(the target does not exist), so it was not run again."
+        assertStage(LoopGuardStage.NONE, round(guard, info(), err(blocked)))
+        assertStage(LoopGuardStage.NONE, round(guard, read("other.md"), ok(fileBody)))
+        assertStage(LoopGuardStage.NONE, round(guard, todo("in_progress"),
+            ok("Task list updated (0/1 completed, 1 open).")))
+        val steer = round(guard, info(), err(blocked + " STOP: this is blocked attempt 2."))
+        assertStage(LoopGuardStage.STEER, steer)
+        assertEquals(LoopGuardReason.ERROR_THRASHING, steer.reason)
+        assertStage(LoopGuardStage.ANSWER_ONLY,
+            round(guard, info(), err(blocked + " HARD STOP: ignored 3 times.")))
+        assertStage(LoopGuardStage.STOP,
+            round(guard, info(), err(blocked + " HARD STOP: ignored 4 times.")))
+    }
+
+    @Test fun todoFlipDoesNotClearUselessRepeatCount() {
+        val guard = LoopGuard()
+        assertStage(LoopGuardStage.NONE, round(guard, read("missing.md"), ok("ok")))
+        assertStage(LoopGuardStage.NONE, round(guard, todo("in_progress"),
+            ok("Task list updated (0/1 completed, 1 open).")))
+        val steer = round(guard, read("missing.md"), ok("ok"))
+        assertStage(LoopGuardStage.STEER, steer)
+        assertEquals(LoopGuardReason.USELESS_REPEAT, steer.reason)
+    }
+
     @Test fun pollingWithChangingResultsIsExempt() {
         val guard = LoopGuard()
         val outputs = listOf(

@@ -228,7 +228,7 @@ class RootManager(private val context: Context) {
     ): PrivilegedResult? = withContext(Dispatchers.IO) {
         val svc = service ?: return@withContext null
         // Null means dispatch never happened. A binder failure after dispatch is an uncertain result.
-        try { parsePrivilegedResult(svc.execCancellable(cmd, env, dir, maxBytes, timeoutMs, onProgress)) }
+        try { parsePrivilegedResult(svc.execCancellable(cmd, env, dir, maxBytes, timeoutMs, onProgress), captureCap = maxBytes.coerceIn(1024, 512_000)) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { unavailable("Root connection lost during execution."); PrivilegedResult(-1, false, "", "Root connection lost after dispatch. The command may have run; it was not retried.") }
     }
@@ -255,12 +255,57 @@ class RootManager(private val context: Context) {
     }
 }
 
-internal fun parsePrivilegedResult(raw: String): PrivilegedResult {
-    val parts = raw.split('\n', limit = 3)
-    val body = parts.getOrElse(2) { "" }
+/**
+ * Parses the privileged runner protocol shared by the Shizuku user
+ * service, the compatibility runner and the root service:
+ * `exit=N`, `timeout=N`, an optional `capture=<outTotal>,<errTotal>`
+ * line, then stdout, [HarnessUserService.STDERR_SEPARATOR], stderr.
+ *
+ * The capture line carries each stream's true total char count, so a
+ * capped stream is known-capped even after trailing-newline trimming
+ * pulls the captured text back under the cap — the length heuristic
+ * it replaces claimed an exact total in exactly that case. Totals
+ * above the capture cap mean truncated; callers that know the cap
+ * they requested pass it for an exact decision.
+ *
+ * Older runners (a user-service process surviving an app update)
+ * emit no capture line; those parse with unknown totals and the
+ * caller falls back to the length heuristic.
+ */
+internal fun parsePrivilegedResult(raw: String, captureCap: Int? = null): PrivilegedResult {
+    val lines = raw.split('\n', limit = 4)
+    val timeoutCode = lines.getOrNull(1)?.removePrefix("timeout=")?.toIntOrNull() ?: 0
+    val captureLine = lines.getOrNull(2)?.takeIf { it.startsWith("capture=") }
+    val totals = captureLine?.removePrefix("capture=")?.split(',')
+        ?.map { it.toLongOrNull() }
+    val body = if (captureLine != null) lines.getOrElse(3) { "" }
+        else raw.split('\n', limit = 3).getOrElse(2) { "" }
     val split = body.split(HarnessUserService.STDERR_SEPARATOR, limit = 2)
-    val timeoutCode = parts.getOrNull(1)?.removePrefix("timeout=")?.toIntOrNull() ?: 0
-    return PrivilegedResult(parts[0].removePrefix("exit=").toIntOrNull() ?: -1,
-        timeoutCode != 0, split[0].trimEnd('\n'), split.getOrElse(1) { "" }.trimStart('\n'),
-        idleTimedOut = timeoutCode == 2)
+    val outTotal = totals?.getOrNull(0)
+    val errTotal = totals?.getOrNull(1)
+    return PrivilegedResult(
+        lines[0].removePrefix("exit=").toIntOrNull() ?: -1,
+        timeoutCode != 0,
+        if (split.size > 1) split[0].trimEnd('\n') else split[0],
+        // Exactly one separator newline; stderr's own leading blank
+        // lines are output, not framing.
+        split.getOrElse(1) { "" }.removePrefix("\n"),
+        idleTimedOut = timeoutCode == 2,
+        stdoutTruncated = captureTruncated(outTotal, captureCap, split[0]),
+        stderrTruncated = captureTruncated(errTotal, captureCap, split.getOrElse(1) { "" }),
+        stdoutTotalChars = outTotal,
+        stderrTotalChars = errTotal,
+    )
+}
+
+/**
+ * True when capture dropped output. With a known total and cap this
+ * is exact. Without a cap, a total exceeding the captured text
+ * (plus framing slack) still proves a drop; the gobbler marker
+ * inflates captured text by ~90 chars, hence the slack.
+ */
+internal fun captureTruncated(totalChars: Long?, captureCap: Int?, captured: String): Boolean = when {
+    totalChars == null -> false
+    captureCap != null -> totalChars > captureCap
+    else -> totalChars > captured.length + 128
 }

@@ -369,7 +369,7 @@ private fun ConfigEditor(container: AppContainer, fs: WorkspaceFs, global: Boole
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                     OutlinedTextField(value = text, onValueChange = { text = it; message = null }, modifier = Modifier.fillMaxWidth().weight(1f),
                         enabled = !busy, textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false), label = { Text(stringResource(R.string.config_document)) })
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false), label = { Text(stringResource(R.string.config_document)) })
                     message?.let { Text(it, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.heightIn(max = 130.dp)) }
                     OutlinedButton(onClick = { scope.launch {

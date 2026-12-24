@@ -206,18 +206,24 @@ class UpdateManager(
                 } }
                 check(read > 0 && (total <= 0 || read == total) && (release.apkBytes <= 0 || read == release.apkBytes)) { "Update download was incomplete." }
                 val hash = digest.digest().joinToString("") { "%02x".format(it) }
-                val expected = release.apkSha256 ?: release.checksumUrl
-                    ?.takeIf(UpdateInstallPolicy::trustedAsset)
-                    ?.let { url ->
-                        client.newCall(Request.Builder().url(url).build()).execute().use { r ->
-                            check(r.isSuccessful) { "Update checksum could not be verified." }
-                            parseChecksumSidecar(
-                                requireNotNull(r.body) { "Empty checksum" }.string(),
-                                release.apkName,
-                            )
-                        }
+                // Fail closed: a published sidecar is always fetched and
+                // cross-checked, even when the API digest is present. A
+                // present-but-untrusted/unparsable sidecar, a digest/sidecar
+                // disagreement, or no verification material at all must
+                // never downgrade to an unverified install.
+                val sidecarHex = release.checksumUrl?.let { url ->
+                    require(UpdateInstallPolicy.trustedAsset(url)) { "Update checksum could not be verified." }
+                    client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                        check(r.isSuccessful) { "Update checksum could not be verified." }
+                        val sidecarBody = requireNotNull(r.body) { "Empty checksum" }
+                        check(sidecarBody.contentLength() in -1L..4096L) { "Update checksum could not be verified." }
+                        val text = sidecarBody.string()
+                        check(text.length <= 4096) { "Update checksum could not be verified." }
+                        parseChecksumSidecar(text, release.apkName)
+                            ?: error("Update checksum could not be verified.")
                     }
-                check(expected == null || expected.equals(hash, ignoreCase = true)) { "Update checksum did not match. Download again." }
+                }
+                check(checksumMatches(release.apkSha256, sidecarHex, hash)) { "Update checksum did not match. Download again." }
                 check(partial.renameTo(out)) { "Could not stage the update." }
             }
             out
@@ -330,16 +336,28 @@ class UpdateManager(
                 ?.split('.')?.map { it.toIntOrNull() ?: 0 }
         }
 
-        /** `sha256sum` sidecar line: `<hex>  <asset name>`; name must match. */
-        internal fun parseChecksumSidecar(text: String, apkName: String?): String? =
-            text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
-                ?.let { line ->
-                    val hex = line.substringBefore(' ').takeIf {
-                        it.matches(Regex("[0-9a-fA-F]{64}"))
-                    } ?: return@let null
-                    val named = line.substringAfter(' ', "").trim().removePrefix("*")
-                    if (named.isEmpty() || apkName == null || named == apkName) hex else null
-                }
+        /**
+         * Publish sidecar is exactly one `sha256sum` line:
+         * `<hex>  <asset name>`. A bare hash, extra lines, or a name that
+         * is not the selected asset are all unverifiable, never a pass.
+         */
+        internal fun parseChecksumSidecar(text: String, apkName: String?): String? {
+            if (apkName.isNullOrBlank()) return null
+            val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+            if (lines.size != 1) return null
+            val line = lines.single()
+            val hex = line.substringBefore(' ').takeIf {
+                it.matches(Regex("[0-9a-fA-F]{64}"))
+            } ?: return null
+            val named = line.substringAfter(' ', "").trim().removePrefix("*")
+            return if (named == apkName) hex else null
+        }
+
+        /** Every verification source present must agree; none present fails. */
+        internal fun checksumMatches(apiDigest: String?, sidecarHex: String?, hash: String): Boolean {
+            val sources = listOfNotNull(apiDigest, sidecarHex)
+            return sources.isNotEmpty() && sources.all { it.equals(hash, ignoreCase = true) }
+        }
 
         internal fun releaseVersion(tag: String, name: String): String =
             tag.takeIf { parseParts(it) != null } ?: name
@@ -358,57 +376,72 @@ class UpdateManager(
         }
 
         private fun parseRelease(root: kotlinx.serialization.json.JsonObject, supportedAbis: List<String>): LatestRelease? {
-            val tag = root["tag_name"]?.jsonPrimitive?.content.orEmpty().removePrefix("v")
+            val rawTag = root["tag_name"]?.jsonPrimitive?.content.orEmpty()
+            val tag = rawTag.removePrefix("v")
+            if (tag.isBlank()) return null
             val name = root["name"]?.jsonPrimitive?.content.orEmpty()
             val body = root["body"]?.jsonPrimitive?.content.orEmpty()
-            val url = root["html_url"]?.jsonPrimitive?.content.orEmpty()
-            var apkUrl: String? = null
-            var apkName: String? = null
-            var apkBytes = 0L
-            var apkSha256: String? = null
-            var checksumUrl: String? = null
+            // Canonical release page for this repo/tag; never open an
+            // API-supplied html_url verbatim.
+            val url = "https://github.com/abdelnasser-tech/AndroidHarness2/releases/tag/" + rawTag
+            // Publish job invariant: assets live at
+            // releases/download/v<VERSION>/AndroidHarness2-<VERSION>-arm64-v8a.apk
+            // (+ ".sha256" sidecar). Bind every URL to this tag + asset
+            // name so a mis-published or swapped asset cannot prompt.
+            fun expectedAssetUrl(assetName: String) =
+                "https://github.com/abdelnasser-tech/AndroidHarness2/releases/download/" +
+                    rawTag + "/" + assetName
+            val taggedVersion = Regex("""\d+(?:\.\d+)+-\d+""")
+                .find(releaseVersion(tag, name))?.value
             val assets = root["assets"]?.jsonArray.orEmpty().mapNotNull {
                 runCatching { it.jsonObject }.getOrNull()
             }
-            // Prefer an exact-ABI asset over a generic/first-listed one.
+            val knownAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            // Exact published name first, then exact-ABI, then generic.
             val ranked = assets.sortedByDescending { a ->
-                val lower = a["name"]?.jsonPrimitive?.content.orEmpty().lowercase()
+                val assetName = a["name"]?.jsonPrimitive?.content.orEmpty()
+                val lower = assetName.lowercase()
                 when {
+                    taggedVersion != null &&
+                        assetName.startsWith("AndroidHarness2-" + taggedVersion + "-") &&
+                        supportedAbis.any { lower.contains(it) } -> 3
                     supportedAbis.any { lower.contains(it) } -> 2
-                    listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-                        .none { lower.contains(it) } -> 1
+                    knownAbis.none { lower.contains(it) } -> 1
                     else -> 0
                 }
             }
             for (a in ranked) {
                 val assetName = a["name"]?.jsonPrimitive?.content.orEmpty()
                 val lower = assetName.lowercase()
-                val knownAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
                 val assetAbi = knownAbis.firstOrNull { lower.contains(it) }
                 val supported = assetAbi == null || assetAbi in supportedAbis
-                if (assetName.endsWith(".apk", ignoreCase = true) && supported && apkUrl == null) {
-                    // Publish verification: a versioned asset name must
-                    // match the release tag, else the publish is wrong
-                    // and prompting would install a different build.
-                    val named = Regex("""\d+(?:\.\d+)+-\d+""").find(assetName)?.value
-                    val tagged = Regex("""\d+(?:\.\d+)+-\d+""")
-                        .find(releaseVersion(tag, name))?.value
-                    if (named != null && tagged != null && named != tagged) continue
-                    apkUrl = a["browser_download_url"]?.jsonPrimitive?.content
-                    apkName = assetName
-                    apkBytes = a["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
-                    apkSha256 = a["digest"]?.jsonPrimitive?.content?.removePrefix("sha256:")?.takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
-                }
-            }
-            if (apkName != null) {
-                checksumUrl = assets.firstOrNull {
-                    it["name"]?.jsonPrimitive?.content == "$apkName.sha256"
+                if (!assetName.endsWith(".apk", ignoreCase = true) || !supported) continue
+                // A versioned asset name must match the release tag, else
+                // the publish is wrong and prompting would install a
+                // different build.
+                val namedVersion = Regex("""\d+(?:\.\d+)+-\d+""").find(assetName)?.value
+                if (namedVersion != null && taggedVersion != null && namedVersion != taggedVersion) continue
+                val assetUrl = a["browser_download_url"]?.jsonPrimitive?.content
+                if (assetUrl != expectedAssetUrl(assetName)) continue
+                val digest = a["digest"]?.jsonPrimitive?.content
+                    ?.removePrefix("sha256:")
+                    ?.takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
+                val sidecarName = assetName + ".sha256"
+                val sidecarUrl = assets.firstOrNull {
+                    it["name"]?.jsonPrimitive?.content == sidecarName &&
+                        it["browser_download_url"]?.jsonPrimitive?.content == expectedAssetUrl(sidecarName)
                 }?.get("browser_download_url")?.jsonPrimitive?.content
+                // No digest and no bound sidecar = unverifiable; do not
+                // prompt for an update that cannot be checksum-verified.
+                if (digest == null && sidecarUrl == null) continue
+                return LatestRelease(
+                    tag, name.ifBlank { tag }, body, url, assetUrl, assetName,
+                    a["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L,
+                    digest, sidecarUrl,
+                )
             }
-            if (tag.isBlank()) return null
-            return LatestRelease(tag, name.ifBlank { tag }, body, url, apkUrl, apkName, apkBytes, apkSha256, checksumUrl)
+            return LatestRelease(tag, name.ifBlank { tag }, body, url, null, null, 0L)
         }
-
 
         private val VERSION_CORE_RE = Regex("""\d+(?:\.\d+)+""")
     }

@@ -1576,6 +1576,7 @@ private fun McpServerDialog(
                         label = { Text(stringResource(R.string.settings_mcp_command)) },
                         placeholder = { Text(stringResource(R.string.settings_mcp_command_hint)) },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
@@ -1584,6 +1585,7 @@ private fun McpServerDialog(
                         label = { Text(stringResource(R.string.settings_mcp_arguments)) },
                         placeholder = { Text("-y\n@modelcontextprotocol/server-filesystem /path") },
                         minLines = 2,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
@@ -1591,6 +1593,7 @@ private fun McpServerDialog(
                         onValueChange = { envText = it },
                         label = { Text(stringResource(R.string.settings_mcp_env_vars)) },
                         minLines = 1,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
@@ -1607,6 +1610,7 @@ private fun McpServerDialog(
                         label = { Text(stringResource(R.string.settings_mcp_server_url)) },
                         placeholder = { Text("https://mcp.example.com/mcp") },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     OutlinedTextField(
@@ -1615,6 +1619,7 @@ private fun McpServerDialog(
                         label = { Text(stringResource(R.string.settings_mcp_headers)) },
                         placeholder = { Text("Authorization: Bearer …") },
                         minLines = 1,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(

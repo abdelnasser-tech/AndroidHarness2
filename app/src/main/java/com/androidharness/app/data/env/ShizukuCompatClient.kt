@@ -137,7 +137,13 @@ internal class ShizukuCompatClient private constructor(
                 val hello = withTimeout(10_000) { client.hello.await() }
                 check(hello.protocol == 1 && hello.uid in allowedUids) { "Compatibility runner identity check failed" }
                 val raw = client.request(CompatRequest(0, "exec", command = listOf("/system/bin/id", "-u"), timeoutMs = 3_000))
-                check(raw.startsWith("exit=0\ntimeout=0\n${hello.uid}\n")) { "Compatibility runner execution check failed" }
+                // New runners insert a capture=<totals> header line;
+                // accept the pre-capture framing too.
+                check(raw.startsWith("exit=0\ntimeout=0\n${hello.uid}\n") ||
+                    (raw.startsWith("exit=0\ntimeout=0\ncapture=") &&
+                        "\n${hello.uid}\n" in raw)) {
+                    "Compatibility runner execution check failed"
+                }
                 client.uid = hello.uid
                 client
             } catch (e: Exception) { client.close(); throw e }

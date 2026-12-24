@@ -41,11 +41,22 @@
     <queries>
         <!-- Lets Chat check that a Clock app accepts alarms and timers before handing one over. -->
         <intent><action android:name="android.intent.action.SET_ALARM" /></intent>
-        <!-- intent_handlers tool: discover VIEW/SEND/EDIT handlers for any MIME type. -->
+        <!-- intent_handlers tool: discover handlers by MIME type and by
+             scheme. Both signatures are needed: a browser declaring only
+             VIEW+https (no MIME type) is invisible to a mimeType="*/*"
+             signature, and a player declaring only VIEW+video/* (no
+             scheme) is invisible to a scheme="*" signature. Actions
+             without a signature here stay hidden; the tool says so.
+             No QUERY_ALL_PACKAGES. -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.DEFAULT" />
             <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="*" />
         </intent>
         <intent>
             <action android:name="android.intent.action.SEND" />
@@ -53,7 +64,37 @@
             <data android:mimeType="*/*" />
         </intent>
         <intent>
+            <action android:name="android.intent.action.SEND_MULTIPLE" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
             <action android:name="android.intent.action.EDIT" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.EDIT" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SENDTO" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:scheme="*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT" />
             <category android:name="android.intent.category.DEFAULT" />
             <data android:mimeType="*/*" />
         </intent>

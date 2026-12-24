@@ -137,18 +137,16 @@ class ShellTool(
             if (!res.timedOut && !sigpipeTruncated) exitCodeExplanation(res.exitCode)?.let { sb.append(it).append('\n') }
             val out = res.rawOutput.trimEnd()
             val err = res.rawStderr.trimEnd()
-            // Capture itself is capped at MAX_OUTPUT_CHARS * 2 per
-            // stream (head+tail, middle dropped by the gobbler; SSH
-            // limiter drops the tail), so a captured length at that
-            // cap means the
-            // true total is unknown, not equal to the captured
-            // length. Judge by the pre-trim length: trimEnd can pull
-            // a capped stream back under the threshold. The -1
-            // covers a surrogate pair dropped at the capture cut.
-            val outCaptured = (MAX_OUTPUT_CHARS * 2)
-                .takeIf { res.rawOutput.length >= MAX_OUTPUT_CHARS * 2 - 1 }
-            val errCaptured = (MAX_OUTPUT_CHARS * 2)
-                .takeIf { res.rawStderr.length >= MAX_OUTPUT_CHARS * 2 - 1 }
+            // Capture itself is capped per stream (head+tail, middle
+            // dropped by the gobbler; byte limiters drop the tail),
+            // so a capped stream's true total is not the captured
+            // length. Runners now report truncation + true totals;
+            // the length heuristic remains only for runners that
+            // report neither (an old user-service process).
+            val outCaptured = shellCaptureFloor(
+                res.stdoutTruncated, res.stdoutTotalChars, res.rawOutput.length, MAX_OUTPUT_CHARS * 2)
+            val errCaptured = shellCaptureFloor(
+                res.stderrTruncated, res.stderrTotalChars, res.rawStderr.length, MAX_OUTPUT_CHARS * 2)
             if (out.isNotEmpty()) sb.append("stdout (JSON string): ").append(kotlinx.serialization.json.JsonPrimitive(out.truncated(outCaptured))).append('\n')
             if (err.isNotEmpty()) sb.append("stderr (JSON string): ").append(kotlinx.serialization.json.JsonPrimitive(err.truncated(errCaptured))).append('\n')
             if (out.isEmpty() && err.isEmpty()) sb.append("(no output)")
@@ -202,6 +200,29 @@ internal fun shellSigpipeNote(command: String): String =
             " Scope dumpsys to one service (dumpsys package <pkg>, dumpsys activity activities, " +
                 "dumpsys window windows) — bare/full dumpsys took 48.9s on device."
         else "") + "]"
+
+/**
+ * Floor for a stream's true total when capture dropped output, or
+ * null when nothing was dropped. A reported truncation flag is
+ * authoritative — trailing-newline trimming can pull captured text
+ * far under the cap, which is exactly where the old length
+ * heuristic claimed an exact total. The floor is the true total
+ * when the runner counted chars, else the pre-trim captured length
+ * (the total provably exceeds it). Without a flag, fall back to
+ * captured length at the cap (the -1 covers a surrogate pair
+ * dropped at the capture cut).
+ */
+internal fun shellCaptureFloor(
+    truncated: Boolean,
+    totalChars: Long?,
+    capturedLength: Int,
+    captureCap: Int,
+): Int? = when {
+    truncated -> (totalChars ?: capturedLength.toLong())
+        .coerceIn(1, Int.MAX_VALUE.toLong()).toInt()
+    capturedLength >= captureCap - 1 -> captureCap
+    else -> null
+}
 
 internal fun shellOutputTruncated(
     text: String,

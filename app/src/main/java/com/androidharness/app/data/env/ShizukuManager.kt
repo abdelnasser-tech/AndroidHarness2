@@ -55,6 +55,19 @@ data class PrivilegedResult(
     val output: String,
     val stderr: String = "",
     val idleTimedOut: Boolean = false,
+    /**
+     * Capture accounting from the runner, when it reports it. The
+     * length heuristic this replaces (captured length at the cap)
+     * missed capped streams whose trailing newlines the parser
+     * trimmed back under the threshold, so the shell marker claimed
+     * an exact total for output whose tail was dropped. Totals are
+     * exact char counts where the capture counted chars; byte-capped
+     * routes set only the flags and leave totals null.
+     */
+    val stdoutTruncated: Boolean = false,
+    val stderrTruncated: Boolean = false,
+    val stdoutTotalChars: Long? = null,
+    val stderrTotalChars: Long? = null,
 )
 
 /**
@@ -530,7 +543,7 @@ class ShizukuManager(
                 return@withContext PrivilegedResult(-1, false, "", "Compatibility command failed: ${e.message}")
             }
         }
-        parseResult(raw)
+        parseResult(raw, maxBytes)
     }
 
     /**
@@ -597,22 +610,9 @@ class ShizukuManager(
         } else "Privileged shell: no connected runner; termination cannot be verified."
     }
 
-    private fun parseResult(raw: String): PrivilegedResult {
-        val lines = raw.split('\n', limit = 3)
-        val exit = lines.getOrNull(0)?.removePrefix("exit=")?.toIntOrNull() ?: -1
-        val timeoutCode = lines.getOrNull(1)?.removePrefix("timeout=")?.toIntOrNull() ?: 0
-        val timedOut = timeoutCode != 0
-        val body = lines.getOrNull(2) ?: ""
-        val sep = HarnessUserService.STDERR_SEPARATOR
-        val sepIdx = body.indexOf(sep)
-        return if (sepIdx >= 0) {
-            val stdoutPart = body.substring(0, sepIdx).trimEnd('\n')
-            val stderrPart = body.substring(sepIdx + sep.length).removePrefix("\n")
-            PrivilegedResult(exit, timedOut, stdoutPart, stderrPart, idleTimedOut = timeoutCode == 2)
-        } else {
-            PrivilegedResult(exit, timedOut, body, idleTimedOut = timeoutCode == 2)
-        }
-    }
+    private fun parseResult(raw: String, maxBytes: Int): PrivilegedResult =
+        // The service coerces its capture limit to this range.
+        parsePrivilegedResult(raw, captureCap = maxBytes.coerceIn(1024, 512_000))
 
     /**
      * Deploys (or refreshes) the shell-user toolchain at

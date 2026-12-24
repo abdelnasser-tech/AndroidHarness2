@@ -198,4 +198,33 @@ class ToolFailurePolicyTest {
         assertFalse(blocked.output, "not_found" in blocked.output)
         assertTrue(blocked.output, "list_dir" in blocked.output)
     }
+    @Test fun `unrelated state change does not reset the breaker`() {
+        // Device turn: a root shell inspecting an unrelated backup ran
+        // between file_info(pass-diag/counts.py) repeats and wiped the
+        // count, so the identical missing-file call executed a third
+        // time before the breaker blocked it.
+        val loop = DeterministicToolFailureLoop()
+        val sig = "file_info:{\"path\":\"pass-diag/counts.py\"}"
+        val missing = ToolResult(false, "Path does not exist: pass-diag/counts.py")
+        assertEquals(1, loop.record(sig, missing)?.count)
+        loop.noteStateChange("shell {\"command\":\"ls -lh database.zip\",\"access\":\"root\"}")
+        assertEquals(2, loop.record(sig, missing)?.count)
+        assertNotNull(loop.blocked(sig))
+        // A change that touches the target (restore/write) or its
+        // parent (create_dir) makes a retry legitimate again.
+        loop.noteStateChange("file_restore {\"path\":\"pass-diag/counts.py\"}")
+        assertNull(loop.blocked(sig))
+        loop.record(sig, missing); loop.record(sig, missing)
+        assertNotNull(loop.blocked(sig))
+        loop.noteStateChange("create_dir {\"path\":\"pass-diag\"}")
+        assertNull(loop.blocked(sig))
+        // Non-path failures still clear on any successful change.
+        val unknownSig = "frobnicate:{}"
+        val unknown = ToolResult(false, "Unknown tool: frobnicate")
+        loop.record(unknownSig, unknown); loop.record(unknownSig, unknown)
+        assertNotNull(loop.blocked(unknownSig))
+        loop.noteStateChange("shell {\"command\":\"install plugin\"}")
+        assertNull(loop.blocked(unknownSig))
+    }
+
 }

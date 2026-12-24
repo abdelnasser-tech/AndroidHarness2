@@ -17,10 +17,10 @@ class UpdateManagerTest {
 
     @Test fun `selects highest compatible version including prereleases instead of first entry`() {
         val entries = Json.parseToJsonElement("""[
-          {"tag_name":"v2.9","name":"Older release republished today","assets":[{"name":"app.apk","browser_download_url":"https://github.com/app.apk"}]},
-          {"tag_name":"v3.2","name":"October 31 2026","prerelease":true,"assets":[{"name":"app.apk","browser_download_url":"https://github.com/app.apk"}]},
-          {"tag_name":"v9.0","draft":true,"assets":[{"name":"app.apk","browser_download_url":"https://github.com/app.apk"}]},
-          {"tag_name":"v8.0","assets":[{"name":"app-x86_64.apk","browser_download_url":"https://github.com/app.apk"}]},
+          {"tag_name":"v2.9","name":"Older release republished today","assets":[{"name":"app.apk","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","browser_download_url":"https://github.com/abdelnasser-tech/AndroidHarness2/releases/download/v2.9/app.apk"}]},
+          {"tag_name":"v3.2","name":"October 31 2026","prerelease":true,"assets":[{"name":"app.apk","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","browser_download_url":"https://github.com/abdelnasser-tech/AndroidHarness2/releases/download/v3.2/app.apk"}]},
+          {"tag_name":"v9.0","draft":true,"assets":[{"name":"app.apk","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","browser_download_url":"https://github.com/abdelnasser-tech/AndroidHarness2/releases/download/v9.0/app.apk"}]},
+          {"tag_name":"v8.0","assets":[{"name":"app-x86_64.apk","digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","browser_download_url":"https://github.com/abdelnasser-tech/AndroidHarness2/releases/download/v8.0/app-x86_64.apk"}]},
           {"tag_name":"v7.0","assets":[]}
         ]""").jsonArray
         assertEquals("3.2", UpdateManager.selectRelease(entries, listOf("arm64-v8a"))?.tag)
@@ -85,5 +85,69 @@ class UpdateManagerTest {
         assertNull(UpdateManager.parseChecksumSidecar(
             "$hex  other.apk\n", release.apkName))
         assertNull(UpdateManager.parseChecksumSidecar("not-a-hash  x.apk", release.apkName))
+    }
+
+    @Test fun `unverifiable or unbound assets never prompt`() {
+        val base = "https://github.com/abdelnasser-tech/AndroidHarness2/releases/download"
+        val hex = "c".repeat(64)
+        fun entries(asset: String) = Json.parseToJsonElement(
+            "[{\"tag_name\":\"v4.1-90\",\"name\":\"AndroidHarness 2 4.1-90\"," +
+                "\"html_url\":\"https://evil.example/x\",\"assets\":[" + asset + "]}]",
+        ).jsonArray
+        val apk = "AndroidHarness2-4.1-90-arm64-v8a.apk"
+        assertNull(UpdateManager.selectRelease(entries(
+            "{\"name\":\"" + apk + "\",\"browser_download_url\":\"" + base + "/v4.1-90/" + apk + "\"}",
+        ), listOf("arm64-v8a")))
+        assertNull(UpdateManager.selectRelease(entries(
+            "{\"name\":\"" + apk + "\",\"digest\":\"sha256:" + hex +
+                "\",\"browser_download_url\":\"" + base + "/v4.1-89/" + apk + "\"}",
+        ), listOf("arm64-v8a")))
+        assertNull(UpdateManager.selectRelease(entries(
+            "{\"name\":\"" + apk + "\",\"browser_download_url\":\"" + base + "/v4.1-90/" + apk + "\"}," +
+                "{\"name\":\"" + apk + ".sha256\",\"browser_download_url\":\"" + base + "/v4.1-89/" + apk + ".sha256\"}",
+        ), listOf("arm64-v8a")))
+        val release = UpdateManager.selectRelease(entries(
+            "{\"name\":\"" + apk + "\",\"digest\":\"sha256:" + hex +
+                "\",\"browser_download_url\":\"" + base + "/v4.1-90/" + apk + "\"}",
+        ), listOf("arm64-v8a"))!!
+        assertEquals(apk, release.apkName)
+        assertEquals(hex, release.apkSha256)
+        assertNull(release.checksumUrl)
+        assertEquals(
+            "https://github.com/abdelnasser-tech/AndroidHarness2/releases/tag/v4.1-90",
+            release.htmlUrl,
+        )
+    }
+
+    @Test fun `exact published asset preferred over generic arm64 listed first`() {
+        val base = "https://github.com/abdelnasser-tech/AndroidHarness2/releases/download/v4.1-90"
+        val hex = "d".repeat(64)
+        val entries = Json.parseToJsonElement(
+            "[{\"tag_name\":\"v4.1-90\",\"name\":\"AndroidHarness 2 4.1-90\",\"assets\":[" +
+                "{\"name\":\"generic-arm64-v8a.apk\",\"digest\":\"sha256:" + hex +
+                "\",\"browser_download_url\":\"" + base + "/generic-arm64-v8a.apk\"}," +
+                "{\"name\":\"AndroidHarness2-4.1-90-arm64-v8a.apk\",\"digest\":\"sha256:" + hex +
+                "\",\"browser_download_url\":\"" + base + "/AndroidHarness2-4.1-90-arm64-v8a.apk\"}]}]",
+        ).jsonArray
+        assertEquals(
+            "AndroidHarness2-4.1-90-arm64-v8a.apk",
+            UpdateManager.selectRelease(entries, listOf("arm64-v8a"))?.apkName,
+        )
+    }
+
+    @Test fun `checksum verdict fails closed and cross-checks both sources`() {
+        val hex = "e".repeat(64)
+        val other = "f".repeat(64)
+        assertFalse(UpdateManager.checksumMatches(null, null, hex))
+        assertTrue(UpdateManager.checksumMatches(hex, null, hex))
+        assertTrue(UpdateManager.checksumMatches(null, hex.uppercase(), hex))
+        assertTrue(UpdateManager.checksumMatches(hex, hex, hex))
+        assertFalse(UpdateManager.checksumMatches(hex, other, hex))
+        assertFalse(UpdateManager.checksumMatches(other, hex, hex))
+        assertEquals(hex, UpdateManager.parseChecksumSidecar(hex + " *app.apk\n", "app.apk"))
+        assertNull(UpdateManager.parseChecksumSidecar(hex + "\n", "app.apk"))
+        assertNull(UpdateManager.parseChecksumSidecar(
+            hex + "  app.apk\n" + hex + "  app.apk\n", "app.apk"))
+        assertNull(UpdateManager.parseChecksumSidecar(hex + "  app.apk", null))
     }
 }

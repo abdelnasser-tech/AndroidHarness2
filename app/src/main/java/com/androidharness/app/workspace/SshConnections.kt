@@ -222,23 +222,27 @@ class SshConnections(private val keys: KeyStoreManager) {
                     System.nanoTime() < deadline) {
                     failed(id, "Command produced no output for ${idleLimitMs / 1000}s and was stopped. Check command status before retrying.", true)
                     return@withContext ShellRunResult(-1, true, out.text(), err.text(), ExecutionTier.TERMUX_SSH,
-                        "Remote command outcome is uncertain; do not repeat it automatically.", idleTimedOut = true)
+                        "Remote command outcome is uncertain; do not repeat it automatically.", idleTimedOut = true,
+                        stdoutTruncated = out.truncated, stderrTruncated = err.truncated)
                 }
                 if (System.nanoTime() >= deadline) {
                     failed(id, "Command timed out. Check command status before retrying.", true)
-                    return@withContext ShellRunResult(-1, true, out.text(), err.text(), ExecutionTier.TERMUX_SSH, "Remote command outcome is uncertain; do not repeat it automatically.")
+                    return@withContext ShellRunResult(-1, true, out.text(), err.text(), ExecutionTier.TERMUX_SSH, "Remote command outcome is uncertain; do not repeat it automatically.",
+                        stdoutTruncated = out.truncated, stderrTruncated = err.truncated)
                 }
                 delay(25)
             }
             check(channel.exitStatus >= 0) { "Connection ended without an exit status. Check command status before retrying." }
-            ShellRunResult(channel.exitStatus, false, out.text(), err.text(), ExecutionTier.TERMUX_SSH, "SSH workspace; remote Git identity and credentials")
+            ShellRunResult(channel.exitStatus, false, out.text(), err.text(), ExecutionTier.TERMUX_SSH, "SSH workspace; remote Git identity and credentials",
+                stdoutTruncated = out.truncated, stderrTruncated = err.truncated)
         } catch (e: CancellationException) {
             if (submitted) failed(id, "Command interrupted. Check command status before retrying.", true)
             throw e
         } catch (e: Exception) {
             failed(id, e.message ?: "Connection failed", submitted)
             ShellRunResult(-1, false, out.text(), err.text() + "\n" + e.message, ExecutionTier.TERMUX_SSH,
-                if (submitted) "Remote outcome uncertain. Reconnect and inspect before retrying." else "Reconnect in workspace Connection settings.")
+                if (submitted) "Remote outcome uncertain. Reconnect and inspect before retrying." else "Reconnect in workspace Connection settings.",
+                stdoutTruncated = out.truncated, stderrTruncated = err.truncated)
         } finally { channel?.disconnect() }
     }
 }

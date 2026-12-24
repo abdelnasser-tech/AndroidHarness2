@@ -281,7 +281,8 @@ internal object SideQuestionRunner {
                 else "tracking repeated deterministic failure",
                 loopState.errorClass, suggestedFix = loopState.hint))
         } else if (cleaned.ok) failureLoop.clear(signature)
-        if (!tool.isReadOnly) failureLoop.invalidate()
+        if (!tool.isReadOnly && cleaned.ok) failureLoop.noteStateChange(
+            call.name + " " + call.argumentsJson)
         // Same first-failure recovery guidance as the main guard.
         return withRecoveryHint(cleaned)
     }

@@ -79,6 +79,7 @@ internal fun ProviderHeadersEditor(rows: List<ProviderHeaderDraft>, onChange: (L
                         }
                         OutlinedTextField(value = row.header.name, onValueChange = { update(row.header.copy(name = it)) },
                             label = { Text(stringResource(R.string.settings_headers_name)) }, placeholder = { Text(stringResource(R.string.settings_headers_placeholder_name)) }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false),
                             modifier = Modifier.fillMaxWidth().focusRequester(focus)
                                 .semantics { contentDescription = nameCd })
                         OutlinedTextField(value = row.header.value, onValueChange = { update(row.header.copy(value = it)) },

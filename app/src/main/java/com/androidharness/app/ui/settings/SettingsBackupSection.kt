@@ -103,7 +103,7 @@ internal fun SettingsBackupSection(container: AppContainer) {
                                     else stringResource(R.string.settings_backup_show_password))
                             }
                         },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false), modifier = Modifier.fillMaxWidth())
                     if (exporting) {
                         OutlinedTextField(confirmation, { if (it.length <= BackupEncryption.MAX_PASSWORD_LENGTH) confirmation = it }, label = { Text(stringResource(R.string.settings_backup_confirm_password)) },
                             singleLine = true, enabled = !busy, visualTransformation = if (showConfirmation) VisualTransformation.None else PasswordVisualTransformation(),
@@ -113,7 +113,7 @@ internal fun SettingsBackupSection(container: AppContainer) {
                                         contentDescription = if (showConfirmation) uiContext.getString(R.string.ui_hide_confirmation_password) else uiContext.getString(R.string.ui_show_confirmation_password))
                                 }
                             },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false), modifier = Modifier.fillMaxWidth())
                         Row {
                             Checkbox(includeKeys, { includeKeys = it }, enabled = !busy)
                             Text(stringResource(R.string.settings_backup_include_credentials), modifier = Modifier.padding(top = 12.dp))
@@ -194,7 +194,7 @@ internal fun SettingsRestoreDialogs(container: AppContainer, source: Uri, onResu
                                     else stringResource(R.string.settings_backup_show_password))
                             }
                         },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false), modifier = Modifier.fillMaxWidth())
                     if (busy) ThinLinearProgress(Modifier.fillMaxWidth())
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }

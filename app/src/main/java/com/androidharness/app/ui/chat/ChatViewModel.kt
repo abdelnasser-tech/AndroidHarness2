@@ -2180,6 +2180,8 @@ class ChatViewModel(
                     .providerKeyFor(provider.baseUrl),
                 nowMillis = System.currentTimeMillis(),
                 ackedKeys = ackedCostGuardKeys,
+                providerName = provider.name,
+                historyTokens = s0.estimate?.messagesTokens,
             )
             if (warning != null) {
                 pendingCostRun = PendingCostRun(

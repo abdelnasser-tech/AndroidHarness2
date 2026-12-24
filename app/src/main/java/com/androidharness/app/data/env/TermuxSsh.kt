@@ -66,7 +66,8 @@ internal class FingerprintRepository(private val fingerprint: String) : HostKeyR
 
 internal class LimitedSshOutput(private val limit: Int) : OutputStream() {
     private val bytes = ByteArrayOutputStream()
-    private var truncated = false
+    @Volatile var truncated: Boolean = false
+        private set
     @Volatile var lastWriteAtMs: Long = System.currentTimeMillis()
         private set
     @Synchronized override fun write(b: Int) {
