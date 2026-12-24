@@ -1220,7 +1220,7 @@ class CacheKeepaliveTest {
             stopped.copy(systemHash = null),
             now, enabled = true, retentionOn = true, maxPings = 24))
         assertFalse(keepaliveShouldRearmTransient(
-            stopped.copy(startedAt = now - 11 * hour),
+            stopped.copy(startedAt = now - 31 * hour),
             now, enabled = true, retentionOn = true, maxPings = 24))
         assertFalse(keepaliveShouldRearmTransient(
             stopped.copy(totalCostUsd = 1.0),

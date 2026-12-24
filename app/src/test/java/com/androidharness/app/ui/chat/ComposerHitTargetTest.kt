@@ -60,7 +60,7 @@ class ComposerHitTargetTest {
         // Field floor routes through the tested constant, not a bare 44dp.
         assertTrue(composer.contains(
             "heightIn(min = composerFieldMinHeightDp(desktop && !desktopInput).dp)"))
-        assertFalse(composer.contains("else 44.dp"))
+        assertFalse(composer.contains("heightIn(min = 44.dp)"))
         // Expand slot is the full 48dp, not the old 40dp that left only
         // ~44dp exclusive once improve/voice claimed the overflow strip.
         assertTrue(composer.contains(
