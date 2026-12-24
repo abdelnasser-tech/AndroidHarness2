@@ -114,7 +114,9 @@ object SideQuestion {
      * turn asked for on the shared prefix instead of silently dropping
      * it. Every other captured generation option (thinking, reasoning
      * summary, max output, temperature, custom reasoning) is replayed
-     * unchanged. Idempotent: applying it to already-warm options keeps
+     * unchanged here; GoalJudge caps thinking at Low on top of this,
+     * since a goal check is a routine verdict, not a user answer.
+     * Idempotent: applying it to already-warm options keeps
      * the pinned routing class.
      */
     fun warmOptions(captured: RequestOptions): RequestOptions = captured.copy(

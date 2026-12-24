@@ -53,6 +53,24 @@ class GoalJudgeTest {
         assertEquals(warm, GoalJudge.warmOptions(warm))
     }
 
+    @Test fun `warm check caps thinking at low but never raises it`() {
+        // Routine structured verdict: main-turn thinking level is not
+        // paid for a goal check, and params are not prefix bytes.
+        for (level in listOf(ThinkingLevel.MEDIUM, ThinkingLevel.HIGH, ThinkingLevel.MAX)) {
+            val warm = GoalJudge.warmOptions(RequestOptions(cacheClass = "main", thinking = level))
+            assertEquals(ThinkingLevel.LOW, warm.thinking)
+            assertEquals(warm, GoalJudge.warmOptions(warm))
+        }
+        for (level in listOf(ThinkingLevel.OFF, ThinkingLevel.MINIMAL, ThinkingLevel.LOW)) {
+            val warm = GoalJudge.warmOptions(RequestOptions(cacheClass = "main", thinking = level))
+            assertEquals(level, warm.thinking)
+        }
+        // A user side question is not capped: only the judge is routine.
+        val aside = SideQuestion.warmOptions(
+            RequestOptions(cacheClass = "main", thinking = ThinkingLevel.HIGH))
+        assertEquals(ThinkingLevel.HIGH, aside.thinking)
+    }
+
     @Test fun `only active and blocked goals are checked`() {
         assertTrue(GoalState("g").checking)
         assertTrue(GoalState("g", status = GoalState.Status.BLOCKED).checking)

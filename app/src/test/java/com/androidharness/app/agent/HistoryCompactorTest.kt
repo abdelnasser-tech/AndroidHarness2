@@ -447,15 +447,18 @@ class HistoryCompactorTest {
         assertTrue(instruction.contains("Do not call any tools"))
         assertTrue(instruction.contains("latest retained question"))
         // Routing pinned to the main class, diagnostics class compaction,
-        // retention and generation parameters faithful to the main turn.
+        // retention faithful to the main turn. Thinking is the one
+        // deliberate exception: forced off like the transcript path, so
+        // the routine summary does not pay main-level reasoning (params
+        // are not prefix bytes; keepalive proves the hit survives).
         assertEquals("compaction", seenOptions?.cacheClass)
         assertEquals("code", seenOptions?.cacheRoutingClass)
         assertEquals(true, seenOptions?.metaCacheRetention24h)
-        assertEquals(ThinkingLevel.HIGH, seenOptions?.thinking)
+        assertEquals(ThinkingLevel.OFF, seenOptions?.thinking)
         assertEquals(32_768, seenOptions?.maxOutputTokens)
         assertEquals(0.7, seenOptions?.temperature)
         assertEquals("sid", seenOptions?.cacheKey)
-        assertEquals(false, seenOptions?.forceThinkingOff)
+        assertEquals(true, seenOptions?.forceThinkingOff)
         assertEquals(listOf(HistoryCompactor.Path.WARM to null), paths)
     }
 
