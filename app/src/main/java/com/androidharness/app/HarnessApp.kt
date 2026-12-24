@@ -2,8 +2,6 @@ package com.androidharness.app
 
 import android.app.Application
 import android.content.Context
-import androidx.compose.foundation.ComposeFoundationFlags
-import androidx.compose.foundation.ExperimentalFoundationApi
 import com.androidharness.app.agent.AgentEngine
 import com.androidharness.app.data.ChatBackupManager
 import com.androidharness.app.data.DailyBackupManager
@@ -16,7 +14,6 @@ import com.androidharness.app.workspace.WorkspaceManager
 import com.androidharness.app.data.KeyStoreManager
 import com.androidharness.app.data.ProviderRepository
 import com.androidharness.app.data.SettingsRepository
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference
 
@@ -33,63 +30,11 @@ class HarnessApp : Application() {
     lateinit var container: AppContainer
         private set
 
-    @OptIn(ExperimentalFoundationApi::class)
     override fun onCreate() {
         super.onCreate()
-        // Paused LazyColumn prefetch crashes when chat items change
-        // (LayoutNode.onChildRemoved). The original crash (b/469669851)
-        // was fixed in Compose 1.10.1 / BOM 2026.01.01, but BOM
-        // 2026.08.00 (Compose 1.12, current) has a fresh pausable-prefetch
-        // crash report (b/578128208) with this flag as the workaround, and
-        // 1.13 removes the flag entirely. Recheck when bumping past
-        // BOM 2026.08.00: remove only with a device scroll test of a long
-        // chat, or when the flag disappears upstream.
-        ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled = false
-        // WebView.enableSlowWholeDocumentDraw() is deliberately NOT called
-        // here: only the browser screenshot path needs whole-document
-        // draw, and BrowserController enables it before creating its
-        // WebView. Artifact/preview WebViews never pay for it.
-        // Before any workspace is resolved, so no tool ever sees a filtered shared-storage tree.
-        com.androidharness.app.data.env.StorageGate.install(packageName,
-            granted = { com.androidharness.app.data.env.StorageAccess.isGranted(this) })
-        com.androidharness.app.agent.CachePrefixLogger.init(this)
-        container = AppContainer(this)
-        com.androidharness.app.data.env.StorageGate.installPrivilegedRoute { cwd ->
-            container.deviceAccess.liveTier(cwd).let {
-                it == com.androidharness.app.data.env.ExecutionTier.ROOT || it == com.androidharness.app.data.env.ExecutionTier.PRIVILEGED
-            }
-        }
-        memoryScope.launch { container.settings.ensureRumbleCombo() }
-        // A force stop clears every alarm without telling the app, so set them again on each start.
-        memoryScope.launch { runCatching { container.reminders.rescheduleAll() } }
-        // WorkManager survives reboot; re-anchor after force-stop or time changes.
-        memoryScope.launch { runCatching { container.dailyBackup.reschedule() } }
-        com.androidharness.app.plugins.PluginAutoUpdateScheduler.schedule(this)
-        // Foreground/resume trigger, in addition to the app-start pass and
-        // the hourly worker: a long-lived process that is only resumed
-        // would otherwise wait for the worker. Throttled in the container.
-        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
-            override fun onActivityResumed(activity: android.app.Activity) { container.onForeground() }
-            override fun onActivityCreated(activity: android.app.Activity, state: android.os.Bundle?) = Unit
-            override fun onActivityStarted(activity: android.app.Activity) = Unit
-            override fun onActivityPaused(activity: android.app.Activity) = Unit
-            override fun onActivityStopped(activity: android.app.Activity) = Unit
-            override fun onActivitySaveInstanceState(activity: android.app.Activity, state: android.os.Bundle) = Unit
-            override fun onActivityDestroyed(activity: android.app.Activity) = Unit
-        })
-        // Provider model auto-refresh: schedule the periodic pass from the
-        // saved toggle/interval, and refresh stale catalogs shortly after
-        // start, away from the first screen's work. Silent either way.
-        memoryScope.launch {
-            runCatching {
-                val saved = container.settings.settings.first()
-                com.androidharness.app.data.ModelAutoRefreshScheduler.schedule(
-                    this@HarnessApp, saved.modelAutoRefreshEnabled, saved.modelAutoRefreshIntervalHours,
-                )
-            }
-            kotlinx.coroutines.delay(20_000)
-            runCatching { container.providers.refreshAllStaleCatalogs() }
-        }
+        // Startup wiring delegates to runStartup in AppStartup.kt;
+        // statement order there is identical to the inline version.
+        runStartup(memoryScope) { container = it }
     }
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
