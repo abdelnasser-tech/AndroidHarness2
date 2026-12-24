@@ -127,6 +127,7 @@ class ToolRegistry(private val tools: List<Tool>) {
             automations: AutomationToolHost? = null,
             plugins: com.androidharness.app.plugins.PluginManager? = null,
             capabilityReport: suspend (String?, com.androidharness.app.workspace.WorkspaceFs?) -> String = { _, _ -> "" },
+            appContext: android.content.Context? = null,
         ): ToolRegistry {
             val baseTools = mutableListOf<Tool>(
                 ListDirTool(),
@@ -143,6 +144,8 @@ class ToolRegistry(private val tools: List<Tool>) {
                 EnvStatusTool(shizuku, linuxEnv, shellRouter, capabilityReport),
                 DoctorTool(linuxEnv, shizuku, shellRouter, httpClient),
                 ReadLogcatTool(shizuku, router = shellRouter),
+                // PackageManager intent/MIME handler query; replaces dumpsys scraping.
+                *(if (appContext != null) arrayOf(IntentHandlersTool(appContext)) else emptyArray()),
                 PkgInstallTool(linuxEnv),
                 AndroidSdkInstallTool(linuxEnv),
                 PkgSearchTool(linuxEnv),

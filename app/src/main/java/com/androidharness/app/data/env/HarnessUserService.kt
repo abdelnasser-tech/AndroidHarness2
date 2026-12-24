@@ -468,8 +468,10 @@ class HarnessUserService() : IHarnessService.Stub() {
                 it.lastOutputAt.set(System.currentTimeMillis())
             }
         }
-        val out = Thread { gobbleStream(process.inputStream, stdout, limit, onText(0)) }
-        val err = Thread { gobbleStream(process.errorStream, stderr, limit, onText(1)) }
+        val outState = GobbleState()
+        val errState = GobbleState()
+        val out = Thread { gobbleStream(process.inputStream, stdout, limit, onText(0), outState) }
+        val err = Thread { gobbleStream(process.errorStream, stderr, limit, onText(1), errState) }
         listOf(out, err).forEach { it.isDaemon = true; it.start() }
 
         val startedAt = System.currentTimeMillis()
@@ -518,8 +520,7 @@ class HarnessUserService() : IHarnessService.Stub() {
         }
         reapZombies()
 
-        out.join(300)
-        err.join(300)
+        joinGobblers(listOf(out to outState, err to errState))
         reapZombies()
 
         return buildString {

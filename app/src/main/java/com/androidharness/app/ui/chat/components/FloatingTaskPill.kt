@@ -603,19 +603,22 @@ private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, c
             .padding(horizontal = 10.dp, vertical = 6.dp)
             .semantics(mergeDescendants = true) { stateDescription = status },
     ) {
-        Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+        // 24dp status slot: the in-progress play glyph was 0.45*18dp
+        // (~8dp) beside bodySmall text and read as a speck on device.
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
             AnimatedContent(todo.status, label = "Task status", transitionSpec = {
                 (scaleIn(expressiveSpatialSpec(), initialScale = .3f) + fadeIn(expressiveEffectsSpec())) togetherWith
                     (scaleOut(tween(120), targetScale = .5f) + fadeOut(tween(100)))
             }) { state ->
                 when (state) {
-                    TodoItem.Status.COMPLETED -> Box(Modifier.size(18.dp).background(success, CircleShape), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.Check, null, Modifier.size(12.dp), tint = scheme.surface)
+                    TodoItem.Status.COMPLETED -> Box(Modifier.size(24.dp).background(success, CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tint = scheme.surface)
                     }
-                    TodoItem.Status.IN_PROGRESS -> MorphingStatusBadge(WorkState.Running, Icons.Outlined.PlayArrow, size = 18.dp, showOutcome = false)
-                    TodoItem.Status.PENDING -> Box(Modifier.size(18.dp).border(1.5.dp, scheme.outlineVariant, CircleShape))
-                    TodoItem.Status.BLOCKED -> Icon(Icons.Outlined.Block, null, Modifier.size(16.dp), tint = scheme.tertiary)
-                    TodoItem.Status.DEFERRED -> Icon(Icons.Outlined.Pause, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
+                    // Play glyph = 24dp * 0.9 = 21.6dp, matching text height.
+                    TodoItem.Status.IN_PROGRESS -> MorphingStatusBadge(WorkState.Running, Icons.Outlined.PlayArrow, size = 24.dp, showOutcome = false, iconFraction = 0.9f)
+                    TodoItem.Status.PENDING -> Box(Modifier.size(24.dp).border(1.5.dp, scheme.outlineVariant, CircleShape))
+                    TodoItem.Status.BLOCKED -> Icon(Icons.Outlined.Block, null, Modifier.size(22.dp), tint = scheme.tertiary)
+                    TodoItem.Status.DEFERRED -> Icon(Icons.Outlined.Pause, null, Modifier.size(22.dp), tint = scheme.onSurfaceVariant)
                 }
             }
         }

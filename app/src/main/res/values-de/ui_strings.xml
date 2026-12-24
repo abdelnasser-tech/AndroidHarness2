@@ -438,6 +438,12 @@
     <string name="ui_cache_partial">"Teilweiser Cache-Treffer"</string>
     <string name="ui_pending_tool_schemas">"%1$s Tool-Schema-Änderungen warten auf Übernahme bei der nächsten Komprimierung: %2$s"</string>
     <string name="ui_adopt_at_compact">"Bei Komprimierung übernehmen"</string>
+    <string name="ui_copy_problem_cache">"Problem-Cache kopieren"</string>
+    <string name="ui_copied_problem_cache">"Problem-Cache kopiert"</string>
+    <string name="ui_copy_problem_cache_none">"Problem-Cache kopieren (keine)"</string>
+    <string name="ui_share_problem_cache">"Problem-Cache teilen"</string>
+    <string name="ui_share_problem_cache_none">"Problem-Cache teilen (keine)"</string>
+    <string name="ui_problem_cache_requests">"AH2-Problem-Cache-Anfragen"</string>
     <string name="ui_drop_last_tool_result">"Letztes Werkzeugergebnis entfernen"</string>
     <string name="ui_last_completed">" · zuletzt abgeschlossen"</string>
     <string name="ui_hide_cache_details">"Cache-Details ausblenden"</string>

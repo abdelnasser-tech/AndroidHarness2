@@ -4,6 +4,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 
@@ -54,5 +55,35 @@ class UpdateManagerTest {
     @Test
     fun `patch-level bumps are detected`() {
         assertTrue(UpdateManager.isNewer("Alpha-v0.31", "Alpha-v0.3"))
+    }
+
+    @Test fun `dash build scheme prompts for published release`() {
+        // Regression: 4.1-88 parsed as 4.1, equal to 4.1-87, never prompted.
+        assertTrue(UpdateManager.isNewer("v4.1-88", "4.1-87"))
+        assertFalse(UpdateManager.isNewer("v4.1-87", "4.1-87"))
+        assertFalse(UpdateManager.isNewer("v4.1-86", "4.1-87"))
+        assertTrue(UpdateManager.isNewer("v4.2-1", "4.1-99"))
+        // Suffix words and build dates are not dash builds.
+        assertFalse(UpdateManager.isNewer("0.3-alpha", "0.3"))
+        assertTrue(UpdateManager.isNewer("3.2 (build 2026-10-31)", "3.1"))
+    }
+
+    @Test fun `published release asset verified against tag and sidecar`() {
+        val hex = "a".repeat(64)
+        val entries = Json.parseToJsonElement("""[
+          {"tag_name":"v4.1-88","name":"AndroidHarness 2 4.1-88","assets":[
+            {"name":"AndroidHarness2-4.1-87-arm64-v8a.apk","browser_download_url":"https://github.com/x/old.apk"},
+            {"name":"AndroidHarness2-4.1-88-arm64-v8a.apk","size":123,"browser_download_url":"https://github.com/abdelnasser-tech/AndroidHarness2/releases/download/v4.1-88/AndroidHarness2-4.1-88-arm64-v8a.apk"},
+            {"name":"AndroidHarness2-4.1-88-arm64-v8a.apk.sha256","browser_download_url":"https://github.com/abdelnasser-tech/AndroidHarness2/releases/download/v4.1-88/AndroidHarness2-4.1-88-arm64-v8a.apk.sha256"}
+          ]}
+        ]""").jsonArray
+        val release = UpdateManager.selectRelease(entries, listOf("arm64-v8a"))!!
+        assertEquals("AndroidHarness2-4.1-88-arm64-v8a.apk", release.apkName)
+        assertTrue(release.checksumUrl!!.endsWith(".apk.sha256"))
+        assertEquals(hex, UpdateManager.parseChecksumSidecar(
+            "$hex  AndroidHarness2-4.1-88-arm64-v8a.apk\n", release.apkName))
+        assertNull(UpdateManager.parseChecksumSidecar(
+            "$hex  other.apk\n", release.apkName))
+        assertNull(UpdateManager.parseChecksumSidecar("not-a-hash  x.apk", release.apkName))
     }
 }

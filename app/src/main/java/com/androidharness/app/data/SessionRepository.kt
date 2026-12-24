@@ -67,9 +67,27 @@ internal fun lastDroppableToolResult(messages: List<ChatMessage>): ChatMessage? 
             (it.text != DROPPED_TOOL_RESULT_TEXT || it.images.isNotEmpty())
     }
 
+private const val STORAGE_CLAMP_MARKER = "\n[truncated for storage safety]"
+
+/**
+ * Storage cap, idempotent and code-point-safe. Idempotence is a
+ * cache invariant: the guard clamps before commit, persistence
+ * clamps again on save, and hygiene clamps DB text on reload — all
+ * three must yield identical bytes or the reloaded history differs
+ * from what the model already saw. The surrogate back-off alone
+ * broke that (re-clamping head+marker kept the marker's newline),
+ * so an already-clamped value passes through unchanged.
+ */
 internal fun clampForStorage(s: String, max: Int = MAX_PERSISTED_FIELD_CHARS): String =
-    if (s.length <= max) s
-    else s.substring(0, max) + "\n[truncated for storage safety]"
+    when {
+        s.length <= max -> s
+        s.endsWith(STORAGE_CLAMP_MARKER) &&
+            s.length - STORAGE_CLAMP_MARKER.length <= max -> s
+        else -> s.substring(
+            0,
+            com.androidharness.app.core.ToolOutputText.safeHeadEnd(s, max),
+        ) + STORAGE_CLAMP_MARKER
+    }
 
 /**
  * First message of the retained tail a compaction freezes, by id.

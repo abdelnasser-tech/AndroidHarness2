@@ -43,6 +43,17 @@ class TermuxSshTest {
         assertEquals("hello", exact.text())
     }
 
+    @Test fun `output limit drops incomplete utf8 tail instead of replacement char`() {
+        // 4-byte emoji split by the byte cap: no U+FFFD in the result.
+        val split = LimitedSshOutput(6)
+        split.write(("hello" + "\uD83D\uDE42" + "world").toByteArray(Charsets.UTF_8))
+        assertEquals("hello\n[output truncated]", split.text())
+        // Complete multi-byte tail at the cap is kept whole.
+        val whole = LimitedSshOutput(9)
+        whole.write(("hello" + "\uD83D\uDE42" + "world").toByteArray(Charsets.UTF_8))
+        assertEquals("hello\uD83D\uDE42\n[output truncated]", whole.text())
+    }
+
     @Test fun `invalid connection details cannot be enabled`() {
         val config = TermuxSshConfig(true, "u0_a123", 8022, "password", sshFingerprint(byteArrayOf(1)))
         config.validate()

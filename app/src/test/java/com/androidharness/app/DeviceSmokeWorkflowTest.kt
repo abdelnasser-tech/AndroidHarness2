@@ -144,4 +144,43 @@ class DeviceSmokeWorkflowTest {
             assertTrue(name, workflow.contains("runner.temp }}/$name"))
         }
     }
+
+    @Test
+    fun dispatchReadinessBootFallbackAndFailFast() {
+        // Boot failure falls back too, not just install failure:
+        // auto mode retries API 34 when 35 installs but won't boot,
+        // preserving the 35 log; explicit choice keeps its failure.
+        assertTrue(workflow.contains("try_boot()"))
+        assertTrue(workflow.contains("installed but did not boot"))
+        assertTrue(workflow.contains("emulator-api35.log"))
+        assertTrue(
+            workflow.contains(
+                "runner.temp }}/emulator-api35.log",
+            ),
+        )
+        // KVM absence fails in seconds, not after image installs:
+        // -accel on cannot boot without it.
+        assertTrue(workflow.contains("/dev/kvm missing"))
+        // Booted image is verified (API + ABI), not just printed,
+        // and device state is deterministic for instrumentation.
+        assertTrue(workflow.contains("Expected API"))
+        assertTrue(workflow.contains("Expected x86_64 ABI"))
+        assertTrue(workflow.contains("window_animation_scale"))
+        assertTrue(workflow.contains("-memory 4096"))
+        // A manual dispatch queues behind the nightly instead of
+        // cancelling it mid-boot and losing its diagnostics.
+        assertTrue(workflow.contains("cancel-in-progress: false"))
+        assertFalse(workflow.contains("cancel-in-progress: true"))
+        // Every step is time-bounded inside the job cap, including
+        // checkout/setup and the emulator stop.
+        assertTrue(
+            Regex("timeout-minutes:").findAll(workflow).count() >= 13,
+        )
+        assertTrue(workflow.contains("timeout 30"))
+        assertTrue(workflow.contains("timeout 120"))
+        // Summary + placeholder logs: first dispatch outcome is
+        // readable without downloading the artifact.
+        assertTrue(workflow.contains("GITHUB_STEP_SUMMARY"))
+        assertTrue(workflow.contains("not captured"))
+    }
 }

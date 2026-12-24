@@ -23,11 +23,24 @@ internal object ToolOutputSpill {
 
     fun isExempt(toolName: String): Boolean = toolName in EXEMPT
 
-    /** Workspace-relative spill path for a tool call, filesystem-safe. */
-    fun spillPath(callId: String): String {
+    /**
+     * Workspace-relative spill path for a tool call, filesystem-safe.
+     *
+     * The content hash is load-bearing: call ids are recycled across
+     * chats and providers (call_0, call_1, …) and sanitizing folds
+     * distinct ids together, so an id-only path let a later spill in
+     * the same workspace overwrite an earlier one — the notice
+     * frozen in history then retrieved a different call's output.
+     * Same id + same bytes keeps the same path, so a rewrite is
+     * idempotent; different bytes never collide.
+     */
+    fun spillPath(callId: String, output: String): String {
         val safe = callId.map { if (it.isLetterOrDigit() || it == '-' || it == '_') it else '_' }
-            .joinToString("").take(80).ifBlank { "output" }
-        return ".harness/tool-output/$safe.txt"
+            .joinToString("").take(48).ifBlank { "output" }
+        val hash = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(output.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }.take(16)
+        return ".harness/tool-output/$safe-$hash.txt"
     }
 
     /**
@@ -40,14 +53,23 @@ internal object ToolOutputSpill {
         // Image envelopes are structured JSON the harness parses back.
         if ("\"image_attached\"" in output) return output
         val path = runCatching { spill(output) }.getOrNull() ?: return output
-        val omitted = output.length - HEAD_CHARS - TAIL_CHARS
+        // Cut on code-point boundaries: a lone surrogate at either
+        // cut serializes differently per provider/wire, so the
+        // committed bytes would not replay identically. Omitted
+        // count is recomputed from the actual cuts, not the nominal
+        // head/tail sizes.
+        val headEnd = com.androidharness.app.core.ToolOutputText
+            .safeHeadEnd(output, HEAD_CHARS)
+        val tailStart = com.androidharness.app.core.ToolOutputText
+            .safeTailStart(output, output.length - TAIL_CHARS)
+        val omitted = tailStart - headEnd
         return buildString {
-            append(output, 0, HEAD_CHARS)
+            append(output, 0, headEnd)
             append("\n[tool output capped for context: $omitted of ${output.length} chars omitted here. ")
             append("Full output saved to $path. Retrieve the omitted middle with ")
             append("read_file path=\"$path\" offset/limit (line paging), or shell grep/sed on that path. ")
             append("Do not rerun the tool just to see the middle.]\n")
-            append(output, output.length - TAIL_CHARS, output.length)
+            append(output, tailStart, output.length)
         }
     }
 }

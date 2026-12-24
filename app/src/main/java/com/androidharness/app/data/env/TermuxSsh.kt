@@ -80,6 +80,43 @@ internal class LimitedSshOutput(private val limit: Int) : OutputStream() {
         if (count < len) truncated = true
     }
     @Synchronized fun size(): Int = bytes.size()
-    @Synchronized fun text() = bytes.toString("UTF-8") + if (truncated) "\n[output truncated]" else ""
+    @Synchronized fun text(): String {
+        // The byte cap can split a multi-byte UTF-8 sequence;
+        // decoding that tail yields U+FFFD, whose re-encoding is
+        // not the bytes captured and normalizes differently per
+        // wire. Drop an incomplete trailing sequence instead, the
+        // byte-level twin of the surrogate-safe char cuts. Genuinely
+        // invalid bytes mid-stream still decode with replacement,
+        // exactly once, at capture time.
+        var raw = bytes.toByteArray()
+        if (truncated && raw.isNotEmpty()) {
+            // Walk back over trailing continuation bytes to the lead
+            // byte; if the sequence it announces extends past the
+            // cap, drop the partial sequence. Complete or genuinely
+            // invalid tails are left for the decoder as-is.
+            var i = raw.size - 1
+            var continuations = 0
+            while (i >= 0 && continuations < 3 &&
+                (raw[i].toInt() and 0xC0) == 0x80
+            ) {
+                i--
+                continuations++
+            }
+            if (i >= 0) {
+                val lead = raw[i].toInt() and 0xFF
+                val expected = when {
+                    lead >= 0xF0 -> 4
+                    lead >= 0xE0 -> 3
+                    lead >= 0xC0 -> 2
+                    else -> 1
+                }
+                if (expected > 1 && raw.size - i < expected) {
+                    raw = raw.copyOf(i)
+                }
+            }
+        }
+        return String(raw, Charsets.UTF_8) +
+            if (truncated) "\n[output truncated]" else ""
+    }
 }
 

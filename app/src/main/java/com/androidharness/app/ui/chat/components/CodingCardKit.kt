@@ -148,7 +148,8 @@ internal fun MorphingStatusBadge(
     modifier: Modifier = Modifier,
     size: Dp = 38.dp,
     showOutcome: Boolean = true,
-) = MorphingStatusBadge(state, rememberVectorPainter(icon), modifier, size, showOutcome)
+    iconFraction: Float = 0.45f,
+) = MorphingStatusBadge(state, rememberVectorPainter(icon), modifier, size, showOutcome, iconFraction)
 
 /**
  * Icon on a Material shape that morphs with [state]. Running spins and breathes;
@@ -162,6 +163,7 @@ internal fun MorphingStatusBadge(
     modifier: Modifier = Modifier,
     size: Dp = 38.dp,
     showOutcome: Boolean = true,
+    iconFraction: Float = 0.45f,
 ) {
     var from by remember { mutableStateOf(polygonFor(state)) }
     var to by remember { mutableStateOf(polygonFor(state)) }
@@ -208,7 +210,7 @@ internal fun MorphingStatusBadge(
                     }
                 },
         )
-        Icon(painter, contentDescription = null, tint = content, modifier = Modifier.size(size * 0.45f))
+        Icon(painter, contentDescription = null, tint = content, modifier = Modifier.size(size * iconFraction))
         if (showOutcome && (state == WorkState.Done || state == WorkState.Failed)) {
             val pip = remember(state) { Animatable(0f) }
             LaunchedEffect(state) { pip.animateTo(1f, bouncySpec()) }

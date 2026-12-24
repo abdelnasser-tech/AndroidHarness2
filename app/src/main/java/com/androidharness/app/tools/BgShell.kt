@@ -97,6 +97,7 @@ class BgListTool(
         "scope" to Schema.string("chat (default), workspace, or all. Older jobs without chat ownership are shown only in workspace/all."),
         "id" to Schema.integer("Only this background process id."),
         "wait_seconds" to Schema.integer("Block up to this many seconds (0-300, default 0) until the job finishes. Returns early on exit."),
+        "log_tail_chars" to Schema.integer("Log tail chars per job (default 4000, max 20000). Raise instead of re-running when the tail was cut."),
     ))
     override val isReadOnly = true
 
@@ -164,7 +165,7 @@ class BgListTool(
                     e.ownerSessionId == ctx.sessionId -> "this chat"
                     else -> "another chat (${e.ownerSessionId})"
                 }).append('\n')
-                val log = store.tail(e, 800)
+                val log = store.tail(e, (args["log_tail_chars"]?.jsonPrimitive?.intOrNull ?: 4000).coerceIn(200, 20_000))
                 if (log.isNotBlank()) sb.append(log.trimEnd()).append('\n')
             }
             ToolResult(true, sb.toString().trimEnd())

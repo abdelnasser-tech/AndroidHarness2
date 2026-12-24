@@ -438,6 +438,12 @@
     <string name="ui_cache_partial">"Bahagyang cache hit"</string>
     <string name="ui_pending_tool_schemas">"%1$s pagbabago sa tool schema ang naghihintay na ma-adopt sa susunod na compact: %2$s"</string>
     <string name="ui_adopt_at_compact">"I-adopt sa compact"</string>
+    <string name="ui_copy_problem_cache">"Kopyahin ang problem cache"</string>
+    <string name="ui_copied_problem_cache">"Nakopya ang problem cache"</string>
+    <string name="ui_copy_problem_cache_none">"Kopyahin ang problem cache (wala)"</string>
+    <string name="ui_share_problem_cache">"Ibahagi ang problem cache"</string>
+    <string name="ui_share_problem_cache_none">"Ibahagi ang problem cache (wala)"</string>
+    <string name="ui_problem_cache_requests">"Mga problemang cache request ng AH2"</string>
     <string name="ui_drop_last_tool_result">"Alisin ang huling resulta ng kasangkapan"</string>
     <string name="ui_last_completed">" · huling natapos"</string>
     <string name="ui_hide_cache_details">"Itago ang mga detalye ng cache"</string>

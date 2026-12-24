@@ -2,6 +2,7 @@ package com.androidharness.app
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -136,6 +137,25 @@ class DependencyPinsTest {
         // PR/release builds stayed green.
         assertTrue(workflow.contains(":app:assembleDebugAndroidTest"))
         assertTrue(contributing.contains(":app:assembleDebugAndroidTest"))
+        // Mirrors device-smoke's emulator ABI, in its own invocation:
+        // ciTestAbi refuses release packaging, so it must not share
+        // the assembleUnsignedRelease step.
+        assertTrue(workflow.contains("-Pah2.ciTestAbi=x86_64"))
+        assertTrue(contributing.contains("-Pah2.ciTestAbi=x86_64"))
+        val androidTestStep = workflow.substringAfter(
+            "Generate verification metadata (androidTest")
+            .substringBefore("Generate verification metadata (play")
+        assertFalse(androidTestStep.contains("assembleUnsignedRelease"))
+        // Check step proves androidTest artifacts actually landed in
+        // the metadata, and stale pre-androidTest artifacts are
+        // called out as regenerate-don't-commit.
+        assertTrue(
+            workflow.contains(
+                "grep \"androidx.test\" gradle/verification-metadata.xml",
+            ),
+        )
+        assertTrue(contributing.contains("is stale"))
+        assertTrue(contributing.contains("Device smoke tests (emulator)"))
     }
 
     @Test

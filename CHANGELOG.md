@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-90 (versionCode 130)
+
+- Round 7 (10 builders, from exit-141 device row): SIGPIPE 141 with captured stdout from an early-closing pipe (head/grep -m) is truncated success, not failure — loop breaker never counts it, scoped-dumpsys guidance included; shell capture and output caps keep head+tail with true-total markers, loud timeout clamp, bg_list log tail size; new read-only intent_handlers tool answers VIEW/MIME handler questions via PackageManager instead of dumpsys scraping; plain exit-code explanations (126/127/130/137/141) in shell and git output; truncation replay determinism (surrogate-safe cuts at every layer, spill-before-clamp, content-addressed spill paths, capture-capped totals stated as floors, gobbler drain instead of fixed join); dependency-pins androidTest verification mirrors device-smoke ABI; in-app update check parses dash build numbers (4.1-90 > 4.1-89) and verifies release asset name/ABI/sha256 sidecar; device-smoke boot-failure API fallback, KVM fail-fast, booted-image verification; cache panel Share sends byte-identical problem-cache export to Copy, localized in all locales; loop-breaker card accessibility (live region, 48dp targets, per-error-class fixes, no retry after denial).
+- Task list in-progress play icon enlarged to 21.6dp glyph in a 24dp status slot (was ~8dp), other status icons matched.
+
 ## 4.1-89 (versionCode 129)
 
 - Round 6 (10 builders, from 586k cold device row): system sections append-only on rebuild/restart/fold (new section no longer busts whole prefix); frozen-snapshot attribution names exact changed inputs incl. volatile origin; keepalive arms after any turn that warmed prefix (not only completed) synchronously; tool set/order preserved at plain fold, full adoption only at cold points; truncated tool-result replay key occurrence-free (no dump resurrection after compaction slicing); huge-context (>=400k) cold-miss cost warning; adoption problem-line collapse; R8 mapping sanity verification; secret fields use password keyboard/autocorrect-off so IME/Samsung Pass don't learn keys; turn cost guard warns before likely-cold send >$0.02 with Compact first.

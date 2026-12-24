@@ -29,6 +29,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Share
+import com.androidharness.app.ui.common.shareText
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
@@ -1288,6 +1290,20 @@ internal fun problemCacheCopyText(
 }
 
 /**
+ * One-tap export payload shared by Copy and Share so both actions
+ * send byte-identical problem-request text. Null when healthy, so
+ * both actions stay disabled instead of exporting an empty header.
+ * Share goes through the common shareText helper, which falls back
+ * to a shared .txt file past the clipboard/intent size cap rather
+ * than truncating diagnostics silently.
+ */
+internal fun problemCacheExportText(
+    rows: List<UsageEventEntity>,
+    costLabel: String? = null,
+    savingsLabel: String? = null,
+): String? = problemCacheCopyText(rows, costLabel, savingsLabel)
+
+/**
  * Compact healthy-row numbers: denominator, percent, uncached/write
  * split and appended count in one line, no explanation paragraph.
  */
@@ -1699,49 +1715,85 @@ internal fun CacheUsageFooter(
                             Text(uiContext.getString(R.string.ui_adopt_at_compact))
                         }
                     }
-                    // One tap copies every problem request in full.
-                    // It sits above the request rows, inside the
-                    // expanded panel scroll area, so it is reachable
-                    // without scrolling past healthy groups and never
-                    // hides under the system bars. Disabled with a
-                    // clear empty label when nothing went wrong.
-                    OutlinedButton(
-                        onClick = {
-                            problemCacheCopyText(
-                                rows,
-                                costLabel = total?.let {
-                                    "est. ${cacheMoney(it)}" +
-                                        if (totals.unknownCostRows > 0)
-                                            " + ${totals.unknownCostRows} unpriced requests" else ""
-                                },
-                                savingsLabel = savings?.takeIf { it > 0 }
-                                    ?.let {
-                                        "est. ${cacheMoney(it)}" +
-                                            if (totals.unknownSavingsRows > 0)
-                                                " + ${totals.unknownSavingsRows} unpriced requests" else ""
-                                    },
-                            )?.let { text ->
-                                clipboard.setText(AnnotatedString(text))
-                                copiedProblemCache = true
-                            }
-                        },
-                        enabled = hasProblems,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) {
-                        Icon(
-                            if (copiedProblemCache && hasProblems) Icons.Filled.Check
-                            else Icons.Filled.ContentCopy,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            when {
-                                !hasProblems -> "Copy problem cache text (none)"
-                                copiedProblemCache -> "Copied problem cache text"
-                                else -> "Copy problem cache text"
+                    // One tap copies or shares every problem request
+                    // in full, byte-identical payload either way.
+                    // Above the request rows, inside the expanded
+                    // panel scroll area, reachable without scrolling
+                    // past healthy groups. Disabled with a clear
+                    // empty label when nothing went wrong.
+                    val exportText = {
+                        problemCacheExportText(
+                            rows,
+                            costLabel = total?.let {
+                                "est. ${cacheMoney(it)}" +
+                                    if (totals.unknownCostRows > 0)
+                                        " + ${totals.unknownCostRows} unpriced requests" else ""
                             },
+                            savingsLabel = savings?.takeIf { it > 0 }
+                                ?.let {
+                                    "est. ${cacheMoney(it)}" +
+                                        if (totals.unknownSavingsRows > 0)
+                                            " + ${totals.unknownSavingsRows} unpriced requests" else ""
+                                },
                         )
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                exportText()?.let { text ->
+                                    clipboard.setText(AnnotatedString(text))
+                                    copiedProblemCache = true
+                                }
+                            },
+                            enabled = hasProblems,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Icon(
+                                if (copiedProblemCache && hasProblems) Icons.Filled.Check
+                                else Icons.Filled.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                uiContext.getString(
+                                    when {
+                                        !hasProblems -> R.string.ui_copy_problem_cache_none
+                                        copiedProblemCache -> R.string.ui_copied_problem_cache
+                                        else -> R.string.ui_copy_problem_cache
+                                    },
+                                ),
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                exportText()?.let { text ->
+                                    shareText(
+                                        uiContext,
+                                        uiContext.getString(R.string.ui_problem_cache_requests),
+                                        text,
+                                    )
+                                }
+                            },
+                            enabled = hasProblems,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Icon(
+                                Icons.Filled.Share,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                uiContext.getString(
+                                    if (hasProblems) R.string.ui_share_problem_cache
+                                    else R.string.ui_share_problem_cache_none,
+                                ),
+                            )
+                        }
                     }
                     if (summary.unknown > 0) Text(uiContext.getString(R.string.ui_requests_did_not_report_cache_usage_excluded, (summary.unknown).toString()),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
