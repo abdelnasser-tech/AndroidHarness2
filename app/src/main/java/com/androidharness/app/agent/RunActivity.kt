@@ -38,6 +38,41 @@ enum class RunVerdict(val label: String) {
     FAILED("Failed"),
 }
 
+/** User's one-tap choice on a loop-breaker block. */
+enum class LoopBreakerAction { RETRY_WITH_CHANGE, SKIP }
+
+/**
+ * Structured loop-breaker state for the run-activity card: which call was
+ * blocked, how many identical deterministic failures preceded it, and the
+ * suggested fix. Diagnostics/UI only; never enters prompt or history
+ * except through the explicit user-tapped steering instruction.
+ */
+data class LoopBreakerInfo(
+    val toolName: String,
+    val failureCount: Int,
+    val errorClass: String?,
+    val suggestedFix: String?,
+    val blocked: Boolean,
+    val at: Long,
+) {
+    /** Agent-facing steering text for the user's tapped choice. */
+    fun instruction(action: LoopBreakerAction): String = when (action) {
+        LoopBreakerAction.RETRY_WITH_CHANGE ->
+            "Loop breaker: I tapped retry-with-change for the blocked $toolName call " +
+                "($failureCount identical deterministic failures" +
+                (errorClass?.let { ", $it" } ?: "") + "). " +
+                (suggestedFix?.let { "$it " } ?: "") +
+                "Change the tool, arguments, or state first, then retry once. " +
+                "Do not resend the identical call."
+        LoopBreakerAction.SKIP ->
+            "Loop breaker: I tapped skip for the blocked $toolName call " +
+                "($failureCount identical deterministic failures" +
+                (errorClass?.let { ", $it" } ?: "") + "). " +
+                "Skip that call and continue with a different approach or finish without it. " +
+                "Do not resend the identical call."
+    }
+}
+
 data class RunTimelineEvent(
     val at: Long,
     val kind: String,
@@ -203,6 +238,7 @@ data class RunActivity(
     val keepaliveLastAgeMin: Long? = null,
     val repeatedToolFailureCount: Int = 0,
     val loopBreakerState: String? = null,
+    val loopBreaker: LoopBreakerInfo? = null,
     val lastToolErrorClass: String? = null,
     val tools: Map<String, ToolRunState> = emptyMap(),
     /** Why the watchdog threshold has its current value (tool timeout, first-token, ...). */
@@ -485,15 +521,26 @@ data class RunActivity(
         count: Int,
         state: String,
         errorClass: String?,
+        suggestedFix: String? = null,
+        blocked: Boolean = false,
     ): RunActivity = copy(
         lastProgressAt = now,
-        lastEvent = "tool loop state",
+        lastEvent = if (blocked) "loop breaker blocked call" else "tool loop state",
         toolName = sanitizeLabel(toolName),
         repeatedToolFailureCount = count.coerceAtLeast(0),
         loopBreakerState = sanitizeLabel(state),
+        loopBreaker = LoopBreakerInfo(
+            toolName = sanitizeLabel(toolName),
+            failureCount = count.coerceAtLeast(0),
+            errorClass = errorClass?.let(::sanitizeLabel),
+            suggestedFix = suggestedFix?.let(::sanitizeLabel),
+            blocked = blocked,
+            at = now,
+        ),
         lastToolErrorClass = errorClass?.let(::sanitizeLabel),
         problemObserved = problemObserved || count >= 2,
-    ).record(now, "tool loop", "${sanitizeLabel(toolName)} repeated failures $count, ${errorClass ?: "unknown"}")
+    ).record(now, "tool loop", "${sanitizeLabel(toolName)} repeated failures $count, ${errorClass ?: "unknown"}" +
+        if (blocked) ", blocked" else "")
 
     fun retrying(
         now: Long,
@@ -705,7 +752,13 @@ data class RunActivity(
             }
             recentTokensPerSecond?.let { parts += "recent ${formatRate(it)} tk/s" }
         }
-        if (repeatedToolFailureCount >= 2) parts += "repeated tool failures $repeatedToolFailureCount (${lastToolErrorClass ?: "unknown"})"
+        val breaker = loopBreaker
+        if (breaker?.blocked == true) {
+            parts += "loop breaker blocked ${breaker.toolName} after ${breaker.failureCount} identical failures (${breaker.errorClass ?: "unknown"})"
+            breaker.suggestedFix?.let { parts += "fix: $it" }
+        } else if (repeatedToolFailureCount >= 2) {
+            parts += "repeated tool failures $repeatedToolFailureCount (${lastToolErrorClass ?: "unknown"})"
+        }
         if (queuedCount > 0) parts += "queued $queuedCount waiting on ${queueWaitingFor()}"
         watchdogRemainingMs(now)?.let { parts += "watchdog ${formatDuration(it)} left" }
         return parts.joinToString(" · ")
@@ -758,6 +811,12 @@ data class RunActivity(
         })
         add("Repeated tool failures", if (repeatedToolFailureCount > 0) repeatedToolFailureCount else null)
         add("Loop breaker", loopBreakerState)
+        loopBreaker?.let { breaker ->
+            add(if (breaker.blocked) "Blocked call" else "Loop-breaker call",
+                "${breaker.toolName} (${breaker.failureCount} identical deterministic failures" +
+                    (breaker.errorClass?.let { ", $it" } ?: "") + ")")
+            add("Suggested fix", breaker.suggestedFix)
+        }
         add("Last tool error class", lastToolErrorClass)
         add("Background job", backgroundState)
         add("Compaction", compactionState)

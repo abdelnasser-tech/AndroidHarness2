@@ -245,6 +245,10 @@ sealed interface AgentEvent {
         val repeatedFailureCount: Int,
         val loopBreakerState: String,
         val lastToolErrorClass: String?,
+        /** Deterministic-failure hint for the user-visible suggested fix. */
+        val suggestedFix: String? = null,
+        /** True only when the breaker actually refused to run the call. */
+        val blocked: Boolean = false,
     ) : AgentEvent
     data class RequestStarted(val info: RunRequestInfo) : AgentEvent
     data class StreamProgress(

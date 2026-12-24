@@ -1857,4 +1857,13 @@
     <string name="lms_unit_cores">"inti"</string>
     <string name="ui_cache_savings_this_turn">"Penghematan cache putaran ini: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"Perkiraan total masukan termasuk yang di-cache, tidak di-cache, dan penulisan cache, tidak termasuk keluaran."</string>
+    <string name="ui_loop_breaker_blocked">"%1$s diblokir setelah %2$d kegagalan identik (%3$s). Tidak dijalankan lagi."</string>
+    <string name="ui_loop_breaker_unknown_error">"kesalahan tidak diketahui"</string>
+    <string name="ui_loop_breaker_retry_with_change">"Coba lagi dengan perubahan"</string>
+    <string name="ui_loop_breaker_fix_not_found">"Verifikasi path atau buat item yang hilang terlebih dahulu."</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"Pilih path file, atau daftar direktori terlebih dahulu."</string>
+    <string name="ui_loop_breaker_fix_arguments">"Perbaiki nama alat atau argumen sebelum mencoba lagi."</string>
+    <string name="ui_loop_breaker_fix_image">"Gunakan gambar yang sudah ada dalam konteks, atau baca sebagai gambar."</string>
+    <string name="ui_loop_breaker_fix_binary">"Gunakan info file atau alat khusus format."</string>
+    <string name="ui_loop_breaker_fix_generic">"Ubah alat, argumen, atau status sebelum mencoba lagi."</string>
 </resources>

@@ -1861,4 +1861,13 @@
     <string name="lms_unit_cores">"核心"</string>
     <string name="ui_cache_savings_this_turn">"本輪快取節省：%1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"估計的總輸入，包括已快取、未快取和快取寫入，不包括輸出。"</string>
+    <string name="ui_loop_breaker_blocked">"%1$s 在 %2$d 次相同失敗後被封鎖（%3$s）。未再次執行。"</string>
+    <string name="ui_loop_breaker_unknown_error">"未知錯誤"</string>
+    <string name="ui_loop_breaker_retry_with_change">"變更後重試"</string>
+    <string name="ui_loop_breaker_fix_not_found">"請先確認路徑或建立缺少的項目。"</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"請選擇檔案路徑，或先列出目錄。"</string>
+    <string name="ui_loop_breaker_fix_arguments">"重試前請修正工具名稱或引數。"</string>
+    <string name="ui_loop_breaker_fix_image">"使用上下文中已有的圖片，或以圖片方式讀取。"</string>
+    <string name="ui_loop_breaker_fix_binary">"改用檔案資訊或特定格式的工具。"</string>
+    <string name="ui_loop_breaker_fix_generic">"重試前請變更工具、引數或狀態。"</string>
 </resources>

@@ -1863,4 +1863,13 @@
     <string name="lms_unit_cores">"هسته"</string>
     <string name="ui_cache_savings_this_turn">"صرفه‌جویی حافظه پنهان در این دور: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"مجموع ورودی تخمینی شامل ذخیره‌شده در حافظه پنهان، بدون حافظه پنهان و نوشتن‌های حافظه پنهان، بدون خروجی."</string>
+    <string name="ui_loop_breaker_blocked">"%1$s پس از %2$d شکست یکسان مسدود شد (%3$s). دوباره اجرا نشد."</string>
+    <string name="ui_loop_breaker_unknown_error">"خطای ناشناخته"</string>
+    <string name="ui_loop_breaker_retry_with_change">"تلاش دوباره با تغییر"</string>
+    <string name="ui_loop_breaker_fix_not_found">"ابتدا مسیر را بررسی کنید یا مورد گمشده را ایجاد کنید."</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"یک مسیر فایل انتخاب کنید یا ابتدا فهرست را نمایش دهید."</string>
+    <string name="ui_loop_breaker_fix_arguments">"پیش از تلاش دوباره نام ابزار یا آرگومان‌ها را اصلاح کنید."</string>
+    <string name="ui_loop_breaker_fix_image">"از تصویر موجود در زمینه استفاده کنید یا آن را به‌صورت تصویر بخوانید."</string>
+    <string name="ui_loop_breaker_fix_binary">"به‌جای آن از اطلاعات فایل یا ابزار مخصوص قالب استفاده کنید."</string>
+    <string name="ui_loop_breaker_fix_generic">"پیش از تلاش دوباره ابزار، آرگومان‌ها یا وضعیت را تغییر دهید."</string>
 </resources>

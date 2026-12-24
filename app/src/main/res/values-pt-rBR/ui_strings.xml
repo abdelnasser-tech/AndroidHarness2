@@ -1863,4 +1863,13 @@
     <string name="lms_unit_cores">"núcleos"</string>
     <string name="ui_cache_savings_this_turn">"Economia de cache neste turno: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"Entrada total estimada, incluindo itens em cache, sem cache e gravações em cache, excluindo a saída."</string>
+    <string name="ui_loop_breaker_blocked">"%1$s bloqueado após %2$d falhas idênticas (%3$s). Não foi executado novamente."</string>
+    <string name="ui_loop_breaker_unknown_error">"erro desconhecido"</string>
+    <string name="ui_loop_breaker_retry_with_change">"Tentar novamente com alteração"</string>
+    <string name="ui_loop_breaker_fix_not_found">"Verifique o caminho ou crie primeiro o item que falta."</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"Escolha um caminho de arquivo ou liste primeiro o diretório."</string>
+    <string name="ui_loop_breaker_fix_arguments">"Corrija o nome da ferramenta ou os argumentos antes de tentar novamente."</string>
+    <string name="ui_loop_breaker_fix_image">"Use a imagem já no contexto ou leia-a como imagem."</string>
+    <string name="ui_loop_breaker_fix_binary">"Use as informações do arquivo ou uma ferramenta específica do formato."</string>
+    <string name="ui_loop_breaker_fix_generic">"Altere a ferramenta, os argumentos ou o estado antes de tentar novamente."</string>
 </resources>

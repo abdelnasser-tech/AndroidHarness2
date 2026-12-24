@@ -1265,6 +1265,17 @@ class ChatViewModel(
         return startRun(agentText)
     }
 
+    /**
+     * One-tap loop-breaker choice from the run-activity card. Sends the
+     * choice as steering the agent reads at its next step (or as the
+     * next turn if the run just ended); never resends the blocked call.
+     */
+    fun loopBreakerAction(action: com.androidharness.app.agent.LoopBreakerAction) {
+        val breaker = (_state.value.runActivity ?: _state.value.stallReport)
+            ?.loopBreaker?.takeIf { it.blocked } ?: return
+        dispatchAgentText(breaker.instruction(action), SteeringMode.AH_AUTO)
+    }
+
     fun cancelQueuedMessage() {
         val sid = sessionId ?: return
         c.runManager.cancelQueued(sid)

@@ -41,6 +41,7 @@ enum class LoopGuardReason {
     SLEEP_POLLING,
     TIMEOUT_REPEAT,
     NO_PROGRESS_ROUNDS,
+    USELESS_REPEAT,
     TOOL_DISCOVERY,
     ANSWER_ONLY_IGNORED,
 }
@@ -80,6 +81,12 @@ data class LoopGuardConfig(
     /** Timed-out tool results in one epoch before steering. Each timeout
      *  already burned its full budget, so this is lower than error thrash. */
     val timeoutRepeatThreshold: Int = 2,
+    /** Identical successful-but-useless calls (empty/short/no-result
+     *  output, or a dedupe pointer) since the last hard progress before
+     *  steering. Two already prove no progress: nothing mutated between
+     *  them, so waiting for a third only re-bills the same nothing.
+     *  Soft progress from other calls does not reset this count. */
+    val uselessRepeatThreshold: Int = 2,
     val fuzzySimilarity: Double = 0.85,
     val textSimilarity: Double = 0.90,
 ) {
@@ -97,6 +104,7 @@ data class LoopGuardConfig(
         require(sleepRoundThreshold >= 2) { "sleepRoundThreshold must be at least 2" }
         require(sleepSecondsThreshold >= 1) { "sleepSecondsThreshold must be at least 1" }
         require(timeoutRepeatThreshold >= 2) { "timeoutRepeatThreshold must be at least 2" }
+        require(uselessRepeatThreshold >= 2) { "uselessRepeatThreshold must be at least 2" }
         require(fuzzySimilarity in 0.0..1.0) { "fuzzySimilarity must be in 0..1" }
         require(textSimilarity in 0.0..1.0) { "textSimilarity must be in 0..1" }
     }
@@ -126,6 +134,9 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         val timedOut: Boolean = false,
         /** Exact tool a discovery/schema error named, if any. */
         val discoveryHint: String? = null,
+        /** Succeeded but carried nothing usable: empty/short/generic or
+         *  no-result output, or a dedupe pointer to an earlier result. */
+        val uselessSuccess: Boolean = false,
     )
 
     private data class TextEntry(val fingerprint: String, val tokens: Set<String>)
@@ -154,6 +165,10 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
     private val epochThinking = mutableListOf<TextEntry>()
     private val seenResultFps = LinkedHashSet<String>()
     private val seenMutationSigs = LinkedHashSet<String>()
+    /** Useless-success counts by exact signature. Survives soft-progress
+     *  epochs (varied reads between repeats must not launder them);
+     *  cleared only by hard progress, when a re-check is legitimate. */
+    private val uselessCounts = LinkedHashMap<String, Int>()
 
     fun reset() {
         synchronized(this) {
@@ -178,6 +193,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             epochThinking.clear()
             seenResultFps.clear()
             seenMutationSigs.clear()
+            uselessCounts.clear()
         }
     }
 
@@ -256,6 +272,47 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             (roundsSinceHardProgress >= config.noProgressRoundThreshold &&
                 (roundsSinceHardProgress - config.noProgressRoundThreshold) % config.noProgressGraceRounds == 0)
             )
+        // Identical successful-but-useless calls: counted across
+        // soft-progress epochs, because a varied read between repeats
+        // does not make the repeat useful. Hard progress clears the
+        // counts (state changed; a re-check is legitimate) and a round
+        // containing it is never itself counted.
+        if (hardProgress) {
+            uselessCounts.clear()
+        } else {
+            var worst: CallEntry? = null
+            var worstCount = 0
+            for (info in infos) {
+                if (!info.uselessSuccess) continue
+                val count = (uselessCounts[info.exactSig] ?: 0) + 1
+                uselessCounts[info.exactSig] = count
+                while (uselessCounts.size > MAX_SEEN) {
+                    val it = uselessCounts.iterator()
+                    it.next()
+                    it.remove()
+                }
+                if (count > worstCount) {
+                    worst = info
+                    worstCount = count
+                }
+            }
+            if (worst != null && worstCount >= config.uselessRepeatThreshold) {
+                appendRound(infos, text, thinking)
+                strikes += 1
+                stage = when (strikes) {
+                    1 -> LoopGuardStage.STEER
+                    2 -> LoopGuardStage.ANSWER_ONLY
+                    else -> LoopGuardStage.STOP
+                }
+                lastReason = LoopGuardReason.USELESS_REPEAT
+                return verdict(
+                    stage,
+                    LoopGuardReason.USELESS_REPEAT,
+                    "The same ${worst.name} call succeeded $worstCount times with " +
+                        "empty or no-result output and nothing changed in between",
+                )
+            }
+        }
         if (progress && !guardSignalDue) {
             epoch += 1
             // Soft progress below the no-progress threshold clears strikes;
@@ -347,6 +404,10 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         LoopGuardReason.NO_PROGRESS_ROUNDS ->
             "Checkpoint now: update the todo list with what is proven, make the " +
                 "next change, or give the substantive answer with the blocker."
+        LoopGuardReason.USELESS_REPEAT ->
+            "It succeeded but returned nothing usable, and repeating it unchanged " +
+                "cannot change that. Change the inputs, verify the target exists " +
+                "first, try a different tool, or answer and name the blocker."
         LoopGuardReason.TODO_NO_PROGRESS ->
             "Only write the todo list when a status actually changes. Do the next " +
                 "task, or answer and name the blocker."
@@ -653,6 +714,14 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         val distinctMutation = mutationCandidate && ok == true &&
             exactSig !in seenMutationSigs && !fuzzyRepeatOfPrevious
         val todoChanged = todoFp != null && ok == true && todoFp != lastTodoFp
+        // Successful but useless: a non-mutating, non-polling call whose
+        // result is empty/short/generic, an explicit no-result, or a
+        // dedupe pointer. A substantive changing result is monitoring
+        // and never counts; mutations keep exact-repeat handling.
+        val uselessSuccess = ok == true && !mutationCandidate && !polling && !bgWait &&
+            call.name != "todo_write" && call.name != "ask_user" &&
+            normalizedResult != null &&
+            (resultFp == null || USELESS_RESULT.containsMatchIn(normalizedResult))
         return CallEntry(
             name = call.name,
             exactSig = exactSig,
@@ -673,6 +742,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             sleepSeconds = sleepSecondsIn(command),
             timedOut = result != null && !result.ok && TIMEOUT_MARKER.containsMatchIn(result.output),
             discoveryHint = discoveryHint,
+            uselessSuccess = uselessSuccess,
         )
     }
 
@@ -1270,6 +1340,15 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         private const val MIN_SENTENCE_CHARS = 30
         private const val SENTENCE_REPEAT_THRESHOLD = 4
         private const val DISCOVERY_STEER_ROUNDS = 3
+        /** Explicit no-result success, matched on normalized text (numbers
+         *  already folded to #). Strong phrases anywhere; weaker words
+         *  only anchored at the start, so a substantive result that merely
+         *  mentions "unchanged" mid-text is not called useless. */
+        private val USELESS_RESULT = Regex(
+            "no results|no matches|no match found|nothing found|no output|" +
+                "deduped this exact|already ran in this turn|" +
+                "^(no|nothing|empty|unchanged|already up to date|not found)\\b",
+        )
         private val DISCOVERY_MARKERS = listOf(
             "Unknown tool:", "Not a deferred tool:",
             "is a deferred tool and has not been loaded",

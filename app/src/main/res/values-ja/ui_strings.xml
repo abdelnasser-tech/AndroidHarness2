@@ -1861,4 +1861,13 @@
     <string name="lms_unit_cores">"コア"</string>
     <string name="ui_cache_savings_this_turn">"このターンのキャッシュ節約額: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"キャッシュ済み、キャッシュなし、キャッシュ書き込みを含み、出力を除いた推定入力合計。"</string>
+    <string name="ui_loop_breaker_blocked">"%1$s は %2$d 回の同一の失敗の後にブロックされました（%3$s）。再実行されていません。"</string>
+    <string name="ui_loop_breaker_unknown_error">"不明なエラー"</string>
+    <string name="ui_loop_breaker_retry_with_change">"変更して再試行"</string>
+    <string name="ui_loop_breaker_fix_not_found">"パスを確認するか、不足している項目を先に作成してください。"</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"ファイルパスを選ぶか、先にディレクトリを一覧表示してください。"</string>
+    <string name="ui_loop_breaker_fix_arguments">"再試行の前にツール名または引数を修正してください。"</string>
+    <string name="ui_loop_breaker_fix_image">"コンテキストにある画像を使うか、画像として読み取ってください。"</string>
+    <string name="ui_loop_breaker_fix_binary">"ファイル情報または形式専用ツールを使ってください。"</string>
+    <string name="ui_loop_breaker_fix_generic">"再試行の前にツール、引数、または状態を変更してください。"</string>
 </resources>

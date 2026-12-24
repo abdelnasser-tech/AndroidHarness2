@@ -3052,6 +3052,7 @@ private fun ChatScreenContent(
                         activity = state.runActivity,
                         stallReport = state.stallReport,
                         stateKey = "run-status:${state.sessionId}:${state.currentTurnId ?: state.stallReport?.turnStartedAt ?: "idle"}",
+                        onLoopBreakerAction = viewModel::loopBreakerAction,
                     )
                 }
                 com.androidharness.app.ui.automation.ScheduledMessageRow(chatSchedules, scheduleConnection, scheduleNow) {

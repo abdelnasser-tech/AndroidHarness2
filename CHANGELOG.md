@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-88 (versionCode 128)
+
+- Loop breaker overhaul from device turn: first-failure recovery hints naming concrete next calls (file_history/file_restore for deleted files), escalation counting ignored breakers (3rd pauses run), missing-path errors with closest matches + parent listing, plain tool errors, subagent LoopGuard parity, useless-repeat detection, loop-breaker card with retry-with-change/skip.
+- Dependency-pins gate empty-file + androidTest coverage; device-smoke API fallback/timeouts/log capture.
+
 ## 4.1-87 (versionCode 127) — 2026-12-24
 
 ### Fixed

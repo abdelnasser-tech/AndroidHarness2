@@ -17,7 +17,13 @@ name: Device smoke tests (emulator)
 on:
   schedule:
     - cron: "0 4 * * *" # 04:00 UTC nightly, after the 02:00 debug build
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      api-level:
+        description: "Emulator API level (auto = 35, fall back to 34)"
+        type: choice
+        options: [auto, "35", "34"]
+        default: auto
 
 permissions:
   contents: read
@@ -52,9 +58,11 @@ jobs:
       # does not carry the pinned NDK, and AGP refuses to configure
       # without it.
       - name: Install pinned NDK
+        timeout-minutes: 15
         run: "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager --install 'ndk;27.2.12479018'"
 
       - name: Install Vulkan shader compiler
+        timeout-minutes: 10
         run: sudo apt-get update && sudo apt-get install -y glslc
 
       # GitHub's ubuntu runners expose /dev/kvm but not to the runner
@@ -66,6 +74,8 @@ jobs:
             | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm || echo "::warning::/dev/kvm missing; emulator will be slow or fail to accelerate"
+          df -h / | tail -1
 
       # API 35 google_apis x86_64: one level below targetSdk 36, the
       # newest image that is unambiguously published for x86_64, and
@@ -74,28 +84,63 @@ jobs:
       # action: sdkmanager/avdmanager/emulator from the runner SDK are
       # enough and keep the supply chain to actions already in use.
       - name: Install emulator and system image
+        timeout-minutes: 20
+        env:
+          REQUESTED_API: ${{ inputs.api-level }}
         run: |
+          set -uo pipefail
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
-            "emulator" \
-            "platform-tools" \
-            "system-images;android-35;google_apis;x86_64"
+          # API fallback: android-35 google_apis x86_64 is the
+          # preferred image; if that package is unavailable on the
+          # runner's SDK channel (first-run risk), fall back to 34
+          # instead of failing the whole nightly. An explicit
+          # dispatch choice is honored exactly (no silent downgrade).
+          case "${REQUESTED_API:-auto}" in
+            35) candidates="35" ;;
+            34) candidates="34" ;;
+            *) candidates="35 34" ;;
+          esac
+          chosen=""
+          for api in $candidates; do
+            echo "Trying system image android-$api"
+            if timeout 600 "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
+                "emulator" "platform-tools" \
+                "system-images;android-$api;google_apis;x86_64"; then
+              chosen="$api"; break
+            fi
+            echo "::warning::android-$api system image install failed"
+          done
+          if [ -z "$chosen" ]; then
+            echo "::error::No emulator system image could be installed (tried: $candidates)"
+            exit 1
+          fi
+          echo "AH2_SMOKE_API=$chosen" >> "$GITHUB_ENV"
+          echo "Using emulator API $chosen"
+          "$SDK/emulator/emulator" -accel-check || \
+            echo "::warning::emulator -accel-check failed; boot may be slow"
 
       - name: Create and boot emulator
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "no" | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd \
             --name ah2-smoke \
-            --package "system-images;android-35;google_apis;x86_64" \
+            --package "system-images;android-${AH2_SMOKE_API:-35};google_apis;x86_64" \
             --device "pixel_6" --force
           nohup "$SDK/emulator/emulator" -avd ah2-smoke \
             -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect -accel on \
             > "$RUNNER_TEMP/emulator.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/emulator.pid"
-          "$SDK/platform-tools/adb" wait-for-device
+          # Bounded: an unbounded wait-for-device hangs to the
+          # 90-minute job timeout with no diagnostics.
+          if ! timeout 180 "$SDK/platform-tools/adb" wait-for-device; then
+            echo "::error::adb wait-for-device timed out after 180s"
+            tail -n 100 "$RUNNER_TEMP/emulator.log" || true
+            exit 1
+          fi
           # wait-for-device returns before Android finishes booting;
           # poll sys.boot_completed with a hard deadline and fail with
           # the emulator log instead of hanging to the job timeout.
@@ -123,25 +168,48 @@ jobs:
       # and the file search tools on a real runtime. Nothing here may
       # need a network, a model, Shizuku, or credentials.
       - name: Run emulator smoke tests
-        run: >-
-          ./gradlew :app:connectedDebugAndroidTest
-          -Pah2.ciTestAbi=x86_64
-          -Pandroid.testInstrumentationRunnerArguments.class=com.androidharness.app.EmulatorSmokeDeviceTest,com.androidharness.app.data.UntouchedChatPruneDeviceTest,com.androidharness.app.tools.FileSearchCompatibilityDeviceTest
-          --no-daemon --stacktrace
+        timeout-minutes: 60
+        run: |
+          set -o pipefail
+          ./gradlew :app:connectedDebugAndroidTest \
+            -Pah2.ciTestAbi=x86_64 \
+            -Pandroid.testInstrumentationRunnerArguments.class=com.androidharness.app.EmulatorSmokeDeviceTest,com.androidharness.app.data.UntouchedChatPruneDeviceTest,com.androidharness.app.tools.FileSearchCompatibilityDeviceTest \
+            --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-smoke.log"
+
+      # First-run failures are undiagnosable without these: the
+      # emulator log, device logcat, and build log are captured on
+      # every outcome (bounded, best-effort) and uploaded below.
+      - name: Capture emulator logs
+        if: always()
+        timeout-minutes: 5
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          timeout 60 "$SDK/platform-tools/adb" logcat -d -t 5000 \
+            > "$RUNNER_TEMP/logcat.txt" 2>/dev/null || true
+          timeout 30 "$SDK/platform-tools/adb" shell getprop \
+            > "$RUNNER_TEMP/device-props.txt" 2>/dev/null || true
+          ls -l "$RUNNER_TEMP"/emulator.log "$RUNNER_TEMP"/logcat.txt \
+            "$RUNNER_TEMP"/gradle-smoke.log 2>/dev/null || true
 
       - name: Upload device test report
         if: always()
+        timeout-minutes: 5
         uses: actions/upload-artifact@v7
         with:
           name: device-smoke-report
           path: |
             app/build/reports/androidTests/connected
             app/build/outputs/androidTest-results/connected
+            ${{ runner.temp }}/emulator.log
+            ${{ runner.temp }}/logcat.txt
+            ${{ runner.temp }}/device-props.txt
+            ${{ runner.temp }}/gradle-smoke.log
           if-no-files-found: ignore
           retention-days: 14
 
       - name: Stop emulator
         if: always()
+        timeout-minutes: 5
         run: |
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           "$SDK/platform-tools/adb" emu kill || true

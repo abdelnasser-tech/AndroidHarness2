@@ -70,6 +70,10 @@ class ToolCallDedupeTest {
         assertEquals(3, third.count)
         assertTrue(TurnToolCallCache.repeatNote("shell", 3).contains("Loop guard"))
         assertTrue(TurnToolCallCache.repeatNote("shell", 2).contains("Deduped"))
+        // History bytes: repeat refusals stay byte-identical as the
+        // count rises, no count baked into the prefix.
+        assertEquals(TurnToolCallCache.repeatNote("shell", 3),
+            TurnToolCallCache.repeatNote("shell", 9))
     }
 
     @Test fun parallelDuplicateWaitsForFirst() = runBlocking {

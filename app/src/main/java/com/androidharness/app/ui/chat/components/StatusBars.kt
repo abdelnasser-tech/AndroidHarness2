@@ -90,6 +90,7 @@ internal fun AgentStatusBar(
     activity: com.androidharness.app.agent.RunActivity? = null,
     stallReport: com.androidharness.app.agent.RunActivity? = null,
     stateKey: String = "run-status",
+    onLoopBreakerAction: ((com.androidharness.app.agent.LoopBreakerAction) -> Unit)? = null,
 ) {
     val shown = activity ?: stallReport
     AnimatedVisibility(
@@ -116,6 +117,7 @@ internal fun AgentStatusBar(
                 shape = shape,
                 stateKey = stateKey,
                 report = stallReport != null && activity == null,
+                onLoopBreakerAction = onLoopBreakerAction,
             )
         }
     }
@@ -128,6 +130,7 @@ internal fun RunDiagnosticsBar(
     shape: LogoShape = LogoShape.Monogram,
     stateKey: String,
     report: Boolean = false,
+    onLoopBreakerAction: ((com.androidharness.app.agent.LoopBreakerAction) -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
@@ -167,6 +170,15 @@ internal fun RunDiagnosticsBar(
                 )
             }
         }
+        activity.loopBreaker?.takeIf { it.blocked }?.let { breaker ->
+            LoopBreakerCard(
+                breaker = breaker,
+                stateKey = stateKey,
+                // One-tap choices only make sense while the run can still
+                // receive steering; a stall report shows the facts only.
+                onAction = onLoopBreakerAction?.takeIf { busy },
+            )
+        }
         AnimatedVisibility(visible = expanded) {
             Column(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp)
@@ -185,6 +197,71 @@ internal fun RunDiagnosticsBar(
                     copied = true
                 }) {
                     Text(if (copied) "Copied" else if (report) "Copy stall diagnostics" else "Copy run diagnostics")
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Loop-breaker block made visible without expanding diagnostics: the
+ * blocked call, identical-failure count, error class, localized
+ * suggested fix, and one-tap retry-with-change / skip while running.
+ * Tapping dismisses this block instance; a later block re-shows.
+ */
+@Composable
+internal fun LoopBreakerCard(
+    breaker: com.androidharness.app.agent.LoopBreakerInfo,
+    stateKey: String,
+    onAction: ((com.androidharness.app.agent.LoopBreakerAction) -> Unit)?,
+) {
+    val uiContext = androidx.compose.ui.platform.LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    var dismissed by remember(stateKey, breaker.at, breaker.toolName) { mutableStateOf(false) }
+    if (dismissed) return
+    val fixRes = when (breaker.errorClass) {
+        "not_found" -> R.string.ui_loop_breaker_fix_not_found
+        "not_a_file" -> R.string.ui_loop_breaker_fix_not_a_file
+        "missing_argument", "invalid_arguments", "unknown_tool" ->
+            R.string.ui_loop_breaker_fix_arguments
+        "image_text_read" -> R.string.ui_loop_breaker_fix_image
+        "binary_text_read" -> R.string.ui_loop_breaker_fix_binary
+        else -> R.string.ui_loop_breaker_fix_generic
+    }
+    Surface(
+        color = scheme.errorContainer,
+        contentColor = scheme.onErrorContainer,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(
+                uiContext.getString(
+                    R.string.ui_loop_breaker_blocked,
+                    breaker.toolName, breaker.failureCount,
+                    breaker.errorClass ?: uiContext.getString(R.string.ui_loop_breaker_unknown_error),
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                uiContext.getString(fixRes),
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+            if (onAction != null) {
+                Row(
+                    horizontalArrangement = Arrangement.End,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    TextButton(onClick = {
+                        dismissed = true
+                        onAction(com.androidharness.app.agent.LoopBreakerAction.SKIP)
+                    }) { Text(uiContext.getString(R.string.ui_skip)) }
+                    TextButton(onClick = {
+                        dismissed = true
+                        onAction(com.androidharness.app.agent.LoopBreakerAction.RETRY_WITH_CHANGE)
+                    }) { Text(uiContext.getString(R.string.ui_loop_breaker_retry_with_change)) }
                 }
             }
         }

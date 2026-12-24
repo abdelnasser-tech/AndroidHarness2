@@ -317,7 +317,7 @@ class WebSearchTool(
                 notes.toString() + e.message,
             )
         } catch (e: Exception) {
-            return ToolResult(false, notes.toString() + "Search failed: ${e.message}")
+            return ToolResult(false, notes.toString() + plainToolError("web_search", e))
         }
         WebResultCache.putSearch(cacheKey, outcome)
         val suffix = outcome.via?.let { "\n[via $it]" } ?: ""
@@ -585,7 +585,7 @@ class HttpRequestTool(
                     ToolResult(true, sb.toString())
                 }
             } catch (e: Exception) {
-                ToolResult(false, "Request failed: ${e.message}")
+                ToolResult(false, plainToolError("http_request", e))
             }
         }
 }

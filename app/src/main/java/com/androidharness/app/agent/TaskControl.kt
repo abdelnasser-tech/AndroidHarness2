@@ -129,6 +129,18 @@ class TaskBudget(
         cost += dollars ?: 0.0
     }
     @Synchronized fun usage(): Triple<Long, Double, Long> = Triple(tokens, cost, priorMs + clock() - started)
+    private var ignoredLoopBreakers = 0
+    /**
+     * Ignored loop breakers burn whole model rounds for zero progress, so
+     * they charge the run budget: the third ignored breaker pauses the run
+     * instead of letting the model repeat a deterministically failing call.
+     */
+    @Synchronized fun noteLoopBreakerIgnored() {
+        ignoredLoopBreakers++
+        if (ignoredLoopBreakers >= 3) throw TaskPaused(
+            "Loop breaker ignored $ignoredLoopBreakers times: the same deterministic tool failure " +
+            "was retried unchanged. Change the tool, arguments, or state, then resume.")
+    }
     @Synchronized fun check() {
         val u = usage()
         val reason = when {

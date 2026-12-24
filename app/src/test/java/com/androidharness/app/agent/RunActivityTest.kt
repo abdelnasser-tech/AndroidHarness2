@@ -82,6 +82,42 @@ class RunActivityTest {
         assertTrue(copy.contains("Last tool error class: image_text_read"))
     }
 
+    @Test fun loopBreakerBlockShowsCallCountFixAndUserChoices() {
+        val activity = requestActivity().toolLoopState(
+            2_000, "file_info", 2, "blocked third identical deterministic failure",
+            "not_found",
+            suggestedFix = "Verify the path or create the missing item first. Do not retry unchanged.",
+            blocked = true,
+        )
+        val breaker = activity.loopBreaker!!
+        assertTrue(breaker.blocked)
+        assertEquals("file_info", breaker.toolName)
+        assertEquals(2, breaker.failureCount)
+        assertEquals("not_found", breaker.errorClass)
+        val compact = activity.compactLine(2_100)
+        assertTrue(compact.contains("loop breaker blocked file_info after 2 identical failures (not_found)"))
+        assertTrue(compact.contains("fix: Verify the path"))
+        val copy = activity.copyText(2_100)
+        assertTrue(copy.contains("Blocked call: file_info (2 identical deterministic failures, not_found)"))
+        assertTrue(copy.contains("Suggested fix: Verify the path"))
+        val retry = breaker.instruction(LoopBreakerAction.RETRY_WITH_CHANGE)
+        assertTrue(retry.contains("retry-with-change"))
+        assertTrue(retry.contains("Verify the path"))
+        assertTrue(retry.contains("Do not resend the identical call"))
+        val skip = breaker.instruction(LoopBreakerAction.SKIP)
+        assertTrue(skip.contains("tapped skip"))
+        assertTrue(skip.contains("different approach"))
+    }
+
+    @Test fun armedLoopBreakerIsNotABlock() {
+        val activity = requestActivity().toolLoopState(
+            2_000, "read_file", 2, "armed: next identical deterministic failure blocked",
+            "image_text_read", suggestedFix = "Use read_image.", blocked = false,
+        )
+        assertFalse(activity.loopBreaker!!.blocked)
+        assertTrue(activity.copyText(2_100).contains("Loop-breaker call: read_file"))
+    }
+
     @Test fun clockRepairRejectsZeroFutureMonotonicAndFormatsDays() {
         val now = 1798007000000L
         assertEquals(0, RunActivity.elapsedMs(now, 0))

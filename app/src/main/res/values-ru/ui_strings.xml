@@ -1867,4 +1867,13 @@
     <string name="lms_unit_cores">"ядер"</string>
     <string name="ui_cache_savings_this_turn">"Экономия за счёт кэша в этом ходе: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"Оценочный общий объём входных данных, включая кэшированные, некэшированные и записи в кэш, без выходных данных."</string>
+    <string name="ui_loop_breaker_blocked">"%1$s заблокирован после %2$d одинаковых сбоев (%3$s). Повторно не запускался."</string>
+    <string name="ui_loop_breaker_unknown_error">"неизвестная ошибка"</string>
+    <string name="ui_loop_breaker_retry_with_change">"Повторить с изменением"</string>
+    <string name="ui_loop_breaker_fix_not_found">"Сначала проверьте путь или создайте отсутствующий элемент."</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"Выберите путь к файлу или сначала покажите содержимое каталога."</string>
+    <string name="ui_loop_breaker_fix_arguments">"Исправьте имя инструмента или аргументы перед повтором."</string>
+    <string name="ui_loop_breaker_fix_image">"Используйте изображение из контекста или прочитайте его как изображение."</string>
+    <string name="ui_loop_breaker_fix_binary">"Используйте сведения о файле или инструмент для этого формата."</string>
+    <string name="ui_loop_breaker_fix_generic">"Измените инструмент, аргументы или состояние перед повтором."</string>
 </resources>

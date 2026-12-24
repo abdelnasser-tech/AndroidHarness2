@@ -1857,4 +1857,13 @@
     <string name="lms_field_prompt_threads">Reading speed</string>
     <string name="lms_field_prompt_threads_help">CPU cores used while reading your message.</string>
     <string name="lms_unit_cores">cores</string>
+    <string name="ui_loop_breaker_blocked">"%1$s blocked after %2$d identical failures (%3$s). It was not run again."</string>
+    <string name="ui_loop_breaker_unknown_error">"unknown error"</string>
+    <string name="ui_loop_breaker_retry_with_change">"Retry with change"</string>
+    <string name="ui_loop_breaker_fix_not_found">"Verify the path or create the missing item first."</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"Choose a file path, or list the directory first."</string>
+    <string name="ui_loop_breaker_fix_arguments">"Fix the tool name or arguments before retrying."</string>
+    <string name="ui_loop_breaker_fix_image">"Use the image already in context, or read it as an image."</string>
+    <string name="ui_loop_breaker_fix_binary">"Use file info or a format-specific tool instead."</string>
+    <string name="ui_loop_breaker_fix_generic">"Change the tool, arguments, or state before retrying."</string>
 </resources>

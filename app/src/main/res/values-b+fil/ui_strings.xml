@@ -1863,4 +1863,13 @@
     <string name="lms_unit_cores">"core"</string>
     <string name="ui_cache_savings_this_turn">"Natipid sa cache sa turn na ito: %1$s"</string>
     <string name="ui_estimated_total_input_including_cached_uncached_and">"Tinatayang kabuuang input kabilang ang naka-cache, hindi naka-cache at mga pagsulat sa cache, hindi kabilang ang output."</string>
+    <string name="ui_loop_breaker_blocked">"Na-block ang %1$s pagkatapos ng %2$d magkaparehong pagkabigo (%3$s). Hindi ito pinatakbo muli."</string>
+    <string name="ui_loop_breaker_unknown_error">"hindi kilalang error"</string>
+    <string name="ui_loop_breaker_retry_with_change">"Subukang muli na may pagbabago"</string>
+    <string name="ui_loop_breaker_fix_not_found">"I-verify ang path o likhain muna ang nawawalang item."</string>
+    <string name="ui_loop_breaker_fix_not_a_file">"Pumili ng path ng file, o ilista muna ang directory."</string>
+    <string name="ui_loop_breaker_fix_arguments">"Ayusin ang pangalan ng tool o mga argumento bago subukang muli."</string>
+    <string name="ui_loop_breaker_fix_image">"Gamitin ang larawang nasa konteksto na, o basahin ito bilang larawan."</string>
+    <string name="ui_loop_breaker_fix_binary">"Gamitin ang impormasyon ng file o tool na partikular sa format."</string>
+    <string name="ui_loop_breaker_fix_generic">"Baguhin ang tool, mga argumento, o estado bago subukang muli."</string>
 </resources>

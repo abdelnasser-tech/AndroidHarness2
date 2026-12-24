@@ -51,8 +51,13 @@ internal object PromptBlocks {
 
     fun loopTail(stage: LoopGuardStage, note: String): String =
         if (note.isBlank()) "" else "\n\n# Loop guard\n" + note +
+            // The ANSWER_ONLY verdict note already says no more tools
+            // and to give the substantive final answer; only the bits
+            // it does not carry are appended. Tail bytes re-bill
+            // uncached every round they ride, so restating the verdict
+            // here paid full price for a duplicate paragraph.
             if (stage == LoopGuardStage.ANSWER_ONLY)
-                " Give the substantive final answer now from evidence already gathered, leading with the outcome, findings, changes, and verification, and state what remains unverified. Task list status is at most one short trailing line; never status only. Do not call tools other than a final todo_write to close the task list silently; any other tool call this round will stop the turn."
+                " Task list status is at most one short trailing line, never status only; any other tool call this round will stop the turn."
             else ""
 
     fun readWorkspaceDoc(workspace: WorkspaceFs, name: String): String? = runCatching {

@@ -69,11 +69,18 @@ internal object ToolExecutionGuard {
             emitEvent(AgentEvent.ToolMessageCommitted(ChatMessage(role = Role.TOOL, text = result.output,
                 toolCallId = call.id, toolName = call.name, isError = !result.ok)))
         }
-        deterministicFailures.blocked(signature)?.let { previous ->
+        deterministicFailures.blockedAttempt(signature)?.let { previous ->
             val blocked = DeterministicToolFailureLoop.blockedResult(call.name, previous)
             activitySink()?.invoke(sessionId, AgentEvent.ToolLoopState(
-                call.name, previous.count, "blocked third identical deterministic failure", previous.errorClass))
+                call.name, previous.count,
+                if (previous.blockedAttempts >= 2)
+                    "loop breaker ignored ${previous.blockedAttempts} times: escalating"
+                else "blocked third identical deterministic failure", previous.errorClass,
+                suggestedFix = previous.hint, blocked = true))
             emitResult(blocked)
+            // Charge ignored breakers to run budget after answering,
+            // so no orphan tool call is left in history.
+            kotlin.coroutines.coroutineContext[TaskBudget]?.noteLoopBreakerIgnored()
             return blocked
         }
         val tool = registry.get(call.name)
@@ -118,10 +125,14 @@ internal object ToolExecutionGuard {
                     call.name, loopState.count,
                     if (loopState.count >= 2) "armed: next identical deterministic failure blocked"
                     else "tracking repeated deterministic failure",
-                    loopState.errorClass))
+                    loopState.errorClass, suggestedFix = loopState.hint))
             } else if (result.ok) {
                 deterministicFailures.clear(signature)
             }
+            // Recovery guidance rides the first deterministic failure, not
+            // only the third blocked call, so the model self-corrects in
+            // this turn. Recorded above on the original bytes.
+            val guided = withRecoveryHint(result)
             if (result.ok && skillKey != null && skillFingerprint != null) {
                 sessionSkillLoads[skillKey] = skillFingerprint
             }
@@ -136,7 +147,7 @@ internal object ToolExecutionGuard {
                     sessionSkillLoads.keys.removeIf { it.startsWith("$skillScope|") }
                 }
             }
-            return result
+            return guided
         }
 
         if (!eligible) return executeOnce()
@@ -706,7 +717,7 @@ internal object ToolExecutionGuard {
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            ToolResult(false, e.message ?: "${call.name} failed").redacted()
+            ToolResult(false, com.androidharness.app.tools.plainToolError(call.name, e)).redacted()
         }
 
         // Only offer setup after Android actually reported a missing tool. The
@@ -763,7 +774,7 @@ internal object ToolExecutionGuard {
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (e: Exception) {
-                        ToolResult(false, e.message ?: "${call.name} failed again after repair").redacted()
+                        ToolResult(false, com.androidharness.app.tools.plainToolError(call.name, e) + " (after environment repair)").redacted()
                     }
                     val scrubbed = retry.redacted()
                     return scrubbed.copy(

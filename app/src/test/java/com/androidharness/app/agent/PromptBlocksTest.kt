@@ -55,11 +55,11 @@ class PromptBlocksTest {
     fun loopTailBytesAreExact() {
         assertEquals("", PromptBlocks.loopTail(LoopGuardStage.ANSWER_ONLY, ""))
         assertEquals("\n\n# Loop guard\nnote", PromptBlocks.loopTail(LoopGuardStage.STEER, "note"))
+        // Only the bits the ANSWER_ONLY verdict note does not already
+        // carry: tail bytes re-bill uncached, no duplicate paragraph.
         assertEquals(
-            "\n\n# Loop guard\nnote Give the substantive final answer now from evidence already gathered, " +
-                "leading with the outcome, findings, changes, and verification, and state what remains unverified. " +
-                "Task list status is at most one short trailing line; never status only. Do not call tools other " +
-                "than a final todo_write to close the task list silently; any other tool call this round will stop the turn.",
+            "\n\n# Loop guard\nnote Task list status is at most one short trailing line, " +
+                "never status only; any other tool call this round will stop the turn.",
             PromptBlocks.loopTail(LoopGuardStage.ANSWER_ONLY, "note"),
         )
     }
