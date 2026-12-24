@@ -29,8 +29,8 @@ class RetryModelChoicesTest {
         // user_blocked restricts the key, not one model: offering a
         // sibling model on that provider only earns another refusal.
         val result = retryModelChoices(listOf(b, c), emptyList(),
-            listOf(provider("one"), provider("two")), a, { _, _ -> true },
-            excludeProviderId = "one")
+            listOf(provider("one"), provider("two")), a,
+            excludeProviderId = "one") { _, _ -> true }
         assertEquals(listOf(c), result)
     }
 }

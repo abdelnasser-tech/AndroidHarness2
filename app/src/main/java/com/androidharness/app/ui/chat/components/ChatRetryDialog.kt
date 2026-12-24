@@ -50,9 +50,9 @@ internal fun retryModelChoices(
     recent: List<ModelShortcut>,
     providers: List<ProviderConfig>,
     current: ModelShortcut?,
-    isVisible: (providerId: String, modelId: String) -> Boolean,
     /** Provider whose key is restricted (`user_blocked`): every model on it is out. */
     excludeProviderId: String? = null,
+    isVisible: (providerId: String, modelId: String) -> Boolean,
 ): List<ModelShortcut> = (favourites + recent).distinct().filter { key ->
     key != current && key.providerId != excludeProviderId &&
         providers.any { it.id == key.providerId } && isVisible(key.providerId, key.modelId)
@@ -86,7 +86,7 @@ internal fun ChatRetryDialog(
         ModelShortcut(provider.id, activeModel?.takeIf(String::isNotBlank) ?: provider.model)
     }
     val choices = remember(saved, visible, providers, current) {
-        retryModelChoices(saved.favourites, saved.recent, providers, current, visible::includes, excludeProviderId)
+        retryModelChoices(saved.favourites, saved.recent, providers, current, excludeProviderId, visible::includes)
     }
     HarnessGlassAlertDialog(
         onDismissRequest = onDismiss,
