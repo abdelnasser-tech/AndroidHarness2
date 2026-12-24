@@ -937,6 +937,12 @@ class ToolSchemaSnapshotTest {
         assertTrue(ToolSchemaSnapshotStore.headAlreadyCold("systemCount(4->5)+append(+2)"))
         assertTrue(ToolSchemaSnapshotStore.headAlreadyCold(
             "firstRequestProviderSwitch+none"))
+        // Bare "system": systemDiff's unlocalized verdict for a
+        // legacy snapshot with no section list (or sections agreeing
+        // while the raw hash moved) is still head divergence.
+        assertTrue(ToolSchemaSnapshotStore.headAlreadyCold(
+            "firstRequestPrefixChanged+system+append(+1)"))
+        assertTrue(ToolSchemaSnapshotStore.headAlreadyCold("system"))
         // Warm head: restart/append/history-only divergence keeps the
         // frozen tools inside the cached prefix; never adopt.
         assertFalse(ToolSchemaSnapshotStore.headAlreadyCold("firstRequestRestart+append(+2)"))
@@ -983,5 +989,39 @@ class ToolSchemaSnapshotTest {
         assertFalse(cold("append(+1)", "routingKey=same;appVersionChanged=1"))
         assertFalse(cold("append(+1)", null))
         assertFalse(cold("none", ""))
+    }
+
+    @Test
+    fun `cold adoption never busts a keepalive warmed prefix`() {
+        val cold = ToolSchemaSnapshotStore::coldAdoptionPoint
+        // Update re-armed keepalive and its ping re-warmed the new
+        // routing backend: routingKey vs the last main snapshot
+        // reads changed, but coverage says this prefix is warm.
+        assertFalse(cold(
+            "firstRequestRestart+append(+4)+key",
+            "routingKey=changed;idleMin=339;appVersionChanged=1;" +
+                "keepaliveCoveredNow=1;keepalivePings=3;keepaliveLastAgeMin=12"))
+        assertFalse(cold("append(+1)+key", "keepaliveCoveredNow=1"))
+        // Coverage stopped at its cap after a recent ping: idleMin
+        // counts from the last main request (610m), but the ping
+        // 20m ago left the frozen prefix warm.
+        assertFalse(cold("append(+1)",
+            "routingKey=same;idleMin=610;appVersionChanged=0;" +
+                "keepaliveCoveredNow=0;keepalivePings=9;keepaliveLastAgeMin=20"))
+        // A stale ping is no proof of warmth: long idle still adopts.
+        assertTrue(cold("append(+1)",
+            "routingKey=same;idleMin=610;appVersionChanged=0;" +
+                "keepaliveCoveredNow=0;keepalivePings=9;keepaliveLastAgeMin=400"))
+        // Head/provider divergence adopts even under coverage: the
+        // ping held the old system/provider prefix, not this one.
+        assertTrue(cold("system[0]+append(+1)", "keepaliveCoveredNow=1"))
+        assertTrue(cold("append(+1)",
+            "model=changed;keepaliveCoveredNow=1;idleMin=5"))
+        assertTrue(cold("append(+1)",
+            "endpoint=changed;keepaliveCoveredNow=0;idleMin=5"))
+        assertTrue(cold("append(+1)", "wire=changed;idleMin=5"))
+        // Same namespace fields stay warm-path.
+        assertFalse(cold("append(+1)",
+            "model=same;endpoint=same;wire=same;routingKey=same;idleMin=5"))
     }
 }

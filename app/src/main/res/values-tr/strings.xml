@@ -1596,4 +1596,10 @@
     <string name="chat_policy_append_title">Mesaj gönderilmedi</string>
     <string name="chat_policy_append_blocked">Bu sohbetin geçmişi, sağlayıcının içerik politikası kapsamında filtrelendi. Yeni veya düzenlenmiş bir mesaj göndermek, bu geçmişi aynı modele yeniden gönderir ve tekrarlanan ihlaller API anahtarını kısıtlayabilir. Taslağınız korundu. Sohbeti sıkıştırın veya model/sağlayıcı değiştirin, ardından tekrar gönderin.</string>
     <string name="chat_policy_switch_model">Model değiştir</string>
+    <string name="chat_policy_blocked_title">Sağlayıcı politikası tarafından engellendi</string>
+    <string name="chat_policy_recovery_hint">Devam etmek aynı filtrelenmiş geçmişi yeniden gönderir ve API anahtarını kısıtlayabilir. Sohbeti sıkıştırın, son araç sonucunu atın veya model/sağlayıcıyı değiştirin.</string>
+    <string name="chat_policy_user_blocked_title">API anahtarı kısıtlandı</string>
+    <string name="chat_policy_user_blocked_hint">Bu sağlayıcı, tekrarlanan politika ihlallerinden sonra API anahtarını kısıtladı. Burada sıkıştırmak veya devam etmek ona yeniden ulaşır ve durumu kötüleştirebilir. Sağlayıcıyı değiştirin veya kısıtlamanın kalkmasını bekleyin. Taslağınız korundu.</string>
+    <string name="chat_policy_switch_provider">Sağlayıcıyı değiştir</string>
+    <string name="chat_policy_no_tool_result">Atılacak araç sonucu kalmadı. Sohbeti sıkıştırın veya model/sağlayıcıyı değiştirin.</string>
 </resources>

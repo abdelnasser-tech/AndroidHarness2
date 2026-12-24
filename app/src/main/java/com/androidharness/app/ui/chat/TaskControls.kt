@@ -18,6 +18,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import com.androidharness.app.data.SteeringMode
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
@@ -65,11 +67,21 @@ fun TaskProgressCard(
     onCompact: (() -> Unit)? = null,
     /** Drops the last tool result and resumes; null hides it (nothing left to drop). */
     onDropLastToolResult: (() -> Unit)? = null,
+    /** Opens the model picker; the switch recovery after a policy block. */
+    onSwitchModel: (() -> Unit)? = null,
+    /** Where a resend would go now, vs the provider/model that was filtered. */
+    targetProviderId: String? = null,
+    targetModelId: String? = null,
+    blockedProviderId: String? = null,
+    blockedModelId: String? = null,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     if (!shouldShowTaskProgress(record, busy)) return
     var details by remember { mutableStateOf(false) }
     val summary = PausedReason.summary(record.reason)
+    val recovery = PausedReason.recoveryPlan(record.reason, targetProviderId, targetModelId,
+        blockedProviderId, blockedModelId,
+        compactAvailable = onCompact != null, dropAvailable = onDropLastToolResult != null)
     val scheme = MaterialTheme.colorScheme
     val interrupted = record.status == "interrupted"
     MaterialTheme(motionScheme = MotionScheme.expressive()) {
@@ -86,8 +98,12 @@ fun TaskProgressCard(
                         }
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(if (interrupted) uiContext.getString(R.string.ui_task_interrupted) else uiContext.getString(R.string.ui_task_paused),
-                            style = MaterialTheme.typography.titleMedium)
+                        Text(uiContext.getString(when {
+                                recovery.userBlocked -> R.string.chat_policy_user_blocked_title
+                                recovery.policyBlocked -> R.string.chat_policy_blocked_title
+                                interrupted -> R.string.ui_task_interrupted
+                                else -> R.string.ui_task_paused
+                            }), style = MaterialTheme.typography.titleMedium)
                         // A provider's raw error body can be kilobytes long; the card keeps
                         // one short lead and the full text stays behind Details.
                         Text(summary ?: uiContext.getString(R.string.ui_your_progress_is_saved_continue_from_the),
@@ -95,6 +111,13 @@ fun TaskProgressCard(
                             maxLines = PausedReason.SUMMARY_LINES, overflow = TextOverflow.Ellipsis)
                     }
                     record.reason?.let { CopyIconButton(it) }
+                }
+                if (recovery.policyBlocked &&
+                    PausedReason.RecoveryAction.RESUME !in recovery.actions) {
+                    Text(uiContext.getString(if (recovery.userBlocked)
+                            R.string.chat_policy_user_blocked_hint
+                        else R.string.chat_policy_recovery_hint),
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 }
                 if (record.autoContinue && record.autoContinueAttempts >= record.autoContinueLimit.coerceIn(1, 5)) {
                     Text(uiContext.getString(R.string.ui_auto_continue_limit_reached_resume_manually_to),
@@ -111,18 +134,34 @@ fun TaskProgressCard(
                     if (onWaitLonger != null && StreamRetrier.isStallFailure(record.reason))
                         TextButton(onClick = onWaitLonger) { Text(uiContext.getString(R.string.stall_timeout_wait_longer)) }
                     else TextButton(onClick = onSettings) { Text(uiContext.getString(R.string.ui_context_limits)) }
-                    if (PausedReason.isPolicyBlock(record.reason)) {
+                    if (PausedReason.RecoveryAction.RESUME !in recovery.actions) {
                         // No Resume: it would resend the identical
-                        // filtered history. Drop removes the last
-                        // tool result (the usual trigger) and resumes;
-                        // compaction bisects and omits the filtered
-                        // segment instead. Both change the history.
-                        if (onDropLastToolResult != null) TextButton(onClick = onDropLastToolResult) {
-                            Text(uiContext.getString(R.string.ui_drop_last_tool_result))
-                        }
-                        if (onCompact != null) FilledTonalButton(onClick = onCompact) {
-                            Text(uiContext.getString(R.string.chat_compact_chat))
-                        }
+                        // filtered history. The plan decides the rest:
+                        // a restricted key offers only switching
+                        // provider (compact/drop would contact it
+                        // again); otherwise drop, compact and switch
+                        // all change what the provider sees.
+                        if (PausedReason.RecoveryAction.DROP_LAST_TOOL_RESULT in recovery.actions &&
+                            onDropLastToolResult != null)
+                            TextButton(onClick = onDropLastToolResult,
+                                modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(uiContext.getString(R.string.ui_drop_last_tool_result))
+                            }
+                        if ((PausedReason.RecoveryAction.SWITCH_MODEL in recovery.actions ||
+                                PausedReason.RecoveryAction.SWITCH_PROVIDER in recovery.actions) &&
+                            onSwitchModel != null)
+                            TextButton(onClick = onSwitchModel,
+                                modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(uiContext.getString(if (recovery.userBlocked)
+                                    R.string.chat_policy_switch_provider
+                                else R.string.chat_policy_switch_model))
+                            }
+                        if (PausedReason.RecoveryAction.COMPACT in recovery.actions &&
+                            onCompact != null)
+                            FilledTonalButton(onClick = onCompact,
+                                modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(uiContext.getString(R.string.chat_compact_chat))
+                            }
                     } else {
                         ResumeSplitButton(uiContext.getString(R.string.ui_resume_task), onResume,
                             onEditPrompt = onEditPrompt, onResetPrompt = onResetPrompt)
@@ -149,63 +188,148 @@ fun TaskProgressCard(
     )
 }
 
+/** When one queued message will be read: its own pick, else the Settings default. */
+internal fun queueItemTiming(item: QueuedPrompt, defaultSteering: SteeringMode): SteeringMode =
+    item.steering ?: defaultSteering
+
+internal enum class QueueTimingSummary { ALL_NEXT_STEP, MIXED, ALL_AFTER_TASK }
+
+/**
+ * The card-level timing claim. A single AH Auto item used to badge the whole
+ * queue "Read at the next step" even when the rest waited for the task to
+ * end, so the summary only claims one timing when every item shares it.
+ */
+internal fun queueTimingSummary(queue: List<QueuedPrompt>, defaultSteering: SteeringMode): QueueTimingSummary? {
+    if (queue.isEmpty()) return null
+    val timings = queue.mapTo(HashSet()) { queueItemTiming(it, defaultSteering) }
+    return when {
+        timings.size > 1 -> QueueTimingSummary.MIXED
+        SteeringMode.AH_AUTO in timings -> QueueTimingSummary.ALL_NEXT_STEP
+        else -> QueueTimingSummary.ALL_AFTER_TASK
+    }
+}
+
+/** Send now stops the in-flight run first, so while busy it needs a confirm. */
+internal fun queueSendNowNeedsStopConfirm(busy: Boolean): Boolean = busy
+
 @Composable
 fun MessageQueueCard(
     queue: List<QueuedPrompt>, onEdit: (String, String) -> Unit,
     onMove: (String, Int) -> Unit, onSendNow: (String) -> Unit,
-    /** AH Auto while a run works: the agent reads these at its next step. */
-    readAtNextStep: Boolean = false,
+    /** A run is in flight: timings apply, and Send now would stop it. */
+    busy: Boolean = false,
+    /** Settings steering mode for items queued without their own pick. */
+    defaultSteering: SteeringMode = SteeringMode.AH_AUTO,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     if (queue.isEmpty()) return
-    var expanded by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<QueuedPrompt?>(null) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    // Ids, not snapshots: rotation keeps the dialog, and an item the agent
+    // already read (or another surface removed) closes it instead of
+    // editing a stale copy back into existence.
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var removeId by rememberSaveable { mutableStateOf<String?>(null) }
+    var sendNowId by rememberSaveable { mutableStateOf<String?>(null) }
+    val summary = queueTimingSummary(queue, defaultSteering)
     Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column {
-            Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(horizontal = 14.dp)
+            Row(Modifier.fillMaxWidth()
+                .clickable(role = androidx.compose.ui.semantics.Role.Button) { expanded = !expanded }
+                .semantics {
+                    stateDescription = uiContext.getString(
+                        if (expanded) R.string.steering_queue_expanded else R.string.steering_queue_collapsed)
+                }
+                .padding(horizontal = 14.dp)
                 .heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                     Text(uiContext.getString(R.string.ui_queued_extra69, (queue.size).toString()), style = MaterialTheme.typography.labelLarge)
-                    if (readAtNextStep) Text(uiContext.getString(R.string.steering_queue_badge), style = MaterialTheme.typography.labelSmall,
+                    if (busy) Text(uiContext.getString(when (summary) {
+                        QueueTimingSummary.ALL_NEXT_STEP -> R.string.steering_queue_badge
+                        QueueTimingSummary.MIXED -> R.string.steering_queue_mixed_badge
+                        else -> R.string.steering_send_after
+                    }), style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary)
                     if (!expanded) Text(com.androidharness.app.core.response.UserMessageContent.visibleText(queue.first().text), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, uiContext.getString(R.string.ui_manage_queue))
+                Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
             }
             if (expanded) Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
-                Text(uiContext.getString(if (readAtNextStep) R.string.steering_queue_next_step else R.string.ui_sends_after_this_chat_s_run_finished), modifier = Modifier.padding(12.dp),
+                Text(uiContext.getString(when {
+                    !busy -> R.string.steering_queue_idle
+                    summary == QueueTimingSummary.ALL_NEXT_STEP -> R.string.steering_queue_next_step
+                    summary == QueueTimingSummary.MIXED -> R.string.steering_queue_mixed
+                    else -> R.string.ui_sends_after_this_chat_s_run_finished
+                }), modifier = Modifier.padding(12.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 queue.forEachIndexed { index, item ->
                     HorizontalDivider()
                     Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
                         Text(com.androidharness.app.core.response.UserMessageContent.visibleText(item.text), maxLines = 3, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().clickable { editing = item }.padding(4.dp),
+                            modifier = Modifier.fillMaxWidth().clickable { editingId = item.id }
+                                .heightIn(min = 48.dp).padding(4.dp),
                             style = MaterialTheme.typography.bodySmall)
+                        if (busy) Text(uiContext.getString(
+                            if (queueItemTiming(item, defaultSteering) == SteeringMode.AH_AUTO)
+                                R.string.steering_queue_badge else R.string.steering_send_after),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp))
                         FlowRow(Modifier.fillMaxWidth()) {
-                            IconButton(onClick = { onMove(item.id, -1) }, enabled = index > 0) {
+                            IconButton(onClick = { onMove(item.id, -1) }, enabled = index > 0,
+                                modifier = Modifier.size(48.dp)) {
                                 Icon(Icons.Default.KeyboardArrowUp, uiContext.getString(R.string.ui_move_message_up))
                             }
-                            IconButton(onClick = { onMove(item.id, 1) }, enabled = index < queue.lastIndex) {
+                            IconButton(onClick = { onMove(item.id, 1) }, enabled = index < queue.lastIndex,
+                                modifier = Modifier.size(48.dp)) {
                                 Icon(Icons.Default.KeyboardArrowDown, uiContext.getString(R.string.ui_move_message_down))
                             }
-                            IconButton(onClick = { editing = item }) { Icon(Icons.Default.Edit, uiContext.getString(R.string.ui_edit_queued_message)) }
-                            IconButton(onClick = { onEdit(item.id, "") }) { Icon(Icons.Default.Close, uiContext.getString(R.string.ui_remove_queued_message)) }
-                            TextButton(onClick = { onSendNow(item.id) }) { Text(uiContext.getString(R.string.ui_send_now)) }
+                            IconButton(onClick = { editingId = item.id }, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Default.Edit, uiContext.getString(R.string.ui_edit_queued_message))
+                            }
+                            // Removal used to be one unconfirmed tap on the X
+                            // beside Edit; the text was gone with no undo.
+                            IconButton(onClick = { removeId = item.id }, modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Default.Close, uiContext.getString(R.string.ui_remove_queued_message))
+                            }
+                            TextButton(onClick = {
+                                if (queueSendNowNeedsStopConfirm(busy)) sendNowId = item.id else onSendNow(item.id)
+                            }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(uiContext.getString(R.string.ui_send_now))
+                            }
                         }
                     }
                 }
             }
         }
     }
-    editing?.let { item ->
+    queue.firstOrNull { it.id == editingId }?.let { item ->
         var text by remember(item.id) { mutableStateOf(com.androidharness.app.core.response.UserMessageContent.visibleText(item.text)) }
-        AlertDialog(onDismissRequest = { editing = null }, title = { Text(uiContext.getString(R.string.ui_edit_queued_message)) },
+        AlertDialog(onDismissRequest = { editingId = null }, title = { Text(uiContext.getString(R.string.ui_edit_queued_message)) },
             text = { OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 8) },
-            confirmButton = { TextButton(onClick = { onEdit(item.id, com.androidharness.app.core.response.UserMessageContent.edit(text, item.text)); editing = null }, enabled = text.isNotBlank()) { Text(uiContext.getString(R.string.settings_action_save)) } },
-            dismissButton = { TextButton(onClick = { editing = null }) { Text(uiContext.getString(R.string.settings_action_cancel)) } })
+            confirmButton = { TextButton(onClick = { onEdit(item.id, com.androidharness.app.core.response.UserMessageContent.edit(text, item.text)); editingId = null }, enabled = text.isNotBlank()) { Text(uiContext.getString(R.string.settings_action_save)) } },
+            dismissButton = { TextButton(onClick = { editingId = null }) { Text(uiContext.getString(R.string.settings_action_cancel)) } })
+    }
+    queue.firstOrNull { it.id == removeId }?.let { item ->
+        AlertDialog(onDismissRequest = { removeId = null },
+            title = { Text(uiContext.getString(R.string.ui_remove_queued_message)) },
+            text = { Text(uiContext.getString(R.string.steering_queue_remove_body)) },
+            confirmButton = { TextButton(onClick = { onEdit(item.id, ""); removeId = null }) {
+                Text(uiContext.getString(R.string.settings_action_remove)) } },
+            dismissButton = { TextButton(onClick = { removeId = null }) {
+                Text(uiContext.getString(R.string.settings_action_cancel)) } })
+    }
+    queue.firstOrNull { it.id == sendNowId }?.let { item ->
+        // "Send now" reads as queue-jumping; it actually stops the run.
+        AlertDialog(onDismissRequest = { sendNowId = null },
+            title = { Text(uiContext.getString(R.string.steering_queue_send_now_title)) },
+            text = { Text(uiContext.getString(R.string.steering_queue_send_now_body)) },
+            confirmButton = { TextButton(onClick = { onSendNow(item.id); sendNowId = null }) {
+                Text(uiContext.getString(R.string.steering_queue_send_now_confirm)) } },
+            dismissButton = { TextButton(onClick = { sendNowId = null }) {
+                Text(uiContext.getString(R.string.settings_action_cancel)) } })
     }
 }
 

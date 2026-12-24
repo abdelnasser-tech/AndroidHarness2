@@ -1403,8 +1403,16 @@ class ChatViewModel(
         // hides Resume and chat recovery hides Continue, and this gate
         // holds even if a stale control reaches here. Compaction
         // rewrites the reason, which lifts the gate.
-        if (PausedReason.isPolicyBlock(_state.value.taskControl.reason)) {
-            _state.update { it.copy(error = c.appContext.getString(R.string.chat_policy_resend_blocked)) }
+        val resumeState = _state.value
+        if (PausedReason.policyResendBlocked(
+                resumeState.taskControl.reason,
+                resumeState.activeProviderId, resumeState.activeModel,
+                resumeState.taskControl.provider?.id ?: resumeState.activeProviderId,
+                resumeState.taskControl.provider?.model ?: resumeState.activeModel)) {
+            _state.update { it.copy(error = c.appContext.getString(
+                if (PausedReason.isUserBlocked(resumeState.taskControl.reason))
+                    R.string.chat_policy_user_blocked_hint
+                else R.string.chat_policy_resend_blocked)) }
             return
         }
         steering = true
@@ -1456,6 +1464,19 @@ class ChatViewModel(
     fun dropLastToolResultAndResume() {
         val sid = sessionId ?: return
         if (selectingAnswerVersion || steering || compactionJob?.isActive == true || c.runManager.isRunning(sid)) return
+        // Drop-and-resume still contacts the provider: after a
+        // restricted key that can worsen the restriction, so only a
+        // provable provider switch reopens it.
+        val dropState = _state.value
+        if (PausedReason.isUserBlocked(dropState.taskControl.reason) &&
+            PausedReason.policyResendBlocked(dropState.taskControl.reason,
+                dropState.activeProviderId, dropState.activeModel,
+                dropState.taskControl.provider?.id ?: dropState.activeProviderId,
+                dropState.taskControl.provider?.model ?: dropState.activeModel)) {
+            _state.update { it.copy(error =
+                c.appContext.getString(R.string.chat_policy_user_blocked_hint)) }
+            return
+        }
         steering = true
         viewModelScope.launch {
             try {
@@ -1464,7 +1485,7 @@ class ChatViewModel(
                 }
                 if (!dropped) {
                     _state.update { it.copy(error =
-                        "No tool result left to drop. Compact the chat or switch model/provider instead.") }
+                        c.appContext.getString(R.string.chat_policy_no_tool_result)) }
                 } else resumeTaskNow(sid)
             } catch (e: Exception) { _state.update { it.copy(error = e.message) } }
             finally { steering = false }
@@ -2861,6 +2882,18 @@ class ChatViewModel(
      */
     fun compactFromPolicyGate() {
         dismissPolicyAppendGate()
+        // Compaction sends history to the provider too: never offer it
+        // against a restricted key. A switched provider reopens it.
+        val gateState = _state.value
+        if (PausedReason.isUserBlocked(gateState.taskControl.reason) &&
+            PausedReason.policyResendBlocked(gateState.taskControl.reason,
+                gateState.activeProviderId, gateState.activeModel,
+                gateState.taskControl.provider?.id ?: gateState.activeProviderId,
+                gateState.taskControl.provider?.model ?: gateState.activeModel)) {
+            _state.update { it.copy(error =
+                c.appContext.getString(R.string.chat_policy_user_blocked_hint)) }
+            return
+        }
         compactForFoldAdoption()
     }
 

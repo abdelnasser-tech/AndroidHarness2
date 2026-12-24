@@ -1583,4 +1583,10 @@
     <string name="chat_policy_append_title">訊息未傳送</string>
     <string name="chat_policy_append_blocked">此對話記錄已依供應商的內容政策過濾。傳送新的或已編輯的訊息會將該記錄重送給同一個模型，重複違規可能限制 API 金鑰。你的草稿已保留。請先壓縮對話或切換模型/供應商，然後再傳送。</string>
     <string name="chat_policy_switch_model">切換模型</string>
+    <string name="chat_policy_blocked_title">已被供應商政策封鎖</string>
+    <string name="chat_policy_recovery_hint">繼續將重送相同的已過濾記錄，可能限制 API 金鑰。請壓縮對話、移除最後的工具結果，或切換模型/供應商。</string>
+    <string name="chat_policy_user_blocked_title">API 金鑰已受限</string>
+    <string name="chat_policy_user_blocked_hint">此供應商在重複違反政策後限制了 API 金鑰。在此壓縮或繼續會再次聯絡它，可能使情況更糟。請切換供應商，或等待限制解除。草稿已保留。</string>
+    <string name="chat_policy_switch_provider">切換供應商</string>
+    <string name="chat_policy_no_tool_result">沒有可移除的工具結果。請改為壓縮對話或切換模型/供應商。</string>
 </resources>

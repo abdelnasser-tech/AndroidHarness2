@@ -140,3 +140,53 @@
 -dontwarn com.google.api.expr.v1alpha1.**
 -dontwarn java.beans.**
 -dontwarn kotlin.Cloneable$DefaultImpls
+
+# --- Round 9 keeps audit (reflection/serialization/JNI, shrink-only) ---
+# WorkManager instantiates workers reflectively via the
+# (Context, WorkerParameters) constructor and persists the class name
+# across upgrades. -keepnames alone only pins the name of a class
+# that survives shrinking; it does not keep the class or constructor.
+-keep class * extends androidx.work.ListenableWorker {
+    <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+
+# Native code resolves callback methods by literal name/signature on
+# the runtime implementation class (local_model.cpp onToken,
+# local_chat.cpp onEvent/onWarning/onOutput/onProgress). Keeping the
+# nested interfaces does not by itself pin the anonymous-object
+# overrides, which Kotlin code never calls directly.
+-keep class * implements com.androidharness.app.local.LocalNative$Callback { *; }
+-keep class * implements com.androidharness.app.local.LocalNative$ChatCallback { *; }
+-keep class * implements com.androidharness.app.local.LocalNative$BenchmarkCallback { *; }
+# SPAKE2 companion (create/nativeConstructor holder) beside the
+# already-kept outer class.
+-keep class com.androidharness.app.data.env.adb.PairingContext$* { *; }
+
+# CompressorStreamFactory detects/loads codec providers by class name
+# and ServiceLoader (XZ via org.tukaani.xz, bzip2/gzip internally);
+# the Linux-environment and code-graph archive paths depend on it.
+# The zstd/brotli dontwarns above stay: those codecs are not bundled.
+-keep class org.apache.commons.compress.** { *; }
+-keep class org.tukaani.xz.** { *; }
+
+# Legacy credential migration reads EncryptedSharedPreferences once;
+# security-crypto is backed by Tink, which registers primitives and
+# key managers reflectively. Shrinking either away would silently
+# break the one-time migration read (KeyStoreManager).
+-keep class androidx.security.crypto.** { *; }
+-keep class com.google.crypto.tink.** { *; }
+
+# Guava (CEL transitive) loads its Finalizer by literal class name
+# from FinalizableReferenceQueue; nothing references it statically.
+-keep class com.google.common.base.internal.Finalizer { *; }
+
+# Generic signatures/exceptions: reflective generic resolution
+# (serializers, CEL, WorkManager) must see the same types as debug.
+-keepattributes Signature,Exceptions
+# Generated serializers construct @Serializable classes through the
+# synthetic mask constructor; pin constructors beside the Companion/
+# $$serializer keeps above so a persisted-JSON type cannot lose its
+# construction path if a decode call site is refactored.
+-keepclassmembers @kotlinx.serialization.Serializable class ** {
+    <init>(...);
+}

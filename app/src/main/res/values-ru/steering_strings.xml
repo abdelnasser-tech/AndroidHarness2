@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">"Прочитается после текущего сообщения или вызова инструмента"</string>
     <string name="steering_send_after">"Отправить после задачи"</string>
     <string name="steering_send_after_desc">"Ждёт завершения всей задачи"</string>
+    <string name="steering_queue_mixed_badge">Смешанное время</string>
+    <string name="steering_queue_mixed">Каждое сообщение ниже показывает, когда оно будет прочитано.</string>
+    <string name="steering_queue_idle">Ожидает отправки. «Отправить сейчас» запустит его сразу.</string>
+    <string name="steering_queue_remove_body">Это сообщение из очереди не будет отправлено.</string>
+    <string name="steering_queue_send_now_title">Остановить и отправить сейчас?</string>
+    <string name="steering_queue_send_now_body">Это остановит текущий запуск, а затем отправит это сообщение как новый ход. Остальные сообщения останутся в очереди.</string>
+    <string name="steering_queue_send_now_confirm">Остановить и отправить</string>
+    <string name="steering_queue_expanded">Развёрнуто</string>
+    <string name="steering_queue_collapsed">Свёрнуто</string>
 </resources>

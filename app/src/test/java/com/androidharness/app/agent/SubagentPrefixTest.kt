@@ -1,6 +1,7 @@
 package com.androidharness.app.agent
 
 import com.androidharness.app.llm.ProviderConfig
+import com.androidharness.app.llm.ProviderHeader
 import com.androidharness.app.llm.ProviderType
 import com.androidharness.app.llm.ToolSchema
 import kotlinx.serialization.json.JsonObject
@@ -32,6 +33,47 @@ class SubagentPrefixTest {
         assertFalse(prefix().reusableFor(main.copy(baseUrl = "https://other.example/v1")))
         assertFalse(prefix().reusableFor(main.copy(type = ProviderType.ANTHROPIC)))
         assertFalse(prefix(eligible = false).reusableFor(main))
+    }
+
+    @Test fun reuseRequiresSameCustomHeaders() {
+        val tenant = listOf(ProviderHeader("x-tenant", "alpha"))
+        val captured = SubagentPrefixContext(
+            systemPrompt = "MAIN SYSTEM", tools = tools,
+            providerId = main.id, providerType = main.type.name,
+            baseUrl = main.baseUrl, model = main.model, eligible = true,
+            headersFingerprint = SubagentPrefix.headersFingerprint(tenant),
+        )
+        assertTrue(captured.reusableFor(main.copy(headers = tenant)))
+        // Name case and order are not identity; the value is.
+        assertTrue(captured.reusableFor(main.copy(
+            headers = listOf(ProviderHeader(" X-Tenant ", "alpha")))))
+        assertFalse(captured.reusableFor(main.copy(
+            headers = listOf(ProviderHeader("x-tenant", "beta")))))
+        assertFalse(captured.reusableFor(main))
+        assertFalse(prefix().reusableFor(main.copy(headers = tenant)))
+        // Disabled headers never reach the wire, so they are not identity.
+        assertEquals("", SubagentPrefix.headersFingerprint(
+            listOf(ProviderHeader("x-tenant", "alpha", enabled = false))))
+        assertEquals("", SubagentPrefix.headersFingerprint(emptyList()))
+    }
+
+    @Test fun legacyCacheKeyShardSurvivesWireCap() {
+        val session = "123e4567-e89b-12d3-a456-426614174000"
+        val key = SubagentPrefix.legacyCacheKey(session, "call-1")!!
+        assertTrue(key.startsWith("$session:subagent:"))
+        assertTrue(key.length <= 64)
+        // A parent key at or past the cap used to truncate the shard
+        // away, unsharding every parallel spawn onto one slot.
+        val longParent = "s".repeat(80)
+        val a = SubagentPrefix.legacyCacheKey(longParent, "call-1")!!
+        val b = SubagentPrefix.legacyCacheKey(longParent, "call-2")!!
+        assertEquals(64, a.length)
+        assertTrue(a != b)
+        assertTrue(a.contains(":subagent:"))
+        // Same spawn, same key across iterations; no parent, no key.
+        assertEquals(a, SubagentPrefix.legacyCacheKey(longParent, "call-1"))
+        assertNull(SubagentPrefix.legacyCacheKey(null, "call-1"))
+        assertNull(SubagentPrefix.legacyCacheKey("  ", "call-1"))
     }
 
     @Test fun firstUserMessageCarriesRoleGateEnvironmentThenTask() {

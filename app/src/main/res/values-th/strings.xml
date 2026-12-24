@@ -1583,4 +1583,10 @@
     <string name="chat_policy_append_title">ไม่ได้ส่งข้อความ</string>
     <string name="chat_policy_append_blocked">ประวัติแชทนี้ถูกกรองตามนโยบายเนื้อหาของผู้ให้บริการ การส่งข้อความใหม่หรือที่แก้ไขจะส่งประวัตินั้นซ้ำไปยังโมเดลเดิม และการละเมิดซ้ำอาจจำกัดคีย์ API แบบร่างของคุณถูกเก็บไว้ โปรดบีบอัดแชทหรือเปลี่ยนโมเดล/ผู้ให้บริการ แล้วส่งอีกครั้ง</string>
     <string name="chat_policy_switch_model">เปลี่ยนโมเดล</string>
+    <string name="chat_policy_blocked_title">ถูกบล็อกโดยนโยบายผู้ให้บริการ</string>
+    <string name="chat_policy_recovery_hint">การดำเนินการต่อจะส่งประวัติที่ถูกกรองเดิมอีกครั้งและอาจจำกัดคีย์ API บีบอัดแชท ทิ้งผลลัพธ์เครื่องมือล่าสุด หรือเปลี่ยนโมเดล/ผู้ให้บริการ</string>
+    <string name="chat_policy_user_blocked_title">คีย์ API ถูกจำกัด</string>
+    <string name="chat_policy_user_blocked_hint">ผู้ให้บริการนี้จำกัดคีย์ API หลังจากละเมิดนโยบายซ้ำ ๆ การบีบอัดหรือดำเนินการต่อที่นี่จะติดต่ออีกครั้งและอาจแย่ลง เปลี่ยนผู้ให้บริการ หรือรอให้ยกเลิกข้อจำกัด ฉบับร่างของคุณถูกเก็บไว้</string>
+    <string name="chat_policy_switch_provider">เปลี่ยนผู้ให้บริการ</string>
+    <string name="chat_policy_no_tool_result">ไม่มีผลลัพธ์เครื่องมือให้ทิ้ง บีบอัดแชทหรือเปลี่ยนโมเดล/ผู้ให้บริการแทน</string>
 </resources>

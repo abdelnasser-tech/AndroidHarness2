@@ -1596,4 +1596,10 @@
     <string name="chat_policy_append_title">संदेश नहीं भेजा गया</string>
     <string name="chat_policy_append_blocked">इस चैट का इतिहास प्रदाता की सामग्री नीति के तहत फ़िल्टर किया गया था। नया या संपादित संदेश भेजने से वह इतिहास उसी मॉडल को दोबारा जाएगा, और बार-बार उल्लंघन से API कुंजी प्रतिबंधित हो सकती है। आपका ड्राफ़्ट रखा गया है। चैट कॉम्पैक्ट करें या मॉडल/प्रदाता बदलें, फिर दोबारा भेजें।</string>
     <string name="chat_policy_switch_model">मॉडल बदलें</string>
+    <string name="chat_policy_blocked_title">प्रदाता नीति द्वारा अवरुद्ध</string>
+    <string name="chat_policy_recovery_hint">फिर शुरू करने से वही फ़िल्टर किया इतिहास फिर भेजा जाएगा और API कुंजी सीमित हो सकती है। चैट कॉम्पैक्ट करें, अंतिम टूल परिणाम हटाएँ, या मॉडल/प्रदाता बदलें।</string>
+    <string name="chat_policy_user_blocked_title">API कुंजी सीमित</string>
+    <string name="chat_policy_user_blocked_hint">बार-बार नीति उल्लंघन के बाद इस प्रदाता ने API कुंजी सीमित कर दी। यहाँ कॉम्पैक्ट या फिर शुरू करने से फिर संपर्क होगा और स्थिति बिगड़ सकती है। प्रदाता बदलें, या प्रतिबंध हटने की प्रतीक्षा करें। आपका ड्राफ़्ट रखा गया है।</string>
+    <string name="chat_policy_switch_provider">प्रदाता बदलें</string>
+    <string name="chat_policy_no_tool_result">हटाने के लिए कोई टूल परिणाम नहीं बचा। चैट कॉम्पैक्ट करें या मॉडल/प्रदाता बदलें।</string>
 </resources>

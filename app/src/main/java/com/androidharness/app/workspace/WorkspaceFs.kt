@@ -14,6 +14,14 @@ interface WorkspaceFs {
     /** Human-readable location shown in the UI and the system prompt. */
     val displayPath: String
 
+    /**
+     * Identity remembered approval grants are scoped to. Must distinguish
+     * every distinct workspace: [displayPath] alone does not (two picked
+     * SAF folders can share a name), and grants keyed by a colliding
+     * display name would carry approvals into the other folder.
+     */
+    val grantScopeKey: String get() = displayPath
+
     /** Real directory usable as a shell cwd, or null for SAF workspaces. */
     val shellRoot: File?
 
@@ -413,6 +421,8 @@ class SafFs(
 
     override val displayPath: String =
         root?.name?.let { "$it (picked folder)" } ?: treeUri.lastPathSegment ?: "picked folder"
+    // The tree URI is the identity; the folder name is not unique.
+    override val grantScopeKey: String = "saf:$treeUri"
     override val shellRoot: File? = null
     override val isSaf = true
 

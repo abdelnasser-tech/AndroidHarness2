@@ -1583,4 +1583,10 @@
     <string name="chat_policy_append_title">Tin nhắn chưa được gửi</string>
     <string name="chat_policy_append_blocked">Lịch sử cuộc trò chuyện này đã bị lọc theo chính sách nội dung của nhà cung cấp. Gửi tin nhắn mới hoặc đã chỉnh sửa sẽ gửi lại lịch sử đó tới cùng một mô hình, và vi phạm lặp lại có thể hạn chế khóa API. Bản nháp của bạn được giữ lại. Hãy nén cuộc trò chuyện hoặc đổi mô hình/nhà cung cấp rồi gửi lại.</string>
     <string name="chat_policy_switch_model">Đổi mô hình</string>
+    <string name="chat_policy_blocked_title">Bị chặn bởi chính sách nhà cung cấp</string>
+    <string name="chat_policy_recovery_hint">Tiếp tục sẽ gửi lại cùng lịch sử đã bị lọc và có thể hạn chế khóa API. Nén cuộc trò chuyện, bỏ kết quả công cụ cuối cùng, hoặc đổi mô hình/nhà cung cấp.</string>
+    <string name="chat_policy_user_blocked_title">Khóa API bị hạn chế</string>
+    <string name="chat_policy_user_blocked_hint">Nhà cung cấp này đã hạn chế khóa API sau các vi phạm chính sách lặp lại. Nén hoặc tiếp tục ở đây sẽ liên hệ lại và có thể làm tệ hơn. Đổi nhà cung cấp, hoặc chờ hạn chế được gỡ. Bản nháp của bạn được giữ.</string>
+    <string name="chat_policy_switch_provider">Đổi nhà cung cấp</string>
+    <string name="chat_policy_no_tool_result">Không còn kết quả công cụ để bỏ. Nén cuộc trò chuyện hoặc đổi mô hình/nhà cung cấp.</string>
 </resources>

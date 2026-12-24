@@ -1596,4 +1596,10 @@
     <string name="chat_policy_append_title">Mensaje no enviado</string>
     <string name="chat_policy_append_blocked">El historial de este chat fue filtrado según la política de contenido del proveedor. Enviar un mensaje nuevo o editado reenviaría ese historial al mismo modelo, y las infracciones repetidas pueden restringir la clave API. Tu borrador se conserva. Compacta el chat o cambia de modelo/proveedor y vuelve a enviarlo.</string>
     <string name="chat_policy_switch_model">Cambiar de modelo</string>
+    <string name="chat_policy_blocked_title">Bloqueado por la política del proveedor</string>
+    <string name="chat_policy_recovery_hint">Reanudar reenviaría el mismo historial filtrado y puede restringir la clave API. Compacta el chat, descarta el último resultado de herramienta o cambia de modelo/proveedor.</string>
+    <string name="chat_policy_user_blocked_title">Clave API restringida</string>
+    <string name="chat_policy_user_blocked_hint">Este proveedor restringió la clave API tras infracciones repetidas de la política. Compactar o reanudar aquí lo contactaría de nuevo y puede empeorarlo. Cambia de proveedor o espera a que se levante la restricción. Tu borrador se conserva.</string>
+    <string name="chat_policy_switch_provider">Cambiar de proveedor</string>
+    <string name="chat_policy_no_tool_result">No queda resultado de herramienta que descartar. Compacta el chat o cambia de modelo/proveedor.</string>
 </resources>

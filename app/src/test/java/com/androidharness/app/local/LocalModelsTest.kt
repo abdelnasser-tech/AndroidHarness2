@@ -117,10 +117,12 @@ class LocalModelsTest {
     }
 
     @Test fun `local inference reports zero API cost without changing cloud pricing`() {
-        val local = com.androidharness.app.llm.ModelPrices.costFor("local-model:qwen-05b")
+        val local = com.androidharness.app.llm.ModelPrices.costFor("local-model:qwen-05b")!!
         assertEquals(0.0, local.input, 0.0)
         assertEquals(0.0, local.output, 0.0)
-        assertTrue(com.androidharness.app.llm.ModelPrices.costFor("qwen-05b").input > 0)
+        // An unlisted cloud id has no known price; it must not be
+        // assigned an invented keyword-heuristic rate.
+        assertEquals(null, com.androidharness.app.llm.ModelPrices.costFor("qwen-05b"))
     }
 
     @Test fun `UTF8 decoding keeps split multibyte tokens intact`() {

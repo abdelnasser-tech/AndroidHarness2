@@ -772,7 +772,15 @@ class ToolSchemaSnapshotStore(
          */
         internal fun headAlreadyCold(label: String): Boolean =
             label.split('+').any { component ->
-                component.startsWith("system[") ||
+                // Bare "system" is CachePrefixLogger.systemDiff's
+                // verdict when section hashes cannot localize the
+                // change (legacy snapshot with no section list, or
+                // sections agreeing while the raw hash moved). It is
+                // still divergence ahead of the tools; missing it
+                // skipped adoption on exactly the legacy-upgrade
+                // cold request adoption exists for.
+                component == "system" ||
+                    component.startsWith("system[") ||
                     component.startsWith("systemCount(") ||
                     component == "firstRequestProviderSwitch"
             }
@@ -801,8 +809,19 @@ class ToolSchemaSnapshotStore(
          *   not: past the keepalive coverage cap nothing was pinging
          *   this prefix.
          *
-         * Keepalive-covered returns never adopt on idle/version
-         * alone: coverage is proof the prefix was being held warm.
+         * Keepalive-covered returns never adopt on routing/idle/
+         * version alone: coverage is proof the prefix was being
+         * held warm — after an update the re-armed ping re-warms
+         * the NEW routing backend, so a routingKey=changed return
+         * with coverage is warm, and adopting there busts the
+         * prefix the ping just paid to hold. Head/provider
+         * divergence still adopts under coverage: the ping held
+         * the old system/provider prefix, not this request's.
+         * A recent keepalive ping likewise blocks routing/idle
+         * adoption even when coverage has since stopped (cap
+         * reached after the ping): idleMin counts from the last
+         * MAIN request, so a ping 20m ago inside a 610m main gap
+         * leaves a warm prefix the idle signal alone calls cold.
          * A warm restart/append with none of these signals keeps the
          * frozen tools inside the cached prefix and must NOT adopt.
          * [identityDetail] is the sanitized `k=v;...` identity string
@@ -811,14 +830,24 @@ class ToolSchemaSnapshotStore(
          */
         internal fun coldAdoptionPoint(label: String, identityDetail: String?): Boolean {
             if (headAlreadyCold(label)) return true
-            if (label.split('+').any { it == "key" }) return true
             val fields = identityDetail.orEmpty().split(';')
                 .mapNotNull { part ->
                     val eq = part.indexOf('=')
                     if (eq <= 0) null else part.substring(0, eq) to part.substring(eq + 1)
                 }.toMap()
-            if (fields["routingKey"] == "changed") return true
+            // Provider namespace changed without a provider-switch
+            // label (legacy snapshot with a blank identity hash but
+            // persisted model/endpoint/wire hashes): a different
+            // model, endpoint, or wire protocol holds none of this
+            // prefix, coverage of the old namespace notwithstanding.
+            if (fields["model"] == "changed" || fields["endpoint"] == "changed" ||
+                fields["wire"] == "changed") return true
             if (fields["keepaliveCoveredNow"] == "1") return false
+            val lastPingAgeMin = fields["keepaliveLastAgeMin"]?.toIntOrNull()
+            if (lastPingAgeMin != null && lastPingAgeMin in 0 until COLD_IDLE_MINUTES &&
+                (fields["keepalivePings"]?.toIntOrNull() ?: 0) > 0) return false
+            if (label.split('+').any { it == "key" }) return true
+            if (fields["routingKey"] == "changed") return true
             val idleMin = fields["idleMin"]?.toIntOrNull() ?: return false
             if (idleMin >= COLD_LONG_IDLE_MINUTES) return true
             return fields["appVersionChanged"] == "1" && idleMin >= COLD_IDLE_MINUTES

@@ -106,7 +106,8 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall, color = scheme.onPrimaryContainer)
                     HorizontalDivider(color = scheme.onPrimaryContainer.copy(alpha = .18f))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        UsageMetric("Estimated cost", cost?.let { "$${"%.2f".format(it)}" } ?: "Unavailable", Modifier.weight(1f))
+                        UsageMetric(if (range == StatsRange.LIFETIME) "Estimated cost (dated records)" else "Estimated cost",
+                            cost?.let { dashMoney(it) } ?: "Unavailable", Modifier.weight(1f))
                         UsageMetric("Cache hit rate", bundle.hitRate?.let { "${"%.1f".format(it * 100)}%" } ?: "—", Modifier.weight(1f))
                     }
                     if (knownPrices.size < models.size) Text(uiContext.getString(R.string.ui_cost_includes_models_with_known_list_prices), style = MaterialTheme.typography.labelSmall)
@@ -226,7 +227,7 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
                             Text(uiContext.getString(R.string.settings_agent_context_value, (formatTokenCount(model.totalTokens)).toString()), fontFamily = HarnessMono, style = MaterialTheme.typography.bodySmall)
                             Text(when {
                                 com.androidharness.app.llm.ModelsDev.isExplicitFreeModel(model.model) && price == 0.0 -> "$0 · free"
-                                price != null -> "≈ $${"%.2f".format(price)}"
+                                price != null -> "≈ " + dashMoney(price)
                                 else -> uiContext.getString(R.string.ui_price_unavailable)
                             }, style = MaterialTheme.typography.bodySmall)
                         }

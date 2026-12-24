@@ -233,16 +233,27 @@ jobs:
       # -Pah2.ciTestAbi=x86_64 is the one sanctioned ABI swap (see
       # app/build.gradle.kts): the shipped APK stays arm64-v8a, and
       # release packaging refuses the property outright. The class
-      # filter is the smoke set: install/start, Room session pruning,
-      # and the file search tools on a real runtime. Nothing here may
-      # need a network, a model, Shizuku, or credentials.
+      # filter is the smoke set, each class deterministic and
+      # dependency-free on a bare google_apis image:
+      #   EmulatorSmoke          install/start/storage identity
+      #   UntouchedChatPrune     Room session pruning
+      #   FileSearchCompatibility file search/grep tools
+      #   ChatHistoryPaging      Room message paging + ViewModel load
+      #   MemoryReliability      memory migration + repository/tools
+      #   SettingsBackup         backup crypto + MediaStore round-trip
+      #   ToolReliability        file bytes/permissions, output reader
+      #   IntentHandlers         real PackageManager + <queries>
+      # Nothing here may need a network, a model, Shizuku, a pushed
+      # fixture, or credentials; classes needing any of those (the
+      # rest of the 140+ androidTest suite) stay out. Widening this
+      # list is a conscious edit here and in DeviceSmokeWorkflowTest.
       - name: Run emulator smoke tests
         timeout-minutes: 60
         run: |
           set -o pipefail
           ./gradlew :app:connectedDebugAndroidTest \
             -Pah2.ciTestAbi=x86_64 \
-            -Pandroid.testInstrumentationRunnerArguments.class=com.androidharness.app.EmulatorSmokeDeviceTest,com.androidharness.app.data.UntouchedChatPruneDeviceTest,com.androidharness.app.tools.FileSearchCompatibilityDeviceTest \
+            -Pandroid.testInstrumentationRunnerArguments.class=com.androidharness.app.EmulatorSmokeDeviceTest,com.androidharness.app.data.UntouchedChatPruneDeviceTest,com.androidharness.app.tools.FileSearchCompatibilityDeviceTest,com.androidharness.app.ui.chat.ChatHistoryPagingDeviceTest,com.androidharness.app.data.MemoryReliabilityDeviceTest,com.androidharness.app.data.SettingsBackupDeviceTest,com.androidharness.app.tools.ToolReliabilityDeviceTest,com.androidharness.app.tools.IntentHandlersDeviceTest \
             --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-smoke.log"
 
       # First-run failures are undiagnosable without these: the

@@ -155,6 +155,37 @@ object PluginAutoUpdatePolicy {
     fun updateOrigin(origin: PluginOrigin): PluginOrigin = origin
 
     /**
+     * Whether [new] is the same update source the user confirmed automatic
+     * updates for in [old]: same kind, package/repository and subfolder,
+     * and the same moving ref. A catalog or marketplace update can replace
+     * a record from a different repository, or move it off an exact-version
+     * pin onto a moving ref; the opt-in stamp must not carry across that,
+     * or the new source would update itself without ever being confirmed
+     * (the record lands back in the unconfirmed quarantine instead).
+     * Landing on a pin keeps the stamp: a pinned origin never auto-updates,
+     * and moving off that pin later is itself a source change. Marketplace
+     * entry metadata is ignored; the repository identity governs the code.
+     */
+    fun sameAutoUpdateSource(old: PluginOrigin, new: PluginOrigin): Boolean {
+        if (old.kind != new.kind) return false
+        fun target(origin: PluginOrigin): String {
+            var text = origin.target.trim()
+            if (text.startsWith("git@")) text = "https://" + text.removePrefix("git@").replaceFirst(':', '/')
+            text = text.removeSuffix("/").removeSuffix(".git").removeSuffix("/")
+            return if (origin.kind in setOf("github", "npm")) text.lowercase() else text
+        }
+        if (target(old) != target(new)) return false
+        fun folder(origin: PluginOrigin) = origin.subdirectory.trim().trim('/').removePrefix("./").let { if (it == ".") "" else it }
+        if (folder(old) != folder(new)) return false
+        val oldRef = old.ref.trim(); val newRef = new.ref.trim()
+        if (oldRef == newRef || isPinned(new)) return true
+        // Legacy records can carry a blank ref for the default branch or
+        // npm latest; resolving fills that name in, which is not a change.
+        val defaults = setOf("", "latest", "main", "master")
+        return oldRef in defaults && newRef in defaults
+    }
+
+    /**
      * Which installed plugins the Installed tab shows. "updates" is its own filter
      * across both scopes; it must not fall through to the project-scope branch,
      * which hid every global plugin with an update behind an empty list.

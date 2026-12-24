@@ -52,7 +52,7 @@ object PluginMarketplaces {
                         join(source["path"].str().orEmpty()), entryJson, repo, name)
                     "url", "git" -> githubRepo(source["url"].str().orEmpty())?.let {
                         PluginOrigin("github", it, source["sha"].str() ?: source["ref"].str().orEmpty(), "", entryJson, repo, name)
-                    } ?: PluginOrigin("git", source["url"].str() ?: return@mapNotNull null, source["ref"].str().orEmpty(), "", entryJson, repo, name)
+                    } ?: PluginOrigin("git", source["url"].str() ?: return@mapNotNull null, source["sha"].str() ?: source["ref"].str().orEmpty(), "", entryJson, repo, name)
                     "git-subdir" -> githubRepo(source["url"].str().orEmpty())?.let {
                         PluginOrigin("github", it, source["sha"].str() ?: source["ref"].str().orEmpty(), join(source["path"].str().orEmpty()), entryJson, repo, name)
                     } ?: PluginOrigin("git", source["url"].str() ?: return@mapNotNull null, source["sha"].str() ?: source["ref"].str().orEmpty(),

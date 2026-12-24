@@ -254,6 +254,10 @@ internal fun MessageComposer(
     onPasteImages: ((List<android.net.Uri>) -> Unit)? = null,
     /** Coding-only: holding send while the agent works picks when this one message is read. */
     onSendSteered: ((SteeringMode) -> Unit)? = null,
+    /** Settings steering mode a plain queue tap follows; null in chat mode. */
+    defaultSteering: SteeringMode? = null,
+    /** Why send is blocked (attachment still resolving); spoken on the disabled button. */
+    sendBlockedReason: String? = null,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val desktop = com.androidharness.app.ui.LocalDesktopLayout.current
@@ -635,6 +639,10 @@ internal fun MessageComposer(
                                     text = when {
                                         isInbuiltListening -> uiContext.getString(R.string.ui_listening)
                                         !attachedSkill.isNullOrBlank() -> uiContext.getString(R.string.ui_add_a_note_or_send)
+                                        busy && defaultSteering == SteeringMode.AH_AUTO ->
+                                            uiContext.getString(R.string.steering_send_steer)
+                                        busy && defaultSteering == SteeringMode.AFTER_TASK ->
+                                            uiContext.getString(R.string.steering_send_after)
                                         busy -> uiContext.getString(R.string.ui_queue_message)
                                         desktop && !chatOnly -> uiContext.getString(R.string.ui_describe_a_task)
                                         else -> uiContext.getString(R.string.ui_message)
@@ -746,6 +754,8 @@ internal fun MessageComposer(
             showQueueSend && onSendSteered != null -> QueueSendButton(
                 size = actionSize,
                 enabled = sendAllowed,
+                defaultSteering = defaultSteering,
+                sendBlockedReason = sendBlockedReason,
                 onSend = onSend,
                 onSendSteered = onSendSteered,
             )
@@ -755,7 +765,10 @@ internal fun MessageComposer(
                     onClick = { if (sendAllowed) { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onSend() } },
                     enabled = sendAllowed,
                     modifier = Modifier.size(actionSize)
-                        .semantics { contentDescription = uiContext.getString(R.string.ui_queue_message) },
+                        .semantics {
+                            contentDescription = uiContext.getString(R.string.ui_queue_message)
+                            if (!sendAllowed && sendBlockedReason != null) stateDescription = sendBlockedReason
+                        },
                     shape = RoundedCornerShape(corner),
                     colors = IconButtonDefaults.iconButtonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -820,7 +833,22 @@ internal fun MessageComposer(
                     Box(Modifier.layoutId(ComposerSlot.PERMISSION).width(48.dp), contentAlignment = Alignment.Center) { control() }
                 }
                 Box(Modifier.layoutId(ComposerSlot.FIELD)) { field() }
-                if (!isGroqActive) {
+                if (!isGroqActive && showQueueSend) {
+                    Box(Modifier.layoutId(ComposerSlot.EXPAND).size(48.dp, actionSize), contentAlignment = Alignment.Center) {
+                        ExpressiveIconButton(preserveFill = true,
+                            onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onStop() },
+                            modifier = Modifier.size(40.dp).testTag("composer-stop-while-queueing")
+                                .semantics { contentDescription = uiContext.getString(R.string.settings_action_stop) },
+                            shape = CircleShape,
+                            colors = IconButtonDefaults.iconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            ),
+                        ) {
+                            StopGlyph(color = MaterialTheme.colorScheme.onErrorContainer, size = 18.dp)
+                        }
+                    }
+                } else if (!isGroqActive) {
                     Box(Modifier.layoutId(ComposerSlot.EXPAND).size(40.dp, actionSize), contentAlignment = Alignment.Center) {
                         ExpressiveIconButton(
                             onClick = { editorExpanded = true },
@@ -900,6 +928,8 @@ internal fun MessageComposer(
                 editorExpanded = false
                 onSend()
             },
+            onStop = onStop,
+            sendBlockedReason = sendBlockedReason,
             onDismiss = { editorExpanded = false },
         )
     }
@@ -987,6 +1017,8 @@ private fun ExpandedComposerEditor(
     yandexIme: Boolean,
     onPasteImages: ((List<Uri>) -> Unit)?,
     onSend: () -> Unit,
+    onStop: () -> Unit = {},
+    sendBlockedReason: String? = null,
     onDismiss: () -> Unit,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
@@ -1066,13 +1098,27 @@ private fun ExpandedComposerEditor(
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f),
                     )
+                    if (busy) ExpressiveIconButton(preserveFill = true,
+                        onClick = onStop,
+                        modifier = Modifier.size(48.dp).testTag("composer-expanded-stop")
+                            .semantics { contentDescription = uiContext.getString(R.string.settings_action_stop) },
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.iconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        ),
+                    ) {
+                        StopGlyph(color = MaterialTheme.colorScheme.onErrorContainer, size = 18.dp)
+                    }
                     ExpressiveIconButton(preserveFill = true,
                         onClick = { if (canSend && sendAllowed) onSend() },
                         enabled = canSend && sendAllowed,
-                        modifier = Modifier.size(44.dp).testTag("composer-expanded-send")
+                        modifier = Modifier.size(48.dp).testTag("composer-expanded-send")
                             .semantics {
                                 contentDescription = uiContext.getString(
                                     if (busy) R.string.ui_queue_message else R.string.ui_send_message)
+                                if (canSend && !sendAllowed && sendBlockedReason != null)
+                                    stateDescription = sendBlockedReason
                             },
                         shape = CircleShape,
                         colors = IconButtonDefaults.iconButtonColors(
@@ -1611,6 +1657,8 @@ private fun ContextRingPlusButton(
 private fun QueueSendButton(
     size: Dp,
     enabled: Boolean,
+    defaultSteering: SteeringMode? = null,
+    sendBlockedReason: String? = null,
     onSend: () -> Unit,
     onSendSteered: (SteeringMode) -> Unit,
 ) {
@@ -1627,7 +1675,13 @@ private fun QueueSendButton(
     val face = if (glass) 40.dp else size
     val shape = RoundedCornerShape(corner.coerceAtMost(face / 2))
     val fill = if (enabled) scheme.primary else scheme.primary.copy(alpha = .38f)
-    val sendLabel = uiContext.getString(R.string.ui_queue_message)
+    // The tap label names when this message will be read, so TalkBack users
+    // are not told only "Queue message" for two different timings.
+    val sendLabel = uiContext.getString(when (defaultSteering) {
+        SteeringMode.AH_AUTO -> R.string.steering_send_steer
+        SteeringMode.AFTER_TASK -> R.string.steering_send_after
+        null -> R.string.ui_queue_message
+    })
     val chooseLabel = uiContext.getString(R.string.steering_send_menu_label)
     Box {
         Box(
@@ -1642,7 +1696,10 @@ private fun QueueSendButton(
                     onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menuOpen = true },
                     onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onSend() },
                 )
-                .semantics { contentDescription = sendLabel }
+                .semantics {
+                    contentDescription = sendLabel
+                    if (!enabled && sendBlockedReason != null) stateDescription = sendBlockedReason
+                }
                 .testTag("composer-queue-send"),
             contentAlignment = Alignment.Center,
         ) {

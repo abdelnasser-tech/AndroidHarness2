@@ -487,12 +487,20 @@ class FrozenSystemCache(
         val root = dir
         // Fold adoption after restart: pinned origin is memory-only,
         // so read the persisted origin hashes for attribution even
-        // though adoption must not serve the disk bytes.
+        // though adoption must not serve the disk bytes. The disk
+        // bytes still seed append-only section ordering: a cold
+        // return is exactly when adoption runs, and without the
+        // last-served text a section the builder now prepends (or
+        // an order accumulated by earlier appends) diverges at
+        // system[0] instead of appending past the previous bytes.
         var adoptingOriginHashes: Map<String, String>? = null
         if (root != null && adopting) {
             adoptingOriginHashes = withContext(Dispatchers.IO) {
-                readLastUsed(sessionDir(root, sessionId), inputs.isChat)
-                    ?.let { it.originFieldHashes ?: it.fieldHashes }
+                val prev = readLastUsed(sessionDir(root, sessionId), inputs.isChat)
+                if (prev != null && prev.kind == inputs.isChat && previousText == null) {
+                    previousText = readDisk(sessionId, prev.key)
+                }
+                prev?.let { it.originFieldHashes ?: it.fieldHashes }
             }
         }
         var previousFieldHashes: Map<String, String>? = null

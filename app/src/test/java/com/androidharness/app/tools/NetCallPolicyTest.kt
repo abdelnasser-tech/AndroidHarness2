@@ -85,6 +85,18 @@ class NetCallPolicyTest {
         assertNotEquals(a, differentBody)
         assertNotEquals(a, differentUrl)
         assertTrue(a.contains("#once:"))
+        // Every argument is bound: flipping github_auth attaches the
+        // stored token, so it must not reuse an anonymous approval.
+        val anon = NetCallPolicy.exactCallGrantKey("http_request",
+            http(url = "https://github.com/a/b", githubAuth = false))
+        val authed = NetCallPolicy.exactCallGrantKey("http_request",
+            http(url = "https://github.com/a/b", githubAuth = true))
+        assertNotEquals(anon, authed)
+        val plain = NetCallPolicy.exactCallGrantKey("browser_read",
+            buildJsonObject { put("url", "https://example.com") })
+        val shot = NetCallPolicy.exactCallGrantKey("browser_read",
+            buildJsonObject { put("url", "https://example.com"); put("screenshot", "full_page") })
+        assertNotEquals(plain, shot)
     }
 
     @Test fun `local host classification`() {

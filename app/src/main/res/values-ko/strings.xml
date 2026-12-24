@@ -1583,4 +1583,10 @@
     <string name="chat_policy_append_title">메시지가 전송되지 않았습니다</string>
     <string name="chat_policy_append_blocked">이 채팅 기록은 제공업체의 콘텐츠 정책에 따라 필터링되었습니다. 새 메시지나 편집한 메시지를 보내면 그 기록이 같은 모델로 다시 전송되며, 위반이 반복되면 API 키가 제한될 수 있습니다. 초안은 유지됩니다. 채팅을 압축하거나 모델/제공업체를 전환한 뒤 다시 보내세요.</string>
     <string name="chat_policy_switch_model">모델 전환</string>
+    <string name="chat_policy_blocked_title">제공업체 정책으로 차단됨</string>
+    <string name="chat_policy_recovery_hint">재개하면 동일한 필터링된 기록이 다시 전송되어 API 키가 제한될 수 있습니다. 채팅을 압축하거나 마지막 도구 결과를 버리거나 모델/제공업체를 전환하세요.</string>
+    <string name="chat_policy_user_blocked_title">API 키 제한됨</string>
+    <string name="chat_policy_user_blocked_hint">이 제공업체는 반복된 정책 위반 후 API 키를 제한했습니다. 여기서 압축하거나 재개하면 다시 연락하게 되어 악화될 수 있습니다. 제공업체를 전환하거나 제한이 해제될 때까지 기다리세요. 초안은 유지됩니다.</string>
+    <string name="chat_policy_switch_provider">제공업체 전환</string>
+    <string name="chat_policy_no_tool_result">버릴 도구 결과가 없습니다. 채팅을 압축하거나 모델/제공업체를 전환하세요.</string>
 </resources>

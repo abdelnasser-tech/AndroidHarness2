@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">現在のメッセージまたはツール呼び出しの後に読まれます</string>
     <string name="steering_send_after">タスクの後に送信</string>
     <string name="steering_send_after_desc">タスク全体が終わるまで待ちます</string>
+    <string name="steering_queue_mixed_badge">タイミング混在</string>
+    <string name="steering_queue_mixed">下の各メッセージに、読まれるタイミングが表示されます。</string>
+    <string name="steering_queue_idle">送信待ちです。今すぐ送信で直ちに開始します。</string>
+    <string name="steering_queue_remove_body">このキュー済みメッセージは送信されません。</string>
+    <string name="steering_queue_send_now_title">停止して今すぐ送信しますか？</string>
+    <string name="steering_queue_send_now_body">現在の実行を停止し、このメッセージを新しいターンとして送信します。他のキュー済みメッセージはそのまま残ります。</string>
+    <string name="steering_queue_send_now_confirm">停止して送信</string>
+    <string name="steering_queue_expanded">展開済み</string>
+    <string name="steering_queue_collapsed">折りたたみ済み</string>
 </resources>

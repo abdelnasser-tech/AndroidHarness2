@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">"يُقرأ بعد الرسالة أو استدعاء الأداة الحالي"</string>
     <string name="steering_send_after">"إرسال بعد المهمة"</string>
     <string name="steering_send_after_desc">"ينتظر حتى تنتهي المهمة كلها"</string>
+    <string name="steering_queue_mixed_badge">توقيت مختلط</string>
+    <string name="steering_queue_mixed">تُظهر كل رسالة أدناه متى ستُقرأ.</string>
+    <string name="steering_queue_idle">بانتظار الإرسال. يبدأها الإرسال الآن فورًا.</string>
+    <string name="steering_queue_remove_body">لن تُرسل هذه الرسالة المنتظرة.</string>
+    <string name="steering_queue_send_now_title">إيقاف والإرسال الآن؟</string>
+    <string name="steering_queue_send_now_body">يوقف هذا التشغيل الحالي، ثم يرسل هذه الرسالة كدور جديد. تبقى الرسائل المنتظرة الأخرى في الانتظار.</string>
+    <string name="steering_queue_send_now_confirm">إيقاف وإرسال</string>
+    <string name="steering_queue_expanded">موسّع</string>
+    <string name="steering_queue_collapsed">مطوي</string>
 </resources>

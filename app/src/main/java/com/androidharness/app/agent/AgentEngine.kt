@@ -1286,6 +1286,7 @@ class AgentEngine(
                     requestSystemPrompt, tools, config.id, config.type.name, config.baseUrl, config.model,
                     eligible = agentContextEnabled && !conversation.isChat &&
                         round.stableSections.firstOrNull { it.first == "deferred-tools" }?.second.isNullOrBlank(),
+                    headersFingerprint = SubagentPrefix.headersFingerprint(config.headers),
                 )) {
                     executeCalls(calls, results, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
                         sessionId, turnId, mode, requestOptions, config, apiKey, roundRegistry, resolveSubagentModel, subagentRuns,

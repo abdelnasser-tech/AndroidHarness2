@@ -40,8 +40,9 @@ class PluginManagerTest {
         }.toString())
         return root
     }
-    private fun prepared(root: File, old: InstalledPlugin? = null) = PreparedPlugin(UUID.randomUUID().toString(), root,
-        PluginOrigin("npm", "test-plugin", "latest"), PluginManifest.inspect(root).version, PluginManifest.inspect(root), PluginManifest.digest(root), old?.id, old?.digest)
+    private fun prepared(root: File, old: InstalledPlugin? = null, origin: PluginOrigin = PluginOrigin("npm", "test-plugin", "latest")) =
+        PreparedPlugin(UUID.randomUUID().toString(), root, origin, PluginManifest.inspect(root).version,
+            PluginManifest.inspect(root), PluginManifest.digest(root), old?.id, old?.digest)
     private fun fails(block: () -> Unit): String {
         try { block(); fail("Expected plugin operation to be refused") } catch (e: Exception) { return e.message.orEmpty() }
         return ""
@@ -295,6 +296,22 @@ class PluginManagerTest {
         val current = store.list().single()
         val next = store.install(prepared(bundle(version = "2.0.0"), current), "global", "Global")
         assertTrue(next.autoUpdate); assertEquals(3000L, next.autoUpdateOptInAt)
+    }
+    @Test fun `replacing from a different source re-quarantines auto-update`() {
+        val store = PluginStore(tmp.newFolder())
+        val record = store.install(prepared(bundle()), "global", "Global")
+        store.setAutoUpdate(record.id, true, at = 3000)
+        // A catalog update from another package with the same plugin name:
+        // toggle stays, stamp is dropped, so it pauses as unconfirmed.
+        val current = store.list().single()
+        val swapped = store.install(
+            prepared(bundle(version = "2.0.0"), current, PluginOrigin("npm", "other-plugin", "latest")), "global", "Global")
+        assertTrue(swapped.autoUpdate); assertEquals(0L, swapped.autoUpdateOptInAt)
+        assertTrue(swapped.autoUpdateUnconfirmed)
+        assertFalse(PluginAutoUpdatePolicy.willAutoUpdate(swapped))
+        // Confirming the new source stamps it again.
+        store.setAutoUpdate(swapped.id, true, at = 4000)
+        assertEquals(4000L, store.list().single().autoUpdateOptInAt)
     }
     @Test fun `bulk unconfirmed answer touches only quarantined records`() {
         val store = PluginStore(tmp.newFolder())

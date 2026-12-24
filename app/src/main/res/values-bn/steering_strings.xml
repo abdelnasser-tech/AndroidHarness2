@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">"বর্তমান বার্তা বা টুল কলের পরে পড়া হবে"</string>
     <string name="steering_send_after">"কাজের পরে পাঠান"</string>
     <string name="steering_send_after_desc">"পুরো কাজ শেষ হওয়া পর্যন্ত অপেক্ষা করে"</string>
+    <string name="steering_queue_mixed_badge">মিশ্র সময়</string>
+    <string name="steering_queue_mixed">নিচের প্রতিটি বার্তা দেখায় কখন এটি পড়া হবে।</string>
+    <string name="steering_queue_idle">পাঠানোর অপেক্ষায়। এখনই পাঠান এটি সঙ্গে সঙ্গে শুরু করে।</string>
+    <string name="steering_queue_remove_body">এই সারিবদ্ধ বার্তাটি পাঠানো হবে না।</string>
+    <string name="steering_queue_send_now_title">থামিয়ে এখনই পাঠাবেন?</string>
+    <string name="steering_queue_send_now_body">এটি বর্তমান রান থামায়, তারপর এই বার্তাটি নতুন টার্ন হিসেবে পাঠায়। অন্য সারিবদ্ধ বার্তা সারিতেই থাকে।</string>
+    <string name="steering_queue_send_now_confirm">থামিয়ে পাঠান</string>
+    <string name="steering_queue_expanded">প্রসারিত</string>
+    <string name="steering_queue_collapsed">সংকুচিত</string>
 </resources>

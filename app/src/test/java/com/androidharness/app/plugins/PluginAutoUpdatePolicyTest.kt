@@ -270,4 +270,22 @@ class PluginAutoUpdatePolicyTest {
         assertTrue(legacy.autoUpdateUnconfirmed)
         assertFalse(PluginAutoUpdatePolicy.willAutoUpdate(legacy))
     }
+
+    @Test fun sameAutoUpdateSourceOnlyForSameRepositoryAndMovingRef() {
+        val main = PluginOrigin("github", "Owner/Repo", "main", "plugins/x")
+        // Same source, cosmetic differences only.
+        assertTrue(PluginAutoUpdatePolicy.sameAutoUpdateSource(main, main.copy(target = "owner/repo.git", subdirectory = "/plugins/x/")))
+        assertTrue(PluginAutoUpdatePolicy.sameAutoUpdateSource(PluginOrigin("npm", "pkg", ""), PluginOrigin("npm", "pkg", "latest")))
+        // Landing on a pin keeps consent; the pin itself never auto-updates.
+        assertTrue(PluginAutoUpdatePolicy.sameAutoUpdateSource(main, main.copy(ref = "0123456789abcdef0123456789abcdef01234567")))
+        assertTrue(PluginAutoUpdatePolicy.sameAutoUpdateSource(PluginOrigin("npm", "pkg", "latest"), PluginOrigin("npm", "pkg", "2.0.0")))
+        // A different repository, subfolder, kind or moving ref is a new source.
+        assertFalse(PluginAutoUpdatePolicy.sameAutoUpdateSource(main, main.copy(target = "evil/repo")))
+        assertFalse(PluginAutoUpdatePolicy.sameAutoUpdateSource(main, main.copy(subdirectory = "plugins/y")))
+        assertFalse(PluginAutoUpdatePolicy.sameAutoUpdateSource(main, PluginOrigin("npm", "repo", "latest")))
+        assertFalse(PluginAutoUpdatePolicy.sameAutoUpdateSource(main, main.copy(ref = "develop")))
+        // Moving off a pin onto a moving ref must be confirmed again.
+        assertFalse(PluginAutoUpdatePolicy.sameAutoUpdateSource(PluginOrigin("npm", "pkg", "1.0.0"), PluginOrigin("npm", "pkg", "latest")))
+        assertFalse(PluginAutoUpdatePolicy.sameAutoUpdateSource(PluginOrigin("npm", "pkg", "beta"), PluginOrigin("npm", "pkg", "latest")))
+    }
 }

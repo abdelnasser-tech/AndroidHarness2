@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">Dibaca setelah pesan atau panggilan alat saat ini</string>
     <string name="steering_send_after">Kirim setelah tugas</string>
     <string name="steering_send_after_desc">Menunggu sampai seluruh tugas selesai</string>
+    <string name="steering_queue_mixed_badge">Waktu campuran</string>
+    <string name="steering_queue_mixed">Setiap pesan di bawah menunjukkan kapan pesan dibaca.</string>
+    <string name="steering_queue_idle">Menunggu dikirim. Kirim sekarang memulainya segera.</string>
+    <string name="steering_queue_remove_body">Pesan antre ini tidak akan dikirim.</string>
+    <string name="steering_queue_send_now_title">Berhenti dan kirim sekarang?</string>
+    <string name="steering_queue_send_now_body">Ini menghentikan proses saat ini, lalu mengirim pesan ini sebagai giliran baru. Pesan antre lain tetap mengantre.</string>
+    <string name="steering_queue_send_now_confirm">Berhenti dan kirim</string>
+    <string name="steering_queue_expanded">Diperluas</string>
+    <string name="steering_queue_collapsed">Diciutkan</string>
 </resources>

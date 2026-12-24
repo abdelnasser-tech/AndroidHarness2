@@ -9,6 +9,8 @@ object ModelPrices {
         val cacheRead: Double = 0.25,
         /** Cache-write multiplier vs input price (1.0x to 1.25x). */
         val cacheWrite: Double = 1.0,
+        /** False when no cache-write rate is published (Meta): writes are unpriceable, not free. */
+        val cacheWriteKnown: Boolean = true,
     )
 
     private val table = listOf(
@@ -55,42 +57,71 @@ object ModelPrices {
         "grok-beta" to Cost(5.0, 15.0, cacheRead = 0.25, cacheWrite = 1.0),
     )
 
-    fun costFor(model: String, providerKey: String? = null): Cost {
+    /**
+     * Known list price only, or null. Unknown models used to fall through
+     * to a keyword heuristic ($0.50/$2.00, "flash" $0.15, "opus" $5.00…)
+     * and every surface then presented that invention as an estimate:
+     * session cost, stats hero, turn-cost guard, and the task budget all
+     * priced models nobody had a rate for, while the cache footer (which
+     * prices from explicit rates only) correctly said unknown. Meta's own
+     * models were not in this table at all, so muse-ember-1.1 priced at
+     * the $0.50 heuristic instead of its $0.07 list rate (~7x over)
+     * whenever the models.dev catalog had no entry for it.
+     *
+     * [perRequestInputTokens] is the size of ONE request, for tiered
+     * rates (Ember 1.0 long-context). Aggregated session/stats totals
+     * must not pass their sum: a session total over the tier threshold
+     * does not mean any single request crossed it.
+     */
+    fun costFor(model: String, providerKey: String? = null, perRequestInputTokens: Long = 0): Cost? {
         if (com.androidharness.app.local.LocalModelCatalog.isLocal(model)) return Cost(0.0, 0.0, 0.0, 0.0)
-        // 1. Check live / cached ModelsDev catalog
+        // 1. Explicit free variants never fall through to a paid table
+        // (deepseek-v4.1-flash:free contains the deepseek-v4.1 prefix).
+        // findCost returns the exact-provider price or zero.
+        if (ModelsDev.isExplicitFreeModel(model)) {
+            val free = ModelsDev.findCost(providerKey, model)
+            return if (free == null) Cost(0.0, 0.0, 0.0, 0.0)
+            else Cost(free.input, free.output,
+                if (free.input > 0) free.cacheRead / free.input else 0.0,
+                if (free.input > 0) free.cacheWrite / free.input else 0.0)
+        }
+        // 2. Meta Model API list prices, exact ids only, mirroring the
+        // cache footer's pricing so every surface agrees on Ember/Spark.
+        ModelsDev.metaCachePrices(model, perRequestInputTokens)?.let { meta ->
+            return Cost(
+                input = meta.input,
+                output = meta.output ?: 0.0,
+                cacheRead = if (meta.input > 0 && meta.read != null) meta.read / meta.input else 0.0,
+                cacheWrite = 0.0,
+                cacheWriteKnown = meta.write != null,
+            )
+        }
+        // 3. Live / cached ModelsDev catalog.
         ModelsDev.findCost(providerKey, model)?.let {
             val cr = if (it.input > 0) (it.cacheRead / it.input) else 0.25
             val cw = if (it.input > 0) (it.cacheWrite / it.input) else 1.0
             return Cost(it.input, it.output, cr, cw)
         }
-
-        // 1b. Explicit free variants never fall through to the paid static
-        // table (deepseek-v4.1-flash:free contains the deepseek-v4.1 prefix).
-        // findCost above already returned the exact-provider price or zero.
-        if (ModelsDev.isExplicitFreeModel(model)) return Cost(0.0, 0.0, 0.0, 0.0)
-
-        // 2. Check offline static table
+        // 4. Offline static table. Segment-boundary match only: the old
+        // contains-either-way rule priced a bare "claude" at Opus rates
+        // and any id merely containing a family name at that family's
+        // price. Vendor prefixes ("anthropic-claude-sonnet-4") and date
+        // suffixes ("claude-sonnet-4-20250514") still match.
         val normalized = model.lowercase().replace(":", "-").replace("/", "-")
-        val hit = table.firstOrNull { (prefix, _) ->
+        return table.firstOrNull { (prefix, _) ->
             val pNorm = prefix.lowercase().replace(":", "-").replace("/", "-")
-            normalized.contains(pNorm) || pNorm.contains(normalized)
+            normalized == pNorm || normalized.startsWith("$pNorm-") ||
+                normalized.endsWith("-$pNorm") || normalized.contains("-$pNorm-")
         }?.second
-        if (hit != null) return hit
-
-        // 3. Fallback heuristic based on model name keywords
-        return when {
-            normalized.contains("flash") || normalized.contains("mini") || normalized.contains("nano") || normalized.contains("8b") ->
-                Cost(input = 0.15, output = 0.60, cacheRead = 0.25, cacheWrite = 1.0)
-            normalized.contains("opus") || normalized.contains("large") || normalized.contains("max") || normalized.contains("405b") ->
-                Cost(input = 5.0, output = 25.0, cacheRead = 0.25, cacheWrite = 1.0)
-            normalized.contains("pro") || normalized.contains("sonnet") || normalized.contains("r1") || normalized.contains("70b") ->
-                Cost(input = 1.5, output = 6.0, cacheRead = 0.25, cacheWrite = 1.0)
-            else ->
-                Cost(input = 0.50, output = 2.0, cacheRead = 0.25, cacheWrite = 1.0)
-        }
+        // 5. No known price. Null, never a keyword guess.
     }
 
-    /** Estimated cost in USD based on live catalog prices or standard rates. */
+    /**
+     * Estimated cost in USD from a known list price, or null when the
+     * model has none (or cache writes occurred at an unpublished write
+     * rate). [perRequestInputTokens] sizes one request for tiered
+     * rates; leave null for aggregated totals.
+     */
     fun estimate(
         model: String,
         totalInputTokens: Long,
@@ -98,13 +129,21 @@ object ModelPrices {
         cachedTokens: Long = 0,
         cacheWriteTokens: Long = 0,
         providerKey: String? = null,
+        perRequestInputTokens: Long? = null,
     ): Double? {
-        val cost = costFor(model, providerKey)
-        val uncached = (totalInputTokens - cachedTokens - cacheWriteTokens).coerceAtLeast(0)
+        val cost = costFor(model, providerKey, perRequestInputTokens ?: 0) ?: return null
+        // Clamp the split to the prompt that was actually billed, like
+        // the cache footer's per-row math: legacy/bogus totals with
+        // cached > input must not charge for tokens never sent.
+        val input = totalInputTokens.coerceAtLeast(0)
+        val cached = cachedTokens.coerceIn(0, input)
+        val writes = cacheWriteTokens.coerceIn(0, input - cached)
+        if (writes > 0 && !cost.cacheWriteKnown) return null
+        val uncached = input - cached - writes
         return (uncached / 1_000_000.0 * cost.input) +
-            (cachedTokens / 1_000_000.0 * cost.input * cost.cacheRead) +
-            (cacheWriteTokens / 1_000_000.0 * cost.input * cost.cacheWrite) +
-            (outputTokens / 1_000_000.0 * cost.output)
+            (cached / 1_000_000.0 * cost.input * cost.cacheRead) +
+            (writes / 1_000_000.0 * cost.input * cost.cacheWrite) +
+            (outputTokens.coerceAtLeast(0) / 1_000_000.0 * cost.output)
     }
 
     /** DeepSeek bills peak hours at double the off-peak rate. The window is UTC. */
@@ -126,7 +165,9 @@ object ModelPrices {
         providerKey: String? = null,
         atMillis: Long,
     ): Double? {
-        val base = estimate(model, totalInputTokens, outputTokens, cachedTokens, cacheWriteTokens, providerKey)
+        // One request just happened: its input sizes any tiered rate.
+        val base = estimate(model, totalInputTokens, outputTokens, cachedTokens, cacheWriteTokens, providerKey,
+            perRequestInputTokens = totalInputTokens)
             ?: return null
         return if (isDeepSeek(model) && deepSeekOffPeak(atMillis)) base * 0.5 else base
     }

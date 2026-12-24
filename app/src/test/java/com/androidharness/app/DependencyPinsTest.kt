@@ -71,6 +71,17 @@ class DependencyPinsTest {
         // design; generation must use the unsigned-release path.
         assertTrue(workflow.contains(":app:assembleUnsignedRelease"))
         assertTrue(workflow.contains("unsigned-release.init.gradle"))
+        // :local_gpu:assembleRelease in the play step puts the bare
+        // name assembleRelease in the task list and trips the app
+        // module's missing-keystore signing gate at configuration
+        // time (run 51609617724); the play invocation must carry
+        // -PallowDebugSignedRelease, mirrored in CONTRIBUTING.
+        val playStep = workflow.substringAfter(
+            "Generate verification metadata (play distribution)")
+            .substringBefore("Check libsu is pinned")
+        assertTrue(playStep.contains(":local_gpu:assembleRelease"))
+        assertTrue(playStep.contains("-PallowDebugSignedRelease"))
+        assertTrue(contributing.contains("-PallowDebugSignedRelease"))
         // The generated pins must prove libsu is actually pinned, and
         // a missing file must fail the run, not upload a partial set.
         assertTrue(workflow.contains("com.github.topjohnwu.libsu"))
@@ -85,9 +96,9 @@ class DependencyPinsTest {
         // files gate lockAllConfigurations, a partial set fails
         // configuration instead of building half-pinned.
         for (pin in listOf(
-            "gradle.lockfile",
             "app/gradle.lockfile",
-            "local_gpu/gradle.lockfile",
+            "app/gradle-play.lockfile",
+            "local_gpu/gradle-play.lockfile",
             "gradle/verification-metadata.xml",
         )) {
             assertTrue("gate missing $pin", rootBuild.contains("\"$pin\""))
@@ -113,7 +124,12 @@ class DependencyPinsTest {
         // every pin file non-empty.
         assertTrue(
             workflow.contains(
-                "grep \"com.github.topjohnwu.libsu\" app/gradle.lockfile",
+                "grep \"com.github.topjohnwu.libsu:core:\" app/gradle.lockfile",
+            ),
+        )
+        assertTrue(
+            workflow.contains(
+                "grep \"com.github.topjohnwu.libsu:service:\" app/gradle.lockfile",
             ),
         )
         assertTrue(workflow.contains("test -s \"\$f\""))
@@ -156,6 +172,39 @@ class DependencyPinsTest {
         )
         assertTrue(contributing.contains("is stale"))
         assertTrue(contributing.contains("Device smoke tests (emulator)"))
+    }
+
+    @Test
+    fun lockfileGenerationIsProjectQualifiedPerDistribution() {
+        // Unqualified `dependencies` runs only on the root project
+        // (Gradle dependency-locking docs), and root has no project
+        // dependencies: generation must name :app (and :local_gpu
+        // for play) or their lockfiles are never written.
+        assertTrue(workflow.contains(":app:dependencies --write-locks"))
+        assertTrue(workflow.contains(":local_gpu:dependencies --write-locks"))
+        assertTrue(contributing.contains(":app:dependencies --write-locks"))
+        // One app lockfile cannot serve both distributions: the play
+        // graph adds feature-delivery and lock entries must match
+        // the resolved graph. Init script and root gate must agree
+        // on the play lockfile name.
+        assertTrue(initScript.contains("gradle-play.lockfile"))
+        assertTrue(rootBuild.contains("gradle-play.lockfile"))
+        assertTrue(
+            workflow.contains(
+                "grep \"com.google.android.play:feature-delivery:\"",
+            ),
+        )
+        // Regeneration after activation must not fail against the
+        // old committed verification metadata.
+        assertTrue(workflow.contains("--dependency-verification off"))
+        assertTrue(contributing.contains("--dependency-verification off"))
+        // Artifact is bound to the dispatched commit; a stale
+        // artifact from an older run must not be committable.
+        assertTrue(workflow.contains("dependency-pins-\${{ github.sha }}"))
+        assertTrue(contributing.contains("dependency-pins-<commit-sha>"))
+        // Strict mode: missing lock state fails loud at activation
+        // instead of resolving unlocked silently.
+        assertTrue(rootBuild.contains("LockMode.STRICT"))
     }
 
     @Test

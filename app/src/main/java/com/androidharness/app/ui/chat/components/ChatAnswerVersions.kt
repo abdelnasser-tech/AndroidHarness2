@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.androidharness.app.R
@@ -99,21 +100,48 @@ internal fun ChatRecovery(reason: String?, onContinue: () -> Unit, onRetry: () -
     /** True while any custom resume prompt (this chat's or the app's) is in effect. */
     customPrompt: Boolean = false,
     /** Compacts the chat; offered instead of Continue after a policy block. */
-    onCompact: (() -> Unit)? = null) {
+    onCompact: (() -> Unit)? = null,
+    /** Where a resend would go now, vs the provider/model that was filtered. */
+    targetProviderId: String? = null,
+    targetModelId: String? = null,
+    blockedProviderId: String? = null,
+    blockedModelId: String? = null) {
     if (com.androidharness.app.llm.HarnessFreeLimit.suppressRecovery(reason, provider)) return
     // Continue and same-model retry would resend the identical
-    // filtered history; compaction or another model changes it.
-    val policyBlocked = com.androidharness.app.ui.chat.PausedReason.isPolicyBlock(reason)
+    // filtered history; compaction or another model changes it. A
+    // restricted key offers neither compact nor same-provider retry.
+    val paused = com.androidharness.app.ui.chat.PausedReason
+    val recovery = paused.recoveryPlan(reason, targetProviderId, targetModelId,
+        blockedProviderId, blockedModelId, compactAvailable = onCompact != null)
+    val resumeOffered = paused.RecoveryAction.RESUME in recovery.actions
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(stringResource(R.string.chat_response_interrupted), style = MaterialTheme.typography.titleSmall)
-        Text(reason?.takeIf { it.isNotBlank() } ?: stringResource(R.string.chat_recovery_explanation), style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(when {
+                recovery.userBlocked -> R.string.chat_policy_user_blocked_title
+                recovery.policyBlocked -> R.string.chat_policy_blocked_title
+                else -> R.string.chat_response_interrupted
+            }), style = MaterialTheme.typography.titleSmall)
+        // One readable lead, not the provider's whole error body.
+        Text(paused.summary(reason) ?: stringResource(R.string.chat_recovery_explanation),
+            style = MaterialTheme.typography.bodySmall, maxLines = paused.SUMMARY_LINES,
+            overflow = TextOverflow.Ellipsis)
+        if (recovery.policyBlocked && !resumeOffered) {
+            Text(stringResource(if (recovery.userBlocked)
+                    R.string.chat_policy_user_blocked_hint
+                else R.string.chat_policy_recovery_hint),
+                style = MaterialTheme.typography.bodySmall)
+        }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically) {
-            if (policyBlocked) {
-                if (onCompact != null) TextButton(onClick = onCompact) {
-                    Text(stringResource(R.string.chat_compact_chat))
+            if (!resumeOffered) {
+                if (paused.RecoveryAction.COMPACT in recovery.actions && onCompact != null)
+                    TextButton(onClick = onCompact, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(stringResource(R.string.chat_compact_chat))
+                    }
+                TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(if (recovery.userBlocked)
+                        R.string.chat_policy_switch_provider
+                    else R.string.chat_retry_with_model))
                 }
-                TextButton(onClick = onRetry) { Text(stringResource(R.string.chat_retry_with_model)) }
             } else {
                 ResumeSplitButton(stringResource(R.string.chat_continue_reply), onContinue,
                     onEditPrompt = onEditPrompt, onResetPrompt = onResetPrompt)

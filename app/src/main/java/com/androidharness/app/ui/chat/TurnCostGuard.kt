@@ -120,13 +120,15 @@ object TurnCostGuard {
             lastMain?.inputTokens ?: 0L,
         )
         if (projected <= 0L) return null
-        val cold = ModelPrices.estimate(model, projected, 0, providerKey = providerKey)
+        val cold = ModelPrices.estimate(model, projected, 0, providerKey = providerKey,
+            perRequestInputTokens = projected)
             ?: return null
         if (cold <= THRESHOLD_USD) return null
         val warm = ModelPrices.estimate(
             model, projected, 0,
             cachedTokens = projected * 95 / 100,
             providerKey = providerKey,
+            perRequestInputTokens = projected,
         ) ?: cold
         val ackKey = listOf(
             sessionId.orEmpty(),
@@ -143,14 +145,15 @@ object TurnCostGuard {
      * USD one fully cold request at [usedTokens] re-bills uncached,
      * for the huge-context warning: "400K tokens" alone does not say
      * whether a cold miss costs $0.03 (Ember) or $1.20 (Sonnet).
-     * Null only for a blank model, no tokens, or a zero price
-     * (explicit-free/local), so the warning falls back to its
-     * token-only wording; unknown models get ModelPrices' heuristic
-     * rate, same as the guard's own projection.
+     * Null for a blank model, no tokens, a zero price
+     * (explicit-free/local), or a model with no known list price, so
+     * the warning falls back to its token-only wording instead of
+     * quoting an invented rate.
      */
     fun coldMissCostUsd(model: String?, usedTokens: Long, providerKey: String?): Double? {
         if (model.isNullOrBlank() || usedTokens <= 0L) return null
-        return ModelPrices.estimate(model, usedTokens, 0, providerKey = providerKey)
+        return ModelPrices.estimate(model, usedTokens, 0, providerKey = providerKey,
+            perRequestInputTokens = usedTokens)
             ?.takeIf { it > 0.0 }
     }
 }

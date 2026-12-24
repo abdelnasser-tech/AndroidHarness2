@@ -52,7 +52,7 @@ class SubagentRunnerExtractionTest {
             "val frozenSubSystem = if (mainPrefix != null) mainPrefix.systemPrompt",
             "SubagentPrefix.firstUserMessage(",
             "cacheRoutingClass = requestOptions.cacheRoutingClass ?: requestOptions.cacheClass,",
-            "\"\$it:subagent:\" + FrozenSystemCache.sha256(parentCallId).take(8)",
+            "cacheKey = SubagentPrefix.legacyCacheKey(requestOptions.cacheKey, parentCallId),",
             "val failure = StreamRetrier.run(",
             "history += ChatMessage(role = Role.USER, text = host.answerNudge)",
             "SubagentPrefix.refusal(",

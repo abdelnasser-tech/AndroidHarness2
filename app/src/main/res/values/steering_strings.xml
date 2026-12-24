@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">Read after the current message or tool call</string>
     <string name="steering_send_after">Send after the task</string>
     <string name="steering_send_after_desc">Waits until the whole task is done</string>
+    <string name="steering_queue_mixed_badge">Mixed timing</string>
+    <string name="steering_queue_mixed">Each message below shows when it will be read.</string>
+    <string name="steering_queue_idle">Waiting to send. Send now starts it right away.</string>
+    <string name="steering_queue_remove_body">This queued message will not be sent.</string>
+    <string name="steering_queue_send_now_title">Stop and send now?</string>
+    <string name="steering_queue_send_now_body">This stops the current run, then sends this message as a new turn. Other queued messages stay queued.</string>
+    <string name="steering_queue_send_now_confirm">Stop and send</string>
+    <string name="steering_queue_expanded">Expanded</string>
+    <string name="steering_queue_collapsed">Collapsed</string>
 </resources>

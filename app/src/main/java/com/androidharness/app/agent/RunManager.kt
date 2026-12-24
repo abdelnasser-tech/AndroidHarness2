@@ -775,7 +775,7 @@ class RunManager(
         synchronized(lock) {
             turnIds[sid] = turnId
             // Confirm everything means every action asks, so saved approvals stay out of those runs.
-            allowedTools[sid] = grantStore.start(sid, runWorkspace.displayPath, useSaved = permissionMode != PermissionMode.CONFIRM_ALL)
+            allowedTools[sid] = grantStore.start(sid, runWorkspace.grantScopeKey, useSaved = permissionMode != PermissionMode.CONFIRM_ALL)
             deltaBuffers[sid] = DeltaBuffers()
         }
 

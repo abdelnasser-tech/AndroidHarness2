@@ -1596,4 +1596,10 @@
     <string name="chat_policy_append_title">Nachricht nicht gesendet</string>
     <string name="chat_policy_append_blocked">Der Verlauf dieses Chats wurde gemäß der Inhaltsrichtlinie des Anbieters gefiltert. Eine neue oder bearbeitete Nachricht würde diesen Verlauf an dasselbe Modell erneut senden, und wiederholte Verstöße können den API-Schlüssel einschränken. Dein Entwurf bleibt erhalten. Komprimiere den Chat oder wechsle Modell/Anbieter und sende dann erneut.</string>
     <string name="chat_policy_switch_model">Modell wechseln</string>
+    <string name="chat_policy_blocked_title">Von Anbieterrichtlinie blockiert</string>
+    <string name="chat_policy_recovery_hint">Fortsetzen würde denselben gefilterten Verlauf erneut senden und kann den API-Schlüssel einschränken. Chat komprimieren, letztes Tool-Ergebnis verwerfen oder Modell/Anbieter wechseln.</string>
+    <string name="chat_policy_user_blocked_title">API-Schlüssel eingeschränkt</string>
+    <string name="chat_policy_user_blocked_hint">Dieser Anbieter hat den API-Schlüssel nach wiederholten Richtlinienverstößen eingeschränkt. Komprimieren oder Fortsetzen hier würde ihn erneut kontaktieren und kann es verschlimmern. Anbieter wechseln oder warten, bis die Einschränkung aufgehoben wird. Entwurf bleibt erhalten.</string>
+    <string name="chat_policy_switch_provider">Anbieter wechseln</string>
+    <string name="chat_policy_no_tool_result">Kein Tool-Ergebnis zum Verwerfen übrig. Chat komprimieren oder Modell/Anbieter wechseln.</string>
 </resources>

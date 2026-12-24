@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">"Bababasahin pagkatapos ng kasalukuyang mensahe o tool call"</string>
     <string name="steering_send_after">"Ipadala pagkatapos ng gawain"</string>
     <string name="steering_send_after_desc">"Maghihintay hanggang matapos ang buong gawain"</string>
+    <string name="steering_queue_mixed_badge">Magkahalong timing</string>
+    <string name="steering_queue_mixed">Ipinapakita ng bawat mensahe sa ibaba kung kailan ito babasahin.</string>
+    <string name="steering_queue_idle">Naghihintay na maipadala. Sinisimulan ito agad ng Ipadala ngayon.</string>
+    <string name="steering_queue_remove_body">Hindi ipapadala ang nakapilang mensaheng ito.</string>
+    <string name="steering_queue_send_now_title">Itigil at ipadala ngayon?</string>
+    <string name="steering_queue_send_now_body">Itinitigil nito ang kasalukuyang takbo, pagkatapos ay ipinapadala ang mensaheng ito bilang bagong turn. Mananatiling nakapila ang ibang mensahe.</string>
+    <string name="steering_queue_send_now_confirm">Itigil at ipadala</string>
+    <string name="steering_queue_expanded">Pinalawak</string>
+    <string name="steering_queue_collapsed">Nakatiklop</string>
 </resources>

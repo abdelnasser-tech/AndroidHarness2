@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">"پس از پیام یا فراخوان ابزار فعلی خوانده می‌شود"</string>
     <string name="steering_send_after">"ارسال پس از کار"</string>
     <string name="steering_send_after_desc">"تا پایان کل کار صبر می‌کند"</string>
+    <string name="steering_queue_mixed_badge">زمان‌بندی مختلط</string>
+    <string name="steering_queue_mixed">هر پیام در زیر نشان می‌دهد چه زمانی خوانده می‌شود.</string>
+    <string name="steering_queue_idle">در انتظار ارسال. ارسال اکنون آن را فوراً شروع می‌کند.</string>
+    <string name="steering_queue_remove_body">این پیام در صف ارسال نخواهد شد.</string>
+    <string name="steering_queue_send_now_title">توقف و ارسال اکنون؟</string>
+    <string name="steering_queue_send_now_body">این اجرای فعلی را متوقف می‌کند، سپس این پیام را به‌عنوان نوبت جدید ارسال می‌کند. پیام‌های دیگر در صف می‌مانند.</string>
+    <string name="steering_queue_send_now_confirm">توقف و ارسال</string>
+    <string name="steering_queue_expanded">بازشده</string>
+    <string name="steering_queue_collapsed">بسته‌شده</string>
 </resources>

@@ -95,6 +95,59 @@ class R8ShrinkPhaseBTest {
     }
 
     @Test
+    fun round9ReflectionJniSerializationKeeps() {
+        // WorkManager: keepnames alone does not keep the class or its
+        // reflectively invoked (Context, WorkerParameters) constructor.
+        assertTrue(rules.contains("-keep class * extends androidx.work.ListenableWorker"))
+        assertTrue(
+            rules.contains(
+                "<init>(android.content.Context, androidx.work.WorkerParameters);"
+            )
+        )
+        // JNI callbacks resolved by name on the implementation class.
+        assertTrue(
+            rules.contains(
+                "-keep class * implements " +
+                    "com.androidharness.app.local.LocalNative\$Callback"
+            )
+        )
+        assertTrue(
+            rules.contains(
+                "-keep class * implements " +
+                    "com.androidharness.app.local.LocalNative\$ChatCallback"
+            )
+        )
+        assertTrue(
+            rules.contains(
+                "-keep class * implements " +
+                    "com.androidharness.app.local.LocalNative\$BenchmarkCallback"
+            )
+        )
+        assertTrue(
+            rules.contains(
+                "-keep class com.androidharness.app.data.env.adb.PairingContext\$*"
+            )
+        )
+        // Factory/ServiceLoader-loaded archive codecs.
+        assertTrue(rules.contains("-keep class org.apache.commons.compress.**"))
+        assertTrue(rules.contains("-keep class org.tukaani.xz.**"))
+        // Legacy EncryptedSharedPreferences migration (Tink-backed).
+        assertTrue(rules.contains("-keep class androidx.security.crypto.**"))
+        assertTrue(rules.contains("-keep class com.google.crypto.tink.**"))
+        // Guava loads Finalizer by literal class name.
+        assertTrue(
+            rules.contains("-keep class com.google.common.base.internal.Finalizer")
+        )
+        // Reflective generic resolution + serializer constructors.
+        assertTrue(rules.contains("-keepattributes Signature,Exceptions"))
+        assertTrue(
+            rules.contains(
+                "-keepclassmembers @kotlinx.serialization.Serializable class **"
+            )
+        )
+    }
+
+    @Test
     fun loopBreakerAndCardClassesAreKept() {
         // Loop-breaker card state, its action enum, the loop guard,
         // and the deterministic-failure policy: enum names and

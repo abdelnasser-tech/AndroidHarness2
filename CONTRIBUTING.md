@@ -35,28 +35,45 @@ Dependency locking and checksum verification are **not active yet**: no
 enabling `lockAllConfigurations()` before those generated files land would
 fail every build for missing lock state. Generate them where a full Gradle
 resolution exists — dispatch the **Dependency pins (generate)** workflow
-(`.github/workflows/dependency-pins.yml`), download its `dependency-pins`
+(`.github/workflows/dependency-pins.yml`), download its `dependency-pins-<commit-sha>`
 artifact, and review the diff before committing. The equivalent local
 commands (JDK 21, Android SDK, pinned NDK) are:
 
 ```bash
 ./gradlew -I .github/scripts/dependency-locking.init.gradle \
-    dependencies --write-locks
+    :app:dependencies --write-locks --dependency-verification off
 ./gradlew -I .github/scripts/dependency-locking.init.gradle \
-    -Pdistribution=play dependencies --write-locks
+    -Pdistribution=play :app:dependencies :local_gpu:dependencies \
+    --write-locks --dependency-verification off
 ./gradlew --write-verification-metadata sha256 \
     -I .github/scripts/unsigned-release.init.gradle \
     :app:assembleDebug :app:assembleUnsignedRelease :app:testDebugUnitTest
 ./gradlew --write-verification-metadata sha256 \
     -Pah2.ciTestAbi=x86_64 :app:assembleDebugAndroidTest
-./gradlew -Pdistribution=play --write-verification-metadata sha256 \
+./gradlew -Pdistribution=play -PallowDebugSignedRelease \
+    --write-verification-metadata sha256 \
     -I .github/scripts/unsigned-release.init.gradle \
     :app:assembleUnsignedRelease :local_gpu:assembleRelease
 ```
 
-(`assembleRelease` is deliberately not used: it fails without the
+(The lockfile tasks are project-qualified because unqualified
+`dependencies` runs only on the root project, which has no project
+dependencies to lock; `--dependency-verification off` keeps
+regeneration after activation from failing against the old
+committed metadata before it is rewritten. Each distribution has
+its own app lockfile — `gradle.lockfile` for github,
+`gradle-play.lockfile` for play, selected by both the init script
+and the root build gate — because the play graph adds
+feature-delivery and lock entries must match the resolved graph.
+`:app:assembleRelease` is deliberately not used: it fails without the
 production keystore by design; `assembleUnsignedRelease` resolves the
-identical release graph. The androidTest step is separate because
+identical release graph. The play command still needs
+`-PallowDebugSignedRelease`: `:local_gpu:assembleRelease` puts the bare
+name `assembleRelease` in the task list, which trips the app module's
+missing-keystore signing gate at configuration time even though `:app`
+only runs `assembleUnsignedRelease` (workflow run 51609617724); the
+property only lets configuration proceed, and the generated APKs are
+discarded. The androidTest step is separate because
 device-smoke runs `connectedDebugAndroidTest` with
 `-Pah2.ciTestAbi=x86_64`, and that property refuses release packaging
 in the same invocation; an artifact generated before that step existed
@@ -65,18 +82,24 @@ bumps are expected; a changed checksum for an artifact whose version did
 not change is a red flag — stop and investigate before committing.
 
 Activation is already wired in the root `build.gradle.kts`, gated
-all-or-nothing on the four pin files (`gradle.lockfile`,
-`app/gradle.lockfile`, `local_gpu/gradle.lockfile`,
+all-or-nothing on the four pin files (`app/gradle.lockfile`,
+`app/gradle-play.lockfile`, `local_gpu/gradle-play.lockfile`,
 `gradle/verification-metadata.xml`): none present keeps locking off, all
-four present turns `lockAllConfigurations()` on for every project (and
+four present turns `lockAllConfigurations()` on for every project in
+`LockMode.STRICT` (a locked configuration with no lock state fails
+instead of resolving unlocked; note the opt-in `cardBenchmark`
+build type is not in the generated lock state, so that local-only
+build needs a regeneration that includes it) (and
 Gradle activates checksum verification from the metadata file itself),
 and a partial set fails configuration naming the missing files. So the
 integrator steps to activate are exactly:
 
 1. Dispatch **Dependency pins (generate)** on the target commit; wait
-   for its libsu check step (libsu must appear in both
-   `app/gradle.lockfile` and `gradle/verification-metadata.xml`).
-2. Download the `dependency-pins` artifact; review the diff as above,
+   for its libsu check step (libsu core and service must appear in
+   both app lockfiles and in `gradle/verification-metadata.xml`, and
+   feature-delivery must be in the play lockfile only).
+2. Download the `dependency-pins-<commit-sha>` artifact for that
+   exact commit (never an older run's artifact); review the diff as above,
    especially the JitPack libsu entries. Never hand-edit the files.
 3. Commit all four files together, in one commit, with no other
    dependency change. Check `git status` shows exactly those four

@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">"Geçerli mesaj veya araç çağrısından sonra okunur"</string>
     <string name="steering_send_after">"Görevden sonra gönder"</string>
     <string name="steering_send_after_desc">"Tüm görev bitene kadar bekler"</string>
+    <string name="steering_queue_mixed_badge">Karışık zamanlama</string>
+    <string name="steering_queue_mixed">Aşağıdaki her mesaj ne zaman okunacağını gösterir.</string>
+    <string name="steering_queue_idle">Gönderilmeyi bekliyor. Şimdi gönder hemen başlatır.</string>
+    <string name="steering_queue_remove_body">Bu sıradaki mesaj gönderilmeyecek.</string>
+    <string name="steering_queue_send_now_title">Durdurup şimdi gönderilsin mi?</string>
+    <string name="steering_queue_send_now_body">Bu, geçerli çalıştırmayı durdurur, ardından bu mesajı yeni bir tur olarak gönderir. Sıradaki diğer mesajlar sırada kalır.</string>
+    <string name="steering_queue_send_now_confirm">Durdur ve gönder</string>
+    <string name="steering_queue_expanded">Genişletildi</string>
+    <string name="steering_queue_collapsed">Daraltıldı</string>
 </resources>

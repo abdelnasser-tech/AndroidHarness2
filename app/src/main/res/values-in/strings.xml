@@ -1583,4 +1583,10 @@
     <string name="chat_policy_append_title">Pesan tidak terkirim</string>
     <string name="chat_policy_append_blocked">Riwayat chat ini difilter berdasarkan kebijakan konten penyedia. Mengirim pesan baru atau yang diedit akan mengirim ulang riwayat itu ke model yang sama, dan pelanggaran berulang dapat membatasi kunci API. Draf Anda disimpan. Padatkan chat atau ganti model/penyedia, lalu kirim lagi.</string>
     <string name="chat_policy_switch_model">Ganti model</string>
+    <string name="chat_policy_blocked_title">Diblokir kebijakan penyedia</string>
+    <string name="chat_policy_recovery_hint">Melanjutkan akan mengirim ulang riwayat terfilter yang sama dan dapat membatasi kunci API. Padatkan chat, buang hasil alat terakhir, atau ganti model/penyedia.</string>
+    <string name="chat_policy_user_blocked_title">Kunci API dibatasi</string>
+    <string name="chat_policy_user_blocked_hint">Penyedia ini membatasi kunci API setelah pelanggaran kebijakan berulang. Memadatkan atau melanjutkan di sini akan menghubunginya lagi dan dapat memperburuk. Ganti penyedia, atau tunggu batasan dicabut. Draf Anda disimpan.</string>
+    <string name="chat_policy_switch_provider">Ganti penyedia</string>
+    <string name="chat_policy_no_tool_result">Tidak ada hasil alat yang tersisa untuk dibuang. Padatkan chat atau ganti model/penyedia.</string>
 </resources>

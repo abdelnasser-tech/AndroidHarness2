@@ -114,6 +114,22 @@ class PluginIdentityTest {
         assertEquals("2.0.0", PluginIdentity.displayVersion(listings.getValue("versioned")))
     }
 
+    @Test fun marketplaceGitSourceKeepsItsShaPin() {
+        val sha = "0123456789abcdef0123456789abcdef01234567"
+        val marketplace = Json.parseToJsonElement(
+            """{"name":"m","plugins":[
+                {"name":"pinned","source":{"source":"git","url":"https://gitlab.example.com/team/pinned","sha":"$sha"}},
+                {"name":"subdir","source":{"source":"git-subdir","url":"https://gitlab.example.com/team/sub","sha":"$sha","path":"plugins/sub"}}]}"""
+        ) as JsonObject
+        val listings = PluginMarketplaces.entries(marketplace, PluginOrigin("github", "owner/market", "main"), "M")
+            .associateBy { it.name }
+        // The sha is the pin the marketplace chose; dropping it would track
+        // the default branch and auto-update past the reviewed commit.
+        assertEquals(sha, listings.getValue("pinned").origin.ref)
+        assertTrue(PluginAutoUpdatePolicy.isPinned(listings.getValue("pinned").origin))
+        assertEquals(sha, listings.getValue("subdir").origin.ref)
+    }
+
     @Test fun bundleWithoutVersionInspectsBlankAndExplicitZeroStays() {
         fun bundle(manifest: String): File {
             val root = tmp.newFolder()

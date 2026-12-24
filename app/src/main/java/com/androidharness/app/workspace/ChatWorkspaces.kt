@@ -48,6 +48,13 @@ class ChatWorkspaceFs(val primaryId: String, val bindings: List<ChatWorkspaceBin
         prefix = "${bindings.first { it.id == primaryId }.fs.displayPath} [primary=$primaryId; ", postfix = "]",
     ) { "${it.id}:${if (it.canEdit) "edit" else "read"}:${it.fs.displayPath}" }
 
+    // Binding ids + each folder's own grant identity, not display names:
+    // a same-named picked folder in another selection must not inherit
+    // this selection's saved approvals.
+    override val grantScopeKey: String = bindings.sortedBy { it.id }.joinToString(
+        prefix = "chat-workspaces[primary=$primaryId;", postfix = "]",
+    ) { "${it.id}:${if (it.canEdit) "edit" else "read"}:${it.fs.grantScopeKey}" }
+
     fun binding(id: String?): ChatWorkspaceBinding = bindings.firstOrNull { it.id == (id ?: primaryId) }
         ?: throw ToolFailure("Workspace is not selected for this chat: $id. Open Workspaces to change access.")
 
@@ -93,6 +100,7 @@ class ChatWorkspaceFs(val primaryId: String, val bindings: List<ChatWorkspaceBin
     /** Use for tool execution as well as UI file operations; every node operation retains the grant. */
     fun fileAccess(binding: ChatWorkspaceBinding): WorkspaceFs = object : WorkspaceFs {
         override val displayPath = binding.fs.displayPath
+        override val grantScopeKey = binding.fs.grantScopeKey
         override val shellRoot: File? = null
         override val isSaf = binding.fs.isSaf
         override fun resolve(path: String): FsNode {
