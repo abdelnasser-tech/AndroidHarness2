@@ -517,13 +517,13 @@
     <string name="ui_use_default_models">"डिफ़ॉल्ट · %1$s मॉडल का उपयोग करें"</string>
     <string name="ui_use_default_no_chain">"डिफ़ॉल्ट का उपयोग करें · कोई श्रृंखला नहीं"</string>
     <string name="ui_your_message">"आपका संदेश"</string>
-    <string name="ui_assistant_message">"Assistant message"</string>
+    <string name="ui_assistant_message">"सहायक संदेश"</string>
     <string name="ui_copy">"प्रतिलिपि"</string>
     <string name="ui_edit_message">"संदेश संपादित करें"</string>
     <string name="ui_retry_this_message">"इस संदेश को पुनः प्रयास करें?"</string>
     <string name="ui_edit_this_message">"यह संदेश संपादित करें?"</string>
-    <string name="ui_delete_this_message">"Delete this message?"</string>
-    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
+    <string name="ui_delete_this_message">"यह संदेश हटाएँ?"</string>
+    <string name="ui_delete_message_body">"यह संदेश और इसके बाद सब कुछ हटा दिया जाएगा। फ़ाइल परिवर्तन पूर्ववत नहीं होते। इस संदेश से पहले का कैश किया गया उपसर्ग गर्म रहता है, इसलिए अगला अनुरोध पिछले इतिहास के लिए फिर भुगतान नहीं करता। इसे पूर्ववत नहीं किया जा सकता।"</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"इस संदेश के बाद सब कुछ हटा दिया जाएगा, और फ़ाइल में किए गए सभी परिवर्तन "</string>
     <string name="ui_after_it_will_be_undone_files_are">"इसके बाद इसे पूर्ववत कर दिया जाएगा: फ़ाइलें उसी स्थिति में पुनर्स्थापित हो जाएंगी जैसी वे उस समय थीं "</string>
     <string name="ui_point_the_message_is_then_resent_once">"बिंदु. फिर संदेश एक बार पुनः भेजा जाता है। इसे असंपादित नहीं किया जा सकता है।"</string>

@@ -515,13 +515,13 @@
     <string name="ui_use_default_models">"استخدام الافتراضي · %1$s نموذج"</string>
     <string name="ui_use_default_no_chain">"استخدام الافتراضي · بلا سلسلة"</string>
     <string name="ui_your_message">"رسالتك"</string>
-    <string name="ui_assistant_message">"Assistant message"</string>
+    <string name="ui_assistant_message">"رسالة المساعد"</string>
     <string name="ui_copy">"نسخ"</string>
     <string name="ui_edit_message">"تعديل الرسالة"</string>
     <string name="ui_retry_this_message">"إعادة محاولة هذه الرسالة؟"</string>
     <string name="ui_edit_this_message">"تعديل هذه الرسالة؟"</string>
-    <string name="ui_delete_this_message">"Delete this message?"</string>
-    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
+    <string name="ui_delete_this_message">"حذف هذه الرسالة؟"</string>
+    <string name="ui_delete_message_body">"ستُحذف هذه الرسالة وكل ما بعدها. لا تُتراجع تغييرات الملفات. تبقى البادئة المخزنة مؤقتًا قبل هذه الرسالة دافئة، لذا لا يدفع الطلب التالي مجددًا مقابل السجل السابق. لا يمكن التراجع عن هذا."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"سيُحذف كل ما بعد هذه الرسالة، وستُلغى تغييرات الملفات "</string>
     <string name="ui_after_it_will_be_undone_files_are">"التي أُجريت بعدها: ستُستعاد الملفات إلى حالتها عند "</string>
     <string name="ui_point_the_message_is_then_resent_once">"تلك النقطة. ثم تُعاد الرسالة مرة واحدة. لا يمكن التراجع عن هذا الإجراء."</string>

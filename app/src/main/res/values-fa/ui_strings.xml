@@ -517,13 +517,13 @@
     <string name="ui_use_default_models">"از مدل های پیش فرض · %1$s استفاده کنید"</string>
     <string name="ui_use_default_no_chain">"استفاده از پیش فرض · بدون زنجیره"</string>
     <string name="ui_your_message">"پیام شما"</string>
-    <string name="ui_assistant_message">"Assistant message"</string>
+    <string name="ui_assistant_message">"پیام دستیار"</string>
     <string name="ui_copy">"کپی"</string>
     <string name="ui_edit_message">"ویرایش پیام"</string>
     <string name="ui_retry_this_message">"این پیام را دوباره امتحان کنید؟"</string>
     <string name="ui_edit_this_message">"این پیام را ویرایش کنید؟"</string>
-    <string name="ui_delete_this_message">"Delete this message?"</string>
-    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
+    <string name="ui_delete_this_message">"این پیام حذف شود؟"</string>
+    <string name="ui_delete_message_body">"این پیام و همه چیز پس از آن حذف خواهد شد. تغییرات فایل برگردانده نمی‌شوند. پیشوند حافظه پنهان پیش از این پیام گرم می‌ماند، پس درخواست بعدی برای تاریخچه قبلی دوباره پرداخت نمی‌کند. این قابل برگرداندن نیست."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"همه چیز بعد از این پیام حذف می شود و هر تغییری در فایل انجام می شود"</string>
     <string name="ui_after_it_will_be_undone_files_are">"پس از لغو آن: فایل ها به حالت قبلی بازیابی می شوند"</string>
     <string name="ui_point_the_message_is_then_resent_once">"نقطه سپس پیام یک بار ارسال می شود. این قابل واگرد نیست."</string>

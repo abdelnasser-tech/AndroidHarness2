@@ -517,13 +517,13 @@
     <string name="ui_use_default_models">"기본 · %1$s 모델 사용"</string>
     <string name="ui_use_default_no_chain">"기본값 사용 · 체인 없음"</string>
     <string name="ui_your_message">"귀하의 메시지"</string>
-    <string name="ui_assistant_message">"Assistant message"</string>
+    <string name="ui_assistant_message">"어시스턴트 메시지"</string>
     <string name="ui_copy">"복사"</string>
     <string name="ui_edit_message">"메시지 편집"</string>
     <string name="ui_retry_this_message">"이 메시지를 다시 시도하시겠습니까?"</string>
     <string name="ui_edit_this_message">"이 메시지를 수정하시겠습니까?"</string>
-    <string name="ui_delete_this_message">"Delete this message?"</string>
-    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
+    <string name="ui_delete_this_message">"이 메시지를 삭제할까요?"</string>
+    <string name="ui_delete_message_body">"이 메시지와 그 이후 모든 것이 삭제됩니다. 파일 변경은 되돌려지지 않습니다. 이 메시지 앞의 캐시된 접두사는 따뜻하게 유지되므로 다음 요청은 이전 기록에 다시 비용을 지불하지 않습니다. 이는 되돌릴 수 없습니다."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"이 메시지 이후의 모든 내용은 삭제되며 모든 파일 변경 사항이 적용됩니다. "</string>
     <string name="ui_after_it_will_be_undone_files_are">"실행 취소된 후: 파일은 당시 상태로 복원됩니다. "</string>
     <string name="ui_point_the_message_is_then_resent_once">"포인트. 그러면 메시지가 한 번 다시 전송됩니다. 이 작업은 취소할 수 없습니다."</string>

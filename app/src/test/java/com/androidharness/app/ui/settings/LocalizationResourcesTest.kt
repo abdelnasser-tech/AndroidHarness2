@@ -257,6 +257,38 @@ class LocalizationResourcesTest {
         }
     }
 
+    @Test fun retranslationDebtStringsAreTranslatedInEveryLocale() {
+        // These shipped English in all 22 locales (keepalive Option C disclosure,
+        // Delete-message dialog, assistant-message dialog, btw side-thread actions).
+        val keys = listOf(
+            "cache_keepalive_title", "cache_keepalive_on", "cache_keepalive_off",
+            "cache_keepalive_interval", "cache_keepalive_max_pings", "cache_keepalive_status",
+            "cache_keepalive_cost_disclosure", "ui_assistant_message",
+            "ui_delete_this_message", "ui_delete_message_body",
+            "btw_clear", "btw_hide", "btw_expand", "btw_collapse",
+        )
+        val locales = listOf(
+            "values-ar", "values-b+fil", "values-b+zh+Hant", "values-bn", "values-de",
+            "values-es", "values-fa", "values-fr", "values-hi", "values-in", "values-ja",
+            "values-ko", "values-ms", "values-pt-rBR", "values-ru", "values-si",
+            "values-ta", "values-th", "values-tr", "values-vi", "values-zh-rCN",
+        )
+        val english = strings("values")
+        val argument = Regex("%(\\d+)\\$([-+ #0,(]*\\d*(?:\\.\\d+)?[sdf])|%%")
+        locales.forEach { locale ->
+            val translated = strings(locale)
+            keys.forEach { key ->
+                val value = translated.getValue(key)
+                assertNotEquals("$locale/$key is still English", english.getValue(key), value)
+                assertEquals(
+                    "Format arguments in $locale/$key",
+                    argument.findAll(english.getValue(key)).map { it.value }.sorted().toList(),
+                    argument.findAll(value).map { it.value }.sorted().toList(),
+                )
+            }
+        }
+    }
+
     @Test fun androidLanguageListDeclaresAllSupportedLanguages() {
         val locales = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(File("src/main/res/xml/locales_config.xml")).getElementsByTagName("locale")

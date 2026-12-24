@@ -515,13 +515,13 @@
     <string name="ui_use_default_models">"По умолчанию · Модели: %1$s"</string>
     <string name="ui_use_default_no_chain">"По умолчанию · Нет цепочки"</string>
     <string name="ui_your_message">"Ваше сообщение"</string>
-    <string name="ui_assistant_message">"Assistant message"</string>
+    <string name="ui_assistant_message">"Сообщение ассистента"</string>
     <string name="ui_copy">"Скопировать"</string>
     <string name="ui_edit_message">"Изменить сообщение"</string>
     <string name="ui_retry_this_message">"Повторить это сообщение?"</string>
     <string name="ui_edit_this_message">"Изменить это сообщение?"</string>
-    <string name="ui_delete_this_message">"Delete this message?"</string>
-    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
+    <string name="ui_delete_this_message">"Удалить это сообщение?"</string>
+    <string name="ui_delete_message_body">"Это сообщение и всё после него будет удалено. Изменения файлов не отменяются. Кэшированный префикс перед этим сообщением остаётся тёплым, поэтому следующий запрос не платит снова за предыдущую историю. Это нельзя отменить."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"Все последующие сообщения будут удалены, а изменения файлов "</string>
     <string name="ui_after_it_will_be_undone_files_are">"после этого сообщения отменены: файлы вернутся к состоянию на тот "</string>
     <string name="ui_point_the_message_is_then_resent_once">"момент. Сообщение будет отправлено заново один раз. Это действие нельзя отменить."</string>
