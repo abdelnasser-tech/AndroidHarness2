@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Retranslation debt (keepalive, Delete dialog, assistant dialog, btw actions)**: the seven Meta cache keepalive strings (including the Option C cost disclosure), the Delete-message dialog title/body, the assistant-message dialog title, and the four btw side-thread actions (clear/hide/expand/collapse) shipped in English in all 22 locales; all 14 strings are now translated in every non-English locale, with format placeholders and disclosed numbers preserved exactly, and a localization test pins them against regressing to English. Audit note: 445 further strings are still English-identical in all 21 non-English locales (largest groups: strings.xml, workspace/project, provider-debug, ui-extra, copy-options) and remain queued as retranslation debt; legitimately identical strings (proper nouns, language names, terminal key labels) were not churned. No behavior, settings, prompt, tool, schema, or cache-prefix change.
+
 ## 4.1-79 (versionCode 119)
 
 ### Fixed

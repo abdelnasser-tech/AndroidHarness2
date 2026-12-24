@@ -517,13 +517,13 @@
     <string name="ui_use_default_models">"Standard · %1$s Modelle"</string>
     <string name="ui_use_default_no_chain">"Standard · Keine Kette"</string>
     <string name="ui_your_message">"Deine Nachricht"</string>
-    <string name="ui_assistant_message">"Assistant message"</string>
+    <string name="ui_assistant_message">"Assistentennachricht"</string>
     <string name="ui_copy">"Kopieren"</string>
     <string name="ui_edit_message">"Nachricht bearbeiten"</string>
     <string name="ui_retry_this_message">"Diese Nachricht wiederholen?"</string>
     <string name="ui_edit_this_message">"Diese Nachricht bearbeiten?"</string>
-    <string name="ui_delete_this_message">"Delete this message?"</string>
-    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
+    <string name="ui_delete_this_message">"Diese Nachricht löschen?"</string>
+    <string name="ui_delete_message_body">"Diese Nachricht und alles danach wird gelöscht. Dateiänderungen werden nicht rückgängig gemacht. Das zwischengespeicherte Präfix vor dieser Nachricht bleibt warm, sodass die nächste Anfrage frühere Verlaufsteile nicht erneut bezahlt. Dies kann nicht rückgängig gemacht werden."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"Alles nach dieser Nachricht wird gelöscht, und alle Dateiänderungen, die "</string>
     <string name="ui_after_it_will_be_undone_files_are">"danach gemacht wurden, werden rückgängig gemacht: Dateien werden in den Zustand "</string>
     <string name="ui_point_the_message_is_then_resent_once">"zurückgesetzt, in dem sie vor dieser Nachricht waren. Die Nachricht wird dann einmal erneut gesendet. Dies kann nicht rückgängig gemacht werden."</string>

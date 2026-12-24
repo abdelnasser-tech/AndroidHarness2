@@ -515,13 +515,13 @@
     <string name="ui_use_default_models">"Gunakan default · %1$s model"</string>
     <string name="ui_use_default_no_chain">"Gunakan default · Tanpa urutan"</string>
     <string name="ui_your_message">"Pesan Anda"</string>
-    <string name="ui_assistant_message">"Assistant message"</string>
+    <string name="ui_assistant_message">"Pesan asisten"</string>
     <string name="ui_copy">"Salin"</string>
     <string name="ui_edit_message">"Edit pesan"</string>
     <string name="ui_retry_this_message">"Coba ulang pesan ini?"</string>
     <string name="ui_edit_this_message">"Edit pesan ini?"</string>
-    <string name="ui_delete_this_message">"Delete this message?"</string>
-    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
+    <string name="ui_delete_this_message">"Hapus pesan ini?"</string>
+    <string name="ui_delete_message_body">"Pesan ini dan semua setelahnya akan dihapus. Perubahan file tidak dibatalkan. Awalan cache sebelum pesan ini tetap hangat, sehingga permintaan berikutnya tidak membayar lagi riwayat sebelumnya. Ini tidak dapat dibatalkan."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"Semua yang ada setelah pesan ini akan dihapus, dan perubahan berkas "</string>
     <string name="ui_after_it_will_be_undone_files_are">"setelahnya akan diurungkan: berkas dipulihkan ke keadaan pada "</string>
     <string name="ui_point_the_message_is_then_resent_once">"saat itu. Pesan kemudian dikirim ulang sekali. Tindakan ini tidak dapat diurungkan."</string>
