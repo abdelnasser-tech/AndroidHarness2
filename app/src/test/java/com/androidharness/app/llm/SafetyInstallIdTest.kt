@@ -73,7 +73,7 @@ class SafetyInstallIdTest {
     }
 
     @Test fun `meta key model hash separates truncation and punctuation collisions`() {
-        val prefix = PromptCachePolicy.prefixHash("system")
+        val prefix = PromptCachePolicy.routingHeadHash("system")
         // Differ only past the readable fragment.
         val longA = PromptCachePolicy.metaKey("muse-ember-1.1-variant-alpha", "chat", "main", prefix)
         val longB = PromptCachePolicy.metaKey("muse-ember-1.1-variant-beta", "chat", "main", prefix)
@@ -83,12 +83,52 @@ class SafetyInstallIdTest {
         val punctB = PromptCachePolicy.metaKey("meta-muse-spark", "chat", "main", prefix)
         assertFalse(punctA == punctB)
         // Same model stays identical, and the worst-case shape stays bounded
-        // with the full prefix hash intact.
+        // with the routing hash intact.
         assertEquals(longA, PromptCachePolicy.metaKey("muse-ember-1.1-variant-alpha", "chat", "main", prefix))
         val worst = PromptCachePolicy.metaKey("m".repeat(200), "responses", "compaction", prefix)
         assertTrue(worst, worst.length <= 64)
         assertTrue(worst, worst.endsWith(prefix.take(12)))
         assertTrue(worst, worst.contains(":responses:compaction:"))
+    }
+
+    @Test fun `meta key survives system tail rebuild but not head change`() {
+        val head = "You are AndroidHarness. " + "core rules ".repeat(400)
+        assertTrue(head.length > PromptCachePolicy.ROUTING_HEAD_CHARS)
+        val before = PromptCachePolicy.metaKey(
+            "muse-ember-1.1", "responses", "main",
+            PromptCachePolicy.routingHeadHash(head + "# Skills\ncatalog v1\n# Memory\nold"))
+        // Catalog/memory/repo-map tail rebuild: same routing key, so the
+        // request lands on the backend holding the unchanged head.
+        val rebuilt = PromptCachePolicy.metaKey(
+            "muse-ember-1.1", "responses", "main",
+            PromptCachePolicy.routingHeadHash(head + "# Skills\ncatalog v2\n# Memory\nnew\n# Repo map\nx"))
+        assertEquals(before, rebuilt)
+        // Head change (workspace/chat identity) diverges near token 0 and
+        // must re-route.
+        val otherHead = PromptCachePolicy.metaKey(
+            "muse-ember-1.1", "responses", "main",
+            PromptCachePolicy.routingHeadHash("You are a different agent. " + head))
+        assertFalse(before == otherHead)
+        // Wire and class still partition: chat vs responses serialize
+        // different prefixes, cold compaction is not main.
+        assertFalse(before == PromptCachePolicy.metaKey(
+            "muse-ember-1.1", "chat", "main",
+            PromptCachePolicy.routingHeadHash(head)))
+        assertFalse(before == PromptCachePolicy.metaKey(
+            "muse-ember-1.1", "responses", "compaction",
+            PromptCachePolicy.routingHeadHash(head)))
+        // Warm aside/compaction/keepalive pin routing class to main, so
+        // their key equals the main key for the same head exactly.
+        assertEquals(before, PromptCachePolicy.metaKey(
+            "muse-ember-1.1", "responses",
+            PromptCachePolicy.routingClass(
+                RequestOptions(cacheClass = "aside", cacheRoutingClass = "main")),
+            PromptCachePolicy.routingHeadHash(head + "tail")))
+        // Derived sticky identity (OpenAI/OpenRouter, no session id) is
+        // likewise tail-stable.
+        assertEquals(
+            PromptCachePolicy.derivedSessionIdentity(head + "tail v1", "gpt-5.5", "main"),
+            PromptCachePolicy.derivedSessionIdentity(head + "tail v2", "gpt-5.5", "main"))
     }
 
     @Test fun `safety hash covers sent identifier and header order is hashed`() {

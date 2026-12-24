@@ -245,11 +245,12 @@ object ContextHygiene {
          * request had already evicted, persisted beside the prefix
          * snapshot. Stamps are working-copy only and a DB reload
          * resolves every image again, so without replay the boundary
-         * is re-derived from whatever caps happen to apply on cold
-         * start: a heap signal evicts deeper, no signal resurrects
-         * evicted images, and either rewrites early history on the
-         * restart request. Replay re-stamps exactly that set first;
-         * hard caps may still batch further, oldest first.
+         * is re-derived from whatever caps happen to apply: policy
+         * eviction is fold-only, so on an ordinary next turn no cap
+         * re-evicts and the image resurrects in-process, rewriting
+         * early history; on cold start a heap signal evicts deeper
+         * instead. Replay re-stamps exactly that set first, every
+         * turn; hard caps may still batch further, oldest first.
          */
         replayEvictedKeys: Set<String> = emptySet(),
         /** Model context window in tokens, 0 when unknown. Scales stale thresholds. */
@@ -695,12 +696,23 @@ object ContextHygiene {
         return keys
     }
 
-    /** Drop eviction stamps once the bytes are present again. */
-    private fun clearStamps(message: ChatMessage): ChatMessage =
-        if (message.images.none { it.evictedBase64Chars != null }) message
-        else message.copy(images = message.images.map {
-            if (it.evictedBase64Chars == null) it else it.copy(evictedBase64Chars = null)
+    /**
+     * Drop eviction stamps once the bytes are present again. Stamps
+     * on refs whose bytes are still missing survive: an exempt
+     * message can carry a replayed eviction (the rejection path
+     * evicts exempt batches), and clearing its stamp would drop
+     * the key from the next snapshot, resurrecting the image on
+     * the following turn and rewriting the suffix.
+     */
+    private fun clearStamps(message: ChatMessage): ChatMessage {
+        if (message.images.none { it.evictedBase64Chars != null }) return message
+        val missing = (message.images.size - message.imageData.size)
+            .coerceAtLeast(0)
+        return message.copy(images = message.images.mapIndexed { index, ref ->
+            if (ref.evictedBase64Chars == null || index < missing) ref
+            else ref.copy(evictedBase64Chars = null)
         })
+    }
 
     /**
      * Stamp the first [evictHere] refs of [message] with the base64

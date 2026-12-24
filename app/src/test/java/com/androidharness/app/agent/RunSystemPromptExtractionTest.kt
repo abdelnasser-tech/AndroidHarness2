@@ -10,12 +10,16 @@ import com.androidharness.app.data.SearchDepth
 import com.androidharness.app.data.WorldBook
 import com.androidharness.app.skills.SkillStore
 import com.androidharness.app.tools.ToolRegistry
+import com.androidharness.app.workspace.ChatWorkspaceBinding
+import com.androidharness.app.workspace.ChatWorkspaceFs
 import com.androidharness.app.workspace.FileFs
+import com.androidharness.app.workspace.WorkspaceFs
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -61,17 +65,18 @@ class RunSystemPromptExtractionTest {
         host: RunSystemPrompt.Host,
         skills: SkillStore,
         conversation: ConversationConfig,
-        workspace: FileFs,
+        workspace: WorkspaceFs,
         agentContextEnabled: Boolean = true,
         pinnedInstructions: String = "",
         worldBookPlan: WorldBook.Match = WorldBook.Match(),
         sessionId: String = "session",
+        repoMapEnabled: Boolean = false,
     ): String {
         val config = HarnessConfig()
         return RunSystemPrompt.runSystemPrompt(
             host, agentContextEnabled, conversation, prefixSettings(),
             pinnedInstructions, skills, config, ConfigRunContext(config, skills),
-            false, workspace, sessionId, SearchDepth.AUTO,
+            repoMapEnabled, workspace, sessionId, SearchDepth.AUTO,
             ImageFrequency.DEFAULT, "", worldBookPlan,
         )
     }
@@ -113,7 +118,7 @@ class RunSystemPromptExtractionTest {
             "enabledSkillNames = selectedSkillStore.enabled().map { it.name },",
             "skillCatalogHash = FrozenSystemCache.sha256(selectedSkillStore.catalog()),",
             "projectConfig.prompt(runContext.agent) + projectConfig.autoLoad.joinToString(\",\")",
-            "workspaceDisplayPath = workspace.displayPath,",
+            "workspaceDisplayPath = keyWorkspacePath,",
             "conversation.effectiveInstructions(chatInstructions) +",
             "settingsHash = FrozenSystemCache.sha256(prefixSettings.hashInput(",
             "worldBookPlan.frozenPrepend + \"\\u0000\" + worldBookPlan.frozenAppend",
@@ -224,5 +229,43 @@ class RunSystemPromptExtractionTest {
                 pinnedInstructions = "Always cite files.", worldBookPlan = plan,
             ),
         )
+    }
+
+    @Test
+    fun blankPinnedVariantsDoNotRebuild() = runBlocking {
+        val skills = skills()
+        val host = host(skills)
+        val dir = Files.createTempDirectory("run-system-prompt-workspace").toFile()
+        val conversation = ConversationConfig(personalizationEnabled = false)
+        val first = runPrompt(host, skills, conversation, FileFs(dir), pinnedInstructions = "  ")
+        // Blank pinned instructions append nothing, so "" must serve
+        // the pinned bytes instead of rebuilding system[0].
+        assertEquals(first, runPrompt(host, skills, conversation, FileFs(dir), pinnedInstructions = ""))
+        assertNull(host.frozenSystemCache.lastRebuildFields("session"))
+    }
+
+    @Test
+    fun multiWorkspaceBindingAndRepoMapChangesDoNotRebuild() = runBlocking {
+        val skills = skills()
+        val host = host(skills)
+        val dirA = Files.createTempDirectory("run-system-prompt-a").toFile()
+        val dirB = Files.createTempDirectory("run-system-prompt-b").toFile()
+        fun multi(bCanEdit: Boolean) = ChatWorkspaceFs(
+            "a",
+            listOf(
+                ChatWorkspaceBinding("a", "Alpha", true, FileFs(dirA)),
+                ChatWorkspaceBinding("b", "Beta", bCanEdit, FileFs(dirB)),
+            ),
+        )
+        val conversation = ConversationConfig(personalizationEnabled = false)
+        val first = runPrompt(host, skills, conversation, multi(false))
+        // Binding edit flags ride the volatile routing body (deferred)
+        // and the repo map never enters multi-workspace bytes, so
+        // neither change may rebuild the frozen prefix.
+        assertEquals(
+            first,
+            runPrompt(host, skills, conversation, multi(true), repoMapEnabled = true),
+        )
+        assertNull(host.frozenSystemCache.lastRebuildFields("session"))
     }
 }

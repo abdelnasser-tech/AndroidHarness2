@@ -130,7 +130,10 @@ class CacheUsageTest {
         assertTrue(cacheMissReason(low("none", "keepalive"))!!.startsWith("Keepalive ping:"))
         // High hits and missing diagnostics show no reason.
         assertNull(cacheMissReason(row(300000, 290000).copy(firstDiff = "system")))
-        assertNull(cacheMissReason(low(null)))
+        // A low main row with no recorded diff is attributed as unknown,
+        // never left unexplained.
+        assertTrue(cacheMissReason(low(null))!!.contains("no recorded prefix diff"))
+        assertTrue(cacheMissReason(low(null))!!.contains("cause is unknown"))
     }
 
     @Test fun `system change wording separates intentional rebuild from deferred volatile`() {
@@ -390,9 +393,21 @@ class CacheUsageTest {
         val none = row(100000, 50000).copy(firstDiff = "none", cacheClass = "main")
         val tail = row(100000, 50000).copy(firstDiff = "msg[9](USER(tail))", cacheClass = "main")
         val newChat = row(50000, 0).copy(firstDiff = "firstRequestNewChat", cacheClass = "main")
-        listOf(lowAppend, midAppend, highAppend, none, tail, newChat).forEach {
+        listOf(lowAppend, midAppend, highAppend, newChat).forEach {
             assertTrue(cacheProblemKinds(it).isEmpty())
         }
+        // Stable prefix ("none" or tail-only, no append batch) at 50%:
+        // part of the prior prefix missed with no recorded local cause.
+        // That is a problem with attribution, not a healthy row.
+        assertEquals(listOf("shortfall"), cacheProblemKinds(none))
+        assertEquals(listOf("shortfall"), cacheProblemKinds(tail))
+        assertTrue(cacheProblemSummary(listOf(none))!!.contains("stable-prefix shortfall"))
+        // A low main row with no recorded diff at all is unknown, and an
+        // aux row at the same numbers stays expected under its own class.
+        assertEquals(listOf("unknown"),
+            cacheProblemKinds(row(100000, 50000).copy(cacheClass = "main")))
+        assertTrue(cacheProblemKinds(
+            row(100000, 50000).copy(cacheClass = "vision")).isEmpty())
         assertNull(cacheProblemSummary(listOf(lowAppend, midAppend, highAppend)))
         // Compact line: numbers only, no proxy explanation paragraph.
         val compact = cacheRequestCompactLine(lowAppend)!!
@@ -1087,5 +1102,57 @@ class CacheUsageTest {
             "exactPrefixUnavailableAfterProcessRestart", "newUserTurn"))
         assertFalse(cacheMissReason(noGap, force = true)!!
             .contains("Cold after update"))
+    }
+
+    @Test fun `provably zero savings and miss cost are zero not unknown`() {
+        // Zero cached tokens saved exactly $0 even with no read price;
+        // null here erased whole turn savings totals.
+        assertEquals(0.0, cacheSavings(row(100000, 0), null)!!, 0.0)
+        assertEquals(0.0, cacheSavings(row(100000, 0),
+            ModelsDev.CachePrices(10.0, null, null))!!, 0.0)
+        // Fully cached row has no miss charge even with no price at all.
+        assertEquals(0.0, cacheMissCost(row(100000, 100000), null)!!, 0.0)
+        // Unreported usage stays unknown, never fake zero.
+        assertNull(cacheSavings(row(100000, 0, reported = false), null))
+        assertNull(cacheMissCost(row(100000, 100000, reported = false), null))
+    }
+
+    @Test fun `turn totals keep known subtotal beside unpriced rows`() {
+        val price = ModelsDev.CachePrices(input = 10.0, read = 2.0, write = 12.5)
+        val rows = listOf(
+            row(1000000, 200000, writes = 500000),
+            row(100000, 0, reported = false),
+            row(100000, 0),
+        )
+        val totals = turnCostTotals(rows, listOf(price, price, null))
+        // Only the first row prices; the cold unpriced row still proves
+        // $0 savings, so savings has one unknown, cost has two.
+        assertEquals(9.65, totals.knownInputCost!!, 0.00001)
+        assertEquals(2, totals.unknownCostRows)
+        assertEquals(1.6, totals.knownSavings!!, 0.00001)
+        assertEquals(1, totals.unknownSavingsRows)
+        // Nothing priceable at all stays unavailable, not $0.
+        val none = turnCostTotals(listOf(row(100, 50)), listOf(null))
+        assertNull(none.knownInputCost)
+        assertNull(none.knownSavings)
+        assertEquals(1, none.unknownCostRows)
+    }
+
+    @Test fun `ember cost and savings match official pricing exactly`() {
+        // Device screenshot shape: 5,097,024 cached of 5,461,068 input
+        // on muse-ember-1.1 ($0.07 input / $0.002 cached per 1M).
+        val ember = row(5461068, 5097024, model = "muse-ember-1.1")
+        val price = cachePricesFor(ember)!!
+        assertEquals(0.0357, totalInputCost(ember, price)!!, 0.00005)
+        assertEquals(0.3466, cacheSavings(ember, price)!!, 0.00005)
+        assertEquals("93.33", cachePercentage(5097024, 5461068))
+        assertEquals("0", cachePercentage(0, 303094))
+    }
+
+    @Test fun `session hit rate never exceeds one hundred percent`() {
+        val legacy = UsageStats(totalInput = 1000, totalCached = 1500)
+        assertEquals(1.0, legacy.avgCacheHitRate, 0.0)
+        val negative = UsageStats(totalInput = 1000, totalCached = -5)
+        assertEquals(0.0, negative.avgCacheHitRate, 0.0)
     }
 }

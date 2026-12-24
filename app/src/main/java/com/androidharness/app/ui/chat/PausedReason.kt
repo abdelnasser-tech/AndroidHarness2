@@ -31,6 +31,14 @@ internal object PausedReason {
         return if (status != null) "HTTP $status · $short" else short
     }
 
+    /**
+     * True when the pause is a provider content-policy block. Resume
+     * would resend the identical filtered history (repeated violations
+     * restrict the API key), so the card offers compaction instead.
+     */
+    fun isPolicyBlock(reason: String?): Boolean =
+        com.androidharness.app.llm.PolicyBlock.isPolicyText(reason)
+
     /** True when the card shows less than the full reason, so Details is offered. */
     fun hasMore(reason: String?): Boolean {
         val text = reason?.trim().orEmpty()

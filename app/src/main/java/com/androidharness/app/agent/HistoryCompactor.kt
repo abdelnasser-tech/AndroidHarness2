@@ -425,6 +425,7 @@ internal object HistoryCompactor {
             var finishReason: String? = null
             var done = false
             var failureCode: Int? = null
+            var failureErrorCode: String? = null
             // Set when the stream guard stops collecting an oversized summary;
             // the capped text then goes to compression or capped accept.
             var streamCapped = false
@@ -445,14 +446,17 @@ internal object HistoryCompactor {
                 streamFor = {
                     provider.streamChat(cfg, apiKey, req.systemPrompt, req.messages, req.tools, requestOptions)
                         .transform { batch ->
-                            for (e in batch.flattened()) { if (e is StreamEvent.Failure) failureCode = e.code; emit(e) }
+                            for (e in batch.flattened()) {
+                                if (e is StreamEvent.Failure) { failureCode = e.code; failureErrorCode = e.errorCode }
+                                emit(e)
+                            }
                         }
                 },
                 onAttemptStart = {
                     // Runs before each attempt is sent, first try and every
                     // StreamRetrier retry alike; throwing here stops the send.
                     countAttempt()
-                    text.clear(); finishReason = null; done = false; failureCode = null
+                    text.clear(); finishReason = null; done = false; failureCode = null; failureErrorCode = null
                     streamCapped = false; toolCallsSeen = false
                 },
                 hasOutput = { text.isNotEmpty() },
@@ -528,6 +532,12 @@ internal object HistoryCompactor {
             // text proceeds to compression or capped accept below, and the
             // finish-reason checks do not apply to a stream we cut ourselves.
             if (failure != null && !streamCapped) {
+                // Streamed refusal / content_filter now arrive as a
+                // terminal Failure, not Done(content_filter): route to
+                // the same bisect-and-omit recovery either way.
+                if (com.androidharness.app.llm.PolicyBlock.isPolicyText(failure, failureErrorCode)) {
+                    throw SummaryContentFiltered()
+                }
                 if (ContextOverflow.isOverflow(failure)) throw SummaryOverflow(
                     listOfNotNull(failureCode?.let { "HTTP $it" }, failure).joinToString(": "))
                 error(listOfNotNull(failureCode?.let { "HTTP $it" }, failure).joinToString(": "))

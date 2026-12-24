@@ -103,4 +103,15 @@ class PromptImproverTest {
         // 6,000 characters of Hindi or Chinese can take well over 1,500 tokens to say again.
         assertTrue("reply limit was $asked", asked >= 4_000)
     }
+
+    @Test
+    fun styleRuleIsLastSoStyleSwitchesKeepTheSharedPrefix() {
+        val balanced = PromptImprover.systemPrompt(PromptImproveStyle.BALANCED, "Use British English.")
+        val shorter = PromptImprover.systemPrompt(PromptImproveStyle.SHORTER, "Use British English.")
+        val shared = balanced.commonPrefixWith(shorter)
+        // Everything except the trailing style rule is shared.
+        assertTrue(shared.contains("Use British English."))
+        assertTrue(balanced.endsWith(PromptImprover.styleRule(PromptImproveStyle.BALANCED)))
+        assertTrue(shorter.endsWith(PromptImprover.styleRule(PromptImproveStyle.SHORTER)))
+    }
 }

@@ -833,4 +833,57 @@ class ContextHygieneTest {
         assertEquals(ContextHygiene.evictedImageKeys(stampedTools),
             ContextHygiene.evictedImageKeys(out.drop(1).dropLast(1)))
     }
+
+    @Test
+    fun `fold eviction replays on next turn DB reload in-process`() {
+        // Policy eviction runs on the folded tail only. Next turn
+        // history reloads from the DB with every image resolved and
+        // policy eviction is not allowed, so without replay the
+        // evicted images resurrect and rewrite the suffix.
+        val dbHistory = (1..6).map { imgTool(it, base64Chars = 600_000) } +
+            ChatMessage(Role.USER, "next")
+        val folded = ContextHygiene.shrinkToolResults(dbHistory,
+            imagePressure = ContextHygiene.ImagePressure(
+                policyMaxImageChars = 2_000_000,
+                policyEvictionAllowed = true,
+                compactionFoldAvailable = true))
+        val evicted = ContextHygiene.evictedImageKeys(folded)
+        assertTrue(evicted.isNotEmpty())
+        // No replay: resurrection (the bug this guards).
+        val resurrected = ContextHygiene.shrinkToolResults(dbHistory,
+            imagePressure = ContextHygiene.ImagePressure(
+                policyMaxImageChars = 2_000_000))
+        assertEquals(6, resurrected.sumOf { it.imageData.size })
+        // Replay: byte-identical boundary, no new eviction batch.
+        val (replayed, report) = ContextHygiene.shrinkToolResultsWithReport(
+            dbHistory,
+            replayEvictedKeys = evicted,
+            imagePressure = ContextHygiene.ImagePressure(
+                policyMaxImageChars = 2_000_000))
+        assertEquals(folded.map { it.text to it.imageData.size },
+            replayed.map { it.text to it.imageData.size })
+        assertEquals(evicted, ContextHygiene.evictedImageKeys(replayed))
+        assertEquals("replay", report.trigger)
+    }
+
+    @Test
+    fun `exempt message keeps stamp while bytes are missing`() {
+        // Rejection-path eviction can stamp the newest photo
+        // message; replaying it next turn must keep the stamp or
+        // the snapshot drops the key and the image resurrects the
+        // turn after.
+        val photo = ChatMessage(
+            role = Role.USER, text = "photo",
+            imageData = listOf(ImageData("image/png", "aaaaaaaa")),
+            images = listOf(ImageRef("p.png", "image/png")),
+        )
+        val keys = ContextHygiene.evictedImageKeys(listOf(
+            photo.copy(imageData = emptyList(),
+                images = listOf(ImageRef("p.png", "image/png",
+                    evictedBase64Chars = 8)))))
+        val out = ContextHygiene.shrinkToolResults(listOf(photo),
+            replayEvictedKeys = keys)
+        assertEquals(0, out.single().imageData.size)
+        assertEquals(keys, ContextHygiene.evictedImageKeys(out))
+    }
 }

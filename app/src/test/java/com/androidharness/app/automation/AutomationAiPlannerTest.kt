@@ -44,7 +44,8 @@ class AutomationAiPlannerTest {
     }
 
     @Test fun timestampRidesLastUserMessageNotSystemHead() {
-        val system = AutomationAiPlanner.systemPrompt("Demo")
+        val system = AutomationAiPlanner.systemPrompt()
+        assertFalse(system.contains("Demo"))
         assertFalse(system.contains(now.toString()))
         assertFalse(system.contains("Asia/Kolkata"))
         val turns = listOf(
@@ -52,10 +53,11 @@ class AutomationAiPlannerTest {
             AutomationAiTurn(Role.ASSISTANT, "What time?"),
             AutomationAiTurn(Role.USER, "At 8"),
         )
-        val messages = AutomationAiPlanner.messages(turns, now)
+        val messages = AutomationAiPlanner.messages(turns, now, "Demo")
         assertEquals(3, messages.size)
         assertEquals("Build every morning", messages[0].text)
         assertEquals("What time?", messages[1].text)
+        assertTrue(messages[2].text.contains("Demo"))
         assertTrue(messages[2].text.startsWith("At 8"))
         assertTrue(messages[2].text.contains(now.toString()))
         assertTrue(messages[2].text.contains("Asia/Kolkata"))

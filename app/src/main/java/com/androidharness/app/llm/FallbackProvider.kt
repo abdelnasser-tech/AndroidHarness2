@@ -18,6 +18,12 @@ import kotlin.coroutines.coroutineContext
 internal enum class FallbackFailureKind { QUOTA, TRANSIENT, TERMINAL }
 
 internal fun fallbackFailureKind(failure: StreamEvent.Failure, cause: Throwable? = null): FallbackFailureKind {
+    // A policy block must not hop routes with the identical payload:
+    // repeated violations restrict keys, and a fallback resend bills
+    // the full cold input on the next model too.
+    if (PolicyBlock.isBlock(failure) || PolicyBlock.isPolicyText(failure.message, failure.errorCode)) {
+        return FallbackFailureKind.TERMINAL
+    }
     if (failure.code == 401 || failure.code == 403) return FallbackFailureKind.TERMINAL
     val quotaCodes = setOf(HarnessFreeLimit.QUOTA_CODE, "insufficient_quota", "quota_exceeded", "credit_balance_too_low",
         "subscription_sharing_usage_limit_exceeded", "usage_limit_reached", "billing_hard_limit_reached")

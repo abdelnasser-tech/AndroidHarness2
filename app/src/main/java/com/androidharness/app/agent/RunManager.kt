@@ -2112,7 +2112,11 @@ class RunManager(
                 sessionId = sessionId, turnId = "", config = runConfig, apiKey = apiKey,
                 systemPrompt = SideQuestion.COLD_SYSTEM_PROMPT, tools = emptyList(),
                 messages = SideQuestion.coldMessages(history, chars),
-                options = RequestOptions(maxOutputTokens = outputTokens, cacheKey = sessionId, cacheClass = "aside",
+                // No session cacheKey: the cold transcript is not the main
+                // prefix, so pinning it to the main session's sticky slot
+                // only makes it compete with the cached main prefix there.
+                // Without a key the derived identity is stable per class.
+                options = RequestOptions(maxOutputTokens = outputTokens, cacheClass = "aside",
                     metaCacheRetention24h = false, modelCatalogs = providers.catalogs.first()),
                 registry = com.androidharness.app.tools.ToolRegistry(emptyList()),
                 workspace = workspace.forSession(sessionId), sandboxOff = false,

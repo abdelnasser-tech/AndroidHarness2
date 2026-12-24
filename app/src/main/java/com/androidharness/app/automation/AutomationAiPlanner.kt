@@ -79,8 +79,8 @@ class AutomationAiPlanner(private val c: AppContainer) {
         ProviderFactory.create(provider).streamChat(
             provider.copy(model = model),
             apiKey,
-            systemPrompt(projectName),
-            messages(turns, now),
+            systemPrompt(),
+            messages(turns, now, projectName),
             emptyList(),
             RequestOptions(maxOutputTokens = 2_048, thinking = ThinkingLevel.OFF, cacheClass = "automation"),
         ).collect { event ->
@@ -102,14 +102,14 @@ class AutomationAiPlanner(private val c: AppContainer) {
         private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
         /**
-         * Stable system head. The current time is deliberately absent: a
+         * Stable system head, identical for every project. The project name and current time are deliberately absent: a
          * timestamp here changed the first bytes of every request, so no
          * planner call could ever read a cached prefix. It rides the last
          * user message instead, see [messages].
          */
-        internal fun systemPrompt(projectName: String): String = """
-        You configure AndroidHarness automations. The active workspace is "$projectName".
-        The current local date, time and time zone are stated at the end of the last user message.
+        internal fun systemPrompt(): String = """
+        You configure AndroidHarness automations. The active workspace and the
+        current local date, time and time zone are stated at the end of the last user message.
 
         Decide whether the user has supplied enough information to create a useful automation.
         If an important detail is missing or ambiguous, ask ONE short, natural follow-up question.
@@ -159,8 +159,8 @@ class AutomationAiPlanner(private val c: AppContainer) {
          * tail message instead of rewriting an earlier user turn, which
          * would move the divergence point into cached history.
          */
-        internal fun messages(turns: List<AutomationAiTurn>, now: ZonedDateTime): List<ChatMessage> {
-            val stamp = "[Current local date/time: $now. Time zone: ${now.zone.id}.]"
+        internal fun messages(turns: List<AutomationAiTurn>, now: ZonedDateTime, projectName: String = ""): List<ChatMessage> {
+            val stamp = "[Active workspace: $projectName. Current local date/time: $now. Time zone: ${now.zone.id}.]"
             val out = turns.map { ChatMessage(role = it.role, text = it.text) }.toMutableList()
             val last = out.lastOrNull()
             if (last != null && last.role == Role.USER) {

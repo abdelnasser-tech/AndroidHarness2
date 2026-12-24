@@ -103,7 +103,7 @@ data class CacheDiagnostics(
         val CACHE_CLASSES = setOf(
             "main", "code", "chat", "compaction", "live", "aside", "title",
             "improve", "automation", "subagent", "memory", "planning",
-            "execution", "assistant", "vision", "audio", "web_search", "tool_calls", "keepalive",
+            "execution", "assistant", "vision", "audio", "web_search", "tool_calls", "keepalive", "hook", "probe",
         )
         val ATTEMPT_KINDS = setOf("first", "retry", "fallback")
         val FIRST_REQUEST_LABELS = setOf(
@@ -245,16 +245,16 @@ data class CacheDiagnostics(
             component in CHANGE_LABELS || IMAGE_EVICT.matches(component)
 
         /**
-         * Meta prompt_cache_key routing hash (K5): the FULL frozen system
-         * prompt, raw and in order, and nothing else.
-         *
-         * Tool names are deliberately excluded. Deferred-tool loading,
-         * loop-guard filtering, and vision filtering all change the tool
-         * list mid-turn; hashing names re-routed the key to a cold backend
-         * exactly when the shared system-plus-history prefix was warmest.
-         * The earlier 16,384-char head cap also let two systems that only
-         * differ past the cap share one routing class. No session id, user
-         * text, or message content enters this hash.
+         * Full frozen-system hash for diagnostics/identity: the whole
+         * system prompt, raw and in order, and nothing else. Routing no
+         * longer uses this -- PromptCachePolicy.routingHeadHash scopes
+         * the Meta prompt_cache_key to the stable system head, because a
+         * full-system routing hash re-routed every tail rebuild (catalog,
+         * memory, repo map) away from the backend holding the unchanged
+         * head. Two systems differing only past the head now deliberately
+         * share one routing class; that is the shared prefix Meta's
+         * guidance says to key on. No session id, user text, or message
+         * content enters this hash.
          *
          * This is the routing key only. The diagnostic snapshot hash in
          * CachePrefixLogger still hashes tools in wire order, names
@@ -368,14 +368,14 @@ data class CacheDiagnostics(
         // non-volatile field names only (plus initial/unknownLegacy),
         // never values. Explicit alternation so no free text survives.
         private val SYSTEM_KEY_FIELDS_VALUE = Regex(
-            "(isChat|cavemanIntensity|cavemanWenyan|pinnedInstructions|" +
+            "(isChat|cavemanInstalled|cavemanIntensity|cavemanWenyan|pinnedInstructions|" +
                 "repoMapEnabled|memoryAllowed|workspaceDisplayPath|searchDepth|" +
                 "imageFrequency|conversationHash|settingsHash|agentContextEnabled|" +
                 "initial|unknownLegacy)" +
-                "(,(isChat|cavemanIntensity|cavemanWenyan|pinnedInstructions|" +
+                "(,(isChat|cavemanInstalled|cavemanIntensity|cavemanWenyan|pinnedInstructions|" +
                 "repoMapEnabled|memoryAllowed|workspaceDisplayPath|searchDepth|" +
                 "imageFrequency|conversationHash|settingsHash|agentContextEnabled|" +
-                "initial|unknownLegacy)){0,11}")
+                "initial|unknownLegacy)){0,12}")
 
         /**
          * Identity detail is diagnostic proof, not free text. Only named

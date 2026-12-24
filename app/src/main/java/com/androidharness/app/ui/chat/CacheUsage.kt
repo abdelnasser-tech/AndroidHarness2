@@ -58,6 +58,11 @@ internal data class CacheUsageSummary(
 
 /** Two decimals, reserving 100% for a fully cached prompt and 0% for a true miss. */
 internal fun cachePercentage(cached: Long, input: Long): String = when {
+    // A true zero is 0%, never "<0.01%": that label is reserved for a
+    // nonzero cached count too small to show at two decimals. The panel
+    // headline and stats screen call this directly on cold summaries,
+    // where "<0.01%" beside "Cache missed" was a lying counter.
+    cached <= 0L || input <= 0L -> "0"
     cached == input -> "100"
     cached * 100.0 / input < 0.01 -> "<0.01"
     else -> java.math.BigDecimal.valueOf(cached).multiply(java.math.BigDecimal.valueOf(100))
@@ -285,6 +290,14 @@ private fun cacheMissReasonCore(row: UsageEventEntity, force: Boolean = false): 
                 "nothing from cache and the cause is unknown from this record. " +
                 "Expiry or eviction, cold routing, and a prefix change before " +
                 "recording are possibilities, none of them proven."
+        }
+        if (withStrip == null && components.isEmpty() &&
+            row.cachedTokens * 100 < row.inputTokens * 90) {
+            return "Low cache hit with no recorded prefix diff: this record " +
+                "cannot prove whether the prefix changed, so the cause is " +
+                "unknown. A prefix change before recording, provider expiry " +
+                "or eviction, and cold routing are possibilities, none of " +
+                "them proven."
         }
         return withStrip?.let(::cacheExplanationWithPeriod)
     }
@@ -976,6 +989,26 @@ internal fun cacheProblemKinds(
     // suppression covers main/compaction rows only: a keepalive
     // after a fold replays a prefix already sent once, so its cold
     // result stays a problem even beside a compaction component.
+    // Stable-prefix shortfall: the recorded diff proves the prefix did
+    // not change ("none" or a tail-only change, no append batch to
+    // explain the uncached share), yet under 90% hit. Part of the prior
+    // prefix missed with no recorded local cause; without this kind the
+    // row read healthy and the miss was unattributed. Append rows are
+    // exempt: their uncached share is the new batch by design, and a
+    // real shortfall there is caught by the drop check above.
+    val stablePrefix = components.isNotEmpty() && components.all { component ->
+        component == "none" || component.contains("(tail)") ||
+            component in CacheDiagnostics.FIRST_REQUEST_LABELS
+    }
+    if (stablePrefix && !highHit && row.cachedTokens > 0 &&
+        "firstRequestNewChat" !in components &&
+        (isMainCacheRow(row) || row.cacheClass == "keepalive")) kinds += "shortfall"
+    // No recorded diff at all on a low main row (legacy row or missing
+    // diagnostics): the miss exists and its cause is unknown. Naming it
+    // unknown beats reading healthy; aux classes stay exempt because a
+    // low hit under their own prefix is expected.
+    if (components.isEmpty() && !highHit && row.cachedTokens > 0 &&
+        isMainCacheRow(row)) kinds += "unknown"
     if (row.cachedTokens <= 0 && "firstRequestNewChat" !in components &&
         (row.cacheClass == "keepalive" ||
             (!expectedCompaction && "compaction" !in kinds &&
@@ -1001,6 +1034,7 @@ private val CACHE_PROBLEM_LABELS = mapOf(
     "coldAfterIdle" to "cold after idle",
     "history" to "history change",
     "cold" to "cold cache",
+    "shortfall" to "stable-prefix shortfall",
     "drop" to "cached-token drop",
     "unknown" to "unknown prefix change",
 )
@@ -1203,6 +1237,9 @@ internal fun cacheMissCost(row: UsageEventEntity, price: ModelsDev.CachePrices?)
     val cached = row.cachedTokens.coerceIn(0, row.inputTokens)
     val writes = row.cacheWriteTokens.coerceIn(0, row.inputTokens - cached)
     val uncached = row.inputTokens - cached - writes
+    // No miss tokens means the miss charge is provably $0, whatever the
+    // price table knows; returning null here poisoned turn totals.
+    if (uncached == 0L && writes == 0L) return 0.0
     if (writes > 0 && price?.write == null) return null
     return price?.let { (uncached * it.input + writes * (it.write ?: 0.0)) / 1_000_000.0 }
 }
@@ -1220,9 +1257,48 @@ internal fun totalInputCost(row: UsageEventEntity, price: ModelsDev.CachePrices?
 
 /** What caching saved versus paying full input price for the cached tokens. */
 internal fun cacheSavings(row: UsageEventEntity, price: ModelsDev.CachePrices?): Double? {
-    if (!validCacheUsage(row) || price?.read == null) return null
+    if (!validCacheUsage(row)) return null
     val cached = row.cachedTokens.coerceIn(0, row.inputTokens)
+    // Zero cached tokens saved exactly $0 even when the read price is
+    // unknown. Null here made one cold row erase the whole turn's
+    // savings total and inflated the dashboard's unknown-savings count.
+    if (cached == 0L) return 0.0
+    if (price?.read == null) return null
     return cached * (price.input - price.read) / 1_000_000.0
+}
+
+/**
+ * Turn cost/savings as a known subtotal plus an unpriced-row count,
+ * mirroring the cost dashboard. One unreported or unpriceable row must
+ * not hide every other row's money behind "unavailable"; the count
+ * keeps the subtotal from reading as an exact total. Null subtotal
+ * only when no row could be priced at all.
+ */
+internal data class TurnCostTotals(
+    val knownInputCost: Double?,
+    val unknownCostRows: Int,
+    val knownSavings: Double?,
+    val unknownSavingsRows: Int,
+)
+
+internal fun turnCostTotals(
+    rows: List<UsageEventEntity>,
+    prices: List<ModelsDev.CachePrices?>,
+): TurnCostTotals {
+    var cost = 0.0
+    var costKnown = 0
+    var savings = 0.0
+    var savingsKnown = 0
+    rows.forEachIndexed { index, row ->
+        totalInputCost(row, prices.getOrNull(index))?.let { cost += it; costKnown++ }
+        cacheSavings(row, prices.getOrNull(index))?.let { savings += it; savingsKnown++ }
+    }
+    return TurnCostTotals(
+        knownInputCost = if (costKnown > 0) cost else null,
+        unknownCostRows = rows.size - costKnown,
+        knownSavings = if (savingsKnown > 0) savings else null,
+        unknownSavingsRows = rows.size - savingsKnown,
+    )
 }
 
 /** Meta list prices live in ModelsDev so usage persistence and UI share one table. */
@@ -1270,10 +1346,9 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
     val indicator = remember(rows, running) { cacheIndicatorSummary(rows, running) }
     val prices = remember(rows) { rows.map(::cachePricesFor) }
     val approximate = remember(rows) { rows.any { it.inputPrice == null } }
-    val costs = rows.mapIndexed { index, row -> totalInputCost(row, prices[index]) }
-    val total = if (costs.all { it != null }) costs.filterNotNull().sum() else null
-    val savingsList = rows.mapIndexed { index, row -> cacheSavings(row, prices[index]) }
-    val savings = if (savingsList.all { it != null }) savingsList.filterNotNull().sum() else null
+    val totals = remember(rows, prices) { turnCostTotals(rows, prices) }
+    val total = totals.knownInputCost
+    val savings = totals.knownSavings
     val scheme = MaterialTheme.colorScheme
     val successColor = LocalStatusColors.current.success
     val hit = indicator.rate != null && indicator.cached > 0
@@ -1395,12 +1470,19 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
                     Row(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(costLabel, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                        Text(total?.let { "est. ${cacheMoney(it)}" } ?: uiContext.getString(R.string.ui_unavailable),
+                        Text(total?.let {
+                            "est. ${cacheMoney(it)}" +
+                                if (totals.unknownCostRows > 0)
+                                    " + ${totals.unknownCostRows} unpriced" else ""
+                        } ?: uiContext.getString(R.string.ui_unavailable),
                             style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
                     }
                     if (approximate && total != null) Text(uiContext.getString(R.string.code_cache_catalog_price),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                    if (savings != null && savings > 0) Text(uiContext.getString(R.string.ui_cache_savings_this_turn, "est. ${cacheMoney(savings)}"),
+                    if (savings != null && savings > 0) Text(uiContext.getString(R.string.ui_cache_savings_this_turn,
+                        "est. ${cacheMoney(savings)}" +
+                            if (totals.unknownSavingsRows > 0)
+                                " + ${totals.unknownSavingsRows} unpriced" else ""),
                         style = MaterialTheme.typography.labelSmall, color = successColor)
                     Text(uiContext.getString(R.string.ui_estimated_total_input_including_cached_uncached_and),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
@@ -1419,9 +1501,17 @@ internal fun CacheUsageFooter(rows: List<UsageEventEntity>, running: Boolean = f
                         onClick = {
                             problemCacheCopyText(
                                 rows,
-                                costLabel = total?.let { "est. ${cacheMoney(it)}" },
+                                costLabel = total?.let {
+                                    "est. ${cacheMoney(it)}" +
+                                        if (totals.unknownCostRows > 0)
+                                            " + ${totals.unknownCostRows} unpriced requests" else ""
+                                },
                                 savingsLabel = savings?.takeIf { it > 0 }
-                                    ?.let { "est. ${cacheMoney(it)}" },
+                                    ?.let {
+                                        "est. ${cacheMoney(it)}" +
+                                            if (totals.unknownSavingsRows > 0)
+                                                " + ${totals.unknownSavingsRows} unpriced requests" else ""
+                                    },
                             )?.let { text ->
                                 clipboard.setText(AnnotatedString(text))
                                 copiedProblemCache = true

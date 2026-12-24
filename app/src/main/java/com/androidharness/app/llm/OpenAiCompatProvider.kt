@@ -191,7 +191,7 @@ class OpenAiCompatProvider(
                 if (options.cacheStrip < 2) {
                     put("prompt_cache_key", PromptCachePolicy.metaKey(
                         config.model, "chat", options.cacheRoutingClass ?: options.cacheClass,
-                        PromptCachePolicy.prefixHash(systemPrompt),
+                        PromptCachePolicy.routingHeadHash(systemPrompt),
                     ))
                 }
                 if (options.cacheStrip < 1 && PromptCachePolicy.wantsRetention(options)) {
@@ -648,7 +648,26 @@ class OpenAiCompatProvider(
             }
         }
 
-        choice["finish_reason"]?.primitiveOrAbsent()?.contentOrNull?.let { finish ->
+        // Streamed policy signals: a refusal field, or the stream
+        // ending with finish_reason=content_filter. Both are terminal
+        // failures, never a Done: a Done with no text would make the
+        // engine nudge and resend the identical filtered payload, and
+        // drained partial tool calls must not execute. Usage already
+        // collected above still rides along for cost accounting.
+        val refusal = (delta?.get("refusal") as? JsonPrimitive)?.contentOrNull
+            ?: (choice["message"]?.jsonObjectOrAbsent()?.get("refusal") as? JsonPrimitive)?.contentOrNull
+        val finishReason = choice["finish_reason"]?.primitiveOrAbsent()?.contentOrNull
+        if (!refusal.isNullOrBlank() || finishReason?.lowercase() == "content_filter") {
+            acc.clear()
+            indexToId.clear()
+            events += PolicyBlock.streamedFailure(
+                signal = if (!refusal.isNullOrBlank()) "streamed refusal" else "finish_reason=content_filter",
+                detail = refusal,
+            )
+            return events
+        }
+
+        finishReason?.let { finish ->
             val ready = drainAccumulated(acc)
             when {
                 ready.size == 1 -> events += StreamEvent.ToolCallReady(ready.first())

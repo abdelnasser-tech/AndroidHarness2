@@ -116,7 +116,9 @@ class ToolSchemaSnapshotStore(
          * from live candidates and may differ from last sent),
          * unknownVersionPending (newer format on disk: no silent
          * rebuild, see [snapshotError]), deferOff (explicit setting
-         * appends), fold. A persist
+         * appends), fold (inline auto-compaction adoption),
+         * foldManual (manual /compact mark adopted on this resolve).
+         * A persist
          * suffix (PersistFailed/PersistOversized/MemoryOnly) names a
          * snapshot that will not survive process death.
          */
@@ -141,6 +143,33 @@ class ToolSchemaSnapshotStore(
     // would leak one entry per distinct oversized snapshot forever.
     private val oversizedKnown = LinkedHashSet<String>()
     private val resolvedKeys = HashSet<String>()
+    // Sessions whose history just rewrote at a manual /compact fold.
+    // Automatic compaction adopts pending schemas inline (adoptAtFold)
+    // because it runs inside the request loop with a live registry;
+    // manual compaction runs in the UI layer with no registry, so it
+    // only marks here and the next resolve adopts, mirroring
+    // FrozenSystemCache.markFoldAdoption. Without this the manual
+    // fold rewrote history (the cheap adoption point) yet pending
+    // schemas kept waiting for an auto fold or a cold head that a
+    // short post-fold chat may never produce, and the unknown-format
+    // snapshotError text ("compact to adopt") promised a recovery
+    // manual /compact could not perform. Memory-only on purpose: if
+    // the process dies before the next turn, deferral simply resumes
+    // and the next fold marks again, which is the safe direction.
+    private val foldAdoptionPending = mutableSetOf<String>()
+
+    /**
+     * Mark [sessionId] as just folded by manual /compact: the next
+     * [resolve] with a complete catalog adopts pending live schema
+     * changes instead of holding them for a later fold. No-op cost
+     * when nothing is pending (the fold rebuild of an unchanged
+     * catalog is byte-identical). An incomplete catalog keeps the
+     * mark for the next round instead of adopting a half-connected
+     * MCP catalog as removals.
+     */
+    fun markFoldAdoption(sessionId: String) {
+        synchronized(lock) { foldAdoptionPending += sessionId }
+    }
     // Chat and code are separate keys, so the session bound is
     // maxSessions * 2 entries, not maxSessions.
     private val memory = LinkedHashMap<String, State>(16, 0.75f, true)
@@ -220,13 +249,25 @@ class ToolSchemaSnapshotStore(
                 load.source == "disk" -> "disk"
                 else -> "memory"
             }
-            val merged = merge(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools, catalogComplete)
+            // Manual-fold adoption: history just rewrote, so pending
+            // schema changes adopt on this first post-fold request
+            // while the prefix behind the tools is short. Only a
+            // complete catalog adopts; an incomplete one keeps the
+            // mark so a still-connecting MCP server is not adopted
+            // as a removed tool.
+            val foldAdopt = catalogComplete && sessionId in foldAdoptionPending
+            if (foldAdopt) foldAdoptionPending -= sessionId
+            val merged = if (foldAdopt) {
+                mergeFold(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools)
+            } else {
+                merge(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools, catalogComplete)
+            }
             putMemory(key, merged)
             resolvedKeys += key
             val persist = persistMerged(sessionId, chat, key, merged)
             persistFailure = persist.failure
             result(merged, candidates, deferEnabled, searchLoaded, catalogComplete,
-                freezeSource = freezeBase + persist.suffix)
+                freezeSource = (if (foldAdopt) "foldManual" else freezeBase) + persist.suffix)
         }
         // External callback never runs under the store lock: a slow or
         // re-entering listener would wedge every other session.
@@ -254,6 +295,11 @@ class ToolSchemaSnapshotStore(
         var persistFailure: String? = null
         val outcome = synchronized(lock) {
             val key = memoryKey(sessionId, chat)
+            // An inline fold adoption satisfies a manual-fold mark;
+            // leaving it set would re-adopt on the next resolve and
+            // could pull a tool that appeared after the fold into
+            // the attached list mid-chat.
+            if (catalogComplete) foldAdoptionPending -= sessionId
             val fromDisk = if (key in memory) null else loadDisk(sessionId, chat)
             val existing = memory[key] ?: fromDisk?.also { putMemory(key, it) }
             if (fromDisk != null && fromDisk.persistable && key !in lastPersisted) {
@@ -337,6 +383,7 @@ class ToolSchemaSnapshotStore(
         // File deletion under the same lock resolve holds, so a resolve
         // racing the deletion cannot reload and resurrect the snapshot.
         synchronized(lock) {
+            foldAdoptionPending -= sessionId
             memory.remove(memoryKey(sessionId, chat = true))
             memory.remove(memoryKey(sessionId, chat = false))
             lastPersisted.remove(memoryKey(sessionId, chat = true))

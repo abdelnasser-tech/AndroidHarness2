@@ -216,7 +216,7 @@ class ChatGptAccounts(
                     val events = withTimeoutOrNull(45_000) {
                         provider.streamChat(ProviderConfig(providerId, "ChatGPT", ProviderType.OPENAI_RESPONSES, ChatGptProtocol.RESOURCE, candidate.id),
                             "managed-oauth", "", listOf(ChatMessage(Role.USER, "Reply exactly OK.")), emptyList(),
-                            RequestOptions(thinking = ThinkingLevel.LOW)).toList()
+                            RequestOptions(thinking = ThinkingLevel.LOW, maxOutputTokens = 64, cacheClass = "probe", metaCacheRetention24h = false)).toList()
                     }.orEmpty()
                     val succeeded = events.any { it is StreamEvent.Done } && events.none { it is StreamEvent.Failure } &&
                         events.filterIsInstance<StreamEvent.TextDelta>().any { it.text.isNotBlank() }

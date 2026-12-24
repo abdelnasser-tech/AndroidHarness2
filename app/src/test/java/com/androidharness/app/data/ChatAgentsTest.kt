@@ -21,6 +21,19 @@ class ChatAgentsTest {
         assertEquals(original, Json.decodeFromString(ChatAgentProfile.serializer(), Json.encodeToString(ChatAgentProfile.serializer(), original)))
     }
 
+    @Test fun blankPersonaVariantsHashIdentically() {
+        // prompt() inserts persona only when non-blank, so blank
+        // variants must not rebuild the frozen system prompt.
+        assertEquals(
+            ChatAgentPolicy.promptHashInput(agent.copy(persona = "")),
+            ChatAgentPolicy.promptHashInput(agent.copy(persona = "  ")),
+        )
+        assertEquals(
+            ChatAgentPolicy.prompt(agent.copy(persona = "")),
+            ChatAgentPolicy.prompt(agent.copy(persona = "  ")),
+        )
+    }
+
     @Test fun agentToolsAreASubsetOfChatAndCannotGrantCodeOrUnselectedSkills() {
         val tools = ChatAgentPolicy.tools(agent.copy(capabilities = emptySet(), memory = AgentMemory.OFF))
         assertFalse(tools.any { it in setOf("shell", "read_file", "write_file", "task", "skill_view", "remember", "recall", "web_search", "github_api", "view_chat_image") })

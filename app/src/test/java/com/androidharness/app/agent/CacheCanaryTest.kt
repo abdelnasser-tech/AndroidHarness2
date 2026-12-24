@@ -212,7 +212,10 @@ class CacheCanaryTest {
         // 431,220 of 437,348 cached (98.6% warm-restart row).
         assertEquals("98.6", cachePercentage(431_220, 437_348))
         assertEquals("100", cachePercentage(365_854, 365_854))
-        assertEquals("<0.01", cachePercentage(0, 365_854))
+        // A true zero is 0, never "<0.01" (that is for nonzero counts
+        // too small to show at two decimals).
+        assertEquals("0", cachePercentage(0, 365_854))
+        assertEquals("<0.01", cachePercentage(1, 365_854))
         // Uncached share of the warm row stays within the 2% tail bound.
         val uncachedShare = (437_348 - 431_220).toDouble() / 437_348
         assertTrue(uncachedShare <= 0.02)
