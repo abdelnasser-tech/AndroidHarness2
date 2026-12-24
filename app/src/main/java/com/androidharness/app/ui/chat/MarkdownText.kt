@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.background
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -797,13 +798,19 @@ private fun LinkedText(
             else base.pointerInput(styled) {
                 awaitPointerEventScope {
                     while (true) {
-                        val down = awaitPointerEvent(PointerEventPass.Initial)
-                            .changes.firstOrNull { it.pressed } ?: continue
+                        // Only a true single-pointer down arms a tap; a
+                        // still-pressed finger left over from a scroll must
+                        // never re-arm as a fresh tap on release.
+                        val downEvent = awaitPointerEvent(PointerEventPass.Initial)
+                        val down = downEvent.changes.singleOrNull { it.pressed }
+                            ?.takeIf { it.changedToDown() } ?: continue
                         var tapPosition: androidx.compose.ui.geometry.Offset? = null
                         var tapUptime = 0L
                         while (true) {
-                            val change = awaitPointerEvent(PointerEventPass.Initial)
-                                .changes.firstOrNull { it.id == down.id } ?: break
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.count { it.pressed } > 1) break
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isCanceled) break
                             if ((change.position - down.position).getDistance() >
                                 viewConfiguration.touchSlop
                             ) break
@@ -813,11 +820,24 @@ private fun LinkedText(
                                 break
                             }
                         }
-                        val pos = tapPosition ?: continue
+                        if (tapPosition == null) {
+                            // Scroll/cancel/multi-touch: wait for every
+                            // pointer to lift before arming again.
+                            while (awaitPointerEvent(PointerEventPass.Initial)
+                                    .changes.any { it.pressed }
+                            ) { /* drain */ }
+                            continue
+                        }
+                        val pos = tapPosition
                         if (tapUptime - down.uptimeMillis >=
                             viewConfiguration.longPressTimeoutMillis
                         ) continue
-                        val offset = layout?.getOffsetForPosition(pos) ?: continue
+                        val textLayout = layout ?: continue
+                        val offset = textLayout.getOffsetForPosition(pos)
+                        // getOffsetForPosition clamps blank space to the
+                        // nearest character; only open when the tap is
+                        // actually inside that character's box.
+                        if (!textLayout.getBoundingBox(offset).inflate(4f).contains(pos)) continue
                         styled.getStringAnnotations("url", offset, offset)
                             .firstOrNull()?.let { ann ->
                                 openMarkdownLink(context, ann.item, currentOpenUrl)
