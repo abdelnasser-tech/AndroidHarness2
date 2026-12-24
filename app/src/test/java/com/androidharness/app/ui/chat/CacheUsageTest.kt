@@ -267,11 +267,11 @@ class CacheUsageTest {
         assertTrue(composite.contains("cache routing key changed"))
         val restartAppend = cacheMissReason(low("firstRequestRestart+append(+2)"))!!
         assertTrue(restartAppend.contains("since app restart"))
-        assertTrue(restartAppend.contains("only new messages were appended (+2)"))
+        assertTrue(restartAppend.lowercase().contains("only new messages were appended (+2)"))
         assertFalse(restartAppend.contains("prefix unchanged"))
         val prefixChanged = cacheMissReason(low("firstRequestPrefixChanged+systemCount(2->3)"))!!
         assertTrue(prefixChanged.contains("since app restart"))
-        assertTrue(prefixChanged.contains("System section count changed (2->3)"))
+        assertTrue(prefixChanged.lowercase().contains("system section count changed (2->3)"))
         val compaction = cacheMissReason(low("compaction+msg[0](SYSTEM)+msgCount(3->2)"))!!
         assertTrue(compaction.contains("compacted into a summary"))
         assertTrue(compaction, compaction.contains("history got shorter at the fold (3->2)"))
