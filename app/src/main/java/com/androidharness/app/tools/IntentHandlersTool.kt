@@ -9,7 +9,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /** One activity that can handle an intent, as reported by PackageManager. */
-internal data class IntentHandlerInfo(
+data class IntentHandlerInfo(
     val packageName: String,
     val className: String,
     val label: String,
