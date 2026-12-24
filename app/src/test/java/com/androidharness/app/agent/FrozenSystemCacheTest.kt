@@ -55,10 +55,41 @@ class FrozenSystemCacheTest {
         cache.getOrBuild("s1", inputs()) { builds++; "v$builds" }
         assertEquals("v2", cache.getOrBuild("s1", inputs(pinned = "be terse")) { builds++; "v$builds" })
         assertEquals("v3", cache.getOrBuild("s1", inputs(settingsHash = "z")) { builds++; "v$builds" })
-        assertEquals("v4", cache.getOrBuild("s1", inputs(conversationHash = "z")) { builds++; "v$builds" })
-        // Multi-entry: toggling back reuses the first snapshot, no rebuild.
+        // Code text never sees conversationHash (chat agent/instructions),
+        // so it must not rebuild; toggling back reuses the first snapshot.
+        assertEquals("v1", cache.getOrBuild("s1", inputs(conversationHash = "z")) { builds++; "v$builds" })
         assertEquals("v1", cache.getOrBuild("s1", inputs()) { builds++; "v$builds" })
-        assertEquals(4, builds)
+        assertEquals(3, builds)
+    }
+
+    @Test
+    fun `kind-irrelevant inputs do not rebuild either kind`() = runBlocking {
+        val cache = FrozenSystemCache()
+        var builds = 0
+        // Code: search depth, image frequency, conversation hash are
+        // chat-only signals; workspace path and memoryAllowed are real.
+        cache.getOrBuild("code", inputs()) { builds++; "code-v$builds" }
+        assertEquals("code-v1", cache.getOrBuild("code",
+            inputs().copy(searchDepth = "DEEP", imageFrequency = "ALWAYS",
+                conversationHash = "other")) { builds++; "code-v$builds" })
+        assertEquals("code-v2", cache.getOrBuild("code",
+            inputs().copy(workspaceDisplayPath = "/other")) { builds++; "code-v$builds" })
+        assertEquals("code-v3", cache.getOrBuild("code",
+            inputs().copy(memoryAllowed = false)) { builds++; "code-v$builds" })
+        // Chat: workspace path and the duplicate memoryAllowed signal
+        // (personalization already rides conversationHash) are inert;
+        // search depth, image frequency, conversation hash are real.
+        cache.getOrBuild("chat", inputs(isChat = true)) { builds++; "chat-v$builds" }
+        val chatBuilds = builds
+        assertEquals("chat-v$chatBuilds", cache.getOrBuild("chat",
+            inputs(isChat = true).copy(workspaceDisplayPath = "/other",
+                memoryAllowed = false)) { builds++; "chat-v$builds" })
+        assertEquals("chat-v${chatBuilds + 1}", cache.getOrBuild("chat",
+            inputs(isChat = true, conversationHash = "z")) { builds++; "chat-v$builds" })
+        assertEquals("chat-v${chatBuilds + 2}", cache.getOrBuild("chat",
+            inputs(isChat = true).copy(searchDepth = "DEEP")) { builds++; "chat-v$builds" })
+        assertEquals("chat-v${chatBuilds + 3}", cache.getOrBuild("chat",
+            inputs(isChat = true).copy(imageFrequency = "ALWAYS")) { builds++; "chat-v$builds" })
     }
 
     @Test
@@ -507,7 +538,7 @@ class FrozenSystemCacheTest {
     @Test
     fun `disk eviction bounds sessions entries and total bytes`() = runBlocking {
         val dir = Files.createTempDirectory("frozen-system-test").toFile()
-        val cache = FrozenSystemCache(dir, maxSessions = 2, maxEntriesPerSession = 2)
+        val cache = FrozenSystemCache(dir, maxSessions = 2, maxDiskSessions = 2, maxEntriesPerSession = 2)
         cache.getOrBuild("s1", inputs()) { "one" }
         cache.getOrBuild("s2", inputs()) { "two" }
         dir.walkTopDown().filter { it.isFile && it.parentFile.name == FrozenSystemCache.sha256("s1") }
@@ -515,7 +546,7 @@ class FrozenSystemCacheTest {
         cache.getOrBuild("s3", inputs()) { "three" }
         assertEquals(2, cache.diskEntryCount())
         var builds = 0
-        val restarted = FrozenSystemCache(dir, maxSessions = 2, maxEntriesPerSession = 2)
+        val restarted = FrozenSystemCache(dir, maxSessions = 2, maxDiskSessions = 2, maxEntriesPerSession = 2)
         assertEquals("three", restarted.getOrBuild("s3", inputs()) { builds++; "rebuilt" })
         assertEquals("rebuilt", restarted.getOrBuild("s1", inputs()) { builds++; "rebuilt" })
         assertEquals(1, builds)
@@ -542,8 +573,8 @@ class FrozenSystemCacheTest {
     fun `global eviction protects active session last used over inactive newer`() = runBlocking {
         val dir = Files.createTempDirectory("frozen-system-test").toFile()
         // Inactive session written by a previous process instance.
-        FrozenSystemCache(dir, maxSessions = 2).getOrBuild("inactive", inputs()) { "inactive" }
-        val cache = FrozenSystemCache(dir, maxSessions = 2)
+        FrozenSystemCache(dir, maxSessions = 2, maxDiskSessions = 2).getOrBuild("inactive", inputs()) { "inactive" }
+        val cache = FrozenSystemCache(dir, maxSessions = 2, maxDiskSessions = 2)
         // Active session served from disk (pinned in this process),
         // then backdated so plain LRU would evict it first.
         assertEquals("active", cache.getOrBuild("active", inputs()) { "active" })
@@ -555,7 +586,7 @@ class FrozenSystemCacheTest {
         cache.getOrBuild("newest", inputs()) { "newest" }
         assertEquals(2, cache.diskEntryCount())
         var builds = 0
-        val restarted = FrozenSystemCache(dir, maxSessions = 2)
+        val restarted = FrozenSystemCache(dir, maxSessions = 2, maxDiskSessions = 2)
         assertEquals("active", restarted.getOrBuild("active", inputs()) { builds++; "rebuilt" })
         assertEquals("newest", restarted.getOrBuild("newest", inputs()) { builds++; "rebuilt" })
         assertEquals(0, builds)
@@ -582,6 +613,52 @@ class FrozenSystemCacheTest {
     }
 
     @Test
+    fun `serve recency protects last used after restart and disk sessions decouple`() = runBlocking {
+        // Entry mtime ancient, last-used record fresh (served from
+        // memory all day, then process died): byte-cap eviction must
+        // use serve recency, not first-write time.
+        val dir = Files.createTempDirectory("frozen-system-test").toFile()
+        FrozenSystemCache(dir, maxTotalBytes = 400)
+            .getOrBuild("stale", inputs()) { "s".repeat(100) }
+        FrozenSystemCache(dir, maxTotalBytes = 400)
+            .getOrBuild("main", inputs()) { "m".repeat(100) }
+        val mainDir = File(dir, FrozenSystemCache.sha256("main"))
+        val staleDir = File(dir, FrozenSystemCache.sha256("stale"))
+        mainDir.listFiles()?.filter { it.name.endsWith(".frozen") }
+            ?.forEach { it.setLastModified(1_000L) }
+        staleDir.listFiles()?.forEach { it.setLastModified(2_000L) }
+        // Third write in a fresh process forces one eviction; both
+        // are inactive last-used, so recency decides: stale goes.
+        FrozenSystemCache(dir, maxTotalBytes = 400)
+            .getOrBuild("newest", inputs()) { "n".repeat(100) }
+        var builds = 0
+        val restarted = FrozenSystemCache(dir, maxTotalBytes = 400)
+        assertEquals("m".repeat(100),
+            restarted.getOrBuild("main", inputs()) { builds++; "rebuilt" })
+        assertEquals(0, builds)
+
+        // Disk session bound is not the memory bound: more sessions
+        // than maxSessions survive on disk under the byte cap.
+        val manyDir = Files.createTempDirectory("frozen-system-test").toFile()
+        val many = FrozenSystemCache(manyDir, maxSessions = 2, maxDiskSessions = 10)
+        repeat(4) { i -> many.getOrBuild("s$i", inputs()) { "v$i" } }
+        assertEquals(4, many.diskEntryCount())
+
+        // Pin files count toward total bytes: a large pin cannot
+        // push disk past the cap, and it yields before a last-used
+        // entry does.
+        val pinDir = Files.createTempDirectory("frozen-system-test").toFile()
+        val pinCache = FrozenSystemCache(pinDir, maxTotalBytes = 400)
+        pinCache.getOrBuild("main", inputs()) { "m".repeat(100) }
+        pinCache.pinText("main", "anchor", "p".repeat(300))
+        val frozenBytes = pinDir.walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".frozen") }
+            .sumOf { it.length() }
+        assertTrue(frozenBytes <= 400)
+        assertEquals(1, pinCache.diskEntryCount())
+    }
+
+    @Test
     fun `oversized entry stays memory only and corrupt entry rebuilds`() = runBlocking {
         val dir = Files.createTempDirectory("frozen-system-test").toFile()
         val cache = FrozenSystemCache(dir, maxEntryBytes = 16)
@@ -594,7 +671,7 @@ class FrozenSystemCacheTest {
         val corruptDir = Files.createTempDirectory("frozen-system-test").toFile()
         val writer = FrozenSystemCache(corruptDir)
         writer.getOrBuild("s1", inputs()) { "good bytes" }
-        val file = corruptDir.walkTopDown().first { it.isFile }
+        val file = corruptDir.walkTopDown().first { it.isFile && it.name.endsWith(".frozen") }
         file.writeText("AH2F1 999 deadbeef\ntampered")
         val restarted = FrozenSystemCache(corruptDir)
         assertEquals("rebuilt", restarted.getOrBuild("s1", inputs()) { "rebuilt" })
@@ -678,6 +755,63 @@ class FrozenSystemCacheTest {
     }
 
     @Test
+    fun `fold mark adopts pending template and volatile on next build`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-fold-adopt").toFile()
+        val cache = FrozenSystemCache(dir)
+        var builds = 0
+        assertEquals("old template", cache.getOrBuild("s1",
+            inputs(bodiesHash = "h1", templateVersion = "3")) { builds++; "old template" })
+        // App update while warm: template + bodies defer, no rebuild.
+        val updated = inputs(bodiesHash = "h2", templateVersion = "4")
+        assertEquals("old template", cache.getOrBuild("s1", updated) { builds++; "new template" })
+        assertEquals(1, builds)
+        // Compaction fold: history rewrote and is short, so the next
+        // build adopts instead of deferring to a later incidental
+        // non-volatile rebuild at full warm size.
+        cache.markFoldAdoption("s1")
+        assertEquals("new template", cache.getOrBuild("s1", updated) { builds++; "new template" })
+        assertEquals(2, builds)
+        // Adoption repins and overwrites the persisted entry under the
+        // same non-volatile key: a restart serves the new bytes.
+        assertEquals("new template", cache.getOrBuild("s1", updated) { builds++; "third" })
+        assertEquals(2, builds)
+        assertEquals("new template",
+            FrozenSystemCache(dir).getOrBuild("s1", updated) { builds++; "third" })
+        assertEquals(2, builds)
+    }
+
+    @Test
+    fun `fold mark with nothing pending serves pinned bytes without rebuild`() = runBlocking {
+        val cache = FrozenSystemCache()
+        var builds = 0
+        assertEquals("one", cache.getOrBuild("s1", inputs(templateVersion = "4")) { builds++; "one" })
+        cache.markFoldAdoption("s1")
+        assertEquals("one", cache.getOrBuild("s1", inputs(templateVersion = "4")) { builds++; "two" })
+        assertEquals(1, builds)
+        // The mark cleared: a later volatile change defers again.
+        assertEquals("one", cache.getOrBuild("s1",
+            inputs(bodiesHash = "h2", templateVersion = "4")) { builds++; "two" })
+        assertEquals(1, builds)
+    }
+
+    @Test
+    fun `fold mark is per session and lost mark only resumes deferral`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-fold-session").toFile()
+        val cache = FrozenSystemCache(dir)
+        var builds = 0
+        cache.getOrBuild("s1", inputs(templateVersion = "3")) { builds++; "s1 old" }
+        cache.getOrBuild("s2", inputs(templateVersion = "3")) { builds++; "s2 old" }
+        cache.markFoldAdoption("s1")
+        assertEquals("s2 old", cache.getOrBuild("s2", inputs(templateVersion = "4")) { builds++; "s2 new" })
+        // Process death before the marked session's next turn: the
+        // memory-only mark is gone and deferral resumes safely.
+        val restarted = FrozenSystemCache(dir)
+        assertEquals("s1 old", restarted.getOrBuild("s1", inputs(templateVersion = "4")) { builds++; "s1 new" })
+        restarted.markFoldAdoption("s1")
+        assertEquals("s1 new", restarted.getOrBuild("s1", inputs(templateVersion = "4")) { builds++; "s1 new" })
+    }
+
+    @Test
     fun `persisted main identity survives memory reset`() {
         val dir = Files.createTempDirectory("cache-prefix-main").toFile()
         CachePrefixLogger.resetMemoryForTest()
@@ -755,5 +889,132 @@ class FrozenSystemCacheTest {
             FrozenSystemCache(dir).pinText("s3", key, "renamed"))
         restarted.invalidate("s1")
         assertEquals("renamed", restarted.pinText("s1", key, "renamed"))
+    }
+
+    @Test
+    fun `rebuild attribution names changed non-volatile fields`() = runBlocking {
+        val cache = FrozenSystemCache()
+        cache.getOrBuild("s1", inputs()) { "v1" }
+        assertEquals(listOf("initial"), cache.lastRebuildFields("s1"))
+        cache.getOrBuild("s1", inputs(settingsHash = "z", pinned = "be terse")) { "v2" }
+        assertEquals(
+            listOf("pinnedInstructions", "settingsHash"),
+            cache.lastRebuildFields("s1"))
+        // Serve without rebuild clears the attribution.
+        cache.getOrBuild("s1", inputs(settingsHash = "z", pinned = "be terse")) { "v3" }
+        assertNull(cache.lastRebuildFields("s1"))
+        // Volatile-only change defers and does not attribute.
+        cache.getOrBuild(
+            "s1", inputs(settingsHash = "z", pinned = "be terse", bodiesHash = "new")) { "v4" }
+        assertNull(cache.lastRebuildFields("s1"))
+    }
+
+    @Test
+    fun `rebuild attribution survives restart via last-used field hashes`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-attr").toFile()
+        try {
+            FrozenSystemCache(dir).getOrBuild("s1", inputs()) { "v1" }
+            // Process death: fresh cache, one non-volatile field moved.
+            val restarted = FrozenSystemCache(dir)
+            // settingsHash is non-volatile for code; conversationHash
+            // is kind-irrelevant there and must not rebuild.
+            assertEquals("v2", restarted.getOrBuild(
+                "s1", inputs(settingsHash = "z")) { "v2" })
+            assertEquals(listOf("settingsHash"), restarted.lastRebuildFields("s1"))
+            // The persisted record carries hashes, never raw values.
+            val record = dir.walkTopDown()
+                .first { it.name == "last-used-code.txt" }.readText()
+            assertTrue(record.contains("fields:"))
+            assertTrue(record.contains("settingsHash="))
+            assertTrue(!record.contains("/ws"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    // Legacy on-disk state: entry under a pre-canonical full-input key
+    // (unknown filename), optionally with last-used records rewritten
+    // to name it. Returns the session dir.
+    private fun legacyEntry(dir: File, sessionId: String): File {
+        val session = File(dir, FrozenSystemCache.sha256(sessionId))
+        val entry = session.listFiles()!!.single { it.name.endsWith(".frozen") }
+        val legacyName = "a".repeat(64) + ".frozen"
+        check(entry.renameTo(File(session, legacyName)))
+        session.listFiles()!!.filter { it.name.startsWith("last-used") }.forEach { record ->
+            val parts = record.readText().trim().split(' ')
+            record.writeText(
+                (listOf("a".repeat(64)) + parts.drop(1)).joinToString(" ") + "\n")
+        }
+        return session
+    }
+
+    @Test
+    fun `missing last used record defers over sole legacy entry after restart`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-no-last-used").toFile()
+        assertEquals("one", FrozenSystemCache(dir)
+            .getOrBuild("s1", inputs(bodiesHash = "h1")) { "one" })
+        val session = legacyEntry(dir, "s1")
+        // Legacy session predating last-used records (or record lost):
+        // the sole surviving entry is the last served bytes, so a
+        // volatile-only change after restart must not rebuild over it.
+        session.listFiles()!!.filter { it.name.startsWith("last-used") }
+            .forEach { it.delete() }
+        var builds = 0
+        assertEquals("one", FrozenSystemCache(dir)
+            .getOrBuild("s1", inputs(bodiesHash = "h2")) { builds++; "two" })
+        assertEquals(0, builds)
+    }
+
+    @Test
+    fun `corrupt kind record does not shadow valid legacy record`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-corrupt-last-used").toFile()
+        assertEquals("one", FrozenSystemCache(dir)
+            .getOrBuild("s1", inputs(bodiesHash = "h1")) { "one" })
+        val session = legacyEntry(dir, "s1")
+        // Valid legacy record behind a torn kind-specific record.
+        File(session, "last-used-code.txt").copyTo(File(session, "last-used.txt"))
+        File(session, "last-used-code.txt").writeText("torn")
+        var builds = 0
+        assertEquals("one", FrozenSystemCache(dir)
+            .getOrBuild("s1", inputs(bodiesHash = "h2")) { builds++; "two" })
+        assertEquals(0, builds)
+    }
+
+    @Test
+    fun `legacy other kind record defers over sole entry of this kind`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-legacy-kind").toFile()
+        val cache = FrozenSystemCache(dir)
+        assertEquals("code one", cache.getOrBuild("s1", inputs()) { "code one" })
+        assertEquals("chat one", cache.getOrBuild("s2", inputs(isChat = true)) { "chat one" })
+        // s1 legacy state: single last-used.txt naming the code entry,
+        // plus the chat entry copied in under its own key.
+        val s1 = File(dir, FrozenSystemCache.sha256("s1"))
+        val s2 = File(dir, FrozenSystemCache.sha256("s2"))
+        val codeRecord = File(s1, "last-used-code.txt").readText()
+        s1.listFiles()!!.filter { it.name.startsWith("last-used") }.forEach { it.delete() }
+        File(s1, "last-used.txt").writeText(codeRecord)
+        s2.listFiles()!!.single { it.name.endsWith(".frozen") }
+            .copyTo(File(s1, "b".repeat(64) + ".frozen"))
+        var builds = 0
+        assertEquals("chat one", FrozenSystemCache(dir).getOrBuild(
+            "s1", inputs(isChat = true, bodiesHash = "h2")) { builds++; "chat two" })
+        assertEquals(0, builds)
+    }
+
+    @Test
+    fun `evicted last used entry rebuilds instead of serving sole survivor`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-evicted-last-used").toFile()
+        val cache = FrozenSystemCache(dir)
+        assertEquals("one", cache.getOrBuild("s1", inputs()) { "one" })
+        assertEquals("other", cache.getOrBuild("s2", inputs(pinned = "x")) { "other" })
+        // Last-used entry evicted; sole survivor is a different
+        // setting's entry and must not be served for these inputs.
+        val s1 = File(dir, FrozenSystemCache.sha256("s1"))
+        val s2 = File(dir, FrozenSystemCache.sha256("s2"))
+        s1.listFiles()!!.filter { it.name.endsWith(".frozen") }.forEach { it.delete() }
+        s2.listFiles()!!.single { it.name.endsWith(".frozen") }
+            .copyTo(File(s1, "c".repeat(64) + ".frozen"))
+        assertEquals("rebuilt", FrozenSystemCache(dir)
+            .getOrBuild("s1", inputs(bodiesHash = "h2")) { "rebuilt" })
     }
 }

@@ -345,23 +345,37 @@ class WorkspaceManager(
 
     suspend fun projectChats(projectId: String) = dao.projectSessions(projectId)
 
-    /** App metadata only; the workspace directory and its contents are never removed. */
-    suspend fun deleteProjectAndChats(projectId: String, expectedChatIds: Set<String>) {
+    /**
+     * Deletes only the project row (plus SAF/SSH resource release)
+     * after its chats were deleted through
+     * SessionRepository.deleteSessions. App metadata only; the
+     * workspace directory and its contents are never removed. Chats
+     * must not be deleted here: the repository funnel is what cancels
+     * cache keepalive and purges stored exact prefixes.
+     */
+    suspend fun deleteProjectRowOnly(projectId: String) {
         val project = requireNotNull(dao.project(projectId)) { "This project is no longer available." }
-        dao.deleteProjectAndChats(projectId, expectedChatIds)
+        check(project.kind != KIND_APP) { "The app workspace cannot be deleted." }
+        check(dao.projectSessionCount(projectId) == 0) {
+            "This workspace belongs to saved chats. Delete those chats before removing it."
+        }
         if (project.kind == KIND_SAF && project.uri != null) releaseSafPermission(project.uri)
+        dao.deleteProject(project)
         releaseProjectResources(project)
     }
 
     /**
-     * Empties the app workspace (issue #106): its chats and every file under the
-     * app-private folder, which is the closest thing to deleting it. The row stays
-     * because every chat needs a default workspace to fall back on.
+     * Clears every file under the app-private folder (issue #106)
+     * after the app workspace's chats were deleted through
+     * SessionRepository.deleteSessions. The row stays because every
+     * chat needs a default workspace to fall back on.
      */
-    suspend fun resetAppWorkspace(projectId: String, expectedChatIds: Set<String>) {
+    suspend fun clearAppWorkspaceFolder(projectId: String) {
         val project = requireNotNull(dao.project(projectId)) { "This workspace is no longer available." }
         require(project.kind == KIND_APP) { "Only the app workspace can be reset." }
-        dao.deleteAppWorkspaceChats(projectId, expectedChatIds)
+        check(dao.projectSessionCount(projectId) == 0) {
+            "This workspace belongs to saved chats. Delete those chats before resetting it."
+        }
         AppWorkspaceReset.clear(appPrivateRoot)
     }
 

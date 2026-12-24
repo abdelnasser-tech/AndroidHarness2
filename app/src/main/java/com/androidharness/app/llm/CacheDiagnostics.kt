@@ -350,6 +350,7 @@ data class CacheDiagnostics(
             "tailAdjacentCandidate", "requestClass",
             "prefixFloorChars", "divergenceClass", "keySlot",
             "toolSchemaPendingFold", "toolSchemaPendingFoldNames", "toolFreeze",
+            "systemKeyChanged",
         )
         private val IDENTITY_VALUE = Regex(
             "same|changed|unknown|append\\(\\+\\d{1,6}\\)|sent|notSent|" +
@@ -363,6 +364,18 @@ data class CacheDiagnostics(
         // where a hyphenated value could be a secret or a session id.
         private val TOOL_NAMES_VALUE = Regex(
             "[a-z][a-zA-Z0-9_-]{0,63}(,[a-z][a-zA-Z0-9_-]{0,63}){0,7}")
+        // Rebuild attribution: comma list of known SystemKeyInputs
+        // non-volatile field names only (plus initial/unknownLegacy),
+        // never values. Explicit alternation so no free text survives.
+        private val SYSTEM_KEY_FIELDS_VALUE = Regex(
+            "(isChat|cavemanIntensity|cavemanWenyan|pinnedInstructions|" +
+                "repoMapEnabled|memoryAllowed|workspaceDisplayPath|searchDepth|" +
+                "imageFrequency|conversationHash|settingsHash|agentContextEnabled|" +
+                "initial|unknownLegacy)" +
+                "(,(isChat|cavemanIntensity|cavemanWenyan|pinnedInstructions|" +
+                "repoMapEnabled|memoryAllowed|workspaceDisplayPath|searchDepth|" +
+                "imageFrequency|conversationHash|settingsHash|agentContextEnabled|" +
+                "initial|unknownLegacy)){0,11}")
 
         /**
          * Identity detail is diagnostic proof, not free text. Only named
@@ -375,7 +388,8 @@ data class CacheDiagnostics(
                 val name = part.substringBefore('=', "").trim()
                 val value = part.substringAfter('=', "").trim()
                 val valueOk = IDENTITY_VALUE.matches(value) ||
-                    (name == "toolSchemaPendingFoldNames" && TOOL_NAMES_VALUE.matches(value))
+                    (name == "toolSchemaPendingFoldNames" && TOOL_NAMES_VALUE.matches(value)) ||
+                    (name == "systemKeyChanged" && SYSTEM_KEY_FIELDS_VALUE.matches(value))
                 if (name in IDENTITY_FIELDS && valueOk) "$name=$value" else null
             }.distinctBy { it.substringBefore('=') }
             return fields.takeIf { it.isNotEmpty() }?.joinToString(";")?.take(1200)

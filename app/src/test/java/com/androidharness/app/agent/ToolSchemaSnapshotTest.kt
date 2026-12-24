@@ -756,4 +756,25 @@ class ToolSchemaSnapshotTest {
             ToolSchemaSnapshotStore(tempDir(), maxFileBytes = 10, maxTotalBytes = 5)
         }.isFailure)
     }
+
+    @Test
+    fun `headAlreadyCold only when divergence is ahead of the tools`() {
+        // System changed: tools sit behind the whole system prompt, so
+        // adopting pending schemas on this request is free.
+        assertTrue(ToolSchemaSnapshotStore.headAlreadyCold(
+            "firstRequestPrefixChanged+system[0]+msg[8](TOOL)+msgCount(180->186)"))
+        assertTrue(ToolSchemaSnapshotStore.headAlreadyCold("system[3]"))
+        assertTrue(ToolSchemaSnapshotStore.headAlreadyCold("systemCount(4->5)+append(+2)"))
+        assertTrue(ToolSchemaSnapshotStore.headAlreadyCold(
+            "firstRequestProviderSwitch+none"))
+        // Warm head: restart/append/history-only divergence keeps the
+        // frozen tools inside the cached prefix; never adopt.
+        assertFalse(ToolSchemaSnapshotStore.headAlreadyCold("firstRequestRestart+append(+2)"))
+        assertFalse(ToolSchemaSnapshotStore.headAlreadyCold("append(+1)"))
+        assertFalse(ToolSchemaSnapshotStore.headAlreadyCold("none"))
+        assertFalse(ToolSchemaSnapshotStore.headAlreadyCold(
+            "firstRequestPrefixChanged+msg[8](TOOL)"))
+        assertFalse(ToolSchemaSnapshotStore.headAlreadyCold("tools[2]+append(+1)"))
+        assertFalse(ToolSchemaSnapshotStore.headAlreadyCold(""))
+    }
 }

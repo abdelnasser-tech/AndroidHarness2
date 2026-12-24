@@ -19,6 +19,37 @@ You'll need JDK 17 or newer (CI uses JDK 21) and the Android SDK with platform 3
 
 Tests live under `app/src/test` and device tests under `app/src/androidTest`. If your change needs a real device to verify, say what you tested and what you couldn't test. GitHub Actions runs the unit tests and builds the debug APK on pull requests and nightly; the signed release APK and GPU runtime packages are built by manually dispatched workflows.
 
+## Dependency updates
+
+Direct dependency versions live in `gradle/libs.versions.toml` — add new
+dependencies there, not as inline coordinates in a module build file. The
+resolved transitive graph is pinned by Gradle dependency locking
+(`lockAllConfigurations()` in the root build file; one `gradle.lockfile` per
+project), and the Gradle wrapper distribution is pinned by
+`distributionSha256Sum` in `gradle/wrapper/gradle-wrapper.properties`.
+Repositories are declared only in `settings.gradle.kts`
+(`FAIL_ON_PROJECT_REPOS`); JitPack stays scoped to the libsu group.
+
+After changing any version, regenerate and review the pins:
+
+```bash
+./gradlew dependencies --write-locks
+./gradlew -Pdistribution=play dependencies --write-locks
+./gradlew --write-verification-metadata sha256 \
+    :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest
+./gradlew -Pdistribution=play --write-verification-metadata sha256 \
+    :app:assembleRelease :local_gpu:assembleRelease
+```
+
+Commit the regenerated `gradle.lockfile` files and
+`gradle/verification-metadata.xml` with the version change. In the diff, new
+artifacts and version bumps are expected; a changed checksum for an artifact
+whose version did not change is a red flag — stop and investigate before
+merging. When upgrading the Gradle wrapper itself, update
+`distributionSha256Sum` from the official
+`https://services.gradle.org/distributions/gradle-<version>-bin.zip.sha256`
+(or `./gradlew wrapper --gradle-distribution-sha256-sum <sum>`).
+
 ## Translations
 
 You don't need to write code to help with translations. The app's text is translated on POEditor:

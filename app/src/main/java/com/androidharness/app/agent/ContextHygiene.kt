@@ -213,9 +213,11 @@ object ContextHygiene {
         replayEvictedKeys: Set<String> = emptySet(),
         contextTokens: Int = 0,
         deferToolTruncation: Boolean = false,
+        replayTruncatedKeys: Set<String> = emptySet(),
     ): List<ChatMessage> = shrinkToolResultsWithReport(
         rawHistory, recentFull, maxChars, maxImages, deferImageEviction,
         imagePressure, replayEvictedKeys, contextTokens, deferToolTruncation,
+        replayTruncatedKeys,
     ).first
 
     fun shrinkToolResultsWithReport(
@@ -258,14 +260,48 @@ object ContextHygiene {
          * because maximum cache wins over hygiene schedules.
          */
         deferToolTruncation: Boolean = false,
+        /**
+         * Hashed keys ([truncatedToolKeys]) of tool results the last
+         * sent request had already truncated, persisted beside the
+         * prefix snapshot. Truncation is working-copy only and a DB
+         * reload restores the full output, while the batch gate is
+         * fold-only below the hard ceiling: without replay the next
+         * turn (or restart) resurrects the full dump at its old index
+         * and rewrites every byte behind it (device: history changed
+         * at msg[8](TOOL), tail distance 172, on the restart request).
+         * Replay re-truncates exactly that set first; the batch math
+         * then sees the same marker excess it saw on the fold.
+         */
+        replayTruncatedKeys: Set<String> = emptySet(),
     ): Pair<List<ChatMessage>, ImageEvictionReport> {
         // Working bytes must equal DB bytes: a tool result longer than
         // the storage cap is clamped in the DB, so clamp it here too,
         // before its first send, instead of letting the reload differ
         // from what the model already saw. Idempotent on DB text.
-        val clamped = rawHistory.map { message ->
+        val clampedRaw = rawHistory.map { message ->
             if (message.role != Role.TOOL) message
             else message.copy(text = com.androidharness.app.data.clampForStorage(message.text))
+        }
+        // Replay the persisted truncation boundary before any batch
+        // math, mirroring the image-eviction replay below. Only the
+        // default cap replays: a caller asking for a different cap
+        // (the image-count retry passes Int.MAX_VALUE) must not get
+        // bytes truncated to a cap it did not ask for.
+        val clamped = if (replayTruncatedKeys.isEmpty() || maxChars != STALE_TOOL_CHARS) {
+            clampedRaw
+        } else {
+            val occurrences = HashMap<String, Int>()
+            clampedRaw.map { message ->
+                if (message.role != Role.TOOL || message.ephemeral) return@map message
+                val base = truncationKeyBase(message)
+                val occurrence = occurrences.getOrDefault(base, 0)
+                occurrences[base] = occurrence + 1
+                if (message.text.length > maxChars &&
+                    truncationKey(message, occurrence, message.text.length) in replayTruncatedKeys
+                ) {
+                    message.copy(text = truncate(message.text, maxChars, message.toolCallId))
+                } else message
+            }
         }
         // Replay the persisted eviction boundary before any cap math:
         // drop the resolved bytes of exactly the refs the last sent
@@ -605,6 +641,56 @@ object ContextHygiene {
                 occurrences[base] = occurrence + 1
                 if (ref.evictedBase64Chars != null) keys += evictionKey(ref, occurrence)
             }
+        }
+        return keys
+    }
+
+    private fun truncationKeyBase(message: ChatMessage): String =
+        (message.toolCallId ?: "") + "\u0000" + (message.toolName ?: "")
+
+    /**
+     * Hashed identity of one tool-result occurrence at one original
+     * length, for persisting the truncation boundary beside the
+     * hash-only prefix snapshot. The original length is part of the
+     * key so a restored answer version or edited history carrying a
+     * different result under a recycled call id never replays onto
+     * bytes that were not truncated. Hash only: call ids and tool
+     * names never persist in the snapshot store.
+     */
+    internal fun truncationKey(
+        message: ChatMessage,
+        occurrence: Int,
+        originalChars: Int,
+    ): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest((truncationKeyBase(message) + "\u0000" + occurrence +
+                "\u0000" + originalChars).toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }.take(16)
+    }
+
+    /**
+     * Keys of every tool result in [messages] already carrying this
+     * object's truncation marker, in stable order. The marker names
+     * the removed char count, so the original length (removed plus
+     * the cap the batch truncated to) is recoverable from the sent
+     * bytes alone and matches the DB reload's full length.
+     */
+    internal fun truncatedToolKeys(messages: List<ChatMessage>): Set<String> {
+        val occurrences = HashMap<String, Int>()
+        val keys = LinkedHashSet<String>()
+        for (message in messages) {
+            if (message.ephemeral || message.role != Role.TOOL) continue
+            val base = truncationKeyBase(message)
+            val occurrence = occurrences.getOrDefault(base, 0)
+            occurrences[base] = occurrence + 1
+            if (message.text.length > STALE_TOOL_CHARS) continue
+            val marker = TRUNCATED_MARKER.find(message.text) ?: continue
+            val callId = message.toolCallId
+            if (callId != null &&
+                !message.text.contains(
+                    "tool_call_id=${kotlinx.serialization.json.JsonPrimitive(callId)}")) continue
+            val removed = marker.groupValues[1].toIntOrNull() ?: continue
+            keys += truncationKey(message, occurrence, removed + STALE_TOOL_CHARS)
         }
         return keys
     }

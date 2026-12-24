@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Article
@@ -105,6 +106,10 @@ internal fun ClickableOutput(
     // ~200 rows and the card recomposes on every state emission.
     val lines = remember(text) { text.lines() }
     val matches = remember(lines) { lines.map { linePattern.find(it) } }
+    // Whole column selectable; only the path:line prefix is clickable,
+    // so a long-press on the matched text starts selection instead of
+    // being swallowed by a row-wide tap detector.
+    SelectionContainer {
     Column {
         lines.take(200).forEachIndexed { index, raw ->
             val match = matches[index]
@@ -113,7 +118,6 @@ internal fun ClickableOutput(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onOpenFile(path, lineNum.toIntOrNull()) }
                         .padding(vertical = 2.dp),
                 ) {
                     Text(
@@ -121,6 +125,7 @@ internal fun ClickableOutput(
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = HarnessMono,
                         color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable { onOpenFile(path, lineNum.toIntOrNull()) },
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
@@ -148,5 +153,6 @@ internal fun ClickableOutput(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
     }
 }

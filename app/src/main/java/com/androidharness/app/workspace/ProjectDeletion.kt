@@ -55,7 +55,12 @@ class ProjectDeletion(private val c: AppContainer) {
                 }
                 // Complete cleanup even if navigation disposes the confirmation dialog.
                 withContext(NonCancellable) {
-                    c.workspace.deleteProjectAndChats(current.project.id, current.chatIds)
+                    // Chats go through the one deletion funnel so
+                    // onSessionsDeleted cancels cache keepalive and
+                    // purges each stored exact prefix (the old
+                    // DAO-direct path left both armed on disk).
+                    deleteOwnedChats(current.project.id, current.chatIds)
+                    c.workspace.deleteProjectRowOnly(current.project.id)
                     current.automationIds.forEach(c.automation::delete)
                     c.automation.repository.detachDeletedChats(current.chatIds)
                     c.settings.removeProjectReferences(current.project.id, current.chatIds)
@@ -101,12 +106,34 @@ class ProjectDeletion(private val c: AppContainer) {
                 }
                 // Complete cleanup even if navigation disposes the confirmation dialog.
                 withContext(NonCancellable) {
-                    c.workspace.resetAppWorkspace(current.project.id, current.chatIds)
+                    // Same funnel as project deletion: resetting the
+                    // app workspace must not leave the wiped chats'
+                    // keepalive prefixes behind in noBackupFilesDir.
+                    deleteOwnedChats(current.project.id, current.chatIds)
+                    c.workspace.clearAppWorkspaceFolder(current.project.id)
                     current.automationIds.forEach(c.automation::delete)
                     c.automation.repository.detachDeletedChats(current.chatIds)
                     c.settings.removeProjectReferences(current.project.id, current.chatIds)
                 }
             }
         }
+    }
+
+    /**
+     * Deletes exactly the reviewed owned chats via
+     * [com.androidharness.app.data.SessionRepository.deleteSessions],
+     * re-checking ownership and the reviewed id set first (the checks
+     * the removed DAO-direct deletions used to make inside their
+     * transaction).
+     */
+    private suspend fun deleteOwnedChats(projectId: String, expectedChatIds: Set<String>) {
+        val chats = c.workspace.projectChats(projectId)
+        check(chats.all { it.projectId == projectId }) {
+            "Chats in another project still use this workspace. Remove its access from those chats first."
+        }
+        check(chats.map { it.id }.toSet() == expectedChatIds) {
+            "The project's chats changed. Close this dialog and review again."
+        }
+        c.sessions.deleteSessions(chats)
     }
 }

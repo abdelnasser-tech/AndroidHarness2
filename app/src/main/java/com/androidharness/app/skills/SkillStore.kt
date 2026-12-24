@@ -77,6 +77,8 @@ class SkillStore(
         val pluginRoot: String? = null,
         /** The name the skill is listed and loaded by when it differs from its own, such as plugin:skill. */
         val name: String? = null,
+        /** The plugin that contributed this skill, for workspace-trust restriction; null for workspace/app skills. */
+        val plugin: String? = null,
     )
 
     fun list(): List<SkillMeta> {

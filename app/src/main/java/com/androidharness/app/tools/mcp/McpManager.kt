@@ -190,6 +190,7 @@ class McpManager(
 
     private data class PendingAuth(
         val serverName: String,
+        val serverUrl: String,
         val state: String,
         val verifier: String,
         val context: McpOAuthContext,
@@ -312,6 +313,16 @@ class McpManager(
     }
 
     suspend fun addServer(config: McpServerConfig) {
+        // Tokens are bound to the origin they were minted for: re-adding a
+        // name with a different URL (paste collision, URL edit) must not
+        // send the previous server's bearer/refresh token to the new host.
+        val stored = loadOAuthState(config.name)
+        if (stored != null &&
+            McpOAuth.boundServerOrigin(stored.context) != McpOAuth.serverOrigin(config.url)
+        ) {
+            keys.removeMcpOAuthState(config.name)
+            authChallenges.keys.removeIf { it.startsWith(config.name + "\n") }
+        }
         persist(_servers.value.filterNot { it.name == config.name } + config)
         lastFailedAt.remove(config.name)
         clearUnsupported(config.name)
@@ -322,6 +333,7 @@ class McpManager(
         disconnect(name)
         lastFailedAt.remove(name)
         keys.removeMcpOAuthState(name)
+        authChallenges.keys.removeIf { it.startsWith(name + "\n") }
         persist(_servers.value.filterNot { it.name == name })
         storedStatuses = storedStatuses - name
         runCatching { statusFile.writeText(McpReconnectPolicy.serializeStored(storedStatuses)) }
@@ -895,7 +907,7 @@ class McpManager(
                     remote.connections.process(remote.location.connectionId, "env $env $command", remote.root)
                 }
             },
-            authHeader = { authHeaderFor(config.name) },
+            authHeader = { authHeaderFor(config) },
             handshakeTimeoutMs = McpReconnectPolicy.handshakeTimeoutMs(config),
             httpClient = httpClient,
         )
@@ -910,7 +922,7 @@ class McpManager(
         } catch (e: McpAuthRequiredException) {
             conn.close()
             lastFailedAt.remove(config.name)
-            recordAuth(config.name, e)
+            recordAuth(config, e)
             return null
         } catch (e: kotlinx.coroutines.CancellationException) {
             conn.close()
@@ -930,14 +942,17 @@ class McpManager(
     }
 
     /** Records an OAuth challenge so Settings shows the Authenticate button. */
-    private fun recordAuth(name: String, e: McpAuthRequiredException) {
+    private fun recordAuth(config: McpServerConfig, e: McpAuthRequiredException) {
         // Metadata is optional on a 401; ConcurrentHashMap cannot store null.
         // Forget any earlier URL so discovery falls back to this server's URL.
+        // Keyed by name + origin so a workspace/test server sharing the name
+        // cannot plant a challenge for the global server (or vice versa).
+        val key = config.name + "\n" + (McpOAuth.serverOrigin(config.url) ?: "")
         val metadataUrl = e.resourceMetadataUrl
-        if (metadataUrl == null) authChallenges.remove(name)
-        else authChallenges[name] = metadataUrl
+        if (metadataUrl == null) authChallenges.remove(key)
+        else authChallenges[key] = metadataUrl
         _statuses.update {
-            it + (name to McpServerStatus(
+            it + (config.name to McpServerStatus(
                 "auth",
                 error = "Authorization required. Tap Authenticate to connect your account.",
                 needsAuth = true,
@@ -1034,7 +1049,7 @@ class McpManager(
             serverName = McpProvisioning.displayName(config.name),
             config = config,
             processFactory = { cwd -> spawnStdio(config, cwd) },
-            authHeader = { authHeaderFor(config.name) },
+            authHeader = { authHeaderFor(config) },
             handshakeTimeoutMs = McpReconnectPolicy.handshakeTimeoutMs(config),
             httpClient = httpClient,
         )
@@ -1059,7 +1074,7 @@ class McpManager(
             recordConnected(config.name, toolCount)
             Result.success(toolCount)
         } catch (e: McpAuthRequiredException) {
-            recordAuth(config.name, e)
+            recordAuth(config, e)
             Result.failure(e)
         } catch (e: Exception) {
             val terminal = McpFailurePolicy.terminalReason(e.message)
@@ -1110,7 +1125,7 @@ class McpManager(
             McpOAuth.redirectHijackRefusal(
                 McpOAuth.competingRedirectHandlers(handlers, context.packageName),
             )?.let { throw McpOAuthException(it) }
-            val challenge = authChallenges[name]
+            val challenge = authChallenges[name + "\n" + (McpOAuth.serverOrigin(url) ?: "")]
             val ctx = McpOAuth.discover(httpClient, challenge, url)
                 ?: throw McpOAuthException(
                     "The server did not advertise an OAuth provider. If it uses a static " +
@@ -1118,10 +1133,16 @@ class McpManager(
                         "in the server's edit dialog.",
                 )
             val registered = McpOAuth.registerClient(httpClient, ctx)
+            if (!McpOAuth.validateContext(registered, url)) {
+                throw McpOAuthException(
+                    "The provider's OAuth endpoints failed validation; " +
+                        "sign-in was not opened.",
+                )
+            }
             val state = McpOAuth.createState()
             val verifier = McpOAuth.createVerifier()
             synchronized(this@McpManager) {
-                pendingAuth = PendingAuth(name, state, verifier, registered)
+                pendingAuth = PendingAuth(name, url, state, verifier, registered)
             }
             McpOAuth.authorizationUrl(registered, state, McpOAuth.codeChallenge(verifier))
         }
@@ -1136,6 +1157,7 @@ class McpManager(
         stateParam: String?,
         code: String?,
         error: String? = null,
+        iss: String? = null,
     ): Result<String> =
         withContext(Dispatchers.IO) {
             // Single-use: atomically consume the pending flow on a state
@@ -1182,11 +1204,37 @@ class McpManager(
                     "The provider returned no authorization code (access was likely denied).",
                 ))
             }
+            if (!McpOAuth.redirectIssuerValid(pending.context, iss)) {
+                clearPendingAuth(pending)
+                return@withContext Result.failure(IllegalStateException(
+                    "The authentication response came from a different provider " +
+                        "than expected. Start over with Authenticate.",
+                ))
+            }
             runCatching {
+                // The config may have been edited while the browser was
+                // open; never exchange/store tokens for a changed origin.
+                val currentUrl = _servers.value
+                    .firstOrNull { it.name == pending.serverName }?.url
+                if (McpOAuth.serverOrigin(currentUrl) !=
+                    McpOAuth.serverOrigin(pending.serverUrl) ||
+                    !McpOAuth.validateContext(pending.context, pending.serverUrl)
+                ) {
+                    throw McpOAuthException(
+                        "The server configuration changed during sign-in. " +
+                            "Start over with Authenticate.",
+                    )
+                }
                 val tokens = McpOAuth.exchangeCode(httpClient, pending.context, code, pending.verifier)
                 saveOAuthState(
                     pending.serverName,
-                    McpOAuthState(pending.context, tokens.accessToken, tokens.refreshToken, tokens.expiresAtMs),
+                    McpOAuthState(
+                        pending.context.copy(
+                            clientSecret = null,
+                            serverOrigin = McpOAuth.serverOrigin(pending.serverUrl),
+                        ),
+                        tokens.accessToken, tokens.refreshToken, tokens.expiresAtMs,
+                    ),
                 )
                 clearPendingAuth(pending)
                 // Reconnect eagerly so the UI reflects success without a run.
@@ -1202,18 +1250,50 @@ class McpManager(
      * Bearer token supplier for remote transports: the stored access token
      * while valid, otherwise one refresh attempt (guarded per server).
      */
-    private suspend fun authHeaderFor(name: String): String? {
-        val state = loadOAuthState(name) ?: return null
+    private suspend fun authHeaderFor(config: McpServerConfig): String? {
+        val name = config.name
+        val url = config.url ?: return null
+        // Re-validate persisted state against the *current* config on every
+        // use: tokens are origin-bound, and a planted/legacy context whose
+        // endpoints fail the gate is dropped instead of refreshed unattended.
+        fun validState(): McpOAuthState? {
+            val state = loadOAuthState(name) ?: return null
+            val bound = McpOAuth.boundServerOrigin(state.context)
+            if (bound == null || bound != McpOAuth.serverOrigin(url) ||
+                !McpOAuth.validateContext(state.context, url)
+            ) {
+                // Drop planted state only when this config is the global
+                // server of that name; a workspace/test namesake at another
+                // origin just gets no token, it must not destroy the real
+                // server's stored credentials.
+                val global = _servers.value.firstOrNull { it.name == name }
+                if (global != null &&
+                    McpOAuth.serverOrigin(global.url) == McpOAuth.serverOrigin(url)
+                ) {
+                    keys.removeMcpOAuthState(name)
+                }
+                return null
+            }
+            return state
+        }
+        val state = validState() ?: return null
         if (state.accessTokenValid()) return "Bearer ${state.accessToken}"
-        val refreshToken = state.refreshToken ?: return null
+        state.refreshToken ?: return null
         val mutex = synchronized(oauthMutexes) { oauthMutexes.getOrPut(name) { Mutex() } }
         return mutex.withLock {
-            val current = loadOAuthState(name) ?: return@withLock null
+            val current = validState() ?: return@withLock null
             if (current.accessTokenValid()) return@withLock "Bearer ${current.accessToken}"
             val refreshed = runCatching {
-                McpOAuth.refreshTokens(httpClient, current.context, current.refreshToken ?: return@withLock null)
+                McpOAuth.refreshTokens(
+                    httpClient, current.context,
+                    current.refreshToken ?: return@withLock null,
+                )
             }.getOrNull() ?: return@withLock null
             val updated = current.copy(
+                context = current.context.copy(
+                    clientSecret = null,
+                    serverOrigin = McpOAuth.serverOrigin(url),
+                ),
                 accessToken = refreshed.accessToken,
                 refreshToken = refreshed.refreshToken ?: current.refreshToken,
                 expiresAtMs = refreshed.expiresAtMs,

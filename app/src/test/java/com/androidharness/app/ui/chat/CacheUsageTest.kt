@@ -133,6 +133,37 @@ class CacheUsageTest {
         assertNull(cacheMissReason(low(null)))
     }
 
+    @Test fun `system change wording separates intentional rebuild from deferred volatile`() {
+        fun low(diff: String, identity: String? = null) =
+            row(303094, 0).copy(firstDiff = diff, cacheClass = "main",
+                cacheIdentity = identity)
+        // In-session: volatile skill/worldbook/file churn is deferred
+        // while pinned, so it must not be named as the cause.
+        val inSession = cacheMissReason(low("system[0]"))!!
+        assertTrue(inSession.contains("intentional non-volatile rebuild"))
+        assertTrue(inSession.contains("deferred while pinned"))
+        assertFalse(inSession.contains("(skills, settings, agent or worldbook)"))
+        // Device row shape: restart + system[0], processAgeMin=0. A
+        // snapshot adopted after restart may have picked up deferred
+        // volatile content; exact input stays unrecorded.
+        val restart = cacheMissReason(low(
+            "firstRequestRestart+system[0]+msg[8](TOOL)+msgCount(180->186)",
+            "system=changed;tools=same;history=changed;processAgeMin=0;" +
+                "divergenceClass=systemChanged"))!!
+        assertTrue(restart.contains("adopted after restart"))
+        assertTrue(restart.contains("exact input not recorded"))
+        assertTrue(restart.contains("not routine volatile churn"))
+        assertFalse(restart.contains("(skills, settings, agent or worldbook)"))
+        // App update names the version step as the intentional rebuild.
+        val updated = cacheMissReason(low("system",
+            "system=changed;appVersion=121->122;divergenceClass=systemChanged"))!!
+        assertTrue(updated.contains("app updated 121->122"))
+        // Section-count form keeps counts and the same distinction.
+        val counted = cacheMissReason(low("systemCount(2->3)"))!!
+        assertTrue(counted.contains("System section count changed (2->3)"))
+        assertTrue(counted.contains("intentional non-volatile rebuild"))
+    }
+
     @Test fun `headline excludes aux classes but cost totals keep them`() {
         val main = row(1000, 900).copy(cacheClass = "main")
         val compaction = row(5000, 0).copy(cacheClass = "compaction", firstDiff = "compaction")
@@ -228,7 +259,7 @@ class CacheUsageTest {
             "firstRequestPrefixChanged+compaction+system[0]+msg[0](SYSTEM)+key"))!!
         assertTrue(folded.contains("unavoidable cold start"))
         assertTrue(folded.contains(
-            "avoidable change on top of the folded-history cold start"))
+            "intentional non-volatile rebuild on top of the folded-history"))
         assertTrue(folded.contains(
             "avoidable routing change on top of the folded-history cold start"))
         assertTrue(composite.contains("tool set changed at tools[2]"))
@@ -236,11 +267,11 @@ class CacheUsageTest {
         assertTrue(composite.contains("cache routing key changed"))
         val restartAppend = cacheMissReason(low("firstRequestRestart+append(+2)"))!!
         assertTrue(restartAppend.contains("since app restart"))
-        assertTrue(restartAppend.contains("only new messages were appended (+2)"))
+        assertTrue(restartAppend.lowercase().contains("only new messages were appended (+2)"))
         assertFalse(restartAppend.contains("prefix unchanged"))
         val prefixChanged = cacheMissReason(low("firstRequestPrefixChanged+systemCount(2->3)"))!!
         assertTrue(prefixChanged.contains("since app restart"))
-        assertTrue(prefixChanged.contains("system section count changed (2->3;"))
+        assertTrue(prefixChanged.lowercase().contains("system section count changed (2->3)"))
         val compaction = cacheMissReason(low("compaction+msg[0](SYSTEM)+msgCount(3->2)"))!!
         assertTrue(compaction.contains("compacted into a summary"))
         assertTrue(compaction, compaction.contains("history got shorter at the fold (3->2)"))

@@ -86,6 +86,15 @@ class SessionRepository(
      * container once the engine exists.
      */
     var onSessionsDeleted: ((List<String>) -> Unit)? = null
+    /**
+     * Called after a session's history is truncated, cleared, or
+     * replaced (answer-version restore) while the session survives,
+     * so per-session caches describing the removed tail (cache
+     * keepalive's stored exact prefix, the in-memory side context)
+     * are purged instead of replaying deleted messages. Set by the
+     * app container once the engine exists.
+     */
+    var onSessionHistoryTruncated: ((String) -> Unit)? = null
     /** Called after a fork commits, to clone prefix snapshots. */
     var onSessionForked: (suspend (String, String) -> Unit)? = null
     private val json = Json { ignoreUnknownKeys = true }
@@ -870,18 +879,23 @@ class SessionRepository(
         ))
     }
 
-    suspend fun selectChatAnswer(sessionId: String, expectedUserId: String, versionId: String) = db.withTransaction {
-        val rows = db.dao().messages(sessionId)
-        val index = rows.indexOfLast { it.role == Role.USER.name }
-        check(index >= 0 && rows[index].id == expectedUserId) { "The conversation changed. Try again." }
-        val group = com.androidharness.app.core.ChatTurnActions.answerVersionKey(rows.getOrNull(index - 1)?.id, rows[index].text)
-        val version = requireNotNull(db.dao().chatAnswerVersion(sessionId, versionId)) { "This answer version is unavailable." }
-        check(version.groupKey == group)
-        val restored = json.decodeFromString(ListSerializer(MessageEntity.serializer()), version.messagesJson)
-        check(restored.isNotEmpty() && restored.first().role == Role.USER.name && restored.all { it.sessionId == sessionId })
-        archiveChatAnswer(sessionId, expectedUserId)
-        check(db.dao().deleteMessagesFrom(sessionId, expectedUserId) > 0)
-        restored.forEach { db.dao().insertMessage(it) }
+    suspend fun selectChatAnswer(sessionId: String, expectedUserId: String, versionId: String) {
+        db.withTransaction {
+            val rows = db.dao().messages(sessionId)
+            val index = rows.indexOfLast { it.role == Role.USER.name }
+            check(index >= 0 && rows[index].id == expectedUserId) { "The conversation changed. Try again." }
+            val group = com.androidharness.app.core.ChatTurnActions.answerVersionKey(rows.getOrNull(index - 1)?.id, rows[index].text)
+            val version = requireNotNull(db.dao().chatAnswerVersion(sessionId, versionId)) { "This answer version is unavailable." }
+            check(version.groupKey == group)
+            val restored = json.decodeFromString(ListSerializer(MessageEntity.serializer()), version.messagesJson)
+            check(restored.isNotEmpty() && restored.first().role == Role.USER.name && restored.all { it.sessionId == sessionId })
+            archiveChatAnswer(sessionId, expectedUserId)
+            check(db.dao().deleteMessagesFrom(sessionId, expectedUserId) > 0)
+            restored.forEach { db.dao().insertMessage(it) }
+        }
+        // The restored tail replaces the previous one; any stored
+        // keepalive prefix still describes the replaced messages.
+        onSessionHistoryTruncated?.invoke(sessionId)
     }
 
     suspend fun clearMessages(sessionId: String) {
@@ -891,6 +905,7 @@ class SessionRepository(
         db.dao().deleteCheckpoints(sessionId)
         db.dao().setCompaction(sessionId, "", 0, null)
         removeUnreferencedOriginals(originals)
+        onSessionHistoryTruncated?.invoke(sessionId)
     }
 
     /**
@@ -903,21 +918,28 @@ class SessionRepository(
      * Used when editing a past message: the conversation is truncated
      * there and resent.
      */
-    suspend fun truncateFrom(sessionId: String, messageId: String) = db.withTransaction {
-        val session = db.dao().session(sessionId)
-        val truncationAt = db.dao().messagePosition(sessionId, messageId)?.createdAt
-        check(db.dao().deleteMessagesFrom(sessionId, messageId) > 0) { "Message no longer exists in this chat" }
-        val keepSummary = session != null && truncationAt != null &&
-            com.androidharness.app.agent.AutoCompaction.keepSummaryOnTruncate(
-                session.compactionBefore, truncationAt)
-        if (!keepSummary) {
-            db.dao().setCompaction(sessionId, "", 0, null)
-        } else if (session?.compactionRetainedId?.let { !db.dao().messageExists(it) } == true) {
-            // The frozen boundary message was truncated away; keep the
-            // summary on the legacy timestamp slice rather than a
-            // dangling id.
-            db.dao().setCompaction(sessionId, session.compactionSummary, session.compactionBefore, null)
+    suspend fun truncateFrom(sessionId: String, messageId: String) {
+        db.withTransaction {
+            val session = db.dao().session(sessionId)
+            val truncationAt = db.dao().messagePosition(sessionId, messageId)?.createdAt
+            check(db.dao().deleteMessagesFrom(sessionId, messageId) > 0) { "Message no longer exists in this chat" }
+            val keepSummary = session != null && truncationAt != null &&
+                com.androidharness.app.agent.AutoCompaction.keepSummaryOnTruncate(
+                    session.compactionBefore, truncationAt)
+            if (!keepSummary) {
+                db.dao().setCompaction(sessionId, "", 0, null)
+            } else if (session?.compactionRetainedId?.let { !db.dao().messageExists(it) } == true) {
+                // The frozen boundary message was truncated away; keep the
+                // summary on the legacy timestamp slice rather than a
+                // dangling id.
+                db.dao().setCompaction(sessionId, session.compactionSummary, session.compactionBefore, null)
+            }
         }
+        // The removed tail must not survive in the stored keepalive
+        // prefix or side context: cancel+purge before any ping can
+        // replay (and bill) deleted messages. A following resend
+        // re-arms keepalive from its own main turn.
+        onSessionHistoryTruncated?.invoke(sessionId)
     }
 
     /**

@@ -999,6 +999,64 @@ internal object PromptCachePolicy {
 }
 
 /**
+ * Whether a 400 rejected the prompt itself under a content policy, as
+ * opposed to rejecting an optional request field. Meta reports this as
+ * error code `content_policy_violation` with `param: "prompt"`; other
+ * providers use content-filter spellings. The generic
+ * `invalid_request_error` type alone is NOT enough: Meta also uses it
+ * for the field rejections the strip loop exists for, so detection
+ * requires a policy/filter code or wording, or the prompt parameter
+ * being named as the invalid one.
+ */
+internal fun isContentPolicyRejection(failure: StreamEvent.Failure): Boolean {
+    if (failure.code != 400) return false
+    val errorCode = failure.errorCode.orEmpty().lowercase()
+        .replace('-', '_').replace(' ', '_')
+    if (errorCode in setOf(
+            "content_policy_violation", "content_filter", "content_filtered",
+            "content_filter_error", "policy_violation", "safety_filter",
+            "invalid_prompt", "prompt_invalid",
+        ) || "content_policy" in errorCode || "content_filter" in errorCode
+    ) return true
+    val message = failure.message.lowercase()
+    if ("content_policy_violation" in message ||
+        "content policy" in message ||
+        "content management policy" in message ||
+        "content filter" in message ||
+        "content_filter" in message ||
+        "filtered due to the prompt" in message ||
+        ("prompt triggering" in message && "policy" in message)
+    ) return true
+    // `"param": "prompt"` (or param=prompt) names the prompt, not a
+    // cache field, as the invalid parameter.
+    return Regex(""""param"\s*:\s*"prompt"|\bparam\s*=\s*prompt\b""")
+        .containsMatchIn(message)
+}
+
+/**
+ * Plain-language replacement for a content-policy 400. The raw provider
+ * JSON tells the user nothing actionable; this names what happened, the
+ * likely trigger (recent tool output or earlier history, not
+ * necessarily the latest message), and the recovery options. The HTTP
+ * status stays on [StreamEvent.Failure.code] and the provider error
+ * code is preserved both in the text and on the failure itself.
+ */
+internal fun contentPolicyFailure(failure: StreamEvent.Failure): StreamEvent.Failure {
+    val codeDetail = failure.errorCode?.takeIf { it.isNotBlank() }
+        ?.let { "; code: ${it.take(80)}" }.orEmpty()
+    return failure.copy(
+        message = "The provider filtered this prompt under its content policy " +
+            "(HTTP 400$codeDetail), so removing cache fields cannot fix it. " +
+            "The trigger is often " +
+            "recent tool output or earlier history rather than your latest " +
+            "message. Retry once in case it was a false positive; if it " +
+            "repeats, edit or remove the last tool result, compact the " +
+            "chat, or switch model/provider.",
+        retryable = false,
+    )
+}
+
+/**
  * Progressive pre-output 400 fallback for cache fields, on the two
  * endpoint families that document them: exact Meta origin (Chat
  * Completions and Responses; never the Messages wire) and the exact
@@ -1022,6 +1080,9 @@ internal object PromptCachePolicy {
  * standard field there, not a cache hint.
  *
  * A 400 that names a field jumps straight to the level that removes it.
+ * Content-policy / invalid-prompt 400s are the exception: the provider
+ * rejected the prompt itself, so stripping cache fields cannot help and
+ * is never retried; the failure is rewritten in plain language instead.
  * The loop is bounded by the strip levels and never retries after any
  * response output (text, thinking, tool calls, usage, or done), so a
  * retry cannot duplicate visible output or tool execution.
@@ -1117,8 +1178,9 @@ internal class CacheFieldFallbackProvider(private val delegate: LlmProvider) : L
                 else -> 0
             }
             if (namedLevel > namedEvidenceLevel) namedEvidenceLevel = namedLevel
+            val contentPolicy = isContentPolicyRejection(rejected)
             val nextStrip = when {
-                output || rejected.code != 400 -> null
+                contentPolicy || output || rejected.code != 400 -> null
                 namedLevel > strip -> namedLevel.coerceAtMost(maxStrip)
                 meta && strip < maxStrip -> strip + 1
                 openAi && sentLifetime && strip < 1 -> 1
@@ -1133,7 +1195,8 @@ internal class CacheFieldFallbackProvider(private val delegate: LlmProvider) : L
                     strip, meta = meta,
                     gpt56OrLater = PromptCachePolicy.isGpt56OrLater(config.model),
                 )
-                emit(if (rejected.code == 400 && stripped.isNotEmpty()) rejected.copy(
+                emit(if (contentPolicy) contentPolicyFailure(rejected)
+                else if (rejected.code == 400 && stripped.isNotEmpty()) rejected.copy(
                     message = rejected.message.trimEnd() +
                         (if (strip > initialStrip) " Retried without " else " Tried without ") +
                         stripped.joinToString(", ") +

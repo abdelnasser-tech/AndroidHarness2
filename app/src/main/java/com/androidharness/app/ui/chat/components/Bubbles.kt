@@ -11,7 +11,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -33,14 +32,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ripple
-import androidx.compose.ui.draw.clip
-import com.androidharness.app.ui.common.expressivePressFeedback
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -85,8 +82,6 @@ internal fun UserBubble(
     onOpenImage: ((Int) -> Unit)? = null,
     onLongPress: (() -> Unit)? = null,
 ) {
-    val press = remember { MutableInteractionSource() }
-    val clickSource = remember { MutableInteractionSource() }
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val bubbleShape = RoundedCornerShape(18.dp, 18.dp, 5.dp, 18.dp)
@@ -111,32 +106,12 @@ internal fun UserBubble(
                 color = granular.userBubble ?: scheme.surfaceContainerHigh,
                 contentColor = granular.userBubbleText ?: scheme.onSurface,
                 shape = bubbleShape,
-                // Long-press is observed in the Initial pass over the whole
-                // bubble, not via combined-clickable: that detector runs in
-                // the Main pass, where the list's scroll detector and any
-                // child gesture can win depending on where the finger
-                // lands, so holding a long bubble opened the dialog at
-                // some positions and did nothing at others (device video,
-                // 4.1-75). The observer consumes nothing until the timeout
-                // passes inside touch slop; press feedback rides the same
-                // observer (below), clickable keeps tap semantics only.
-                modifier = Modifier.widthIn(max = bubbleMaxWidth)
-                    .messageLongPress(onLongPress, pressInteractions = press).let { m ->
-                    if (onLongPress != null) {
-                        // Tint (ripple) + shrink are driven by the Initial-pass
-                        // observer emitting Press/Release/Cancel into `press`,
-                        // uniformly over the whole bubble. Clickable's own
-                        // Main-pass press emission lost at some positions in a
-                        // long bubble (4.1-76: dialog opened at the bottom with
-                        // no red tint or shrink, both present at the top), so
-                        // clickable keeps only tap semantics, on a separate
-                        // source with no indication to avoid double presses.
-                        m.expressivePressFeedback(press, fixedEdgeInset = 1.25.dp).clip(bubbleShape)
-                            .indication(press, ripple(color = scheme.primary))
-                            .clickable(interactionSource = clickSource,
-                                indication = null, onClick = {})
-                    } else m
-                },
+                // No long-press observer / clickable on the bubble: holding
+                // the text starts native selection (SelectionContainer
+                // below), same as assistant output. The message-actions
+                // dialog stays reachable from the ellipsis button under
+                // the bubble; gallery tiles keep their long-press menu.
+                modifier = Modifier.widthIn(max = bubbleMaxWidth),
             ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -157,8 +132,20 @@ internal fun UserBubble(
                         )
                     }
                     if (text.isNotBlank()) {
-                        Text(text, style = MaterialTheme.typography.bodyLarge)
+                        SelectionContainer {
+                            Text(text, style = MaterialTheme.typography.bodyLarge)
+                        }
                     }
+                }
+            }
+            if (onLongPress != null) {
+                IconButton(onClick = onLongPress, modifier = Modifier.size(32.dp)) {
+                    Icon(
+                        Icons.Filled.MoreVert,
+                        contentDescription = uiContext.getString(R.string.copy_options),
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
         }
@@ -236,9 +223,9 @@ internal fun AssistantText(
     // No press tint/shrink here on purpose: assistant text is un-bubbled
     // and hold-drag is text selection — scaling the text under the finger
     // would fight selection handles. Feedback nuance applies to the
-    // bubbled/tiled surfaces (user bubble, gallery) only.
+    // tiled surfaces (gallery) only.
     // No long-press observer here: holding assistant output starts native
-    // text selection (SelectionContainer in RichResponseContent). Message
+    // text selection (MarkdownText wraps itself in SelectionContainer). Message
     // actions live in the action row / ResponseActions menu below the text.
     Column(modifier = modifier.then(
         // Assistant text is un-bubbled by default; an explicit override opts

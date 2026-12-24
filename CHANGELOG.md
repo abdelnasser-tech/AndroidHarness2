@@ -1,5 +1,29 @@
 # Changelog
 
+## 4.1-83 (versionCode 123) — 2026-12-24
+
+### Fixed
+- **Cache rebuild attribution and narrower keys**: identity now names the non-volatile fields that forced a frozen-system rebuild (`systemKeyChanged=`); caveman/wenyan/components and kind-irrelevant conversation/memory inputs no longer rebuild byte-identical prefixes; restart deferral survives missing/corrupt/legacy last-used records; snapshot eviction follows serve recency with a decoupled disk session cap.
+- **Pending tool schemas adopt when the head is already cold** instead of accumulating across updates until compaction.
+- **keepaliveCoveredNow is per-chat truth**, captured before the turn-start cancel, not the global armed count.
+- **Content-policy 400s no longer strip-retry** cache fields futilely; the failure explains the provider filter and recovery (retry, edit last tool result, compact, switch model/provider).
+- **Fold-truncated tool dumps no longer resurrect on the next turn or restart**: stale-tool truncation ran on the compaction fold's working copy only, while history reloads full output from the DB every turn and the batch gate is fold-only below the hard ceiling, so the next request resent the full dump at its old index and rewrote the whole suffix behind it (device: history changed at msg[8](TOOL), tail distance 172, on the restart request). The truncation boundary now persists as hashed keys beside the prefix snapshot, mirroring image-eviction replay, and replays on every turn's first round and in keepalive reconstruction. Cache diagnostics name the mutation source (`toolTruncationResurrected` / `toolTruncated`) instead of an anonymous text change.
+- **Deferred prompt-template changes adopt at compaction fold**: app-update template and other volatile frozen-system changes were deferred for warm chats with no adoption point short of a new chat or an incidental non-volatile rebuild, which could silently adopt them at full warm size (303k tokens at 0% cached after a restart). A compaction fold (automatic or manual) now marks the session so the next turn adopts pending template/volatile changes while the post-fold prefix is short, mirroring tool-schema fold adoption. Nothing pending means no rebuild; losing the mark to process death only resumes deferral.
+
+## 4.1-82 (versionCode 122) — 2026-12-24
+
+### Fixed
+- **Existing plugins' auto-update is paused until confirmed**: pre-4.1-81 installs had auto-update on by default, indistinguishable from a deliberate choice; those plugins no longer self-update until confirmed in Plugins (per-plugin or Keep on/Turn off for all). Manual Update always works.
+- **Remembered permissions read as permissions**: grant rows show humanized tool, exact-call fingerprint, shell backend/decoded cwd/command, once-only marking; stored keys unchanged. New strings English pending retranslation.
+- **Keepalive delete-path bypasses closed**: project deletion and app-workspace reset funnel through session deletion (cancel + prefix purge); truncation/answer-restore cancels and purges; stop() purges; orphan records swept on foreground; settings reset preserves keepalive opt-outs.
+- **MCP OAuth endpoint validation and token-origin binding**: discovered endpoints validated (https, loopback/private only matching configured server class), issuer/resource binding, tokens bound to server origin, no redirects on secret POSTs, body/timeout caps, RFC 9207 iss verification.
+- **Browser LAN/rebinding guard**: WebView requests resolving to private addresses blocked unless the exact approved private host; state tools ask before disclosing local/user-opened pages; cookie-bearing browser_read asks; RemoteContentLoader pins DNS per hop; localhost lookalikes no longer local.
+- **WorkspaceTrust strips declined plugin content**: skills/agents/instructions/summaries of unapproved plugins removed, skills-only plugins get trust items, symlink/outside-root references hashed, plugin options/LSP fields in hash. Plugins re-prompt once on upgrade.
+- **Text selection everywhere**: user bubble, tool cards/CodePanel, grep output, chat tool activity, markdown surfaces, and rich tables are selectable; user-message actions moved to a visible ellipsis button.
+- **Dependency hygiene phase A**: Gradle wrapper checksum pinned, all coordinates in version catalog, FAIL_ON_PROJECT_REPOS, dependency-update procedure documented. Lockfiles/verification metadata generation documented, pending a Gradle machine.
+- **CI device-test prep**: `-Pah2.ciTestAbi=x86_64` property (release packaging refused with it), GPU packaging follows ABI, connected-test animations disabled. No shipped-APK change.
+- **Composer glyphs extracted** to ComposerGlyphs.kt, verbatim same-package move; no behavior change.
+
 ## 4.1-81 (versionCode 121) — 2026-12-23
 
 ### Fixed

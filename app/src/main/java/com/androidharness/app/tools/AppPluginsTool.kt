@@ -185,7 +185,7 @@ internal class AppPluginsTool(
                     record.enabledIn(scope) -> "on here"
                     else -> "off here"
                 }
-                appendLine("- ${record.id} · ${PluginIdentity.inventoryLabel(record, scope)} · ${record.scopeLabel} · $here · auto-update ${if (record.autoUpdate) "on" else "off"}$tools")
+                appendLine("- ${record.id} · ${PluginIdentity.inventoryLabel(record, scope)} · ${record.scopeLabel} · $here · auto-update ${when { record.autoUpdateUnconfirmed -> "paused (unconfirmed)"; record.autoUpdate -> "on"; else -> "off" }}$tools")
             }
         }.trim())
     }

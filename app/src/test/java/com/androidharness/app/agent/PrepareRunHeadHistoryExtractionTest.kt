@@ -67,7 +67,7 @@ class PrepareRunHeadHistoryExtractionTest {
         val headLiterals = listOf(
             "val runSettings = host.cavemanSettings()",
             ".hidingDisabledSkills(runSettings.disabledSkills)",
-            "pluginSummaries = loadedConfig.pluginSummaries.map {",
+            "WorkspaceTrust.restrict(loadedConfig, emptySet())",
             "host.skills.forWorkspace(workspace).configured(projectConfig).freeze()",
             "hookRun = host.hookContext(sessionId, workspace, permissionMode(), mode, projectConfig, config, apiKey, options)",
             "return withContext(runContext) {",

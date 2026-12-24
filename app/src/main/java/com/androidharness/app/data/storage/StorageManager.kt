@@ -229,10 +229,19 @@ class StorageManager(private val container: AppContainer) {
      */
     private suspend fun resetSettings(guard: StorageGuard) {
         val onboarding = androidx.datastore.preferences.core.booleanPreferencesKey("onboarding_done")
+        // Keepalive/retention opt-outs survive a settings reset:
+        // both default on, so clearing them would silently re-arm
+        // background replay of chat prefixes the user turned off.
+        val keepalive = androidx.datastore.preferences.core.booleanPreferencesKey("cache_keepalive_enabled")
+        val retention = androidx.datastore.preferences.core.booleanPreferencesKey("meta_cache_retention_24h")
         context.settingsStore.edit { prefs ->
             val done = prefs[onboarding]
+            val keepaliveEnabled = prefs[keepalive]
+            val retention24h = prefs[retention]
             prefs.clear()
             done?.let { prefs[onboarding] = it }
+            keepaliveEnabled?.let { prefs[keepalive] = it }
+            retention24h?.let { prefs[retention] = it }
         }
         RESETTABLE_PREFERENCES.forEach { context.getSharedPreferences(it, android.content.Context.MODE_PRIVATE).edit().clear().commit() }
         val config = File(context.filesDir, "config")

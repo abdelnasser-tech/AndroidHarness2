@@ -1,8 +1,10 @@
 package com.androidharness.app.agent
 
+import com.androidharness.app.caveman.CavemanIntensity
 import com.androidharness.app.data.AppSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -45,6 +47,42 @@ class PrefixStabilityTest {
         assertEquals(base.hashInput(), cavemanInstalled.hashInput())
         val unrelated = PrefixSettings.from(AppSettings().copy(streamStallTimeoutSeconds = 7))
         assertEquals(base.hashInput(), unrelated.hashInput())
+    }
+
+    @Test
+    fun `hash input canonicalizes byte-neutral caveman and components states`() {
+        fun hash(
+            settings: AppSettings,
+            isChat: Boolean = false,
+            swap: Boolean = true,
+        ) = PrefixSettings.from(settings).hashInput(isChat, swap)
+        val base = AppSettings()
+        // Wenyan at OFF: no caveman block exists to carry the rule.
+        assertEquals(
+            hash(base),
+            hash(base.copy(cavemanWenyan = true)),
+        )
+        // Caveman is Code-only; Chat hashes ignore intensity/wenyan.
+        val caveman = base.copy(
+            cavemanIntensity = CavemanIntensity.FULL, cavemanWenyan = true)
+        assertEquals(hash(base, isChat = true), hash(caveman, isChat = true))
+        // ...but Code still rebuilds for a real style change, and
+        // wenyan matters once intensity is on.
+        assertNotEquals(hash(base), hash(caveman))
+        assertNotEquals(
+            hash(base.copy(cavemanIntensity = CavemanIntensity.FULL)),
+            hash(caveman),
+        )
+        // Install state defers (file/plugin state), even at FULL.
+        assertEquals(
+            hash(caveman),
+            hash(caveman.copy(cavemanInstalled = true)),
+        )
+        // Components toggle is byte-neutral without visual_guide,
+        // and byte-determining with it.
+        val componentsOff = base.copy(componentsOnDemand = false)
+        assertEquals(hash(base, swap = false), hash(componentsOff, swap = false))
+        assertNotEquals(hash(base), hash(componentsOff))
     }
 
     @Test

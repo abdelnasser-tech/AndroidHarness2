@@ -279,6 +279,39 @@ class PluginManagerTest {
         restarted.resetBrokenRegistry()
         assertTrue(restarted.list().isEmpty())
     }
+    @Test fun `auto-update opt-in stamp is set preserved and bulk-confirmed`() {
+        val store = PluginStore(tmp.newFolder())
+        val record = store.install(prepared(bundle()), "global", "Global")
+        // Fresh install: off and unconfirmed-stamp zero.
+        assertFalse(record.autoUpdate); assertEquals(0L, record.autoUpdateOptInAt)
+        // Explicit enable stamps; disable keeps the stamp; re-enable re-stamps.
+        store.setAutoUpdate(record.id, true, at = 1000)
+        store.list().single().let { assertTrue(it.autoUpdate); assertEquals(1000L, it.autoUpdateOptInAt) }
+        store.setAutoUpdate(record.id, false, at = 2000)
+        store.list().single().let { assertFalse(it.autoUpdate); assertEquals(1000L, it.autoUpdateOptInAt) }
+        store.setAutoUpdate(record.id, true, at = 3000)
+        assertEquals(3000L, store.list().single().autoUpdateOptInAt)
+        // A manual update-install preserves toggle and stamp (no re-quarantine).
+        val current = store.list().single()
+        val next = store.install(prepared(bundle(version = "2.0.0"), current), "global", "Global")
+        assertTrue(next.autoUpdate); assertEquals(3000L, next.autoUpdateOptInAt)
+    }
+    @Test fun `bulk unconfirmed answer touches only quarantined records`() {
+        val store = PluginStore(tmp.newFolder())
+        val legacy = store.install(prepared(bundle("legacy-plugin")), "global", "Global")
+        val confirmed = store.install(prepared(bundle("confirmed-plugin")), "global", "Global")
+        val off = store.install(prepared(bundle("off-plugin")), "global", "Global")
+        // Simulate a legacy record: true with no stamp, written behind the
+        // store's back the way a pre-4.1-82 registry would decode.
+        store.setAutoUpdate(legacy.id, true, at = 0)
+        store.setAutoUpdate(confirmed.id, true, at = 500)
+        assertEquals(1, store.setAutoUpdateForUnconfirmed(true, at = 9000))
+        val byName = store.list().associateBy { it.name }
+        assertEquals(9000L, byName.getValue("legacy-plugin").autoUpdateOptInAt)
+        assertEquals(500L, byName.getValue("confirmed-plugin").autoUpdateOptInAt)
+        assertFalse(byName.getValue("off-plugin").autoUpdate)
+        assertEquals(0, store.setAutoUpdateForUnconfirmed(false, at = 9500))
+    }
     @Test fun `starter packs are real inspectable compatible bundles`() {
         PluginStarters.listings.forEach { listing ->
             val directory = tmp.newFolder(); PluginStarters.materialize(listing.origin.target, directory)

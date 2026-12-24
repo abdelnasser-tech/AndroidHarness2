@@ -87,12 +87,19 @@ data class SystemKeyInputs(
 class FrozenSystemCache(
     private val dir: File? = null,
     private val maxSessions: Int = MAX_SESSIONS,
+    // Disk session bound is deliberately far above the in-memory
+    // bound: memory holds whole prompt texts, disk holds files under
+    // the total-bytes cap. Sharing one bound meant a swarm of
+    // subagent/side-chat sessions could session-evict a main chat's
+    // last-used bytes (whole directory deleted) even with total
+    // bytes to spare, forcing a restart rebuild of its prefix.
+    private val maxDiskSessions: Int = MAX_DISK_SESSIONS,
     private val maxEntriesPerSession: Int = MAX_ENTRIES_PER_SESSION,
     private val maxEntryBytes: Long = MAX_ENTRY_BYTES,
     private val maxTotalBytes: Long = MAX_TOTAL_BYTES,
 ) {
     init {
-        require(maxSessions > 0 && maxEntriesPerSession > 0)
+        require(maxSessions > 0 && maxDiskSessions > 0 && maxEntriesPerSession > 0)
         require(maxEntryBytes > 0 && maxTotalBytes > 0)
     }
 
@@ -106,10 +113,50 @@ class FrozenSystemCache(
     // content still reaches the model through tail/harness-context
     // appends or the next process/session. Intentional inputs (settings,
     // conversation, pinned instructions, enabled skills) still rebuild.
-    private data class Pinned(val inputs: SystemKeyInputs, val text: String, val key: String)
+    private data class Pinned(val inputs: SystemKeyInputs, val text: String, val key: String,
+        // Inputs the served bytes were built from; null when restored
+        // from disk/memory, where the volatile origin is unknown and a
+        // fold mark must adopt rather than assume nothing is pending.
+        val originInputs: SystemKeyInputs? = inputs)
     private val pinned = object : LinkedHashMap<String, Pinned>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pinned>) =
             size > maxSessions
+    }
+
+    // Fields whose non-volatile change forced the most recent rebuild
+    // per session, for cache diagnostics: a cold request after restart
+    // used to say only "system changed", never which input moved.
+    // Cleared on the next serve-without-rebuild, so it attributes the
+    // rebuild turn only. Names only, never values.
+    private val rebuildFields = object : LinkedHashMap<String, List<String>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>) =
+            size > maxSessions
+    }
+
+    /** Non-volatile fields that forced the latest rebuild, or null. */
+    fun lastRebuildFields(sessionId: String): List<String>? =
+        synchronized(lock) { rebuildFields[sessionId] }
+    // Sessions whose history just rewrote at a compaction fold. The
+    // fold is the cheap adoption point for deferred volatile/template
+    // changes, mirroring tool-schema fold adoption: the prefix behind
+    // system[0] is already cold and short (summary plus tail), so
+    // rebuilding the frozen system on the next turn re-bills that
+    // small prefix instead of letting the pending template piggyback
+    // on a later incidental non-volatile rebuild at full warm size
+    // (measured 303k tokens, 0% cached, on the first request after a
+    // restart plus non-volatile change). Memory-only on purpose: if
+    // the process dies before the next turn, deferral simply resumes
+    // and the next fold marks again, which is the safe direction.
+    private val foldAdoptionPending = mutableSetOf<String>()
+
+    /**
+     * Mark [sessionId] as just folded: the next [getOrBuild] adopts
+     * pending volatile/template changes instead of deferring them.
+     * No-op cost when nothing is pending (identical inputs serve the
+     * pinned bytes and clear the mark without rebuilding).
+     */
+    fun markFoldAdoption(sessionId: String) {
+        synchronized(lock) { foldAdoptionPending += sessionId }
     }
 
     private fun blankVolatile(inputs: SystemKeyInputs): SystemKeyInputs {
@@ -141,23 +188,44 @@ class FrozenSystemCache(
             // critical enough to break warm chats must therefore ship
             // with a non-volatile key change or an explicit
             // invalidation, never by relying on the template bump
-            // alone; compaction fold adopts pending tool schemas but
-            // deliberately does not rebuild the frozen system.
+            // alone; a compaction fold marks the session so the next
+            // turn adopts the pending template while the post-fold
+            // prefix is still short (markFoldAdoption), the same
+            // adoption point pending tool schemas use.
             templateVersion = "",
         )
         // Inputs that never enter this kind's system text must not
         // rebuild it. Chat text ignores caveman, pinned instructions,
-        // skills, project config, repo map, and workspace path. Code
-        // text ignores search depth and image frequency.
+        // skills, project config, repo map, and workspace path; its
+        // personalization toggle already rides conversationHash
+        // (RunSystemPrompt folds personalizationEnabled into it), so
+        // memoryAllowed is a duplicate signal there. Code text
+        // ignores search depth and image frequency, and never sees
+        // the chat agent/instructions conversationHash hashes
+        // (effectiveInstructions is empty for code; the agent prompt
+        // is chat-only), so conversationHash must not rebuild code
+        // either — its only code-relevant bit, personalization, is
+        // memoryAllowed, which stays keyed for code.
         return if (inputs.isChat) base.copy(
             cavemanIntensity = "",
             cavemanWenyan = false,
             pinnedInstructions = "",
             repoMapEnabled = false,
             workspaceDisplayPath = "",
+            memoryAllowed = false,
         ) else base.copy(
             searchDepth = "",
             imageFrequency = "",
+            conversationHash = "",
+        )
+    }
+
+    /** Non-volatile key under the pre-narrowing scope, accepted once. */
+    private fun previousScopeKey(inputs: SystemKeyInputs): String {
+        val narrowed = blankVolatile(inputs)
+        return buildKey(
+            if (inputs.isChat) narrowed.copy(memoryAllowed = inputs.memoryAllowed)
+            else narrowed.copy(conversationHash = inputs.conversationHash),
         )
     }
 
@@ -167,6 +235,45 @@ class FrozenSystemCache(
     /** Key with volatile inputs blanked: equality means deferral applies. */
     private fun nonVolatileKey(inputs: SystemKeyInputs): String =
         buildKey(blankVolatile(inputs))
+
+    /**
+     * Per-field hashes of the non-volatile inputs (volatile and
+     * kind-irrelevant fields blanked first, exactly as the entry key
+     * sees them). Persisted in the last-used record so a rebuild after
+     * process death can name the fields that moved. Hashes only: raw
+     * values (pinned instructions, workspace path) never reach disk
+     * in this record.
+     */
+    private fun nonVolatileFieldHashes(inputs: SystemKeyInputs): Map<String, String> {
+        val b = blankVolatile(inputs)
+        val fields = linkedMapOf(
+            "isChat" to b.isChat.toString(),
+            "cavemanIntensity" to b.cavemanIntensity,
+            "cavemanWenyan" to b.cavemanWenyan.toString(),
+            "pinnedInstructions" to b.pinnedInstructions,
+            "repoMapEnabled" to b.repoMapEnabled.toString(),
+            "memoryAllowed" to b.memoryAllowed.toString(),
+            "workspaceDisplayPath" to b.workspaceDisplayPath,
+            "searchDepth" to b.searchDepth,
+            "imageFrequency" to b.imageFrequency,
+            "conversationHash" to b.conversationHash,
+            "settingsHash" to b.settingsHash,
+            "agentContextEnabled" to b.agentContextEnabled.toString(),
+        )
+        return fields.mapValues { (name, value) ->
+            sha256("$name=${value.length}:$value").take(16)
+        }
+    }
+
+    private fun changedFields(
+        previous: Map<String, String>?,
+        inputs: SystemKeyInputs,
+    ): List<String> {
+        if (previous == null) return listOf("unknownLegacy")
+        val current = nonVolatileFieldHashes(inputs)
+        return current.keys.filter { previous[it] != current[it] }
+            .ifEmpty { listOf("unknownLegacy") }
+    }
 
     /** Pre-4.1-62 non-volatile key, accepted once after update. */
     private fun legacyNonVolatileKey(inputs: SystemKeyInputs): String = buildKey(
@@ -197,10 +304,26 @@ class FrozenSystemCache(
         inputs: SystemKeyInputs,
         build: suspend () -> String,
     ): String {
-        val pinnedHit = synchronized(lock) {
+        // Fold adoption: pending volatile/template diffs adopt on
+        // this first post-fold build. Identical inputs have nothing
+        // to adopt, so the mark clears and pinned bytes serve.
+        val adopting = synchronized(lock) {
+            val pending = sessionId in foldAdoptionPending
+            val pinnedOrigin = pinned[sessionId]?.originInputs
+            when {
+                !pending -> false
+                pinnedOrigin == inputs -> {
+                    foldAdoptionPending -= sessionId
+                    false
+                }
+                else -> true
+            }
+        }
+        val pinnedHit = if (adopting) null else synchronized(lock) {
             pinned[sessionId]?.takeIf { volatileOnlyChange(it.inputs, inputs) }
         }
         if (pinnedHit != null) {
+            synchronized(lock) { rebuildFields.remove(sessionId) }
             if (dir != null) withContext(Dispatchers.IO) {
                 // Refresh last-used on every serve path so a deferral
                 // hit migrates the record and prune protection follows
@@ -216,21 +339,24 @@ class FrozenSystemCache(
         // the other setting was active, rebuilding (and re-billing) bytes
         // that were already frozen. Entries persisted under the old full
         // key are still read once and migrated to the canonical key.
+        val previousPinned = synchronized(lock) { pinned[sessionId]?.inputs }
         val key = nonVolatileKey(inputs)
         val legacyKey = buildKey(inputs)
         val expectedGeneration = generation(sessionId)
         var legacyMemoryHit = false
-        val memoryHit = synchronized(lock) {
+        val memoryHit = if (adopting) null else synchronized(lock) {
             val byKey = entries[sessionId]
             (byKey?.get(key) ?: byKey?.get(legacyKey)?.also {
                 legacyMemoryHit = true
                 byKey.remove(legacyKey)
                 byKey[key] = it
             })?.also {
-                pinned[sessionId] = Pinned(inputs, it, key)
+                val origin = pinned[sessionId]?.takeIf { p -> p.key == key }?.originInputs
+                pinned[sessionId] = Pinned(inputs, it, key, origin)
             }
         }
         if (memoryHit != null) {
+            synchronized(lock) { rebuildFields.remove(sessionId) }
             if (dir != null) withContext(Dispatchers.IO) {
                 if (legacyMemoryHit) {
                     writeDisk(sessionId, key, memoryHit, expectedGeneration)
@@ -241,8 +367,14 @@ class FrozenSystemCache(
         }
 
         val root = dir
-        if (root != null) {
+        var previousFieldHashes: Map<String, String>? = null
+        var hadPreviousRecord = false
+        if (root != null && !adopting) {
             val fromDisk = withContext(Dispatchers.IO) {
+                readLastUsed(sessionDir(root, sessionId), inputs.isChat)?.let { prev ->
+                    hadPreviousRecord = true
+                    previousFieldHashes = prev.fieldHashes
+                }
                 val exact = readDisk(sessionId, key)
                 val legacy = if (exact == null && legacyKey != key) {
                     readDisk(sessionId, legacyKey)
@@ -269,39 +401,74 @@ class FrozenSystemCache(
                     // 350k-token prefix. When the last-used entry's
                     // non-volatile key matches, serve its exact bytes;
                     // intentional changes still rebuild.
-                    readLastUsed(sessionDir(root, sessionId), inputs.isChat)
-                        ?.takeIf { it.kind == inputs.isChat &&
-                            (it.nonVolatileKey == null ||
-                                it.nonVolatileKey == key ||
-                                it.nonVolatileKey == legacyNonVolatileKey(inputs)) }
-                        ?.let { lastUsed ->
-                            readDisk(sessionId, lastUsed.key)?.also { text ->
-                                // Migrate the deferral hit to the canonical
-                                // key so a later toggle-back finds it even
-                                // after last-used moves to another setting.
-                                if (lastUsed.key != key) {
-                                    writeDisk(sessionId, key, text, expectedGeneration)
-                                    if (entryFile(root, sessionId, key).isFile) {
-                                        entryFile(root, sessionId, lastUsed.key).delete()
-                                    }
+                    val session = sessionDir(root, sessionId)
+                    val lastUsed = readLastUsed(session, inputs.isChat)
+                    val thisKind = lastUsed?.takeIf { it.kind == inputs.isChat }
+                    // Entry known to belong to the other kind (legacy
+                    // single record, or the other kind's own record):
+                    // never a deferral candidate for this kind.
+                    val otherKindKey = listOf(lastUsed, readLastUsed(session, !inputs.isChat))
+                        .firstOrNull { it != null && it.kind != inputs.isChat }?.key
+                    val deferralKey = when {
+                        thisKind != null && (thisKind.nonVolatileKey == null ||
+                            thisKind.nonVolatileKey == key ||
+                            thisKind.nonVolatileKey == previousScopeKey(inputs) ||
+                            thisKind.nonVolatileKey == legacyNonVolatileKey(inputs)) ->
+                            thisKind.key
+                        // No record identifies this kind's last-used entry:
+                        // legacy sessions predating last-used records, a
+                        // lost/corrupt record, or a legacy record naming
+                        // only the other kind. A sole surviving entry
+                        // (excluding the other kind's) is then the bytes
+                        // last served, exactly as latestPersisted already
+                        // assumes; without this, a volatile-only change
+                        // after restart rebuilt over a legacy full-key
+                        // entry sitting on disk. A record for this kind
+                        // with a mismatched non-volatile key (intentional
+                        // change) or an evicted entry never falls back:
+                        // the sole survivor could be a toggle-back entry
+                        // for different settings.
+                        thisKind == null -> entryFiles(session)
+                            .filter { it.name != "$otherKindKey.frozen" }
+                            .singleOrNull()?.name?.removeSuffix(".frozen")
+                        else -> null
+                    }
+                    deferralKey?.let { deferKey ->
+                        readDisk(sessionId, deferKey)?.also { text ->
+                            // Migrate the deferral hit to the canonical
+                            // key so a later toggle-back finds it even
+                            // after last-used moves to another setting.
+                            if (deferKey != key) {
+                                writeDisk(sessionId, key, text, expectedGeneration)
+                                if (entryFile(root, sessionId, key).isFile) {
+                                    entryFile(root, sessionId, deferKey).delete()
                                 }
-                                writeLastUsed(sessionId, key, inputs)
                             }
+                            writeLastUsed(sessionId, key, inputs)
                         }
+                    }
                 }
             }
             if (fromDisk != null && generationCurrent(sessionId, expectedGeneration)) {
+                synchronized(lock) { rebuildFields.remove(sessionId) }
                 synchronized(lock) {
                     val byKey = entries.getOrPut(sessionId) { LinkedHashMap() }
                     byKey[key]?.let { return it }
                     byKey[key] = fromDisk
                     trimToSessionCap(byKey)
-                    pinned[sessionId] = Pinned(inputs, fromDisk, key)
+                    pinned[sessionId] = Pinned(inputs, fromDisk, key, originInputs = null)
                 }
                 return fromDisk
             }
         }
 
+        val rebuildReason = when {
+            previousPinned != null ->
+                changedFields(nonVolatileFieldHashes(previousPinned), inputs)
+            hadPreviousRecord -> changedFields(previousFieldHashes, inputs)
+            else -> listOf("initial")
+        }
+        synchronized(lock) { rebuildFields[sessionId] = rebuildReason }
         val text = build()
         // A concurrent build for the same inputs may have landed while
         // this one ran. First text wins, so every caller in the session
@@ -310,9 +477,13 @@ class FrozenSystemCache(
         val winner = synchronized(lock) {
             if (!generationCurrentLocked(sessionId, expectedGeneration)) return@synchronized null
             val byKey = entries.getOrPut(sessionId) { LinkedHashMap() }
-            byKey[key]?.let { return@synchronized it }
+            // Adoption replaces the deferred bytes under the same
+            // non-volatile key; first-text-wins only guards the
+            // ordinary concurrent-build race.
+            if (!adopting) byKey[key]?.let { return@synchronized it }
             byKey[key] = text
             trimToSessionCap(byKey)
+            if (adopting) foldAdoptionPending -= sessionId
             text
         } ?: return text.also { synchronized(lock) { pinned[sessionId] = Pinned(inputs, it, key) } }
         if (winner === text && dir != null) {
@@ -478,6 +649,10 @@ class FrozenSystemCache(
                             tmp.delete()
                         }
                     }
+                    // Pins count toward the total-bytes bound (see
+                    // pruneDisk); writing one is a prune trigger,
+                    // like writing an entry.
+                    synchronized(lock) { pruneDisk(root, keep = target) }
                 }
             }
         }
@@ -495,7 +670,9 @@ class FrozenSystemCache(
         synchronized(lock) {
             entries.remove(sessionId)
             pinned.remove(sessionId)
+            rebuildFields.remove(sessionId)
             pins.remove(sessionId)
+            foldAdoptionPending.remove(sessionId)
             generations[sessionId] = (generations[sessionId] ?: 0L) + 1
         }
         dir?.let { runCatching { sessionDir(it, sessionId).deleteRecursively() } }
@@ -530,7 +707,9 @@ class FrozenSystemCache(
         synchronized(lock) {
             entries.clear()
             pinned.clear()
+            rebuildFields.clear()
             pins.clear()
+            foldAdoptionPending.clear()
             generations.clear()
             globalGeneration++
         }
@@ -588,28 +767,56 @@ class FrozenSystemCache(
         }.getOrNull()
     }
 
-    private data class LastUsed(val key: String, val kind: Boolean, val nonVolatileKey: String?)
+    private data class LastUsed(
+        val key: String,
+        val kind: Boolean,
+        val nonVolatileKey: String?,
+        val fieldHashes: Map<String, String>? = null,
+    )
 
     private fun lastUsedName(isChat: Boolean): String =
         if (isChat) "last-used-chat.txt" else "last-used-code.txt"
 
     /** Last-used entry key, kind, and non-volatile key (v2 records). */
-    private fun readLastUsed(session: File, isChat: Boolean? = null): LastUsed? = runCatching {
-        val file = listOfNotNull(
+    private fun readLastUsed(session: File, isChat: Boolean? = null): LastUsed? {
+        // First parseable candidate wins: a torn/corrupt kind-specific
+        // record must not shadow a valid legacy record behind it.
+        val candidates = listOfNotNull(
             isChat?.let { File(session, lastUsedName(it)) },
             File(session, LAST_USED_NAME),
-        ).firstOrNull { it.isFile } ?: return null
-        val parts = file.readText(Charsets.US_ASCII).trim().split(' ')
-        if (parts.size !in 2..3 || !parts[0].matches(Regex("[0-9a-f]{64}"))) return null
-        val kind = when (parts[1]) {
-            "chat" -> true
-            "code" -> false
-            else -> return null
+        ).filter { it.isFile }
+        for (file in candidates) {
+            val parsed = runCatching {
+                val parts = file.readText(Charsets.US_ASCII).trim().split(' ')
+                if (parts.size !in 2..4 || !parts[0].matches(Regex("[0-9a-f]{64}"))) {
+                    return@runCatching null
+                }
+                val kind = when (parts[1]) {
+                    "chat" -> true
+                    "code" -> false
+                    else -> return@runCatching null
+                }
+                val nonVolatile = parts.getOrNull(2)
+                    ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+                if (parts.size >= 3 && nonVolatile == null) return@runCatching null
+                val fieldHashes = parts.getOrNull(3)?.let { token ->
+                    if (!token.startsWith("fields:")) return@runCatching null
+                    val parsedFields = token.removePrefix("fields:").split(',')
+                        .mapNotNull { pair ->
+                            val name = pair.substringBefore('=', "")
+                            val hash = pair.substringAfter('=', "")
+                            if (name.matches(Regex("[a-zA-Z]{1,32}")) &&
+                                hash.matches(Regex("[0-9a-f]{16}"))
+                            ) name to hash else null
+                        }.toMap()
+                    parsedFields.takeIf { it.isNotEmpty() } ?: return@runCatching null
+                }
+                LastUsed(parts[0], kind, nonVolatile, fieldHashes)
+            }.getOrNull()
+            if (parsed != null) return parsed
         }
-        val nonVolatile = parts.getOrNull(2)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
-        if (parts.size == 3 && nonVolatile == null) return null
-        LastUsed(parts[0], kind, nonVolatile)
-    }.getOrNull()
+        return null
+    }
 
     private fun writeLastUsed(sessionId: String, key: String, inputs: SystemKeyInputs) {
         val root = dir ?: return
@@ -617,12 +824,22 @@ class FrozenSystemCache(
             val session = sessionDir(root, sessionId)
             // Oversized entries stay memory-only; never point last-used
             // at a file that does not exist.
-            if (!entryFile(root, sessionId, key).isFile) return
+            val entry = entryFile(root, sessionId, key)
+            if (!entry.isFile) return
+            // Serving is use: pinned/memory hits never rewrite the
+            // entry, so without this its mtime stays at first write
+            // and prune ranks a chat served all day as ancient once
+            // the process (and its active-session protection) dies.
+            entry.setLastModified(System.currentTimeMillis())
             session.mkdirs()
             val target = File(session, lastUsedName(inputs.isChat))
             val tmp = File(session, "${target.name}.tmp-${System.nanoTime()}")
             try {
-                tmp.writeText("$key ${if (inputs.isChat) "chat" else "code"} ${nonVolatileKey(inputs)}\n",
+                val fields = nonVolatileFieldHashes(inputs).entries
+                    .joinToString(",") { "${it.key}=${it.value}" }
+                tmp.writeText(
+                    "$key ${if (inputs.isChat) "chat" else "code"} " +
+                        "${nonVolatileKey(inputs)} fields:$fields\n",
                     Charsets.US_ASCII)
                 if (!tmp.renameTo(target)) {
                     target.delete()
@@ -698,22 +915,33 @@ class FrozenSystemCache(
     private fun pruneDisk(root: File, keep: File) {
         val activeSessionDirs = (pinned.keys + entries.keys + pins.keys)
             .map { sessionDir(root, it).absolutePath }.toSet()
-        fun lastUsedFiles(session: File): List<File> =
+        fun lastUsedRecords(session: File): List<Pair<File, File>> =
             listOf(true, false).mapNotNull { kind ->
-                readLastUsed(session, kind)?.let { File(session, "${it.key}.frozen") }
+                readLastUsed(session, kind)?.let {
+                    File(session, "${it.key}.frozen") to File(session, lastUsedName(kind))
+                }
             }
-        val allLastUsed = sessionDirs(root).flatMap { lastUsedFiles(it) }
-            .map { it.absolutePath }.toSet()
-        val activeLastUsed = sessionDirs(root)
-            .filter { it.absolutePath in activeSessionDirs }
-            .flatMap { lastUsedFiles(it) }
-            .map { it.absolutePath }.toSet()
+        val records = sessionDirs(root).flatMap { lastUsedRecords(it) }
+        val allLastUsed = records.map { it.first.absolutePath }.toSet()
+        val activeLastUsed = records
+            .filter { it.first.parentFile.absolutePath in activeSessionDirs }
+            .map { it.first.absolutePath }.toSet()
+        // Recency is when bytes were last served, not first written:
+        // the last-used record is rewritten on every serve path, so
+        // its mtime is authoritative even for entries written long
+        // ago and served from memory since.
+        val recordMtime = records.associate { it.first.absolutePath to it.second.lastModified() }
+        fun recency(file: File): Long =
+            maxOf(file.lastModified(), recordMtime[file.absolutePath] ?: 0L)
         fun protectionRank(file: File): Int = when {
             file.absolutePath == keep.absolutePath -> 3
             file.absolutePath in activeLastUsed -> 2
             file.absolutePath in allLastUsed -> 1
             else -> 0
         }
+        fun pinFiles(session: File): List<File> =
+            session.listFiles()?.filter { it.isFile && it.name.startsWith("pin-") &&
+                it.name.endsWith(".frozen") }.orEmpty()
         // Stale temp files from a process death mid-write.
         sessionDirs(root).forEach { session ->
             session.listFiles()?.filter { it.name.contains(".tmp-") }?.forEach { it.delete() }
@@ -724,35 +952,56 @@ class FrozenSystemCache(
             while (files.size > maxEntriesPerSession) {
                 val victim = files
                     .filter { it.absolutePath != keep.absolutePath }
-                    .minWithOrNull(compareBy({ protectionRank(it) }, { it.lastModified() }))
+                    .minWithOrNull(compareBy({ protectionRank(it) }, { recency(it) }))
                     ?: break
                 victim.delete()
                 files.remove(victim)
             }
         }
-        // Sessions, inactive before active, then by most recent entry.
+        // Sessions, inactive before active, then by most recent serve.
+        // Disk cap, not the in-memory cap: see maxDiskSessions.
         var sessions = sessionDirs(root)
-        while (sessions.size > maxSessions) {
+        while (sessions.size > maxDiskSessions) {
             val victim = sessions
                 .filter { keep.parentFile != it }
                 .minWithOrNull(compareBy(
                     { if (it.absolutePath in activeSessionDirs) 1 else 0 },
                     { session ->
-                        entryFiles(session).maxOfOrNull { it.lastModified() }
+                        entryFiles(session).maxOfOrNull { recency(it) }
                             ?: session.lastModified()
                     },
                 )) ?: break
             victim.deleteRecursively()
             sessions = sessionDirs(root)
         }
-        // Total bytes across all sessions.
+        // Total bytes across all sessions, pin files included: pins
+        // used to sit outside the bound entirely, so anchor pins
+        // could grow disk without limit and never trigger a prune.
+        // Victim order: unprotected entries, then oldest pins, then
+        // protected entries by rank — a pin re-pins current text on
+        // eviction, so it outranks only entries nobody last-used.
         while (true) {
-            val files = sessionDirs(root).flatMap { entryFiles(it) }
-            if (files.sumOf { it.length() } <= maxTotalBytes) break
-            val victim = files
+            val dirs = sessionDirs(root)
+            val files = dirs.flatMap { entryFiles(it) }
+            val pinList = dirs.flatMap { pinFiles(it) }
+            if (files.sumOf { it.length() } + pinList.sumOf { it.length() } <=
+                maxTotalBytes) break
+            val entryVictim = files
                 .filter { it.absolutePath != keep.absolutePath }
-                .minWithOrNull(compareBy({ protectionRank(it) }, { it.lastModified() }))
-                ?: break
+                .minWithOrNull(compareBy({ protectionRank(it) }, { recency(it) }))
+            val pinVictim = pinList
+                .filter { it.absolutePath != keep.absolutePath }
+                .minByOrNull { it.lastModified() }
+            val victim = when {
+                entryVictim != null && protectionRank(entryVictim) == 0 -> entryVictim
+                pinVictim != null -> pinVictim
+                // The just-written pin is keep, but a pin re-pins
+                // current text on eviction: it yields before a
+                // protected last-used entry does.
+                keep.name.startsWith("pin-") &&
+                    (entryVictim == null || protectionRank(entryVictim) > 0) -> keep
+                else -> entryVictim
+            } ?: break
             victim.delete()
         }
         sessionDirs(root).forEach { session ->
@@ -768,6 +1017,13 @@ class FrozenSystemCache(
         // diverge from the prefix the provider cached. Total bytes stay
         // capped below, so the session bound is not the storage bound.
         const val MAX_SESSIONS = 128
+        // Disk-only session bound. Total bytes (32MB) remain the
+        // storage bound; this only stops unbounded directory count.
+        // At ~100KB per last-used entry, 512 sessions' last-used
+        // bytes alone exceed the byte cap, so bytes bind first and
+        // eviction follows protection rank + serve recency instead
+        // of deleting whole session directories by count.
+        const val MAX_DISK_SESSIONS = 512
         const val MAX_ENTRIES_PER_SESSION = 8
         const val MAX_ENTRY_BYTES = 2L * 1024 * 1024
         const val MAX_TOTAL_BYTES = 32L * 1024 * 1024
@@ -777,10 +1033,11 @@ class FrozenSystemCache(
          * Bump on any change to the frozen system text or its section
          * structure. Existing sessions defer the bump and keep exact
          * bytes across update (intentional template drift; see
-         * blankVolatile); new sessions and intentional non-volatile
-         * rebuilds adopt it. A critical prompt fix must pair the
-         * bump with a non-volatile key change or explicit
-         * invalidation to reach warm chats.
+         * blankVolatile); new sessions, intentional non-volatile
+         * rebuilds, and the first turn after a compaction fold adopt
+         * it. A critical prompt fix that cannot wait for a fold must
+         * pair the bump with a non-volatile key change or explicit
+         * invalidation to reach warm chats sooner.
          */
         // 4: project prompt gains the enabled-plugin inventory section.
         const val TEMPLATE_VERSION = "4"

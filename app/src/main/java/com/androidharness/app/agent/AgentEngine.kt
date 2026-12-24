@@ -109,6 +109,9 @@ class AgentEngine(
                     ";toolSchemaPendingFoldNames=" + pending.take(8).joinToString(",")
             },
             toolFreezeSources[sessionId]?.let { "toolFreeze=$it" },
+            frozenSystemCache.lastRebuildFields(sessionId)
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { "systemKeyChanged=" + it.joinToString(",") },
         ).joinToString(";").takeIf { it.isNotBlank() },
     )
 
@@ -156,6 +159,9 @@ class AgentEngine(
 
     /** Skill fingerprint last loaded per session scope; unchanged skills load once. */
     private val sessionSkillLoads = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Manual fold committed: next turn adopts pending template/volatile. */
+    fun markFoldAdoption(sessionId: String) = frozenSystemCache.markFoldAdoption(sessionId)
 
     /** Drop the per-session prefix snapshots. Session deletion only. */
     fun invalidateFrozenSystem(sessionId: String) {
@@ -228,6 +234,7 @@ class AgentEngine(
             contextTokens = contextTokens,
             deferToolTruncation = false,
             replayEvictedKeys = replayEvicted.orEmpty(),
+            replayTruncatedKeys = CachePrefixLogger.lastTruncatedToolKeys(sessionId),
             imagePressure = config?.let {
                 ImagePressurePolicy.forRun(it, contextTokens,
                     restartReplay = replayEvicted != null)
@@ -551,7 +558,49 @@ class AgentEngine(
             var pendingPrefix = RunLoopHelpers.pendingPrefix(sessionId, requestSystemPrompt, tools,
                 workingForProvider, config, requestOptions, hygieneLabel) {
                 requestIdentity(sessionId, config, requestOptions) }
-            val prefixDiff = pendingPrefix.label
+            var prefixDiff = pendingPrefix.label
+            var pendingSchemas = round.pendingSchemaChanges
+            // Opportunistic fold adoption: pending schema changes normally
+            // wait for a compaction fold, so a long chat that never compacts
+            // accumulates them across app updates (11 seen on device). When
+            // this request's head is already cold ahead of the tool list
+            // (system changed, provider switched), adopting now is free:
+            // the cached prefix behind the system prompt is already lost.
+            // A warm restart (keepalive-covered, system unchanged) never
+            // adopts here.
+            if (pendingSchemas.isNotEmpty() && agentContextEnabled && catalogComplete &&
+                ToolSchemaSnapshotStore.headAlreadyCold(prefixDiff)) {
+                val adopted = toolSchemaSnapshots.adoptAtFold(
+                    sessionId = sessionId,
+                    chat = conversation.isChat,
+                    candidates = roundRegistry.schemas(
+                        readOnlyOnly = false,
+                        context = ToolContext(execWorkspace, sandboxOff, sessionId,
+                            configuration = projectConfig, skills = runContext.skills),
+                    ),
+                    loaded = DeferredTools.loaded(working),
+                    searchLoaded = DeferredTools.loadedFromSearch(working),
+                    deferEnabled = replySettings.deferTools,
+                    catalogComplete = catalogComplete,
+                )
+                tools = adopted.attached
+                blockedTools = RunLoopHelpers.foldBlockedTools(adopted.blockedTools, blockedTools)
+                if (replySettings.deferTools && adopted.deferralActive) {
+                    roundRegistry = roundRegistry.withExtra(listOf(
+                        com.androidharness.app.tools.ToolSearchTool(
+                            adopted.deferred,
+                            alreadyLoaded = DeferredTools.loadedWithSchema(working),
+                        )))
+                }
+                pendingSchemas = adopted.pendingSchemaChanges
+                if (pendingSchemas.isEmpty()) pendingToolSchemaChanges.remove(sessionId)
+                else pendingToolSchemaChanges[sessionId] = pendingSchemas
+                toolFreezeSources[sessionId] = adopted.freezeSource
+                pendingPrefix = RunLoopHelpers.pendingPrefix(sessionId, requestSystemPrompt, tools,
+                    workingForProvider, config, requestOptions, hygieneLabel) {
+                    requestIdentity(sessionId, config, requestOptions) }
+                prefixDiff = pendingPrefix.label
+            }
             runContext.stopRequested.get()?.let { reason ->
                 emit(AgentEvent.Notice("A plugin hook stopped the run: $reason"))
                 emit(AgentEvent.Finished())
@@ -574,7 +623,15 @@ class AgentEngine(
                 estimateAnchor = null
             }
             if (compactionStep.breakRun) break
-            if (compactionStep.compacted && agentContextEnabled && round.pendingSchemaChanges.isNotEmpty()) {
+            if (compactionStep.compacted && agentContextEnabled) {
+                // Fold adoption for the frozen system too: pending
+                // template/volatile changes adopt on the next turn,
+                // while the post-fold prefix is short, instead of
+                // piggybacking on a later incidental rebuild at full
+                // warm size. This turn keeps its pinned system bytes.
+                frozenSystemCache.markFoldAdoption(sessionId)
+            }
+            if (compactionStep.compacted && agentContextEnabled && pendingSchemas.isNotEmpty()) {
                 // Fold adoption: history just rewrote, so pending live
                 // schema changes adopt now, before the first post-fold
                 // main request, instead of busting a later warm prefix.
@@ -2133,6 +2190,11 @@ class AgentEngine(
         contextTokens = maxContextTokens,
         deferToolTruncation = deferHygiene,
         replayEvictedKeys = replayEvicted.orEmpty(),
+        // Every turn reloads history from the DB, so the truncation
+        // boundary replays on the first round of every turn, not
+        // only after a restart; later rounds hold the working copy.
+        replayTruncatedKeys = if (iterations == 1)
+            CachePrefixLogger.lastTruncatedToolKeys(sessionId) else emptySet(),
         imagePressure = ImagePressurePolicy.forRun(
             config, budgetLimit, relieveImages = relieveImages,
             restartReplay = replayEvicted != null,

@@ -22,9 +22,13 @@ import com.androidharness.app.llm.ProviderType
 import com.androidharness.app.llm.RequestOptions
 import com.androidharness.app.llm.ResponsesInputDedupe
 import com.androidharness.app.llm.StreamEvent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -753,6 +757,16 @@ internal data class KeepaliveRecord(
      * appVersionChanged=0 by construction.
      */
     val appVersionCode: Int = 0,
+    /**
+     * This chat was armed (scheduled/pinging/queued) when the current
+     * user turn cancelled keepalive. Captured at cancel time because
+     * identity diagnostics run after that cancel: without it, a cold
+     * first request after a frozen-system rebuild reads as
+     * keepalive-covered whenever any OTHER chat is armed, and a
+     * genuinely covered chat reads as uncovered. Cleared on re-arm
+     * and on any non-turn stop.
+     */
+    val coveredBeforeTurn: Boolean = false,
 ) {
     fun status(): CacheKeepaliveStatus = CacheKeepaliveStatus(
         state = state, sessionId = sessionId, model = model, pingsSent = pingsSent,
@@ -787,6 +801,7 @@ internal data class KeepaliveRecord(
         put("currentIntervalMinutes", currentIntervalMinutes)
         put("stoppedAt", stoppedAt)
         put("appVersionCode", appVersionCode)
+        put("coveredBeforeTurn", coveredBeforeTurn)
     }
     companion object {
         fun fromJson(o: org.json.JSONObject): KeepaliveRecord? {
@@ -827,10 +842,53 @@ internal data class KeepaliveRecord(
                 currentIntervalMinutes = o.optInt("currentIntervalMinutes").coerceAtLeast(0),
                 stoppedAt = o.optLong("stoppedAt"),
                 appVersionCode = o.optInt("appVersionCode").coerceAtLeast(0),
+                coveredBeforeTurn = o.optBoolean("coveredBeforeTurn"),
             )
         }
     }
 }
+
+/** Live keepalive states: armed to ping this chat's exact prefix. */
+internal fun keepaliveIsLive(state: String): Boolean =
+    state == "scheduled" || state == "pinging" || state == "queued"
+
+/**
+ * Whether THIS chat's prefix was keepalive-covered for the request
+ * being diagnosed. Live now, or armed when the current turn's cancel
+ * landed ([KeepaliveRecord.coveredBeforeTurn]). Never derived from
+ * other chats' coverage: the 2026-12-24 cold request reported
+ * keepaliveState=none with keepaliveCoveredNow=1 because a different
+ * chat was armed, which sent diagnosis after a rebuild-orphans-
+ * keepalive theory for a chat that had no record at all.
+ */
+internal fun keepaliveCoveredForTurn(record: KeepaliveRecord?): Boolean =
+    record != null && (keepaliveIsLive(record.state) || record.coveredBeforeTurn)
+
+/**
+ * Record transition for a per-session cancel. A new-user-turn cancel
+ * preserves whether the chat was armed into
+ * [KeepaliveRecord.coveredBeforeTurn] (idempotent across a repeated
+ * cancel in the same turn); every other reason clears it, so stale
+ * coverage never leaks into a later turn's diagnostics. The frozen
+ * rebuild itself is deliberately not deferred for a covered chat:
+ * volatile inputs already defer in FrozenSystemCache, and the
+ * remaining rebuild triggers are intentional (settings, pinned
+ * instructions, conversation) whose new bytes must apply; the
+ * rebuilt prefix is re-armed by scheduleAfterMainTurn.
+ */
+internal fun keepaliveAfterCancel(
+    record: KeepaliveRecord,
+    reason: String,
+    now: Long,
+): KeepaliveRecord = record.copy(
+    state = "stopped", nextPingAt = 0L, detail = reason,
+    priorDetail = keepalivePriorDetail(record, reason, now),
+    stoppedAt = if (record.state == "stopped" && record.stoppedAt > 0) {
+        record.stoppedAt
+    } else now,
+    coveredBeforeTurn = reason == "new user turn" &&
+        (keepaliveIsLive(record.state) || record.coveredBeforeTurn),
+)
 
 /**
  * Multi-chat Meta cache keepalive. The exact request prefix lives in
@@ -860,6 +918,10 @@ class CacheKeepaliveManager(
     // network or suspend call; synchronized monitors are reentrant,
     // so nested load/save/promote calls under the lock are fine.
     private val recordsLock = Any()
+    // Foreground orphan sweep (see recoverOnForeground): session
+    // existence is a suspend DB read, so it cannot run under
+    // recordsLock or on the caller's thread.
+    private val sweepScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var cachedRecordsRaw: String? = null
     private var cachedRecords: Map<String, KeepaliveRecord>? = null
     private val mutableStatus = MutableStateFlow(loadStatus())
@@ -1110,13 +1172,7 @@ class CacheKeepaliveManager(
                     record.state == "queued") {
                     logStopTelemetry(record, reason, now)
                 }
-                records[sessionId] = record.copy(
-                    state = "stopped", nextPingAt = 0L, detail = reason,
-                    priorDetail = keepalivePriorDetail(record, reason, now),
-                    stoppedAt = if (record.state == "stopped" && record.stoppedAt > 0) {
-                        record.stoppedAt
-                    } else now,
-                )
+                records[sessionId] = keepaliveAfterCancel(record, reason, now)
                 saveRecords(records)
             }
             promoteQueued()
@@ -1128,7 +1184,7 @@ class CacheKeepaliveManager(
         val records = loadRecords()
         val record = records[sessionId]
         val active = records.values.count { it.state == "scheduled" || it.state == "pinging" }
-        if (record == null) return "keepaliveState=none;keepaliveChats=$active;keepaliveCoveredNow=$active"
+        if (record == null) return "keepaliveState=none;keepaliveChats=$active;keepaliveCoveredNow=0"
         val now = System.currentTimeMillis()
         fun ageMin(at: Long): Int = if (at > 0) ((now - at).coerceAtLeast(0L) / 60_000L).toInt() else -1
         fun camel(text: String): String = keepaliveStopReasonToken(text)
@@ -1168,7 +1224,9 @@ class CacheKeepaliveManager(
             // stop for a new user turn this is 0 while pings/last hit
             // above still describe the finished idle period.
             "keepaliveChats=$active",
-            "keepaliveCoveredNow=$active",
+            // This chat only (live, or armed when this turn cancelled
+            // it); keepaliveChats above is the global armed count.
+            "keepaliveCoveredNow=${if (keepaliveCoveredForTurn(record)) 1 else 0}",
         ).joinToString(";")
     }
 
@@ -1215,7 +1273,32 @@ class CacheKeepaliveManager(
         }
         if (changed) saveRecords(recovered)
         promoteQueued()
+        purgeOrphanedRecords()
         }
+
+    /**
+     * Defense in depth for records orphaned by older builds (or a
+     * crash between chat deletion and its keepalive cancel): a record
+     * whose session no longer exists is cancelled and its stored
+     * exact prefix purged, instead of promoteQueued/recovery keeping
+     * its job armed until a ping happens to fire. Runs off-lock; the
+     * ping-time existence guard remains the backstop.
+     */
+    private fun purgeOrphanedRecords() {
+        val ids = loadRecords().keys.toList()
+        if (ids.isEmpty()) return
+        sweepScope.launch {
+            ids.forEach { sessionId ->
+                // Only a successful lookup returning null proves the
+                // chat is gone; a DB error must not cancel a live
+                // chat's coverage.
+                val lookup = runCatching { container.sessions.session(sessionId) }
+                if (lookup.isSuccess && lookup.getOrNull() == null) {
+                    cancel("session deleted", sessionId)
+                }
+            }
+        }
+    }
 
     private fun selectedSessions(records: Map<String, KeepaliveRecord>): List<String> =
         selectKeepaliveSessions(
@@ -1271,6 +1354,9 @@ class CacheKeepaliveManager(
         inputTokens: Int,
     ) = synchronized(recordsLock) {
         WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
+        // Same purge as stop(): an ineligible/gated chat keeps no
+        // stored exact prefix on disk.
+        prefixStore.delete(sessionId)
         val records = loadRecords()
         val now = System.currentTimeMillis()
         val prior = records[sessionId]
@@ -1290,6 +1376,7 @@ class CacheKeepaliveManager(
                 prior.stoppedAt
             } else now,
             appVersionCode = CachePrefixLogger.currentAppVersionCode(),
+            coveredBeforeTurn = false,
         )
         records[sessionId] = updated
         saveRecords(records)
@@ -1950,6 +2037,14 @@ class CacheKeepaliveManager(
             return
         }
         WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
+        // A stop ends this idle period's coverage, so the stored
+        // exact prefix goes with it: exact-prefix bytes must not
+        // linger on disk after any stop (gate, provider change, new
+        // turn, truncation). The next main turn re-stores a fresh
+        // prefix when it re-arms keepalive; a rearmed stale stop
+        // falls back to hash-verified reconstruction and stops
+        // safely on mismatch instead of billing a cold call.
+        prefixStore.delete(sessionId)
         existing?.let { record ->
             val now = System.currentTimeMillis()
             records[sessionId] = record.copy(
@@ -1958,6 +2053,7 @@ class CacheKeepaliveManager(
                 stoppedAt = if (record.state == "stopped" && record.stoppedAt > 0) {
                     record.stoppedAt
                 } else now,
+                coveredBeforeTurn = false,
             )
             saveRecords(records)
             logStopTelemetry(record, reason, now)

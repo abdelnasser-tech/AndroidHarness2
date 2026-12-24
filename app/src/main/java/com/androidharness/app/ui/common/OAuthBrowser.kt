@@ -14,6 +14,20 @@ import androidx.browser.customtabs.CustomTabsIntent
  * browser resolves at all the caller's runCatching shows the error inline.
  */
 fun openOAuthBrowser(context: Context, url: Uri) {
+    // Defense in depth: the authorization endpoint is server-controlled.
+    // Only https (or http to loopback for local dev servers) may be opened;
+    // intent://, file://, and other apps' deep links are refused here even
+    // if a caller forgets to validate.
+    val scheme = url.scheme?.lowercase()
+    val host = url.host?.lowercase()
+    val loopback = host == "localhost" || host?.endsWith(".localhost") == true ||
+        host?.startsWith("127.") == true || host == "::1"
+    require(scheme == "https" || (scheme == "http" && loopback)) {
+        "Refusing to open a non-https OAuth authorization URL."
+    }
+    require(url.userInfo == null && url.fragment == null) {
+        "Refusing to open an OAuth authorization URL with userinfo or a fragment."
+    }
     try {
         CustomTabsIntent.Builder().build().launchUrl(context, url)
     } catch (_: ActivityNotFoundException) {

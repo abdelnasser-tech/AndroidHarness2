@@ -70,7 +70,11 @@ internal object RunSystemPrompt {
             isChat = conversation.isChat,
             cavemanInstalled = prefixSettings.cavemanInstalled,
             cavemanIntensity = prefixSettings.cavemanIntensity.name,
-            cavemanWenyan = prefixSettings.cavemanWenyan,
+            // Wenyan is byte-neutral at OFF (no caveman block);
+            // canonicalize so toggling it cannot rebuild Code.
+            cavemanWenyan = prefixSettings.cavemanWenyan &&
+                prefixSettings.cavemanIntensity !=
+                com.androidharness.app.caveman.CavemanIntensity.OFF,
             pinnedInstructions = pinnedInstructions,
             enabledSkillNames = selectedSkillStore.enabled().map { it.name },
             skillCatalogHash = FrozenSystemCache.sha256(selectedSkillStore.catalog()),
@@ -86,7 +90,10 @@ internal object RunSystemPrompt {
                 (conversation.agent?.let { com.androidharness.app.data.ChatAgentPolicy.promptHashInput(it) } ?: "") +
                     conversation.effectiveInstructions(chatInstructions) +
                     conversation.personalizationEnabled),
-            settingsHash = FrozenSystemCache.sha256(prefixSettings.hashInput()),
+            settingsHash = FrozenSystemCache.sha256(prefixSettings.hashInput(
+                isChat = conversation.isChat,
+                componentsSwapPossible = host.registry.get("visual_guide") != null,
+            )),
             agentContextEnabled = agentContextEnabled,
             worldBookSystemHash = FrozenSystemCache.sha256(
                 worldBookPlan.frozenPrepend + "\u0000" + worldBookPlan.frozenAppend),

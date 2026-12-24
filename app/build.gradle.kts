@@ -2,6 +2,7 @@ import java.util.Properties
 import java.security.MessageDigest
 import java.util.zip.GZIPOutputStream
 import java.util.zip.GZIPInputStream
+import org.gradle.api.provider.Property
 import org.gradle.process.ExecOperations
 import javax.inject.Inject
 
@@ -29,6 +30,34 @@ val githubBuildProperties = Properties().apply {
 val githubClientId = githubBuildProperties.getProperty("GITHUB_CLIENT_ID", "")
 val distributionChannel = providers.gradleProperty("distribution").getOrElse("github")
 require(distributionChannel in setOf("github", "play")) { "distribution must be github or play" }
+// CI device tests (connectedDebugAndroidTest) run on x86_64 emulators:
+// GitHub's ubuntu runners accelerate x86_64 only, so the arm64-v8a debug
+// APK cannot install there and none of the instrumented tests run in CI.
+// -Pah2.ciTestAbi=x86_64 swaps the ABI filter for that invocation only;
+// every build without the property — release included — stays arm64-v8a.
+// Only x86_64 is accepted: it is the one non-arm64 ABI CMake builds the
+// full llama/Vulkan stack for (the 32-bit ABIs get GPU-unavailable stubs
+// PrepareGpuRuntime cannot package), and a typo must fail here instead of
+// producing a quietly wrong-ABI APK. The release-packaging refusal below
+// keeps the property from ever stamping a shippable artifact x86_64, the
+// same fail-closed shape as the release signing guard in buildTypes.
+val ciTestAbi = providers.gradleProperty("ah2.ciTestAbi").orNull
+require(ciTestAbi == null || ciTestAbi == "x86_64") {
+    "ah2.ciTestAbi must be x86_64 (the CI emulator ABI); got '$ciTestAbi'"
+}
+if (ciTestAbi != null) {
+    val packagingRelease = gradle.startParameter.taskNames.any { task ->
+        task.substringAfterLast(':') in setOf(
+            "assembleRelease", "bundleRelease", "packageRelease",
+            "installRelease", "assembleUnsignedRelease",
+        )
+    }
+    require(!packagingRelease) {
+        "ah2.ciTestAbi is for CI device-test builds only; refusing to " +
+            "package a release APK/AAB with ABI $ciTestAbi instead of arm64-v8a"
+    }
+}
+val appAbi = ciTestAbi ?: "arm64-v8a"
 require(githubClientId.matches(Regex("[A-Za-z0-9]*"))) { "Invalid GitHub OAuth Client ID" }
 val hasNdk: Boolean = run {
     val sdk = System.getenv("ANDROID_HOME")?.takeIf { it.isNotBlank() }?.let { File(it) }
@@ -63,17 +92,20 @@ android {
         applicationId = "com.androidharness.app2"
         minSdk = 26
         targetSdk = 36
-        versionCode = 121
-        versionName = "4.1-81"
+        versionCode = 123
+        versionName = "4.1-83"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         buildConfigField("boolean", "PLAY_DISTRIBUTION", (distributionChannel == "play").toString())
         // arm64-v8a only per user decision Dec 19, 2026 (Galaxy S25
         // Ultra): smaller APK, native build one ABI instead of four.
+        // appAbi is arm64-v8a unless -Pah2.ciTestAbi=x86_64 swaps it
+        // for a CI emulator device-test build (see ciTestAbi above);
+        // release packaging refuses the property outright.
         // Unconditional, not inside hasNdk, so dependency AAR native
         // libs are filtered too even on NDK-less tooling runs. No
         // splits block: a single-ABI APK needs no ABI split, and
         // bundle language split stays disabled above.
-        ndk { abiFilters += listOf("arm64-v8a") }
+        ndk { abiFilters += listOf(appAbi) }
         if (hasNdk) {
             externalNativeBuild {
                 cmake {
@@ -97,6 +129,13 @@ android {
     }
 
     testOptions {
+        // Instrumented tests drive real activities through the
+        // accessibility tree and poll with deadlines; the app is
+        // animation-heavy, so on an emulator every tap would race a
+        // fade. AGP zeroes the window/transition/animator scales on
+        // the device for connected tests and restores them after.
+        // No effect on unit tests or the shipped APK.
+        animationsDisabled = true
         unitTests {
             // JVM unit tests run against the Android stub jar, where
             // android.util.Log and friends throw "not mocked" instead of
@@ -268,13 +307,13 @@ configurations.configureEach {
 
 dependencies {
     implementation(libs.backdrop)
-    if (distributionChannel == "play") implementation("com.google.android.play:feature-delivery:2.1.0")
+    if (distributionChannel == "play") implementation(libs.play.feature.delivery)
     constraints {
         // dev.cel asks for Guava 33.6 and room-compiler for 33.2.1. 33.7.2 is
         // the first release that stops sizing collection arrays from the
         // declared element count during deserialization (CVE-2026-102554).
-        implementation("com.google.guava:guava:33.7.2-jre")
-        ksp("com.google.guava:guava:33.7.2-jre")
+        implementation(libs.guava)
+        ksp(libs.guava)
     }
     ksp(libs.room.compiler)
 
@@ -283,7 +322,7 @@ dependencies {
     implementation(libs.compose.ui.graphics)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.compose.material3)
-    implementation("com.materialkolor:material-kolor:5.0.1")
+    implementation(libs.material.kolor)
     implementation(libs.compose.material.icons.extended)
     debugImplementation(libs.compose.ui.tooling)
 
@@ -307,28 +346,28 @@ dependencies {
     implementation(libs.security.crypto)
     implementation(libs.biometric)
     implementation(libs.fragment.ktx)
-    implementation("androidx.appcompat:appcompat:1.6.1")
+    implementation(libs.appcompat)
 
-    implementation("com.github.mwiede:jsch:2.28.7")
+    implementation(libs.jsch)
     // Ed25519 SSH keys on Android versions without a matching platform provider.
-    implementation("org.bouncycastle:bcprov-jdk18on:1.85")
-    implementation("org.conscrypt:conscrypt-android:2.8.0")
+    implementation(libs.bouncycastle.bcprov)
+    implementation(libs.conscrypt.android)
     // Self-signed certificates for the local ADB key used by wireless pairing.
-    implementation("org.bouncycastle:bcpkix-jdk18on:1.85")
+    implementation(libs.bouncycastle.bcpkix)
     // SPAKE2 for Android 11+ wireless debugging pairing, compiled into libadb.so.
-    implementation("io.github.vvb2060.ndk:boringssl:20250114")
+    implementation(libs.boringssl)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
-    implementation("androidx.javascriptengine:javascriptengine:1.1.0")
+    implementation(libs.javascriptengine)
     // CEL compiles and checks optional per-model reasoning request mappings on device.
-    implementation("dev.cel:cel:0.14.0")
+    implementation(libs.cel)
     implementation(libs.coroutines.android)
     implementation(libs.commons.compress)
     implementation(libs.commons.net)
     implementation(libs.xz)
-    implementation("com.github.topjohnwu.libsu:core:6.0.0")
-    implementation("com.github.topjohnwu.libsu:service:6.0.0")
-    implementation("io.github.iamr0s:Dhizuku-API:2.6.0")
+    implementation(libs.libsu.core)
+    implementation(libs.libsu.service)
+    implementation(libs.dhizuku.api)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
     // In-app code editor (gutter, undo/redo, search engine) for the file manager.
@@ -345,6 +384,7 @@ dependencies {
 // The hash is bundled in the base app, so neither a changed release manifest nor
 // a replaced download can authorize different executable code.
 abstract class PrepareGpuRuntime @Inject constructor(private val execOps: ExecOperations) : DefaultTask() {
+    @get:Input abstract val gpuAbi: Property<String>
     @get:InputDirectory abstract val nativeDirectory: DirectoryProperty
     @get:Optional @get:InputDirectory abstract val externalPackages: DirectoryProperty
     @get:InputFile abstract val stripTool: RegularFileProperty
@@ -354,11 +394,13 @@ abstract class PrepareGpuRuntime @Inject constructor(private val execOps: ExecOp
 
     @TaskAction fun prepare() {
         listOf(assetDirectory, packageDirectory, featureDirectory).forEach { it.get().asFile.deleteRecursively(); it.get().asFile.mkdirs() }
-        // arm64-v8a only: the armeabi-v7a/x86 GPU-unavailable stubs and
-        // the x86_64 Vulkan backend are never built (abiFilters above),
-        // so copying them here would fail assemble. CMake already gates
-        // Vulkan to arm64-v8a/x86_64 and the stub to the other ABIs.
-        for (abi in listOf("arm64-v8a")) {
+        // Exactly the one ABI abiFilters built: arm64-v8a normally,
+        // x86_64 under -Pah2.ciTestAbi for CI emulator device tests.
+        // The armeabi-v7a/x86 GPU-unavailable stubs are never built,
+        // so copying them here would fail assemble. CMake gates the
+        // Vulkan backend to arm64-v8a/x86_64 and the stub to the
+        // other ABIs, so libggml-vulkan.so exists for either value.
+        for (abi in listOf(gpuAbi.get())) {
             val source = nativeDirectory.file("$abi/libggml-vulkan.so").get().asFile
             val library = featureDirectory.file("$abi/libggml-vulkan.so").get().asFile
             library.parentFile.mkdirs()
@@ -393,6 +435,7 @@ if (hasNdk) androidComponents.onVariants { variant ->
     val sdk = githubBuildProperties.getProperty("sdk.dir") ?: System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
     val strip = fileTree("$sdk/ndk/$pinnedNdk/toolchains/llvm/prebuilt") { include("*/bin/llvm-strip", "*/bin/llvm-strip.exe") }.singleFile
     val prepare = tasks.register<PrepareGpuRuntime>("prepareGpuRuntime$capital") {
+        gpuAbi.set(appAbi)
         dependsOn(tasks.matching { it.name == "externalNativeBuild$capital" })
         nativeDirectory.set(layout.buildDirectory.dir("generated/gpuNative/${if (variant.buildType == "debug") "Debug" else "RelWithDebInfo"}"))
         providers.gradleProperty("gpuRuntimePackages").orNull?.let { externalPackages.set(file(it)) }
