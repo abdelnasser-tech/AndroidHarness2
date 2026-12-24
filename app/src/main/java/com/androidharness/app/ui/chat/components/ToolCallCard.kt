@@ -193,10 +193,10 @@ internal fun ToolCallCard(
                 }
             }
             command != null -> CodePanel(command, label = call.name, prompt = "$")
-            else -> CodePanel(pretty, label = call.name)
+            else -> CodePanel(pretty, label = call.name, copyText = currentDetails?.arguments ?: call.argumentsJson)
         }
         result?.let {
-            if (call.name in listOf("grep", "search_files", "web_search")) {
+            if (!it.isError && call.name in listOf("grep", "search_files", "web_search")) {
                 Surface(color = scheme.surfaceContainerLowest, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Box(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                         ClickableOutput(it.text.take(4000), onOpenFile)
@@ -207,6 +207,9 @@ internal fun ToolCallCard(
                     it.text.take(4000).ifBlank { "∅" },
                     label = uiContext.getString(if (it.isError) R.string.ui_failed_64 else R.string.ui_output_1407),
                     tone = if (it.isError) WorkState.Failed else null,
+                    // Display truncates at 4000 chars; copy is the full result.
+                    copyText = it.text,
+                    copyContentDescription = uiContext.getString(R.string.copy_tool_output),
                 )
             }
         }

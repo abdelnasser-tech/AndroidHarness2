@@ -52,6 +52,7 @@ import com.androidharness.app.github.buildPullRequestBody
 import com.androidharness.app.github.suggestPullRequestTitle
 import com.androidharness.app.tools.parsePullRequestResult
 import com.androidharness.app.ui.chat.components.MonoBlock
+import com.androidharness.app.ui.chat.components.WorkState
 import com.androidharness.app.ui.common.CatalogLoadingIndicator
 import com.androidharness.app.ui.common.ToolCallProgress
 import com.androidharness.app.ui.theme.HarnessMono
@@ -182,7 +183,16 @@ internal fun PullRequestToolCard(call: ToolCallData, result: ChatMessage?, runni
                     args?.get("summary")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall)
                     }
-                    result?.let { MonoBlock(it.text.take(4000)) }
+                    result?.let {
+                        val uiContext = androidx.compose.ui.platform.LocalContext.current
+                        MonoBlock(
+                            it.text.take(4000),
+                            copyText = it.text,
+                            label = if (it.isError) uiContext.getString(R.string.ui_failed_64) else null,
+                            tone = if (it.isError) WorkState.Failed else null,
+                            copyContentDescription = uiContext.getString(R.string.copy_tool_output),
+                        )
+                    }
                 }
             }
         }

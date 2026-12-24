@@ -41,6 +41,7 @@ import com.androidharness.app.core.ToolCallData
 import com.androidharness.app.browser.BrowserToolActivity
 import com.androidharness.app.ui.chat.components.WebPreviewSheet
 import com.androidharness.app.ui.chat.components.MonoBlock
+import com.androidharness.app.ui.chat.components.WorkState
 import com.androidharness.app.ui.chat.components.ThinkingBlock
 import com.androidharness.app.ui.chat.components.ToolCallCard
 import com.androidharness.app.ui.chat.components.UserBubble
@@ -257,7 +258,15 @@ fun SubagentScreen(
             }
 
             if (result?.isError == true) {
-                item(key = "error-result") { MonoBlock(result!!.text.take(4000)) }
+                item(key = "error-result") {
+                    MonoBlock(
+                        result!!.text.take(4000),
+                        copyText = result!!.text,
+                        label = uiContext.getString(R.string.ui_failed_64),
+                        tone = WorkState.Failed,
+                        copyContentDescription = uiContext.getString(R.string.copy_tool_output),
+                    )
+                }
             }
 
             if (!running && result == null && innerTurns.isEmpty()) {

@@ -207,13 +207,19 @@ internal fun SubagentDetailBody(
         )
         MarkdownText(invocation)
     } else {
-        MonoBlock(prettyArgs(call.argumentsJson))
+        MonoBlock(prettyArgs(call.argumentsJson), copyText = call.argumentsJson)
     }
     result?.let {
         Spacer(Modifier.height(8.dp))
         if (it.isError) {
             // Failure notes / budget messages keep the terminal look.
-            MonoBlock(it.text.take(4000))
+            MonoBlock(
+                it.text.take(4000),
+                copyText = it.text,
+                label = uiContext.getString(com.androidharness.app.R.string.ui_failed_64),
+                tone = WorkState.Failed,
+                copyContentDescription = uiContext.getString(com.androidharness.app.R.string.copy_tool_output),
+            )
         } else {
             Text(
                 uiContext.getString(R.string.ui_result_last2),
