@@ -56,7 +56,7 @@ internal object SearchRetryRule {
             explicit[id]?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() } ?: derived
         return Formulations(
             tavily = pick("tavily", natural),
-            langsearch = pick("langsearch", keywords(natural)),
+            langsearch = pick("langsearch", expand(natural)),
             marginalia = pick("marginalia", simplest(natural)),
         )
     }
@@ -77,6 +77,9 @@ internal object SearchRetryRule {
         tokenRegex.findAll(query.lowercase(Locale.ROOT)).map { it.value }
             .filter { it !in filler && (it.length >= 2 || it.any { c -> c.isDigit() }) }
             .distinct().toList()
+
+    /** Deterministic expansion: content keywords, no model call. */
+    fun expand(query: String): String = keywords(query)
 
     fun keywords(query: String): String =
         keywordTokens(query).take(8).joinToString(" ").ifEmpty { query.trim() }
@@ -157,16 +160,24 @@ internal data class RuleOutcome(val slots: List<RuleSlotResult>) {
 
     /** Distinct results interleaved by rank across slots, for budgets and page reads. */
     fun merged(): List<WebSearchResult> {
-        val seen = HashSet<String>()
-        val out = ArrayList<WebSearchResult>()
-        val lists = slots.map { it.results }
-        for (rank in 0 until (lists.maxOfOrNull { it.size } ?: 0)) {
-            for (list in lists) {
-                val item = list.getOrNull(rank) ?: continue
-                if (seen.add(canonicalResultUrl(item.url))) out += item
+        // Local RRF fusion across providers plus BM25-style term
+        // overlap against slot queries: cross-engine agreement and
+        // on-topic text outrank a single provider's top hit.
+        val scores = LinkedHashMap<String, Pair<WebSearchResult, Double>>()
+        for (slot in slots) {
+            val wanted = SearchRetryRule.significantTokens(slot.query)
+            slot.results.forEachIndexed { rank, item ->
+                val key = canonicalResultUrl(item.url)
+                val have = SearchRetryRule.significantTokens(
+                    "${item.title} ${item.snippet} ${item.url}")
+                val overlap = if (wanted.isEmpty()) 0.0
+                    else wanted.count { it in have }.toDouble() / wanted.size
+                val score = 1.0 / (60 + rank + 1) + overlap * 0.01
+                val prev = scores[key]
+                scores[key] = item to ((prev?.second ?: 0.0) + score)
             }
         }
-        return out
+        return scores.values.sortedByDescending { it.second }.map { it.first }
     }
 
     /**
