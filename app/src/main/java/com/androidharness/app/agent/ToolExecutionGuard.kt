@@ -25,6 +25,14 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
+ * Every tool result crosses this before it can reach the model, the chat DB
+ * or the screen. Single canonical copy: the guard's execution paths and the
+ * engine's environment-repair re-run both redact through here.
+ */
+internal fun ToolResult.redacted(): ToolResult =
+    copy(output = com.androidharness.app.tools.SecretRedactor.redact(output))
+
+/**
  * Tool execution guard cluster extracted verbatim from AgentEngine
  * (god-object slice): the deterministic-failure / read-dedupe / skill-load
  * guard and the permission wrapper (plugin hooks, recovery ledger, result
@@ -262,10 +270,6 @@ internal object ToolExecutionGuard {
         ) -> ToolResult,
     )
 
-    /** Every tool result crosses this before it can reach the model. */
-    private fun ToolResult.redacted(): ToolResult =
-        copy(output = com.androidharness.app.tools.SecretRedactor.redact(output))
-
     suspend fun performWithPermission(
         host: PerformHost,
         call: ToolCallData,
@@ -428,7 +432,7 @@ internal object ToolExecutionGuard {
                 // Models often bake the choices into the question as a markdown
                 // bullet list and leave `options` empty, pull them out so the
                 // user gets tappable rows instead of a wall of text.
-                val (cleanQuestion, extracted) = extractOptionsFromQuestion(rawQuestion)
+                val (cleanQuestion, extracted) = EstimateHelpers.extractOptionsFromQuestion(rawQuestion)
                 if (extracted.isNotEmpty()) {
                     questionText = cleanQuestion
                     options = extracted
@@ -924,27 +928,4 @@ internal object ToolExecutionGuard {
             append("\nNote: Installing packages downloads data and modifies your Linux environment.")
         }.trim()
     }.getOrNull()
-
-
-    private val OPTION_BULLET = Regex("""^\s*(?:[-*•‣–]|\d{1,2}[.)])\s+(.+)$""")
-
-    /**
-     * Splits a trailing markdown bullet/numbered list off the question text:
-     * returns the trimmed question and the extracted option labels. Only
-     * fires when at least two consecutive trailing lines are bullets.
-     */
-    private fun extractOptionsFromQuestion(question: String): Pair<String, List<String>> {
-        val lines = question.trimEnd().lines()
-        val opts = ArrayList<String>()
-        var i = lines.lastIndex
-        while (i >= 0) {
-            val match = OPTION_BULLET.matchEntire(lines[i]) ?: break
-            val text = match.groupValues[1].trim()
-            if (text.isEmpty()) break
-            opts.add(0, text)
-            i--
-        }
-        if (opts.size < 2) return question to emptyList()
-        return lines.take(i + 1).joinToString("\n").trimEnd() to opts.take(8)
-    }
 }

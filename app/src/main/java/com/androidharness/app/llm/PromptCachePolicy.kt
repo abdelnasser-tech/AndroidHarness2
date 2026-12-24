@@ -1081,9 +1081,7 @@ internal class CacheFieldFallbackProvider(private val delegate: LlmProvider) : L
                     // A failure can arrive wrapped in a Batch; unwrap it so
                     // the strip decision sees it instead of treating the
                     // attempt as a success.
-                    fun flatten(value: StreamEvent): List<StreamEvent> =
-                        if (value is StreamEvent.Batch) value.events.flatMap(::flatten) else listOf(value)
-                    val flat = flatten(event)
+                    val flat = event.flattened()
                     val wrappedFailure = flat.filterIsInstance<StreamEvent.Failure>().firstOrNull()
                     if (wrappedFailure != null) {
                         failure = wrappedFailure

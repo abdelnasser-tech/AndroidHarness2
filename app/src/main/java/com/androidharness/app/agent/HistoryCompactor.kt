@@ -445,8 +445,7 @@ internal object HistoryCompactor {
                 streamFor = {
                     provider.streamChat(cfg, apiKey, req.systemPrompt, req.messages, req.tools, requestOptions)
                         .transform { batch ->
-                            fun flatten(e: StreamEvent): List<StreamEvent> = if (e is StreamEvent.Batch) e.events.flatMap(::flatten) else listOf(e)
-                            for (e in flatten(batch)) { if (e is StreamEvent.Failure) failureCode = e.code; emit(e) }
+                            for (e in batch.flattened()) { if (e is StreamEvent.Failure) failureCode = e.code; emit(e) }
                         }
                 },
                 onAttemptStart = {

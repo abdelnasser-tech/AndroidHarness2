@@ -53,10 +53,6 @@ internal object SideQuestionRunner {
         val emptyAnswerReason: (String, String?, String?, Int?) -> String?,
     )
 
-    /** Every tool result crosses this before it can reach the model. */
-    private fun ToolResult.redacted(): ToolResult =
-        copy(output = com.androidharness.app.tools.SecretRedactor.redact(output))
-
     /**
      * Answers a side question on [context] without touching the chat. The
      * request reuses the main loop's system prompt, tool schemas, messages and

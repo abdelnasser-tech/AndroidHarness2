@@ -6,6 +6,7 @@ import com.androidharness.app.llm.LlmProvider
 import com.androidharness.app.llm.ProviderConfig
 import com.androidharness.app.llm.RequestOptions
 import com.androidharness.app.llm.StreamEvent
+import com.androidharness.app.llm.flattened
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.withContext
@@ -106,11 +107,7 @@ object PromptImprover {
             streamFor = {
                 provider.streamChat(cfg, apiKey, system,
                     listOf(ChatMessage(role = Role.USER, text = draft)), emptyList(), options)
-                    .transform { batch ->
-                        fun flatten(e: StreamEvent): List<StreamEvent> =
-                            if (e is StreamEvent.Batch) e.events.flatMap(::flatten) else listOf(e)
-                        flatten(batch).forEach { emit(it) }
-                    }
+                    .transform { batch -> batch.flattened().forEach { emit(it) } }
             },
             onAttemptStart = { text.clear(); finishReason = null; done = false },
             hasOutput = { text.isNotEmpty() },

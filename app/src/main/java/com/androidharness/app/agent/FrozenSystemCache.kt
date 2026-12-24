@@ -250,7 +250,7 @@ class FrozenSystemCache(
                     val byKey = entries.getOrPut(sessionId) { LinkedHashMap() }
                     byKey[key]?.let { return it }
                     byKey[key] = fromDisk
-                    trimMemory(byKey)
+                    trimToSessionCap(byKey)
                     pinned[sessionId] = Pinned(inputs, fromDisk, key)
                 }
                 return fromDisk
@@ -267,7 +267,7 @@ class FrozenSystemCache(
             val byKey = entries.getOrPut(sessionId) { LinkedHashMap() }
             byKey[key]?.let { return@synchronized it }
             byKey[key] = text
-            trimMemory(byKey)
+            trimToSessionCap(byKey)
             text
         } ?: return text.also { synchronized(lock) { pinned[sessionId] = Pinned(inputs, it, key) } }
         if (winner === text && dir != null) {
@@ -396,7 +396,7 @@ class FrozenSystemCache(
                     val byKey = pins.getOrPut(sessionId) { LinkedHashMap() }
                     byKey[key]?.let { return it }
                     byKey[key] = fromDisk
-                    trimPins(byKey)
+                    trimToSessionCap(byKey)
                 }
                 return fromDisk
             }
@@ -405,7 +405,7 @@ class FrozenSystemCache(
             val byKey = pins.getOrPut(sessionId) { LinkedHashMap() }
             byKey[key]?.let { return@synchronized it }
             byKey[key] = text
-            trimPins(byKey)
+            trimToSessionCap(byKey)
             text
         }
         if (winner === text && root != null &&
@@ -439,13 +439,7 @@ class FrozenSystemCache(
         return winner
     }
 
-    private fun trimPins(byKey: LinkedHashMap<String, String>) {
-        while (byKey.size > maxEntriesPerSession) {
-            byKey.remove(byKey.keys.first())
-        }
-    }
-
-    private fun trimMemory(byKey: LinkedHashMap<String, String>) {
+    private fun trimToSessionCap(byKey: LinkedHashMap<String, String>) {
         while (byKey.size > maxEntriesPerSession) {
             byKey.remove(byKey.keys.first())
         }
