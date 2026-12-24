@@ -15,9 +15,7 @@ import com.androidharness.app.data.KeyStoreManager
 import com.androidharness.app.data.ProviderRepository
 import com.androidharness.app.data.SessionRepository
 import com.androidharness.app.data.SettingsRepository
-import com.androidharness.app.llm.ProviderFactory
 import com.androidharness.app.workspace.WorkspaceManager
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
@@ -140,15 +138,7 @@ class AppContainer(val appContext: Context) {
     val pendingSettingsScroll get() = pendingNav.pendingSettingsScroll
 
     val keys = KeyStoreManager(appContext)
-    init {
-        com.androidharness.app.llm.ProviderNetwork.settings = keys::providerProxy
-        // Stable per-install Meta safety_identifier, installed before any
-        // provider can run. A keystore failure must not crash startup; the
-        // policy fallback covers that process and the next launch retries.
-        runCatching {
-            com.androidharness.app.llm.PromptCachePolicy.installSafetySecret(keys.safetyInstallSecret())
-        }
-    }
+    init { installKeysAndSafetySecret() }
     val settings = SettingsRepository(appContext)
 
     /** Durable request log; opened lazily so a user who never enables it pays nothing. */
@@ -259,15 +249,7 @@ class AppContainer(val appContext: Context) {
         })
     val providers: ProviderRepository = ProviderRepository(appContext, keys, localModels, chatGpt, settings)
 
-    init {
-        com.androidharness.app.llm.RotatingKeyProvider.pools = providers::controls
-        ProviderFactory.chatGptProvider = com.androidharness.app.chatgpt.ChatGptProvider(chatGpt::accessToken,
-            modelEntry = { id, model -> chatGpt.state.value.accounts.firstOrNull { it.providerId == id }?.models?.firstOrNull { it.id == model } })
-        com.androidharness.app.llm.ModelCatalog.chatGptModels = { chatGpt.refreshModels(it) }
-        ProviderFactory.localProvider = com.androidharness.app.local.LocalModelProvider(localModels) {
-            settings.settings.first().localModelAgentContext
-        }
-    }
+    init { installProviderStatics() }
     val screenshotPolicy = com.androidharness.app.data.ScreenshotPolicy()
 
     /** Delegates to [buildAppDatabase]; see AppDatabaseBuilder.kt. */
@@ -309,30 +291,9 @@ class AppContainer(val appContext: Context) {
     val codeGraph = com.androidharness.app.data.env.CodeGraphManager(linuxEnv, shellRouter)
     val jadx = com.androidharness.app.data.env.JadxManager(linuxEnv)
     val jadxMcpEnabled = AtomicBoolean(false)
-    private val deployScope = BackgroundWork.ioScope("deploy")
+    internal val deployScope = BackgroundWork.ioScope("deploy")
 
-    init {
-        // Package-set changes must invalidate the deployed-copy cache, or the
-        // privileged tier keeps serving the old toolchain until a restart.
-        // The new package set is also re-staged and deployed right away, in the
-        // background, so the work overlaps the model's next turn instead of
-        // stalling the first privileged shell command after an install.
-        linuxEnv.deployStateListener = {
-            shizuku.invalidateDeployState()
-            if (shizuku.state.value == com.androidharness.app.data.env.ShizukuState.GRANTED &&
-                shizuku.serviceState.value.isReady
-            ) {
-                deployScope.launch {
-                    runCatching { linuxEnv.ensureShellDeploy(shizuku) }
-                        .onFailure {
-                            if (it is CancellationException) throw it
-                            android.util.Log.e("HarnessApp", "background shell-tier deploy failed", it)
-                            BackgroundWork.record("deploy", it)
-                        }
-                }
-            }
-        }
-    }
+    init { installDeployListener() }
 
     val updates = com.androidharness.app.data.update.UpdateManager(appContext, deviceAccess)
     internal val sync by lazy { com.androidharness.app.data.transfer.SyncManager(keys, sshConnections) { fs, action ->
