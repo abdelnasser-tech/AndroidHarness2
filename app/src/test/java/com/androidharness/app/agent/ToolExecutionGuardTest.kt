@@ -24,7 +24,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * (executeWithFailureGuard / executeWithPermission): deterministic-failure
  * loop blocking, read dedupe with mutating-call invalidation, and the
  * permission wrapper's perform callback + commit event. Approval itself
- * stays in AgentEngine.performWithPermission behind the callback.
+ * lives in ToolExecutionGuard.performWithPermission behind the
+ * PerformHost seam (see PerformWithPermissionExtractionTest).
  */
 class ToolExecutionGuardTest {
 
