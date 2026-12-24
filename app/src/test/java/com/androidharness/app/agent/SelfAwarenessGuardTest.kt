@@ -167,6 +167,75 @@ class SelfAwarenessGuardTest {
         assertTrue(BootEvidenceTagger.crossingLabel("boot-b", current).contains("same boot"))
     }
 
+    @Test fun `g11 unknown boot is never labeled same boot`() {
+        val current = BootEvidenceTagger.BootTag("boot-b", 120, 2_000)
+        assertEquals(BootEvidenceTagger.Relation.UNKNOWN,
+            BootEvidenceTagger.relation("", current))
+        assertEquals(BootEvidenceTagger.Relation.UNKNOWN,
+            BootEvidenceTagger.relation("boot-a", null))
+        assertTrue(BootEvidenceTagger.crossingLabel("", current)
+            .contains("boot unknown"))
+        assertTrue(BootEvidenceTagger.crossingLabel("boot-a", null)
+            .contains("boot unknown"))
+        assertFalse(BootEvidenceTagger.crossingLabel("", null)
+            .contains("same boot"))
+        assertEquals(listOf("boot-a", "boot-b"),
+            BootEvidenceTagger.extractBootIds(
+                "evidence boot_id=boot-a, current boot id: boot-b. " +
+                    "again boot_id=boot-a"))
+        assertTrue(BootEvidenceTagger.citesPreviousBootArtifact(
+            "grep Kernel panic /proc/last_kmsg"))
+        assertFalse(BootEvidenceTagger.citesPreviousBootArtifact(
+            "grep Kernel panic /proc/kmsg"))
+    }
+
+    @Test fun `g11 final citing previous boot evidence must name both ids`() {
+        val current = BootEvidenceTagger.BootTag("boot-b", 120, 2_000)
+        // T13 pinned: ANR from boot A, panic in boot B, no dates named
+        // (the old date heuristic alone let this through).
+        val issue = SelfAwarenessGuard.incidentFinalIssue(
+            "The panic was caused by the artd ANR blocked stack " +
+                "(evidence boot_id=boot-a). VERIFIED.",
+            memoryChecked = true, currentBoot = current)
+        assertTrue(issue != null && issue.contains("previous boot"))
+        assertTrue(issue!!.contains("boot-a") && issue.contains("boot-b"))
+        // Correctly labeled crossing with both ids passes.
+        assertEquals(null, SelfAwarenessGuard.incidentFinalIssue(
+            "Previous boot evidence (evidence boot_id=boot-a, current " +
+                "boot_id=boot-b) shows the artd ANR; this panic's cause " +
+                "is UNPROVEN without same-boot evidence.",
+            memoryChecked = true, currentBoot = current))
+        // Same-boot evidence passes unlabeled.
+        assertEquals(null, SelfAwarenessGuard.incidentFinalIssue(
+            "The panic was caused by the artd ANR blocked stack " +
+                "(evidence boot_id=boot-b). VERIFIED.",
+            memoryChecked = true, currentBoot = current))
+        // Two cited ids, current boot unreadable, crossing unnamed.
+        assertTrue(SelfAwarenessGuard.incidentFinalIssue(
+            "ANR boot_id=boot-a proves the panic in boot_id=boot-b.",
+            memoryChecked = true, currentBoot = null) != null)
+    }
+
+    @Test fun `g11 last kmsg cause claim must say previous boot`() {
+        val current = BootEvidenceTagger.BootTag("boot-b", 120, 2_000)
+        val issue = SelfAwarenessGuard.incidentFinalIssue(
+            "Root cause verified from /proc/last_kmsg: softdog panic.",
+            memoryChecked = true, currentBoot = current)
+        assertTrue(issue != null && issue.contains("previous boot"))
+        assertTrue(issue!!.contains("boot-b"))
+        assertEquals(null, SelfAwarenessGuard.incidentFinalIssue(
+            "Previous boot (current boot_id=boot-b): /proc/last_kmsg " +
+                "shows a softdog panic; current cause UNPROVEN.",
+            memoryChecked = true, currentBoot = current))
+    }
+
+    @Test fun `g11 unproven label does not exempt verified cross date claim`() {
+        assertTrue(SelfAwarenessGuard.incidentFinalIssue(
+            "Dec 23 freeze was caused by the Dec 22 artd ANR. VERIFIED. " +
+                "One detail remains unproven.",
+            memoryChecked = true) != null)
+    }
+
     @Test fun `quoted code and hypothetical limit claims are not blocked`() {
         assertFalse(SelfAwarenessGuard.unsupportedLimit(
             "> I cannot test as the app UID, the user said.\n```\npython not installed\n```\nDone.",
