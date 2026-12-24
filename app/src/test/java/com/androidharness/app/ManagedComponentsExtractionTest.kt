@@ -22,7 +22,9 @@ class ManagedComponentsExtractionTest {
         val app = source("HarnessApp.kt")
         assertTrue(app.contains(
             "internal fun managedComponentUpdates() = managedComponents.updates()"))
-        assertTrue(app.contains("managedComponents.lines(app, pluginRecords)"))
+        // The lines call site moved with capabilitySnapshot in slice 2.
+        assertTrue(source("CapabilitySnapshotBuilder.kt")
+            .contains("managedComponents().lines(app, pluginRecords)"))
         // onForeground + delayed start pass + delegate definition.
         assertEquals(3, Regex("managedComponentUpdates\\(\\)").findAll(app).count())
         assertFalse(app.contains("managed_updates"))
