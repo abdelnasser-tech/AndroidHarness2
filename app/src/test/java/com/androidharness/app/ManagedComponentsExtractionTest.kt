@@ -25,8 +25,10 @@ class ManagedComponentsExtractionTest {
         // The lines call site moved with capabilitySnapshot in slice 2.
         assertTrue(source("CapabilitySnapshotBuilder.kt")
             .contains("managedComponents().lines(app, pluginRecords)"))
-        // onForeground + delayed start pass + delegate definition.
-        assertEquals(3, Regex("managedComponentUpdates\\(\\)").findAll(app).count())
+        // Delayed start pass + delegate definition; the onForeground
+        // call site moved to ForegroundTriggers.kt in the audit slice.
+        assertEquals(2, Regex("managedComponentUpdates\\(\\)").findAll(app).count())
+        assertTrue(source("ForegroundTriggers.kt").contains("managedComponentUpdates()"))
         assertFalse(app.contains("managed_updates"))
         assertFalse(app.contains("codeGraphCheck"))
     }

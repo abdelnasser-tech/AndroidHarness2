@@ -221,7 +221,7 @@ class AppContainer(val appContext: Context) {
     }
     val configuration = com.androidharness.app.config.HarnessConfigRepository(appContext, keys, pluginManager, configurationRevision)
     val pluginHooks = com.androidharness.app.config.PluginHooks(appContext) { linuxEnv.shellProcessBuilder(it) }
-    private val lastForegroundPluginCheck = java.util.concurrent.atomic.AtomicLong(0)
+    internal val lastForegroundPluginCheck = java.util.concurrent.atomic.AtomicLong(0)
     private val managedComponents by lazy {
         ManagedComponents(
             appContext = appContext,
@@ -263,26 +263,8 @@ class AppContainer(val appContext: Context) {
         )
     }
 
-    /** Resume trigger for automatic updates, throttled so activity churn cannot hammer sources. */
-    fun onForeground() {
-        // 9Router throttles itself and defers while a run is using it.
-        runCatching { nineRouter.onForeground() }
-        runCatching { cacheKeepalive.recoverOnForeground() }
-        runCatching { dailyBackup.migrateOnForeground() }
-        managedComponentUpdates()
-        val now = System.currentTimeMillis()
-        val policy = com.androidharness.app.plugins.PluginAutoUpdatePolicy
-        // Read once: the due check and the CAS must agree on the same
-        // previous value, or a racing foreground call can slip through.
-        val lastCheck = lastForegroundPluginCheck.get()
-        if (!policy.foregroundDue(lastCheck, now)) return
-        if (!lastForegroundPluginCheck.compareAndSet(lastCheck, now)) return
-        ioScope.launch {
-            runCatching { pluginManager.autoUpdate(every = policy.FOREGROUND_INTERVAL_MS) }.getOrNull()
-                ?.failures?.takeIf { it.isNotEmpty() }
-                ?.let { com.androidharness.app.plugins.PluginAutoUpdateWorker.notifyFailure(appContext, it) }
-        }
-    }
+    /** Delegates to [handleForeground] in ForegroundTriggers.kt. */
+    fun onForeground() = handleForeground()
 
     /** Delegates to [ManagedComponents.updates]; see there for policy. */
     internal fun managedComponentUpdates() = managedComponents.updates()
