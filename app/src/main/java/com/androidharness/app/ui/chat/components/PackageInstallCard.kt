@@ -36,6 +36,7 @@ internal fun PackageInstallCard(call: ToolCallData, result: ChatMessage?, runnin
         packageInstallPresentation(call, result, running, awaitingApproval, progress)
     }
     val scheme = MaterialTheme.colorScheme
+    val uiContext = androidx.compose.ui.platform.LocalContext.current
     val active = running && result == null && !awaitingApproval
     Surface(onClick = { expanded = !expanded }, shape = MaterialTheme.shapes.large,
         color = scheme.surfaceContainerLow, border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = .5f)),
@@ -81,7 +82,15 @@ internal fun PackageInstallCard(call: ToolCallData, result: ChatMessage?, runnin
                         Text("Packages · ${it.packages.joinToString(", ")}", style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant)
                     }
-                    result?.let { MonoBlock(it.text.take(4000)) }
+                    result?.let {
+                        MonoBlock(
+                            it.text.take(4000),
+                            copyText = it.text,
+                            label = if (it.isError) uiContext.getString(com.androidharness.app.R.string.ui_failed_64) else null,
+                            tone = if (it.isError) WorkState.Failed else null,
+                            copyContentDescription = uiContext.getString(com.androidharness.app.R.string.copy_tool_output),
+                        )
+                    }
                 }
             }
         }

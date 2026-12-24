@@ -61,7 +61,9 @@ internal fun BrowserToolCard(call: ToolCallData, result: ChatMessage?, running: 
         content = result?.text?.takeIf { it.isNotBlank() }?.let { text -> {
             CodePanel(text.take(4000),
                 label = uiContext.getString(if (result.isError) R.string.ui_failed_64 else R.string.ui_output_1407),
-                tone = if (result.isError) WorkState.Failed else null)
+                tone = if (result.isError) WorkState.Failed else null,
+                copyText = text,
+                copyContentDescription = uiContext.getString(R.string.copy_tool_output))
             if (onWatch != null) TextButton(onClick = { onWatch(activity.target) }, contentPadding = PaddingValues(horizontal = 8.dp),
                 modifier = Modifier.padding(top = 2.dp)) {
                 Text(uiContext.getString(R.string.ui_watch_browser), style = MaterialTheme.typography.labelMedium)

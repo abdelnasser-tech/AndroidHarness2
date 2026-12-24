@@ -295,6 +295,44 @@ class CacheKeepaliveTest {
     }
 
     @Test
+    fun `legacy 113 keepalive record matches exact prefix at 118`() {
+        // Device 113->118: keepalive stopped "(tools diverged)" after
+        // the update, no ping for 153 minutes, prefix evicted, main
+        // request cold at 456,460 tokens. The record's tools/wire
+        // hashes were legacy-format (stored key order); the candidate
+        // hashes deep-sorted. Same wire bytes must match.
+        val tools = listOf(ToolSchema(
+            "shell", "Run", Json.parseToJsonElement(
+                """{"type":"object","properties":{"zeta":{},"alpha":{}}}"""
+            ).jsonObject))
+        val messages = listOf(
+            ChatMessage(Role.USER, "goal", id = "u1"),
+            ChatMessage(Role.ASSISTANT, "working", id = "a1"),
+        )
+        val identity = "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1"
+        val candidate = CachePrefixLogger.snapshot(
+            "frozen system", tools, messages, identity)
+        assertFalse(candidate.toolsHash == candidate.legacyToolsHash)
+        val legacyRecord = KeepalivePrefixRecord(
+            systemHash = candidate.systemHash,
+            toolsHash = candidate.legacyToolsHash,
+            messageHashes = candidate.messageHashes,
+            chat = false,
+            wireMessageHashes = candidate.legacyWireMessageHashes,
+        )
+        assertTrue(keepalivePrefixMatches(
+            legacyRecord, "frozen system", tools, messages, identity))
+        assertEquals("none", keepalivePrefixMismatch(
+            legacyRecord, "frozen system", tools, messages, identity))
+        // A real tool change still diverges and names tools.
+        val changedTools = listOf(tools[0].copy(description = "Changed"))
+        assertFalse(keepalivePrefixMatches(
+            legacyRecord, "frozen system", changedTools, messages, identity))
+        assertEquals("tools", keepalivePrefixMismatch(
+            legacyRecord, "frozen system", changedTools, messages, identity))
+    }
+
+    @Test
     fun `meta responses summary setting is detailed by default and selectable`() {
         val provider = OpenAiResponsesProvider(OkHttpClient(), ProviderFactory.json)
         val meta = config(type = ProviderType.OPENAI_RESPONSES)
@@ -668,6 +706,13 @@ class CacheKeepaliveTest {
             assertEquals(messages.filterNot { it.ephemeral }, loaded.messages)
             // A prefix from an older idle period never replays.
             assertNull(store.load("s1", "gen-old"))
+            // Freeze-recovery fallback: exact tools any generation, but
+            // only for the recorded kind; legacy files without a kind
+            // never serve the wrong snapshot.
+            assertNull(store.loadTools("s1", chat = false))
+            assertTrue(store.save("s1", stored.copy(chat = false)))
+            assertEquals(tools, store.loadTools("s1", chat = false))
+            assertNull(store.loadTools("s1", chat = true))
             // Hash verification against the schedule record passes.
             val record = KeepalivePrefixRecord(
                 systemHash = CachePrefixLogger.snapshot(

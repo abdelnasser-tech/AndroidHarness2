@@ -33,6 +33,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
@@ -58,12 +59,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.graphics.shapes.Morph
 import androidx.graphics.shapes.RoundedPolygon
+import com.androidharness.app.R
+import com.androidharness.app.ui.common.copyToClipboard
 import com.androidharness.app.ui.theme.HarnessMono
 import com.androidharness.app.ui.theme.LocalStatusColors
 
@@ -351,6 +355,17 @@ internal fun OutcomeStrip(outcomes: List<WorkState>, modifier: Modifier = Modifi
 /**
  * Terminal-style panel for arguments and output. A slim caption row names what
  * it holds; [prompt] prefixes the first line (for shell commands, "$").
+ *
+ * Every panel carries a copy button in its header (top-right): a failed tool
+ * box is exactly the text the user needs to paste into a report, and hunting
+ * for the card-level copy row above a long red box is not an affordance.
+ * [copyText] is the full payload when the displayed [text] is truncated for
+ * display; it defaults to [text] without the prompt, so a command copies as a
+ * command, not as "$ command". The button sits in the header, outside the
+ * scrollable text, so it never fights text scroll, selection, or the parent
+ * card's expand toggle (the child click wins). Copying swaps the icon to a
+ * check briefly; oversized payloads share as a file via [copyToClipboard],
+ * never silently truncated.
  */
 @Composable
 internal fun CodePanel(
@@ -360,16 +375,27 @@ internal fun CodePanel(
     prompt: String? = null,
     maxHeight: Dp = 260.dp,
     tone: WorkState? = null,
+    copyText: String? = null,
+    copyContentDescription: String? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val payload = copyText ?: text
+    var copied by remember(payload) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            kotlinx.coroutines.delay(1600)
+            copied = false
+        }
+    }
     Surface(
         color = if (tone == WorkState.Failed) scheme.errorContainer.copy(alpha = 0.45f) else scheme.surfaceContainerLowest,
         shape = RoundedCornerShape(16.dp),
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            if (label != null) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+        Column(Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (label != null) {
                     Box(
                         Modifier.size(6.dp).background(
                             if (tone == WorkState.Failed) scheme.error else scheme.primary, CircleShape,
@@ -382,8 +408,27 @@ internal fun CodePanel(
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 6.dp),
+                        modifier = Modifier.padding(start = 6.dp).weight(1f),
                     )
+                } else {
+                    Box(Modifier.weight(1f))
+                }
+                if (payload.isNotBlank()) {
+                    com.androidharness.app.ui.common.IconButton(
+                        onClick = {
+                            copyToClipboard(context, label ?: context.getString(R.string.ui_copy), payload)
+                            copied = true
+                        },
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            if (copied) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                            contentDescription = if (copied) context.getString(R.string.rich_copied)
+                                else copyContentDescription ?: context.getString(R.string.ui_copy),
+                            tint = if (copied) LocalStatusColors.current.success else scheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
             }
             Text(
@@ -391,7 +436,7 @@ internal fun CodePanel(
                 style = MaterialTheme.typography.bodySmall,
                 fontFamily = HarnessMono,
                 color = if (tone == WorkState.Failed) scheme.onErrorContainer else scheme.onSurface,
-                modifier = Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState()),
+                modifier = Modifier.padding(end = 6.dp).heightIn(max = maxHeight).verticalScroll(rememberScrollState()),
             )
         }
     }

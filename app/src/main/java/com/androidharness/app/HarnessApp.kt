@@ -957,6 +957,7 @@ class AppContainer(val appContext: Context) {
         // chat on a new device rebuilds them once instead of importing
         // another device's frozen bytes.
         prefixSnapshotDir = java.io.File(appContext.noBackupFilesDir, "prefix-snapshots"),
+        keepalivePrefixDir = java.io.File(appContext.noBackupFilesDir, "keepalive-prefix"),
     )
     val runManager = com.androidharness.app.agent.RunManager(
         context = appContext,

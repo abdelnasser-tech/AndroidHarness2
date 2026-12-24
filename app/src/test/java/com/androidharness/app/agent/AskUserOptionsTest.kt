@@ -354,4 +354,92 @@ class AskUserOptionsTest {
             "> 1. Quoted option with a long explanation that would otherwise look like a scope choice\n" +
                 "> 2. Another quoted option with a long explanation for the reader\nReply with a number."))
     }
+
+    @Test fun deviceReportDumpCardsAreRejectedVanillaOtherwise() {
+        // Three looping device cards (4.1-78): heading, report-paragraph
+        // options. Minimal check rejects; vanilla choices card as-is.
+        val dump = listOf(
+            AskUserOption("Search optimization",
+                "acknowledged. No new online search was needed for this step, because " +
+                    "package installation was verified directly with the package manager, " +
+                    "which is authoritative for installed packages.", true),
+            AskUserOption("No silent turn",
+                "acknowledged. This turn is reported in full above with every element " +
+                    "addressed and nothing left silent or unanswered for the user here."),
+        )
+        for (heading in listOf(
+            "**Worldbook items in this turn**",
+            "**Worldbook items in this turn, each addressed**",
+            "**Worldbook entries in this turn, each addressed**",
+        )) assertTrue(askUserReportDumpRejection(heading, dump) != null)
+        // Vanilla: short options, imperative prompt, free-text ask pass.
+        assertEquals(null, askUserReportDumpRejection(
+            "Which scope should I build?",
+            listOf(AskUserOption("Full fix"), AskUserOption("Backup only"))))
+        assertEquals(null, askUserReportDumpRejection(
+            "Choose the update channel",
+            listOf(AskUserOption("Stable"), AskUserOption("Beta"))))
+        assertEquals(null, askUserReportDumpRejection(
+            "What should the new chat be called?", emptyList()))
+        // Long explanation under a real question still cards (vanilla).
+        assertEquals(null, askUserReportDumpRejection(
+            "Should I continue with the migration?",
+            listOf(AskUserOption("Continue", "x".repeat(300)), AskUserOption("Stop"))))
+    }
+
+    @Test fun secondConsecutiveReportDumpGetsTheHardStop() {
+        val dump = listOf(AskUserOption("Search optimization", "x".repeat(250)))
+        val first = askUserReportDumpRejection("**Worldbook items in this turn**", dump)
+        assertTrue(first!!.contains("Report it in text"))
+        val second = askUserReportDumpRejection(
+            "**Worldbook items in this turn**", dump, priorRejections = 1)
+        assertTrue(second!!.contains("Do not call ask_user again this turn"))
+        assertTrue(second.contains("finish in plain text"))
+        // A corrected genuine concise question after a rejection still cards.
+        assertEquals(null, askUserReportDumpRejection(
+            "Which scope should I build?",
+            listOf(AskUserOption("Full fix"), AskUserOption("Backup only")),
+            priorRejections = 1))
+    }
+
+    @Test fun syntheticChecklistDumpDoesNotCardGenuineChoiceStillDoes() {
+        // Gemini line review (4.1-79): a trailing report checklist that
+        // merely contains a choose cue must not become a synthetic
+        // card skipping the report-dump check.
+        val checklist = "**Worldbook items in this turn**\n" +
+            "1. **Search optimization** - acknowledged. No new online search was needed " +
+            "for this step, because package installation was verified directly with the " +
+            "package manager, which is authoritative for installed packages, and the " +
+            "broader website searches were already done in prior turns.\n" +
+            "2. **Address every element** - acknowledged. This turn contained only " +
+            "worldbook entries, with no attachments and no new task beyond the " +
+            "verification reported in full above, and each entry is named here so " +
+            "that nothing is skipped or left silent.\n" +
+            "Reply with a number to select."
+        assertEquals(null, BoundedChoiceGuard.parse(checklist))
+        assertEquals(null, BoundedChoiceGuard.parseRelaxed(checklist))
+        // Genuine pinned device choice still cards.
+        assertTrue(BoundedChoiceGuard.parse(exactChoice) != null)
+    }
+
+    @Test fun syntheticCallEmitsVanillaStringOptions() {
+        val parsed = BoundedChoiceGuard.parse(exactChoice)!!
+        val call = BoundedChoiceGuard.syntheticCall(parsed, "ask-vanilla")
+        val args = Json.parseToJsonElement(call.argumentsJson) as kotlinx.serialization.json.JsonObject
+        val options = args["options"] as kotlinx.serialization.json.JsonArray
+        // Vanilla shape: every option a plain string, no rich objects
+        // teaching the model the legacy form in history.
+        assertTrue(options.all { it is kotlinx.serialization.json.JsonPrimitive && it.isString })
+        assertTrue(!call.argumentsJson.contains("\"label\""))
+        assertTrue(!call.argumentsJson.contains("\"description\""))
+        // Essential description folds into the string; recommended
+        // rides the vanilla top-level field.
+        assertTrue(call.argumentsJson.contains("codeberg.org"))
+        assertTrue(call.argumentsJson.contains(" — "))
+        assertEquals(
+            listOf("1"),
+            (args["recommended"] as kotlinx.serialization.json.JsonArray)
+                .map { (it as kotlinx.serialization.json.JsonPrimitive).content },
+        )
+    }
 }

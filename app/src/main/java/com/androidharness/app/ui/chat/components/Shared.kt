@@ -74,7 +74,13 @@ internal fun toolIcon(name: String): ImageVector = when (name) {
 }
 
 @Composable
-internal fun MonoBlock(text: String) = CodePanel(text)
+internal fun MonoBlock(
+    text: String,
+    copyText: String? = null,
+    label: String? = null,
+    tone: WorkState? = null,
+    copyContentDescription: String? = null,
+) = CodePanel(text, label = label, tone = tone, copyText = copyText, copyContentDescription = copyContentDescription)
 
 /** Shared pretty-print instance, one per call site was allocated before. */
 private val prettyJson = kotlinx.serialization.json.Json { prettyPrint = true }

@@ -57,6 +57,20 @@ class QuestionAutoContinueTest {
         assertFalse(text.startsWith("The user answered"))
     }
 
+    @Test fun everyAskUserResultIsFramedAsAContinuationNotANewRequest() {
+        // Device loop (4.1-78): the bare answer result re-armed the
+        // end-of-turn checklist card three times. Both the person's
+        // answer and the auto-continue result carry the marker, with
+        // the answer text first and intact.
+        val answered = QuestionAutoContinue.answeredToolResult("Search optimization - acknowledged")
+        assertTrue(answered.startsWith("The user answered: Search optimization - acknowledged\n"))
+        assertTrue(answered.endsWith(QuestionAutoContinue.CONTINUATION_MARKER))
+        assertTrue(QuestionAutoContinue.CONTINUATION_MARKER.contains("continuation of the current turn"))
+        assertTrue(QuestionAutoContinue.CONTINUATION_MARKER.contains("not a new request"))
+        assertTrue(QuestionAutoContinue.toolResult("Docs")
+            .endsWith(QuestionAutoContinue.CONTINUATION_MARKER))
+    }
+
     @Test fun theCountdownReadsAsMinutesAndSeconds() {
         assertEquals("5:00", QuestionAutoContinue.remaining(300_000, 0))
         assertEquals("1:01", QuestionAutoContinue.remaining(61_000, 0))
