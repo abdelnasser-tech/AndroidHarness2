@@ -1,5 +1,6 @@
 package com.androidharness.app.agent
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -109,14 +110,17 @@ class QuestionAutoContinueTest {
     @Test fun anAnsweredQuestionNeverExpires() = runBlocking {
         val open = MutableStateFlow(true)
         var expired = false
+        // Synchronize on the countdown actually starting instead of racing a
+        // fixed sleep against it: on a loaded CI box a >120ms stall between
+        // launch and close let the 150ms countdown expire first.
+        val counting = CompletableDeferred<Unit>()
         val job = launch {
             QuestionAutoContinue.watch(System.currentTimeMillis(), MutableStateFlow(true), open,
-                onDeadline = {}, onExpired = { expired = true }, delayMs = 150)
+                onDeadline = { counting.complete(Unit) }, onExpired = { expired = true }, delayMs = 5_000)
         }
-        delay(30)
+        withTimeout(5_000) { counting.await() }
         open.value = false
         withTimeout(5_000) { job.join() }
-        delay(200)
         assertFalse(expired)
     }
 
@@ -127,6 +131,9 @@ class QuestionAutoContinueTest {
             QuestionAutoContinue.watch(System.currentTimeMillis(), MutableStateFlow(false), MutableStateFlow(true),
                 onDeadline = { deadlines += it }, onExpired = { expired = true }, delayMs = 50)
         }
+        // Wait until the off state has actually been published, then give a
+        // would-be 50ms countdown several chances to fire.
+        withTimeout(5_000) { while (deadlines.isEmpty()) delay(5) }
         delay(200)
         job.cancel()
         assertFalse(expired)
@@ -140,18 +147,21 @@ class QuestionAutoContinueTest {
         var expiredAt = 0L
         val job = launch {
             QuestionAutoContinue.watch(System.currentTimeMillis(), enabled, open,
-                onDeadline = { deadlines += it }, onExpired = { expiredAt = System.currentTimeMillis(); open.value = false }, delayMs = 250)
+                onDeadline = { deadlines += it }, onExpired = { expiredAt = System.currentTimeMillis(); open.value = false }, delayMs = 400)
         }
-        delay(60)
+        // Synchronize on each published deadline instead of fixed sleeps: a CI
+        // stall between launch and toggle could let the first countdown fire.
+        withTimeout(5_000) { while (deadlines.size < 1) delay(5) }
         enabled.value = false
-        delay(400)
+        withTimeout(5_000) { while (deadlines.size < 2) delay(5) }
+        delay(600)
         assertEquals("the old countdown must not fire while the setting is off", 0L, expiredAt)
         val reenabled = System.currentTimeMillis()
         enabled.value = true
         withTimeout(5_000) { job.join() }
-        assertTrue("a fresh wait starts when it is turned back on", expiredAt - reenabled >= 240)
+        assertTrue("a fresh wait starts when it is turned back on", expiredAt - reenabled >= 390)
         assertEquals(3, deadlines.size)
         assertNull(deadlines[1])
-        assertTrue(deadlines[2]!! >= reenabled + 250)
+        assertTrue(deadlines[2]!! >= reenabled + 400)
     }
 }
