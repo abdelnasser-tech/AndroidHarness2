@@ -25,6 +25,10 @@ class CapabilitySnapshotExtractionTest {
             "capabilityReport = { sessionId, workspace -> capabilitySnapshot(sessionId, workspace).render() }"))
         // Delegate definition only; the registry call site moved to
         // ToolRegistryWiring.kt (pinned there).
+        // Registry call site moved with ToolRegistry construction.
+        assertTrue(source("ToolRegistryWiring.kt").contains(
+            "capabilityReport = { sessionId, workspace -> capabilitySnapshot(sessionId, workspace).render() }"))
+        // Delegate definition only in the container.
         assertEquals(1, Regex("capabilitySnapshot\\(").findAll(app).count())
         assertFalse(app.contains("not connected yet"))
         assertFalse(app.contains("problem-cache diagnostics name pending"))

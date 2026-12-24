@@ -183,7 +183,6 @@ class ManagedComponents(
 
 
     /**
-    /**
      * Plain per-component update status for env_status. Every value comes
      * from the same state Settings shows; nothing here triggers a check or
      * a download. The mode names the real policy per component (see

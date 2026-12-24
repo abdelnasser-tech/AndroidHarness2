@@ -41,8 +41,10 @@ class AgentEngineTypesExtractionTest {
             assertFalse(decl, engine.contains(decl))
         }
         assertTrue(engine.contains("class AgentEngine("))
-        // Untouched seam: permission execution stays in the engine file.
-        assertTrue(engine.contains("private suspend fun performWithPermission("))
+        // Permission execution later extracted to ToolExecutionGuard;
+        // the engine only delegates through the PerformHost seam.
+        assertTrue(engine.contains("ToolExecutionGuard.performWithPermission("))
+        assertFalse(engine.contains("private suspend fun performWithPermission("))
     }
 
     @Test

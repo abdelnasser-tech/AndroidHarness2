@@ -30,6 +30,7 @@ class AppDatabaseBuilderExtractionTest {
         val policy = app.indexOf("val screenshotPolicy =")
         val db = app.indexOf("internal val db = buildAppDatabase()")
         val images = app.indexOf("val images = buildImages()")
+        val images = app.indexOf("val images = ImageStore(appContext)")
         assertTrue(policy in 0 until db)
         assertTrue(db < images)
         assertFalse(app.contains("Room.databaseBuilder"))
