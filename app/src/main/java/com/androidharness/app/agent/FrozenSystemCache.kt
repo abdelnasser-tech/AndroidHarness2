@@ -394,7 +394,16 @@ class FrozenSystemCache(
             pinned[sessionId]?.takeIf { volatileOnlyChange(it.inputs, inputs) }
         }
         if (pinnedHit != null) {
-            synchronized(lock) { rebuildFields.remove(sessionId) }
+            synchronized(lock) {
+                rebuildFields.remove(sessionId)
+                // Advance the pinned baseline to the inputs just
+                // served (origin preserved for fold adoption):
+                // after a caveman install deferral, a later style
+                // toggle must compare installed-vs-installed and
+                // rebuild, not defer again against pre-install
+                // inputs.
+                pinned[sessionId] = pinnedHit.copy(inputs = inputs)
+            }
             if (dir != null) withContext(Dispatchers.IO) {
                 // Refresh last-used on every serve path so a deferral
                 // hit migrates the record and prune protection follows
