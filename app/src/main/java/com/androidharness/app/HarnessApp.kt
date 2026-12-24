@@ -21,7 +21,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 // Fire-and-forget IO scopes all come from BackgroundWork: supervised,
@@ -280,17 +279,16 @@ class AppContainer(val appContext: Context) {
     val todoStore = TodoStore(java.io.File(appContext.filesDir, "todos"))
     val repoMap = com.androidharness.app.repomap.RepoMapCache()
     internal val fetchClient = OkHttpClient()
-    val linuxEnv =
-        com.androidharness.app.data.env.LinuxEnvironmentManager(appContext) { keys.githubToken() }
-    val wirelessAdb = com.androidharness.app.data.env.adb.WirelessAdbManager(appContext)
-    val shizuku = com.androidharness.app.data.env.ShizukuManager(appContext, wireless = wirelessAdb)
-    val dhizuku = com.androidharness.app.data.env.DhizukuManager(appContext)
-    val deviceAccess = com.androidharness.app.data.env.DeviceAccessManager(appContext, shizuku, linuxEnv,
-        projectForSession = { sessions.session(it)?.projectId }, dhizuku = dhizuku)
-    val shellRouter = com.androidharness.app.data.env.ShellTierRouter(appContext, shizuku, linuxEnv, deviceAccess)
-    val codeGraph = com.androidharness.app.data.env.CodeGraphManager(linuxEnv, shellRouter)
-    val jadx = com.androidharness.app.data.env.JadxManager(linuxEnv)
-    val jadxMcpEnabled = AtomicBoolean(false)
+    /** Environment managers delegate to EnvironmentManagers.kt; declaration order unchanged. */
+    val linuxEnv = buildLinuxEnv()
+    val wirelessAdb = buildWirelessAdb()
+    val shizuku = buildShizuku()
+    val dhizuku = buildDhizuku()
+    val deviceAccess = buildDeviceAccess()
+    val shellRouter = buildShellRouter()
+    val codeGraph = buildCodeGraph()
+    val jadx = buildJadx()
+    val jadxMcpEnabled = buildJadxMcpEnabled()
     internal val deployScope = BackgroundWork.ioScope("deploy")
 
     init { installDeployListener() }
