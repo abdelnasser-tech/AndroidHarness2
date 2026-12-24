@@ -6,16 +6,9 @@ import androidx.compose.foundation.ComposeFoundationFlags
 import androidx.compose.foundation.ExperimentalFoundationApi
 import com.androidharness.app.agent.AgentEngine
 import com.androidharness.app.agent.TodoStore
-import com.androidharness.app.data.ChatBackupManager
-import com.androidharness.app.data.DailyBackupManager
-import com.androidharness.app.data.FullBackup
-import com.androidharness.app.data.CheckpointStore
-import com.androidharness.app.data.ImageStore
 import com.androidharness.app.data.KeyStoreManager
 import com.androidharness.app.data.ProviderRepository
-import com.androidharness.app.data.SessionRepository
 import com.androidharness.app.data.SettingsRepository
-import com.androidharness.app.workspace.WorkspaceManager
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -245,12 +238,16 @@ class AppContainer(val appContext: Context) {
 
     /** Delegates to [buildAppDatabase]; see AppDatabaseBuilder.kt. */
     internal val db = buildAppDatabase()
-    val images = ImageStore(appContext)
-    /** On-device text reading for models that cannot see images. */
-    val imageText = com.androidharness.app.data.ImageText(images)
-    val sessions = SessionRepository(db, images)
-    val memory = com.androidharness.app.data.MemoryRepository(db, settings)
-    val chatModels = com.androidharness.app.data.ChatModelRepository(settings, providers, sessions)
+    /** Delegates to [buildImages] in DataWorkspaceManagers.kt. */
+    val images = buildImages()
+    /** On-device text reading for models that cannot see images. Delegates to [buildImageText] in DataWorkspaceManagers.kt. */
+    val imageText = buildImageText()
+    /** Delegates to [buildSessions] in DataWorkspaceManagers.kt. */
+    val sessions = buildSessions()
+    /** Delegates to [buildMemory] in DataWorkspaceManagers.kt. */
+    val memory = buildMemory()
+    /** Delegates to [buildChatModels] in DataWorkspaceManagers.kt. */
+    val chatModels = buildChatModels()
     /** Delegates to [startChatAgentSession]; see ChatAgentSetup.kt. */
     suspend fun startChatAgent(profile: com.androidharness.app.data.ChatAgentProfile): String =
         startChatAgentSession(profile)
@@ -258,15 +255,23 @@ class AppContainer(val appContext: Context) {
     /** Delegates to [canRecallChatSession]; see ChatAgentSetup.kt. */
     internal suspend fun canRecallChat(from: String?, target: String): Boolean =
         canRecallChatSession(from, target)
-    val chatBackup by lazy { ChatBackupManager(db, appContext, workspace) }
-    val fullBackup by lazy { FullBackup(this) }
-    val dailyBackup by lazy { DailyBackupManager(appContext, chatBackup, containerProvider = { this }) }
-    val snippets = com.androidharness.app.data.SnippetRepository(db.dao())
+    /** Delegates to [buildChatBackup] in DataWorkspaceManagers.kt; still lazy. */
+    val chatBackup by lazy { buildChatBackup() }
+    /** Delegates to [buildFullBackup] in DataWorkspaceManagers.kt; still lazy. */
+    val fullBackup by lazy { buildFullBackup() }
+    /** Delegates to [buildDailyBackup] in DataWorkspaceManagers.kt; still lazy. */
+    val dailyBackup by lazy { buildDailyBackup() }
+    /** Delegates to [buildSnippets] in DataWorkspaceManagers.kt. */
+    val snippets = buildSnippets()
 
-    val sshConnections = com.androidharness.app.workspace.SshConnections(keys)
-    val workspace = WorkspaceManager(appContext, db.dao(), sshConnections)
-    val fileHistory = com.androidharness.app.data.WorkspaceFileHistory(java.io.File(appContext.filesDir, "workspace-file-history"))
-    val checkpoints = CheckpointStore(db.dao(), fileHistory)
+    /** Delegates to [buildSshConnections] in DataWorkspaceManagers.kt. */
+    val sshConnections = buildSshConnections()
+    /** Delegates to [buildWorkspace] in DataWorkspaceManagers.kt. */
+    val workspace = buildWorkspace()
+    /** Delegates to [buildFileHistory] in DataWorkspaceManagers.kt. */
+    val fileHistory = buildFileHistory()
+    /** Delegates to [buildCheckpoints] in DataWorkspaceManagers.kt. */
+    val checkpoints = buildCheckpoints()
 
     val todoStore = TodoStore(java.io.File(appContext.filesDir, "todos"))
     val repoMap = com.androidharness.app.repomap.RepoMapCache()
