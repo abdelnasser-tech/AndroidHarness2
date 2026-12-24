@@ -655,56 +655,34 @@ class AgentEngine(
                     emit = emit,
                 ), text)
 
-            suspend fun codeReady(original: ToolCallData) {
-                var call = original
-                if (!conversation.isChat && call.name in LiveCodePreview.tools &&
-                    call.argumentsJson.length >= TextFileWrites.BUFFERED_MIN_CHARS &&
-                    (argumentFragments[call.id] ?: 0) <= 1 && bufferKey !in replySettings.bufferedToolCallModels) {
-                    runCatching { markBufferedToolCalls(bufferKey) }
-                }
-                fileBlocks?.let { blocks ->
-                    val filled = TextFileWrites.fill(call, blocks)
-                    if (filled != null) {
-                        call = filled.first
-                        emit(AgentEvent.CodeDraftRemoved(filled.second.draftId))
-                    } else if (TextFileWrites.isMarkerCall(call) && !fileBlocksDeclined) {
-                        fileBlocksDeclined = true
-                        runCatching { markFileBlocksDeclined(bufferKey) }
-                    }
-                }
-                val labeled = if (conversation.isChat) call else workspaceCall(call, execWorkspace)
-                calls += labeled
-                if (!conversation.isChat) codeTracker.ready(labeled, execWorkspace)?.let { emit(AgentEvent.CodeDraft(it)) }
-            }
+            val codeIntakeHost = RunLoopHelpers.CodeIntakeHost(
+                isChat = conversation.isChat,
+                bufferKey = bufferKey,
+                bufferedToolCallModels = { replySettings.bufferedToolCallModels },
+                markBufferedToolCalls = markBufferedToolCalls,
+                markFileBlocksDeclined = markFileBlocksDeclined,
+                fileBlocks = fileBlocks,
+                fileBlocksDeclined = { fileBlocksDeclined },
+                setFileBlocksDeclined = { fileBlocksDeclined = true },
+                workspaceCall = { workspaceCall(it, execWorkspace) },
+                appendCall = { calls += it },
+                codeTracker = codeTracker,
+                execWorkspace = execWorkspace,
+                argumentFragments = argumentFragments,
+                markToken = { markToken() },
+                appendText = { text.append(it) },
+                nowNs = { System.nanoTime() },
+                emit = emit,
+            )
 
-            suspend fun codeDelta(event: StreamEvent.ToolCallDelta) {
-                if (event.arguments.isNotEmpty()) {
-                    markToken()
-                    argumentFragments[event.id] = (argumentFragments[event.id] ?: 0) + 1
-                }
-                if (!conversation.isChat) codeTracker.delta(event, execWorkspace)?.let { emit(AgentEvent.CodeDraft(it)) }
-            }
+            suspend fun codeReady(original: ToolCallData) =
+                RunLoopHelpers.codeReady(codeIntakeHost, original)
 
-            /** Live previews for file blocks in the reply, throttled like tool argument previews. */
-            suspend fun blockPreviews(blocks: FileBlockStream) {
-                val now = System.nanoTime()
-                for (block in blocks.touched.toList()) {
-                    if (block.consumed) continue
-                    if (!block.closed && block.previewAt != 0L && now - block.previewAt < 80_000_000L) continue
-                    block.previewAt = now
-                    codeTracker.delta(StreamEvent.ToolCallDelta(block.draftId, "write_file",
-                        TextFileWrites.previewArguments(block), replace = true), execWorkspace, force = true)
-                        ?.let { emit(AgentEvent.CodeDraft(it)) }
-                }
-            }
+            suspend fun codeDelta(event: StreamEvent.ToolCallDelta) =
+                RunLoopHelpers.codeDelta(codeIntakeHost, event)
 
-            suspend fun answerText(delta: String) {
-                if (delta.isNotEmpty()) markToken()
-                val visible = fileBlocks?.feed(delta) ?: delta
-                text.append(visible)
-                if (visible.isNotEmpty() || fileBlocks == null) emit(AgentEvent.Text(visible))
-                fileBlocks?.let { blockPreviews(it) }
-            }
+            suspend fun answerText(delta: String) =
+                RunLoopHelpers.answerText(codeIntakeHost, delta)
 
             var attemptKeyId: String? = null
             var attemptKeySlot: Int? = null

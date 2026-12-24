@@ -19,7 +19,8 @@ import com.androidharness.app.workspace.WorkspaceFs
  * preparation, stall windows, the image-count hard cap, and the
  * stream-handler sub-clusters that do not need the round's full state
  * (thinking-delta intake, nested batch dispatch, the progress tail,
- * and the stall diagnostic detail). The loop
+ * the stall diagnostic detail, and the code/answer intake locals
+ * behind a host seam). The loop
  * itself (streaming, guards, fold triggers) stays in AgentEngine;
  * these helpers take every input explicitly and preserve the original
  * evaluation order and laziness, so request bytes, cache identity,
@@ -307,5 +308,107 @@ internal object RunLoopHelpers {
             ";stallMs=${stall.silentMs};stallRetry=${stall.retryCount}" +
             ";stallIdentity=${if ("changed" in stall.identitySummary) "changed" else if ("unknown" in stall.identitySummary) "unknown" else "same"}" +
             ";networkKind=${networkKind.name.lowercase()}"
+    }
+
+    /**
+     * Engine dependencies for code/answer intake. Callbacks read/write
+     * the run loop's own vars at call time, exactly as the local
+     * functions did: [appendText]/[appendCall] resolve the current
+     * builder/list (an attempt reset swaps both), [bufferedToolCallModels]
+     * and [fileBlocksDeclined] read the current settings/flag, and
+     * [workspaceCall] binds the round's execution workspace. The
+     * tracker, file-block stream, and fragment map are the round's own
+     * instances, passed by reference.
+     */
+    data class CodeIntakeHost(
+        val isChat: Boolean,
+        val bufferKey: String,
+        val bufferedToolCallModels: () -> Set<String>,
+        val markBufferedToolCalls: suspend (String) -> Unit,
+        val markFileBlocksDeclined: suspend (String) -> Unit,
+        val fileBlocks: FileBlockStream?,
+        val fileBlocksDeclined: () -> Boolean,
+        val setFileBlocksDeclined: () -> Unit,
+        val workspaceCall: (ToolCallData) -> ToolCallData,
+        val appendCall: (ToolCallData) -> Unit,
+        val codeTracker: LiveCodeTracker,
+        val execWorkspace: WorkspaceFs,
+        val argumentFragments: MutableMap<String, Int>,
+        val markToken: () -> Unit,
+        val appendText: (String) -> Unit,
+        val nowNs: () -> Long,
+        val emit: suspend (AgentEvent) -> Unit,
+    )
+
+    /**
+     * One finished tool call from the stream: buffered-model learning,
+     * file-block fill (or decline learning) with its draft-removed
+     * event, workspace labeling, append, then the live draft, in that
+     * order, exactly as the local function did.
+     */
+    suspend fun codeReady(host: CodeIntakeHost, original: ToolCallData) {
+        var call = original
+        if (!host.isChat && call.name in LiveCodePreview.tools &&
+            call.argumentsJson.length >= TextFileWrites.BUFFERED_MIN_CHARS &&
+            (host.argumentFragments[call.id] ?: 0) <= 1 &&
+            host.bufferKey !in host.bufferedToolCallModels()) {
+            runCatching { host.markBufferedToolCalls(host.bufferKey) }
+        }
+        host.fileBlocks?.let { blocks ->
+            val filled = TextFileWrites.fill(call, blocks)
+            if (filled != null) {
+                call = filled.first
+                host.emit(AgentEvent.CodeDraftRemoved(filled.second.draftId))
+            } else if (TextFileWrites.isMarkerCall(call) && !host.fileBlocksDeclined()) {
+                host.setFileBlocksDeclined()
+                runCatching { host.markFileBlocksDeclined(host.bufferKey) }
+            }
+        }
+        val labeled = if (host.isChat) call else host.workspaceCall(call)
+        host.appendCall(labeled)
+        if (!host.isChat) host.codeTracker.ready(labeled, host.execWorkspace)
+            ?.let { host.emit(AgentEvent.CodeDraft(it)) }
+    }
+
+    /**
+     * One tool-call argument fragment: token stamp and fragment count
+     * for non-empty arguments, then the throttled live draft, in that
+     * order. Empty fragments stamp and count nothing but still reach
+     * the tracker, exactly as the local function did.
+     */
+    suspend fun codeDelta(host: CodeIntakeHost, event: StreamEvent.ToolCallDelta) {
+        if (event.arguments.isNotEmpty()) {
+            host.markToken()
+            host.argumentFragments[event.id] = (host.argumentFragments[event.id] ?: 0) + 1
+        }
+        if (!host.isChat) host.codeTracker.delta(event, host.execWorkspace)
+            ?.let { host.emit(AgentEvent.CodeDraft(it)) }
+    }
+
+    /** Live previews for file blocks in the reply, throttled like tool argument previews. */
+    suspend fun blockPreviews(host: CodeIntakeHost, blocks: FileBlockStream) {
+        val now = host.nowNs()
+        for (block in blocks.touched.toList()) {
+            if (block.consumed) continue
+            if (!block.closed && block.previewAt != 0L && now - block.previewAt < 80_000_000L) continue
+            block.previewAt = now
+            host.codeTracker.delta(StreamEvent.ToolCallDelta(block.draftId, "write_file",
+                TextFileWrites.previewArguments(block), replace = true), host.execWorkspace, force = true)
+                ?.let { host.emit(AgentEvent.CodeDraft(it)) }
+        }
+    }
+
+    /**
+     * One answer-text delta: token stamp for non-empty text, file
+     * blocks split out of the visible reply, append, emit (empty
+     * visible text still emits when no file-block stream is active),
+     * then block previews, in that order.
+     */
+    suspend fun answerText(host: CodeIntakeHost, delta: String) {
+        if (delta.isNotEmpty()) host.markToken()
+        val visible = host.fileBlocks?.feed(delta) ?: delta
+        host.appendText(visible)
+        if (visible.isNotEmpty() || host.fileBlocks == null) host.emit(AgentEvent.Text(visible))
+        host.fileBlocks?.let { blockPreviews(host, it) }
     }
 }
