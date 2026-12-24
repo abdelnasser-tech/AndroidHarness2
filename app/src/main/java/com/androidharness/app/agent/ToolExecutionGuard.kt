@@ -502,8 +502,16 @@ internal object ToolExecutionGuard {
                 }
             }
         }
+        val shellAccessArg = runCatching { parsedArgs["access"]?.jsonPrimitive?.contentOrNull }.getOrNull()
+        val shellCwdArg = runCatching { parsedArgs["cwd"]?.jsonPrimitive?.contentOrNull }.getOrNull()
         val baseGrantKey = tool.grantKeyFor(parsedArgs)
-            ?: com.androidharness.app.tools.ShellPolicy.grantKey(call.name, command)
+            ?: if (com.androidharness.app.tools.ExactArgumentGrants.requiresExactArguments(call.name)) {
+                // Mutating tools: "Always" binds these exact arguments,
+                // never the tool name alone.
+                com.androidharness.app.tools.ExactArgumentGrants.grantKey(call.name, parsedArgs)
+            } else {
+                com.androidharness.app.tools.ShellPolicy.grantKey(call.name, command, shellAccessArg, shellCwdArg)
+            }
         val grantKey = route.binding?.let { "workspace:${it.id}:$baseGrantKey" } ?: baseGrantKey
         val isSdkInstall = call.name == com.androidharness.app.tools.AndroidSdkInstallTool.NAME
         val isPkgInstall = call.name == "pkg_install" || isSdkInstall
@@ -590,7 +598,7 @@ internal object ToolExecutionGuard {
             mode == PermissionMode.FULL_ACCESS -> true
             hookAllow -> true
             (grantKey in sessionAllowedTools || (route.binding == null && tool.grantKeyFor(parsedArgs) == null &&
-                com.androidharness.app.tools.ShellPolicy.isGranted(call.name, command, sessionAllowedTools))) -> true
+                com.androidharness.app.tools.ShellPolicy.isGranted(call.name, command, sessionAllowedTools, shellAccessArg, shellCwdArg))) -> true
             mode == PermissionMode.FULL_AUTO -> true
             // Saving a short memory touches only the app's memory table, never
             // the workspace. It should not interrupt a normal conversation.

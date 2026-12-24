@@ -46,7 +46,7 @@ class ShellPolicyTest {
 
     @Test
     fun `always-allow binds the exact command not a two-token prefix`() {
-        val allowed = setOf("shell#ls -la")
+        val allowed = setOf(ShellPolicy.grantKey("shell", "ls -la"))
         assertTrue(ShellPolicy.isGranted("shell", "ls -la", allowed))
         assertFalse(ShellPolicy.isGranted("shell", "ls -la /etc", allowed))
         assertFalse(ShellPolicy.isGranted("shell", "ls -la; rm -rf build", allowed))
@@ -55,8 +55,8 @@ class ShellPolicyTest {
 
     @Test
     fun `grant key is namespaced by tool`() {
-        assertEquals("shell#ls -la /etc", ShellPolicy.grantKey("shell", "ls -la /etc"))
-        assertEquals("write_file", ShellPolicy.grantKey("write_file", null))
+        assertEquals("shell#access=auto;cwd=.;ls -la /etc", ShellPolicy.grantKey("shell", "ls -la /etc"))
+        assertEquals("read_file", ShellPolicy.grantKey("read_file", null))
     }
 
     @Test

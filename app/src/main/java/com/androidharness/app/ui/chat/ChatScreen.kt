@@ -560,7 +560,6 @@ private fun ChatScreenContent(
     val quoteComposerFocus = com.androidharness.app.ui.LocalComposerFocus.current
     val clipboard = LocalClipboardManager.current
     var actionsMessage by remember { mutableStateOf<ChatMessage?>(null) }
-    var assistantActionsMessage by remember { mutableStateOf<ChatMessage?>(null) }
     // True when the pending confirm resends the editor sheet's draft rather than a plain retry.
     var confirmFromDraft by remember { mutableStateOf(false) }
     // Set while the retry choice (same model or another) is open; runs the chosen retry.
@@ -1079,66 +1078,6 @@ private fun ChatScreenContent(
         )
     }
 
-
-    // Long-press menu for assistant messages, matching the user dialog.
-    assistantActionsMessage?.let { msg ->
-        AlertDialog(
-            onDismissRequest = { assistantActionsMessage = null },
-            title = { Text(uiContext.getString(R.string.ui_assistant_message)) },
-            text = {
-                Text(
-                    msg.text.let { if (it.length > 200) it.take(200) + "\u2026" else it },
-                    maxLines = 6,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            },
-            confirmButton = {
-                Column(horizontalAlignment = Alignment.End) {
-                    TextButton(onClick = {
-                        clipboard.setText(AnnotatedString(msg.text))
-                        assistantActionsMessage = null
-                    }) { Text(uiContext.getString(R.string.copy_message)) }
-                    TextButton(onClick = {
-                        val turnMessages = state.messages.filter { it.turnId != null && it.turnId == msg.turnId }.ifEmpty { listOf(msg) }
-                        val results = state.messages.filter { it.role == Role.TOOL && !it.toolCallId.isNullOrEmpty() }
-                            .associateBy { it.toolCallId!! }
-                        com.androidharness.app.ui.common.shareText(uiContext, uiContext.getString(R.string.copy_whole_turn),
-                            com.androidharness.app.core.CopyText.turn(turnMessages, results,
-                                com.androidharness.app.core.CopyText.Scope.WHOLE_TURN,
-                                com.androidharness.app.core.CopyText.Format.MARKDOWN, msg) { UserMessageContent.visibleText(it.text) })
-                        assistantActionsMessage = null
-                    }) { Text(uiContext.getString(R.string.copy_share_whole_turn)) }
-                    if (com.androidharness.app.core.ChatTurnActions.userMessageFor(state.messages, msg.turnId) != null) {
-                        TextButton(
-                            onClick = {
-                                assistantActionsMessage = null
-                                retryRequest = { model -> viewModel.regenerate(msg, model) }
-                            },
-                            enabled = !state.busy,
-                        ) { Text(uiContext.getString(R.string.ui_regenerate)) }
-                    }
-                    TextButton(
-                        onClick = {
-                            assistantActionsMessage = null
-                            confirmingDelete = msg
-                        },
-                        enabled = !state.busy,
-                    ) { Text(uiContext.getString(R.string.settings_action_delete),
-                        color = MaterialTheme.colorScheme.error) }
-                }
-            },
-            dismissButton = {
-                Row {
-                    if (msg.turnId in state.turnsWithCheckpoints) TextButton(onClick = {
-                        assistantActionsMessage = null
-                        confirmRewindTurn = msg.turnId
-                    }) { Text(uiContext.getString(R.string.ui_undo_file_changes_165)) }
-                    TextButton(onClick = { assistantActionsMessage = null }) { Text(uiContext.getString(R.string.settings_action_close)) }
-                }
-            },
-        )
-    }
 
     // Editor sheet for a sent message: text, photos and files. It steps aside
     // while the confirm dialog is up and comes back if that is cancelled.
@@ -2310,8 +2249,7 @@ private fun ChatScreenContent(
                                                             attachedConceptJson = null
                                                             attachedResponseJson = ResponseAttachment(action.title, action.context).encode()
                                                             setComposerText(listOf(composerText.trim(), action.prompt).filter(String::isNotBlank).joinToString("\n\n"))
-                                                        }, onOpenUrl = { url -> webPreviewUrl = url; showWebPreview = true },
-                                                        onLongPress = if (isTurnRunning) null else ({ assistantActionsMessage = message }))
+                                                        }, onOpenUrl = { url -> webPreviewUrl = url; showWebPreview = true })
                                                 }
                                             }
                                             if (isTurnFinal && message.toolCalls.isEmpty() && !isTurnRunning) {
@@ -2352,6 +2290,9 @@ private fun ChatScreenContent(
                                                     ResponseActions(
                                                         onFork = { viewModel.requestFork(message) { onNavigateToSession(it) } },
                                                         onUndo = null,
+                                                        onRegenerate = if (!state.busy && com.androidharness.app.core.ChatTurnActions.userMessageFor(state.messages, message.turnId) != null)
+                                                            ({ retryRequest = { model -> viewModel.regenerate(message, model) } }) else null,
+                                                        onDelete = if (!state.busy) ({ confirmingDelete = message }) else null,
                                                         copyText = replyText,
                                                         turnMessages = conversationTurn,
                                                         toolResults = toolResults,
@@ -2432,7 +2373,6 @@ private fun ChatScreenContent(
                                                         webPreviewUrl = url
                                                         showWebPreview = true
                                                     },
-                                                    onLongPress = if (isTurnRunning) null else ({ assistantActionsMessage = message }),
                                                 )
                                                 if (state.conversation.sourceChatId != null &&
                                                     com.androidharness.app.data.isCodeHandoffGreeting(message.text)) {
@@ -2486,6 +2426,9 @@ private fun ChatScreenContent(
                                                     ResponseActions(
                                                         onFork = { viewModel.requestFork(message) { onNavigateToSession(it) } },
                                                         onUndo = if (canRewind) ({ message.turnId?.let { confirmRewindTurn = it } }) else null,
+                                                        onRegenerate = if (!state.busy && com.androidharness.app.core.ChatTurnActions.userMessageFor(state.messages, message.turnId) != null)
+                                                            ({ retryRequest = { model -> viewModel.regenerate(message, model) } }) else null,
+                                                        onDelete = if (!state.busy) ({ confirmingDelete = message }) else null,
                                                         copyText = message.text,
                                                         turnMessages = state.messages.filter { it.turnId != null && it.turnId == message.turnId }.ifEmpty { listOf(message) },
                                                         toolResults = toolResults,
@@ -3363,6 +3306,8 @@ internal fun SpeakIconButton(active: Boolean, preparing: Boolean, onClick: () ->
 internal fun ResponseActions(
     onFork: () -> Unit,
     onUndo: (() -> Unit)?,
+    onRegenerate: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null,
     copyText: String? = null,
     turnMessages: List<ChatMessage> = emptyList(),
     toolResults: Map<String, ChatMessage?> = emptyMap(),
@@ -3383,6 +3328,11 @@ internal fun ResponseActions(
                 onClick = { expanded = false; onFork() })
             if (onUndo != null) com.androidharness.app.ui.common.ExpressiveDropdownMenuItem(text = { Text(uiContext.getString(R.string.ui_undo_file_changes_from_this_turn)) },
                 onClick = { expanded = false; onUndo() })
+            if (onRegenerate != null) com.androidharness.app.ui.common.ExpressiveDropdownMenuItem(text = { Text(uiContext.getString(R.string.ui_regenerate)) },
+                onClick = { expanded = false; onRegenerate() })
+            if (onDelete != null) com.androidharness.app.ui.common.ExpressiveDropdownMenuItem(
+                text = { Text(uiContext.getString(R.string.settings_action_delete), color = MaterialTheme.colorScheme.error) },
+                onClick = { expanded = false; onDelete() })
             if (!copyText.isNullOrBlank() || turnMessages.isNotEmpty()) {
                 HorizontalDivider()
                 com.androidharness.app.ui.common.ExpressiveDropdownMenuItem(

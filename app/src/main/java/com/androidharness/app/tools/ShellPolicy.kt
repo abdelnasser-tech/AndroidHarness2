@@ -777,6 +777,12 @@ object ShellPolicy {
         "systemctl", "service", "docker", "podman", "kubectl", "apt", "apt-get", "pkg", "pacman",
         "brew", "dnf", "yum", "apk", "gcc", "g++", "cc", "c++", "clang", "clang++", "ld", "as",
         "gdb", "strace", "ltrace", "nsenter", "chroot", "unshare", "setpriv", "capsh",
+        // Android/device tools: each is a broad control surface whose next
+        // invocation can do something entirely different (install/remove
+        // packages, change settings, inject input, dump private state), and
+        // toybox dispatches to applets by name. Never standing approvals.
+        "toybox", "cmd", "pm", "am", "settings", "content", "input", "dumpsys",
+        "logcat", "printenv", "run-as", "app_process", "sqlite3", "aria2c",
     )
 
     private val versionedInterpreter = Regex("^(python|perl|ruby|php|lua|node|pypy)[0-9.]*$")
@@ -845,6 +851,11 @@ object ShellPolicy {
                     i++
                 }
                 c == '(' || c == ')' -> return false // subshell / function / process substitution
+                // Unquoted glob/brace/tilde expansion: the approved text
+                // would match different files after the workspace changes
+                // (`cat *`, `cat ~/secret`, `cat {a,b}`). Quoted occurrences
+                // are literal and stay grantable.
+                c in "*?[]{}~" -> return false
             }
             i++
         }
@@ -853,9 +864,14 @@ object ShellPolicy {
         if (first.isEmpty()) return false
         if (Regex("^[A-Za-z_][A-Za-z0-9_]*=").containsMatchIn(first)) return false
         // A relative-path executable is a workspace file whose contents can
-        // change after approval; only bare names and absolute system paths
-        // (still subject to the open-ended list) can be remembered.
-        if ('/' in first && !first.startsWith("/")) return false
+        // change after approval; only bare names and absolute executables
+        // under immutable system prefixes can be remembered. An absolute
+        // path under /storage, /data or any workspace is just as mutable
+        // as a relative one, whatever the comment here used to claim.
+        if ('/' in first) {
+            val systemPrefixes = listOf("/system/", "/vendor/", "/apex/", "/bin/", "/usr/bin/")
+            if (systemPrefixes.none { first.startsWith(it) }) return false
+        }
         val base = first.substringAfterLast('/').lowercase()
         if (base in openEndedCommands || versionedInterpreter.matches(base)) return false
         if (base.startsWith("mkfs.")) return false
@@ -863,28 +879,84 @@ object ShellPolicy {
     }
 
     /**
-     * Grant key for a shell call: the exact normalized command when it is
-     * grantable, otherwise a `once:` key that [isGranted] never matches, so
-     * "for this run"/"Always" cannot turn into reuse of a chained or
-     * open-ended command. Old two-token keys simply stop matching anything
-     * except the identical short command they named, and [GrantPolicy]
-     * drops the open-ended ones on load.
+     * Grant key for a shell call: backend [access] and [cwd] plus the exact
+     * normalized command, when the command is grantable; otherwise a `once:`
+     * key that [isGranted] never matches, so "for this run"/"Always" cannot
+     * turn into reuse of a chained or open-ended command.
+     *
+     * Binding access/cwd matters: approving `cat config.json` as the app
+     * UID in the workspace root must not pre-approve the identical text as
+     * root, via Shizuku, or in another directory. Grants saved before this
+     * format existed (`shell#<command>`) simply never match a new key and
+     * are dropped on load by [com.androidharness.app.agent.GrantPolicy];
+     * the user is re-asked once. No migration is needed or attempted.
      */
-    fun grantKey(tool: String, command: String?): String =
+    fun grantKey(tool: String, command: String?, access: String? = null, cwd: String? = null): String =
         if (isShellTool(tool)) {
-            if (isGrantableCommand(command)) "$tool#${normalizeCommand(command.orEmpty())}"
-            else "$tool#once:${command.orEmpty().hashCode().toUInt().toString(16)}"
+            val backend = normalizeAccess(access)
+            if (backend != null && isGrantableCommand(command)) {
+                "$tool#access=$backend;cwd=${encodeCwd(normalizeCwd(cwd))};${normalizeCommand(command.orEmpty())}"
+            } else {
+                "$tool#once:${command.orEmpty().hashCode().toUInt().toString(16)}"
+            }
         } else {
             tool
         }
 
-    fun isGranted(tool: String, command: String?, allowed: Set<String>): Boolean {
+    fun isGranted(
+        tool: String,
+        command: String?,
+        allowed: Set<String>,
+        access: String? = null,
+        cwd: String? = null,
+    ): Boolean {
         if (isShellTool(tool)) {
-            // Exact-command reuse only, and only for grantable commands.
-            return isGrantableCommand(command) && grantKey(tool, command) in allowed
+            // Exact reuse only: same backend, same cwd, same grantable text.
+            return isGrantableCommand(command) && grantKey(tool, command, access, cwd) in allowed
         }
-        // Non-shell tools may still be remembered by name.
+        // Mutating tools are remembered by exact arguments only (see
+        // ExactArgumentGrants); a legacy name-only key must never match.
+        if (ExactArgumentGrants.requiresExactArguments(tool)) return false
+        // Other non-shell tools may still be remembered by name.
         return tool in allowed
+    }
+
+    /** The command inside a current-format shell grant key, or null for legacy/malformed keys. */
+    fun grantCommandOfKey(keySuffix: String): String? {
+        // access=<backend>;cwd=<encoded>;<command> — cwd is percent-encoded,
+        // so the first two ';' are framing and the rest is the command
+        // verbatim (a quoted ';' inside it survives the limit-3 split).
+        val parts = keySuffix.split(';', limit = 3)
+        if (parts.size != 3) return null
+        val backend = parts[0].removePrefix("access=")
+        if (backend == parts[0] || normalizeAccess(backend) != backend) return null
+        if (!parts[1].startsWith("cwd=") || parts[1].length == 4) return null
+        return parts[2].takeIf { it.isNotBlank() }
+    }
+
+    private fun normalizeAccess(access: String?): String? =
+        when (val normalized = access?.trim()?.lowercase().orEmpty()) {
+            "", "auto" -> "auto"
+            "shizuku", "root" -> normalized
+            else -> null // unknown backend: never grantable, asks every time
+        }
+
+    private fun normalizeCwd(cwd: String?): String {
+        var path = cwd?.trim().orEmpty()
+        while (path.startsWith("./")) path = path.substring(2)
+        if (path.length > 1) path = path.trimEnd('/')
+        return path.ifEmpty { "." }
+    }
+
+    /** Percent-encode the characters that would break the key's `;`/`=` framing. */
+    private fun encodeCwd(cwd: String): String = buildString {
+        for (c in cwd) {
+            when (c) {
+                '%', ';', '=', '#', '\n', '\r' ->
+                    append('%').append(c.code.toString(16).uppercase().padStart(2, '0'))
+                else -> append(c)
+            }
+        }
     }
 
     fun commandOf(argumentsJson: String): String? = runCatching {

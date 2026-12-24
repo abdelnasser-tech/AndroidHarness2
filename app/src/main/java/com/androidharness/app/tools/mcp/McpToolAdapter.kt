@@ -41,6 +41,10 @@ class McpToolAdapter(
         )
     }
 
+    /** Exact arguments only: one approved MCP call never pre-approves another. */
+    override fun grantKeyFor(args: JsonObject): String =
+        com.androidharness.app.tools.ExactArgumentGrants.grantKey(name, args)
+
     override fun isAvailable(ctx: ToolContext): Boolean = connection.isAlive
 
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {

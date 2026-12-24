@@ -131,6 +131,12 @@ internal class KeylessSearchBackend : SearchBackend {
 
     private val allEngines = listOf("duckduckgo", "bing", "brave", "google")
 
+    internal fun engineChain(engine: String): List<String> {
+        val requested = engine.trim().lowercase()
+        return if (requested in allEngines) listOf(requested) + allEngines.filter { it != requested }
+        else allEngines
+    }
+
     private companion object {
         /** How long other engines may still add results after the first one answers. */
         const val ENGINE_GRACE_MS = 1_200L
@@ -146,11 +152,13 @@ internal class KeylessSearchBackend : SearchBackend {
         val searchClient = client.newBuilder()
             .readTimeout(25, TimeUnit.SECONDS)
             .build()
-        val engine = options.engine
-        val chain = when (engine.trim().lowercase()) {
-            "duckduckgo", "bing", "brave", "google" -> listOf(engine.trim().lowercase())
-            else -> allEngines
-        }
+        // A named engine is a preference, not a sole source: google in
+        // particular often returns a JS/consent wall that parses to zero
+        // results, and failing the whole search because the agent named
+        // it (Tried: google, 0.4s) wastes the other engines. Requested
+        // engine goes first in merge priority; the rest still run and
+        // fill in, and `via` names whoever actually answered.
+        val chain = engineChain(options.engine)
         // Engines run concurrently. Once one engine has results the rest get a
         // short grace period to add theirs, so a slow or blocked engine no
         // longer holds every search for its full read timeout.

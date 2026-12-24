@@ -1,0 +1,26 @@
+// Registers :app:assembleUnsignedRelease for CI signing isolation.
+//
+// app/build.gradle.kts deliberately makes assembleRelease/bundleRelease/
+// packageRelease fail when signing-keys/app2.keystore is absent, so a
+// release build can never silently come out debug-signed. CI now builds
+// the release variant unsigned in a job that never sees the production
+// keystore, then signs the APK with apksigner in a separate job that
+// runs no Gradle or dependency code. This init script is the explicit
+// opt-in for that flow: it only adds a lifecycle task that depends on
+// the existing packageRelease task. With no keystore present the
+// release build type has no signing config, so AGP packages
+// app-release-unsigned.apk; nothing here weakens the guard for the
+// normal assembleRelease path, which still fails without the key.
+//
+// Usage:
+//   ./gradlew :app:assembleUnsignedRelease \
+//       -I .github/scripts/unsigned-release.init.gradle
+allprojects { project ->
+    if (project.path == ':app') {
+        project.tasks.register('assembleUnsignedRelease') {
+            group = 'build'
+            description = 'Packages the release APK unsigned for CI signing in a separate job.'
+            dependsOn 'packageRelease'
+        }
+    }
+}

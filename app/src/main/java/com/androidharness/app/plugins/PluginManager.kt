@@ -96,9 +96,10 @@ class PluginManager(
     }
 
     /**
-     * Updates every plugin whose own automatic-update toggle is on, global and
-     * project alike, enabled or not, at most once per [every] unless [force]
-     * (the UI's update-all). A plugin whose source has not moved is not
+     * Updates every enabled, unpinned plugin whose own automatic-update
+     * toggle is on, global and project alike, at most once per [every]
+     * unless [force] (the UI's update-all). A plugin whose source has
+     * not moved is not
      * downloaded again. Installing over the old record preserves its scope,
      * enabled state, project overrides and toggle. Failures are reported to
      * the caller instead of swallowed, and the installed version keeps
@@ -142,8 +143,9 @@ class PluginManager(
                 try {
                   withContext(PluginUpdateContext(tracker)) {
                   withTimeout(AUTO_UPDATE_PLUGIN_TIMEOUT_MS) {
-                    // An exact-version install pin resolves to itself
-                    // forever; track the moving target instead.
+                    // Pinned and disabled plugins never reach this loop
+                    // (see PluginAutoUpdatePolicy.willAutoUpdate), and the
+                    // origin is resolved as installed, never un-pinned.
                     val updateOrigin = PluginAutoUpdatePolicy.updateOrigin(record.origin)
                     tracker.phase("checking remote revision", "lightweight check ${updateOrigin.kind}")
                     val latest = downloads.resolveRevision(updateOrigin)

@@ -40,7 +40,16 @@ internal fun AppContainer.buildCacheKeepalive(): com.androidharness.app.agent.Ca
 }
 
 internal fun AppContainer.wireEngineRunCallbacks() {
-    sessions.onSessionsDeleted = { ids -> ids.forEach { engine.invalidateFrozenSystem(it) } }
+    // Deleting a chat also cancels its cache keepalive: cancel()
+    // cancels the WorkManager job and purges the stored exact
+    // prefix, so deleted content is never replayed to Meta (or
+    // billed) in the background and does not linger on disk.
+    sessions.onSessionsDeleted = { ids ->
+        ids.forEach {
+            engine.invalidateFrozenSystem(it)
+            cacheKeepalive.cancel("session deleted", it)
+        }
+    }
     sessions.onSessionForked = { from, to -> engine.copyPrefixSnapshots(from, to) }
     chatBackup.onChatCopied = { from, to -> engine.copyPrefixSnapshots(from, to) }
     runManager.cacheKeepaliveCancel = { reason, sessionId -> cacheKeepalive.cancel(reason, sessionId) }
