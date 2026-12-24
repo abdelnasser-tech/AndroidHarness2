@@ -288,7 +288,7 @@ class RunLoopHelpersTest {
         // prepareRun builds once; fold rebuild second; cold-adoption
         // rebuild on routing-cold return third.
         assertEquals(3, engine.split("systemPrompt = runSystemPrompt(").size - 1)
-        assertEquals(1, engine.split("requestSystemPrompt = systemPrompt").size - 1)
+        assertEquals(2, engine.split("requestSystemPrompt = systemPrompt").size - 1)
         // The fold mark is set before the breakRun exit, so a fold
         // that fails its post-fold size check still adopts next run.
         val mark = engine.indexOf("if (agentContextEnabled) frozenSystemCache.markFoldAdoption(sessionId)")

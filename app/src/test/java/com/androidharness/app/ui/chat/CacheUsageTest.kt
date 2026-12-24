@@ -641,7 +641,7 @@ class CacheUsageTest {
         val identity = "system=same;tools=same;history=append(+4);tail=changed;" +
             "images=same;params=same;routingKey=changed;strip=same;wire=same;" +
             "endpoint=same;model=same;headers=same;safety=same;" +
-            "divergenceClass=routingChanged;idleMin=339;appVersion=122->125;" +
+            "divergenceClass=routingChanged;idleMin=339;appVersionChanged=1;appVersion=122->125;" +
             "processAgeMin=0;requestClass=main"
         val device = row(342201, 0, model = "muse-ember-1.1").copy(
             firstDiff = "firstRequestRestart+append(+4)+key",
