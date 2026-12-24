@@ -95,4 +95,29 @@ class WebFetchFallbackTest {
         assertTrue(result.output, result.ok); assertTrue(result.output.contains("original public source"))
         assertEquals(1, apiCalls); assertEquals(1, directCalls)
     }
+
+    @Test fun findExcerptMarksTruncationLoudlyAndOnlyWhenTruncated(): Unit = runBlocking {
+        // Gemini line review (4.1-79): excerpt() sliced the last
+        // matching paragraph silently when find was used.
+        val long = "<article><p>" + "Astronomy detail fills this passage with stars. ".repeat(40) +
+            "</p><p>" + "More astronomy follows in a second long passage here. ".repeat(40) +
+            "</p></article>"
+        val truncated = WebFetchTool(client(long), dnsResolver = fakePublicDns)
+            .execute(buildJsonObject {
+                put("url", url()); put("find", "astronomy"); put("max_chars", 1000)
+            }, ctx)
+        assertTrue(truncated.output, truncated.ok)
+        assertTrue(truncated.output, truncated.output.contains("[TRUNCATED: showing "))
+        assertTrue(truncated.output, truncated.output.contains("matching chars"))
+        assertTrue(truncated.output, truncated.output.contains("do not claim anything is absent"))
+
+        val short = "<article><p>A short astronomy passage that fits whole.</p></article>"
+        val whole = WebFetchTool(client(short), dnsResolver = fakePublicDns)
+            .execute(buildJsonObject {
+                put("url", url()); put("find", "astronomy"); put("max_chars", 1000)
+            }, ctx)
+        assertTrue(whole.output, whole.ok)
+        assertTrue(whole.output.contains("short astronomy passage"))
+        assertFalse(whole.output, whole.output.contains("[TRUNCATED"))
+    }
 }
