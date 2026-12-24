@@ -81,6 +81,18 @@ object ContextHygiene {
         val policyEvictionAllowed: Boolean = false,
         /** A compaction fold is available to absorb deferred policy pressure. */
         val compactionFoldAvailable: Boolean = false,
+        /**
+         * Provider already rejected this request for image count, so
+         * the frozen exemption (newest photo message, fresh tool
+         * batch) no longer protects its images: a single message or
+         * batch over the cap otherwise evicts nothing, the retry is
+         * byte-identical, and the turn falls through to stripping
+         * every image. Oldest first still applies, so exempt images
+         * at the tail are reached only when the older pool cannot
+         * satisfy the cap. Rejection path only; proactive hygiene
+         * never sets this.
+         */
+        val evictExemptImages: Boolean = false,
     ) {
         companion object { val NONE = ImagePressure() }
     }
@@ -315,6 +327,7 @@ object ContextHygiene {
         val freshToolIds = history.getOrNull(latestBatch)
             ?.toolCalls.orEmpty().mapTo(hashSetOf()) { it.id }
         fun isExempt(index: Int): Boolean {
+            if (imagePressure.evictExemptImages) return false
             val m = history[index]
             return index == exemptUser || (m.role == Role.TOOL && m.toolCallId in freshToolIds)
         }
