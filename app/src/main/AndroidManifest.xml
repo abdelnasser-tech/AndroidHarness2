@@ -65,6 +65,14 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <!-- Lets MCP OAuth detect another app claiming our redirect scheme
+             (androidharness2://mcp/oauth) before starting sign-in; custom
+             schemes are unverified, so a claimant could take the redirect. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="androidharness2" android:host="mcp" />
+        </intent>
     </queries>
 
     <!-- Terminal/storage: let the app use real filesystem paths across shared
