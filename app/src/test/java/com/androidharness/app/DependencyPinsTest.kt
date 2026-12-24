@@ -265,7 +265,13 @@ class DependencyPinsTest {
         // whose status is inverted with !, so a negated grep check
         // passes silently (the feature-delivery split check was
         // toothless in exactly this way). Explicit if/exit only.
-        assertFalse(workflow.contains("! grep"))
+        // Comment lines are stripped first: the workflow comment
+        // explaining this rule mentions the negated form by name,
+        // and a bare-word pin false-positives on it.
+        val workflowCode = workflow.lineSequence()
+            .filterNot { it.trimStart().startsWith("#") }
+            .joinToString("\n")
+        assertFalse(workflowCode.contains("! grep"))
         assertTrue(
             workflow.contains(
                 "key: ndk-27.2.12479018-\${{ runner.os }}",
