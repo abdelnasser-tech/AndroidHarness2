@@ -23,12 +23,12 @@ class AppDatabaseBuilderExtractionTest {
     @Test
     fun containerDelegatesAtSamePosition() {
         val app = source("HarnessApp.kt")
-        assertTrue(app.contains("private val db = buildAppDatabase()"))
+        assertTrue(app.contains("internal val db = buildAppDatabase()"))
         assertEquals(1, Regex("buildAppDatabase\\(\\)").findAll(app).count())
         // db keeps its declaration position: after screenshotPolicy,
         // before images and every repository that reads it.
         val policy = app.indexOf("val screenshotPolicy =")
-        val db = app.indexOf("private val db = buildAppDatabase()")
+        val db = app.indexOf("internal val db = buildAppDatabase()")
         val images = app.indexOf("val images = ImageStore(appContext)")
         assertTrue(policy in 0 until db)
         assertTrue(db < images)
