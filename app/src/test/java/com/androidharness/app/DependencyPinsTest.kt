@@ -115,7 +115,7 @@ class DependencyPinsTest {
                 "grep \"com.github.topjohnwu.libsu\" app/gradle.lockfile",
             ),
         )
-        assertTrue(workflow.contains("test -s \"$f\""))
+        assertTrue(workflow.contains("test -s \"\$f\""))
     }
 
     @Test
