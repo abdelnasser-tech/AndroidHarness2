@@ -102,3 +102,28 @@ construction. Remaining run() extraction order, safest first:
 takeSteering behind a host seam, then stream-event handling only
 with pinned event-sequence tests; finalGuardsAndCommit,
 executeRound, and the terminal decision last.
+
+## prepareRun/runSystemPrompt/commitHarnessContext audit (ah2-pool-preparerun)
+
+Base: `ah2-80-integrate` @ `1091772`, AgentEngine.kt 3,098 lines.
+Line spans below are pre-slice.
+
+| Sub-cluster | Span | Lines | Risk | Notes |
+|---|---:|---:|---|---|
+| `PreparedRun` holder | 1279-1330 | ~52 | Medium | Loop locals delegate to its vars; move only with prepareRun. |
+| `prepareRun` | 1332-1602 | ~271 | Highest | Settings snapshot, config/skill freeze, session-start/message hooks, emit + blocked-prompt exit, budget/anchor state, worldbook match/tail/stable pin, system-prompt call, scoped search/fetch/browser, model-capability gate, history resolve/image strip, registry/provider construction. ~15 engine members; extract last, in pieces behind byte pins. |
+| `runSystemPrompt` | 1604-1704 | ~101 | High | bodiesHash field hashing, SystemKeyInputs assembly, frozen getOrBuild with worldbook prepend/append, components swap, caveman transform. Host seam needs frozenSystemCache/registry/repoMap/universalMemory plus chat/system prompt callbacks; next candidate. |
+| `HarnessTail` + `commitHarnessContext` | 1706-1769 | ~64 | Medium-high | Stable-section commit once per version + ephemeral tail. Only engine dependency is universalMemory. **Extracted this slice** to `HarnessTailCommitter.kt`. |
+
+This slice: `HarnessTailCommitter.kt` (92 lines), engine 3,098 -> 3,071
+lines, delegate keeps the single call site; moved body verified
+byte-identical after reversing the host/PromptBlocks/round-field
+substitutions, string-literal multiset old engine == new engine +
+committer (script-verified). `HarnessTailCommitterExtractionTest`
+pins committed-section and tail bytes exactly, hook event shape,
+early-notice order, supplied-memory reset, and safe-call
+non-evaluation of memoryChars/countMemoryUse with no memory
+repository. No prompt, tool, schema, wire, settings, or cache-prefix
+change. Remaining order, safest first: runSystemPrompt behind a host
+seam, then prepareRun in pieces (worldbook stable pin and scoped-tool
+construction first), PreparedRun holder with prepareRun last.

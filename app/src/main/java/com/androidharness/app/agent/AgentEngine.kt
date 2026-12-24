@@ -1703,16 +1703,10 @@ class AgentEngine(
         }
     }
 
-    private data class HarnessTail(
-        val text: String,
-        val message: ChatMessage?,
-        val suppliedMemories: List<com.androidharness.app.core.SuppliedMemory>,
-    )
-
     /**
      * Commits stable harness-context sections into [working] once per
-     * version and builds this round's ephemeral tail. Extracted from
-     * [run] for the JVM method size limit; behavior identical.
+     * version and builds this round's ephemeral tail. Delegates to
+     * [HarnessTailCommitter.commitHarnessContext]; behavior identical.
      */
     private suspend fun commitHarnessContext(
         round: RoundRequest,
@@ -1736,37 +1730,16 @@ class AgentEngine(
         iterations: Int,
         suppliedMemoriesIn: List<com.androidharness.app.core.SuppliedMemory>,
         emit: suspend (AgentEvent) -> Unit,
-    ): HarnessTail {
-        var supplied = suppliedMemoriesIn
-        var volatileTailText = round.tailText + loopTail(loopStage, loopNote) +
-            pendingTailNotes + pendingNudgeTail
-        if (agentContextEnabled) {
-            val before = if (hooksActive) hook(com.androidharness.app.config.HookEvents.PROMPT, kotlinx.serialization.json.buildJsonObject {
-                put("agent", runContext.agent); put("iteration", iterations)
-            }) else com.androidharness.app.config.HookResult()
-            earlyNotices.forEach { emit(AgentEvent.Notice(it)) }; earlyNotices.clear()
-            supplied = emptyList()
-            val memoryBlock = if (conversation.personalizationEnabled)
-                universalMemory?.promptBlock(sessionId, memoryQuery,
-                    { memories -> supplied = memories.map {
-                        com.androidharness.app.core.SuppliedMemory(it.id, it.text) } },
-                    maxChars = memoryChars(), countUse = countMemoryUse()) else null
-            val sections = round.stableSections +
-                ("memory" to stableBlock(conversation.isChat, memoryBlock))
-            for ((section, text) in sections) {
-                HarnessContext.appendIfChanged(working, section, text)?.let { committed ->
-                    working += committed
-                    emit(AgentEvent.ToolMessageCommitted(committed))
-                }
-            }
-            volatileTailText += tailBlock(worldBookTail,
-                HookTailText.build(startNotes, runContext.drainInstructions(), before.instructions, firstRound = iterations == 1))
-        }
-        var volatileTailMessage: ChatMessage? = volatileTailText.takeIf { it.isNotBlank() }
-            ?.let { ChatMessage(role = Role.USER,
-                text = "<harness-context>\n${it.trimStart()}\n</harness-context>", ephemeral = true) }
-        return HarnessTail(volatileTailText, volatileTailMessage, supplied)
-    }
+    ): HarnessTailCommitter.HarnessTail =
+        HarnessTailCommitter.commitHarnessContext(
+            HarnessTailCommitter.Host(universalMemory),
+            round.tailText, round.stableSections, loopStage, loopNote,
+            pendingTailNotes, pendingNudgeTail, agentContextEnabled,
+            hooksActive, hook, earlyNotices, conversation, sessionId,
+            memoryQuery, memoryChars, countMemoryUse, working,
+            worldBookTail, startNotes, runContext, iterations,
+            suppliedMemoriesIn, emit,
+        )
 
     private data class CompactionStep(
         val breakRun: Boolean,
