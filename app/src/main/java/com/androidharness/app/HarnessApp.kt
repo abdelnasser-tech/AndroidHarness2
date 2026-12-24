@@ -150,46 +150,10 @@ class AppContainer(val appContext: Context) {
     val configuration = buildConfiguration()
     val pluginHooks = buildPluginHooks()
     internal val lastForegroundPluginCheck = java.util.concurrent.atomic.AtomicLong(0)
-    private val managedComponents by lazy {
-        ManagedComponents(
-            appContext = appContext,
-            ioScope = ioScope,
-            settings = settings,
-            runsActive = {
-                runManager.runningSessionIds.value.isNotEmpty() ||
-                    runManager.subagents.runs.value.any { it.status.active }
-            },
-            codeGraph = { codeGraph },
-            jadx = { jadx },
-            localModels = { localModels },
-            nineRouter = { nineRouter },
-            linuxEnv = { linuxEnv },
-            mcp = { mcp },
-            updateManager = { updates },
-        )
-    }
-    private val capabilitySnapshots by lazy {
-        CapabilitySnapshotBuilder(
-            appContext = appContext,
-            deviceAccess = { deviceAccess },
-            settings = { settings },
-            mcp = { mcp },
-            pluginManager = { pluginManager },
-            sessions = { sessions },
-            dhizuku = { dhizuku },
-            linuxEnv = { linuxEnv },
-            jadx = { jadx },
-            jadxMcpEnabled = { jadxMcpEnabled.get() },
-            codeGraph = { codeGraph },
-            nineRouter = { nineRouter },
-            localModels = { localModels },
-            skills = { skills },
-            providers = { providers },
-            dailyBackup = { dailyBackup },
-            shizuku = { shizuku },
-            managedComponents = { managedComponents },
-        )
-    }
+    /** Delegates to [buildManagedComponents] in ManagedWiring.kt; still lazy. */
+    internal val managedComponents by lazy { buildManagedComponents() }
+    /** Delegates to [buildCapabilitySnapshots] in ManagedWiring.kt; still lazy. */
+    private val capabilitySnapshots by lazy { buildCapabilitySnapshots() }
 
     /** Delegates to [handleForeground] in ForegroundTriggers.kt. */
     fun onForeground() = handleForeground()
@@ -198,7 +162,8 @@ class AppContainer(val appContext: Context) {
     internal fun managedComponentUpdates() = managedComponents.updates()
 
     init { startPluginAutoUpdateCheck() }
-    internal val runtimePolicy = AppRuntimePolicy(appContext, settings)
+    /** Delegates to [buildRuntimePolicy] in ManagedWiring.kt. */
+    internal val runtimePolicy = buildRuntimePolicy()
     /** Voice providers (speech-to-text and text-to-speech) with per-provider keys. Delegates to [buildVoiceProviders] in VoiceEditorWiring.kt. */
     val voiceProviders = buildVoiceProviders()
     /** Microsoft Edge voice catalogue, cached on disk for a day. Delegates to [buildEdgeVoices] in VoiceEditorWiring.kt. */

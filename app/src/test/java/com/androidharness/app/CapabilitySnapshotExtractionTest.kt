@@ -21,10 +21,11 @@ class CapabilitySnapshotExtractionTest {
     fun containerDelegatesAndKeepsCallSite() {
         val app = source("HarnessApp.kt")
         assertTrue(app.contains(") = capabilitySnapshots.snapshot(sessionId, workspace)"))
-        assertTrue(app.contains(
+        assertTrue(source("ToolRegistryWiring.kt").contains(
             "capabilityReport = { sessionId, workspace -> capabilitySnapshot(sessionId, workspace).render() }"))
-        // Registry call site + delegate definition.
-        assertEquals(2, Regex("capabilitySnapshot\\(").findAll(app).count())
+        // Delegate definition only; the registry call site moved to
+        // ToolRegistryWiring.kt (pinned there).
+        assertEquals(1, Regex("capabilitySnapshot\\(").findAll(app).count())
         assertFalse(app.contains("not connected yet"))
         assertFalse(app.contains("problem-cache diagnostics name pending"))
         assertFalse(app.contains("Backup now shows queued"))
