@@ -147,6 +147,37 @@ class ContextHygieneTest {
     }
 
     @Test
+    fun `stale truncation never splits surrogate pairs and replays identically`() {
+        // Odd prefix shifts pair parity so exactly one of the head /
+        // tail cuts would split a pair at any keep size.
+        val emojiDump = ChatMessage(role = Role.TOOL,
+            text = "x" + "\uD83D\uDE42".repeat(10_000),
+            toolCallId = "c1", toolName = "shell")
+        val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
+            ChatMessage(role = Role.TOOL, text = "keep-$i", toolCallId = "n$i", toolName = "grep")
+        }
+        val history = listOf(emojiDump) + (2..8).map { dump(it) } + recent +
+            ChatMessage(Role.USER, "next")
+        val folded = ContextHygiene.shrinkToolResults(history,
+            imagePressure = ContextHygiene.ImagePressure(
+                policyEvictionAllowed = true, compactionFoldAvailable = true))
+        val truncated = folded[0].text
+        assertTrue(truncated.contains("[truncated"))
+        for (i in truncated.indices) {
+            if (truncated[i].isHighSurrogate()) {
+                assertTrue(i + 1 < truncated.length && truncated[i + 1].isLowSurrogate())
+            }
+            if (truncated[i].isLowSurrogate()) {
+                assertTrue(i > 0 && truncated[i - 1].isHighSurrogate())
+            }
+        }
+        // Replay from the full DB text reproduces the sent bytes.
+        val keys = ContextHygiene.truncatedToolKeys(folded)
+        val replayed = ContextHygiene.shrinkToolResults(history, replayTruncatedKeys = keys)
+        assertEquals(folded.map { it.text }, replayed.map { it.text })
+    }
+
+    @Test
     fun `truncation replay survives compaction slicing renumbering`() {
         // Null call ids: occurrence is the only legacy disambiguator,
         // and compaction slicing renumbers it. The retained tail must

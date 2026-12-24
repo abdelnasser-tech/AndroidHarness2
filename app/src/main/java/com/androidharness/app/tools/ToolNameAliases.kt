@@ -45,6 +45,10 @@ object ToolNameAliases {
         "capability_status" to "env_status",
         "check_capabilities" to "env_status",
         "capabilities" to "env_status",
+        "intent_handler" to "intent_handlers",
+        "mime_handlers" to "intent_handlers",
+        "view_handlers" to "intent_handlers",
+        "query_intent" to "intent_handlers",
     )
 
     /** Lowercase, separators to underscores, provider namespace stripped. */

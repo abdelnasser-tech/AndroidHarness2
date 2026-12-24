@@ -53,6 +53,7 @@ internal fun AppContainer.buildToolRegistry(): ToolRegistry {
         appSettings = settings,
         plugins = pluginManager,
         capabilityReport = { sessionId, workspace -> capabilitySnapshot(sessionId, workspace).render() },
+        appContext = appContext,
         // Declared below; resolved on each call, after construction.
         automations = com.androidharness.app.tools.AutomationToolHost(
             target = { sid ->

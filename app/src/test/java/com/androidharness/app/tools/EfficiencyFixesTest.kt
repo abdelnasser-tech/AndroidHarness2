@@ -27,9 +27,37 @@ class EfficiencyFixesTest {
         assertEquals(huge, ToolOutputSpill.cap("shell", huge) { error("disk full") })
     }
 
-    @Test fun `spill path is filesystem safe`() {
-        assertEquals(".harness/tool-output/a_b-c.txt", ToolOutputSpill.spillPath("a/b-c"))
-        assertEquals(".harness/tool-output/output.txt", ToolOutputSpill.spillPath(""))
+    @Test fun `spill path is filesystem safe and content addressed`() {
+        val path = ToolOutputSpill.spillPath("a/b-c", "full output")
+        assertTrue(path.startsWith(".harness/tool-output/a_b-c-"))
+        assertTrue(path.endsWith(".txt"))
+        // Same id + same bytes: same path (idempotent rewrite).
+        assertEquals(path, ToolOutputSpill.spillPath("a/b-c", "full output"))
+        // Recycled id with different bytes, and ids that sanitize to
+        // the same string, must not overwrite an earlier spill whose
+        // notice is frozen in history.
+        assertNotEquals(path, ToolOutputSpill.spillPath("a/b-c", "other output"))
+        assertNotEquals(
+            ToolOutputSpill.spillPath("a/b", "one"),
+            ToolOutputSpill.spillPath("a_b", "two"),
+        )
+        assertTrue(ToolOutputSpill.spillPath("", "x")
+            .startsWith(".harness/tool-output/output-"))
+    }
+
+    @Test fun `spill cap never splits surrogate pairs and counts actual cuts`() {
+        // Pair straddling the head cut and pair straddling the tail cut.
+        val full = "H".repeat(ToolOutputSpill.HEAD_CHARS - 1) + "\uD83D\uDE42" +
+            "M".repeat(20_000) + "\uD83D\uDE42" +
+            "T".repeat(ToolOutputSpill.TAIL_CHARS - 1)
+        val capped = ToolOutputSpill.cap("shell", full) { ".harness/tool-output/x.txt" }
+        assertFalse(capped.contains("\uD83D"))
+        assertFalse(capped.contains("\uDE42"))
+        val omitted = full.length -
+            (ToolOutputSpill.HEAD_CHARS - 1) - (ToolOutputSpill.TAIL_CHARS - 1)
+        assertTrue(capped.contains("$omitted of ${full.length} chars omitted"))
+        // Deterministic: same input, same bytes.
+        assertEquals(capped, ToolOutputSpill.cap("shell", full) { ".harness/tool-output/x.txt" })
     }
 
     @Test fun `pipefail prelude wraps once`() {

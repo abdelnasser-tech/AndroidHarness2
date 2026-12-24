@@ -41,6 +41,22 @@
     <queries>
         <!-- Lets Chat check that a Clock app accepts alarms and timers before handing one over. -->
         <intent><action android:name="android.intent.action.SET_ALARM" /></intent>
+        <!-- intent_handlers tool: discover VIEW/SEND/EDIT handlers for any MIME type. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="*/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.EDIT" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="*/*" />
+        </intent>
         <intent><action android:name="android.intent.action.SET_TIMER" /></intent>
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="com.hamondev.shevery" />

@@ -46,8 +46,9 @@ commands (JDK 21, Android SDK, pinned NDK) are:
     -Pdistribution=play dependencies --write-locks
 ./gradlew --write-verification-metadata sha256 \
     -I .github/scripts/unsigned-release.init.gradle \
-    :app:assembleDebug :app:assembleUnsignedRelease :app:testDebugUnitTest \
-    :app:assembleDebugAndroidTest
+    :app:assembleDebug :app:assembleUnsignedRelease :app:testDebugUnitTest
+./gradlew --write-verification-metadata sha256 \
+    -Pah2.ciTestAbi=x86_64 :app:assembleDebugAndroidTest
 ./gradlew -Pdistribution=play --write-verification-metadata sha256 \
     -I .github/scripts/unsigned-release.init.gradle \
     :app:assembleUnsignedRelease :local_gpu:assembleRelease
@@ -55,7 +56,11 @@ commands (JDK 21, Android SDK, pinned NDK) are:
 
 (`assembleRelease` is deliberately not used: it fails without the
 production keystore by design; `assembleUnsignedRelease` resolves the
-identical release graph.) In the generated diff, new artifacts and version
+identical release graph. The androidTest step is separate because
+device-smoke runs `connectedDebugAndroidTest` with
+`-Pah2.ciTestAbi=x86_64`, and that property refuses release packaging
+in the same invocation; an artifact generated before that step existed
+is stale — regenerate it, never commit it.) In the generated diff, new artifacts and version
 bumps are expected; a changed checksum for an artifact whose version did
 not change is a red flag — stop and investigate before committing.
 
@@ -84,7 +89,9 @@ integrator steps to activate are exactly:
    active; removing it means updating the workflow in the same commit).
 4. Let CI prove it: the PR build (assembleDebug + unit tests) and the
    release workflow (assembleUnsignedRelease) must pass with the pins
-   committed. A missing-lock-state or checksum failure means the
+   committed, and dispatch **Device smoke tests (emulator)** once —
+   it is the only workflow resolving the androidTest graph, so it is
+   the only proof those checksums landed. A missing-lock-state or checksum failure means the
    generation did not cover a configuration CI resolves — regenerate
    with that task added to the workflow, do not weaken the pins.
 5. From then on, regenerate and commit the pins with every version

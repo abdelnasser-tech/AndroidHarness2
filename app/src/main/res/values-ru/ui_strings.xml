@@ -436,6 +436,12 @@
     <string name="ui_cache_partial">"Частично из кэша"</string>
     <string name="ui_pending_tool_schemas">"%1$s изменений схем инструментов ожидают принятия при следующем сжатии: %2$s"</string>
     <string name="ui_adopt_at_compact">"Принять при сжатии"</string>
+    <string name="ui_copy_problem_cache">"Копировать проблемный кэш"</string>
+    <string name="ui_copied_problem_cache">"Проблемный кэш скопирован"</string>
+    <string name="ui_copy_problem_cache_none">"Копировать проблемный кэш (нет)"</string>
+    <string name="ui_share_problem_cache">"Поделиться проблемным кэшем"</string>
+    <string name="ui_share_problem_cache_none">"Поделиться проблемным кэшем (нет)"</string>
+    <string name="ui_problem_cache_requests">"Проблемные запросы кэша AH2"</string>
     <string name="ui_drop_last_tool_result">"Убрать последний результат инструмента"</string>
     <string name="ui_last_completed">" · последний завершённый"</string>
     <string name="ui_hide_cache_details">"Скрыть сведения о кэше"</string>

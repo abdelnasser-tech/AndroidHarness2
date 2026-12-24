@@ -60,6 +60,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -163,7 +166,7 @@ internal fun RunDiagnosticsBar(
             )
             IconButton(onClick = {
                 ThinkingExpansionStore.shared.toggle(stateKey, autoExpand = false, expandable = true)
-            }, modifier = Modifier.size(40.dp)) {
+            }, modifier = Modifier.size(48.dp)) {
                 Icon(
                     if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                     contentDescription = if (expanded) "Collapse run diagnostics" else "Expand run diagnostics",
@@ -203,6 +206,40 @@ internal fun RunDiagnosticsBar(
     }
 }
 
+
+/** Localized fix line for a breaker error class; every class the
+ *  deterministic-failure policy can emit maps to a concrete fix,
+ *  never the generic line by accident. */
+internal fun loopBreakerFixRes(errorClass: String?): Int = when (errorClass) {
+    "not_found" -> R.string.ui_loop_breaker_fix_not_found
+    "not_a_file", "not_a_directory" -> R.string.ui_loop_breaker_fix_not_a_file
+    "missing_argument", "invalid_arguments", "unknown_tool" ->
+        R.string.ui_loop_breaker_fix_arguments
+    "image_text_read", "unsupported_image" -> R.string.ui_loop_breaker_fix_image
+    "binary_text_read" -> R.string.ui_loop_breaker_fix_binary
+    else -> R.string.ui_loop_breaker_fix_generic
+}
+
+/** Choices offered on the card. A user denial is never offered a
+ *  retry: steering must not route around the denial. Protected and
+ *  subagent-unavailable calls likewise only skip. */
+internal fun loopBreakerActions(
+    errorClass: String?,
+): List<com.androidharness.app.agent.LoopBreakerAction> = when (errorClass) {
+    "user_denied", "protected_path", "subagent_unavailable" ->
+        listOf(com.androidharness.app.agent.LoopBreakerAction.SKIP)
+    else -> listOf(
+        com.androidharness.app.agent.LoopBreakerAction.SKIP,
+        com.androidharness.app.agent.LoopBreakerAction.RETRY_WITH_CHANGE,
+    )
+}
+
+/** Dismissal identity: a later block re-shows even in the same
+ *  millisecond or for the same tool with a new failure shape. */
+internal fun loopBreakerCardKey(
+    breaker: com.androidharness.app.agent.LoopBreakerInfo,
+): String = "${breaker.at}|${breaker.toolName}|${breaker.failureCount}|${breaker.errorClass}"
+
 /**
  * Loop-breaker block made visible without expanding diagnostics: the
  * blocked call, identical-failure count, error class, localized
@@ -217,17 +254,9 @@ internal fun LoopBreakerCard(
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val scheme = MaterialTheme.colorScheme
-    var dismissed by remember(stateKey, breaker.at, breaker.toolName) { mutableStateOf(false) }
+    var dismissed by remember(stateKey, loopBreakerCardKey(breaker)) { mutableStateOf(false) }
     if (dismissed) return
-    val fixRes = when (breaker.errorClass) {
-        "not_found" -> R.string.ui_loop_breaker_fix_not_found
-        "not_a_file" -> R.string.ui_loop_breaker_fix_not_a_file
-        "missing_argument", "invalid_arguments", "unknown_tool" ->
-            R.string.ui_loop_breaker_fix_arguments
-        "image_text_read" -> R.string.ui_loop_breaker_fix_image
-        "binary_text_read" -> R.string.ui_loop_breaker_fix_binary
-        else -> R.string.ui_loop_breaker_fix_generic
-    }
+    val fixRes = loopBreakerFixRes(breaker.errorClass)
     Surface(
         color = scheme.errorContainer,
         contentColor = scheme.onErrorContainer,
@@ -243,6 +272,13 @@ internal fun LoopBreakerCard(
                 ),
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
+                // Announce the block to TalkBack when it appears and
+                // expose it as a heading; it otherwise arrives silently
+                // above the composer while the run continues.
+                modifier = Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Assertive
+                },
             )
             Text(
                 uiContext.getString(fixRes),
@@ -254,14 +290,21 @@ internal fun LoopBreakerCard(
                     horizontalArrangement = Arrangement.End,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    TextButton(onClick = {
-                        dismissed = true
-                        onAction(com.androidharness.app.agent.LoopBreakerAction.SKIP)
-                    }) { Text(uiContext.getString(R.string.ui_skip)) }
-                    TextButton(onClick = {
-                        dismissed = true
-                        onAction(com.androidharness.app.agent.LoopBreakerAction.RETRY_WITH_CHANGE)
-                    }) { Text(uiContext.getString(R.string.ui_loop_breaker_retry_with_change)) }
+                    loopBreakerActions(breaker.errorClass).forEach { action ->
+                        TextButton(
+                            onClick = {
+                                dismissed = true
+                                onAction(action)
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(uiContext.getString(
+                                if (action ==
+                                    com.androidharness.app.agent.LoopBreakerAction.SKIP)
+                                    R.string.ui_skip
+                                else R.string.ui_loop_breaker_retry_with_change))
+                        }
+                    }
                 }
             }
         }

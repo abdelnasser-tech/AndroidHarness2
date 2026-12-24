@@ -879,6 +879,15 @@ object ContextHygiene {
         val recovery = toolCallId?.let { " Use read_tool_output with tool_call_id=${kotlinx.serialization.json.JsonPrimitive(it)} and offset/limit to retrieve omitted text." }.orEmpty()
         val marker = "\n[truncated ${text.length - maxChars} chars of tool output.$recovery]\n"
         val keep = ((maxChars - marker.length) / 2).coerceAtLeast(64)
-        return text.take(keep) + marker + text.takeLast(keep)
+        // Code-point-safe cuts: replay recomputes these bytes from
+        // the DB full text and hashes them for the content key, so
+        // a lone surrogate at either cut would make the sent bytes
+        // serialize differently per wire and never match cleanly.
+        // Pre-fix sent bytes still replay via the occurrence key,
+        // whose original-length input is unchanged.
+        val headEnd = com.androidharness.app.core.ToolOutputText.safeHeadEnd(text, keep)
+        val tailStart = com.androidharness.app.core.ToolOutputText
+            .safeTailStart(text, text.length - keep)
+        return text.substring(0, headEnd) + marker + text.substring(tailStart)
     }
 }

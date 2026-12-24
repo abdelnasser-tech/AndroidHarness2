@@ -438,6 +438,12 @@
     <string name="ui_cache_partial">"අර්ධ කෑෂ් හමුවීම"</string>
     <string name="ui_pending_tool_schemas">"ඊළඟ සංයුක්තයේදී පිළිගැනීමට බලා සිටින මෙවලම්-යෝජනා ක්‍රම වෙනස්කම් %1$s: %2$s"</string>
     <string name="ui_adopt_at_compact">"සංයුක්තයේදී පිළිගන්න"</string>
+    <string name="ui_copy_problem_cache">"ගැටළු හැඹිලිය පිටපත් කරන්න"</string>
+    <string name="ui_copied_problem_cache">"ගැටළු හැඹිලිය පිටපත් විය"</string>
+    <string name="ui_copy_problem_cache_none">"ගැටළු හැඹිලිය පිටපත් කරන්න (නැත)"</string>
+    <string name="ui_share_problem_cache">"ගැටළු හැඹිලිය බෙදාගන්න"</string>
+    <string name="ui_share_problem_cache_none">"ගැටළු හැඹිලිය බෙදාගන්න (නැත)"</string>
+    <string name="ui_problem_cache_requests">"AH2 ගැටළු හැඹිලි ඉල්ලීම්"</string>
     <string name="ui_drop_last_tool_result">"අවසාන මෙවලම් ප්‍රතිඵලය ඉවත් කරන්න"</string>
     <string name="ui_last_completed">" · අවසන් කිරීම"</string>
     <string name="ui_hide_cache_details">"Cache විස්තර සැඟවීම්"</string>

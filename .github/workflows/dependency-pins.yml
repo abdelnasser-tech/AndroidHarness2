@@ -68,10 +68,6 @@ jobs:
 
       # Verification metadata must cover every artifact a real build
       # resolves, so generate it from actual assemble/test runs.
-      # assembleDebugAndroidTest is included because device-smoke runs
-      # connectedDebugAndroidTest: without it, androidTest artifacts
-      # would fail checksum verification the moment pins are committed,
-      # even though PR/release builds stayed green.
       # assembleRelease would fail without the production keystore by
       # design, so use the same unsigned-release init script as the
       # release workflow; it resolves the identical release graph.
@@ -80,7 +76,24 @@ jobs:
           ./gradlew --write-verification-metadata sha256
           -I .github/scripts/unsigned-release.init.gradle
           :app:assembleDebug :app:assembleUnsignedRelease
-          :app:testDebugUnitTest :app:assembleDebugAndroidTest
+          :app:testDebugUnitTest
+          --no-daemon --stacktrace
+
+      # androidTest gets its own invocation mirroring device-smoke
+      # exactly: connectedDebugAndroidTest there runs with
+      # -Pah2.ciTestAbi=x86_64, and that property refuses release
+      # packaging, so it cannot ride the step above. Without this
+      # step, androidTest artifacts would fail checksum verification
+      # the moment pins are committed, even though PR/release builds
+      # stayed green. --write-verification-metadata merges into the
+      # file the previous step wrote (same as the play step below).
+      # Any artifact generated before this step existed is stale:
+      # regenerate, do not commit it.
+      - name: Generate verification metadata (androidTest, emulator ABI)
+        run: >-
+          ./gradlew --write-verification-metadata sha256
+          -Pah2.ciTestAbi=x86_64
+          :app:assembleDebugAndroidTest
           --no-daemon --stacktrace
 
       - name: Generate verification metadata (play distribution)
@@ -104,6 +117,10 @@ jobs:
             gradle/verification-metadata.xml
           grep -q 'sha256 value="[0-9a-f]\{64\}"' \
             gradle/verification-metadata.xml
+          # androidTest-only artifacts must be verified too, or
+          # device-smoke breaks on activation while PR/release stay
+          # green (the r5 coverage hole).
+          grep "androidx.test" gradle/verification-metadata.xml
           # All four files, non-empty: the root build file activates
           # locking only when the complete set is committed, and
           # fails configuration on a partial set.

@@ -32,7 +32,9 @@ class ShellTool(
         "per minute. A short repeated heartbeat line alone does not reset the hang guard. For network scripts " +
         "expected over ~60s prefer shell_background and wait; a command with no meaningful output and no CPU " +
         "progress is hang-killed well before its timeout. " +
-        "pipefail is on where the shell supports it, so a pipeline fails if any stage fails; set +o pipefail opts out."
+        "pipefail is on where the shell supports it, so a pipeline fails if any stage fails; set +o pipefail opts out. " +
+        "Exit 141 (SIGPIPE) with captured stdout from a truncating pipe consumer (head, grep -m) is reported as success with truncated output, not a failure. " +
+        "Never run bare dumpsys or dumpsys | head: full dumpsys took 48.9s on device. Scope it: dumpsys package <pkg>, dumpsys activity activities, dumpsys window windows, or dumpsys <service> with a grep -m limit."
     override val parametersSchema = Schema.obj(
         mapOf(
             "command" to Schema.string("The shell command to run."),
@@ -69,8 +71,8 @@ class ShellTool(
                 return@withContext ToolResult(false, deny)
             }
 
-            val timeoutSec = (args["timeout_seconds"]?.jsonPrimitive?.intOrNull ?: 120)
-                .coerceIn(1, 600)
+            val requestedTimeout = args["timeout_seconds"]?.jsonPrimitive?.intOrNull
+            val timeoutSec = (requestedTimeout ?: 120).coerceIn(1, 600)
 
             // Auto-append --no-bin-links for npm install on shared storage (symlinks unsupported).
             val (command, notes) = if (remote != null) rawCommand to null else run {
@@ -103,6 +105,7 @@ class ShellTool(
             }
 
             val sb = StringBuilder()
+            shellTimeoutNote(requestedTimeout)?.let { sb.append(it) }
             notes?.let { sb.append(it).append('\n') }
             res.note?.let { sb.append(it).append('\n') }
             if (hasSymlinkError) {
@@ -127,16 +130,36 @@ class ShellTool(
             else if (res.timedOut) sb.append(if (res.tier == ExecutionTier.TERMUX_SSH)
                 "[SSH channel closed after ${timeoutSec}s timeout; inspect Termux before retrying modifying commands]\n"
                 else "[killed after ${timeoutSec}s timeout; output below is what was written before the kill]\n")
+            val sigpipeTruncated = shellSigpipeTruncated(
+                rawCommand, res.exitCode, res.rawOutput, res.timedOut)
+            if (sigpipeTruncated) sb.append(shellSigpipeNote(rawCommand)).append('\n')
             sb.append("exit code: ").append(if (res.timedOut) "killed (timeout)" else if (hasSymlinkError && res.exitCode == 0) 1 else res.exitCode).append('\n')
+            if (!res.timedOut && !sigpipeTruncated) exitCodeExplanation(res.exitCode)?.let { sb.append(it).append('\n') }
             val out = res.rawOutput.trimEnd()
             val err = res.rawStderr.trimEnd()
-            if (out.isNotEmpty()) sb.append("stdout (JSON string): ").append(kotlinx.serialization.json.JsonPrimitive(out.truncated())).append('\n')
-            if (err.isNotEmpty()) sb.append("stderr (JSON string): ").append(kotlinx.serialization.json.JsonPrimitive(err.truncated())).append('\n')
+            // Capture itself is capped at MAX_OUTPUT_CHARS * 2 per
+            // stream (head+tail, middle dropped by the gobbler; SSH
+            // limiter drops the tail), so a captured length at that
+            // cap means the
+            // true total is unknown, not equal to the captured
+            // length. Judge by the pre-trim length: trimEnd can pull
+            // a capped stream back under the threshold. The -1
+            // covers a surrogate pair dropped at the capture cut.
+            val outCaptured = (MAX_OUTPUT_CHARS * 2)
+                .takeIf { res.rawOutput.length >= MAX_OUTPUT_CHARS * 2 - 1 }
+            val errCaptured = (MAX_OUTPUT_CHARS * 2)
+                .takeIf { res.rawStderr.length >= MAX_OUTPUT_CHARS * 2 - 1 }
+            if (out.isNotEmpty()) sb.append("stdout (JSON string): ").append(kotlinx.serialization.json.JsonPrimitive(out.truncated(outCaptured))).append('\n')
+            if (err.isNotEmpty()) sb.append("stderr (JSON string): ").append(kotlinx.serialization.json.JsonPrimitive(err.truncated(errCaptured))).append('\n')
             if (out.isEmpty() && err.isEmpty()) sb.append("(no output)")
-            ToolResult(ok = !res.timedOut && res.exitCode == 0 && !hasSymlinkError, output = sb.toString().trimEnd())
+            ToolResult(
+                ok = !res.timedOut && (res.exitCode == 0 || sigpipeTruncated) && !hasSymlinkError,
+                output = sb.toString().trimEnd(),
+            )
         }
 
-    private fun String.truncated(): String = shellOutputTruncated(this, MAX_OUTPUT_CHARS)
+    private fun String.truncated(capturedChars: Int?): String =
+        shellOutputTruncated(this, MAX_OUTPUT_CHARS, capturedChars)
 }
 
 /**
@@ -146,11 +169,82 @@ class ShellTool(
  * a missing package, burning a card + verification segment). Counts
  * plus the exact-count instruction make absence claims checkable.
  */
-internal fun shellOutputTruncated(text: String, maxChars: Int): String =
-    if (text.length <= maxChars) text
-    else text.substring(0, maxChars) +
-        "\n[TRUNCATED: showing $maxChars of ${text.length} chars — do not claim " +
-        "anything is absent from this output; verify with an exact count/grep.]"
+/**
+ * Exit 141 = 128+SIGPIPE. With pipefail on, `dumpsys … | head` reports
+ * 141 even though head got exactly what was asked for and stdout holds
+ * the useful prefix (device: 48.9s, hits=0 plus PlayerActivity intent
+ * handlers, reported as failure). That is truncated success, not a
+ * deterministic failure: ok=true keeps it out of the loop breaker.
+ * Conservative: only when stdout was captured, no timeout, and the
+ * command pipes into a consumer that closes early (head, grep -m).
+ * A bare 141, empty stdout, or a non-truncating pipeline stays failure.
+ */
+internal fun shellSigpipeTruncated(
+    command: String,
+    exitCode: Int,
+    stdout: String,
+    timedOut: Boolean,
+): Boolean {
+    if (exitCode != 141 || timedOut || stdout.isBlank()) return false
+    // (?<!\|) as well as (?!\|): with only the lookahead, the second
+    // "|" of "false || head -1 file" still matched as a pipe into
+    // head, turning a fallback command into truncated success.
+    return Regex("""(?<!\|)\|(?!\|)\s*(?:\S+/)?head\b""").containsMatchIn(command) ||
+        Regex("""(?<!\|)\|(?!\|)\s*(?:\S+/)?grep\b[^|;]*\s(?:-m\s*\d+|--max-count[= ]\d+|-[a-zA-Z]*m\d+)""")
+            .containsMatchIn(command)
+}
+
+internal fun shellSigpipeNote(command: String): String =
+    "[note: exit 141 is SIGPIPE — the downstream pipe consumer (head/grep -m) " +
+        "closed after taking its share, so stdout above is truncated success, not a failure. " +
+        "Do not claim anything is absent beyond the shown prefix; narrow the producer instead of widening head." +
+        (if (Regex("""\bdumpsys\b""").containsMatchIn(command))
+            " Scope dumpsys to one service (dumpsys package <pkg>, dumpsys activity activities, " +
+                "dumpsys window windows) — bare/full dumpsys took 48.9s on device."
+        else "") + "]"
+
+internal fun shellOutputTruncated(
+    text: String,
+    maxChars: Int,
+    capturedChars: Int? = null,
+): String {
+    if (text.length <= maxChars && capturedChars == null) return text
+    // Head+tail: the end of long output carries the result (final
+    // counts, last errors); head-only truncation threw it away and
+    // the model re-ran variants hunting for it. Never split a
+    // surrogate pair at either cut: a lone surrogate serializes
+    // differently per provider/wire, so replayed bytes would not
+    // match the bytes first sent.
+    val headCap = maxChars * 3 / 5
+    val head = com.androidharness.app.core.ToolOutputText.safeHeadEnd(text, headCap)
+    val tailStart = com.androidharness.app.core.ToolOutputText.safeTailStart(
+        text, text.length - (maxChars - headCap))
+    val tail = text.length - tailStart
+    // When capture hit its own cap the captured length is only a
+    // floor for the true total; claiming it as exact repeats the
+    // absence-claim failure the marker exists to prevent, one
+    // layer down.
+    val total = if (capturedChars != null) "at least $capturedChars" else "${text.length}"
+    val tailNote = if (capturedChars != null)
+        " Capture was capped and the middle beyond it was dropped, not saved." else ""
+    if (text.length <= maxChars) {
+        return text + "\n[TRUNCATED: showing ${text.length} of $total chars — do not claim " +
+            "anything is absent from this output; verify with an exact count/grep.$tailNote]"
+    }
+    return text.substring(0, head) +
+        "\n[TRUNCATED: showing first $head and last $tail of $total chars — do not claim " +
+        "anything is absent from this output; verify with an exact count/grep.$tailNote]\n" +
+        text.substring(tailStart)
+}
+
+/** Loud clamp: a silently coerced timeout misleads long-command planning. */
+internal fun shellTimeoutNote(requested: Int?): String? = when {
+    requested == null -> null
+    requested > 600 -> "[note: timeout_seconds=$requested clamped to max 600; " +
+        "use shell_background + bg_list wait_seconds for longer work]\n"
+    requested < 1 -> "[note: timeout_seconds=$requested clamped to min 1]\n"
+    else -> null
+}
 
 /** A pinned Android transport must never silently execute on an SSH host. */
 internal fun validateShellAccess(access: String?, remote: Boolean) {

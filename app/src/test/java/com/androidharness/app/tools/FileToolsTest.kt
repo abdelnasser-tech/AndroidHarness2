@@ -474,6 +474,18 @@ class FileToolsTest {
     }
 
     @Test
+    fun `clampForStorage is idempotent and never splits a surrogate pair`() {
+        // Pair straddling the cap: guard clamp, persistence clamp,
+        // and reload clamp must all yield identical bytes.
+        val huge = "x".repeat(249_999) + "\uD83D\uDE42" + "y".repeat(10_000)
+        val once = com.androidharness.app.data.clampForStorage(huge)
+        assertFalse(once.contains("\uD83D"))
+        assertEquals(once, com.androidharness.app.data.clampForStorage(once))
+        assertEquals(once, com.androidharness.app.data.clampForStorage(
+            com.androidharness.app.data.clampForStorage(once)))
+    }
+
+    @Test
     fun `move_file refuses moving directory into its parent or ancestor`() = runBlocking {
         file("stress2/sub2/deep").mkdirs()
         file("stress2/sub2/deep/test.txt").writeText("content")

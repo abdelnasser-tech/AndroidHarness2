@@ -330,8 +330,10 @@ class ShellTierRouter(
         // not hang until the idle watchdog kills it.
         runCatching { process.outputStream.close() }
         val watchdog = HangWatchdog(timeoutMs.toLong(), pidOf)
-        val out = Thread { gobbleStream(process.inputStream, stdout, maxOutput) { watchdog.onOutputText(it, 0) } }
-        val err = Thread { gobbleStream(process.errorStream, stderr, maxOutput) { watchdog.onOutputText(it, 1) } }
+        val outState = GobbleState()
+        val errState = GobbleState()
+        val out = Thread { gobbleStream(process.inputStream, stdout, maxOutput, { watchdog.onOutputText(it, 0) }, outState) }
+        val err = Thread { gobbleStream(process.errorStream, stderr, maxOutput, { watchdog.onOutputText(it, 1) }, errState) }
         listOf(out, err).forEach { it.isDaemon = true; it.start() }
 
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -393,8 +395,7 @@ class ShellTierRouter(
             }
             reapZombies()
 
-            out.join(300)
-            err.join(300)
+            joinGobblers(listOf(out to outState, err to errState))
             reapZombies()
 
         } finally {

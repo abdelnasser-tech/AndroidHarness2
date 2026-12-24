@@ -216,21 +216,28 @@ internal object ToolExecutionGuard {
             val hint = if (result.ok) null else registry.get(call.name)?.let { emptyArgumentsHint(call.name, call.argumentsJson, it.parametersSchema) }
             if (hint == null) result else result.copy(output = "$hint\n${result.output}")
         }.let { result ->
-            // Clamp before persistence and before the working copy is
-            // built from it, so both carry identical bytes next turn.
-            result.copy(output = com.androidharness.app.data.clampForStorage(result.output))
-        }.let { result ->
             // Fresh-result cap with lossless workspace spill, applied
             // once before commit so DB and working bytes stay identical
             // and the cached prefix never rewrites. Full text stays
             // retrievable at the path named in the notice; a failed
-            // spill keeps the full output.
+            // spill keeps the full output. Spill runs BEFORE the
+            // storage clamp: clamping first cut the text at the
+            // storage cap and the spill file then held the clamped
+            // bytes while the notice claimed the full output was
+            // saved (shell stdout+stderr JSON-escaped can pass the
+            // storage cap even though each stream is capped lower).
             if (result.image != null) result else result.copy(
                 output = com.androidharness.app.tools.ToolOutputSpill.cap(call.name, result.output) { full ->
-                    val path = com.androidharness.app.tools.ToolOutputSpill.spillPath(call.id)
+                    val path = com.androidharness.app.tools.ToolOutputSpill.spillPath(call.id, full)
                     runCatching { workspace.resolve(path).writeText(full); path }.getOrNull()
                 },
             )
+        }.let { result ->
+            // Clamp before persistence and before the working copy is
+            // built from it, so both carry identical bytes next turn.
+            // After the spill cap this only bites exempt/unspillable
+            // results; a spilled result is already far below the cap.
+            result.copy(output = com.androidharness.app.data.clampForStorage(result.output))
         }
         val resultWithNetworkGuidance = run {
             val metadata = RunActivity.toolMetadata(call, System.currentTimeMillis())

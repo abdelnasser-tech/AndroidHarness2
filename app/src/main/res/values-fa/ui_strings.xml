@@ -438,6 +438,12 @@
     <string name="ui_cache_partial">"ضربه جزئی کش"</string>
     <string name="ui_pending_tool_schemas">"%1$s تغییر طرح ابزار در انتظار پذیرش در فشرده‌سازی بعدی: %2$s"</string>
     <string name="ui_adopt_at_compact">"پذیرش هنگام فشرده‌سازی"</string>
+    <string name="ui_copy_problem_cache">"کپی حافظهٔ مشکل‌دار"</string>
+    <string name="ui_copied_problem_cache">"حافظهٔ مشکل‌دار کپی شد"</string>
+    <string name="ui_copy_problem_cache_none">"کپی حافظهٔ مشکل‌دار (هیچ‌کدام)"</string>
+    <string name="ui_share_problem_cache">"اشتراک حافظهٔ مشکل‌دار"</string>
+    <string name="ui_share_problem_cache_none">"اشتراک حافظهٔ مشکل‌دار (هیچ‌کدام)"</string>
+    <string name="ui_problem_cache_requests">"درخواست‌های حافظهٔ مشکل‌دار AH2"</string>
     <string name="ui_drop_last_tool_result">"حذف آخرین نتیجه ابزار"</string>
     <string name="ui_last_completed">"· آخرین تکمیل"</string>
     <string name="ui_hide_cache_details">"پنهان کردن جزئیات حافظه پنهان"</string>

@@ -30,7 +30,9 @@ permissions:
 
 concurrency:
   group: device-smoke
-  cancel-in-progress: true
+  # Queue instead of cancelling: a manual dispatch must not kill
+  # the nightly mid-boot (or vice versa) and lose its diagnostics.
+  cancel-in-progress: false
 
 jobs:
   smoke:
@@ -41,17 +43,20 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Checkout
+        timeout-minutes: 5
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Set up JDK 21
+        timeout-minutes: 5
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Gradle (caching)
+        timeout-minutes: 10
         uses: gradle/actions/setup-gradle@v6
 
       # Same toolchain the PR/nightly builds install: the runner image
@@ -69,12 +74,19 @@ jobs:
       # user by default; without this the emulator falls back to full
       # software emulation and boot alone eats the job timeout.
       - name: Enable KVM
+        timeout-minutes: 5
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
             | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-          ls -l /dev/kvm || echo "::warning::/dev/kvm missing; emulator will be slow or fail to accelerate"
+          # -accel on below requires KVM; fail here in seconds
+          # instead of after the NDK/image installs and a boot hang.
+          if [ ! -e /dev/kvm ]; then
+            echo "::error::/dev/kvm missing; accelerated emulator cannot boot on this runner"
+            exit 1
+          fi
+          ls -l /dev/kvm
           df -h / | tail -1
 
       # API 35 google_apis x86_64: one level below targetSdk 36, the
@@ -90,7 +102,7 @@ jobs:
         run: |
           set -uo pipefail
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          yes | timeout 120 "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           # API fallback: android-35 google_apis x86_64 is the
           # preferred image; if that package is unavailable on the
           # runner's SDK channel (first-run risk), fall back to 34
@@ -120,46 +132,103 @@ jobs:
           "$SDK/emulator/emulator" -accel-check || \
             echo "::warning::emulator -accel-check failed; boot may be slow"
 
+      # 40, not 15: auto fallback can boot twice (35 fails, 34
+      # installs and boots) inside this one step.
       - name: Create and boot emulator
-        timeout-minutes: 15
+        timeout-minutes: 40
+        env:
+          REQUESTED_API: ${{ inputs.api-level }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "no" | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd \
-            --name ah2-smoke \
-            --package "system-images;android-${AH2_SMOKE_API:-35};google_apis;x86_64" \
-            --device "pixel_6" --force
-          nohup "$SDK/emulator/emulator" -avd ah2-smoke \
-            -no-window -no-audio -no-boot-anim -no-snapshot \
-            -gpu swiftshader_indirect -accel on \
-            > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/emulator.pid"
-          # Bounded: an unbounded wait-for-device hangs to the
-          # 90-minute job timeout with no diagnostics.
-          if ! timeout 180 "$SDK/platform-tools/adb" wait-for-device; then
-            echo "::error::adb wait-for-device timed out after 180s"
-            tail -n 100 "$RUNNER_TEMP/emulator.log" || true
-            exit 1
+          # Boot one API level; returns non-zero (never exits) so the
+          # caller can fall back. Install-failure fallback alone was
+          # not enough: an image can install and still refuse to
+          # boot on a given runner image.
+          try_boot() {
+            api="$1"
+            echo "Booting emulator API $api"
+            # pixel_6 profile may be absent on a trimmed SDK;
+            # the default profile boots the same image.
+            if ! echo "no" | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd \
+                --name ah2-smoke \
+                --package "system-images;android-$api;google_apis;x86_64" \
+                --device "pixel_6" --force; then
+              echo "::warning::pixel_6 profile unavailable; retrying with default profile"
+              echo "no" | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd \
+                --name ah2-smoke \
+                --package "system-images;android-$api;google_apis;x86_64" \
+                --force || return 1
+            fi
+            nohup "$SDK/emulator/emulator" -avd ah2-smoke \
+              -no-window -no-audio -no-boot-anim -no-snapshot \
+              -gpu swiftshader_indirect -accel on \
+              -memory 4096 -cores 2 \
+              > "$RUNNER_TEMP/emulator.log" 2>&1 &
+            echo $! > "$RUNNER_TEMP/emulator.pid"
+            # Bounded: an unbounded wait-for-device hangs to the
+            # 90-minute job timeout with no diagnostics.
+            if ! timeout 180 "$SDK/platform-tools/adb" wait-for-device; then
+              echo "::error::adb wait-for-device timed out after 180s (API $api)"
+              tail -n 100 "$RUNNER_TEMP/emulator.log" || true
+              return 1
+            fi
+            # wait-for-device returns before Android finishes
+            # booting; poll sys.boot_completed with a hard deadline.
+            deadline=$((SECONDS + 600))
+            until [ "$("$SDK/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
+              if ! kill -0 "$(cat "$RUNNER_TEMP/emulator.pid")" 2>/dev/null; then
+                echo "::error::Emulator process died during boot (API $api)"
+                tail -n 100 "$RUNNER_TEMP/emulator.log" || true
+                return 1
+              fi
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                echo "::error::Emulator did not finish booting within 600s (API $api)"
+                tail -n 100 "$RUNNER_TEMP/emulator.log" || true
+                return 1
+              fi
+              sleep 5
+            done
+            # Verify, don't just print: a wrong-ABI or wrong-API
+            # image would fail every test as noise.
+            sdk_level="$("$SDK/platform-tools/adb" shell getprop ro.build.version.sdk | tr -d '\r')"
+            abi="$("$SDK/platform-tools/adb" shell getprop ro.product.cpu.abi | tr -d '\r')"
+            echo "Emulator ready: API $sdk_level ABI $abi"
+            [ "$sdk_level" = "$api" ] || { echo "::error::Expected API $api, got $sdk_level"; return 1; }
+            [ "$abi" = "x86_64" ] || { echo "::error::Expected x86_64 ABI, got $abi"; return 1; }
+            # Deterministic device state for instrumentation:
+            # animations off, lock screen dismissed.
+            for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+              "$SDK/platform-tools/adb" shell settings put global "$scale" 0 || true
+            done
+            "$SDK/platform-tools/adb" shell input keyevent 82 || true
+            return 0
+          }
+          stop_emulator() {
+            timeout 30 "$SDK/platform-tools/adb" emu kill >/dev/null 2>&1 || true
+            if [ -f "$RUNNER_TEMP/emulator.pid" ]; then
+              kill "$(cat "$RUNNER_TEMP/emulator.pid")" 2>/dev/null || true
+            fi
+            timeout 30 "$SDK/platform-tools/adb" kill-server >/dev/null 2>&1 || true
+          }
+          chosen="${AH2_SMOKE_API:-35}"
+          if try_boot "$chosen"; then
+            exit 0
           fi
-          # wait-for-device returns before Android finishes booting;
-          # poll sys.boot_completed with a hard deadline and fail with
-          # the emulator log instead of hanging to the job timeout.
-          deadline=$((SECONDS + 600))
-          until [ "$("$SDK/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
-            if ! kill -0 "$(cat "$RUNNER_TEMP/emulator.pid")" 2>/dev/null; then
-              echo "::error::Emulator process died during boot"
-              tail -n 100 "$RUNNER_TEMP/emulator.log"
-              exit 1
+          # Auto mode only: explicit dispatch choice is honored
+          # exactly, including its failure.
+          if [ "${REQUESTED_API:-auto}" = "auto" ] && [ "$chosen" = "35" ]; then
+            echo "::warning::API 35 installed but did not boot; falling back to API 34"
+            cp "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/emulator-api35.log" 2>/dev/null || true
+            stop_emulator
+            if timeout 600 "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
+                "system-images;android-34;google_apis;x86_64" && try_boot 34; then
+              echo "AH2_SMOKE_API=34" >> "$GITHUB_ENV"
+              exit 0
             fi
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::error::Emulator did not finish booting within 600s"
-              tail -n 100 "$RUNNER_TEMP/emulator.log"
-              exit 1
-            fi
-            sleep 5
-          done
-          "$SDK/platform-tools/adb" shell getprop ro.build.version.sdk
-          "$SDK/platform-tools/adb" shell getprop ro.product.cpu.abi
+          fi
+          echo "::error::Emulator failed to boot (requested: ${REQUESTED_API:-auto}, first tried: $chosen)"
+          exit 1
 
       # -Pah2.ciTestAbi=x86_64 is the one sanctioned ABI swap (see
       # app/build.gradle.kts): the shipped APK stays arm64-v8a, and
@@ -188,8 +257,20 @@ jobs:
             > "$RUNNER_TEMP/logcat.txt" 2>/dev/null || true
           timeout 30 "$SDK/platform-tools/adb" shell getprop \
             > "$RUNNER_TEMP/device-props.txt" 2>/dev/null || true
+          # Placeholders so the artifact always carries every log
+          # name, even when an early step died before creating it;
+          # a missing file then means upload failure, not ambiguity.
+          for f in emulator.log emulator-api35.log logcat.txt device-props.txt gradle-smoke.log; do
+            [ -f "$RUNNER_TEMP/$f" ] || echo "not captured (step did not reach it)" > "$RUNNER_TEMP/$f"
+          done
           ls -l "$RUNNER_TEMP"/emulator.log "$RUNNER_TEMP"/logcat.txt \
             "$RUNNER_TEMP"/gradle-smoke.log 2>/dev/null || true
+          {
+            echo "### Device smoke"
+            echo "- Requested API: ${{ inputs.api-level || 'auto (schedule)' }}"
+            echo "- Booted API: ${AH2_SMOKE_API:-unknown}"
+            echo "- Job status: ${{ job.status }}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload device test report
         if: always()
@@ -201,6 +282,7 @@ jobs:
             app/build/reports/androidTests/connected
             app/build/outputs/androidTest-results/connected
             ${{ runner.temp }}/emulator.log
+            ${{ runner.temp }}/emulator-api35.log
             ${{ runner.temp }}/logcat.txt
             ${{ runner.temp }}/device-props.txt
             ${{ runner.temp }}/gradle-smoke.log
@@ -212,7 +294,7 @@ jobs:
         timeout-minutes: 5
         run: |
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          "$SDK/platform-tools/adb" emu kill || true
+          timeout 30 "$SDK/platform-tools/adb" emu kill || true
           if [ -f "$RUNNER_TEMP/emulator.pid" ]; then
             kill "$(cat "$RUNNER_TEMP/emulator.pid")" 2>/dev/null || true
           fi

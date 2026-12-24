@@ -62,6 +62,8 @@ class UpdateManager(
         val apkName: String?,
         val apkBytes: Long,
         val apkSha256: String? = null,
+        /** Published `<apk>.sha256` sidecar, verified when no API digest. */
+        val checksumUrl: String? = null,
     )
 
     sealed interface Step {
@@ -204,7 +206,18 @@ class UpdateManager(
                 } }
                 check(read > 0 && (total <= 0 || read == total) && (release.apkBytes <= 0 || read == release.apkBytes)) { "Update download was incomplete." }
                 val hash = digest.digest().joinToString("") { "%02x".format(it) }
-                check(release.apkSha256 == null || release.apkSha256.equals(hash, ignoreCase = true)) { "Update checksum did not match. Download again." }
+                val expected = release.apkSha256 ?: release.checksumUrl
+                    ?.takeIf(UpdateInstallPolicy::trustedAsset)
+                    ?.let { url ->
+                        client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                            check(r.isSuccessful) { "Update checksum could not be verified." }
+                            parseChecksumSidecar(
+                                requireNotNull(r.body) { "Empty checksum" }.string(),
+                                release.apkName,
+                            )
+                        }
+                    }
+                check(expected == null || expected.equals(hash, ignoreCase = true)) { "Update checksum did not match. Download again." }
                 check(partial.renameTo(out)) { "Could not stage the update." }
             }
             out
@@ -301,10 +314,32 @@ class UpdateManager(
          * a dotted version core first, without mistaking trailing build dates for versions: "Alpha-v0.3"
          * (the repo's tag shape), "0.3-alpha", "v1.2.3", "Alpha v0.31".
          */
-        private fun parseParts(version: String): List<Int>? =
-            (VERSION_CORE_RE.find(version)?.value ?: version.trim().takeIf { it.matches(Regex("(?i)(?:v|alpha-v)?[0-9]+")) }
-                    ?.replace(Regex("(?i)^(?:alpha-v|v)"), ""))
+        private fun parseParts(version: String): List<Int>? {
+            // Current scheme is 4.1-NN: the dash build is a real segment.
+            // Parsing only the dotted core made 4.1-88 == 4.1-87, so the
+            // in-app check never prompted for a published release.
+            VERSION_CORE_RE.find(version)?.let { match ->
+                val parts = match.value.split('.').map { it.toIntOrNull() ?: 0 }.toMutableList()
+                val rest = version.substring(match.range.last + 1)
+                Regex("^-([0-9]+)(?![0-9])").find(rest)?.groupValues?.get(1)
+                    ?.toIntOrNull()?.let(parts::add)
+                return parts
+            }
+            return version.trim().takeIf { it.matches(Regex("(?i)(?:v|alpha-v)?[0-9]+")) }
+                ?.replace(Regex("(?i)^(?:alpha-v|v)"), "")
                 ?.split('.')?.map { it.toIntOrNull() ?: 0 }
+        }
+
+        /** `sha256sum` sidecar line: `<hex>  <asset name>`; name must match. */
+        internal fun parseChecksumSidecar(text: String, apkName: String?): String? =
+            text.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+                ?.let { line ->
+                    val hex = line.substringBefore(' ').takeIf {
+                        it.matches(Regex("[0-9a-fA-F]{64}"))
+                    } ?: return@let null
+                    val named = line.substringAfter(' ', "").trim().removePrefix("*")
+                    if (named.isEmpty() || apkName == null || named == apkName) hex else null
+                }
 
         internal fun releaseVersion(tag: String, name: String): String =
             tag.takeIf { parseParts(it) != null } ?: name
@@ -331,22 +366,47 @@ class UpdateManager(
             var apkName: String? = null
             var apkBytes = 0L
             var apkSha256: String? = null
-            root["assets"]?.jsonArray?.forEach { el ->
-                val a = el.jsonObject
+            var checksumUrl: String? = null
+            val assets = root["assets"]?.jsonArray.orEmpty().mapNotNull {
+                runCatching { it.jsonObject }.getOrNull()
+            }
+            // Prefer an exact-ABI asset over a generic/first-listed one.
+            val ranked = assets.sortedByDescending { a ->
+                val lower = a["name"]?.jsonPrimitive?.content.orEmpty().lowercase()
+                when {
+                    supportedAbis.any { lower.contains(it) } -> 2
+                    listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+                        .none { lower.contains(it) } -> 1
+                    else -> 0
+                }
+            }
+            for (a in ranked) {
                 val assetName = a["name"]?.jsonPrimitive?.content.orEmpty()
                 val lower = assetName.lowercase()
                 val knownAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
                 val assetAbi = knownAbis.firstOrNull { lower.contains(it) }
                 val supported = assetAbi == null || assetAbi in supportedAbis
                 if (assetName.endsWith(".apk", ignoreCase = true) && supported && apkUrl == null) {
+                    // Publish verification: a versioned asset name must
+                    // match the release tag, else the publish is wrong
+                    // and prompting would install a different build.
+                    val named = Regex("""\d+(?:\.\d+)+-\d+""").find(assetName)?.value
+                    val tagged = Regex("""\d+(?:\.\d+)+-\d+""")
+                        .find(releaseVersion(tag, name))?.value
+                    if (named != null && tagged != null && named != tagged) continue
                     apkUrl = a["browser_download_url"]?.jsonPrimitive?.content
                     apkName = assetName
                     apkBytes = a["size"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
                     apkSha256 = a["digest"]?.jsonPrimitive?.content?.removePrefix("sha256:")?.takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
                 }
             }
+            if (apkName != null) {
+                checksumUrl = assets.firstOrNull {
+                    it["name"]?.jsonPrimitive?.content == "$apkName.sha256"
+                }?.get("browser_download_url")?.jsonPrimitive?.content
+            }
             if (tag.isBlank()) return null
-            return LatestRelease(tag, name.ifBlank { tag }, body, url, apkUrl, apkName, apkBytes, apkSha256)
+            return LatestRelease(tag, name.ifBlank { tag }, body, url, apkUrl, apkName, apkBytes, apkSha256, checksumUrl)
         }
 
 

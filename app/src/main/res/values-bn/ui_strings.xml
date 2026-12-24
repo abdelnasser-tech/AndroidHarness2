@@ -438,6 +438,12 @@
     <string name="ui_cache_partial">"আংশিক ক্যাশে হিট"</string>
     <string name="ui_pending_tool_schemas">"পরবর্তী সংকোচনে গ্রহণের অপেক্ষায় %1$sটি টুল-স্কিমা পরিবর্তন: %2$s"</string>
     <string name="ui_adopt_at_compact">"সংকোচনে গ্রহণ করুন"</string>
+    <string name="ui_copy_problem_cache">"সমস্যার ক্যাশ কপি করুন"</string>
+    <string name="ui_copied_problem_cache">"সমস্যার ক্যাশ কপি হয়েছে"</string>
+    <string name="ui_copy_problem_cache_none">"সমস্যার ক্যাশ কপি করুন (নেই)"</string>
+    <string name="ui_share_problem_cache">"সমস্যার ক্যাশ শেয়ার করুন"</string>
+    <string name="ui_share_problem_cache_none">"সমস্যার ক্যাশ শেয়ার করুন (নেই)"</string>
+    <string name="ui_problem_cache_requests">"AH2 সমস্যার ক্যাশ অনুরোধ"</string>
     <string name="ui_drop_last_tool_result">"শেষ টুলের ফলাফল সরান"</string>
     <string name="ui_last_completed">" · সর্বশেষ সম্পন্ন"</string>
     <string name="ui_hide_cache_details">"ক্যাশে বিবরণ লুকান"</string>

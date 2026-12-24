@@ -869,6 +869,30 @@ class CacheUsageTest {
         assertFalse(text.contains("Request 2"))
     }
 
+    @Test fun `share export payload is byte identical to copy payload`() {
+        // One tap Share must send exactly what Copy puts on the
+        // clipboard: same header, headline, cost/savings, problem
+        // rows only, healthy rows omitted.
+        val cold = row(342201, 0, model = "muse-ember-1.1").copy(
+            firstDiff = "firstRequestRestart+append(+4)+key",
+            cacheClass = "main")
+        val healthy = row(350000, 345000).copy(
+            firstDiff = "append(+1)", cacheClass = "main")
+        val rows = listOf(cold, healthy)
+        val copy = problemCacheCopyText(rows, costLabel = "est. $0.0299",
+            savingsLabel = "est. $0.1404")
+        val share = problemCacheExportText(rows, costLabel = "est. $0.0299",
+            savingsLabel = "est. $0.1404")
+        assertEquals(copy, share)
+        assertTrue(share!!.startsWith("AH2 problem cache requests"))
+        assertTrue(share.contains("problems on 1 of 2 requests"))
+        assertFalse(share.contains("Request 2"))
+        // Healthy-only and empty exports stay null so both the
+        // Copy and Share actions remain disabled.
+        assertNull(problemCacheExportText(listOf(healthy)))
+        assertNull(problemCacheExportText(emptyList()))
+    }
+
     @Test fun `copy problem cache text is null when no problems`() {
         val rows = listOf(
             row(100000, 99000).copy(firstDiff = "append(+1)", cacheClass = "main"),

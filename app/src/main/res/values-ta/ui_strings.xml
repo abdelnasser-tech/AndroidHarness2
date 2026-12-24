@@ -438,6 +438,12 @@
     <string name="ui_cache_partial">"பகுதி கேச் ஹிட்"</string>
     <string name="ui_pending_tool_schemas">"அடுத்த சுருக்கத்தில் ஏற்க காத்திருக்கும் %1$s கருவி-திட்ட மாற்றங்கள்: %2$s"</string>
     <string name="ui_adopt_at_compact">"சுருக்கத்தில் ஏற்கவும்"</string>
+    <string name="ui_copy_problem_cache">"சிக்கல் கேசை நகலெடு"</string>
+    <string name="ui_copied_problem_cache">"சிக்கல் கேச் நகலெடுக்கப்பட்டது"</string>
+    <string name="ui_copy_problem_cache_none">"சிக்கல் கேசை நகலெடு (இல்லை)"</string>
+    <string name="ui_share_problem_cache">"சிக்கல் கேசைப் பகிர்"</string>
+    <string name="ui_share_problem_cache_none">"சிக்கல் கேசைப் பகிர் (இல்லை)"</string>
+    <string name="ui_problem_cache_requests">"AH2 சிக்கல் கேச் கோரிக்கைகள்"</string>
     <string name="ui_drop_last_tool_result">"கடைசி கருவி முடிவை நீக்கு"</string>
     <string name="ui_last_completed">" · கடைசியாக முடிந்தது"</string>
     <string name="ui_hide_cache_details">"கேச் விவரங்களை மறை"</string>
