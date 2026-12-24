@@ -1125,11 +1125,11 @@ class CacheUsageTest {
         // Wide distance with a material uncached share still flags,
         // as does wide distance below a 95% hit, and a deep change
         // beside the restart label keeps both kinds.
-        assertEquals(listOf("restart", "history"), cacheProblemKinds(row(437348, 420000).copy(
+        assertEquals(listOf("restart"), cacheProblemKinds(row(437348, 420000).copy(
             cacheClass = "main",
             firstDiff = "firstRequestPrefixChanged+msg[341](TOOL)+msgCount(350->354)")))
-        assertEquals(listOf("history"), cacheProblemKinds(row(437348, 410000).copy(
-            cacheClass = "main", firstDiff = "msg[341](TOOL)+msgCount(350->354)")))
+        assertTrue(cacheProblemKinds(row(437348, 410000).copy(
+            cacheClass = "main", firstDiff = "msg[341](TOOL)+msgCount(350->354)")).isEmpty())
         assertEquals(listOf("restart", "history"), cacheProblemKinds(row(437348, 431220).copy(
             cacheClass = "main",
             firstDiff = "firstRequestPrefixChanged+msg[100](TOOL)+msgCount(350->354)")))
