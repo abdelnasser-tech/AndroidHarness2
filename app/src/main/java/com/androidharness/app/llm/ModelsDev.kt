@@ -303,7 +303,7 @@ object ModelsDev {
     fun sanitizedProviderKey(raw: String?): String? {
         val value = raw?.trim().orEmpty()
         if (value.isEmpty() || value.length > 128) return null
-        if (!value.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' || it == '.' }) return null
+        if (!value.all { it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' || it == '.' }) return null
         return value
     }
 
