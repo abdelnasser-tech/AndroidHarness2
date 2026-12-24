@@ -2,7 +2,6 @@ package com.androidharness.app.data.audio
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -11,20 +10,15 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /**
  * ElevenLabs: /v1/text-to-speech/{voice_id} for output and /v1/speech-to-text
@@ -52,7 +46,7 @@ object ElevenLabsClient {
                 .get()
                 .build()
             try {
-                execute(request).use { response ->
+                httpClient.executeCancellable(request).use { response ->
                     if (response.isSuccessful) Result.success(Unit)
                     else Result.failure(
                         OpenAiAudioClient.apiError(response.body?.string().orEmpty(), response.code, "ElevenLabs"),
@@ -75,7 +69,7 @@ object ElevenLabsClient {
                 .get()
                 .build()
             try {
-                execute(request).use { response ->
+                httpClient.executeCancellable(request).use { response ->
                     val body = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         Result.failure(OpenAiAudioClient.apiError(body, response.code, "ElevenLabs"))
@@ -115,7 +109,7 @@ object ElevenLabsClient {
                 .get()
                 .build()
             try {
-                execute(request).use { response ->
+                httpClient.executeCancellable(request).use { response ->
                     val body = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         Result.failure(OpenAiAudioClient.apiError(body, response.code, "ElevenLabs"))
@@ -156,7 +150,7 @@ object ElevenLabsClient {
             .post(body)
             .build()
         try {
-            execute(request).use { response ->
+            httpClient.executeCancellable(request).use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     Result.failure(OpenAiAudioClient.apiError(raw, response.code, "ElevenLabs"))
@@ -199,7 +193,7 @@ object ElevenLabsClient {
             .post(payload.toRequestBody(jsonMedia))
             .build()
         return try {
-            execute(request).use { response ->
+            httpClient.executeCancellable(request).use { response ->
                 if (!response.isSuccessful) {
                     Result.failure(OpenAiAudioClient.apiError(response.body?.string().orEmpty(), response.code, "ElevenLabs"))
                 } else {
@@ -215,18 +209,4 @@ object ElevenLabsClient {
         }
     }
 
-    private suspend fun execute(request: Request): Response = suspendCancellableCoroutine { continuation ->
-        val call = httpClient.newCall(request)
-        continuation.invokeOnCancellation { runCatching { call.cancel() } }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                if (continuation.isActive) continuation.resumeWithException(e)
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                if (continuation.isActive) continuation.resume(response)
-                else response.close()
-            }
-        })
-    }
 }

@@ -1,5 +1,7 @@
 package com.androidharness.app.ui.settings
 
+import com.androidharness.app.ui.chat.components.description
+
 import com.androidharness.app.ui.common.localizedOption
 import android.os.Build
 import androidx.lifecycle.Lifecycle
@@ -83,13 +85,6 @@ private fun SteeringMode.description(): String = when (this) {
     SteeringMode.AFTER_TASK -> stringResource(R.string.steering_mode_after_task_desc)
 }
 
-@Composable
-private fun PermissionMode.description(): String = when (this) {
-    PermissionMode.CONFIRM_ALL -> stringResource(R.string.settings_agent_perm_confirm_all)
-    PermissionMode.CONFIRM_RISKY -> stringResource(R.string.settings_agent_perm_confirm_risky)
-    PermissionMode.FULL_AUTO -> stringResource(R.string.settings_agent_perm_full_auto)
-    PermissionMode.FULL_ACCESS -> stringResource(R.string.settings_agent_perm_full_access)
-}
 
 /** Presentation only: all changes still go through the existing settings repository. */
 @OptIn(ExperimentalMaterial3Api::class)

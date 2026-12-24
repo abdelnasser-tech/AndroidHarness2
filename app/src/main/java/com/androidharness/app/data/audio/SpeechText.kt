@@ -1,5 +1,7 @@
 package com.androidharness.app.data.audio
 
+import com.androidharness.app.core.splitMarkdownTableRow
+
 /**
  * Turns rendered markdown into text worth hearing. Speech engines read
  * punctuation literally ("hash", "pipe"), and Groq rejects an input that has
@@ -49,13 +51,13 @@ internal object SpeechText {
                 continue
             }
             if (isTableStart(lines, index)) {
-                val headers = splitRow(lines[index]).map(::inline)
+                val headers = splitMarkdownTableRow(lines[index]).map(::inline)
                 var row = index + 2
                 val rows = mutableListOf<List<String>>()
                 while (row < lines.size) {
                     val line = lines[row].trim()
                     if (line.isEmpty() || !line.contains('|')) break
-                    rows += splitRow(lines[row]).map(::inline)
+                    rows += splitMarkdownTableRow(lines[row]).map(::inline)
                     row++
                 }
                 if (rows.isNotEmpty()) {
@@ -81,45 +83,13 @@ internal object SpeechText {
         val header = lines[index].trim()
         val delimiter = lines[index + 1].trim()
         if (!header.contains('|') || !delimiter.contains('|')) return false
-        val cells = splitRow(delimiter)
+        val cells = splitMarkdownTableRow(delimiter)
         return cells.isNotEmpty() &&
-            cells.size == splitRow(header).size &&
+            cells.size == splitMarkdownTableRow(header).size &&
             cells.all { it.matches(separatorCell) }
     }
 
     /** Same rules as the table renderer: escaped pipes stay inside a cell. */
-    private fun splitRow(row: String): List<String> {
-        val text = row.trim()
-        val cells = mutableListOf<String>()
-        val cell = StringBuilder()
-        var index = 0
-        var endsWithSeparator = false
-        while (index < text.length) {
-            val char = text[index]
-            if (char == '\\' && index + 1 < text.length) {
-                val next = text[index + 1]
-                if (next == '|' || next == '\\') {
-                    cell.append(next)
-                    index += 2
-                    endsWithSeparator = false
-                    continue
-                }
-            }
-            if (char == '|') {
-                cells += cell.toString().trim()
-                cell.clear()
-                endsWithSeparator = true
-            } else {
-                cell.append(char)
-                endsWithSeparator = false
-            }
-            index++
-        }
-        cells += cell.toString().trim()
-        if (text.startsWith('|')) cells.removeAt(0)
-        if (endsWithSeparator && cells.isNotEmpty()) cells.removeAt(cells.lastIndex)
-        return cells
-    }
 
     /** "Name: Build. Status: Passing." — readable as a sentence per row. */
     private fun speakRow(headers: List<String>, cells: List<String>): String {

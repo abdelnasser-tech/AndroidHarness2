@@ -5,6 +5,8 @@
 
 package com.androidharness.app.ui.setup
 
+import com.androidharness.app.ui.common.animationsOff
+
 import android.Manifest
 import android.net.Uri
 import android.provider.Settings
@@ -575,14 +577,6 @@ private fun ReadyPage(chips: List<String>) {
 // Building blocks
 // ---------------------------------------------------------------------------------------------
 
-@Composable
-private fun animationsOff(): Boolean {
-    val context = LocalContext.current
-    return remember(context) {
-        runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-            .getOrDefault(false)
-    }
-}
 
 /** Content rises and fades in, each [order] a beat after the one before. */
 @Composable

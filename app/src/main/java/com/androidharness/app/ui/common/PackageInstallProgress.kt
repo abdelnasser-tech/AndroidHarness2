@@ -1,5 +1,7 @@
 package com.androidharness.app.ui.common
 
+import com.androidharness.app.core.formatByteSize
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,7 +16,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.data.env.EnvState
-import java.util.Locale
 import kotlin.math.roundToInt
 
 internal data class PackageProgressPresentation(
@@ -30,8 +31,8 @@ internal fun EnvState.packageProgress(): PackageProgressPresentation? = when (th
     is EnvState.Downloading -> {
         val fraction = totalBytes?.takeIf { it > 0 }?.let { (downloadedBytes.toDouble() / it).coerceIn(0.0, 1.0).toFloat() }
         PackageProgressPresentation("Downloading $pkg", buildString {
-            append("Package ${index + 1} of $total · ${downloadSize(downloadedBytes)}")
-            totalBytes?.takeIf { it > 0 }?.let { append(" / ${downloadSize(it)}") }
+            append("Package ${index + 1} of $total · ${formatByteSize(downloadedBytes)}")
+            totalBytes?.takeIf { it > 0 }?.let { append(" / ${formatByteSize(it)}") }
         }, fraction, fraction?.let { "${(it * 100).roundToInt()}%" })
     }
     is EnvState.Installing -> {
@@ -42,11 +43,6 @@ internal fun EnvState.packageProgress(): PackageProgressPresentation? = when (th
     else -> null
 }
 
-private fun downloadSize(bytes: Long): String = when {
-    bytes >= 1024 * 1024 -> String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024))
-    bytes >= 1024 -> String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0)
-    else -> "${bytes.coerceAtLeast(0)} B"
-}
 
 @Composable
 internal fun PackageInstallProgress(state: EnvState, modifier: Modifier = Modifier) {

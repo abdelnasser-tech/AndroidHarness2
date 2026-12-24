@@ -342,7 +342,7 @@ class WebFetchTool(
         val maxChars = (args["max_chars"]?.jsonPrimitive?.content?.toIntOrNull() ?: 20000).coerceIn(1000, 60000)
         val find = args["find"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
         val includeImages = args["images"]?.jsonPrimitive?.booleanOrNull == true
-        if (readBudget != null && !readBudget.canRead(url)) return ToolResult(true, readLimitText(), research = readBudget.receipt())
+        if (readBudget != null && !readBudget.canRead(url)) return ToolResult(true, readBudget.readLimitText(), research = readBudget.receipt())
         val host = url.toHttpUrlOrNull()?.host ?: throw ToolFailure("Only http(s) URLs are supported.")
         if (NetCallPolicy.isLocalOrPrivateHost(host)) {
             throw ToolFailure("web_fetch blocks localhost, private and local-network addresses: $host")
@@ -430,7 +430,7 @@ class WebFetchTool(
     private fun success(url: String, text: String, images: List<PageImage>, via: String,
         offset: Int, maxChars: Int, find: String?, includeImages: Boolean): ToolResult {
         if (offset >= text.length && offset > 0) return ToolResult(false, "Offset is beyond the ${text.length}-character page. Use offset=0.")
-        if (readBudget != null && !readBudget.claimRead(url)) return ToolResult(true, readLimitText(), research = readBudget.receipt())
+        if (readBudget != null && !readBudget.claimRead(url)) return ToolResult(true, readBudget.readLimitText(), research = readBudget.receipt())
         val imageNote = if (includeImages) renderImageNote(images) else ""
         val receipt = readBudget?.receipt(url, via) ?: com.androidharness.app.core.ResearchReceipt(pageUrl = url, pageRead = true, backend = via)
         return ToolResult(true, renderPage(text, offset, maxChars, find) + imageNote + "\n[via $via]" + readNote(), research = receipt)
@@ -440,11 +440,6 @@ class WebFetchTool(
         if (images.isEmpty()) "\n[no image urls found]"
         else "\n" + PageImageText.render(images, images.size)
 
-    private fun readLimitText(): String {
-        val budget = readBudget ?: return ""
-        return "[Page read limit reached: ${budget.pagesRead}/${budget.maxReads} pages this turn. " +
-            "Answer from the pages already read.]"
-    }
 
     private fun readNote(): String {
         val budget = readBudget ?: return ""

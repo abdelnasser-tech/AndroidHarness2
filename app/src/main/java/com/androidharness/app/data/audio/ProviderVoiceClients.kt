@@ -2,24 +2,18 @@ package com.androidharness.app.data.audio
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /**
  * Cartesia Sonic: POST /tts/bytes with a version header. Output only; the app
@@ -50,7 +44,7 @@ object CartesiaClient {
                 .get()
                 .build()
             try {
-                execute(request).use { response ->
+                httpClient.executeCancellable(request).use { response ->
                     val body = response.body?.string().orEmpty()
                     if (!response.isSuccessful) {
                         Result.failure(OpenAiAudioClient.apiError(body, response.code, "Cartesia"))
@@ -86,7 +80,7 @@ object CartesiaClient {
             .get()
             .build()
         try {
-            execute(request).use { response ->
+            httpClient.executeCancellable(request).use { response ->
                 if (response.isSuccessful) Result.success(Unit)
                 else Result.failure(
                     OpenAiAudioClient.apiError(response.body?.string().orEmpty(), response.code, "Cartesia"),
@@ -129,7 +123,7 @@ object CartesiaClient {
             .post(payload.toRequestBody(jsonMedia))
             .build()
         return try {
-            execute(request).use { response ->
+            httpClient.executeCancellable(request).use { response ->
                 if (!response.isSuccessful) {
                     Result.failure(OpenAiAudioClient.apiError(response.body?.string().orEmpty(), response.code, "Cartesia"))
                 } else {
@@ -145,20 +139,6 @@ object CartesiaClient {
         }
     }
 
-    private suspend fun execute(request: Request): Response = suspendCancellableCoroutine { continuation ->
-        val call = httpClient.newCall(request)
-        continuation.invokeOnCancellation { runCatching { call.cancel() } }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                if (continuation.isActive) continuation.resumeWithException(e)
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                if (continuation.isActive) continuation.resume(response)
-                else response.close()
-            }
-        })
-    }
 }
 
 /**
@@ -183,7 +163,7 @@ object AssemblyAiClient {
             .get()
             .build()
         try {
-            execute(request).use { response ->
+            httpClient.executeCancellable(request).use { response ->
                 if (response.isSuccessful) Result.success(Unit)
                 else Result.failure(
                     OpenAiAudioClient.apiError(response.body?.string().orEmpty(), response.code, "AssemblyAI"),
@@ -285,18 +265,4 @@ object AssemblyAiClient {
         }
     }
 
-    private suspend fun execute(request: Request): Response = suspendCancellableCoroutine { continuation ->
-        val call = httpClient.newCall(request)
-        continuation.invokeOnCancellation { runCatching { call.cancel() } }
-        call.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) {
-                if (continuation.isActive) continuation.resumeWithException(e)
-            }
-
-            override fun onResponse(call: Call, response: Response) {
-                if (continuation.isActive) continuation.resume(response)
-                else response.close()
-            }
-        })
-    }
 }
