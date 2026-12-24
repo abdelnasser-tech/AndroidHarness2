@@ -292,7 +292,7 @@ class ToolSchemaSnapshotTest {
         val first = resolve(ToolSchemaSnapshotStore(dir))
         // Bad bytes preserved aside, never deleted.
         assertEquals("not json at all", File(dir, file.name + ".corrupt").readText())
-        assertTrue(file.readText().contains("\"version\":1"))
+        assertTrue(file.readText().contains("\"version\":2"))
         val restarted = resolve(ToolSchemaSnapshotStore(dir), candidates = base.reversed())
         assertEquals(first.attached, restarted.attached)
         assertEquals(first.index, restarted.index)
@@ -301,7 +301,8 @@ class ToolSchemaSnapshotTest {
     @Test
     fun `disk eviction is bounded by session count`() {
         val dir = tempDir()
-        val store = ToolSchemaSnapshotStore(dir, maxSessions = 2)
+        // File bound is maxSessions * 2 (chat+code), so 1 session caps at 2 files.
+        val store = ToolSchemaSnapshotStore(dir, maxSessions = 1)
         resolve(store, session = "s1")
         resolve(store, session = "s2")
         File(dir, FrozenSystemCache.sha256("s1") + "-code.json")
@@ -402,7 +403,7 @@ class ToolSchemaSnapshotTest {
         val rebuilt = resolve(ToolSchemaSnapshotStore(dir))
         assertEquals(listOf("read_file", "shell", "tool_search"), names(rebuilt.attached))
         assertEquals("""{"version":0}""", File(dir, file.name + ".corrupt").readText())
-        assertTrue(file.readText().contains("\"version\":1"))
+        assertTrue(file.readText().contains("\"version\":2"))
     }
 
     @Test
@@ -641,5 +642,118 @@ class ToolSchemaSnapshotTest {
         val error = gone.blockedTools.getValue("mcp__gone__tool")
         assertTrue(error.contains("unavailable"))
         assertTrue(error.contains("frozen index until the next compaction fold"))
+    }
+
+    @Test
+    fun `legacy v1 snapshot with quoted parameters still loads`() {
+        val dir = tempDir()
+        val fields = listOf("1", "false", "true", "1", "shell",
+            "Frozen shell.", "{}", "0")
+        val checksum = FrozenSystemCache.sha256(
+            fields.joinToString("") { "${it.length}:${it};" })
+        val file = File(dir, FrozenSystemCache.sha256("s1") + "-code.json")
+        file.writeText(
+            """{"version":1,"chat":false,"deferralActive":true,""" +
+            """"attached":[{"name":"shell","description":"Frozen shell.",""" +
+            """"parameters":"{}"}],"knownDeferred":[],"checksum":"$checksum"}""")
+        val result = resolve(ToolSchemaSnapshotStore(dir))
+        assertEquals(listOf("shell"), names(result.attached))
+        assertEquals("Frozen shell.", result.attached[0].description)
+        assertEquals("disk", result.freezeSource)
+    }
+
+    @Test
+    fun `copy session never overwrites a disk-only target`() {
+        val dir = tempDir()
+        resolve(ToolSchemaSnapshotStore(dir), session = "s1")
+        val small = listOf("read_file", "shell", "git_log").map { schema(it) }
+        val target = resolve(ToolSchemaSnapshotStore(dir), session = "s2",
+            candidates = small)
+        // Fresh store: s2 exists only on disk, not in memory.
+        val store = ToolSchemaSnapshotStore(dir)
+        assertFalse(runBlocking { store.copySession("s1", "s2") })
+        val after = resolve(ToolSchemaSnapshotStore(dir), session = "s2",
+            candidates = small)
+        assertEquals(target.attached, after.attached)
+    }
+
+    @Test
+    fun `prune sweeps stale tmp files but not fresh ones`() {
+        val dir = tempDir()
+        val fresh = File(dir, "x.json.tmp-1").apply { writeText("in flight") }
+        val stale = File(dir, "y.json.tmp-2").apply {
+            writeText("abandoned")
+            setLastModified(System.currentTimeMillis() - 120_000L)
+        }
+        resolve(ToolSchemaSnapshotStore(dir))
+        assertTrue(fresh.exists())
+        assertFalse(stale.exists())
+    }
+
+    @Test
+    fun `memory eviction drops stale persisted bookkeeping`() {
+        val dir = tempDir()
+        val store = ToolSchemaSnapshotStore(dir, maxSessions = 1)
+        resolve(store, session = "s1")
+        resolve(store, session = "s2")
+        resolve(store, session = "s3")
+        val file = File(dir, FrozenSystemCache.sha256("s1") + "-code.json")
+        file.delete()
+        // Same state rebuilds after eviction: it must persist again,
+        // not skip the write on a stale lastPersisted checksum.
+        resolve(store, session = "s1")
+        assertTrue(file.isFile)
+    }
+
+    @Test
+    fun `initial cap keeps tool_search and missing-loaded stub`() {
+        val store = ToolSchemaSnapshotStore(tempDir(), maxTools = 3)
+        val result = resolve(store,
+            loaded = listOf("mcp__gone__tool"),
+            searchLoaded = listOf("mcp__gone__tool"))
+        assertTrue("tool_search" in names(result.attached))
+        assertTrue(result.deferralActive)
+        assertTrue("mcp__gone__tool" in names(result.deferred))
+        assertTrue("mcp__gone__tool" in result.blockedTools)
+    }
+
+    @Test
+    fun `fold stub preservation prefers the attached schema`() {
+        val existing = ToolSchemaSnapshotStore.State(
+            chat = false, deferralActive = true,
+            attached = listOf(schema("gone_tool", "Attached form.")),
+            knownDeferred = listOf(schema("gone_tool", "Deferred form.")))
+        val folded = ToolSchemaSnapshotStore.mergeFold(
+            existing, chat = false, candidatesRaw = base,
+            loadedRaw = listOf("gone_tool"),
+            searchLoadedRaw = listOf("gone_tool"), deferEnabled = true)
+        assertEquals("Attached form.",
+            folded.knownDeferred.first { it.name == "gone_tool" }.description)
+    }
+
+    @Test
+    fun `persist failure callback runs outside the store lock`() {
+        val parent = tempDir()
+        val blocker = File(parent, "blocked")
+        blocker.writeText("file, not a directory")
+        var callbackRan = false
+        lateinit var store: ToolSchemaSnapshotStore
+        store = ToolSchemaSnapshotStore(blocker, onPersistFailure = {
+            callbackRan = true
+            // Another thread must be able to take the store lock while
+            // the callback runs; under the lock this would block.
+            val done = java.util.concurrent.CountDownLatch(1)
+            Thread { store.diskFileCount(); done.countDown() }.start()
+            assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        })
+        resolve(store)
+        assertTrue(callbackRan)
+    }
+
+    @Test
+    fun `file cap larger than total cap is rejected`() {
+        assertTrue(runCatching {
+            ToolSchemaSnapshotStore(tempDir(), maxFileBytes = 10, maxTotalBytes = 5)
+        }.isFailure)
     }
 }
