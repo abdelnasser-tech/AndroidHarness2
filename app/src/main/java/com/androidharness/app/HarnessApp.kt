@@ -242,6 +242,28 @@ class AppContainer(val appContext: Context) {
             updateManager = { updates },
         )
     }
+    private val capabilitySnapshots by lazy {
+        CapabilitySnapshotBuilder(
+            appContext = appContext,
+            deviceAccess = { deviceAccess },
+            settings = { settings },
+            mcp = { mcp },
+            pluginManager = { pluginManager },
+            sessions = { sessions },
+            dhizuku = { dhizuku },
+            linuxEnv = { linuxEnv },
+            jadx = { jadx },
+            jadxMcpEnabled = { jadxMcpEnabled.get() },
+            codeGraph = { codeGraph },
+            nineRouter = { nineRouter },
+            localModels = { localModels },
+            skills = { skills },
+            providers = { providers },
+            dailyBackup = { dailyBackup },
+            shizuku = { shizuku },
+            managedComponents = { managedComponents },
+        )
+    }
 
     /** Resume trigger for automatic updates, throttled so activity churn cannot hammer sources. */
     fun onForeground() {
@@ -505,118 +527,11 @@ class AppContainer(val appContext: Context) {
             manager = { automation },
         ),
     )
-    /** Live capability self-model for env_status; derived, never cached. */
+    /** Live capability self-model for env_status; derived, never cached. Delegates to [CapabilitySnapshotBuilder]. */
     internal suspend fun capabilitySnapshot(
         sessionId: String?,
         workspace: com.androidharness.app.workspace.WorkspaceFs? = null,
-    ): com.androidharness.app.data.env.CapabilitySnapshot {
-        val prefs = deviceAccess.preferences.value
-        val device = deviceAccess.environmentForAgent(null, sessionId)
-        val app = settings.settings.first()
-        val statuses = mcp.statuses.value
-        val pluginRecords = runCatching { pluginManager.store.list() }.getOrDefault(emptyList())
-        val chatSection = sessionId?.let { sessions.session(it) }
-            ?.let { com.androidharness.app.data.ConversationConfig.decode(it.conversationJson).isChat }
-            ?: false
-        return com.androidharness.app.data.env.CapabilitySnapshot(
-            accessMode = prefs.mode.label,
-            rootReady = device.rootReady,
-            rootState = device.rootState,
-            rootAllowed = device.rootAllowed,
-            temporaryRoot = prefs.temporaryRoot,
-            shizukuReady = device.shizukuReady,
-            shizukuUid = device.shizukuUid,
-            dhizukuState = dhizuku.state.value.status.name,
-            paused = device.paused,
-            phoneControlAllowed = device.phoneControlAllowed,
-            linuxReady = linuxEnv.isReady,
-            storageGranted = linuxEnv.storageAccessGranted,
-            mcp = mcp.servers.value.map { server ->
-                val status = statuses[server.name]
-                com.androidharness.app.data.env.CapabilitySnapshot.McpLine(
-                    server.name,
-                    when {
-                        !server.enabled -> "disabled"
-                        status == null -> "not connected yet"
-                        else -> status.state
-                    },
-                    status?.toolCount ?: 0,
-                    status?.error,
-                )
-            },
-            // Scope-aware: active here vs disabled here vs other projects,
-            // so env_status never presents a disabled or foreign plugin
-            // as usable in this workspace. The Chat section loads no
-            // plugin configuration at all, so it must never read as
-            // active there even though a workspace scope exists.
-            plugins = com.androidharness.app.plugins.PluginIdentity.envStatusLines(
-                pluginRecords,
-                workspace?.let { runCatching { pluginManager.workspaceScope(it) }.getOrNull() },
-                chatSection = chatSection,
-            ),
-            chatSection = chatSection,
-            jadxVersion = jadx.state.value.version,
-            jadxEnabled = jadxMcpEnabled.get(),
-            jadxRunning = jadx.state.value.running,
-            codeGraphVersion = codeGraph.state.value.version,
-            codeGraphUpdate = codeGraph.state.value.updateAvailable,
-            nineRouterPhase = nineRouter.state.value.phase.name,
-            nineRouterVersion = nineRouter.state.value.installedVersion,
-            nineRouterAutoUpdate = nineRouter.state.value.autoUpdate,
-            gpuPhase = localModels.gpuSupport.state.value.phase.name,
-            localModelsInstalled = localModels.installed.value.size,
-            localModelLoaded = localModels.loaded.value,
-            settingsTools = true,
-            memoryEnabled = app.memoryEnabled,
-            worldBookEnabled = app.worldBookEnabled,
-            // "Skills available" must not count Settings-disabled ones.
-            skillsCount = runCatching { skills.list().count { it.enabled } }.getOrDefault(0),
-            deferTools = app.deferTools,
-            summaryEnabled = app.summaryEnabled,
-            appUid = android.os.Process.myUid(),
-            appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-            linuxPackageCount = linuxEnv.installedPackages().size,
-            linuxPrefix = linuxEnv.prefix.absolutePath,
-            tmpPrefix = linuxEnv.tmpPrefix,
-            tmpDeployed = shizuku.isTmpPrefixDeployed(linuxEnv.deployedTag()),
-            chatRecallEnabled = sessionId?.let { sessions.session(it) }
-                ?.let { com.androidharness.app.data.ConversationConfig.decode(it.conversationJson).personalizationEnabled }
-                ?: true,
-            selectedModel = run {
-                val provider = providers.providers.first()
-                    .firstOrNull { it.id == app.activeProviderId }
-                val model = app.activeModel ?: provider?.model
-                listOfNotNull(provider?.name, model).joinToString(" / ").ifBlank { null }
-            },
-            subagentsEnabled = app.subagentsEnabled,
-            backgroundSubagents = app.backgroundSubagents,
-            autoContinueQuestions = app.autoContinueQuestions,
-            browserAvailable = true,
-            backupSummary = dailyBackup.settings.value.let { b ->
-                "enabled=${b.enabled}, destination=" +
-                    com.androidharness.app.data.DailyBackupDestinationPolicy.label(
-                        com.androidharness.app.data.DailyBackupDestinationPolicy.select(
-                            android.os.Build.VERSION.SDK_INT, b.folderUri)) +
-                    ", state=${b.runState}, phase=${b.runPhase ?: "none"}" +
-                    ", repairNeeded=${b.repairNeeded}, retryDue=${b.retryDue}" +
-                    ", lastSuccessAt=${b.lastSuccessAt}, lastFailureAt=${b.lastFailureAt}" +
-                    ", lastFile=${b.lastFileName ?: "unknown"}; Backup now shows queued and running phase in Settings, Backup, Daily automatic backups"
-            },
-            notificationsAllowed = androidx.core.app.NotificationManagerCompat.from(appContext)
-                .areNotificationsEnabled(),
-            batteryExempt = runCatching {
-                appContext.getSystemService(android.os.PowerManager::class.java)
-                    ?.isIgnoringBatteryOptimizations(appContext.packageName)
-            }.getOrNull(),
-            runInBackground = app.runInBackground,
-            cacheKeepalive = "enabled=${app.cacheKeepaliveEnabled}, interval=${app.cacheKeepaliveIntervalMinutes}m, " +
-                "maxPings=${app.cacheKeepaliveMaxPings}, Meta 24h retention=${app.metaCacheRetention24h}; " +
-                "problem-cache diagnostics name pending tool-schema fold changes",
-            managedComponents = runCatching { managedComponents.lines(app, pluginRecords) }
-                .getOrDefault(emptyList()),
-            nowMs = System.currentTimeMillis(),
-        )
-    }
+    ) = capabilitySnapshots.snapshot(sessionId, workspace)
 
     val mcp = com.androidharness.app.tools.mcp.McpManager(appContext, linuxEnv, keys, codeGraph, configuration, jadx, jadxEnabled = { jadxMcpEnabled.get() })
     val github = com.androidharness.app.github.GitHubAuth(BuildConfig.GITHUB_CLIENT_ID,
