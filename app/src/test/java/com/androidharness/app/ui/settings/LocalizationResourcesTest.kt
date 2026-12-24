@@ -263,6 +263,8 @@ class LocalizationResourcesTest {
         // plugin update diagnostics, skills group/delete/move hints). The skills
         // group-action strings below shipped English in 9 locales; pinning them in
         // every locale keeps the already-translated ones from regressing too.
+        // voice/provider settings, and copy options). copy_format_markdown and
+        // copy_format_xml stay identical: Markdown/XML are format proper names.
         val keys = listOf(
             "cache_keepalive_title", "cache_keepalive_on", "cache_keepalive_off",
             "cache_keepalive_interval", "cache_keepalive_max_pings", "cache_keepalive_status",
@@ -277,6 +279,32 @@ class LocalizationResourcesTest {
             "sk_delete_group_title", "sk_group_name", "sk_group_created",
             "sk_group_renamed", "sk_move", "sk_group_actions", "sk_expand_group",
             "sk_collapse_group",
+            "provider_test_key", "provider_test_key_description", "provider_testing_key", "provider_key_works",
+            "provider_key_works_model", "provider_key_failed", "provider_test_key_hint", "settings_voice_status_ready",
+            "settings_voice_status_ready_body", "settings_voice_status_attention", "settings_voice_status_attention_body", "settings_voice_status_missing_body",
+            "settings_voice_status_add_key", "settings_voice_hear_title", "settings_voice_hear_desc", "settings_voice_speak_title",
+            "settings_voice_speak_desc", "settings_voice_engine_phone", "settings_voice_engine_phone_lower", "settings_voice_engine_phone_hear",
+            "settings_voice_engine_phone_speak", "settings_voice_chip_add", "settings_voice_pill_ready", "settings_voice_pill_free",
+            "settings_voice_pill_missing", "settings_voice_pill_phone", "settings_voice_key_title_add", "settings_voice_key_body",
+            "settings_voice_key_saved_for", "settings_voice_key_saved_body", "settings_voice_free_title", "settings_voice_free_body",
+            "settings_voice_provider_details", "settings_voice_provider_details_desc", "settings_voice_providers_title", "settings_voice_providers_desc",
+            "settings_voice_add_provider_desc", "settings_voice_cap_listen", "settings_voice_cap_speak", "settings_voice_use_listening",
+            "settings_voice_use_speaking", "settings_voice_in_use", "settings_voice_switch_to", "settings_voice_edit_details",
+            "settings_voice_remove_provider", "settings_voice_remove_title", "settings_voice_remove_body", "settings_voice_editor_new_help",
+            "settings_voice_editor_edit_title", "settings_voice_can_do", "settings_voice_can_listen", "settings_voice_can_listen_desc",
+            "settings_voice_can_speak", "settings_voice_can_speak_desc", "settings_voice_requires_key_desc", "settings_voice_defaults",
+            "settings_voice_defaults_desc", "settings_voice_url_invalid", "settings_voice_protocol_locked", "settings_voice_name_hint",
+            "settings_voice_test_preparing", "settings_voice_test_stop", "settings_voice_test_desc", "settings_voice_choice_loading",
+            "settings_voice_choice_search", "settings_voice_choice_custom", "settings_voice_choice_use", "settings_voice_show_key",
+            "settings_voice_hide_key", "settings_voice_key_cancel", "settings_voice_preview_play", "settings_voice_preview_stop",
+            "settings_voice_preview_hint", "copy_plain_text", "copy_markdown", "copy_share",
+            "copy_code", "copy_code_markdown", "copy_share_code", "copy_table_markdown",
+            "copy_share_table", "copy_thoughts", "copy_activity", "copy_share_activity",
+            "copy_tool_input", "copy_tool_output", "copy_tool_both", "copy_share_tool",
+            "copy_options", "copy_xml_source", "copy_message", "copy_whole_turn",
+            "copy_all_assistant", "copy_thoughts_activity_tools", "copy_user_assistant", "copy_this_message",
+            "copy_format_plain", "copy_nothing", "copy_char_count", "copy_share_file",
+            "copy_too_large_shared_file", "copy_share_whole_turn",
         )
         val locales = listOf(
             "values-ar", "values-b+fil", "values-b+zh+Hant", "values-bn", "values-de",
