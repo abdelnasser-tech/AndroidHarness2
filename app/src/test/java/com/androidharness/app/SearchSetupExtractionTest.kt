@@ -21,20 +21,22 @@ class SearchSetupExtractionTest {
     @Test
     fun containerDelegatesAndKeepsCallSites() {
         val app = source("HarnessApp.kt")
-        assertTrue(app.contains("private val search = SearchSetupResolver(keys, settings)"))
+        assertTrue(app.contains("internal val search = SearchSetupResolver(keys, settings)"))
         assertTrue(app.contains("get() = search.setup"))
         assertTrue(app.contains("get() = search.apiConfig"))
         assertTrue(app.contains("search.resolveSetup()"))
         assertTrue(app.contains("search.resolveApiConfig()"))
-        assertTrue(app.contains("search.onSettings(it)"))
-        // Tool-registry wiring is byte-identical to before the move.
+        assertTrue(source("InitCollectors.kt").contains("search.onSettings(it)"))
+        // Tool-registry wiring is byte-identical to before the move
+        // (it now lives in ToolRegistryWiring.kt).
+        val registryWiring = source("ToolRegistryWiring.kt")
         for (wiring in listOf(
             "searchApi = { searchApiConfig },",
             "searchApiRefresh = ::resolveSearchApiConfig,",
             "searchSetup = { searchSetup },",
             "searchSetupRefresh = ::resolveSearchSetup,",
         )) {
-            assertTrue(wiring, app.contains(wiring))
+            assertTrue(wiring, registryWiring.contains(wiring))
         }
         // The cluster itself is gone from the container.
         assertFalse(app.contains("disabledSearchProviders"))
