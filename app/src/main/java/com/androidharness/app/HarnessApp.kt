@@ -16,7 +16,6 @@ import com.androidharness.app.data.ProviderRepository
 import com.androidharness.app.data.SessionRepository
 import com.androidharness.app.data.SettingsRepository
 import com.androidharness.app.llm.ProviderFactory
-import com.androidharness.app.tools.ToolRegistry
 import com.androidharness.app.workspace.WorkspaceManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -276,7 +275,7 @@ class AppContainer(val appContext: Context) {
     val screenshotPolicy = com.androidharness.app.data.ScreenshotPolicy()
 
     /** Delegates to [buildAppDatabase]; see AppDatabaseBuilder.kt. */
-    private val db = buildAppDatabase()
+    internal val db = buildAppDatabase()
     val images = ImageStore(appContext)
     /** On-device text reading for models that cannot see images. */
     val imageText = com.androidharness.app.data.ImageText(images)
@@ -365,56 +364,19 @@ class AppContainer(val appContext: Context) {
     val searchApiConfig: com.androidharness.app.tools.SearchApiConfig?
         get() = search.apiConfig
 
-    private suspend fun resolveSearchSetup(): com.androidharness.app.tools.SearchSetup =
+    internal suspend fun resolveSearchSetup(): com.androidharness.app.tools.SearchSetup =
         search.resolveSetup()
 
-    private suspend fun resolveSearchApiConfig(): com.androidharness.app.tools.SearchApiConfig? =
+    internal suspend fun resolveSearchApiConfig(): com.androidharness.app.tools.SearchApiConfig? =
         search.resolveApiConfig()
 
     internal val cavemanSettings = AtomicReference(com.androidharness.app.data.AppSettings())
-    val skills = com.androidharness.app.skills.SkillStore(
-        bundled = com.androidharness.app.skills.SkillAssets.load(appContext.assets),
-        userDir = java.io.File(appContext.filesDir, "skills").apply { mkdirs() },
-        projectDir = { projectSkillsDir },
-        disabled = { disabledSkills.get() },
-        optionalBundled = {
-            if (cavemanSettings.get().cavemanInstalled) com.androidharness.app.caveman.CavemanPolicy.skills else emptyMap()
-        },
-    )
-    val browser = com.androidharness.app.browser.BrowserController(appContext, images)
-    val registry = ToolRegistry.default(
-        fetchClient, todoStore, backgroundProcesses, linuxEnv, shizuku, shellRouter, skills, codeGraph,
-        imageStore = images,
-        browserController = browser,
-        searchApi = { searchApiConfig },
-        searchApiRefresh = ::resolveSearchApiConfig,
-        searchSetup = { searchSetup },
-        searchSetupRefresh = ::resolveSearchSetup,
-        artifactLoader = sessions::artifacts,
-        toolOutputLoader = sessions::toolOutput,
-        fileHistory = fileHistory,
-        memory = memory,
-        dhizuku = dhizuku,
-        deviceAccess = deviceAccess,
-        // Declared below; resolved on each call, after construction.
-        pullRequests = { githubRepositories },
-        sessionMessages = { sessions.messages(it) },
-        appSettings = settings,
-        plugins = pluginManager,
-        capabilityReport = { sessionId, workspace -> capabilitySnapshot(sessionId, workspace).render() },
-        // Declared below; resolved on each call, after construction.
-        automations = com.androidharness.app.tools.AutomationToolHost(
-            target = { sid ->
-                val session = sessions.session(sid)
-                val project = session?.projectId?.let { db.dao().project(it) }
-                if (project == null) null else {
-                    val provider = runManager.controls.flow(sid).value.provider
-                    com.androidharness.app.tools.AutomationTarget(project.id, project.name, provider?.id, provider?.model)
-                }
-            },
-            manager = { automation },
-        ),
-    )
+    /** Delegates to [buildSkillStore] in ToolRegistryWiring.kt. */
+    val skills = buildSkillStore()
+    /** Delegates to [buildBrowserController] in ToolRegistryWiring.kt. */
+    val browser = buildBrowserController()
+    /** Delegates to [buildToolRegistry] in ToolRegistryWiring.kt. */
+    val registry = buildToolRegistry()
     /** Live capability self-model for env_status; derived, never cached. Delegates to [CapabilitySnapshotBuilder]. */
     internal suspend fun capabilitySnapshot(
         sessionId: String?,
