@@ -210,3 +210,9 @@
 -keepclasseswithmembers class * {
     native <methods>;
 }
+
+# Optional transitive deps referenced by kept Tink/Commons Compress
+# classes but not bundled; those code paths never run on Android.
+-dontwarn com.google.api.client.http.**
+-dontwarn org.joda.time.**
+-dontwarn org.objectweb.asm.**
