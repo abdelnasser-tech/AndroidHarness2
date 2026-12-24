@@ -2,10 +2,11 @@
 <resources>
     <string name="question_recommended">Recommended</string>
     <string name="question_auto_continue">No answer? Continues with the recommended option in %1$s.</string>
+    <string name="question_no_auto_continue">This needs your answer — it won\'t continue on its own.</string>
 
     <string name="questions_group">Questions</string>
     <string name="auto_continue_title">Automatically continue questions</string>
-    <string name="auto_continue_desc">When enabled, agent questions automatically continue with the recommended option after 5 minutes without an answer. When disabled, current and future questions wait for your response.</string>
+    <string name="auto_continue_desc">When enabled, agent questions automatically continue with the recommended option after 5 minutes without an answer. When disabled, current and future questions wait for your response. Questions that would approve something destructive, privileged, paid, or irreversible always wait for your answer.</string>
     <string name="auto_continue_search_desc">Let unanswered agent questions continue with the recommended option after 5 minutes</string>
 
     <string name="show_todo_title">Show to-do list</string>

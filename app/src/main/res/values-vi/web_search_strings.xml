@@ -49,4 +49,18 @@
     <string name="ws_desc_langsearch">"API tìm kiếm web miễn phí dành cho ứng dụng AI."</string>
     <string name="ws_desc_jina">"Tìm kiếm và đọc trang trong một lần gọi. 10 triệu token miễn phí cho mỗi khóa mới."</string>
     <string name="ws_desc_firecrawl">"Tìm kiếm từ nền tảng thu thập dữ liệu Firecrawl. Có tín dụng khởi đầu miễn phí."</string>
+    <string name="ws_trio_label">"Bộ ba tìm kiếm"</string>
+    <string name="ws_trio_ready">"Sẵn sàng"</string>
+    <string name="ws_trio_complete">"Cả ba đã sẵn sàng. Tìm kiếm đầy đủ yêu cầu mỗi nhà cung cấp 10 kết quả, thử lại nhà cung cấp thất bại ở nhà khác và công khai mọi thiếu hụt."</string>
+    <string name="ws_trio_incomplete">"Còn thiếu: %1$s. Cho đến khi bộ ba hoàn chỉnh, vị trí đó được thử lại ở nhà cung cấp khác và thiếu hụt được công khai trong kết quả."</string>
+    <string name="ws_trio_get_langsearch">"Lấy khóa LangSearch miễn phí"</string>
+    <string name="ws_trio_add_langsearch">"Thêm khóa LangSearch"</string>
+    <string name="ws_trio_turn_on_langsearch">"Bật LangSearch"</string>
+    <string name="ws_get_free_key">"Lấy khóa miễn phí"</string>
+    <string name="ws_langsearch_steps">"LangSearch không có lựa chọn không khóa, nhưng khóa của nó miễn phí: không cần thẻ, có hạn mức hằng ngày. Mở trang khóa, tạo khóa rồi dán vào đây. Khóa nằm trong bộ nhớ mã hóa của ứng dụng và chỉ gửi đến LangSearch."</string>
+    <string name="ws_key_paste_blank">"Hãy dán một khóa trước."</string>
+    <string name="ws_key_paste_quotes">"Bỏ dấu ngoặc kép quanh khóa và chỉ dán chính khóa. Kiểm tra này diễn ra trên thiết bị của bạn và không tốn hạn mức."</string>
+    <string name="ws_key_paste_spaces">"Nội dung dán có khoảng trắng hoặc ngắt dòng. Chỉ dán chính khóa. Kiểm tra này diễn ra trên thiết bị của bạn và không tốn hạn mức."</string>
+    <string name="ws_key_paste_url">"Đó trông giống địa chỉ web hoặc email, không phải khóa. Dán khóa từ trang khóa của nhà cung cấp. Kiểm tra này diễn ra trên thiết bị của bạn và không tốn hạn mức."</string>
+    <string name="ws_key_paste_short">"Đó trông quá ngắn để là khóa. Dán toàn bộ khóa. Kiểm tra này diễn ra trên thiết bị của bạn và không tốn hạn mức."</string>
 </resources>

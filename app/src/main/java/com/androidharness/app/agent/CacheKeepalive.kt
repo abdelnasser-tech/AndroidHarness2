@@ -43,11 +43,43 @@ internal object CacheKeepalivePolicy {
     const val MAX_TOTAL_COST_USD = 0.05
     /** Double-rounding slack for cap comparisons; a nanodollar, not money. */
     const val COST_EPSILON_USD = 1e-12
-    // 10h duration wall and global-spend window (Option C): past a
-    // workday the gap is increasingly an overnight sleep that runs
-    // to morning anyway, so later pings are sunk spend before an
-    // eventual cold miss.
-    const val MAX_DURATION_MS = 10L * 60L * 60L * 1_000L
+    /**
+     * 30h duration wall for one idle period. The old 10h wall was
+     * written for 25/30m spacing, where the 16-ping budget ran out
+     * at 475m; the retention-probe ladder (30/45/60/90/120m) now
+     * stretches the same 16 full-hit pings to a last ping at
+     * 1,570m (26.2h), so a 10h wall stopped pinging with half the
+     * budget unspent and the chat went cold overnight anyway
+     * (2026-12-24 device: 848 idle minutes, prior stop
+     * keepaliveDurationCapReached10hIdlePeriod, 872,609 tokens
+     * billing ~$0.0611 cold vs ~$0.0017 per cached ping). Raising
+     * the wall does not raise any spend ceiling: the per-chat
+     * budget (50 percent of the cold-miss saving, at most
+     * [MAX_TOTAL_COST_USD]), the ping-count cap, the eviction
+     * stop, and the global cap below all bind exactly as before;
+     * the wall only lets the already-budgeted pings land at probe
+     * spacing across a 14-24h overnight gap. Incremental spend
+     * versus stopping at 10h is at most the unspent half of the
+     * budget (25 percent of one cold-miss saving), so it pays in
+     * expectation when the chance of returning warm inside the
+     * extended window exceeds that fraction. 30h, not unbounded:
+     * past the last budgeted probe ping (~26.2h) plus Doze slack
+     * there is nothing left to buy, and an abandoned chat must
+     * stop. Where evidence caps spacing short (e.g. 30m proven),
+     * the budget still binds first (~8h) on purpose: 24h at 30m
+     * spacing is 48 pings costing 141 percent of the cold-miss
+     * saving, which loses money even if the return is certain.
+     */
+    const val MAX_DURATION_MS = 30L * 60L * 60L * 1_000L
+    /**
+     * Rolling window for the global spend cap, deliberately NOT
+     * [MAX_DURATION_MS]: lengthening one idle period must not
+     * lengthen the window over which [MAX_GLOBAL_CACHED_COST_USD]
+     * is rationed across chats, or a longer overnight window
+     * would silently tighten the global rate and block other
+     * chats for a day. The rate stays $0.15 per rolling 10h.
+     */
+    const val GLOBAL_SPEND_WINDOW_MS = 10L * 60L * 60L * 1_000L
     val INTERVALS = listOf(10, 15, 25, 30, 45, 60)
     /**
      * First ping lands this many idle minutes in, whatever shorter
@@ -293,7 +325,7 @@ internal object CacheKeepalivePolicy {
      * cold repopulating ping, ~34x a cached ping on Ember) is
      * paid at most once per ceiling, not once per idle period.
      * 120m caps the probe: at that spacing the 16-ping budget
-     * already outlasts the 10h duration cap, and probing toward
+     * already outlasts the old 10h duration cap, and probing toward
      * the proven-dead 341m risks a cold return for savings the
      * budget no longer needs. Evidence older than 30 days is
      * stale (Meta can change eviction under us) and re-probes
@@ -419,8 +451,9 @@ internal object CacheKeepalivePolicy {
      * Idle minutes until the [pings]-th ping lands on the probe
      * ladder with no prior evidence, every ping a full hit.
      * Fixture arithmetic: 7 pings pass the old 16-ping/475m
-     * coverage point, so the same budget covers the full 10h
-     * duration cap or the same window for under half the spend.
+     * coverage point, and the full 16-ping budget lands its last
+     * ping at 1,570m (26.2h), inside the 30h duration cap: the
+     * same spend that used to stop at 10h now covers overnight.
      */
     fun probeCoverageMinutes(pings: Int): Int {
         if (pings <= 0) return 0
@@ -436,12 +469,14 @@ internal object CacheKeepalivePolicy {
      * cold-miss saving, capped at 5 cents. The price ratio is
      * scale-invariant (cold extra / cached ping = 34 at every
      * prefix size on Ember 1.1), so this buys 16 full-hit pings at
-     * any size once the one-token output is reserved; at 25m then
-     * 30m spacing the last lands at 475 idle minutes (7.9h). The
-     * old 75 percent bought coverage to ~12.5h, exactly the window where a gap is increasingly an
-     * overnight sleep that goes cold anyway, and needed a >75
-     * percent chance of returning warm to break even; 50 percent
-     * needs >50 percent within 7.9h. Tail risk is accepted on
+     * any size once the one-token output is reserved; at probe
+     * spacing (25m, then 30/45/60/90/120m after full hits) the
+     * last lands at 1,570 idle minutes (26.2h), so the 50 percent
+     * budget itself now spans an overnight gap and the duration
+     * wall only needs to not cut it short. The old 75 percent
+     * needed a >75 percent chance of returning warm to break
+     * even; 50 percent needs >50 percent within the covered
+     * window. Tail risk is accepted on
      * purpose: an eviction mid-streak can still total ~1.5x the
      * cold-miss extra, but bounding that worst case collapsed
      * coverage to one ping and lost more in expectation.
@@ -499,7 +534,7 @@ internal object CacheKeepalivePolicy {
         pingsSent >= maxPings(maxPings) ->
             "max pings cap reached ($pingsSent of ${maxPings(maxPings)})"
         now - startedAt > MAX_DURATION_MS ->
-            "keepalive duration cap reached (10h idle period)"
+            "keepalive duration cap reached (30h idle period)"
         spentUsd + nextPingCostUsd > maxTotalCostUsd + COST_EPSILON_USD ->
             "keepalive cached-spend budget reached"
         else -> null
@@ -604,12 +639,12 @@ internal fun keepaliveGlobalCapRetryAt(
     if (excess <= CacheKeepalivePolicy.COST_EPSILON_USD) return now
     var freed = 0.0
     val inWindow = entries
-        .filter { it.first >= now - CacheKeepalivePolicy.MAX_DURATION_MS && it.second > 0.0 }
+        .filter { it.first >= now - CacheKeepalivePolicy.GLOBAL_SPEND_WINDOW_MS && it.second > 0.0 }
         .sortedBy { it.first }
     for ((at, cost) in inWindow) {
         freed += cost
         if (freed + CacheKeepalivePolicy.COST_EPSILON_USD >= excess) {
-            val retryAt = at + CacheKeepalivePolicy.MAX_DURATION_MS
+            val retryAt = at + CacheKeepalivePolicy.GLOBAL_SPEND_WINDOW_MS
             return retryAt.takeIf { it <= deadline }
         }
     }
@@ -740,7 +775,7 @@ internal fun keepaliveGlobalSpendUsd(
     entries: List<Pair<Long, Double>>,
     now: Long,
 ): Double = entries
-    .filter { it.first >= now - CacheKeepalivePolicy.MAX_DURATION_MS }
+    .filter { it.first >= now - CacheKeepalivePolicy.GLOBAL_SPEND_WINDOW_MS }
     .sumOf { it.second.coerceAtLeast(0.0) }
 
 internal fun appendKeepaliveSpend(
@@ -748,7 +783,7 @@ internal fun appendKeepaliveSpend(
     now: Long,
     costUsd: Double,
 ): List<Pair<Long, Double>> = (entries
-    .filter { it.first >= now - CacheKeepalivePolicy.MAX_DURATION_MS } +
+    .filter { it.first >= now - CacheKeepalivePolicy.GLOBAL_SPEND_WINDOW_MS } +
     (now to costUsd.coerceAtLeast(0.0)))
     .takeLast(512)
 

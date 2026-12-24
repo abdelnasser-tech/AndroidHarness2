@@ -231,6 +231,132 @@ class BgProcessStoreTest {
         assertTrue("log size ${log.length()}", log.length() <= 2048 + 512)
     }
 
+    @Test fun `generated monitor shell is posix and probes its tools`() {
+        val script = com.androidharness.app.data.backgroundCommand(
+            "echo hi", "/tmp/job.log.exit", logPath = "/tmp/job.log")
+        // mksh/toybox hardening: no bashisms, no sed, no tr \t dependence,
+        // stat size with wc fallback, tool probes before any truncation.
+        for (bashism in listOf("[[", "local ", "function ", "sed ", "tr -d ' \\t'")) {
+            assertFalse("bashism/tool dependence: $bashism", script.contains(bashism))
+        }
+        for (pin in listOf("stat -c %s", "stat -f %z", "command -v sleep",
+            "command -v \"\$_c\"", "harness_bg_holders", "grep -F -e \" -> \$1\"",
+            ".daemon", "pwd -P")) {
+            assertTrue("missing pin: $pin", script.contains(pin))
+        }
+        val scripts = listOf(script,
+            com.androidharness.app.workspace.sshJobListScript(id = 1, waitSeconds = 5, logTailChars = 100),
+            com.androidharness.app.workspace.sshJobStopScript(".harness/ssh-jobs/1"))
+        for (generated in scripts) {
+            val check = ProcessBuilder("/bin/sh", "-n", "-c", generated)
+                .redirectErrorStream(true).start()
+            val output = check.inputStream.bufferedReader().readText()
+            assertTrue(check.waitFor(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(output, 0, check.exitValue())
+        }
+        // Daemonized with a fresh heartbeat is waitable; stale is not.
+        val entry = BgProcessEntry(1, "server", "/x", "log", source = "SHIZUKU")
+        assertTrue(bgWaitable(entry.copy(termination = "daemonized"), alive = true))
+        assertFalse(bgWaitable(entry.copy(termination = "daemonized-unverified"), alive = true))
+    }
+
+    @Test fun `daemonized job keeps monitor and marker until daemon ends`() {
+        val log = File(tmp.root, "10-test.log").apply { createNewFile() }
+        val status = File(tmp.root, "10-test.log.exit")
+        val marker = File(tmp.root, "10-test.log.daemon")
+        val process = ProcessBuilder("/bin/sh", "-c",
+            com.androidharness.app.data.backgroundCommand(
+                "(sleep 4; echo DAEMON-DONE) & echo launcher; exit 0",
+                status.path, logPath = log.path, rotatePollSeconds = 1))
+            .redirectOutput(ProcessBuilder.Redirect.appendTo(log))
+            .redirectErrorStream(true).start()
+        // Launcher exits immediately; the daemon child still holds the log.
+        assertTrue(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(0, process.exitValue())
+        assertEquals("0", status.readText().trim())
+        val markerDeadline = System.currentTimeMillis() + 5_000
+        while (!marker.exists() && System.currentTimeMillis() < markerDeadline) Thread.sleep(100)
+        assertTrue("daemon marker should appear while daemon holds log", marker.exists())
+        // Marker is removed once the daemon ends and releases the log.
+        val endDeadline = System.currentTimeMillis() + 15_000
+        while (marker.exists() && System.currentTimeMillis() < endDeadline) Thread.sleep(200)
+        assertFalse("daemon marker should be removed after daemon ends", marker.exists())
+        val text = log.readText()
+        assertTrue(text, text.contains("launcher"))
+        assertTrue(text, text.contains("DAEMON-DONE"))
+    }
+
+    @Test fun `monitor without tools leaves oversized log intact`() {
+        val log = File(tmp.root, "11-test.log")
+        log.writeText("ORIGINAL\n" + "x".repeat(8000) + "\nEND\n")
+        val status = File(tmp.root, "11-test.log.exit")
+        val builder = ProcessBuilder("/bin/sh", "-c",
+            com.androidharness.app.data.backgroundCommand(
+                "echo hi", status.path, logPath = log.path,
+                logCapBytes = 4096, logKeepBytes = 2048, logHeadBytes = 512,
+                rotatePollSeconds = 1))
+            .redirectOutput(ProcessBuilder.Redirect.appendTo(log))
+            .redirectErrorStream(true)
+        // No stat/wc/head/tail/cat/sleep on PATH: rotation must abort
+        // before truncating, and the monitor must not spin.
+        builder.environment()["PATH"] = "/nonexistent"
+        val process = builder.start()
+        assertTrue(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(0, process.exitValue())
+        assertEquals("0", status.readText().trim())
+        val text = log.readText()
+        assertTrue(text.take(100), text.startsWith("ORIGINAL\n"))
+        assertTrue(text.contains("END"))
+        assertFalse(text.contains("[log rotated:"))
+    }
+
+    @Test fun `orphaned daemon marker is pruned with other bg files`() {
+        val now = System.currentTimeMillis()
+        val dir = tmp.newFolder("bg-daemon")
+        val marker = File(dir, "5-abc.log.daemon").apply {
+            writeText("daemonized\n"); setLastModified(now - 8L * 24 * 60 * 60 * 1000) }
+        val notes = com.androidharness.app.data.pruneOrphanedBgLogs(dir, emptySet(), now)
+        assertEquals(1, notes.size)
+        assertFalse(marker.exists())
+    }
+
+    @Test fun `ssh list reports daemonized fresh and stale and stop kills holder`() {
+        val fresh = sshJobDir(777).apply {
+            File(this, "pid").writeText("4194303\n")
+            File(this, "exit").writeText("0\n")
+            File(this, "output.log").writeText("launcher\n")
+            File(this, "output.log.daemon").writeText("daemonized\n") }
+        val output = runSshList(com.androidharness.app.workspace.sshJobListScript(
+            id = 777, waitSeconds = 0, logTailChars = 4000))
+        assertTrue(output, output.contains("[777] daemonized: launcher exited 0"))
+        assertTrue(output, output.contains("a process still holds the log"))
+        assertTrue(fresh.exists())
+        // Stale heartbeat: may have ended, never plain exited/running.
+        File(fresh, "output.log.daemon")
+            .setLastModified(System.currentTimeMillis() - 10 * 60_000L)
+        val stale = runSshList(com.androidharness.app.workspace.sshJobListScript(
+            id = 777, waitSeconds = 0, logTailChars = 4000))
+        assertTrue(stale, stale.contains("[777] daemonized?: launcher exited 0"))
+        // Stop signals the daemon holding the log, not the dead launcher.
+        val log = File(fresh, "output.log")
+        val daemon = ProcessBuilder("/bin/sh", "-c", "exec sleep 30")
+            .redirectOutput(ProcessBuilder.Redirect.appendTo(log))
+            .redirectErrorStream(true).start()
+        try {
+            val stop = ProcessBuilder("/bin/sh", "-c",
+                com.androidharness.app.workspace.sshJobStopScript(".harness/ssh-jobs/777"))
+                .directory(tmp.root).redirectErrorStream(true).start()
+            val stopOutput = stop.inputStream.bufferedReader().readText()
+            assertTrue(stop.waitFor(10, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(stopOutput, 0, stop.exitValue())
+            assertTrue(stopOutput, stopOutput.contains("daemonized log holder"))
+            assertTrue("daemon should be stopped",
+                daemon.waitFor(10, java.util.concurrent.TimeUnit.SECONDS))
+        } finally {
+            daemon.destroyForcibly()
+        }
+    }
+
     private fun sshJobDir(id: Int): File =
         File(tmp.root, ".harness/ssh-jobs/$id").apply { mkdirs() }
 

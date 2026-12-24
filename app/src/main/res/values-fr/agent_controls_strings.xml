@@ -2,9 +2,10 @@
 <resources>
     <string name="question_recommended">Recommande</string>
     <string name="question_auto_continue">Pas de reponse ? Continue avec l\'option recommandee dans %1$s.</string>
+    <string name="question_no_auto_continue">Ceci a besoin de votre reponse : cela ne continuera pas tout seul.</string>
     <string name="questions_group">Questions</string>
     <string name="auto_continue_title">Continuer automatiquement les questions</string>
-    <string name="auto_continue_desc">Lorsque cette option est activee, les questions de l\'agent continuent automatiquement avec l\'option recommandee apres 5 minutes sans reponse. Lorsqu\'elle est desactivee, les questions actuelles et futures attendent votre reponse.</string>
+    <string name="auto_continue_desc">Lorsque cette option est activee, les questions de l\'agent continuent automatiquement avec l\'option recommandee apres 5 minutes sans reponse. Lorsqu\'elle est desactivee, les questions actuelles et futures attendent votre reponse. Les questions qui approuveraient quelque chose de destructeur, privilegie, payant ou irreversible attendent toujours votre reponse.</string>
     <string name="auto_continue_search_desc">Laisser les questions sans reponse continuer avec l\'option recommandee apres 5 minutes</string>
     <string name="show_todo_title">Afficher la liste des taches</string>
     <string name="show_todo_desc">Afficher la liste des taches de l\'agent au-dessus de la zone de message dans Code. Si l\'option est desactivee, la liste reste masquee et l\'agent continue de la meme maniere.</string>

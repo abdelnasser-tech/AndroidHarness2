@@ -53,4 +53,18 @@
     <string name="ws_desc_langsearch">"AI অ্যাপের জন্য বিনামূল্যের ওয়েব অনুসন্ধান API।"</string>
     <string name="ws_desc_jina">"এক কলে খোঁজে ও পৃষ্ঠা পড়ে। প্রতিটি নতুন কী-তে 10 মিলিয়ন বিনামূল্যে টোকেন।"</string>
     <string name="ws_desc_firecrawl">"Firecrawl স্ক্র্যাপিং প্ল্যাটফর্ম থেকে অনুসন্ধান। বিনামূল্যের স্টার্টার ক্রেডিট।"</string>
+    <string name="ws_trio_label">"অনুসন্ধান ত্রয়ী"</string>
+    <string name="ws_trio_ready">"প্রস্তুত"</string>
+    <string name="ws_trio_complete">"তিনটিই প্রস্তুত। পূর্ণ অনুসন্ধানে প্রতিটির কাছে 10টি ফলাফল চাওয়া হয়, ব্যর্থ প্রদানকারীকে অন্যটিতে আবার চেষ্টা করা হয়, এবং যেকোনো ঘাটতি জানানো হয়।"</string>
+    <string name="ws_trio_incomplete">"এখনো অনুপস্থিত: %1$s। ত্রয়ী সম্পূর্ণ না হওয়া পর্যন্ত সেই জায়গাটি অন্য প্রদানকারীতে আবার চেষ্টা করা হয় এবং ফলাফলে ঘাটতি জানানো হয়।"</string>
+    <string name="ws_trio_get_langsearch">"বিনামূল্যে LangSearch কী পান"</string>
+    <string name="ws_trio_add_langsearch">"LangSearch কী যোগ করুন"</string>
+    <string name="ws_trio_turn_on_langsearch">"LangSearch চালু করুন"</string>
+    <string name="ws_get_free_key">"বিনামূল্যে কী পান"</string>
+    <string name="ws_langsearch_steps">"LangSearch-এর কী-ছাড়া কোনো বিকল্প নেই, তবে এর কী বিনামূল্যে: কার্ড লাগে না, দৈনিক সীমা আছে। কী পৃষ্ঠা খুলুন, একটি কী তৈরি করুন, তারপর এখানে পেস্ট করুন। এটি অ্যাপের এনক্রিপ্ট করা স্টোরেজে থাকে এবং শুধু LangSearch-এ পাঠানো হয়।"</string>
+    <string name="ws_key_paste_blank">"প্রথমে একটি কী পেস্ট করুন।"</string>
+    <string name="ws_key_paste_quotes">"কী-এর চারপাশের উদ্ধৃতি সরিয়ে শুধু কীটিই পেস্ট করুন। এই যাচাই আপনার ডিভাইসেই হয় এবং কোনো কোটা খরচ হয় না।"</string>
+    <string name="ws_key_paste_spaces">"পেস্ট করা লেখায় ফাঁক বা লাইন ব্রেক আছে। শুধু কীটিই পেস্ট করুন। এই যাচাই আপনার ডিভাইসেই হয় এবং কোনো কোটা খরচ হয় না।"</string>
+    <string name="ws_key_paste_url">"এটি ওয়েব ঠিকানা বা ইমেলের মতো দেখাচ্ছে, কী নয়। প্রদানকারীর কী পৃষ্ঠা থেকে কীটি পেস্ট করুন। এই যাচাই আপনার ডিভাইসেই হয় এবং কোনো কোটা খরচ হয় না।"</string>
+    <string name="ws_key_paste_short">"এটি কী হওয়ার পক্ষে খুব ছোট মনে হচ্ছে। পুরো কীটি পেস্ট করুন। এই যাচাই আপনার ডিভাইসেই হয় এবং কোনো কোটা খরচ হয় না।"</string>
 </resources>

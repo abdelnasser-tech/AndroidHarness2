@@ -49,4 +49,18 @@
     <string name="ws_desc_langsearch">"API ค้นหาเว็บฟรีสำหรับแอป AI"</string>
     <string name="ws_desc_jina">"ค้นหาและอ่านหน้าในครั้งเดียว ให้โทเค็นฟรี 10 ล้านต่อคีย์ใหม่"</string>
     <string name="ws_desc_firecrawl">"การค้นหาจากแพลตฟอร์มดึงข้อมูล Firecrawl มีเครดิตเริ่มต้นฟรี"</string>
+    <string name="ws_trio_label">"สามผู้ให้บริการค้นหา"</string>
+    <string name="ws_trio_ready">"พร้อม"</string>
+    <string name="ws_trio_complete">"ทั้งสามพร้อมแล้ว การค้นหาแบบเต็มจะขอผลลัพธ์ 10 รายการจากแต่ละราย ลองผู้ให้บริการที่ล้มเหลวกับรายอื่นอีกครั้ง และเปิดเผยส่วนที่ขาด"</string>
+    <string name="ws_trio_incomplete">"ยังขาด: %1$s จนกว่าทั้งสามจะครบ ช่องนั้นจะถูกลองใหม่กับผู้ให้บริการรายอื่น และส่วนที่ขาดจะถูกเปิดเผยในผลลัพธ์"</string>
+    <string name="ws_trio_get_langsearch">"รับคีย์ LangSearch ฟรี"</string>
+    <string name="ws_trio_add_langsearch">"เพิ่มคีย์ LangSearch"</string>
+    <string name="ws_trio_turn_on_langsearch">"เปิด LangSearch"</string>
+    <string name="ws_get_free_key">"รับคีย์ฟรี"</string>
+    <string name="ws_langsearch_steps">"LangSearch ไม่มีตัวเลือกแบบไม่ใช้คีย์ แต่คีย์ของมันฟรี: ไม่ต้องใช้บัตร มีโควตารายวัน เปิดหน้าคีย์ สร้างคีย์ แล้ววางที่นี่ คีย์จะอยู่ในที่เก็บข้อมูลเข้ารหัสของแอป และส่งไปยัง LangSearch เท่านั้น"</string>
+    <string name="ws_key_paste_blank">"วางคีย์ก่อน"</string>
+    <string name="ws_key_paste_quotes">"ลบเครื่องหมายคำพูดรอบคีย์ออก และวางเฉพาะคีย์เท่านั้น การตรวจสอบนี้ทำบนอุปกรณ์ของคุณและไม่ใช้โควตา"</string>
+    <string name="ws_key_paste_spaces">"สิ่งที่วางมีช่องว่างหรือการขึ้นบรรทัดใหม่ วางเฉพาะคีย์เท่านั้น การตรวจสอบนี้ทำบนอุปกรณ์ของคุณและไม่ใช้โควตา"</string>
+    <string name="ws_key_paste_url">"นั่นดูเหมือนที่อยู่เว็บหรืออีเมล ไม่ใช่คีย์ วางคีย์จากหน้าคีย์ของผู้ให้บริการ การตรวจสอบนี้ทำบนอุปกรณ์ของคุณและไม่ใช้โควตา"</string>
+    <string name="ws_key_paste_short">"นั่นดูสั้นเกินไปที่จะเป็นคีย์ วางคีย์ทั้งหมด การตรวจสอบนี้ทำบนอุปกรณ์ของคุณและไม่ใช้โควตา"</string>
 </resources>

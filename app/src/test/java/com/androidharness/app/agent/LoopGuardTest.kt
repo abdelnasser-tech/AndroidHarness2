@@ -740,4 +740,64 @@ class LoopGuardTest {
             "Zeta module describes its update entry points and release checks.",
         )))
     }
+
+    private fun ask(question: String) = call(
+        "ask_user",
+        "{\"question\":${jsonString(question)},\"options\":[\"Apply\",\"Not now\"]}",
+    )
+
+    private fun autoAnswered(answer: String) = ok(QuestionAutoContinue.toolResult(answer))
+
+    @Test fun repeatedAutoAnsweredQuestionsSteerThenAnswerOnlyThenStop() {
+        // Reworded asks with fresh-looking auto-answers: neither exact
+        // repeat nor result stagnation can see this loop, and the
+        // auto-answer must not count as progress that resets strikes.
+        val guard = LoopGuard()
+        assertStage(LoopGuardStage.NONE,
+            round(guard, ask("Apply the first set of rules?"), autoAnswered("Apply")))
+        // A varied read between asks is soft progress; it must not
+        // launder the count.
+        assertStage(LoopGuardStage.NONE,
+            round(guard, read("notes.md"), ok(fileBody)))
+        val steer = round(guard, ask("Apply the second set of rules?"), autoAnswered("Apply"))
+        assertStage(LoopGuardStage.STEER, steer)
+        assertEquals(LoopGuardReason.QUESTION_AUTO_CONTINUE, steer.reason)
+        val answerOnly = round(guard, ask("Apply the third set of rules?"), autoAnswered("Apply"))
+        assertStage(LoopGuardStage.ANSWER_ONLY, answerOnly)
+        // ask_user after answer-only defies it like any other tool.
+        assertStage(LoopGuardStage.STOP,
+            round(guard, ask("Apply the fourth set of rules?"), autoAnswered("Apply")))
+    }
+
+    @Test fun aDistinctMutationBetweenAutoAnsweredQuestionsClearsTheCount() {
+        val guard = LoopGuard()
+        assertStage(LoopGuardStage.NONE,
+            round(guard, ask("Apply the first set of rules?"), autoAnswered("Apply")))
+        assertStage(LoopGuardStage.NONE,
+            round(guard, shell("mkdir -p build/output"), ok("created build/output directory")))
+        assertStage(LoopGuardStage.NONE,
+            round(guard, ask("Apply the second set of rules?"), autoAnswered("Apply")))
+        val steer = round(guard, ask("Apply the third set of rules?"), autoAnswered("Apply"))
+        assertStage(LoopGuardStage.STEER, steer)
+        assertEquals(LoopGuardReason.QUESTION_AUTO_CONTINUE, steer.reason)
+    }
+
+    @Test fun aTodoFlipDoesNotLaunderAutoAnsweredQuestions() {
+        val guard = LoopGuard()
+        assertStage(LoopGuardStage.NONE,
+            round(guard, ask("Apply the first set of rules?"), autoAnswered("Apply")))
+        assertStage(LoopGuardStage.NONE, round(guard, todo("in_progress"), ok("todo updated")))
+        val steer = round(guard, ask("Apply the second set of rules?"), autoAnswered("Apply"))
+        assertStage(LoopGuardStage.STEER, steer)
+        assertEquals(LoopGuardReason.QUESTION_AUTO_CONTINUE, steer.reason)
+    }
+
+    @Test fun questionsAPersonAnsweredNeverCountTowardTheCap() {
+        val guard = LoopGuard()
+        for ((question, answer) in listOf(
+            "Which library?" to "Room", "Which layout?" to "Grid", "Which name?" to "Atlas")) {
+            assertStage(LoopGuardStage.NONE, round(guard, ask(question),
+                ok(QuestionAutoContinue.answeredToolResult(answer))))
+        }
+    }
 }

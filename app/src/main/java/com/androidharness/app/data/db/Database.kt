@@ -328,9 +328,12 @@ data class StatsUsagePojo(
      * Without the split an aggregate priced every token at the
      * standard tier, underpricing long-context requests. Cache
      * subsets count valid reported rows only, like the peak split.
-     * Defaults are 0 for hand-built rows with no per-request split
-     * (legacy session totals), which therefore keep standard-tier
-     * pricing -- disclosed, not invented.
+     * Defaults are 0 for hand-built rows with no per-request split.
+     * Legacy session totals must not price through this split (0
+     * would read as "no long-context request" and silently bill a
+     * tiered model at the standard rate); they price through
+     * ModelPrices.estimateLegacyAggregate, which proves the tier
+     * from the totals or returns unknown.
      */
     val longContextInputTokens: Long = 0,
     val longContextOutputTokens: Long = 0,

@@ -53,4 +53,18 @@
     <string name="ws_desc_langsearch">"API de búsqueda web gratuita para apps de IA."</string>
     <string name="ws_desc_jina">"Busca y lee páginas en una sola llamada. 10 M de tokens gratis por clave nueva."</string>
     <string name="ws_desc_firecrawl">"Búsqueda de la plataforma de scraping Firecrawl. Crédito inicial gratis."</string>
+    <string name="ws_trio_label">"Trío de búsqueda"</string>
+    <string name="ws_trio_ready">"Listo"</string>
+    <string name="ws_trio_complete">"Los tres están listos. Una búsqueda completa pide 10 resultados a cada uno, reintenta un proveedor fallido en otro y declara cualquier carencia."</string>
+    <string name="ws_trio_incomplete">"Aún falta: %1$s. Hasta que el trío esté completo, ese hueco se reintenta en otro proveedor y la carencia se declara en el resultado."</string>
+    <string name="ws_trio_get_langsearch">"Obtener una clave gratuita de LangSearch"</string>
+    <string name="ws_trio_add_langsearch">"Añadir clave de LangSearch"</string>
+    <string name="ws_trio_turn_on_langsearch">"Activar LangSearch"</string>
+    <string name="ws_get_free_key">"Obtener una clave gratuita"</string>
+    <string name="ws_langsearch_steps">"LangSearch no tiene opción sin clave, pero su clave es gratuita: sin tarjeta, con una cuota diaria. Abre la página de claves, crea una clave y pégala aquí. Permanece en el almacenamiento cifrado de la app y solo se envía a LangSearch."</string>
+    <string name="ws_key_paste_blank">"Pega primero una clave."</string>
+    <string name="ws_key_paste_quotes">"Quita las comillas alrededor de la clave y pega solo la clave. Esta comprobación se hace en tu dispositivo y no consume cuota."</string>
+    <string name="ws_key_paste_spaces">"Lo pegado contiene espacios o saltos de línea. Pega solo la clave. Esta comprobación se hace en tu dispositivo y no consume cuota."</string>
+    <string name="ws_key_paste_url">"Eso parece una dirección web o un correo, no una clave. Pega la clave desde la página de claves del proveedor. Esta comprobación se hace en tu dispositivo y no consume cuota."</string>
+    <string name="ws_key_paste_short">"Eso parece demasiado corto para ser una clave. Pega la clave completa. Esta comprobación se hace en tu dispositivo y no consume cuota."</string>
 </resources>

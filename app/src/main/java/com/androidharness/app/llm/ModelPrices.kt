@@ -180,6 +180,46 @@ object ModelPrices {
             (outputTokens.coerceAtLeast(0) / 1_000_000.0 * cost.output)
     }
 
+    /**
+     * Cost for a legacy aggregate with no per-request usage rows
+     * (session totals only): the long-context tier split is unknown,
+     * so a tiered model (Ember 1.0) prices only where the totals
+     * prove the tier. Total input at or under the threshold proves
+     * no single request crossed it (standard tier); exactly one
+     * request over the threshold proves that request billed at the
+     * tier rate in full. Anything else -- several requests, or an
+     * unknown request count, totalling over the threshold -- could
+     * be one long-context request or many standard ones, and the
+     * old fallback silently chose standard, underpricing the tier
+     * share roughly 3x. That case is null (unknown, disclosed by
+     * callers as an unpriced model), never an invented blend.
+     * Flat-rate models, unknown models, unreported cache splits,
+     * and unpublished cache rates behave exactly as [estimate].
+     */
+    fun estimateLegacyAggregate(
+        model: String,
+        totalInputTokens: Long,
+        outputTokens: Long,
+        cachedTokens: Long = 0,
+        cacheWriteTokens: Long = 0,
+        requests: Long = 0,
+        providerKey: String? = null,
+        unreportedInputTokens: Long = 0,
+    ): Double? {
+        val input = totalInputTokens.coerceAtLeast(0)
+        val tiered = costFor(model, providerKey, ModelsDev.LONG_CONTEXT_TIER_TOKENS + 1) !=
+            costFor(model, providerKey, 0)
+        if (!tiered || input <= ModelsDev.LONG_CONTEXT_TIER_TOKENS) {
+            return estimate(model, totalInputTokens, outputTokens, cachedTokens,
+                cacheWriteTokens, providerKey, unreportedInputTokens = unreportedInputTokens)
+        }
+        if (requests != 1L) return null
+        return estimate(model, totalInputTokens, outputTokens, cachedTokens,
+            cacheWriteTokens, providerKey,
+            perRequestInputTokens = input,
+            unreportedInputTokens = unreportedInputTokens)
+    }
+
     /** DeepSeek bills peak hours at double the off-peak rate. The window is UTC. */
     internal fun deepSeekOffPeak(atMillis: Long): Boolean {
         val utc = java.time.Instant.ofEpochMilli(atMillis).atZone(java.time.ZoneOffset.UTC)

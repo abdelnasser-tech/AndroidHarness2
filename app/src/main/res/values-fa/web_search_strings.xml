@@ -53,4 +53,18 @@
     <string name="ws_desc_langsearch">"API جستجوی وب رایگان برای برنامه‌های هوش مصنوعی."</string>
     <string name="ws_desc_jina">"در یک فراخوان جستجو می‌کند و صفحه‌ها را می‌خواند. 10 میلیون توکن رایگان برای هر کلید جدید."</string>
     <string name="ws_desc_firecrawl">"جستجو از پلتفرم استخراج Firecrawl. اعتبار شروع رایگان."</string>
+    <string name="ws_trio_label">"سه‌گانهٔ جستجو"</string>
+    <string name="ws_trio_ready">"آماده"</string>
+    <string name="ws_trio_complete">"هر سه آماده‌اند. جستجوی کامل از هر کدام 10 نتیجه می‌خواهد، ارائه‌دهندهٔ ناموفق را نزد دیگری دوباره تلاش می‌کند و هر کمبودی را اعلام می‌کند."</string>
+    <string name="ws_trio_incomplete">"هنوز کم است: %1$s. تا وقتی سه‌گانه کامل نشود، آن جایگاه نزد ارائه‌دهندهٔ دیگری دوباره تلاش می‌شود و کمبود در نتیجه اعلام می‌شود."</string>
+    <string name="ws_trio_get_langsearch">"دریافت کلید رایگان LangSearch"</string>
+    <string name="ws_trio_add_langsearch">"افزودن کلید LangSearch"</string>
+    <string name="ws_trio_turn_on_langsearch">"روشن کردن LangSearch"</string>
+    <string name="ws_get_free_key">"دریافت کلید رایگان"</string>
+    <string name="ws_langsearch_steps">"LangSearch گزینهٔ بدون کلید ندارد، اما کلیدش رایگان است: بدون کارت، با سهمیهٔ روزانه. صفحهٔ کلید را باز کنید، کلیدی بسازید و اینجا بچسبانید. در حافظهٔ رمزگذاری‌شدهٔ برنامه می‌ماند و فقط به LangSearch فرستاده می‌شود."</string>
+    <string name="ws_key_paste_blank">"ابتدا یک کلید بچسبانید."</string>
+    <string name="ws_key_paste_quotes">"نقل‌قول‌های دور کلید را بردارید و فقط خود کلید را بچسبانید. این بررسی روی دستگاه شما انجام می‌شود و سهمیه‌ای مصرف نمی‌کند."</string>
+    <string name="ws_key_paste_spaces">"متن چسبانده‌شده فاصله یا شکست خط دارد. فقط خود کلید را بچسبانید. این بررسی روی دستگاه شما انجام می‌شود و سهمیه‌ای مصرف نمی‌کند."</string>
+    <string name="ws_key_paste_url">"این شبیه نشانی وب یا ایمیل است، نه کلید. کلید را از صفحهٔ کلید ارائه‌دهنده بچسبانید. این بررسی روی دستگاه شما انجام می‌شود و سهمیه‌ای مصرف نمی‌کند."</string>
+    <string name="ws_key_paste_short">"این برای کلید بودن خیلی کوتاه به نظر می‌رسد. کلید کامل را بچسبانید. این بررسی روی دستگاه شما انجام می‌شود و سهمیه‌ای مصرف نمی‌کند."</string>
 </resources>

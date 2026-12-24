@@ -13,7 +13,12 @@ class ForegroundUpdateChecksTest {
         assertEquals(2, attempts)
         checks.run { attempts++; UpdateCheckOutcome.SUCCESS }
         assertEquals(2, attempts)
+        // Success cooldown is 10 min (GitHub signed-out quota):
+        // still suppressed at 60s, checks again after 10 min.
         now = 60_001
+        checks.run { attempts++; UpdateCheckOutcome.SUCCESS }
+        assertEquals(2, attempts)
+        now = 600_001
         checks.run { attempts++; UpdateCheckOutcome.SUCCESS }
         assertEquals(3, attempts)
     }

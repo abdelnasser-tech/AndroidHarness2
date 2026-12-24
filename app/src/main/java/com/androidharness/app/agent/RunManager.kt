@@ -1328,8 +1328,11 @@ class RunManager(
                     activity.withPhase(now, RunPhaseKind.WAITING_USER, "Waiting for your answer", "question needed",
                         watchdogThresholdMs = null, stuckAfterMs = null)
                 }
-                // Only Code questions continue on their own, and only when there is something to recommend.
-                if (QuestionAutoContinue.answer(event.request) != null &&
+                // Only Code questions continue on their own, only when there is
+                // something to recommend, and never when silence would approve
+                // a destructive, privileged, paid, credential, or
+                // policy-blocked action: those wait for a person.
+                if (QuestionAutoContinue.autoContinueAllowed(event.request) &&
                     !com.androidharness.app.data.ConversationConfig.decode(sessions.session(sessionId)?.conversationJson).isChat)
                     watchQuestion(sessionId, event.request)
             }
@@ -1717,6 +1720,9 @@ class RunManager(
     /** Answers with the recommendation, unless the user or a run ending got there first. */
     private fun continueQuestion(sessionId: String, request: QuestionRequest) {
         val live = stateOf(sessionId)
+        // Re-checked at expiry, not only when the countdown started, so no
+        // path that reaches here can auto-approve a high-risk question.
+        if (!QuestionAutoContinue.autoContinueAllowed(request)) return
         val answer = QuestionAutoContinue.answer(request) ?: return
         while (true) {
             val current = live.value

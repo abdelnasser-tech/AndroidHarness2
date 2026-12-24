@@ -23,6 +23,12 @@ internal class ForegroundUpdateChecks(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val retryDelays: List<Long> = listOf(0, 10_000, 30_000),
     private val nonRetryableCooldownMs: Long = 15 * 60_000L,
+    // 10 min, not 60s: repeatOnLifecycle(RESUMED) fires on every
+    // return to the app, and the signed-out GitHub quota is
+    // 60 requests/hour per IP. A 60s cooldown lets ordinary app
+    // switching burn the whole quota (then manual checks 403 too);
+    // a new release prompting up to 10 min later costs nothing.
+    private val successCooldownMs: Long = 10 * 60_000L,
 ) {
     private val running = Mutex()
     private var suppressUntil: Long? = null
@@ -35,7 +41,7 @@ internal class ForegroundUpdateChecks(
                 delay(wait)
                 when (check()) {
                     UpdateCheckOutcome.SUCCESS -> {
-                        suppressUntil = clock() + 60_000
+                        suppressUntil = clock() + successCooldownMs
                         return
                     }
                     UpdateCheckOutcome.NON_RETRYABLE_FAILURE -> {

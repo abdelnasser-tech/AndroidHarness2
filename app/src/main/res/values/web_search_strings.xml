@@ -53,4 +53,18 @@
     <string name="ws_desc_langsearch">Free web search API made for AI apps. There is no keyless option: a free key (no card required, daily allowance) completes the Tavily + LangSearch + Marginalia search trio.</string>
     <string name="ws_desc_jina">Searches and reads pages in one call. 10M free tokens per new key.</string>
     <string name="ws_desc_firecrawl">Search from the Firecrawl scraping platform. Free starter credits.</string>
+    <string name="ws_trio_label">Search trio</string>
+    <string name="ws_trio_ready">Ready</string>
+    <string name="ws_trio_complete">All three are ready. A full search asks each one for 10 results, retries a failed provider on another, and discloses any shortfall.</string>
+    <string name="ws_trio_incomplete">Still missing: %1$s. Until the trio is complete, that slot is retried on another provider and the shortfall is disclosed in the result.</string>
+    <string name="ws_trio_get_langsearch">Get a free LangSearch key</string>
+    <string name="ws_trio_add_langsearch">Add LangSearch key</string>
+    <string name="ws_trio_turn_on_langsearch">Turn on LangSearch</string>
+    <string name="ws_get_free_key">Get a free key</string>
+    <string name="ws_langsearch_steps">LangSearch has no keyless option, but its key is free: no card required, with a daily allowance. Open the key page, create a key, then paste it here. It stays in the app\'s encrypted storage and is only sent to LangSearch.</string>
+    <string name="ws_key_paste_blank">Paste a key first.</string>
+    <string name="ws_key_paste_quotes">Remove the quotes around the key and paste only the key itself. This check happens on your device and uses no quota.</string>
+    <string name="ws_key_paste_spaces">That paste contains spaces or line breaks. Paste only the key itself. This check happens on your device and uses no quota.</string>
+    <string name="ws_key_paste_url">That looks like a web address or email, not a key. Paste the key from the provider\'s key page. This check happens on your device and uses no quota.</string>
+    <string name="ws_key_paste_short">That looks too short to be a key. Paste the whole key. This check happens on your device and uses no quota.</string>
 </resources>

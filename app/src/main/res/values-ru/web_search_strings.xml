@@ -61,4 +61,18 @@
     <string name="ws_desc_langsearch">"Бесплатный API веб-поиска для ИИ-приложений."</string>
     <string name="ws_desc_jina">"Ищет и читает страницы за один вызов. 10 млн бесплатных токенов на каждый новый ключ."</string>
     <string name="ws_desc_firecrawl">"Поиск от платформы сбора данных Firecrawl. Бесплатный стартовый кредит."</string>
+    <string name="ws_trio_label">"Поисковое трио"</string>
+    <string name="ws_trio_ready">"Готово"</string>
+    <string name="ws_trio_complete">"Все три готовы. Полный поиск запрашивает у каждого 10 результатов, повторяет неудавшегося провайдера на другом и сообщает о любом недостатке."</string>
+    <string name="ws_trio_incomplete">"Ещё не хватает: %1$s. Пока трио не полное, это место повторяется на другом провайдере, а недостаток указывается в результате."</string>
+    <string name="ws_trio_get_langsearch">"Получить бесплатный ключ LangSearch"</string>
+    <string name="ws_trio_add_langsearch">"Добавить ключ LangSearch"</string>
+    <string name="ws_trio_turn_on_langsearch">"Включить LangSearch"</string>
+    <string name="ws_get_free_key">"Получить бесплатный ключ"</string>
+    <string name="ws_langsearch_steps">"У LangSearch нет варианта без ключа, но ключ бесплатный: карта не нужна, есть дневной лимит. Откройте страницу ключей, создайте ключ и вставьте его сюда. Он хранится в зашифрованном хранилище приложения и отправляется только в LangSearch."</string>
+    <string name="ws_key_paste_blank">"Сначала вставьте ключ."</string>
+    <string name="ws_key_paste_quotes">"Уберите кавычки вокруг ключа и вставьте только сам ключ. Эта проверка выполняется на вашем устройстве и не тратит лимит."</string>
+    <string name="ws_key_paste_spaces">"Во вставленном тексте есть пробелы или переносы строк. Вставьте только сам ключ. Эта проверка выполняется на вашем устройстве и не тратит лимит."</string>
+    <string name="ws_key_paste_url">"Это похоже на веб-адрес или почту, а не на ключ. Вставьте ключ со страницы ключей провайдера. Эта проверка выполняется на вашем устройстве и не тратит лимит."</string>
+    <string name="ws_key_paste_short">"Это слишком коротко для ключа. Вставьте ключ целиком. Эта проверка выполняется на вашем устройстве и не тратит лимит."</string>
 </resources>

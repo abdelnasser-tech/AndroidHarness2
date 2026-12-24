@@ -23,6 +23,18 @@ object SearchKeyCheck {
 
     suspend fun check(provider: String, key: String, http: OkHttpClient = client): ProviderKeyCheck.Result = withContext(Dispatchers.IO) {
         val name = SearchProviders.name(provider) ?: provider
+        // Obvious paste mistakes fail locally: no request, no quota spent.
+        SearchKeyPaste.issue(key)?.let { issue ->
+            return@withContext ProviderKeyCheck.Result.Failed(
+                when (issue) {
+                    SearchKeyPaste.Issue.BLANK -> "Paste a $name key first."
+                    SearchKeyPaste.Issue.WRAPPED_IN_QUOTES -> "Remove the quotes around the key and paste only the key itself."
+                    SearchKeyPaste.Issue.CONTAINS_SPACE_OR_BREAK -> "That paste contains spaces or line breaks. Paste only the key itself."
+                    SearchKeyPaste.Issue.LOOKS_LIKE_URL_OR_EMAIL -> "That looks like a web address or email, not a $name key."
+                    SearchKeyPaste.Issue.TOO_SHORT -> "That looks too short to be a $name key. Paste the whole key."
+                },
+            )
+        }
         val request = request(provider, key.trim())
             ?: return@withContext ProviderKeyCheck.Result.Failed("$name does not use API keys.")
         val started = System.nanoTime()

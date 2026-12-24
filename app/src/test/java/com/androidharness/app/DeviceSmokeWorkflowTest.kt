@@ -24,10 +24,18 @@ import org.junit.Test
  *    edit here and in the workflow, never a silent drift.
  */
 class DeviceSmokeWorkflowTest {
-    private val workflow =
-        File("../.github/workflows/device-smoke.yml").readText()
-    private val prBuild =
-        File("../.github/workflows/pr-build.yml").readText()
+    // Comment lines are stripped before pinning: bare-word pins
+    // false-positived on workflow comments twice (a comment
+    // mentioning a forbidden thing is not the thing), and a
+    // comment mentioning a required thing must not satisfy a pin
+    // whose code was deleted.
+    private fun codeOnly(path: String): String =
+        File(path).readLines()
+            .filterNot { it.trimStart().startsWith("#") }
+            .joinToString("\n")
+
+    private val workflow = codeOnly("../.github/workflows/device-smoke.yml")
+    private val prBuild = codeOnly("../.github/workflows/pr-build.yml")
 
     @Test
     fun smokeRunsManualAndNightlyOnlyNeverOnPullRequests() {
@@ -162,7 +170,7 @@ class DeviceSmokeWorkflowTest {
         // Failure diagnostics survive the runner: emulator log,
         // logcat, device props, and the Gradle log are uploaded.
         assertTrue(workflow.contains("Capture emulator logs"))
-        assertTrue(workflow.contains("logcat -d -t 5000"))
+        assertTrue(workflow.contains("logcat -d -t 20000"))
         for (name in listOf(
             "emulator.log", "logcat.txt",
             "device-props.txt", "gradle-smoke.log",
@@ -245,5 +253,22 @@ class DeviceSmokeWorkflowTest {
                 "key: ndk-27.2.12479018-\${{ runner.os }}",
             ),
         )
+    }
+
+    @Test
+    fun packageServiceReadinessShellTimeoutsAndTestCounts() {
+        // boot_completed precedes PackageManager readiness;
+        // installing into that gap flakes the first run.
+        assertTrue(workflow.contains("service check package"))
+        assertTrue(workflow.contains("Package service not ready"))
+        // Shell timeouts inside the step caps: a hung Gradle or
+        // hung instrumented test ends as a failed step with logs
+        // captured, not a job-cap kill eating the capture steps.
+        assertTrue(workflow.contains("timeout 3300 ./gradlew"))
+        assertTrue(workflow.contains("timeout 2400 ./gradlew"))
+        // Summary carries executed-test counts so a green job
+        // cannot hide "zero tests ran".
+        assertTrue(workflow.contains("Tests executed:"))
+        assertTrue(workflow.contains("androidTest-results"))
     }
 }

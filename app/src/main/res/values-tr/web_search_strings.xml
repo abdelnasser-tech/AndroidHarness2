@@ -53,4 +53,18 @@
     <string name="ws_desc_langsearch">"Yapay zekâ uygulamaları için ücretsiz web arama API'si."</string>
     <string name="ws_desc_jina">"Tek çağrıda arar ve sayfaları okur. Her yeni anahtar için 10 milyon ücretsiz token."</string>
     <string name="ws_desc_firecrawl">"Firecrawl kazıma platformundan arama. Ücretsiz başlangıç kredisi."</string>
+    <string name="ws_trio_label">"Arama üçlüsü"</string>
+    <string name="ws_trio_ready">"Hazır"</string>
+    <string name="ws_trio_complete">"Üçü de hazır. Tam bir arama her birinden 10 sonuç ister, başarısız bir sağlayıcıyı diğerinde yeniden dener ve her eksikliği bildirir."</string>
+    <string name="ws_trio_incomplete">"Hâlâ eksik: %1$s. Üçlü tamamlanana kadar o yer başka bir sağlayıcıda yeniden denenir ve eksiklik sonuçta bildirilir."</string>
+    <string name="ws_trio_get_langsearch">"Ücretsiz LangSearch anahtarı al"</string>
+    <string name="ws_trio_add_langsearch">"LangSearch anahtarı ekle"</string>
+    <string name="ws_trio_turn_on_langsearch">"LangSearch'i aç"</string>
+    <string name="ws_get_free_key">"Ücretsiz anahtar al"</string>
+    <string name="ws_langsearch_steps">"LangSearch'in anahtarsız seçeneği yok ama anahtarı ücretsiz: kart gerekmez, günlük kotası vardır. Anahtar sayfasını açın, bir anahtar oluşturun ve buraya yapıştırın. Uygulamanın şifreli depolamasında kalır ve yalnızca LangSearch'e gönderilir."</string>
+    <string name="ws_key_paste_blank">"Önce bir anahtar yapıştırın."</string>
+    <string name="ws_key_paste_quotes">"Anahtarın etrafındaki tırnakları kaldırın ve yalnızca anahtarın kendisini yapıştırın. Bu denetim cihazınızda yapılır ve kota kullanmaz."</string>
+    <string name="ws_key_paste_spaces">"Yapıştırılan metinde boşluk veya satır sonu var. Yalnızca anahtarın kendisini yapıştırın. Bu denetim cihazınızda yapılır ve kota kullanmaz."</string>
+    <string name="ws_key_paste_url">"Bu bir anahtar değil, web adresi veya e-posta gibi görünüyor. Anahtarı sağlayıcının anahtar sayfasından yapıştırın. Bu denetim cihazınızda yapılır ve kota kullanmaz."</string>
+    <string name="ws_key_paste_short">"Bu bir anahtar olmak için çok kısa görünüyor. Anahtarın tamamını yapıştırın. Bu denetim cihazınızda yapılır ve kota kullanmaz."</string>
 </resources>

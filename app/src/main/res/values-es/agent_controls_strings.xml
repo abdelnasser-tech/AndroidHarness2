@@ -2,9 +2,10 @@
 <resources>
     <string name="question_recommended">Recomendado</string>
     <string name="question_auto_continue">¿Sin respuesta? Continúa con la opción recomendada en %1$s.</string>
+    <string name="question_no_auto_continue">Esto necesita tu respuesta: no continuará por sí solo.</string>
     <string name="questions_group">Preguntas</string>
     <string name="auto_continue_title">Continuar preguntas automáticamente</string>
-    <string name="auto_continue_desc">Cuando está activado, las preguntas del agente continúan automáticamente con la opción recomendada tras 5 minutos sin respuesta. Cuando está desactivado, las preguntas actuales y futuras esperan tu respuesta.</string>
+    <string name="auto_continue_desc">Cuando está activado, las preguntas del agente continúan automáticamente con la opción recomendada tras 5 minutos sin respuesta. Cuando está desactivado, las preguntas actuales y futuras esperan tu respuesta. Las preguntas que aprobarían algo destructivo, privilegiado, de pago o irreversible siempre esperan tu respuesta.</string>
     <string name="auto_continue_search_desc">Permitir que las preguntas sin responder continúen con la opción recomendada tras 5 minutos</string>
     <string name="show_todo_title">Mostrar lista de tareas</string>
     <string name="show_todo_desc">Mostrar la lista de tareas del agente encima del cuadro de mensaje en Code. Si está desactivado, la lista permanece oculta y el agente sigue trabajando igual.</string>

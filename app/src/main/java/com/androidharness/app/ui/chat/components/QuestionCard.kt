@@ -52,6 +52,11 @@ import com.androidharness.app.ui.common.IconButton
 /**
  * A pending question stays in the conversation; selecting an option never submits it.
  * [autoContinueAt] is when the app answers with the recommended option, or null while it will not.
+ *
+ * Layout, typography, spacing and colors are the vanilla fork-base design
+ * (9dcaa8bc) and stay that way: no redesign, no extra chrome. The only
+ * post-base additions are functional — rich ask_user option descriptions
+ * and keyboard autocorrect. QuestionCardVanillaTest pins the structure.
  */
 @Composable
 internal fun QuestionCard(question: QuestionRequest, onAnswer: (String) -> Unit, autoContinueAt: Long? = null) {
@@ -229,6 +234,22 @@ private fun QuestionCardBody(question: QuestionRequest, onAnswer: (String) -> Un
                     Icon(Icons.Outlined.Edit, null, Modifier.size(17.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(if (question.multiSelect && selected.isNotEmpty()) uiContext.getString(R.string.ui_add_a_note) else uiContext.getString(R.string.ui_write_your_own_answer))
+                }
+            }
+
+            // High-risk questions never auto-continue: silence must not
+            // approve them, so the card says it is waiting instead of
+            // counting down.
+            if (autoContinueAt == null && !submitted &&
+                QuestionAutoContinue.risk(question) == QuestionAutoContinue.Risk.HIGH) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.background(scheme.surfaceContainerHighest, CircleShape).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    Icon(Icons.Outlined.Schedule, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
+                    Text(
+                        stringResource(R.string.question_no_auto_continue),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
                 }
             }
 

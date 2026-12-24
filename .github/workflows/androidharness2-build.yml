@@ -455,6 +455,47 @@ jobs:
             exit 1
           fi
           echo "${LIBS}" | grep -q '^lib/arm64-v8a/' || { echo "::error::No arm64-v8a libs. Failing."; exit 1; }
+          # Legacy packaging + 16 KB page size, verified on the signed
+          # artifact (zipalign -c 4 above says nothing about either):
+          # jniLibs.useLegacyPackaging=true must leave the .so entries
+          # deflated (extracted at install), and every PT_LOAD segment
+          # must be 16 KB aligned or the library will not load on a
+          # 16 KB-page device after extraction. Own CMake targets pin
+          # -Wl,-z,max-page-size=16384; this catches dependency AAR
+          # libraries (ML Kit, Conscrypt, JavaScriptEngine) and the
+          # ggml backend libraries, which no source pin can see.
+          python3 - "${APK}" <<'PY'
+          import struct, sys, zipfile
+          bad = []
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              libs = [i for i in z.infolist()
+                      if i.filename.startswith("lib/") and i.filename.endswith(".so")]
+              if not libs:
+                  print("::error::No native libraries in APK"); sys.exit(1)
+              stored = [i.filename for i in libs if i.compress_type == zipfile.ZIP_STORED]
+              print(f"Native libs: {len(libs)}, stored uncompressed: {len(stored)}")
+              if len(stored) == len(libs):
+                  print("::error::All native libraries stored uncompressed; "
+                        "jniLibs.useLegacyPackaging regressed"); sys.exit(1)
+              for info in libs:
+                  data = z.read(info.filename)
+                  if data[:4] != b"\x7fELF" or data[4] != 2:
+                      bad.append(f"{info.filename}: not ELF64"); continue
+                  e_phoff = struct.unpack_from("<Q", data, 32)[0]
+                  e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
+                  aligns = []
+                  for n in range(e_phnum):
+                      off = e_phoff + n * e_phentsize
+                      if struct.unpack_from("<I", data, off)[0] == 1:  # PT_LOAD
+                          aligns.append(struct.unpack_from("<Q", data, off + 48)[0])
+                  print(f"{info.filename}: PT_LOAD p_align={aligns}")
+                  if not aligns or min(aligns) < 16384:
+                      bad.append(f"{info.filename}: PT_LOAD p_align {aligns} < 16384")
+          for b in bad:
+              print(f"::error::{b} (16 KB page size)")
+          sys.exit(1 if bad else 0)
+          PY
+          echo "Native library legacy-packaging/16 KB alignment OK"
       - name: Remove keystore
         timeout-minutes: 5
         if: always()

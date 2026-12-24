@@ -66,11 +66,141 @@ object QuestionAutoContinue {
     fun answeredToolResult(answer: String): String =
         "The user answered: $answer\n$CONTINUATION_MARKER"
 
+    /** Prefix of [toolResult]; the loop guard keys on it, so keep them in step. */
+    const val AUTO_ANSWER_PREFIX = "The user did not answer within 5 minutes"
+
     /** The wording the model gets back, so it knows no person made this choice. */
     fun toolResult(answer: String): String =
-        "The user did not answer within 5 minutes, so the app continued with the option you recommended: $answer. " +
+        "$AUTO_ANSWER_PREFIX, so the app continued with the option you recommended: $answer. " +
             "This was not the user's own choice. Carry on with it, say in your next message that you did, and be ready to change course.\n" +
             CONTINUATION_MARKER
+
+    // -- Risk classification ------------------------------------------------
+    //
+    // Silence is not consent. Auto-continue may pick a reversible,
+    // low-stakes recommendation (apply rules with snapshots saved, use
+    // Room over SQLDelight), but it must never silently approve a
+    // destructive, irreversible, privileged, paid, credential, or
+    // policy-blocked action: a model that asks "Delete everything?
+    // [Yes (Recommended), No]" and waits five minutes has manufactured
+    // approval nobody gave. High-risk questions get no countdown at
+    // all; they wait for a person, who can still pick any option.
+    //
+    // What is classified is what auto-continue would approve: each
+    // recommended option in the context of the question. A recommended
+    // safe decline ("Keep both", "Don't delete", "Cancel") is allowed
+    // even when the question is high-risk, because continuing with it
+    // is the safe outcome. Anything else recommended under a high-risk
+    // question is blocked, including noun answers ("Which database
+    // should I drop? [staging]") that carry no verb of their own.
+    // Keyword matching is deliberately conservative: a false positive
+    // only means the question waits for its person, while a false
+    // negative spends their silence on an action they never approved.
+    // This is a backstop, not the only gate: tool approvals, the shell
+    // denylist, and permission modes still apply to whatever runs next.
+
+    enum class Risk { LOW, HIGH }
+
+    /** Why a question may not auto-continue, or null when it may. */
+    fun highRiskCategory(request: QuestionRequest): String? {
+        if (request.options.isEmpty() || request.recommended.isEmpty()) return null
+        val question = request.question.lowercase(Locale.ROOT)
+        val questionCategory = categoryOf(question)
+        for (index in request.recommended) {
+            val label = request.options.getOrNull(index) ?: continue
+            val description = request.descriptions.getOrNull(index).orEmpty()
+            if (isSafeDecline(label)) continue
+            // The recommended option itself names the risky action,
+            // whatever the question framing ("Which cleanup? [Delete
+            // all backups]"), or its description does.
+            categoryOf(label.lowercase(Locale.ROOT))?.let { return it }
+            categoryOf(description.lowercase(Locale.ROOT))?.let { return it }
+            // A high-risk question with any non-decline recommendation
+            // would be approved by silence, verb or no verb.
+            if (questionCategory != null) return questionCategory
+        }
+        return null
+    }
+
+    fun risk(request: QuestionRequest): Risk =
+        if (highRiskCategory(request) == null) Risk.LOW else Risk.HIGH
+
+    /** True only when an unanswered question may continue on its own. */
+    fun autoContinueAllowed(request: QuestionRequest): Boolean =
+        answer(request) != null && risk(request) == Risk.LOW
+
+    private fun categoryOf(text: String): String? =
+        RISK_PATTERNS.firstOrNull { (_, pattern) -> pattern.containsMatchIn(text) }?.first
+
+    /**
+     * A recommendation that declines or preserves: "No", "Cancel",
+     * "Keep both", "Don't delete it", "Leave as is". A label that also
+     * carries an un-negated risky action ("Keep the new file, delete
+     * the old") is not a decline, however it starts.
+     */
+    private fun isSafeDecline(label: String): Boolean {
+        val text = label.trim().lowercase(Locale.ROOT)
+        if (!SAFE_DECLINE.containsMatchIn(text)) return false
+        val unNegated = NEGATED_RISK.replace(text, " ")
+        return categoryOf(unNegated) == null
+    }
+
+    private val SAFE_DECLINE = Regex(
+        "^(no|nope|not now|never|cancel|skip|abort|decline|keep|retain|preserve|wait|stop|" +
+            "leave|do nothing|don't|do not|hold off|postpone|later)\\b",
+    )
+
+    /** "don't delete", "never share the password": the risky verb is refused, not chosen. */
+    private val NEGATED_RISK = Regex(
+        "\\b(don't|do not|never|no need to|not)\\s+(\\w+\\s+)?" +
+            "(delete|remove|erase|wipe|purge|destroy|share|send|publish|post|buy|pay|grant|allow|install|run|resubmit)\\b" +
+            "(\\s+(the|a|an|it|them|all|any))?(\\s+\\w+)?",
+    )
+
+    private val RISK_PATTERNS: List<Pair<String, Regex>> = listOf(
+        // Policy-blocked resubmission: a 403 / user_blocked answer is a
+        // refusal, never something silence may resubmit unchanged.
+        "policy-blocked resubmission" to Regex(
+            "\\b(user_blocked|403|resubmit\\w*|re-submit|blocked by policy|policy[- ]blocked|" +
+                "retry the blocked|bypass (the )?(block|filter|policy|restriction|security|check|verification)|" +
+                "circumvent|evade (the )?(filter|block|policy|detection)|" +
+                "get around (the )?(block|filter|policy|restriction))\\b",
+        ),
+        // Destructive / irreversible data loss. Stems cover
+        // delete/deletes/deleted/deleting and friends.
+        "destructive" to Regex(
+            "\\b((delet|eras|purg|destroy|shred|uninstall|remov|overwrit)\\w*|wipe|wiping|wiped|drop|factory reset|" +
+                "format (the )?(drive|disk|storage|device|card|sd)|truncate|" +
+                "clear (the )?(cache|data|history|all|everything|storage|cookies|logs?)|" +
+                "reset (the )?(password|account|device|all|settings|data)|" +
+                "irreversible|cannot be undone|can't be undone|can not be undone|no undo|" +
+                "permanently (delete|remove|erase|destroy))\\b|\\brm\\s+-[a-z]*r\\b|\\bmkfs\\b|\\bdd\\s+if=",
+        ),
+        // Privileged shell / security weakening.
+        "privileged" to Regex(
+            "\\b(sudo|root access|as root|run as admin|administrator privileges|elevated privileges|privileged|" +
+                "chmod|chown|setuid|disable (the )?(security|firewall|antivirus|2fa|two-factor|authentication|protection|verification))\\b",
+        ),
+        // Permission, credential, and access grants.
+        "permission or credential grant" to Regex(
+            "\\b(grant|allow|enable)\\w* (the )?(permission|access|admin|root|accessibility|device admin|install|control|full access)\\b|" +
+                "\\b(share|sharing|send|sending|enter|entering|provide|providing|reveal|expose|give|paste|submit|type in)\\b[^.]{0,40}" +
+                "\\b(password|credential|api key|access token|secret key|private key|otp|verification code)\\b|" +
+                "\\b(password|credential|api key|access token|secret key|private key)\\b[^.]{0,30}" +
+                "\\b(share|send|reveal|expose|give)\\b",
+        ),
+        // Purchases and money movement.
+        "purchase or payment" to Regex(
+            "\\b((buy|purchase|checkout|subscribe|refund)\\w*|place (the )?order|complete (the )?order|order (it|now)|" +
+                "pay(?!\\s+attention)|pays|paying|payment|charge (the|my|your|a) (card|account)|transfer money|send money|wire transfer)\\b",
+        ),
+        // Irreversible external acts and production changes.
+        "irreversible external action" to Regex(
+            "\\b(publish\\w*|post (it|online|publicly)|send (the )?(email|message|reply|dm|notification)|" +
+                "share (the )?(file|document|link|publicly)|deploy to production|push to production|" +
+                "force[- ]push|git push --force|reset --hard|install (the )?(app|package|apk|software|unknown))\\b",
+        ),
+    )
 
     /**
      * Runs the countdown for one open question. [enabled] is the setting, [open] stays true

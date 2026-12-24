@@ -122,13 +122,17 @@ fun ContextUsageContent(state: ChatUiState) {
             )
         }
     } else {
+        // Legacy session totals, no per-request rows: a tiered model
+        // prices only where the totals prove the tier, else unknown
+        // (counted in unpricedModels below), never standard by default.
         listOf(model?.let {
-            ModelPrices.estimate(
+            ModelPrices.estimateLegacyAggregate(
                 it,
                 totalInputTokens = state.usage.totalInput,
                 outputTokens = state.usage.totalOutput,
                 cachedTokens = state.usage.costCachedTokens,
                 cacheWriteTokens = state.usage.costCacheWriteTokens,
+                requests = state.usage.requests,
                 providerKey = providerKey,
                 unreportedInputTokens = state.usage.unreportedInputTokens,
             )

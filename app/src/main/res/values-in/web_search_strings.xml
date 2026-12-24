@@ -49,4 +49,18 @@
     <string name="ws_desc_langsearch">"API pencarian web gratis untuk aplikasi AI."</string>
     <string name="ws_desc_jina">"Mencari dan membaca halaman dalam satu panggilan. 10 juta token gratis per kunci baru."</string>
     <string name="ws_desc_firecrawl">"Pencarian dari platform pengikisan Firecrawl. Kredit awal gratis."</string>
+    <string name="ws_trio_label">"Trio pencarian"</string>
+    <string name="ws_trio_ready">"Siap"</string>
+    <string name="ws_trio_complete">"Ketiganya siap. Pencarian penuh meminta 10 hasil dari masing-masing, mencoba ulang penyedia yang gagal ke penyedia lain, dan mengungkapkan kekurangan apa pun."</string>
+    <string name="ws_trio_incomplete">"Masih kurang: %1$s. Sampai trio lengkap, slot itu dicoba ulang di penyedia lain dan kekurangannya diungkapkan dalam hasil."</string>
+    <string name="ws_trio_get_langsearch">"Dapatkan kunci LangSearch gratis"</string>
+    <string name="ws_trio_add_langsearch">"Tambahkan kunci LangSearch"</string>
+    <string name="ws_trio_turn_on_langsearch">"Nyalakan LangSearch"</string>
+    <string name="ws_get_free_key">"Dapatkan kunci gratis"</string>
+    <string name="ws_langsearch_steps">"LangSearch tidak punya opsi tanpa kunci, tetapi kuncinya gratis: tanpa kartu, dengan jatah harian. Buka halaman kunci, buat kunci, lalu tempel di sini. Kunci tetap di penyimpanan terenkripsi aplikasi dan hanya dikirim ke LangSearch."</string>
+    <string name="ws_key_paste_blank">"Tempel kunci terlebih dahulu."</string>
+    <string name="ws_key_paste_quotes">"Hapus tanda kutip di sekitar kunci dan tempel kuncinya saja. Pemeriksaan ini dilakukan di perangkat Anda dan tidak memakai kuota."</string>
+    <string name="ws_key_paste_spaces">"Tempelan itu berisi spasi atau jeda baris. Tempel kuncinya saja. Pemeriksaan ini dilakukan di perangkat Anda dan tidak memakai kuota."</string>
+    <string name="ws_key_paste_url">"Itu terlihat seperti alamat web atau email, bukan kunci. Tempel kunci dari halaman kunci penyedia. Pemeriksaan ini dilakukan di perangkat Anda dan tidak memakai kuota."</string>
+    <string name="ws_key_paste_short">"Itu terlihat terlalu pendek untuk sebuah kunci. Tempel kunci selengkapnya. Pemeriksaan ini dilakukan di perangkat Anda dan tidak memakai kuota."</string>
 </resources>

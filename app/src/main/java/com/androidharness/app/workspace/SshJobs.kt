@@ -32,13 +32,7 @@ object SshJobs {
     suspend fun stop(fs: SshFs, id: Int): ToolResult {
         require(id > 0)
         val dir = ".harness/ssh-jobs/$id"
-        // Validate the tracked shell's command line before signaling its group, preventing PID reuse accidents.
-        val script = "[ -f '$dir/pid' ] || { echo 'Unknown remote job'; exit 1; }; " +
-            "[ ! -f '$dir/exit' ] || { echo 'Already exited'; exit 0; }; " +
-            "p=\$(cat '$dir/pid'); case \"\$p\" in ''|*[!0-9]*) exit 1;; esac; " +
-            "ps -p \"\$p\" -o args= | grep -F '$dir/run.sh' >/dev/null || { echo 'Job identity changed or process exited; no signal sent'; exit 1; }; " +
-            "kill -TERM \"-\$p\" && echo 'Stop signal sent; inspect with bg_list'"
-        val r = fs.run(script, timeoutMs = 15_000, maxOutput = 4_000)
+        val r = fs.run(sshJobStopScript(dir), timeoutMs = 15_000, maxOutput = 4_000)
         return ToolResult(r.exitCode == 0, r.rawOutput + r.rawStderr)
     }
 }
@@ -57,6 +51,28 @@ internal fun sshJobStartScript(id: Int, dir: String, body: String): String =
         "printf '%s' ${sshQuote(body)} > ${sshQuote("$dir/run.sh")} && " +
         "{ nohup setsid sh ${sshQuote("$dir/run.sh")} >> ${sshQuote("$dir/output.log")} 2>&1 < /dev/null & } && " +
         "echo 'Remote job $id started; inspect with bg_list. Log: $dir/output.log'"
+
+/**
+ * Validate the tracked shell's command line before signaling its
+ * group, preventing PID reuse accidents. A self-daemonizing job's
+ * launcher is already dead (exit file present, daemon marker beside
+ * the log): only processes still holding this job's unique log are
+ * signalled, which is the identity check for the daemon.
+ */
+internal fun sshJobStopScript(dir: String): String =
+    "[ -f '$dir/pid' ] || { echo 'Unknown remote job'; exit 1; }; " +
+        "p=\$(cat '$dir/pid'); case \"\$p\" in ''|*[!0-9]*) exit 1;; esac; " +
+        "if [ -f '$dir/exit' ] && [ ! -f '$dir/output.log.daemon' ]; then echo 'Already exited'; exit 0; fi; " +
+        "if ps -p \"\$p\" -o args= 2>/dev/null | grep -F '$dir/run.sh' >/dev/null; then " +
+        "kill -TERM \"-\$p\" && echo 'Stop signal sent; inspect with bg_list'; exit \$?; fi; " +
+        "_log=\"\$(pwd -P)/$dir/output.log\"; found=0; " +
+        "for f in /proc/[0-9]*/fd/*; do t=\$(readlink \"\$f\" 2>/dev/null); " +
+        "case \"\$t\" in \"\$_log\"|\"\$_log (deleted)\") hp=\${f#/proc/}; hp=\${hp%%/*}; " +
+        "case \"\$hp\" in ''|*[!0-9]*|1|\$\$) continue;; esac; " +
+        "kill -TERM \"-\$hp\" 2>/dev/null; kill -TERM \"\$hp\" 2>/dev/null; found=1;; esac; done; " +
+        "if [ \$found -eq 1 ]; then echo 'Stop signal sent to daemonized log holder(s); inspect with bg_list'; " +
+        "elif [ -f '$dir/output.log.daemon' ]; then echo 'Daemonized process already ended; no signal sent'; " +
+        "else echo 'Job identity changed or process exited; no signal sent'; exit 1; fi"
 
 /** Exited remote jobs kept; older ones and anything past a week go. */
 internal const val SSH_JOBS_RETAINED_EXITED = 50
@@ -83,9 +99,16 @@ internal fun sshJobListScript(
     val wait = if (waitSeconds > 0) {
         val target = if (id != null) ".harness/ssh-jobs/$id/exit" else null
         if (target != null)
-            "n=0; while [ ! -f ${sshQuote(target)} ] && [ \$n -lt $waitSeconds ]; do sleep 2; n=\$((n+2)); done; "
+            // A fresh daemon marker means the launcher exited but a
+            // daemonized child still runs: keep waiting on it.
+            "n=0; while [ \$n -lt $waitSeconds ]; do " +
+                "if [ -f ${sshQuote(target)} ] && [ -z \"\$(find ${sshQuote(".harness/ssh-jobs/$id/output.log.daemon")} -mmin -2 2>/dev/null)\" ]; then break; fi; " +
+                "sleep 2; n=\$((n+2)); done; "
         else
-            "n=0; while [ \$n -lt $waitSeconds ]; do r=0; for d in .harness/ssh-jobs/[0-9]*; do [ -d \"\$d\" ] && [ ! -f \"\$d/exit\" ] && [ -f \"\$d/pid\" ] && kill -0 \"\$(cat \"\$d/pid\" 2>/dev/null)\" 2>/dev/null && r=1; done; [ \$r -eq 0 ] && break; sleep 2; n=\$((n+2)); done; "
+            "n=0; while [ \$n -lt $waitSeconds ]; do r=0; for d in .harness/ssh-jobs/[0-9]*; do [ -d \"\$d\" ] || continue; " +
+                "if [ -n \"\$(find \"\$d/output.log.daemon\" -mmin -2 2>/dev/null)\" ]; then r=1; " +
+                "elif [ ! -f \"\$d/exit\" ] && [ -f \"\$d/pid\" ] && kill -0 \"\$(cat \"\$d/pid\" 2>/dev/null)\" 2>/dev/null; then r=1; fi; done; " +
+                "[ \$r -eq 0 ] && break; sleep 2; n=\$((n+2)); done; "
     } else ""
     val only = id?.toString() ?: ""
     val tailSegment = if (logTailChars > 0)
@@ -101,7 +124,9 @@ internal fun sshJobListScript(
         "b=\${d##*/}; case \"\$b\" in ''|*[!0-9]*) continue;; esac; " +
         "if [ -n \"\$only\" ] && [ \"\$b\" != \"\$only\" ]; then continue; fi; " +
         "state=unknown; p=''; " +
-        "if [ -f \"\$d/exit\" ]; then state=exited; " +
+        "if [ -n \"\$(find \"\$d/output.log.daemon\" -mmin -2 2>/dev/null)\" ]; then state=daemonized; " +
+        "elif [ -f \"\$d/output.log.daemon\" ]; then state=daemonized-unverified; " +
+        "elif [ -f \"\$d/exit\" ]; then state=exited; " +
         "elif [ -f \"\$d/pid\" ]; then p=\$(cat \"\$d/pid\" 2>/dev/null); " +
         "case \"\$p\" in ''|*[!0-9]*) state=orphan;; *) " +
         "if kill -0 \"\$p\" 2>/dev/null; then state=running; else state=dead; fi;; esac; " +
@@ -117,9 +142,11 @@ internal fun sshJobListScript(
         "if [ -n \"\$prune\" ]; then " +
         "if rm -rf -- \"\$d\" 2>/dev/null; then echo \"[pruned remote job \$b: \$prune]\"; " +
         "else echo \"[could not prune remote job \$b (\$prune); left as-is]\"; fi; continue; fi; " +
-        "if [ \"\$state\" != running ]; then harness_bg_rotate \"\$d/output.log\"; fi; " +
+        "if [ \"\$state\" != running ] && [ \"\$state\" != daemonized ]; then harness_bg_rotate \"\$d/output.log\"; fi; " +
         "printf '[%s] ' \"\$b\"; " +
-        "if [ \"\$state\" = exited ]; then printf 'exited '; cat \"\$d/exit\"; " +
+        "if [ \"\$state\" = daemonized ]; then printf 'daemonized: launcher exited '; cat \"\$d/exit\" 2>/dev/null || echo unknown; echo 'a process still holds the log (monitor capping it; bg_kill stops it)'; " +
+        "elif [ \"\$state\" = daemonized-unverified ]; then printf 'daemonized?: launcher exited '; cat \"\$d/exit\" 2>/dev/null || echo unknown; echo 'monitor heartbeat stale so the daemon may have ended; bg_kill tries its log holders'; " +
+        "elif [ \"\$state\" = exited ]; then printf 'exited '; cat \"\$d/exit\"; " +
         "elif [ \"\$state\" = running ]; then echo running; " +
         "elif [ \"\$state\" = dead ]; then echo \"unknown or stopped (pid \$p not running, no exit record)\"; " +
         "else echo 'unknown or stopped'; fi; " +

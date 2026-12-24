@@ -2,9 +2,10 @@
 <resources>
     <string name="question_recommended">Önerilen</string>
     <string name="question_auto_continue">Yanıt yok mu? %1$s içinde önerilen seçenekle devam eder.</string>
+    <string name="question_no_auto_continue">Bunun cevabınıza ihtiyacı var — kendiliğinden devam etmeyecek.</string>
     <string name="questions_group">Sorular</string>
     <string name="auto_continue_title">Soruları otomatik olarak sürdür</string>
-    <string name="auto_continue_desc">Açıkken, aracı soruları 5 dakika yanıtsız kalırsa önerilen seçenekle otomatik olarak devam eder. Kapalıyken, mevcut ve gelecekteki sorular yanıtınızı bekler.</string>
+    <string name="auto_continue_desc">Açıkken, aracı soruları 5 dakika yanıtsız kalırsa önerilen seçenekle otomatik olarak devam eder. Kapalıyken, mevcut ve gelecekteki sorular yanıtınızı bekler. Yıkıcı, ayrıcalıklı, ücretli veya geri alınamaz bir şeyi onaylayacak sorular her zaman cevabınızı bekler.</string>
     <string name="auto_continue_search_desc">Yanıtsız aracı sorularının 5 dakika sonra önerilen seçenekle devam etmesine izin ver</string>
     <string name="show_todo_title">Yapılacaklar listesini göster</string>
     <string name="show_todo_desc">Code içinde ileti kutusunun üstünde aracının görev listesini göster. Kapalıyken liste gizli kalır ve aracı aynı şekilde çalışmaya devam eder.</string>

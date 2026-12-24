@@ -2,9 +2,10 @@
 <resources>
     <string name="question_recommended">Inirerekomenda</string>
     <string name="question_auto_continue">Walang sagot? Magpapatuloy gamit ang inirerekomendang opsyon sa %1$s.</string>
+    <string name="question_no_auto_continue">Kailangan nito ang sagot mo — hindi ito magpapatuloy nang kusa.</string>
     <string name="questions_group">Mga tanong</string>
     <string name="auto_continue_title">Awtomatikong ipagpatuloy ang mga tanong</string>
-    <string name="auto_continue_desc">Kapag naka-on, awtomatikong nagpapatuloy ang mga tanong ng agent gamit ang inirerekomendang opsyon pagkatapos ng 5 minutong walang sagot. Kapag naka-off, hinihintay ng kasalukuyan at susunod na mga tanong ang sagot mo.</string>
+    <string name="auto_continue_desc">Kapag naka-on, awtomatikong nagpapatuloy ang mga tanong ng agent gamit ang inirerekomendang opsyon pagkatapos ng 5 minutong walang sagot. Kapag naka-off, hinihintay ng kasalukuyan at susunod na mga tanong ang sagot mo. Ang mga tanong na mag-aapruba ng mapanira, may pribilehiyo, may bayad, o hindi na mababawi ay laging naghihintay sa sagot mo.</string>
     <string name="auto_continue_search_desc">Payagan ang mga hindi nasagot na tanong ng agent na magpatuloy gamit ang inirerekomendang opsyon pagkatapos ng 5 minuto</string>
     <string name="show_todo_title">Ipakita ang to-do list</string>
     <string name="show_todo_desc">Ipakita ang listahan ng gawain ng agent sa itaas ng kahon ng mensahe sa Code. Kapag naka-off, nananatiling nakatago ang listahan at patuloy na gumagana ang agent sa parehong paraan.</string>

@@ -93,8 +93,10 @@ class CacheEconomicsStressTest {
         // Scale-invariant: 50 percent of a 34x saving buys 16
         // full-hit pings at every prefix size once the one-token
         // output is reserved; 25m then 30m spacing lands the last
-        // at 475 idle minutes (7.9h), inside the 10h duration cap,
-        // at half the old budget spend.
+        // at 475 idle minutes (7.9h) on the old backoff spacing
+        // this simulation mirrors, at half the old budget spend.
+        // (The live probe ladder stretches the same 16 pings to
+        // 1,570m; pinned in CacheKeepaliveTest.)
         for (tokens in listOf(100_000, 443_820, 850_000)) {
             val run = simulate(tokens, 1.0)!!
             assertEquals("$tokens pings", 16, run.pings)
@@ -121,8 +123,11 @@ class CacheEconomicsStressTest {
         assertEquals(0.12, keepaliveGlobalSpendUsd(entries, now), 1e-9)
         assertTrue(keepaliveGlobalSpendUsd(entries, now) +
             0.04 > CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD)
-        // Entries older than the window stop counting.
-        val later = now + CacheKeepalivePolicy.MAX_DURATION_MS + 1
+        // Entries older than the rolling 10h global window stop
+        // counting, even though one idle period may now run 30h:
+        // the global rate is not rationed over the longer wall.
+        assertEquals(0.0, keepaliveGlobalSpendUsd(entries, now + 11L * 60L * 60L * 1_000L), 1e-9)
+        val later = now + CacheKeepalivePolicy.GLOBAL_SPEND_WINDOW_MS + 1
         assertEquals(0.0, keepaliveGlobalSpendUsd(entries, later), 1e-9)
         entries = appendKeepaliveSpend(entries, later, 0.01)
         assertEquals(0.01, keepaliveGlobalSpendUsd(entries, later), 1e-9)

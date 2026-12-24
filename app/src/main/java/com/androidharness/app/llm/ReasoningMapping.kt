@@ -121,9 +121,21 @@ object ReasoningMapping {
             is String -> JsonPrimitive(value)
             is Boolean -> JsonPrimitive(value)
             is Number -> { require(value.toDouble().isFinite()) { "JSON numbers must be finite." }; JsonPrimitive(value) }
-            is Map<*, *> -> JsonObject(value.entries.associate { (key, item) ->
-                require(key is String) { "JSON object keys must be strings." }
-                key to toJson(item, depth + 1)
+            // CEL map iteration order is not a contract (merge()
+            // already sorts patch keys for this reason), but objects
+            // nested inside a patch array bypass merge() sorting and
+            // would reach the wire in CEL's order, which can differ
+            // across process restarts for the identical mapping.
+            // Sort every map level here so the evaluated patch is
+            // byte-stable before merge() ever sees it.
+            is Map<*, *> -> JsonObject(LinkedHashMap<String, JsonElement>().apply {
+                value.entries
+                    .map { (key, item) ->
+                        require(key is String) { "JSON object keys must be strings." }
+                        key to item
+                    }
+                    .sortedBy { it.first }
+                    .forEach { (key, item) -> put(key, toJson(item, depth + 1)) }
             })
             is List<*> -> JsonArray(value.map { toJson(it, depth + 1) })
             else -> error("Mapping must contain only JSON values.")

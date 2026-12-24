@@ -232,4 +232,20 @@ class R8ShrinkPhaseBTest {
             .substringBefore("- name:")
         assertTrue(upload.contains("if: always()"))
     }
+
+    @Test
+    fun round13DeviceHardwareAndNativeSafetyNet() {
+        // DeviceHardware (not DeviceTelemetry, the plain class in the
+        // same file) holds the external fun exported as
+        // Java_..._local_DeviceHardware_neuralDevices.
+        assertTrue(
+            rules.contains(
+                "-keep class com.androidharness.app.local.DeviceHardware { *; }"
+            )
+        )
+        // Generic floor: no class with native methods, and none of
+        // those methods, may shrink away.
+        assertTrue(rules.contains("-keepclasseswithmembers class * {"))
+        assertTrue(rules.contains("native <methods>;"))
+    }
 }

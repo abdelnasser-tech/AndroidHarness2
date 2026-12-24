@@ -190,3 +190,23 @@
 -keepclassmembers @kotlinx.serialization.Serializable class ** {
     <init>(...);
 }
+
+# --- Round 13 keeps/packaging audit (device-risk, shrink-only) ---
+# DeviceHardware, not DeviceTelemetry, holds the external fun:
+# device_info.cpp exports Java_..._local_DeviceHardware_neuralDevices
+# and System.loadLibrary("harness_device") runs from its init. The
+# DeviceTelemetry keep above names the plain telemetry class in the
+# same file, which has no native methods; @Keep on DeviceHardware
+# covered it, but pin it here like every other JNI holder so the
+# annotation is not the only thing between shrinking and a broken
+# neural-device probe.
+-keep class com.androidharness.app.local.DeviceHardware { *; }
+
+# Safety net for every current and future JNI holder: a class with
+# native methods is resolved by literal name (Java_... symbol or
+# RegisterNatives), so neither it nor its native methods may shrink
+# away even if a call site is refactored. The explicit keeps above
+# stay; this only adds the generic floor.
+-keepclasseswithmembers class * {
+    native <methods>;
+}

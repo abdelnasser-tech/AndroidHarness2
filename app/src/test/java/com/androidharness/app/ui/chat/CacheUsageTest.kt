@@ -1259,7 +1259,7 @@ class CacheUsageTest {
 
         // Each exact cap names itself in the wording.
         for ((cap, label) in listOf(
-            "durationCap" to "the 12h duration cap",
+            "durationCap" to "the 30h duration cap",
             "maxPingsCap" to "the max-pings cap",
             "hardCostCap" to "the hard cost cap",
             "globalCostCap" to "the global cost cap",

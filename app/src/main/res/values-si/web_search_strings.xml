@@ -53,4 +53,18 @@
     <string name="ws_desc_langsearch">"AI යෙදුම් සඳහා නොමිලේ වෙබ් සෙවුම් API."</string>
     <string name="ws_desc_jina">"එක් ඇමතුමකින් සොයයි සහ පිටු කියවයි. සෑම නව යතුරකටම නොමිලේ ටෝකන් මිලියන 10."</string>
     <string name="ws_desc_firecrawl">"Firecrawl ස්ක්‍රැපින් වේදිකාවෙන් සෙවුම. නොමිලේ ආරම්භක ක්‍රෙඩිට්."</string>
+    <string name="ws_trio_label">"සෙවුම් ත්‍රිත්වය"</string>
+    <string name="ws_trio_ready">"සූදානම්"</string>
+    <string name="ws_trio_complete">"තුනම සූදානම්. සම්පූර්ණ සෙවුමක් එකිනෙකාගෙන් ප්‍රතිඵල 10ක් ඉල්ලයි, අසාර්ථක සැපයුම්කරුවෙකු වෙනත් එකක නැවත උත්සාහ කරයි, ඕනෑම අඩුවක් හෙළි කරයි."</string>
+    <string name="ws_trio_incomplete">"තවම අඩුයි: %1$s. ත්‍රිත්වය සම්පූර්ණ වන තුරු, එම තැන වෙනත් සැපයුම්කරුවෙකු මත නැවත උත්සාහ කර අඩුව ප්‍රතිඵලයේ හෙළි කරයි."</string>
+    <string name="ws_trio_get_langsearch">"නොමිලේ LangSearch යතුරක් ලබාගන්න"</string>
+    <string name="ws_trio_add_langsearch">"LangSearch යතුර එක් කරන්න"</string>
+    <string name="ws_trio_turn_on_langsearch">"LangSearch සක්‍රිය කරන්න"</string>
+    <string name="ws_get_free_key">"නොමිලේ යතුරක් ලබාගන්න"</string>
+    <string name="ws_langsearch_steps">"LangSearch සඳහා යතුරක් නැති විකල්පයක් නැත, නමුත් එහි යතුර නොමිලේය: කාඩ්පතක් අවශ්‍ය නැත, දෛනික සීමාවක් ඇත. යතුරු පිටුව විවෘත කර, යතුරක් සාදා, මෙහි අලවන්න. එය යෙදුමේ සංකේතනය කළ ගබඩාවේ රැඳී LangSearch වෙත පමණක් යවනු ලැබේ."</string>
+    <string name="ws_key_paste_blank">"පළමුව යතුරක් අලවන්න."</string>
+    <string name="ws_key_paste_quotes">"යතුර වටා ඇති උද්ධෘත ඉවත් කර යතුරම පමණක් අලවන්න. මෙම පරීක්ෂාව ඔබේ උපාංගයේ සිදු වන අතර කෝටාවක් වැය නොවේ."</string>
+    <string name="ws_key_paste_spaces">"ඇලවූ දෙයෙහි හිස්තැන් හෝ පේළි බිඳීම් ඇත. යතුරම පමණක් අලවන්න. මෙම පරීක්ෂාව ඔබේ උපාංගයේ සිදු වන අතර කෝටාවක් වැය නොවේ."</string>
+    <string name="ws_key_paste_url">"එය යතුරක් නොව වෙබ් ලිපිනයක් හෝ ඊමේල් එකක් මෙන් පෙනේ. සැපයුම්කරුගේ යතුරු පිටුවෙන් යතුර අලවන්න. මෙම පරීක්ෂාව ඔබේ උපාංගයේ සිදු වන අතර කෝටාවක් වැය නොවේ."</string>
+    <string name="ws_key_paste_short">"එය යතුරක් වීමට තරම් කෙටි වැඩියි. සම්පූර්ණ යතුර අලවන්න. මෙම පරීක්ෂාව ඔබේ උපාංගයේ සිදු වන අතර කෝටාවක් වැය නොවේ."</string>
 </resources>

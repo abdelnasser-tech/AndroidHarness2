@@ -162,5 +162,37 @@ class UpdateManagerTest {
         assertFalse(UpdateManager.snoozeSuppresses("4.1-93", until, "4.1-94", 1_000_000L))
         // Nothing snoozed yet.
         assertFalse(UpdateManager.snoozeSuppresses(null, 0L, "4.1-93", 1_000_000L))
+        // Clock-skew guard: a deadline more than one snooze window
+        // out (written while the clock was set ahead, then corrected)
+        // must not hide the tag for the whole skew.
+        assertFalse(UpdateManager.snoozeSuppresses(
+            "4.1-93", until + UpdateManager.SNOOZE_MS, "4.1-93", 1_000_000L))
+        assertTrue(UpdateManager.snoozeSuppresses(
+            "4.1-93", 1_000_000L + UpdateManager.SNOOZE_MS, "4.1-93", 1_000_000L))
+    }
+
+    @Test fun `date tags and overflowing segments never prompt`() {
+        // A manually created date-tagged release must not outrank
+        // the real 4.1-NN scheme and prompt every install.
+        assertFalse(UpdateManager.isNewer("v2026.12.24", "4.1-95"))
+        assertFalse(UpdateManager.isNewer("v2026", "4.1-95"))
+        // Overflowing/absurd segments fail closed, not parse as 0
+        // or as a giant build number.
+        assertFalse(UpdateManager.isNewer("4.1-9999999", "4.1-95"))
+        assertFalse(UpdateManager.isNewer("4.1000000", "4.1-95"))
+        assertFalse(UpdateManager.isNewer("9999999999.1", "4.1-95"))
+        // Real scheme still prompts.
+        assertTrue(UpdateManager.isNewer("v4.1-96", "4.1-95"))
+        assertTrue(UpdateManager.isNewer("v4.2-1", "4.1-95"))
+        // selectRelease skips the date-tagged release entirely,
+        // even with a verifiable generic asset.
+        val hex = "a".repeat(64)
+        val entries = Json.parseToJsonElement(
+            "[{\"tag_name\":\"v2026.12.24\",\"name\":\"Nightly\",\"assets\":[" +
+                "{\"name\":\"app-arm64-v8a.apk\",\"digest\":\"sha256:" + hex +
+                "\",\"browser_download_url\":\"https://github.com/abdelnasser-tech/" +
+                "AndroidHarness2/releases/download/v2026.12.24/app-arm64-v8a.apk\"}]}]",
+        ).jsonArray
+        assertNull(UpdateManager.selectRelease(entries, listOf("arm64-v8a")))
     }
 }

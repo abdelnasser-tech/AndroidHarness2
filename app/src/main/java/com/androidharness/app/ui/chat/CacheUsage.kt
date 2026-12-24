@@ -198,7 +198,7 @@ internal fun upgradeReturn(row: UsageEventEntity): Triple<String, String, Int>? 
 
 private val KEEPALIVE_CAP_LABELS = mapOf(
     "cachedSpendBudget" to "the cached-spend budget",
-    "durationCap" to "the 12h duration cap",
+    "durationCap" to "the 30h duration cap",
     "maxPingsCap" to "the max-pings cap",
     "hardCostCap" to "the hard cost cap",
     "globalCostCap" to "the global cost cap",
