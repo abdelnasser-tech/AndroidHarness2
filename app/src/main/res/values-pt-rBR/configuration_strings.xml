@@ -8,7 +8,7 @@
     <string name="config_global_title">Padrões globais</string>
     <string name="config_project_hint">Compartilhe instruções, habilidades e ferramentas com este espaço Code.</string>
     <string name="config_global_hint">Padrões para espaços Code. Os arquivos do projeto podem substituí-los.</string>
-    <string name="config_no_workspace">Selecione um espaço de trabalho.</string>
+    <string name="config_no_workspace">Selecione uma área de trabalho.</string>
     <string name="config_not_created">Ainda não há arquivo. As instruções e os ajustes existentes continuam funcionando.</string>
     <string name="config_file_ready">Lido no início de cada execução. Alterações valem na próxima execução.</string>
     <string name="config_create">Criar arquivo</string>

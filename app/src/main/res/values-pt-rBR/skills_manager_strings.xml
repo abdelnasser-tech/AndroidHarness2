@@ -6,7 +6,7 @@
     <string name="sk_status_on">Ativada</string>
     <string name="sk_status_off">Desativada</string>
     <string name="sk_source_yours">Suas</string>
-    <string name="sk_source_workspace">Espaço de trabalho</string>
+    <string name="sk_source_workspace">Área de trabalho</string>
     <string name="sk_select">Selecionar habilidades</string>
     <string name="sk_open">Abrir habilidade</string>
     <string name="sk_select_all">Selecionar tudo</string>
@@ -27,14 +27,14 @@
     <string name="sk_copy">Copiar</string>
     <string name="sk_copied">Habilidade copiada</string>
     <string name="sk_copy_note">Salvar mantém sua própria cópia, que substitui a habilidade incluída. Exclua sua cópia depois para voltar à original.</string>
-    <string name="sk_workspace_note">Esta habilidade fica na pasta .harness/skills do espaço de trabalho. Edite-a lá.</string>
+    <string name="sk_workspace_note">Esta habilidade fica na pasta .harness/skills da área de trabalho. Edite-a lá.</string>
     <string name="sk_preview">Pré-visualização</string>
     <string name="sk_markdown">Markdown</string>
     <string name="sk_files">Arquivos (%1$d)</string>
     <string name="sk_saved">%1$s salva</string>
     <string name="sk_fix_frontmatter">corrigir o frontmatter</string>
     <string name="sk_chars">%1$d / %2$d caracteres</string>
-    <string name="sk_delete_hint">Suas skills e as do espaço de trabalho vão para um backup .trash com carimbo de data/hora na própria camada. Skills incorporadas e de plugins não podem ser excluídas aqui.</string>
+    <string name="sk_delete_hint">Suas skills e as da área de trabalho vão para um backup .trash com carimbo de data/hora na própria camada. Skills incorporadas e de plugins não podem ser excluídas aqui.</string>
     <string name="sk_discard_title">Descartar suas alterações?</string>
     <string name="sk_discard">Descartar</string>
     <string name="sk_keep_editing">Continuar editando</string>
@@ -59,7 +59,7 @@
         <item quantity="other">Excluir %1$d habilidades?</item>
     </plurals>
     <string name="sk_new_group">Novo grupo</string>
-    <string name="sk_groups_hint">Agrupe suas skills e as do espaço de trabalho em pastas. Agrupar nunca muda o nome de uma skill nem como ela carrega.</string>
+    <string name="sk_groups_hint">Agrupe suas skills e as da área de trabalho em pastas. Agrupar nunca muda o nome de uma skill nem como ela carrega.</string>
     <string name="sk_ungrouped">Sem grupo</string>
     <string name="sk_group_empty">Ainda não há skills neste grupo. Selecione skills e toque em Mover.</string>
     <string name="sk_rename_group">Renomear grupo</string>
@@ -72,7 +72,7 @@
     <string name="sk_group_renamed">Grupo renomeado para %1$s</string>
     <string name="sk_group_failed">A alteração do grupo falhou. Nada foi movido.</string>
     <string name="sk_move">Mover</string>
-    <string name="sk_move_hint">Suas skills e as do espaço de trabalho se movem dentro da própria camada. Toda a pasta da skill se move, incluindo seus arquivos.</string>
+    <string name="sk_move_hint">Suas skills e as da área de trabalho se movem dentro da própria camada. Toda a pasta da skill se move, incluindo seus arquivos.</string>
     <string name="sk_move_readonly">Skills incorporadas e de plugins não podem ser movidas nem excluídas aqui. Desative uma skill incorporada ou edite uma cópia.</string>
     <string name="sk_group_actions">Ações do grupo</string>
     <string name="sk_expand_group">Expandir grupo</string>

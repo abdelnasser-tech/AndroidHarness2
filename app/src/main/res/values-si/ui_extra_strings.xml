@@ -30,9 +30,9 @@
     <string name="ui_not_checked">"පරීක්ෂා නොකළේ"</string>
     <string name="ui_catalog_reachable">"catalogue ලබා ගත හැකි"</string>
     <string name="ui_default_provider">"Default සැපයුම්කරු"</string>
-    <string name="ui_default_workspace">"Default වැඩපිළිවෙළ"</string>
+    <string name="ui_default_workspace">"Default වැඩබිම"</string>
     <string name="ui_linux_tools">"Linux මෙවලම්"</string>
-    <string name="ui_ssh_workspaces">"SSH වැඩපිළිවෙළ"</string>
+    <string name="ui_ssh_workspaces">"SSH වැඩබිම"</string>
     <string name="ui_generating_draft">"ව්‍යාපෘතිය නිර්මාණය"</string>
     <string name="ui_draft_ready">"ව්‍යාපෘතිය සූදානම්"</string>
     <string name="ui_requesting_access">"ප් රවේශය ඉල්ලීම..."</string>
@@ -60,9 +60,9 @@
     <string name="ui_concise_complete_sentences_no_filler">"සම්පූර්ණ කථාව, සම්පූර්ණ කථාව, සම්පූර්ණ කථාව, නැත"</string>
     <string name="ui_short_fragments_keep_every_fact">"කෙටි කොටස්. සෑම සත් යයක්ම තබා ගන්න."</string>
     <string name="ui_maximum_brevity_one_fact_said_once">"උපරිම කෙටි කාලය. එක් සත් යය, එක් වරක් කිව්වා."</string>
-    <string name="ui_use_the_desktop_workspace_when_the_window">"ජනේලයක් ප් රමාණවත් තරම් පුළුල් වූ විට දෘෂ්ටි වැඩපිළිවෙළ භාවිතා කරන්න."</string>
-    <string name="ui_open_chat_and_workspace_tools_as_separate">"විවෘත චැට් සහ වැඩපිළිවෙළ මෙවලම් වෙන් තිරයක් ලෙස."</string>
-    <string name="ui_desktop_workspace_with_project_navigation_files_changes">"ව්යාපෘතිය නාවිකරණය, ගොනු, වෙනස්කම් හා තර්ක මණ්ඩලයක් සහිත ඩෙස්ටොප් වැඩපිළිවෙළ."</string>
+    <string name="ui_use_the_desktop_workspace_when_the_window">"ජනේලයක් ප් රමාණවත් තරම් පුළුල් වූ විට දෘෂ්ටි වැඩබිම භාවිතා කරන්න."</string>
+    <string name="ui_open_chat_and_workspace_tools_as_separate">"විවෘත චැට් සහ වැඩබිම මෙවලම් වෙන් තිරයක් ලෙස."</string>
+    <string name="ui_desktop_workspace_with_project_navigation_files_changes">"ව්යාපෘතිය නාවිකරණය, ගොනු, වෙනස්කම් හා තර්ක මණ්ඩලයක් සහිත ඩෙස්ටොප් වැඩබිම."</string>
     <string name="ui_of_completed">"%1$s කතන්දර %2$s සම්පූර්ණ"</string>
     <string name="ui_no_matches_for">"කිසිදු තරඟයක් /%1$s"</string>
     <string name="ui_pick_one_to_load_it_into_this">"මෙම පරිවර්තනයට එය උඩුගත කිරීම සඳහා එක් තෝරා ගන්න. නියෝජිතයා විසින් මෙම තනිව උඩුගත කරයි skill_view."</string>
@@ -81,8 +81,8 @@
     <string name="ui_results">"%1$s ප් රතිඵල (%2$s)"</string>
     <string name="ui_lives_only_in_the_app_s_encrypted">"එය Application Encrypted Storage වලදී පමණක් ජීවත් වේ."</string>
     <string name="ui_button_appears_after_test">"බොත්තම පරීක්ෂා කිරීමෙන් පසු පෙනෙනු ඇත."</string>
-    <string name="ui_no_agents_md_found_in_this_workspace">"නැත AGENTS.md මෙම වැඩපිළිවෙළෙහි සොයා ගත හැකිය. පහත දැක්වෙන template සිට ආරම්භ කරන්න, "</string>
-    <string name="ui_or_type_init_in_chat_to_have">"හෝ චැට් / ඇතුලත වර්ගය නියෝජිතයා වැඩපිළිවෙළ විශ්ලේෂණය කිරීම සහ එකක් ලියන්න."</string>
+    <string name="ui_no_agents_md_found_in_this_workspace">"නැත AGENTS.md මෙම වැඩබිමෙහි සොයා ගත හැකිය. පහත දැක්වෙන template සිට ආරම්භ කරන්න, "</string>
+    <string name="ui_or_type_init_in_chat_to_have">"හෝ චැට් / ඇතුලත වර්ගය නියෝජිතයා වැඩබිම විශ්ලේෂණය කිරීම සහ එකක් ලියන්න."</string>
     <string name="ui_of_5_complete">"%1$s කතන්දර 5 සම්පූර්ණ"</string>
     <string name="ui_requests_extra84">"%1$s · %2$s ඉල්ලීම්"</string>
     <string name="ui_price_unavailable">"මිල ලබා ගත නොහැක"</string>
@@ -105,7 +105,7 @@
     <string name="ui_preferred">"%1$s · %2$s කැමැත්ත"</string>
     <string name="ui_blocked">"අවහිර කර ඇත"</string>
     <string name="ui_androidharness_is_locked">"AndroidHarness ලුහුබැඳෙයි"</string>
-    <string name="ui_unlock_with_biometric_or_device_credentials_to">"ඔබගේ වැඩපිළිවෙළ හා චැට් වෙත පිවිසෙන biometric හෝ උපාංග සහතිකයන් සමඟ විවෘත කරන්න."</string>
+    <string name="ui_unlock_with_biometric_or_device_credentials_to">"ඔබගේ වැඩබිම හා චැට් වෙත පිවිසෙන biometric හෝ උපාංග සහතිකයන් සමඟ විවෘත කරන්න."</string>
     <string name="ui_unlock_androidharness">"විවෘත කිරීම AndroidHarness"</string>
     <string name="ui_confirm_your_fingerprint_face_or_pin">"ඔබගේ ඇඟිලි මුද් රණය සහ මුහුණ, PIN"</string>
     <string name="ui_set_up_screen_lock_pin_fingerprint_in">"තිරය තිරය (PIN/ ඇඟිලි මුද්රණය) Device settings first in"</string>
@@ -127,7 +127,7 @@
     <string name="ui_always_allow">"හැම විටම ඉඩ දෙන්න"</string>
     <string name="ui_reply">"උත්තරේ..."</string>
     <string name="ui_running_in_background">"පසුබිම තුළ ධාවනය"</string>
-    <string name="ui_the_workspace_changed_send_your_message_again">"වැඩපිළිවෙළ වෙනස් වේ. ඔබේ පණිවුඩය නැවත එහි සේවාදායක සමාලෝචනය කිරීමට යැවීමට."</string>
+    <string name="ui_the_workspace_changed_send_your_message_again">"වැඩබිම වෙනස් වේ. ඔබේ පණිවුඩය නැවත එහි සේවාදායක සමාලෝචනය කිරීමට යැවීමට."</string>
     <string name="ui_could_not_save_the_model_selection">"ආකෘතිය තෝරා ගැනීමට නොහැකි විය"</string>
     <string name="ui_waiting_for_your_approval">"ඔබේ අනුමැතිය සඳහා බලා සිටීම"</string>
     <string name="ui_linux_install_failed">"Linux ස්ථාපනය අසාර්ථක"</string>
@@ -296,7 +296,7 @@
     <string name="provider_socks_no_login">"සෝකස්5 ප් රොක්සි ලින්ක් එක සහාය නොකරයි."</string>
     <string name="provider_controls_next_request">"නව ඉල්ලීම් සඳහා වෙනස්කම් අදාළ වේ.proxy ඉල්ලීම් සෘජු සම්බන්ධතාවයක් හරහා ඉවත් නොවේ."</string>
     <string name="sync_title">"FTP / SFTP සමන්විත කිරීම"</string>
-    <string name="sync_description">"දේශීය වැඩපිළිවෙළ සහ දුරකථන ෆෝල්ඩරය අතර උඩුගත කිරීම් සහ බාගත කිරීම් පෙර දැක්වීම"</string>
+    <string name="sync_description">"දේශීය වැඩබිම සහ දුරකථන ෆෝල්ඩරය අතර උඩුගත කිරීම් සහ බාගත කිරීම් පෙර දැක්වීම"</string>
     <string name="ftp_server_title">"FTP සර්වර්"</string>
     <string name="ftp_server_description">"FTP සේවාදායකයකු සමඟ තෝරාගත් වැඩපිළිවෙලක් Share"</string>
     <string name="ftp_server_notification">"හුවමාරු කිරීම ක්‍රියාත්මක වේ. සියලු සම්බන්ධතා වසා දැමීමට ටැප් කරන්න."</string>
@@ -311,7 +311,7 @@
     <string name="update_installing_via">"ස්ථාපනය via %1$s"</string>
     <string name="update_installed_via">"යාවත්කාලීන කිරීම via %1$s."</string>
     <string name="update_install_privileged_hint">"තහවුරු කර ඇති ස්ථාපනය APKමෙම යෙදුම ඇන්ඩ්රොයිඩ් එය වෙනස් කරන විට වසා ගත හැකිය."</string>
-    <string name="sync_local_hint">"Sync දේශීය වැඩපිළිවෙළක් භාවිතා කරයි. සම්බන්ධතා ආරක්ෂිතව මෙම උපාංගය මත ගබඩා කර ඇත."</string>
+    <string name="sync_local_hint">"Sync දේශීය වැඩබිමක් භාවිතා කරයි. සම්බන්ධතා ආරක්ෂිතව මෙම උපාංගය මත ගබඩා කර ඇත."</string>
     <string name="transfer_local_required">"File access එකෙන් ඉඩකඩයක් තෝරා ගන්න."</string>
     <string name="sync_choose_connection">"සම්බන්ධතාවය තෝරන්න"</string>
     <string name="sync_add_connection">"සම්බන්ධතාවය එකතු කරන්න"</string>
@@ -348,10 +348,10 @@
     <string name="transfer_hide_password">"Password එක හැංගිලා"</string>
     <string name="transfer_show_password">"Password පෙන්වන්න"</string>
     <string name="ftp_server_allow_lan">"දේශීය ජාලය සිට සම්බන්ධතා ඉඩ දෙන්න"</string>
-    <string name="ftp_server_scope_hint">"තෝරාගත් වැඩපිළිවෙළ පමණක් හුවමාරු කරනු ලැබේ. සංකේත සබැඳි සහ විශේෂ ගොනු තහනම් කර ඇත. උඩුගත කිරීම් සීමා වේ 512 MBසේවාදායකය වෙනස් කිරීමට නතර කරන්න."</string>
+    <string name="ftp_server_scope_hint">"තෝරාගත් වැඩබිම පමණක් හුවමාරු කරනු ලැබේ. සංකේත සබැඳි සහ විශේෂ ගොනු තහනම් කර ඇත. උඩුගත කිරීම් සීමා වේ 512 MBසේවාදායකය වෙනස් කිරීමට නතර කරන්න."</string>
     <string name="ftp_server_start">"FTP සේවාදායකය ආරම්භ කරන්න"</string>
     <string name="transfer_workspace">"වැඩබිම"</string>
-    <string name="transfer_choose_workspace">"වැඩපිළිවෙළ තෝරා ගැනීම"</string>
+    <string name="transfer_choose_workspace">"වැඩබිම තෝරා ගැනීම"</string>
     <string name="transfer_port">"Port එක"</string>
     <string name="subagents_allow_background">"පසුබිම නියෝජිතයාට ඉඩ දෙන්න"</string>
     <string name="subagents_background_description">"පසුබිම තුළ නිරීක්ෂණය කරන අතර, හුවමාරු කිරීම දිගටම. පසුබිම කාර්යයන් පමණක් කියවන මෙවලම් භාවිතා; එකවර දෙකක් ධාවනය."</string>

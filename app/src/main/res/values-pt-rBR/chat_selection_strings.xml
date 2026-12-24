@@ -18,7 +18,7 @@
     <string name="sidebar_export_selected">Exportar conversas selecionadas?</string>
     <string name="sidebar_export_selected_message">Exportar %1$d conversas como arquivo de backup em texto simples? Inclui mensagens, imagens e uso apenas destas conversas. Memórias, trechos, provedores e chaves de API não estão incluídos.</string>
     <string name="sidebar_move_selected">Mover conversas selecionadas</string>
-    <string name="sidebar_move_selected_message">Mover %1$d conversas para um espaço de trabalho. Conversas em execução, tarefas retomáveis, conversas de projeto e conversas com alterações salvas não podem ser movidas.</string>
+    <string name="sidebar_move_selected_message">Mover %1$d conversas para uma área de trabalho. Conversas em execução, tarefas retomáveis, conversas de projeto e conversas com alterações salvas não podem ser movidas.</string>
     <string name="sidebar_current_workspace">Atual</string>
     <plurals name="sidebar_pinned_count"><item quantity="one">%1$d conversa fixada</item><item quantity="other">%1$d conversa fixada</item></plurals>
     <plurals name="sidebar_unpinned_count"><item quantity="one">%1$d conversa desafixada</item><item quantity="other">%1$d conversa desafixada</item></plurals>
