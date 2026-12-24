@@ -1,0 +1,43 @@
+# AndroidHarness2 continuation summary — 2026-12-24 ~14:29 CST
+
+## User / standing rules
+- GitHub `abdelnasser-tech/AndroidHarness2`, package `com.androidharness.app2`, arm64-v8a only, minSdk26 target36. Phone Samsung SM-S938U. Timezone America/Chicago. No name given; don't use handle as name.
+- Fix+merge yourself once CI green, deliver signed APK in this chat. Never debug build. APK named `AndroidHarness2-4.1-NN-arm64-v8a.apk`, version bump every build.
+- Exactly 10 builders, continuous, kill/reassign least productive if new work mid-round. Top priority max cache hit/save money; tool failures cost money: precheck, no blind retries, quadruple-check claims vs empirical sources.
+- Git over SSH only for push/merge (key `~/.ssh/id_ed25519` added by user; `GIT_SSH_COMMAND='ssh -F /home/hatch/.ssh/config'` routes proxy-connect to ssh.github.com:443). PR creation + CI logs + workflow dispatch via signed-in browser task `browser-task:0e426df0-5a42-5a05-8651-a9bae5a9951c` (may expire; start new). Never connector writes (approval cards). No credentials in chat/memory.
+- No local JDK: CI is compile/test gate. Prechecks: XML parse, locale parity 22 locales, escape `$` in Kotlin test literals (`\$alloc` single backslash; `\\$` breaks), internal-type exposure, source-pin literals vs comments (bare-word pins false-positive on comments — strip comments/narrow pin).
+- Watcher: `python3 ~/workspace/reviews/watch-pr.py <PR> <since-UTC>` background; parameterize PR correctly.
+- Branding: dark tile white AH red line, "AndroidHarness 2". QuestionCard vanilla freeze (no summary/redesign; rich cards ours 4.1-68, chrome vanilla).
+- YWM Keyboard separate chat cc452df0-901c-4122-92de-e6ffe33b518f, repo ywmkeyboard; route wrong-chat material there. Memory UI: categories closed default, edit dialog/box bigger (done r11).
+
+## Shipped state
+- 4.1-90 delivered in chat 2026-12-24 12:25 CST, signed, 69,872,343B, SHA256 b9de381cd92d6026ca824ad42c055f550af54e4c9b086db4f80b269964ec5dfe, GitHub Release v4.1-90 + .sha256. User running 90 (appVersion130). Not device-verified beyond user use.
+- Merged since: 91 PR#23 290884fc; 92 PR#24 merge 95ba3f17; 93 PR#25 b0169773; 94 PR#26 70033582; 95 PR#27 44bfe476. No releases 91-95 yet — release latest only.
+- IN FLIGHT: PR #28 4.1-96 round13 branch ah2-r13int commit 7224d8db, CI watcher proc_5572d5c96c38 since 2026-12-24T20:25:00Z. Round14 coordinator 88c159e3 running exactly10 base ah2-r13int.
+- Local clone ~/workspace/reviews/ah2-main. Patches ~/workspace/reviews/rNN-*.patch, reports ah2-rNN-reports/, copies ah2-rNN-1..10.
+
+## Rounds 9-13 contents (merged/integrating)
+- r9/92: R8 keeps, cold adoption, subagent isolation, grant scoping, plugin quarantine, dep-pins generation+signing gate, device-smoke 8 classes, queue UX, policy recovery, Meta cost table.
+- r10/93: models.dev nullable cache rates, /compact user_blocked gate, queue card, MCP grant binding, keepalive ping REPLACE bug, legacy packaging ~52MB (tradeoff install extraction — flag user), update snooze, shell bg fixes, file_history UX, Tavily keyless search.
+- r11/94: Tasks panel 24dp slot, memory closed+bigger, Copy Only-fails, SEARCH RETRY RULE enforcement (LangSearch keyed-only verified, free key user action) + memory dedupe, mid-history tool mutation culprit (warm truncation cumulative gate) fixed, exit-code plain notes, Tavily keyless extract, queue badge 48dp, pins/smoke fail-capable, cost honesty.
+- r12/95: tool output JSON unescape display, chained-shell note+verification NOT_RUN, LangSearch disclosure, composer 48dp, provider attribution DBv33, memory outside-tap, subagent hybrid unshard, bg log rotation/SSH prune, MCP OAuth digest binding (1 re-auth), Sora inputType, Ember1.0 tier pricing.
+- r13/96: keepalive wall 10h->30h (872k cold fixture), QuestionCard vanilla freeze pins, legacy tier, composer textfield 48, bg daemon detection, LangSearch trio card, fieldOrder stability, update/smoke fixes, auto-continue risk gate (destructive never auto), R8 JNI keep + 16KB alignment CI gate (may fail first run naming .so — fix legitimately).
+
+## Round14 slices (running)
+1 auto-scroll yank pinned-only; 2 copy export timestamps/durations; 3 shell-script edit sh-n precheck; 4 bg wait burn; 5 QuestionCard/auto-continue prompt line; 6 Tavily trio confusion; 7 fieldOrder diagnostic; 8 keepalive spacing budget; 9 legacy attribution; 10 release/smoke/pins readiness.
+
+## Next steps in order
+1. PR#28 CI: green->merge ah2-r13int->main SSH; red->browser exact failures, fix branch, re-watch.
+2. Integrate r14 as 4.1-97/137 branch ah2-r14int, PR, CI, merge. Launch r15 exactly10 immediately (continuous).
+3. Release latest merged (96/97): dispatch androidharness2-build.yml main via browser defaults publish_release, download artifact, verify SHA vs release, arm64, size (~52MB legacy packaging), save ~/workspace/your_files/AndroidHarness2-4.1-NN-arm64-v8a.apk attach in chat. Flag legacy-packaging tradeoff + MCP OAuth re-auth + LangSearch free key.
+4. dependency-pins.yml dispatch on main post-96, review 4 pin files non-empty, commit together PR+CI STRICT. device-smoke.yml dispatch once.
+5. Update ~/MEMORY.md AH2 line each ship.
+
+## Device evidence / open issues
+- Cache: 95.91% headline; msg223/93 history mutation (fixed 94); 872,609 cold 846min keepalive 10h cap (fixed 96 wall30h); adoption 616->59 compact+update expected.
+- User asks queued in r14: auto-scroll to bottom, copy times/durations, shell syntax break (study-guard inline comment; recovered, Yandex works, x.com SNI substring matched yandex.com — removed).
+- Residuals: device verification R8/legacy packaging/intent_handlers/queue badge; GPU publish token unset user-side; subagent burst thresholds; LangSearch free key user-side.
+- Meta cache: automatic prefix, prompt_cache_key routing, retention 24h hint not guarantee, ember-1.1 $0.07/$0.002/$0.35 per1M. Mojeek NOT keyless. Tavily/Marginalia/Exa keyless verified.
+
+## For the next Muse
+Read this file + ~/MEMORY.md + ~/memory/topics/androidharness2.md first. You inherit: PR#28 CI, round14 builders, release owed. Do not redo merged rounds. Keep exactly10 builders, SSH merges, signed APK delivery in AH2 chat, cache-hit priority. Verify every claim; CI is gate; no debug builds.
