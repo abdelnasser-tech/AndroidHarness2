@@ -57,7 +57,9 @@ class WebSearchTool(
             "Search the web and return top results (title, url, date when reported, snippet). " +
                 "Set freshness to day, week, month, or year for news and latest-state questions; " +
                 "check the reported date before treating a result as current. " +
-                "The current provider setup is stated in the harness context; leave provider on auto unless it names a better fit.",
+                "The current provider setup is stated in the harness context; leave provider on auto unless it names a better fit. " +
+                "If a saved search rule names Tavily, LangSearch and Marginalia, set retry_rule=true instead of calling once per provider: " +
+                "the harness fans out 10 results each and retries failures itself (it also does this automatically on auto when all three are ready).",
         )
         if (pageReader != null) {
             append(" It also reads the top result pages at the same time and returns their passages that best match the query " +
@@ -68,7 +70,14 @@ class WebSearchTool(
     override val parametersSchema = Schema.obj(
         mapOf(
             "query" to Schema.string("The search query."),
-            "count" to Schema.integer("Maximum number of results (default 8; research depth levels request a full batch of 20)."),
+            "count" to Schema.integer("Maximum number of results (default 8; research depth levels request a full batch of 20). " +
+                "Ignored under retry_rule, which always requests 10 from each provider."),
+            "retry_rule" to Schema.boolean("Enforce the saved SEARCH RETRY RULE in code: Tavily gets the natural question, LangSearch short " +
+                "keywords, Marginalia the simplest phrase, 10 results each, with same-call retries on a different provider when one fails, " +
+                "returns nothing, or returns only irrelevant results. Partial fulfillment is disclosed in one line."),
+            "tavily_query" to Schema.string("Optional explicit natural-question formulation for Tavily under retry_rule; derived from query when omitted."),
+            "langsearch_query" to Schema.string("Optional explicit short-keyword formulation for LangSearch under retry_rule; derived from query when omitted."),
+            "marginalia_query" to Schema.string("Optional explicit simplest-phrase formulation for Marginalia under retry_rule; derived from query when omitted."),
             "provider" to Schema.string("Which search provider to use: auto (default) or one of the ids listed in the description. " +
                 "auto tries them in order and moves on when one fails or finds nothing."),
             "engine" to Schema.string("duckduckgo | bing | brave | google | auto (default). Only for the keyless provider. A named engine is a preference: the others still run and fill in if it is blocked or rate-limited, so one call covers the chain — do not call once per engine."),
@@ -103,7 +112,14 @@ class WebSearchTool(
             current.keyless -> "No search API key is saved. web_search uses public keyless engines. Use web_fetch for pages and browser_read for JavaScript pages."
             else -> "Every search provider is turned off in Web search settings, so web_search cannot run. Use web_fetch with known URLs."
         }
-        return base + (if (guide.isBlank()) "" else " $guide") + budgetNote
+        val readyIds = current.apis.filter { usable(it) }.map { it.provider }.toSet()
+        val ruleNote = if (readyIds.containsAll(SearchRetryRule.PROVIDER_IDS)) {
+            " Search retry rule is enforced in code: an auto web_search fans out to Tavily (natural question), LangSearch (short keywords) " +
+                "and Marginalia (simplest phrase), 10 results each, retrying a failed, empty or irrelevant provider on a different one in the " +
+                "same call and disclosing any shortfall in one line. Do not call web_search three times or set count for this; name a provider " +
+                "only when you deliberately want just that one."
+        } else ""
+        return base + (if (guide.isBlank()) "" else " $guide") + ruleNote + budgetNote
     }
 
     private fun usable(config: SearchApiConfig): Boolean =
@@ -233,6 +249,27 @@ class WebSearchTool(
 
         val current = refreshSetup()
         val provider = args["provider"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: "auto"
+        // Saved SEARCH RETRY RULE, enforced here rather than by model memory:
+        // explicit retry_rule / per-engine queries, or auto with the whole
+        // Tavily+LangSearch+Marginalia trio ready. Count is normalized to
+        // 10 each inside the rule, whatever the model asked for.
+        val explicitQueries = SearchRetryRule.PROVIDER_IDS.associateWith { id ->
+            args[id + "_query"]?.jsonPrimitive?.contentOrNull
+        }
+        val explicitRule = args["retry_rule"]?.jsonPrimitive
+            ?.let { it.booleanOrNull ?: it.content.toBooleanStrictOrNull() } == true ||
+            explicitQueries.values.any { !it.isNullOrBlank() }
+        val depthBlocksRule = depth == com.androidharness.app.data.SearchDepth.OFF ||
+            depth == com.androidharness.app.data.SearchDepth.INSTANT
+        if (explicitRule && depthBlocksRule) {
+            return ToolResult(false, "[search retry rule not applied: this research depth allows at most " +
+                "${budget?.maxSources ?: 0} sources, fewer than the rule's 10 results from each of Tavily, LangSearch and Marginalia; " +
+                "raise the research depth or search without retry_rule]")
+        }
+        val readyIds = current.apis.filter { usable(it) }.map { it.provider }.toSet()
+        if (SearchRetryRule.applies(explicitRule, provider, requested, readyIds, depthBlocksRule)) {
+            return searchRetryRule(current, query, explicitQueries, options, searchClient, shown)
+        }
         val available = current.providerIds
         if (provider != "auto" && provider !in available) {
             val known = provider == SearchProviders.KEYLESS || SearchProviders.info(provider) != null
@@ -322,6 +359,116 @@ class WebSearchTool(
         WebResultCache.putSearch(cacheKey, outcome)
         val suffix = outcome.via?.let { "\n[via $it]" } ?: ""
         return render(outcome.results, count, notes.toString(), suffix, shown)
+    }
+
+    /**
+     * One call, three providers, 10 results each (see [SearchRetryRule]).
+     * Configured providers are used as-is; a missing slot provider is filled
+     * by a remaining configured provider first, then keyless substitutes
+     * (Exa keyless, the keyless engines, Tavily keyless) when keyless search
+     * is on. LangSearch has no keyless backend, so without a saved LangSearch
+     * key its slot is served by a substitute and the disclosure says so.
+     */
+    private suspend fun searchRetryRule(
+        current: SearchSetup,
+        query: String,
+        explicitQueries: Map<String, String?>,
+        options: SearchOptions,
+        searchClient: OkHttpClient,
+        shown: MutableList<WebSearchResult>,
+    ): ToolResult {
+        val formulations = SearchRetryRule.formulations(query, explicitQueries)
+        val configured = current.apis.filter { usable(it) }.mapNotNull { config ->
+            searchBackendFor(config)?.let { config to RuleProvider(config.provider, it.label, it) }
+        }
+        val byId = configured.associate { it.second.id to it.second }
+        val primary = SearchRetryRule.PROVIDER_IDS.associateWith { byId[it] }
+        val ruleProviders = SearchRetryRule.PROVIDER_IDS.mapNotNull { byId[it] }
+        val keylessSubstitutes = if (current.keyless) listOf(
+            RuleProvider("exa-keyless", "Exa (keyless)", ExaKeylessMcpBackend()),
+            RuleProvider(SearchProviders.KEYLESS, keyless.label, keyless),
+            RuleProvider("tavily-keyless", "Tavily (keyless)", TavilyKeylessBackend()),
+        ) else emptyList()
+        val otherProviders = configured.map { it.second }.filter { it.id !in SearchRetryRule.PROVIDER_IDS } +
+            keylessSubstitutes
+        val labels = SearchRetryRule.PROVIDER_IDS.associateWith { SearchProviders.name(it) ?: it }
+        val cacheKey = listOf(
+            "retry-rule", formulations.tavily, formulations.langsearch, formulations.marginalia,
+            configured.joinToString(",") { it.second.label }, current.keyless,
+            options.freshness, options.language, options.country, options.deep, options.readPages,
+            configured.joinToString(",") { it.first.credentialIdentity() },
+        ).joinToString("|")
+        WebResultCache.getSearch(cacheKey)?.let { cached ->
+            return renderRule(cached.sections, cached.note.orEmpty(), cached.via, shown, cached = true)
+        }
+        val outcome = runSearchRetryRule(formulations, labels, primary, ruleProviders, otherProviders) { provider, slotQuery ->
+            provider.backend.fetch(searchClient, slotQuery, SearchRetryRule.COUNT, options).results
+        }
+        val disclosure = outcome.disclosure()
+        if (!outcome.anyFulfilled) {
+            return ToolResult(false, disclosure +
+                " Try a different query, or check the provider keys in Web search settings.")
+        }
+        val via = outcome.slots.mapNotNull { it.servedBy }.distinct().joinToString("+")
+        val sections = outcome.slots.map { it.section() }
+        // A partial outcome is not cached: repeating the search must retry
+        // the failed slot, not replay its failure for the cache TTL.
+        if (outcome.slots.all { it.fulfilled }) {
+            WebResultCache.putSearch(cacheKey, SearchOutcome(outcome.merged(), via, note = disclosure, sections = sections))
+        }
+        return renderRule(sections, disclosure, via, shown, cached = false)
+    }
+
+    /** Grouped rule output: disclosure line first, then one section per provider slot. */
+    private fun renderRule(
+        sections: List<RuleSection>,
+        disclosure: String,
+        via: String?,
+        shown: MutableList<WebSearchResult>,
+        cached: Boolean,
+    ): ToolResult {
+        val merged = RuleOutcome(sections.map {
+            RuleSlotResult(it.providerId, it.label, it.query, it.servedBy, it.results, emptyList(), primaryLabel = it.servedBy)
+        }).merged()
+        val budget = sourceBudget
+        val claimed = budget?.claim(merged) ?: merged
+        shown += claimed
+        val claimedUrls = claimed.map { canonicalResultUrl(it.url) }.toSet()
+        val out = StringBuilder(disclosure)
+        if (cached) out.append("\n[cached search; no new API request]")
+        if (claimed.isNotEmpty() && claimed.size < merged.size) {
+            out.append("\n[budget: ").append(claimed.size).append(" of ").append(merged.size)
+                .append(" distinct results shown; the rest exceeded this turn's source budget]")
+        }
+        if (claimed.isEmpty() && merged.isNotEmpty()) {
+            out.append("\n").append(
+                if (budget != null && budget.remaining == 0) exhaustedText()
+                else "[No new sources found; ${budget?.remaining} of ${budget?.maxSources} sources remain this turn. Try a different query angle.]"
+            )
+        }
+        for (section in sections) {
+            val kept = section.results.filter { canonicalResultUrl(it.url) in claimedUrls }
+            out.append("\n\n[")
+            out.append(section.label)
+            if (section.servedBy != null && section.servedBy != section.label &&
+                !section.servedBy.startsWith(section.label)) {
+                out.append(" slot served by ").append(section.servedBy)
+            }
+            out.append(" · ").append(kept.size).append(" results · query: \"")
+                .append(section.query.replace("\n", " ")).append("\"]\n")
+            out.append(
+                if (kept.isEmpty()) "(no results; see the disclosure above)"
+                else WebSearchText.render(kept, SearchRetryRule.COUNT)
+            )
+        }
+        out.append("\n[via ").append(via.orEmpty()).append(']')
+        if (budget != null) {
+            out.append("\n[sources this turn: ${budget.used}/${budget.maxSources}, ${budget.remaining} remaining")
+            if (budget.minReads > 0) out.append("; pages read: ${budget.pagesRead}/${budget.minReads} required")
+            out.append(']')
+        }
+        return ToolResult(true, out.toString(),
+            research = budget?.receipt(backend = via) ?: com.androidharness.app.core.ResearchReceipt(backend = via))
     }
 
     /**

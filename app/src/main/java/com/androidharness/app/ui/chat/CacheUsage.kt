@@ -1579,8 +1579,20 @@ internal fun cachePricesFor(row: UsageEventEntity): ModelsDev.CachePrices? {
     // paid sibling listing. A saved exact-endpoint price above still wins.
     if (ModelsDev.isExplicitFreeModel(row.model)) return ModelsDev.CachePrices(0.0, 0.0, 0.0, output = 0.0)
     if (com.androidharness.app.local.LocalModelCatalog.isLocal(row.model)) return ModelsDev.CachePrices(0.0, 0.0, 0.0)
-    val cost = ModelsDev.findCost(null, row.model) ?: return null
-    return ModelsDev.CachePrices(cost.input, cost.cacheRead, cost.cacheWrite)
+    // Same price resolution as every aggregate surface (catalog, then
+    // the offline static table): consulting the catalog alone left
+    // the footer "unknown" for static-table models (claude-sonnet-4
+    // with no catalog loaded) that session cost priced fine.
+    // Multipliers become absolute rates; an unpublished cache rate
+    // stays null, never a fraction of input.
+    val cost = com.androidharness.app.llm.ModelPrices.costFor(
+        row.model, perRequestInputTokens = row.inputTokens) ?: return null
+    return ModelsDev.CachePrices(
+        input = cost.input,
+        read = if (cost.cacheReadKnown) cost.input * cost.cacheRead else null,
+        write = if (cost.cacheWriteKnown) cost.input * cost.cacheWrite else null,
+        output = cost.output,
+    )
 }
 
 private fun cacheMoney(cost: Double): String = when {

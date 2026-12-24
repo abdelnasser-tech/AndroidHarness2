@@ -23,6 +23,8 @@
     <string name="copy_thoughts_activity_tools">Suy nghĩ + hoạt động + công cụ</string>
     <string name="copy_user_assistant">Người dùng + trợ lý</string>
     <string name="copy_this_message">Tin nhắn này</string>
+    <string name="copy_only_fails">Chỉ lỗi</string>
+    <string name="copy_no_fails">Không có lỗi trong lượt này</string>
     <string name="copy_format_plain">Văn bản thuần</string>
     <string name="copy_format_markdown">Markdown</string>
     <string name="copy_format_xml">XML</string>

@@ -23,6 +23,8 @@
     <string name="copy_thoughts_activity_tools">Gedanken + Aktivität + Tools</string>
     <string name="copy_user_assistant">Nutzer + Assistent</string>
     <string name="copy_this_message">Diese Nachricht</string>
+    <string name="copy_only_fails">Nur Fehler</string>
+    <string name="copy_no_fails">Keine Fehler in diesem Turn</string>
     <string name="copy_format_plain">Klartext</string>
     <string name="copy_format_markdown">Markdown</string>
     <string name="copy_format_xml">XML</string>

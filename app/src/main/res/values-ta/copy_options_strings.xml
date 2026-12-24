@@ -23,6 +23,8 @@
     <string name="copy_thoughts_activity_tools">எண்ணங்கள் + செயல்பாடு + கருவிகள்</string>
     <string name="copy_user_assistant">பயனர் + உதவியாளர்</string>
     <string name="copy_this_message">இந்தச் செய்தி</string>
+    <string name="copy_only_fails">தோல்விகள் மட்டும்</string>
+    <string name="copy_no_fails">இந்த முறையில் தோல்விகள் இல்லை</string>
     <string name="copy_format_plain">வெற்று உரை</string>
     <string name="copy_format_markdown">Markdown</string>
     <string name="copy_format_xml">XML</string>

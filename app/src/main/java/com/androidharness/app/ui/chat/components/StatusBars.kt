@@ -388,12 +388,12 @@ internal fun QueuedMessageChip(
                     maxLines = 1,
                 )
             }
-            TextButton(onClick = onSteer) {
+            TextButton(onClick = onSteer, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(uiContext.getString(R.string.ui_steer))
             }
-            // 40dp not 28: this sits next to a destructive action, so it needs to
-            // be reliably hittable without growing the chip to full toolbar height.
-            IconButton(onClick = onCancel, modifier = Modifier.size(40.dp)) {
+            // Full 48dp: this sits next to the steer action, so a miss
+            // either way does the opposite of what was aimed at.
+            IconButton(onClick = onCancel, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Filled.Close, contentDescription = uiContext.getString(R.string.ui_cancel_queue), modifier = Modifier.size(16.dp))
             }
         }

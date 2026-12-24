@@ -65,8 +65,26 @@ class TaskUiSizesTest {
         assertTrue(TaskUiSizes.TOUCH_TARGET.value >= 48f)
         assertTrue(TaskUiSizes.PILL_HEIGHT.value >= 48f)
         assertTrue(TaskUiSizes.RING.value >= 34f)
-        // Play glyph inside the slot: 24dp * 0.9 = 21.6dp.
-        assertTrue(TaskUiSizes.STATUS_SLOT.value * 0.9f >= 20f)
+        // Play triangle fills ~11/24 of its nominal icon, so the nominal
+        // size overshoots the slot for the triangle to read at glyph size.
+        assertTrue(TaskUiSizes.PLAY_ICON_FRACTION > 1f)
+        assertTrue(TaskUiSizes.STATUS_SLOT.value * TaskUiSizes.PLAY_ICON_FRACTION * 11f / 24f >= 12f)
+    }
+
+    @Test fun everyStatusGlyphFitsTheSameSlot() {
+        // One 24dp slot for all states; no glyph draws outside it, and the
+        // empty pending ring / filled check sit inside it so they do not
+        // read oversized beside the inset cookie/block glyphs.
+        for (status in Status.entries) {
+            val size = taskStatusGlyphSize(status).value
+            assertTrue(size in 20f..TaskUiSizes.STATUS_SLOT.value)
+        }
+        assertEquals(TaskUiSizes.PENDING_RING, taskStatusGlyphSize(Status.PENDING))
+        assertTrue(taskStatusGlyphSize(Status.PENDING).value < TaskUiSizes.STATUS_SLOT.value)
+        assertEquals(TaskUiSizes.STATUS_GLYPH, taskStatusGlyphSize(Status.COMPLETED))
+        assertEquals(TaskUiSizes.STATUS_SLOT, taskStatusGlyphSize(Status.IN_PROGRESS))
+        assertEquals(TaskUiSizes.STATUS_SLOT, taskStatusGlyphSize(Status.BLOCKED))
+        assertEquals(TaskUiSizes.STATUS_SLOT, taskStatusGlyphSize(Status.DEFERRED))
     }
 
     @Test fun ringCountShrinksOnlyForWideTotals() {
@@ -107,5 +125,15 @@ class TaskUiSizesTest {
         assertTrue(source.contains("maxLines = 4, overflow = TextOverflow.Ellipsis"))
         assertEquals(3, Regex("maxLines = 1, overflow = TextOverflow\\.Ellipsis")
             .findAll(source).count())
+        // Alignment pins: header, task rows, and the completed row share the
+        // same start padding and slot/gap, rows scale from the left edge,
+        // and the pill ring always draws its own track (visible at 0/N).
+        assertEquals(3, Regex("padding\\(start = TaskUiSizes\\.ROW_START")
+            .findAll(source).count())
+        assertTrue(source.contains("transformOrigin = TransformOrigin(0f, .5f)"))
+        assertEquals(2, Regex("border\\(TaskUiSizes\\.RING_TRACK")
+            .findAll(source).count())
+        assertFalse(source.contains("trackColor = scheme.surfaceContainerLow"))
+        assertTrue(source.contains("Icons.Filled.PlayArrow"))
     }
 }

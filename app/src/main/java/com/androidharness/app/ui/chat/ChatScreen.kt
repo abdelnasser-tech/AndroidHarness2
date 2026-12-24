@@ -3762,7 +3762,7 @@ private fun CostDialog(
     // model must not silently contribute $0 to an exact-looking total.
     val modelEstimates: List<Double?> = if (state.sessionModelUsage.isNotEmpty()) {
         state.sessionModelUsage.map { row ->
-            val pKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(row.providerName)
+            val pKey = com.androidharness.app.llm.ModelsDev.providerKeyForDisplayName(row.providerName, state.providers)
             com.androidharness.app.llm.ModelPrices.estimateSplit(
                 model = row.model,
                 totalInputTokens = row.inputTokens,
@@ -3774,6 +3774,7 @@ private fun CostDialog(
                 peakCachedTokens = row.peakCachedTokens,
                 peakCacheWriteTokens = row.peakCacheWriteTokens,
                 providerKey = pKey,
+                unreportedInputTokens = (row.inputTokens - row.reportedInputTokens).coerceAtLeast(0),
             )
         }
     } else {
@@ -3785,6 +3786,7 @@ private fun CostDialog(
                 state.usage.costCachedTokens,
                 state.usage.costCacheWriteTokens,
                 providerKey = providerKey,
+                unreportedInputTokens = state.usage.unreportedInputTokens,
             )
         })
     }

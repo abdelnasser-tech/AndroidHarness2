@@ -24,6 +24,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.androidharness.app.AppContainer
 import com.androidharness.app.R
@@ -41,6 +43,7 @@ import com.androidharness.app.data.MemoryStatusFilters
 import com.androidharness.app.data.MemoryText
 import com.androidharness.app.data.db.MemoryEntity
 import kotlinx.coroutines.launch
+import com.androidharness.app.ui.common.hostedDialog
 import com.androidharness.app.ui.common.IconButton
 import com.androidharness.app.ui.common.OutlinedButton
 import com.androidharness.app.ui.common.TextButton
@@ -215,7 +218,14 @@ internal fun MemoryManagerSection(container: AppContainer) {
     var moving by remember { mutableStateOf(false) }
     var deletingSelected by remember { mutableStateOf(false) }
     var mapOpen by rememberSaveable { mutableStateOf(false) }
-    val collapsed = remember { mutableStateListOf<String>() }
+    // Category/folder groups start closed every time this screen opens; the
+    // user's expansions are kept only for the visit (not saveable on purpose).
+    var groupExpansion by remember { mutableStateOf(MemoryGroupExpansion()) }
+    // Clearing the search forgets search-only collapses, so the next search
+    // reveals its matches again; explicit expansions survive.
+    LaunchedEffect(query.isBlank()) {
+        if (query.isBlank()) groupExpansion = groupExpansion.resetSearchCollapse()
+    }
     fun mutate(action: suspend () -> Unit, finished: () -> Unit = {}) {
         if (saving) return
         saving = true; error = null
@@ -416,9 +426,10 @@ internal fun MemoryManagerSection(container: AppContainer) {
         val groups = (MemoryCategory.entries.map { "c:${it.name}" } + folderNames.map { "f:$it" })
             .map { key -> key to visible.filter { inFolder(it, key) } }
             .filter { it.second.isNotEmpty() }
+        val searching = query.isNotBlank()
         groups.forEach { (key, list) ->
             val name = if (key.startsWith("c:")) builtInLabels.getValue(MemoryCategory.fromStored(key.removePrefix("c:"))) else key.removePrefix("f:")
-            val open = key !in collapsed
+            val open = groupExpansion.isExpanded(key, searching)
             val chosen = list.count { it.id in selected }
             SettingsPanel(Modifier.fillMaxWidth()) {
                 MemoryGroupHeader(
@@ -429,7 +440,7 @@ internal fun MemoryManagerSection(container: AppContainer) {
                     selecting = selecting,
                     selection = when (chosen) { 0 -> androidx.compose.ui.state.ToggleableState.Off; list.size -> androidx.compose.ui.state.ToggleableState.On
                         else -> androidx.compose.ui.state.ToggleableState.Indeterminate },
-                    onToggleOpen = { if (open) collapsed.add(key) else collapsed.remove(key) },
+                    onToggleOpen = { groupExpansion = groupExpansion.toggle(key, searching) },
                     onToggleSelection = {
                         val ids = list.map { it.id }.toSet()
                         selected = if (chosen == list.size) selected - ids else selected + ids
@@ -697,94 +708,111 @@ internal fun MemoryEditDialog(
     var keywords by remember(initial?.id) { mutableStateOf(initial?.keywords.orEmpty()) }
     var triggerOnly by remember(initial?.id) { mutableStateOf(initial?.triggerOnly == true) }
     val hasTriggers = keywords.split(',', '\n', ';').any { it.isNotBlank() }
-    AlertDialog(
+    // Near full-screen instead of a stock AlertDialog: memories are long, so
+    // the editor takes almost the whole window and the text box gets real
+    // height. Save/Cancel stay pinned below the scroll area, and imePadding
+    // keeps them reachable above the keyboard.
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(stringResource(if (initial == null) R.string.settings_memory_add_title else R.string.settings_memory_edit_title))
-        },
-        text = {
-            Column(
-                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+        properties = hostedDialog(DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)),
+    ) {
+        Box(
+            Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 12.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 6.dp,
+                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight(),
             ) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    enabled = enabled,
-                    isError = maxChars != null && text.length > maxChars,
-                    supportingText = { Text(if (maxChars == null) stringResource(R.string.memory_entry_count_unlimited, text.length)
-                        else stringResource(R.string.memory_entry_count_limited, text.length, maxChars)) },
-                    label = { Text(stringResource(R.string.settings_memory_text_label)) },
-                    minLines = 2,
-                    maxLines = 5,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                initial?.let { memory ->
-                    val format = remember { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM) }
-                    Text(stringResource(R.string.memory_dates, format.format(java.util.Date(memory.createdAt)), format.format(java.util.Date(memory.updatedAt))),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Text(stringResource(R.string.memory_folder_label), style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MemoryCategory.entries.forEach { option ->
-                        FilterChip(
+                Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 16.dp)) {
+                    Text(
+                        stringResource(if (initial == null) R.string.settings_memory_add_title else R.string.settings_memory_edit_title),
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Column(
+                        Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = text,
+                            onValueChange = { text = it },
                             enabled = enabled,
-                            selected = folder.folder == null && folder.category == option,
-                            onClick = { folder = MemoryFolderTarget(option, null) },
-                            label = { Text(stringResource(categoryLabel(option.name))) },
+                            isError = maxChars != null && text.length > maxChars,
+                            supportingText = { Text(if (maxChars == null) stringResource(R.string.memory_entry_count_unlimited, text.length)
+                                else stringResource(R.string.memory_entry_count_limited, text.length, maxChars)) },
+                            label = { Text(stringResource(R.string.settings_memory_text_label)) },
+                            minLines = 10,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 260.dp),
                         )
-                    }
-                    (folders + listOfNotNull(folder.folder)).distinct().forEach { name ->
-                        FilterChip(
+                        initial?.let { memory ->
+                            val format = remember { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM) }
+                            Text(stringResource(R.string.memory_dates, format.format(java.util.Date(memory.createdAt)), format.format(java.util.Date(memory.updatedAt))),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        Text(stringResource(R.string.memory_folder_label), style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MemoryCategory.entries.forEach { option ->
+                                FilterChip(
+                                    enabled = enabled,
+                                    selected = folder.folder == null && folder.category == option,
+                                    onClick = { folder = MemoryFolderTarget(option, null) },
+                                    label = { Text(stringResource(categoryLabel(option.name))) },
+                                )
+                            }
+                            (folders + listOfNotNull(folder.folder)).distinct().forEach { name ->
+                                FilterChip(
+                                    enabled = enabled,
+                                    selected = folder.folder == name,
+                                    onClick = { folder = MemoryFolderTarget(folder.category, name) },
+                                    label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = keywords,
+                            onValueChange = { keywords = it },
                             enabled = enabled,
-                            selected = folder.folder == name,
-                            onClick = { folder = MemoryFolderTarget(folder.category, name) },
-                            label = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            label = { Text(stringResource(R.string.memory_triggers_label)) },
+                            supportingText = { Text(stringResource(R.string.memory_triggers_help)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
                         )
+                        Row(
+                            Modifier.fillMaxWidth().toggleable(triggerOnly && hasTriggers, enabled = enabled && hasTriggers, role = Role.Switch,
+                                onValueChange = { triggerOnly = it }),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(stringResource(R.string.memory_trigger_only), style = MaterialTheme.typography.bodyLarge)
+                                Text(stringResource(R.string.memory_trigger_only_desc), style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Switch(checked = triggerOnly && hasTriggers, enabled = enabled && hasTriggers, onCheckedChange = null)
+                        }
                     }
-                }
-                OutlinedTextField(
-                    value = keywords,
-                    onValueChange = { keywords = it },
-                    enabled = enabled,
-                    label = { Text(stringResource(R.string.memory_triggers_label)) },
-                    supportingText = { Text(stringResource(R.string.memory_triggers_help)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    Modifier.fillMaxWidth().toggleable(triggerOnly && hasTriggers, enabled = enabled && hasTriggers, role = Role.Switch,
-                        onValueChange = { triggerOnly = it }),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(stringResource(R.string.memory_trigger_only), style = MaterialTheme.typography.bodyLarge)
-                        Text(stringResource(R.string.memory_trigger_only_desc), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(16.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (initial != null) {
+                            TextButton(enabled = enabled, onClick = onDelete) {
+                                Text(stringResource(R.string.settings_memory_delete), color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_action_cancel)) }
+                        TextButton(
+                            enabled = enabled && text.isNotBlank() && (maxChars == null || text.length <= maxChars),
+                            onClick = { onSave(MemoryDraft(text, folder, MemoryScope.GLOBAL, null, MemorySection.SHARED, keywords, triggerOnly && hasTriggers)) },
+                        ) { Text(stringResource(R.string.settings_memory_save)) }
                     }
-                    Switch(checked = triggerOnly && hasTriggers, enabled = enabled && hasTriggers, onCheckedChange = null)
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = enabled && text.isNotBlank() && (maxChars == null || text.length <= maxChars),
-                onClick = { onSave(MemoryDraft(text, folder, MemoryScope.GLOBAL, null, MemorySection.SHARED, keywords, triggerOnly && hasTriggers)) },
-            ) { Text(stringResource(R.string.settings_memory_save)) }
-        },
-        dismissButton = {
-            Row {
-                if (initial != null) {
-                    TextButton(enabled = enabled, onClick = onDelete) {
-                        Text(stringResource(R.string.settings_memory_delete), color = MaterialTheme.colorScheme.error)
-                    }
-                }
-                TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_action_cancel)) }
-            }
-        },
-    )
+        }
+    }
 }
 
 /** What the memory edit dialog hands back. */

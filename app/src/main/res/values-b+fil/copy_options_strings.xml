@@ -23,6 +23,8 @@
     <string name="copy_thoughts_activity_tools">Mga iniisip + aktibidad + mga tool</string>
     <string name="copy_user_assistant">Gumagamit + assistant</string>
     <string name="copy_this_message">Mensahe ito</string>
+    <string name="copy_only_fails">Mga pagkabigo lang</string>
+    <string name="copy_no_fails">Walang pagkabigo sa turn na ito</string>
     <string name="copy_format_plain">Plain text</string>
     <string name="copy_format_markdown">Markdown</string>
     <string name="copy_format_xml">XML</string>

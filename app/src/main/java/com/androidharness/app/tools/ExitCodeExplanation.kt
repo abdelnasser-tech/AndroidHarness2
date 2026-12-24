@@ -2,16 +2,30 @@ package com.androidharness.app.tools
 
 /**
  * Plain explanation for shell exit codes models routinely misread.
- * Device case: exit 141 (SIGPIPE) from piping dumpsys into head was
+ * Device cases: exit 141 (SIGPIPE) from piping dumpsys into head was
  * treated as a command failure; the producer was fine, the consumer
- * closed the pipe. 126/127 are shell conventions, 130/137/141 are
- * 128+signal. Returns null for ordinary codes so output stays lean.
+ * closed the pipe. A compound command whose final grep found no
+ * matches came back as a raw "exit code: 2" even though the output
+ * before it was fine, and read as a failure of the whole command.
+ * 126/127 are shell conventions, 130/137/141 are 128+signal.
+ * Returns null for ordinary/ambiguous codes so output stays lean:
+ * a bare exit 1 or 255 means too many different things to gloss
+ * without knowing which command produced it.
  */
 internal fun exitCodeExplanation(code: Int): String? = when (code) {
+    2 -> "[exit 2 = likely misuse: bad option/argument or syntax error; " +
+        "read stderr above and fix the command, do not retry unchanged]"
+    124 -> "[exit 124 = likely a timeout expired (GNU timeout or a tool limit): " +
+        "the command was stopped and output above is partial]"
+    125 -> "[exit 125 = likely the timeout/docker wrapper itself failed to run " +
+        "the command, not the command's own result; check stderr above]"
     126 -> "[exit 126 = found but not executable: check permissions/shebang, " +
         "or invoke via its interpreter; do not retry unchanged]"
     127 -> "[exit 127 = command not found: verify the name/path or install it; " +
         "do not retry unchanged]"
+    128 -> "[exit 128 = likely a git fatal error if this was git (repository, " +
+        "auth, or ref problem; stderr above says which), otherwise an invalid " +
+        "exit argument; do not retry unchanged]"
     130 -> "[exit 130 = SIGINT (128+2): interrupted, e.g. Ctrl+C or a cancel; " +
         "output above is partial]"
     137 -> "[exit 137 = SIGKILL (128+9): force-killed — OOM, hang guard, or " +
@@ -21,4 +35,317 @@ internal fun exitCodeExplanation(code: Int): String? = when (code) {
         "above is truncated by the consumer. To see everything, redirect to a " +
         "file and read it, or drop the early-closing pipe stage]"
     else -> null
+}
+
+private val grepFamily = setOf("grep", "egrep", "fgrep", "rg", "ripgrep", "ag", "ack")
+private val sshFamily = setOf("ssh", "scp", "sftp", "rsync")
+
+/**
+ * Contextual explanation: the same code means different things for
+ * different final commands (grep 1 = no matches, diff 1 = files
+ * differ, test 1 = condition false, ssh 255 = connection failed).
+ * Command parsing is heuristic — quotes, heredocs, compound
+ * separators and pipelines are handled, but a full shell grammar is
+ * not — so contextual notes say "likely" where the reading is not
+ * certain. Falls back to the generic [exitCodeExplanation].
+ */
+internal fun exitCodeExplanation(
+    code: Int,
+    command: String,
+    stderr: String,
+): String? {
+    val stage = finalShellStage(command) ?: return exitCodeExplanation(code)
+    val word = stage.command
+    val gitSub = if (word == "git") stage.gitSubcommand else null
+    val isGrep = word in grepFamily || gitSub == "grep"
+    val isDiff = word == "diff" || word == "cmp" || gitSub == "diff"
+    return when {
+        code == 1 && isGrep && stderr.isBlank() ->
+            "[exit 1 = likely no matches found: the final grep/rg stage matched " +
+                "nothing — informational, not a failure; output above from earlier " +
+                "commands/stages still stands. Do not retry unchanged hunting for " +
+                "matches that are absent]"
+        code == 1 && isGrep ->
+            "[exit 1 = likely grep/rg found no matches, but stderr above is not " +
+                "empty, so this is not treated as purely informational; read " +
+                "stderr before deciding]"
+        code == 2 && isGrep && stderr.isBlank() && !stage.stderrRedirected ->
+            "[exit 2 = likely no matches found: the final grep/rg stage matched " +
+                "nothing and printed no grep error — informational, not a failure " +
+                "of the output above, which still stands. (With pipefail an " +
+                "earlier pipeline stage exiting 2 would look the same; if that " +
+                "is plausible, check the stages separately.) Do not retry " +
+                "unchanged hunting for matches that are absent]"
+        code == 2 && isGrep && stage.stderrRedirected && stderr.isBlank() ->
+            "[exit 2 from the final grep/rg stage, but its stderr was redirected " +
+                "away, so no-matches cannot be told apart from a grep error " +
+                "(bad pattern/option or unreadable file); not treated as " +
+                "informational. Re-run without the stderr redirect to see which]"
+        code == 2 && isGrep ->
+            "[exit 2 = grep/rg error (bad pattern/option or unreadable file), " +
+                "not merely no matches: read stderr above and fix before retrying]"
+        code == 1 && isDiff ->
+            "[exit 1 = differences found: diff/cmp reports differing input this " +
+                "way — a result, not an error; the diff above is the answer]"
+        code == 2 && isDiff ->
+            "[exit 2 = diff/cmp trouble (e.g. a missing/unreadable file), not " +
+                "merely differences; read stderr above]"
+        code == 1 && (word == "test" || word == "[" || word == "[[") ->
+            "[exit 1 = the test condition is false — a result, not an error]"
+        code == 2 && (word == "test" || word == "[" || word == "[[") ->
+            "[exit 2 = likely a syntax/usage error in the test expression; " +
+                "read stderr above and fix before retrying]"
+        code == 128 && word == "git" ->
+            "[exit 128 = git fatal error (repository, auth, or ref problem): " +
+                "stderr above says which; fix that, do not retry unchanged]"
+        code == 255 && (word in sshFamily || word == "git") ->
+            "[exit 255 = likely the ssh connection itself failed (unreachable " +
+                "host, auth, or host-key check), not the remote command; check " +
+                "stderr above before retrying]"
+        else -> exitCodeExplanation(code)
+    }
+}
+
+/**
+ * True when a non-zero exit is just a final grep/rg stage finding no
+ * matches: informational, reported like the SIGPIPE truncated
+ * success (ok, exit code line unchanged) instead of as a failure of
+ * the whole compound command. Conservative: stderr must be empty
+ * (a grep error — bad pattern, missing file — writes there and
+ * stays a real failure), stderr must not be redirected away (that
+ * would hide exactly that error), and the stage must not be negated
+ * (`! grep` inverts the meaning). Exit 1 is the standard no-match
+ * code; exit 2 is accepted only with that same clean stderr, as
+ * observed on device from a final grep that matched nothing.
+ */
+internal fun shellExitNoMatchInformational(
+    command: String,
+    exitCode: Int,
+    stderr: String,
+    timedOut: Boolean,
+): Boolean {
+    if (timedOut || (exitCode != 1 && exitCode != 2) || stderr.isNotBlank()) return false
+    val stage = finalShellStage(command) ?: return false
+    if (stage.negated || stage.stderrRedirected) return false
+    return stage.command in grepFamily ||
+        (stage.command == "git" && stage.gitSubcommand == "grep")
+}
+
+private class FinalStage(
+    val command: String,
+    val gitSubcommand: String?,
+    val negated: Boolean,
+    val stderrRedirected: Boolean,
+)
+
+/**
+ * The command word of the last pipeline stage of the last compound
+ * segment, e.g. `grep` for `ls; cat f | grep x`, `rg` for
+ * `build && rg pat src`. Null when nothing recognizable remains.
+ */
+private fun finalShellStage(command: String): FinalStage? {
+    val segments = splitShellTopLevel(stripHeredocs(command), pipeline = false)
+    val last = segments.lastOrNull { it.isNotBlank() } ?: return null
+    val stage = splitShellTopLevel(last, pipeline = true)
+        .lastOrNull { it.isNotBlank() } ?: return null
+    val tokens = shellTokens(stage)
+    if (tokens.isEmpty()) return null
+    val stderrRedirected = tokens.any {
+        it.startsWith("2>") || it.startsWith("&>") || it == "2>&1" || it.startsWith("2>&")
+    }
+    var i = 0
+    var negated = false
+    // Skip wrappers/prefixes to reach the real command word.
+    while (i < tokens.size) {
+        val token = tokens[i].trim('(', ')', '{', '}')
+        when {
+            token.isEmpty() || token == "then" || token == "do" || token == "else" -> i++
+            token == "!" -> { negated = true; i++ }
+            token.matches(Regex("[A-Za-z_][A-Za-z0-9_]*=.*")) -> i++
+            token.startsWith(">") || token.startsWith("<") -> {
+                // A bare redirect operator takes the next token as target.
+                i += if (token in setOf(">", ">>", "<", "2>", "2>>", "&>")) 2 else 1
+            }
+            token in setOf("sudo", "command", "builtin", "exec", "time", "nice",
+                "nohup", "busybox", "toybox", "env") -> {
+                i++
+                // env/nice take their own flags and assignments first.
+                while (i < tokens.size &&
+                    (tokens[i].startsWith("-") ||
+                        tokens[i].matches(Regex("[A-Za-z_][A-Za-z0-9_]*=.*")))) i++
+            }
+            token == "timeout" -> {
+                i++
+                // Skip timeout's options (some take an argument) and
+                // its duration, landing on the wrapped command.
+                while (i < tokens.size && tokens[i].startsWith("-")) {
+                    i += if (tokens[i] in setOf("-k", "-s", "--kill-after", "--signal")) 2 else 1
+                }
+                if (i < tokens.size) i++ // duration
+            }
+            token == "stdbuf" -> {
+                i++
+                while (i < tokens.size && tokens[i].startsWith("-")) i++
+            }
+            else -> break
+        }
+    }
+    if (i >= tokens.size) return null
+    val word = tokens[i].trim('(', ')', '{', '}').substringAfterLast('/')
+    if (word.isEmpty()) return null
+    val gitSub = if (word == "git") gitSubcommand(tokens.drop(i + 1)) else null
+    return FinalStage(word, gitSub, negated, stderrRedirected)
+}
+
+/** First non-option token after `git`, skipping global options. */
+private fun gitSubcommand(tokens: List<String>): String? {
+    var i = 0
+    while (i < tokens.size) {
+        val token = tokens[i]
+        when {
+            token in setOf("-c", "-C", "--git-dir", "--work-tree", "--namespace") -> i += 2
+            token.startsWith("-") -> i++
+            else -> return token
+        }
+    }
+    return null
+}
+
+/**
+ * Drops heredoc bodies (and their delimiter lines) so a `grep`
+ * mentioned inside a script body is not mistaken for the final
+ * command, while commands after the heredoc still count. The
+ * opener line itself is kept, including any `; cmd` after it.
+ */
+private fun stripHeredocs(command: String): String {
+    if (!command.contains("<<")) return command
+    val pending = ArrayDeque<String>()
+    val kept = mutableListOf<String>()
+    val opener = Regex("""(?<!<)<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1""")
+    for (line in command.lines()) {
+        if (pending.isNotEmpty()) {
+            if (line.trim() == pending.first()) pending.removeFirst()
+            continue
+        }
+        kept += line
+        for (match in opener.findAll(line)) {
+            // `<<<` is a herestring, not a heredoc, and an opener
+            // inside quotes (`echo '<<EOF'`) opens nothing. A quoted
+            // delimiter (<<'EOF') still counts: the quote there is
+            // part of the match, not around it.
+            val after = line.getOrNull(match.range.last + 1)
+            if (after == '<' || insideQuotes(line, match.range.first)) continue
+            pending.addLast(match.groupValues[2])
+        }
+    }
+    return kept.joinToString("\n")
+}
+
+/** True when [index] in [text] sits inside single/double quotes. */
+private fun insideQuotes(text: String, index: Int): Boolean {
+    var singleQuote = false
+    var doubleQuote = false
+    var i = 0
+    while (i < index) {
+        val c = text[i]
+        when {
+            singleQuote -> if (c == '\'') singleQuote = false
+            c == '\\' -> i++
+            c == '\'' && !doubleQuote -> singleQuote = true
+            c == '"' -> doubleQuote = !doubleQuote
+        }
+        i++
+    }
+    return singleQuote || doubleQuote
+}
+
+/**
+ * Splits on top-level shell separators, respecting quotes, escapes,
+ * comments, backticks and `$(...)` nesting. With [pipeline] false
+ * the separators are `;`, newline, `&&`, `||` and background `&`;
+ * with true they are single `|` / `|&` pipe operators.
+ */
+private fun splitShellTopLevel(text: String, pipeline: Boolean): List<String> {
+    val parts = mutableListOf<String>()
+    val current = StringBuilder()
+    var i = 0
+    var singleQuote = false
+    var doubleQuote = false
+    var backtick = false
+    var substDepth = 0
+    while (i < text.length) {
+        val c = text[i]
+        val next = text.getOrNull(i + 1)
+        when {
+            singleQuote -> {
+                current.append(c)
+                if (c == '\'') singleQuote = false
+                i++
+            }
+            c == '\\' && !singleQuote -> {
+                current.append(c)
+                if (next != null) { current.append(next); i += 2 } else i++
+            }
+            c == '\'' && !doubleQuote && !backtick -> { singleQuote = true; current.append(c); i++ }
+            c == '"' && !backtick -> { doubleQuote = !doubleQuote; current.append(c); i++ }
+            c == '`' && !doubleQuote -> { backtick = !backtick; current.append(c); i++ }
+            doubleQuote || backtick -> { current.append(c); i++ }
+            c == '$' && next == '(' -> { substDepth++; current.append(c); current.append(next); i += 2 }
+            c == ')' && substDepth > 0 -> { substDepth--; current.append(c); i++ }
+            substDepth > 0 -> { current.append(c); i++ }
+            c == '#' && (current.isEmpty() || current.last().isWhitespace()) -> {
+                // Comment: drop to end of line; the newline itself
+                // still separates compound segments.
+                while (i < text.length && text[i] != '\n') i++
+            }
+            pipeline && c == '|' && next != '|' -> {
+                parts += current.toString(); current.clear()
+                i += if (next == '&') 2 else 1
+            }
+            !pipeline && (c == ';' || c == '\n') -> {
+                parts += current.toString(); current.clear(); i++
+            }
+            !pipeline && ((c == '&' && next == '&') || (c == '|' && next == '|')) -> {
+                parts += current.toString(); current.clear(); i += 2
+            }
+            !pipeline && c == '&' && next != '>' &&
+                (current.isEmpty() || current.last() !in "><&") -> {
+                parts += current.toString(); current.clear(); i++
+            }
+            else -> { current.append(c); i++ }
+        }
+    }
+    parts += current.toString()
+    return parts
+}
+
+/** Whitespace tokens of one stage, keeping quoted spans together. */
+private fun shellTokens(stage: String): List<String> {
+    val tokens = mutableListOf<String>()
+    val current = StringBuilder()
+    var i = 0
+    var singleQuote = false
+    var doubleQuote = false
+    while (i < stage.length) {
+        val c = stage[i]
+        when {
+            singleQuote -> {
+                current.append(c)
+                if (c == '\'') singleQuote = false
+                i++
+            }
+            c == '\\' && i + 1 < stage.length -> {
+                current.append(c); current.append(stage[i + 1]); i += 2
+            }
+            c == '\'' && !doubleQuote -> { singleQuote = true; current.append(c); i++ }
+            c == '"' -> { doubleQuote = !doubleQuote; current.append(c); i++ }
+            c.isWhitespace() && !doubleQuote -> {
+                if (current.isNotEmpty()) { tokens += current.toString(); current.clear() }
+                i++
+            }
+            else -> { current.append(c); i++ }
+        }
+    }
+    if (current.isNotEmpty()) tokens += current.toString()
+    return tokens
 }

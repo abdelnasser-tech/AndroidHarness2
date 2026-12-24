@@ -241,6 +241,9 @@ class MoveFileTool : Tool {
         }
 }
 
+/** Source tag for pages read through Tavily extraction without a saved key. */
+private const val KEYLESS_EXTRACT_VIA = "Tavily Extract (keyless)"
+
 class WebFetchTool(
     private val client: OkHttpClient,
     /** Turn-scoped page-read allowance; null in Code and Auto. */
@@ -255,6 +258,13 @@ class WebFetchTool(
      * pinning run the same either way.
      */
     dnsResolver: okhttp3.Dns? = null,
+    /**
+     * Whether the keyless Tavily extract fallback may run when the direct
+     * page fails and no Tavily key is saved. Wired to the keyless search
+     * toggle, so turning keyless providers off also stops the URL being
+     * sent to Tavily without a key.
+     */
+    private val keylessExtractEnabled: () -> Boolean = { true },
 ) : Tool {
     private val dnsResolver: okhttp3.Dns = dnsResolver ?: client.dns
     override val name = "web_fetch"
@@ -277,12 +287,15 @@ class WebFetchTool(
     override fun grantKeyFor(args: JsonObject): String = NetCallPolicy.exactCallGrantKey(name, args)
 
     internal fun forBudget(budget: SearchSourceBudget?): WebFetchTool =
-        WebFetchTool(client, budget, searchApi, refreshApi, renderedReader, dnsResolver)
+        WebFetchTool(client, budget, searchApi, refreshApi, renderedReader, dnsResolver, keylessExtractEnabled)
 
     /**
      * A page's full readable text for web_search's parallel reads, or null when
      * it is blocked, JavaScript-only, or not text. Never opens the browser: a
      * search must not wait on rendering, and the model can still ask for it.
+     * Keyless extraction is likewise left to an explicit web_fetch: these
+     * speculative parallel reads must not spend the shared keyless budget
+     * (or queue behind its cooldown spacing) on pages nobody asked for.
      */
     internal suspend fun readText(url: String): String? = withContext(Dispatchers.IO) {
         if (url.toHttpUrlOrNull() == null) return@withContext null
@@ -290,7 +303,7 @@ class WebFetchTool(
             put("url", kotlinx.serialization.json.JsonPrimitive(url))
             put("max_chars", kotlinx.serialization.json.JsonPrimitive(1000))
         }
-        val result = try { ResearchHttp.page(url) { readPage(url, args) } }
+        val result = try { ResearchHttp.page(url) { readPage(url, args, allowKeylessExtract = false) } }
             catch (ce: kotlinx.coroutines.CancellationException) { throw ce }
             catch (_: Exception) { return@withContext null }
         if (!result.ok || result.research?.pageRead != true) return@withContext null
@@ -337,7 +350,7 @@ class WebFetchTool(
         }
     }
 
-    private suspend fun readPage(url: String, args: JsonObject): ToolResult {
+    private suspend fun readPage(url: String, args: JsonObject, allowKeylessExtract: Boolean = true): ToolResult {
         val offset = (args["offset"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0).coerceAtLeast(0)
         val maxChars = (args["max_chars"]?.jsonPrimitive?.content?.toIntOrNull() ?: 20000).coerceIn(1000, 60000)
         val find = args["find"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
@@ -377,54 +390,99 @@ class WebFetchTool(
                 extractionNote = "\n[note: ${SecretRedactor.redact(e.message ?: "Configured extraction service unavailable")}; trying the original page directly]"
             }
         }
-        val page = ResearchHttp.read(fetchClient, Request.Builder().url(url)
-            .header("User-Agent", BROWSER_USER_AGENT + " AndroidHarness/research")
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.7")
-            .header("Accept-Language", languageHeader(java.util.Locale.getDefault().language)).build()) { response ->
-            val body = response.body
-            val media = body?.contentType()
-            val bytes = body?.byteStream()?.use { input ->
-                val out = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(8192)
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    val maxBytes = if (media?.subtype?.equals("pdf", true) == true) 16 * 1024 * 1024 else 4 * 1024 * 1024
-                    if (out.size() + count > maxBytes) throw ToolFailure("Page exceeds the supported read size; use a smaller source.")
-                    out.write(buffer, 0, count)
+        val page = try {
+            ResearchHttp.read(fetchClient, Request.Builder().url(url)
+                .header("User-Agent", BROWSER_USER_AGENT + " AndroidHarness/research")
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.7")
+                .header("Accept-Language", languageHeader(java.util.Locale.getDefault().language)).build()) { response ->
+                val body = response.body
+                val media = body?.contentType()
+                val bytes = body?.byteStream()?.use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        val maxBytes = if (media?.subtype?.equals("pdf", true) == true) 16 * 1024 * 1024 else 4 * 1024 * 1024
+                        if (out.size() + count > maxBytes) throw ToolFailure("Page exceeds the supported read size; use a smaller source.")
+                        out.write(buffer, 0, count)
+                    }
+                    out.toByteArray()
+                } ?: ByteArray(0)
+                val mime = media?.let { "${it.type}/${it.subtype}" } ?: "application/octet-stream"
+                if (media?.subtype?.equals("pdf", true) == true || bytes.startsWithAscii("%PDF-")) {
+                    val text = com.androidharness.app.ui.chat.PdfTextExtractor.extract(bytes)?.text
+                        ?: throw ToolFailure("PDF has no extractable text; it was not counted as a page read.")
+                    if (text.isBlank()) throw ToolFailure("PDF contains no readable text.")
+                    ExtractedPage(text, emptyList())
+                } else {
+                    if (HttpBinaryDetector.isBinaryMediaType(media) || media == null && bytes.isNotEmpty() &&
+                        com.androidharness.app.workspace.isBinaryStream(java.io.ByteArrayInputStream(bytes)))
+                        throw ToolFailure("Unsupported binary content: $mime; it was not counted as a page read.")
+                    val raw = bytes.toString(media?.charset() ?: Charsets.UTF_8)
+                    val visible = htmlToText(raw, media?.subtype)
+                    val scan = scanPageImages(raw, response.request.url.toString())
+                    ReadableWebPage.cooldownStatus(visible, scan.title.orEmpty())?.let { code ->
+                        ResearchHttp.policy.cooldown(response.request.url, code)
+                        throw ToolFailure(ReadableWebPage.problem(visible, scan.title.orEmpty()) ?: "Page access is blocked.")
+                    }
+                    val structured = StructuredPageText.reddit(raw, response.request.url.toString())
+                        ?: StructuredPageText.extract(raw)
+                    val text = structured ?: visible
+                    ReadableWebPage.problem(text, scan.title.orEmpty())?.let { problem -> throw RenderedPageRequired(problem) }
+                    if (structured == null && looksJavascriptOnly(raw, text)) throw RenderedPageRequired("This page requires JavaScript and was not counted as read. Use browser_read with this URL, or an accessible alternative.")
+                    ExtractedPage(text, scan.images.map { image -> PageImage(image.alt ?: scan.title ?: response.request.url.host,
+                        image.url, response.request.url.toString(), response.request.url.host) })
                 }
-                out.toByteArray()
-            } ?: ByteArray(0)
-            val mime = media?.let { "${it.type}/${it.subtype}" } ?: "application/octet-stream"
-            if (media?.subtype?.equals("pdf", true) == true || bytes.startsWithAscii("%PDF-")) {
-                val text = com.androidharness.app.ui.chat.PdfTextExtractor.extract(bytes)?.text
-                    ?: throw ToolFailure("PDF has no extractable text; it was not counted as a page read.")
-                if (text.isBlank()) throw ToolFailure("PDF contains no readable text.")
-                ExtractedPage(text, emptyList())
-            } else {
-                if (HttpBinaryDetector.isBinaryMediaType(media) || media == null && bytes.isNotEmpty() &&
-                    com.androidharness.app.workspace.isBinaryStream(java.io.ByteArrayInputStream(bytes)))
-                    throw ToolFailure("Unsupported binary content: $mime; it was not counted as a page read.")
-                val raw = bytes.toString(media?.charset() ?: Charsets.UTF_8)
-                val visible = htmlToText(raw, media?.subtype)
-                val scan = scanPageImages(raw, response.request.url.toString())
-                ReadableWebPage.cooldownStatus(visible, scan.title.orEmpty())?.let { code ->
-                    ResearchHttp.policy.cooldown(response.request.url, code)
-                    throw ToolFailure(ReadableWebPage.problem(visible, scan.title.orEmpty()) ?: "Page access is blocked.")
-                }
-                val structured = StructuredPageText.reddit(raw, response.request.url.toString())
-                    ?: StructuredPageText.extract(raw)
-                val text = structured ?: visible
-                ReadableWebPage.problem(text, scan.title.orEmpty())?.let { problem -> throw RenderedPageRequired(problem) }
-                if (structured == null && looksJavascriptOnly(raw, text)) throw RenderedPageRequired("This page requires JavaScript and was not counted as read. Use browser_read with this URL, or an accessible alternative.")
-                ExtractedPage(text, scan.images.map { image -> PageImage(image.alt ?: scan.title ?: response.request.url.host,
-                    image.url, response.request.url.toString(), response.request.url.host) })
+            }
+        } catch (ce: kotlinx.coroutines.CancellationException) { throw ce }
+        catch (e: Exception) {
+            // No saved Tavily key: keyless extraction is the fallback for a
+            // direct page that failed, was blocked, or came back as a
+            // JavaScript shell — tried before the heavier browser render,
+            // which still runs if extraction also fails. A saved key is
+            // preferred and exclusive: keyed extraction already ran above,
+            // and its failure must not silently switch to the anonymous
+            // budget (the same rule as exhausted search credits).
+            if (api != null || !allowKeylessExtract || !keylessExtractEnabled() ||
+                !TavilyPageReader.publicUrl(url) || !keylessExtractEligible(e)) throw e
+            try {
+                val extracted = TavilyPageReader.extractKeyless(fetchClient, url, includeImages)
+                WebResultCache.putPage(url, extracted.text, KEYLESS_EXTRACT_VIA)
+                if (includeImages) WebResultCache.putPageImages(url, extracted.images)
+                return success(url, extracted.text, extracted.images, KEYLESS_EXTRACT_VIA,
+                    offset, maxChars, find, includeImages)
+            } catch (ce: kotlinx.coroutines.CancellationException) { throw ce }
+            catch (extractFailure: Exception) {
+                val note = "Tavily keyless extract also failed: " +
+                    SecretRedactor.redact(extractFailure.message ?: "extraction unavailable")
+                // Keep the original failure first and verbatim: its status,
+                // cooldown and guidance are what the model must act on. A
+                // JavaScript shell keeps its type so the browser fallback
+                // in fetch() still runs, with the note attached.
+                if (e is RenderedPageRequired) throw RenderedPageRequired(e.message + " [" + note + "]")
+                throw ToolFailure((e.message ?: "Direct fetch failed.") + " [" + note + "]")
             }
         }
         WebResultCache.putPage(url, page.text)
         WebResultCache.putPageImages(url, page.images)
         return success(url, page.text, page.images, "direct page", offset, maxChars, find, includeImages)
             .let { it.copy(output = it.output + extractionNote) }
+    }
+
+    /**
+     * Direct failures keyless extraction can plausibly rescue: blocked or
+     * rate-limited sites (extraction reads from elsewhere), JavaScript
+     * shells, access-check pages, oversized or unextractable PDFs, and
+     * network errors. A gone page (404/410) and binary content cannot be
+     * rescued and must not spend the shared keyless budget.
+     */
+    private fun keylessExtractEligible(e: Exception): Boolean = when {
+        e is RenderedPageRequired -> true
+        e is ResearchHttpFailure -> e.status !in setOf(404, 410)
+        e is ToolFailure -> !e.message.orEmpty().startsWith("Unsupported binary content")
+        e is java.io.IOException -> true
+        else -> false
     }
 
     private fun success(url: String, text: String, images: List<PageImage>, via: String,

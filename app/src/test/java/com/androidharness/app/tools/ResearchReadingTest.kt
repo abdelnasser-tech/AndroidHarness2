@@ -54,7 +54,13 @@ class ResearchReadingTest {
 
     @Test fun serverCooldownIsSharedAcrossPagesAndDoesNotCountFailures() = runBlocking {
         val requests = AtomicInteger()
-        val client = client { requests.incrementAndGet(); response(it, "Too many requests", 429, "120") }
+        // Only direct page requests count here: keyless extraction is tried
+        // once after the first denial and also cannot read the page.
+        val client = client { request ->
+            if (request.url.host == "api.tavily.com")
+                response(request, """{"results":[],"failed_results":[{"url":"x","error":"could not fetch"}]}""")
+            else { requests.incrementAndGet(); response(request, "Too many requests", 429, "120") }
+        }
         val url = url()
         val budget = SearchSourceBudget(100, 40, 8)
         val reader = WebFetchTool(client, budget, dnsResolver = fakePublicDns)

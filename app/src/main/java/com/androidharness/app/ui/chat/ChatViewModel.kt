@@ -96,6 +96,23 @@ data class UsageStats(
      */
     val costCachedTokens: Long get() = if (reportedInput != null) reportedCached else totalCached
     val costCacheWriteTokens: Long get() = if (reportedInput != null) reportedCacheWrite else totalCacheWrite
+
+    /**
+     * Input with no valid reported cache split. Zero for legacy
+     * sessions (no usage_events; session totals are the only record).
+     * Aggregate cost must treat this share as unknown, not uncached.
+     */
+    val unreportedInputTokens: Long
+        get() = reportedInput?.let { (totalInput - it).coerceAtLeast(0) } ?: 0
+
+    /**
+     * Fresh (uncached, non-write) input over reported rows only:
+     * unreported input is neither fresh nor cached, so subtracting
+     * the reported split from total input invented fresh tokens.
+     */
+    val freshInputTokens: Long
+        get() = ((reportedInput ?: totalInput) - costCachedTokens - costCacheWriteTokens)
+            .coerceAtLeast(0)
 }
 
 sealed interface NavEvent {

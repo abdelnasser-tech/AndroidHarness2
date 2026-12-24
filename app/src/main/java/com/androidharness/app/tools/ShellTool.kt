@@ -34,6 +34,7 @@ class ShellTool(
         "progress is hang-killed well before its timeout. " +
         "pipefail is on where the shell supports it, so a pipeline fails if any stage fails; set +o pipefail opts out. " +
         "Exit 141 (SIGPIPE) with captured stdout from a truncating pipe consumer (head, grep -m) is reported as success with truncated output, not a failure. " +
+        "A final grep/rg stage finding no matches (exit 1, or exit 2 with no grep error on stderr) is likewise informational success, not a failure of earlier output; no need to append || true for that. " +
         "Never run bare dumpsys or dumpsys | head: full dumpsys took 48.9s on device. Scope it: dumpsys package <pkg>, dumpsys activity activities, dumpsys window windows, or dumpsys <service> with a grep -m limit."
     override val parametersSchema = Schema.obj(
         mapOf(
@@ -133,8 +134,17 @@ class ShellTool(
             val sigpipeTruncated = shellSigpipeTruncated(
                 rawCommand, res.exitCode, res.rawOutput, res.timedOut)
             if (sigpipeTruncated) sb.append(shellSigpipeNote(rawCommand)).append('\n')
+            // A final grep/rg matching nothing is informational, not a
+            // failure of the compound command before it (device: raw
+            // "exit code: 2" after fine output). The exit code line
+            // stays truthful; only ok and the plain note change.
+            val noMatch = shellExitNoMatchInformational(
+                rawCommand, res.exitCode, res.rawStderr, res.timedOut)
             sb.append("exit code: ").append(if (res.timedOut) "killed (timeout)" else if (hasSymlinkError && res.exitCode == 0) 1 else res.exitCode).append('\n')
-            if (!res.timedOut && !sigpipeTruncated) exitCodeExplanation(res.exitCode)?.let { sb.append(it).append('\n') }
+            if (!res.timedOut && !sigpipeTruncated) {
+                exitCodeExplanation(res.exitCode, rawCommand, res.rawStderr)
+                    ?.let { sb.append(it).append('\n') }
+            }
             val out = res.rawOutput.trimEnd()
             val err = res.rawStderr.trimEnd()
             // Capture itself is capped per stream (head+tail, middle
@@ -151,7 +161,7 @@ class ShellTool(
             if (err.isNotEmpty()) sb.append("stderr (JSON string): ").append(kotlinx.serialization.json.JsonPrimitive(err.truncated(errCaptured))).append('\n')
             if (out.isEmpty() && err.isEmpty()) sb.append("(no output)")
             ToolResult(
-                ok = !res.timedOut && (res.exitCode == 0 || sigpipeTruncated) && !hasSymlinkError,
+                ok = !res.timedOut && (res.exitCode == 0 || sigpipeTruncated || noMatch) && !hasSymlinkError,
                 output = sb.toString().trimEnd(),
             )
         }

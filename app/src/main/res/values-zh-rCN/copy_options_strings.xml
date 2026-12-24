@@ -23,6 +23,8 @@
     <string name="copy_thoughts_activity_tools">思考 + 活动 + 工具</string>
     <string name="copy_user_assistant">用户 + 助手</string>
     <string name="copy_this_message">这条消息</string>
+    <string name="copy_only_fails">仅失败项</string>
+    <string name="copy_no_fails">本回合没有失败项</string>
     <string name="copy_format_plain">纯文本</string>
     <string name="copy_format_markdown">Markdown</string>
     <string name="copy_format_xml">XML</string>

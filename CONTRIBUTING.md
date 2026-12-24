@@ -99,7 +99,10 @@ integrator steps to activate are exactly:
    both app lockfiles and in `gradle/verification-metadata.xml`, and
    feature-delivery must be in the play lockfile only).
 2. Download the `dependency-pins-<commit-sha>` artifact for that
-   exact commit (never an older run's artifact); review the diff as above,
+   exact commit (never an older run's artifact, and never a
+   `dependency-pins-failed-<commit-sha>` diagnostics artifact from a
+   red run — that one exists only so a failed generation/check step
+   is inspectable); review the diff as above,
    especially the JitPack libsu entries. Never hand-edit the files.
 3. Commit all four files together, in one commit, with no other
    dependency change. Check `git status` shows exactly those four
@@ -114,7 +117,10 @@ integrator steps to activate are exactly:
    release workflow (assembleUnsignedRelease) must pass with the pins
    committed, and dispatch **Device smoke tests (emulator)** once —
    it is the only workflow resolving the androidTest graph, so it is
-   the only proof those checksums landed. A missing-lock-state or checksum failure means the
+   the only proof those checksums landed. No workflow assembles the
+   play distribution, so the play lockfile is exercised only by the
+   pins workflow's own play steps; treat a play build as unproven
+   until one actually runs with the pins committed. A missing-lock-state or checksum failure means the
    generation did not cover a configuration CI resolves — regenerate
    with that task added to the workflow, do not weaken the pins.
 5. From then on, regenerate and commit the pins with every version

@@ -77,6 +77,9 @@ internal class ResearchRequestPolicy(
         }
     }
 
+    /** Test isolation only: the shared policy's cooldowns must not leak between fixtures. */
+    internal fun clearForTest() { hosts.clear() }
+
     fun cooldown(url: HttpUrl, status: Int, retryAfter: String? = null, identity: String = ""): Long {
         val default = when (status) { 401, 402, 432, 433 -> 300000L; 429 -> 30000L; 403 -> 60000L; else -> 1000L }
         val millis = retryAfterMillis(retryAfter, wallClock()) ?: default

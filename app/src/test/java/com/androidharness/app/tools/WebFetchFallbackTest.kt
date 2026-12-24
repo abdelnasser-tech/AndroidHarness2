@@ -50,10 +50,21 @@ class WebFetchFallbackTest {
     @Test fun deniedAndRateLimitedSitesNeverTriggerAutomaticBrowserRetries(): Unit = runBlocking {
         for (code in listOf(401, 403, 429)) {
             var rendered = false
+            var extractCalls = 0
             val budget = SearchSourceBudget(20, 5, 1)
-            val result = WebFetchTool(client("Blocked", code), budget, renderedReader = { rendered = true; error("Must not render") }, dnsResolver = fakePublicDns)
+            // The direct site denies the read; keyless extraction is tried
+            // once and also cannot read it. Neither may trigger the browser.
+            val denied = OkHttpClient.Builder().addInterceptor { chain ->
+                if (chain.request().url.host == "api.tavily.com") {
+                    extractCalls++
+                    response(chain.request(), """{"results":[],"failed_results":[{"url":"x","error":"could not fetch"}]}""")
+                } else response(chain.request(), "Blocked", code)
+            }.build()
+            val result = WebFetchTool(denied, budget, renderedReader = { rendered = true; error("Must not render") }, dnsResolver = fakePublicDns)
                 .execute(buildJsonObject { put("url", url()) }, ctx)
-            assertFalse(result.ok); assertFalse(rendered); assertEquals(0, budget.pagesRead)
+            assertFalse(result.output, result.ok); assertFalse(rendered); assertEquals(0, budget.pagesRead)
+            assertEquals(1, extractCalls)
+            assertTrue(result.output, result.output.contains("Tavily keyless extract also failed"))
         }
     }
 

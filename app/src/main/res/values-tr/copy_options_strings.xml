@@ -23,6 +23,8 @@
     <string name="copy_thoughts_activity_tools">Düşünceler + etkinlik + araçlar</string>
     <string name="copy_user_assistant">Kullanıcı + asistan</string>
     <string name="copy_this_message">Bu mesaj</string>
+    <string name="copy_only_fails">Yalnızca hatalar</string>
+    <string name="copy_no_fails">Bu turda hata yok</string>
     <string name="copy_format_plain">Düz metin</string>
     <string name="copy_format_markdown">Markdown</string>
     <string name="copy_format_xml">XML</string>

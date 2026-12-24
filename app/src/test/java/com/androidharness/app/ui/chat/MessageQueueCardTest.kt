@@ -2,6 +2,7 @@ package com.androidharness.app.ui.chat
 
 import com.androidharness.app.agent.QueuedPrompt
 import com.androidharness.app.data.SteeringMode
+import com.androidharness.app.ui.chat.components.queueBadgeHitGeometry
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -96,6 +97,58 @@ class MessageQueueCardTest {
             "if (enabled) stateDescription = menuHint else sendBlockedReason?.let { stateDescription = it }"))
         // Menu survives rotation like the queue card dialogs.
         assertTrue(composer.contains("var menuOpen by rememberSaveable"))
+    }
+
+    @Test fun `chevron badge hit box is 48dp and keeps the send centre`() {
+        // Phone (44), desktop-input (36) and desktop (52) send sizes.
+        for (send in listOf(36, 44, 52)) {
+            val badge = queueBadgeHitGeometry(send)
+            assertTrue(badge.hitSizeDp >= 48)
+            // Painted badge unchanged and fully inside the hit box.
+            assertEquals(if (send < 40) 18 else 22, badge.visualSizeDp)
+            val visualLeft = badge.hitLeftDp + badge.visualInsetDp
+            val visualBottom = badge.hitTopDp + badge.hitSizeDp - badge.visualInsetDp
+            assertEquals(send - badge.visualSizeDp + 3, visualLeft)
+            assertEquals(badge.visualSizeDp - 3, visualBottom)
+            // The send centre stays a queue tap, not a menu tap, and the
+            // hit box never reaches the stop / ask-aside slots to the start.
+            assertTrue(send / 2 < badge.hitLeftDp)
+            assertTrue(badge.hitLeftDp > 0)
+            // Offset is what align(TopEnd) plus this offset must land on.
+            assertEquals(badge.hitLeftDp, send - badge.hitSizeDp + badge.offsetXDp)
+            assertEquals(badge.hitTopDp, badge.offsetYDp)
+        }
+    }
+
+    @Test fun `per item actions name their position only when queued together`() {
+        assertEquals("Edit queued message",
+            queueItemActionLabel("Edit queued message", index = 0, count = 1))
+        assertEquals("Edit queued message, 1 / 3",
+            queueItemActionLabel("Edit queued message", index = 0, count = 3))
+        assertEquals("Remove queued message, 3 / 3",
+            queueItemActionLabel("Remove queued message", index = 2, count = 3))
+    }
+
+    @Test fun `badge and queue controls keep 48dp targets and spoken labels`() {
+        val composer = source(
+            "src/main/java/com/androidharness/app/ui/chat/components/MessageComposer.kt")
+        // 48dp hit box overflows a layout pinned to the send size, with no
+        // clip shrinking it back to the painted circle.
+        assertTrue(composer.contains("requiredSize(badge.hitSizeDp.dp)"))
+        assertTrue(composer.contains("Box(Modifier.size(size)) {"))
+        assertFalse(composer.contains(".size(badgeSize + 6.dp)"))
+        // Badge speaks a blocked reason / open menu, like the send does.
+        assertTrue(composer.contains("else if (menuOpen) stateDescription ="))
+        // Expanded editor names the busy timing like the main queue button.
+        assertTrue(composer.contains("defaultSteering = defaultSteering,"))
+        val card = source("src/main/java/com/androidharness/app/ui/chat/TaskControls.kt")
+        // Header says what the tap does; per-item actions carry position.
+        assertTrue(card.contains("if (expanded) R.string.ui_collapse else R.string.ui_expand"))
+        assertTrue(card.countOccurrences("queueItemActionLabel(") >= 6)
+        assertTrue(card.contains("Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)"))
+        // Queue card still stays mounted under the suggestion menus.
+        val screen = source("src/main/java/com/androidharness/app/ui/chat/ChatScreen.kt")
+        assertFalse(screen.contains("if (!suggestionsOpen) MessageQueueCard("))
     }
 
     private fun String.countOccurrences(needle: String): Int =

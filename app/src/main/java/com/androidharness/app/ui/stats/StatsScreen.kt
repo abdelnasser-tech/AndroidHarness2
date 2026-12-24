@@ -69,7 +69,11 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
         cachedTokens = row.reportedCachedTokens, cacheWriteTokens = row.reportedCacheWriteTokens,
         peakInputTokens = row.peakInputTokens, peakOutputTokens = row.peakOutputTokens,
         peakCachedTokens = row.peakCachedTokens, peakCacheWriteTokens = row.peakCacheWriteTokens,
-        providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(row.providerName)) }
+        // Rows store the provider display name, not its endpoint, and
+        // this screen has no configured-provider list to resolve it
+        // against; unknown provider, never a name parsed as a URL.
+        providerKey = null,
+        unreportedInputTokens = (row.inputTokens - row.reportedInputTokens).coerceAtLeast(0)) }
     val knownPrices = models.mapNotNull { it.second }
     val cost = knownPrices.takeIf { it.isNotEmpty() }?.sum()
     val code = view.code

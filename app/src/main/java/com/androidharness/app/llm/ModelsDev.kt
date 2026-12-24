@@ -189,6 +189,19 @@ object ModelsDev {
     }
 
     /**
+     * Catalog key for a usage row's stored provider *display name*.
+     * Rows persist cfg.name, never the endpoint, so feeding the name
+     * to [providerKeyFor] (which parses it as a URL) always returned
+     * null and aggregate pricing silently borrowed the first charged
+     * catalog listing instead of the serving provider's. Resolve only
+     * an unambiguous exact name match among configured providers; a
+     * renamed, deleted, or duplicated provider stays unknown.
+     */
+    fun providerKeyForDisplayName(name: String, providers: List<ProviderConfig>): String? =
+        providers.filter { it.name == name }.singleOrNull()
+            ?.let { providerKeyFor(it.baseUrl) }
+
+    /**
      * The app's protocol for a catalog provider's SDK hint. Only protocols the
      * app actually speaks are returned; the rest (bedrock/azure/vertex-style
      * auth) stay off the add-provider list.

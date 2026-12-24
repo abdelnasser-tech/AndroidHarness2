@@ -143,6 +143,14 @@ object ModelPrices {
      * model has none (or cached/write tokens occurred at an unpublished
      * cache rate). [perRequestInputTokens] sizes one request for tiered
      * rates; leave null for aggregated totals.
+     *
+     * [unreportedInputTokens] is input whose cache split the provider
+     * never reported (or reported impossibly). Pricing it as uncached
+     * invented a miss: the turn footer and cost dashboard already call
+     * such a row's cost unknown, while session/stats aggregates fed
+     * total input with reported-only cached counts and silently billed
+     * the unreported share at full price. Unknown split, unknown cost
+     * -- unless every rate that could apply is provably zero.
      */
     fun estimate(
         model: String,
@@ -152,8 +160,11 @@ object ModelPrices {
         cacheWriteTokens: Long = 0,
         providerKey: String? = null,
         perRequestInputTokens: Long? = null,
+        unreportedInputTokens: Long = 0,
     ): Double? {
         val cost = costFor(model, providerKey, perRequestInputTokens ?: 0) ?: return null
+        if (unreportedInputTokens > 0 &&
+            !(cost.input == 0.0 && cost.cacheReadKnown && cost.cacheWriteKnown)) return null
         // Clamp the split to the prompt that was actually billed, like
         // the cache footer's per-row math: legacy/bogus totals with
         // cached > input must not charge for tokens never sent.
@@ -187,10 +198,13 @@ object ModelPrices {
         cacheWriteTokens: Long = 0,
         providerKey: String? = null,
         atMillis: Long,
+        cacheReported: Boolean = true,
     ): Double? {
         // One request just happened: its input sizes any tiered rate.
+        // An unreported cache split is unknown, not a proven miss.
         val base = estimate(model, totalInputTokens, outputTokens, cachedTokens, cacheWriteTokens, providerKey,
-            perRequestInputTokens = totalInputTokens)
+            perRequestInputTokens = totalInputTokens,
+            unreportedInputTokens = if (cacheReported) 0 else totalInputTokens.coerceAtLeast(0))
             ?: return null
         return if (isDeepSeek(model) && deepSeekOffPeak(atMillis)) base * 0.5 else base
     }
@@ -211,8 +225,10 @@ object ModelPrices {
         peakCachedTokens: Long = 0,
         peakCacheWriteTokens: Long = 0,
         providerKey: String? = null,
+        unreportedInputTokens: Long = 0,
     ): Double? {
-        val base = estimate(model, totalInputTokens, outputTokens, cachedTokens, cacheWriteTokens, providerKey)
+        val base = estimate(model, totalInputTokens, outputTokens, cachedTokens, cacheWriteTokens, providerKey,
+            unreportedInputTokens = unreportedInputTokens)
             ?: return null
         if (!isDeepSeek(model)) return base
         val offInput = (totalInputTokens - peakInputTokens).coerceAtLeast(0)
