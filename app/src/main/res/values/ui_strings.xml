@@ -436,6 +436,7 @@
     <string name="ui_cache_hit">"Cache hit"</string>
     <string name="ui_cache_missed">"Cache missed"</string>
     <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_drop_last_tool_result">"Drop last tool result"</string>
     <string name="ui_last_completed">" · last completed"</string>
     <string name="ui_hide_cache_details">"Hide cache details"</string>
     <string name="ui_show_cache_details">"Show cache details"</string>
@@ -1667,6 +1668,9 @@
     <string name="local_gpu_cancelled">Download cancelled. CPU inference is still available.</string>
     <string name="local_gpu_download_unsupported">GPU support is unavailable for this app architecture.</string>
     <string name="local_gpu_download_failed">GPU support could not be installed. CPU inference is still available.</string>
+    <string name="local_gpu_not_published">The GPU package for this build has not been published yet (HTTP %1$d), so there is nothing to download. Local models still run on CPU. Check again after an app update.</string>
+    <string name="local_gpu_check_again">Check again</string>
+    <string name="local_gpu_download_http_failed">GPU download failed (HTTP %1$d). Local models still run on CPU.</string>
     <string name="local_gpu_download_progress">%1$s of %2$s · %3$d%%</string>
     <string name="local_gpu_continue">Continue with Google Play</string>
     <string name="local_gpu_download_action">Download GPU support</string>

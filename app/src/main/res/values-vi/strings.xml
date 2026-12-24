@@ -1580,4 +1580,7 @@
     <string name="pm_update_pushed">đã đẩy lên %1$s</string>
     <string name="chat_compact_chat">Nén cuộc trò chuyện</string>
     <string name="chat_policy_resend_blocked">Lịch sử này đã bị lọc theo chính sách nội dung của nhà cung cấp nên không được gửi lại nguyên trạng: vi phạm lặp lại có thể hạn chế khóa API. Hãy nén cuộc trò chuyện hoặc đổi mô hình/nhà cung cấp trước.</string>
+    <string name="chat_policy_append_title">Tin nhắn chưa được gửi</string>
+    <string name="chat_policy_append_blocked">Lịch sử cuộc trò chuyện này đã bị lọc theo chính sách nội dung của nhà cung cấp. Gửi tin nhắn mới hoặc đã chỉnh sửa sẽ gửi lại lịch sử đó tới cùng một mô hình, và vi phạm lặp lại có thể hạn chế khóa API. Bản nháp của bạn được giữ lại. Hãy nén cuộc trò chuyện hoặc đổi mô hình/nhà cung cấp rồi gửi lại.</string>
+    <string name="chat_policy_switch_model">Đổi mô hình</string>
 </resources>

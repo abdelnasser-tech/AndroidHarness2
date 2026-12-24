@@ -88,9 +88,11 @@ class GeminiProvider(
 
                 chunk["error"]?.jsonObjectOrAbsent()?.get("message")?.jsonPrimitive?.contentOrNull
                     ?.let {
-                        sawError = true
-                        emit(StreamEvent.Failure(it, code = providerErrorStatus(chunk["error"]?.jsonObjectOrAbsent()),
+                        // One failure only; trailing chunks (usage aside,
+                        // handled below) must not revive the stream.
+                        if (!sawError) emit(StreamEvent.Failure(it, code = providerErrorStatus(chunk["error"]?.jsonObjectOrAbsent()),
                             errorCode = providerErrorCode(chunk["error"]?.jsonObjectOrAbsent())))
+                        sawError = true
                         return@collect
                     }
 
@@ -112,6 +114,11 @@ class GeminiProvider(
                     cachedTokens = usage["cachedContentTokenCount"]?.jsonPrimitive?.intOrNull ?: cachedTokens
                 }
 
+                // After an in-band error the attempt is over: usage above
+                // still counts for cost, but no text/tool parts may follow
+                // the Failure (they would execute or be nudged into a
+                // resend of a failed payload).
+                if (sawError) return@collect
                 val candidate = chunk["candidates"]?.jsonArrayOrAbsent()?.firstOrNull()?.jsonObjectOrAbsent()
                 // Sits on the candidate, a sibling of content, read it before
                 // the parts extraction below, which may come up empty.
@@ -154,15 +161,16 @@ class GeminiProvider(
                 emit(StreamEvent.Usage(inputTokens, outputTokens + (thoughtTokens ?: 0), cachedTokens,
                     cacheReported = cacheReported, reasoningTokens = thoughtTokens))
             }
-            // finishReason=SAFETY / promptFeedback.blockReason is a
-            // policy verdict on this exact history: terminal failure,
-            // no Done (a Done would let the engine nudge and resend
-            // it), no native state to replay. Usage above still
-            // surfaces for cost accounting.
+            // finishReason=SAFETY/RECITATION / promptFeedback.blockReason
+            // is a policy verdict on this exact history: terminal
+            // failure, no Done (a Done would let the engine nudge and
+            // resend it), no native state to replay. Usage above still
+            // surfaces for cost accounting. An in-band error chunk is
+            // likewise final: never Done/ResponseState after a Failure.
             val safety = PolicyBlock.geminiSafetyFailure(finishReason, blockReason, blockReasonMessage)
             if (safety != null) {
                 if (!sawError) emit(safety)
-            } else {
+            } else if (!sawError) {
                 if (nativeParts.isNotEmpty()) emit(StreamEvent.ResponseState(
                     com.androidharness.app.core.ProviderMessageState.of(config, "gemini", nativeParts)))
                 emit(StreamEvent.Done(finishReason))

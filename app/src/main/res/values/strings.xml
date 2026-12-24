@@ -1132,6 +1132,9 @@
     <string name="chat_retry_model_unavailable">That model is no longer available. Pick another one.</string>
     <string name="chat_compact_chat">Compact chat</string>
     <string name="chat_policy_resend_blocked">This history was filtered under the provider\'s content policy, so it was not resent unchanged: repeated violations can restrict the API key. Compact the chat or switch model/provider first.</string>
+    <string name="chat_policy_append_title">Message not sent</string>
+    <string name="chat_policy_append_blocked">This chat\'s history was filtered under the provider\'s content policy. Sending a new or edited message would resend that history to the same model, and repeated violations can restrict the API key. Your draft is kept. Compact the chat or switch model/provider, then send again.</string>
+    <string name="chat_policy_switch_model">Switch model</string>
     <string name="chat_thinking_estimated_tokens">~%1$d tokens</string>
     <string name="chat_thinking_tokens_compact">%1$s tokens</string>
     <string name="chat_memories_used">Memory used · %1$d</string>

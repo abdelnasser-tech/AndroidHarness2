@@ -435,7 +435,8 @@
     <string name="ui_changes_are_saved_immediately">"Änderungen werden sofort gespeichert."</string>
     <string name="ui_cache_hit">"Cache-Treffer"</string>
     <string name="ui_cache_missed">"Cache verfehlt"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"Teilweiser Cache-Treffer"</string>
+    <string name="ui_drop_last_tool_result">"Letztes Werkzeugergebnis entfernen"</string>
     <string name="ui_last_completed">" · zuletzt abgeschlossen"</string>
     <string name="ui_hide_cache_details">"Cache-Details ausblenden"</string>
     <string name="ui_show_cache_details">"Cache-Details anzeigen"</string>
@@ -1664,6 +1665,9 @@
     <string name="local_gpu_cancelled">Download abgebrochen. CPU-Inferenz ist weiterhin verfügbar.</string>
     <string name="local_gpu_download_unsupported">GPU-Unterstützung ist für diese App-Architektur nicht verfügbar.</string>
     <string name="local_gpu_download_failed">GPU-Unterstützung konnte nicht installiert werden. CPU-Inferenz ist weiterhin verfügbar.</string>
+    <string name="local_gpu_not_published">Das GPU-Paket für diese Version wurde noch nicht veröffentlicht (HTTP %1$d), es gibt also nichts herunterzuladen. Lokale Modelle laufen weiterhin auf der CPU. Prüfe nach einem App-Update erneut.</string>
+    <string name="local_gpu_check_again">Erneut prüfen</string>
+    <string name="local_gpu_download_http_failed">GPU-Download fehlgeschlagen (HTTP %1$d). Lokale Modelle laufen weiterhin auf der CPU.</string>
     <string name="local_gpu_download_progress">%1$s von %2$s · %3$d%%</string>
     <string name="local_gpu_continue">Mit Google Play fortfahren</string>
     <string name="local_gpu_download_action">GPU-Unterstützung herunterladen</string>

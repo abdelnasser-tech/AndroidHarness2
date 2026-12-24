@@ -1017,6 +1017,34 @@ private fun ChatScreenContent(
         )
     }
 
+    // A brand-new typed/edited message on a policy-blocked history was
+    // held back: appending it would resend the filtered prompt to the
+    // same model. The draft/edit is kept; compacting or switching
+    // model/provider is the way through.
+    if (state.showPolicyAppendGate) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissPolicyAppendGate,
+            title = { Text(uiContext.getString(R.string.chat_policy_append_title)) },
+            text = { Text(uiContext.getString(R.string.chat_policy_append_blocked)) },
+            confirmButton = {
+                Button(onClick = viewModel::compactFromPolicyGate) {
+                    Text(uiContext.getString(R.string.chat_compact_chat))
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        viewModel.dismissPolicyAppendGate()
+                        activeModelPickerTarget = state.modelSelectionTarget
+                    }) { Text(uiContext.getString(R.string.chat_policy_switch_model)) }
+                    TextButton(onClick = viewModel::dismissPolicyAppendGate) {
+                        Text(uiContext.getString(R.string.settings_action_cancel))
+                    }
+                }
+            },
+        )
+    }
+
     // Message-actions dialog for YOUR messages (ellipsis under the bubble;
     // long-press on the bubble text itself selects text).
     actionsMessage?.let { msg ->
@@ -3039,7 +3067,15 @@ private fun ChatScreenContent(
                     contextRing = com.androidharness.app.ui.chat.components.rememberContextRing(
                         state = state,
                         onOpenLimits = { showContext = true },
-                        onCompact = { viewModel.send("/compact") },
+                        // Chat mode has no /compact slash command: the
+                        // literal text would append as a plain message
+                        // (resending a policy-blocked history as-is).
+                        onCompact = {
+                            when (PausedReason.compactRoute(state.conversation.isChat)) {
+                                PausedReason.CompactRoute.CHAT -> viewModel.compactChat()
+                                PausedReason.CompactRoute.SLASH -> viewModel.send("/compact")
+                            }
+                        },
                     ),
                     permissionControl = if (state.conversation.isChat) null else {
                         {

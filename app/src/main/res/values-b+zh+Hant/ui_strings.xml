@@ -433,7 +433,8 @@
     <string name="ui_changes_are_saved_immediately">"更改會立即儲存。"</string>
     <string name="ui_cache_hit">"快取命中"</string>
     <string name="ui_cache_missed">"未命中快取"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"快取部分命中"</string>
+    <string name="ui_drop_last_tool_result">"移除最後一個工具結果"</string>
     <string name="ui_last_completed">" · 上次完成"</string>
     <string name="ui_hide_cache_details">"隱藏快取詳情"</string>
     <string name="ui_show_cache_details">"顯示快取詳情"</string>
@@ -1662,6 +1663,9 @@
     <string name="local_gpu_cancelled">"下載已取消。CPU 推理仍然可用。"</string>
     <string name="local_gpu_download_unsupported">"此應用架構無法使用 GPU 支援。"</string>
     <string name="local_gpu_download_failed">"無法安裝 GPU 支援。CPU 推理仍然可用。"</string>
+    <string name="local_gpu_not_published">此版本的 GPU 軟體包尚未發布（HTTP %1$d），因此沒有可下載的內容。本機模型仍可在 CPU 上執行。請在應用更新後再檢查。</string>
+    <string name="local_gpu_check_again">再次檢查</string>
+    <string name="local_gpu_download_http_failed">GPU 下載失敗（HTTP %1$d）。本機模型仍可在 CPU 上執行。</string>
     <string name="local_gpu_download_progress">"%1$s / %2$s · %3$d%%"</string>
     <string name="local_gpu_continue">"繼續前往 Google Play"</string>
     <string name="local_gpu_download_action">"下載 GPU 支援"</string>

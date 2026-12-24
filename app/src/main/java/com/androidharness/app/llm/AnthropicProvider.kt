@@ -199,6 +199,7 @@ class AnthropicProvider(
         var stopReason: String? = null
         var stopDetail: String? = null
         var refusalEmitted = false
+        var sawError = false
 
         fun updateUsage(usage: JsonObject?) {
             if (usage == null) return
@@ -332,6 +333,17 @@ class AnthropicProvider(
                 else -> null
             }
         }.collect { event ->
+            if (event is StreamEvent.Failure) sawError = true
+            // An in-band error is final: a trailing message_stop must not
+            // turn the Failure into a Done (engine nudge/resend), and no
+            // text/tool/state after it may surface. Usage still counts.
+            if (sawError && event !is StreamEvent.Failure) {
+                if (event is StreamEvent.Done) {
+                    pendingUsage?.let { emit(it) }
+                    pendingUsage = null
+                }
+                return@collect
+            }
             if (event is StreamEvent.Done) {
                 pendingUsage?.let { emit(it) }
                 pendingUsage = null
@@ -352,7 +364,7 @@ class AnthropicProvider(
         }
         // Some gateways close cleanly without a message_stop event.
         pendingUsage?.let { emit(it) }
-        if (!refusalEmitted) {
+        if (!refusalEmitted && !sawError) {
             PolicyBlock.anthropicRefusalFailure(stopReason, stopDetail)?.let { emit(it) }
         }
     }

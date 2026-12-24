@@ -129,6 +129,47 @@ class StatsDeviceTest {
         }
     }
 
+
+    @Test fun sqlCacheSplitExcludesUnreportedAndInvalidRows() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            // Thursday 02:00 UTC is inside DeepSeek's weekday peak window.
+            val peak = Instant.parse("2026-12-24T02:00:00Z").toEpochMilli()
+            db.dao().insertUsageEvents(listOf(
+                UsageEventEntity(sessionId = "chat", providerName = "P", model = "M",
+                    inputTokens = 1000, outputTokens = 10, cachedTokens = 900,
+                    cacheWriteTokens = 50, createdAt = peak, cacheReported = true),
+                // Unreported: split unknown, stored values must not count.
+                UsageEventEntity(sessionId = "chat", providerName = "P", model = "M",
+                    inputTokens = 9000, outputTokens = 10, cachedTokens = 9000,
+                    createdAt = peak + 1, cacheReported = false),
+                // Reported but impossible split: invalid, excluded too.
+                UsageEventEntity(sessionId = "chat", providerName = "P", model = "M",
+                    inputTokens = 100, outputTokens = 10, cachedTokens = 101,
+                    createdAt = peak + 2, cacheReported = true),
+            ))
+            val row = db.dao().statsUsageBetween(0, Long.MAX_VALUE).first().single()
+            assertEquals(10100L, row.inputTokens)
+            assertEquals(3L, row.requests)
+            assertEquals(1000L, row.reportedInputTokens)
+            assertEquals(900L, row.reportedCachedTokens)
+            assertEquals(50L, row.reportedCacheWriteTokens)
+            assertEquals(10100L, row.peakInputTokens)
+            assertEquals(900L, row.peakCachedTokens)
+            assertEquals(50L, row.peakCacheWriteTokens)
+            val model = db.dao().usageByModelSince(0).first().single()
+            assertEquals(1000L, model.reportedInputTokens)
+            assertEquals(900L, model.reportedCachedTokens)
+            assertEquals(900L, model.peakCachedTokens)
+            val sessionModel = db.dao().usageByModelForSession("chat").first().single()
+            assertEquals(1000L, sessionModel.reportedInputTokens)
+            assertEquals(900L, sessionModel.reportedCachedTokens)
+            val bundle = statsSnapshot(listOf(row)).bundle
+            assertEquals(0.9, bundle.hitRate!!, 0.0001)
+            assertEquals(0.9, bundle.peakHitRate!!, 0.0001)
+        } finally { db.close() }
+    }
+
     private fun find(match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         fun visit(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
             if (match(node)) return node

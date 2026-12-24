@@ -435,7 +435,8 @@
     <string name="ui_changes_are_saved_immediately">"পরিবর্তন অবিলম্বে সংরক্ষিত হয়."</string>
     <string name="ui_cache_hit">"ক্যাশে আঘাত"</string>
     <string name="ui_cache_missed">"ক্যাশে মিস হয়েছে"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"আংশিক ক্যাশে হিট"</string>
+    <string name="ui_drop_last_tool_result">"শেষ টুলের ফলাফল সরান"</string>
     <string name="ui_last_completed">" · সর্বশেষ সম্পন্ন"</string>
     <string name="ui_hide_cache_details">"ক্যাশে বিবরণ লুকান"</string>
     <string name="ui_show_cache_details">"ক্যাশে বিবরণ দেখান"</string>
@@ -1667,6 +1668,9 @@
     <string name="local_gpu_cancelled">"ডাউনলোড বাতিল হয়েছে৷ CPU অনুমান এখনও উপলব্ধ।"</string>
     <string name="local_gpu_download_unsupported">"এই অ্যাপ আর্কিটেকচারের জন্য GPU সমর্থন অনুপলব্ধ৷"</string>
     <string name="local_gpu_download_failed">"GPU সমর্থন ইনস্টল করা যায়নি৷ CPU অনুমান এখনও উপলব্ধ।"</string>
+    <string name="local_gpu_not_published">এই বিল্ডের GPU প্যাকেজ এখনও প্রকাশিত হয়নি (HTTP %1$d), তাই ডাউনলোড করার কিছু নেই। স্থানীয় মডেলগুলি এখনও CPU-তে চলে। অ্যাপ আপডেটের পরে আবার দেখুন।</string>
+    <string name="local_gpu_check_again">আবার দেখুন</string>
+    <string name="local_gpu_download_http_failed">GPU ডাউনলোড ব্যর্থ হয়েছে (HTTP %1$d)। স্থানীয় মডেলগুলি এখনও CPU-তে চলে।</string>
     <string name="local_gpu_download_progress">"%2$s এর %1$s · %3$d%%"</string>
     <string name="local_gpu_continue">"Google প্লে দিয়ে চালিয়ে যান"</string>
     <string name="local_gpu_download_action">"GPU সমর্থন ডাউনলোড করুন"</string>

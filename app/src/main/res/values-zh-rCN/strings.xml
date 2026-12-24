@@ -1613,4 +1613,7 @@
     <string name="pm_update_pushed">已推送 %1$s</string>
     <string name="chat_compact_chat">压缩对话</string>
     <string name="chat_policy_resend_blocked">此记录已按提供商的内容政策过滤，因此未原样重发：重复违规可能限制 API 密钥。请先压缩对话或切换模型/提供商。</string>
+    <string name="chat_policy_append_title">消息未发送</string>
+    <string name="chat_policy_append_blocked">此对话记录已按提供商的内容政策过滤。发送新的或已编辑的消息会将该记录重发给同一个模型，重复违规可能限制 API 密钥。你的草稿已保留。请先压缩对话或切换模型/提供商，然后再发送。</string>
+    <string name="chat_policy_switch_model">切换模型</string>
 </resources>

@@ -25,10 +25,11 @@ class GpuDownloadWorker(context: Context, params: WorkerParameters) : CoroutineW
             active = call
             try {
                 call.execute().use { response ->
-                    check(response.isSuccessful) {
-                        if (response.code == 404) "GPU runtime is not available for AndroidHarness 2 yet: this build's arm64 GPU package has not been published (HTTP 404). Local models still run on CPU."
-                        else "GPU download failed (HTTP ${response.code}). Please retry when this app's GPU package is available."
-                    }
+                    // Exactly one request per attempt. A 404/410 means this
+                    // build's content-addressed package was never published;
+                    // no retry can create it, so fail definitively (never a
+                    // WorkManager retry) and let UI explain the CPU fallback.
+                    if (!response.isSuccessful) throw GpuHttpException(response.code)
                     val body = checkNotNull(response.body)
                     check(body.contentLength() == -1L || body.contentLength() == spec.downloadBytes) { "GPU package size does not match this app version." }
                     val input = object : FilterInputStream(body.byteStream()) {
@@ -60,6 +61,13 @@ class GpuDownloadWorker(context: Context, params: WorkerParameters) : CoroutineW
                 return Result.success()
             } finally { call.cancel(); if (active === call) active = null }
         } catch (e: CancellationException) { throw e }
+        catch (e: GpuHttpException) {
+            return Result.failure(workDataOf(
+                "error" to e.message,
+                "errorKind" to e.failure.name,
+                "httpCode" to e.code,
+            ))
+        }
         catch (e: Exception) { return Result.failure(workDataOf("error" to (e.message ?: "GPU download failed."))) }
         finally { partial?.delete() }
     }
@@ -70,4 +78,18 @@ class GpuDownloadWorker(context: Context, params: WorkerParameters) : CoroutineW
         @Volatile private var active: Call? = null
         fun cancelActive() { active?.cancel() }
     }
+}
+
+/** Plain-English fallback for logs/env_status; the UI localizes by [failure]. */
+internal class GpuHttpException(val code: Int) : Exception(
+    when (GpuDownloadFailure.classifyHttp(code)) {
+        GpuDownloadFailure.NOT_PUBLISHED ->
+            "GPU runtime is not available for AndroidHarness 2 yet: this build's GPU package has not been published (HTTP $code). Local models still run on CPU."
+        GpuDownloadFailure.TRANSIENT_HTTP ->
+            "GPU download failed (HTTP $code). Local models still run on CPU."
+        GpuDownloadFailure.REJECTED_HTTP ->
+            "GPU download was rejected (HTTP $code). Local models still run on CPU."
+    },
+) {
+    val failure: GpuDownloadFailure = GpuDownloadFailure.classifyHttp(code)
 }

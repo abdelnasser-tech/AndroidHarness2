@@ -1593,4 +1593,7 @@
     <string name="pm_update_pushed">فرستاده شد %1$s</string>
     <string name="chat_compact_chat">فشرده‌سازی گفتگو</string>
     <string name="chat_policy_resend_blocked">این سابقه طبق سیاست محتوای ارائه‌دهنده فیلتر شد، بنابراین بدون تغییر دوباره ارسال نشد: تخلف‌های مکرر می‌تواند کلید API را محدود کند. ابتدا گفتگو را فشرده کنید یا مدل/ارائه‌دهنده را عوض کنید.</string>
+    <string name="chat_policy_append_title">پیام ارسال نشد</string>
+    <string name="chat_policy_append_blocked">سابقه این گفتگو طبق سیاست محتوای ارائه‌دهنده فیلتر شده است. ارسال پیام جدید یا ویرایش‌شده آن سابقه را دوباره به همان مدل می‌فرستد و تخلف‌های مکرر می‌تواند کلید API را محدود کند. پیش‌نویس شما حفظ شده است. گفتگو را فشرده کنید یا مدل/ارائه‌دهنده را عوض کنید، سپس دوباره بفرستید.</string>
+    <string name="chat_policy_switch_model">تعویض مدل</string>
 </resources>

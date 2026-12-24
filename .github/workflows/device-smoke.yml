@@ -1,0 +1,150 @@
+name: Device smoke tests (emulator)
+
+# Instrumented smoke tests on an x86_64 emulator. Manual dispatch and
+# nightly only: emulator boot plus the x86_64 native build are far too
+# slow (and too flaky) to gate every pull request, so PR CI cost and
+# signal are unchanged. This exists to catch "the APK no longer
+# installs / the app no longer starts / Room and the file tools broke
+# on a real Android runtime" within a day instead of at the next
+# manual device session.
+#
+# Only the smoke classes named in the test step run. The full
+# androidTest suite (140+ classes, many needing a model, Shizuku, a
+# network, or a human) is deliberately not run here; widening the
+# list is a conscious edit to this file, pinned by
+# DeviceSmokeWorkflowTest.
+
+on:
+  schedule:
+    - cron: "0 4 * * *" # 04:00 UTC nightly, after the 02:00 debug build
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: device-smoke
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    # x86_64 native (llama/Vulkan) compile dominates; the smoke tests
+    # themselves are seconds. 90 matches the worst observed native
+    # build plus emulator boot, with headroom.
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle (caching)
+        uses: gradle/actions/setup-gradle@v6
+
+      # Same toolchain the PR/nightly builds install: the runner image
+      # does not carry the pinned NDK, and AGP refuses to configure
+      # without it.
+      - name: Install pinned NDK
+        run: "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager --install 'ndk;27.2.12479018'"
+
+      - name: Install Vulkan shader compiler
+        run: sudo apt-get update && sudo apt-get install -y glslc
+
+      # GitHub's ubuntu runners expose /dev/kvm but not to the runner
+      # user by default; without this the emulator falls back to full
+      # software emulation and boot alone eats the job timeout.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # API 35 google_apis x86_64: one level below targetSdk 36, the
+      # newest image that is unambiguously published for x86_64, and
+      # google_apis (not default) so Play-services-adjacent code paths
+      # see the same surface as a real phone. No third-party emulator
+      # action: sdkmanager/avdmanager/emulator from the runner SDK are
+      # enough and keep the supply chain to actions already in use.
+      - name: Install emulator and system image
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
+            "emulator" \
+            "platform-tools" \
+            "system-images;android-35;google_apis;x86_64"
+
+      - name: Create and boot emulator
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "no" | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd \
+            --name ah2-smoke \
+            --package "system-images;android-35;google_apis;x86_64" \
+            --device "pixel_6" --force
+          nohup "$SDK/emulator/emulator" -avd ah2-smoke \
+            -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -accel on \
+            > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/emulator.pid"
+          "$SDK/platform-tools/adb" wait-for-device
+          # wait-for-device returns before Android finishes booting;
+          # poll sys.boot_completed with a hard deadline and fail with
+          # the emulator log instead of hanging to the job timeout.
+          deadline=$((SECONDS + 600))
+          until [ "$("$SDK/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
+            if ! kill -0 "$(cat "$RUNNER_TEMP/emulator.pid")" 2>/dev/null; then
+              echo "::error::Emulator process died during boot"
+              tail -n 100 "$RUNNER_TEMP/emulator.log"
+              exit 1
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::Emulator did not finish booting within 600s"
+              tail -n 100 "$RUNNER_TEMP/emulator.log"
+              exit 1
+            fi
+            sleep 5
+          done
+          "$SDK/platform-tools/adb" shell getprop ro.build.version.sdk
+          "$SDK/platform-tools/adb" shell getprop ro.product.cpu.abi
+
+      # -Pah2.ciTestAbi=x86_64 is the one sanctioned ABI swap (see
+      # app/build.gradle.kts): the shipped APK stays arm64-v8a, and
+      # release packaging refuses the property outright. The class
+      # filter is the smoke set: install/start, Room session pruning,
+      # and the file search tools on a real runtime. Nothing here may
+      # need a network, a model, Shizuku, or credentials.
+      - name: Run emulator smoke tests
+        run: >-
+          ./gradlew :app:connectedDebugAndroidTest
+          -Pah2.ciTestAbi=x86_64
+          -Pandroid.testInstrumentationRunnerArguments.class=com.androidharness.app.EmulatorSmokeDeviceTest,com.androidharness.app.data.UntouchedChatPruneDeviceTest,com.androidharness.app.tools.FileSearchCompatibilityDeviceTest
+          --no-daemon --stacktrace
+
+      - name: Upload device test report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: device-smoke-report
+          path: |
+            app/build/reports/androidTests/connected
+            app/build/outputs/androidTest-results/connected
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Stop emulator
+        if: always()
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          "$SDK/platform-tools/adb" emu kill || true
+          if [ -f "$RUNNER_TEMP/emulator.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/emulator.pid")" 2>/dev/null || true
+          fi

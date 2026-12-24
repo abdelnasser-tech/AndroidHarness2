@@ -435,7 +435,8 @@
     <string name="ui_changes_are_saved_immediately">"වෙනස්කම් වහාම සුරක්ෂිත වෙනවා."</string>
     <string name="ui_cache_hit">"කැබිනට් Hit"</string>
     <string name="ui_cache_missed">"Cache අතුරුදහන්"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"අර්ධ කෑෂ් හමුවීම"</string>
+    <string name="ui_drop_last_tool_result">"අවසාන මෙවලම් ප්‍රතිඵලය ඉවත් කරන්න"</string>
     <string name="ui_last_completed">" · අවසන් කිරීම"</string>
     <string name="ui_hide_cache_details">"Cache විස්තර සැඟවීම්"</string>
     <string name="ui_show_cache_details">"Cache විස්තර පෙන්වන්න"</string>
@@ -1664,6 +1665,9 @@
     <string name="local_gpu_cancelled">බාගැනීම අවලංගු කරන ලදී. CPU මත තවමත් ධාවනය කළ හැක.</string>
     <string name="local_gpu_download_unsupported">මෙම යෙදුම් ගෘහ නිර්මාණය සඳහා GPU සහාය නොමැත.</string>
     <string name="local_gpu_download_failed">GPU සහාය ස්ථාපනය කළ නොහැකි විය. CPU මත තවමත් ධාවනය කළ හැක.</string>
+    <string name="local_gpu_not_published">මෙම ගොඩනැගීම සඳහා GPU පැකේජය තවම ප්‍රකාශයට පත් කර නැත (HTTP %1$d), එබැවින් බාගත කිරීමට කිසිවක් නැත. දේශීය ආකෘති තවමත් CPU මත ක්‍රියාත්මක වේ. යෙදුම් යාවත්කාලීනයකින් පසු නැවත පරීක්ෂා කරන්න.</string>
+    <string name="local_gpu_check_again">නැවත පරීක්ෂා කරන්න</string>
+    <string name="local_gpu_download_http_failed">GPU බාගත කිරීම අසාර්ථක විය (HTTP %1$d). දේශීය ආකෘති තවමත් CPU මත ක්‍රියාත්මක වේ.</string>
     <string name="local_gpu_download_progress">%2$s න් %1$s · %3$d%%</string>
     <string name="local_gpu_continue">Google Play සමඟ ඉදිරියට යන්න</string>
     <string name="local_gpu_download_action">GPU සහාය බාගන්න</string>

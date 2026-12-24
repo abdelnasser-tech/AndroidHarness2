@@ -1593,4 +1593,7 @@
     <string name="pm_update_pushed">%1$s tarihinde gönderildi</string>
     <string name="chat_compact_chat">Sohbeti sıkıştır</string>
     <string name="chat_policy_resend_blocked">Bu geçmiş, sağlayıcının içerik politikası kapsamında filtrelendiği için değiştirilmeden yeniden gönderilmedi: tekrarlanan ihlaller API anahtarını kısıtlayabilir. Önce sohbeti sıkıştırın veya model/sağlayıcı değiştirin.</string>
+    <string name="chat_policy_append_title">Mesaj gönderilmedi</string>
+    <string name="chat_policy_append_blocked">Bu sohbetin geçmişi, sağlayıcının içerik politikası kapsamında filtrelendi. Yeni veya düzenlenmiş bir mesaj göndermek, bu geçmişi aynı modele yeniden gönderir ve tekrarlanan ihlaller API anahtarını kısıtlayabilir. Taslağınız korundu. Sohbeti sıkıştırın veya model/sağlayıcı değiştirin, ardından tekrar gönderin.</string>
+    <string name="chat_policy_switch_model">Model değiştir</string>
 </resources>

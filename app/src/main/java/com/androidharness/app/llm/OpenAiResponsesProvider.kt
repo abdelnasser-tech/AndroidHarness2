@@ -75,6 +75,10 @@ class OpenAiResponsesProvider(
                         reasoningItems[obj["id"]?.jsonPrimitive?.contentOrNull ?: reasoningItems.size.toString()] = obj
                 }
                 parseEvent(el, acc, reasoningStreamed, textStreamed).forEach { event ->
+                    // A Failure is final for this attempt: a trailing
+                    // response.completed must not revive it with Done,
+                    // text, or tool calls. Usage still counts for cost.
+                    if (failed && event !is StreamEvent.Usage) return@forEach
                     if (event is StreamEvent.Failure) failed = true
                     if (event is StreamEvent.Usage) pendingUsage = event else emit(event)
                 }
@@ -93,7 +97,7 @@ class OpenAiResponsesProvider(
                 }
                 emit(usage)
             }
-            if (reasoningItems.isNotEmpty()) emit(StreamEvent.ResponseState(
+            if (!failed && reasoningItems.isNotEmpty()) emit(StreamEvent.ResponseState(
                 com.androidharness.app.core.ProviderMessageState.of(config, "responses", reasoningItems.values.toList())))
             // Defensive flush: a stream that ends without output_item.done.
             // Never after a failure: partial calls from a filtered or

@@ -29,14 +29,49 @@ plugins {
     alias(libs.plugins.ksp) apply false
 }
 
-// Dependency locking is NOT active yet: no gradle.lockfile or
+// Dependency locking activation, gated on the generated pins.
+//
+// Locking is NOT active yet: no gradle.lockfile or
 // gradle/verification-metadata.xml is committed, and enabling
-// lockAllConfigurations() before those generated files land would fail
-// every build for missing lock state. The dependency-pins workflow
-// (.github/workflows/dependency-pins.yml) generates both on CI — where a
-// full Gradle resolution exists — and uploads them for review; once they
-// are committed, activate locking here with
-//   dependencyLocking { lockAllConfigurations() }
-// in an allprojects block and drop the workflow's init-script activation.
-// Until then the JitPack libsu artifacts are strictly pinned in
-// app/build.gradle.kts. See "Dependency updates" in CONTRIBUTING.md.
+// lockAllConfigurations() unconditionally before those generated files
+// land would fail every build for missing lock state. So activation is
+// conditional and all-or-nothing:
+//
+//   - none of the four pin files present  -> locking stays off
+//     (today's state; the JitPack libsu artifacts are strictly pinned
+//     in app/build.gradle.kts instead);
+//   - all four present                    -> lockAllConfigurations()
+//     on every project, and Gradle's own verification activates from
+//     gradle/verification-metadata.xml with no further switch;
+//   - some but not all present            -> configuration fails
+//     loudly, naming the missing files, instead of silently building
+//     half-pinned.
+//
+// That makes the activation change safe to merge before the pins
+// exist, and makes committing the reviewed artifact from the
+// dependency-pins workflow (.github/workflows/dependency-pins.yml)
+// the single step that turns locking + verification on — the two can
+// never land apart. Never hand-write the pin files; regenerate them
+// (see "Dependency updates" in CONTRIBUTING.md for the exact
+// integrator steps).
+val dependencyPinFiles = listOf(
+    "gradle.lockfile",
+    "app/gradle.lockfile",
+    "local_gpu/gradle.lockfile",
+    "gradle/verification-metadata.xml",
+)
+val presentPinFiles = dependencyPinFiles.filter { file(it).isFile }
+when {
+    presentPinFiles.isEmpty() -> Unit // pins not landed yet; see above
+    presentPinFiles.size == dependencyPinFiles.size -> allprojects {
+        extensions.configure<org.gradle.api.artifacts.dsl.DependencyLockingHandler> {
+            lockAllConfigurations()
+        }
+    }
+    else -> throw org.gradle.api.GradleException(
+        "Partial dependency pins: present $presentPinFiles, missing " +
+            "${dependencyPinFiles - presentPinFiles.toSet()}. Commit all " +
+            "four generated files together (dependency-pins workflow " +
+            "artifact) or none; see CONTRIBUTING.md \"Dependency updates\".",
+    )
+}

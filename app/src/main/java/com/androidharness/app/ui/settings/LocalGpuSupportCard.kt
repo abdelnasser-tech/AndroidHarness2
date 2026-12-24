@@ -56,7 +56,12 @@ internal fun LocalGpuSupportCard(manager: LocalModelManager) {
                 GpuInstallPhase.UNSUPPORTED -> R.string.local_gpu_download_unsupported
                 GpuInstallPhase.FAILED -> R.string.local_gpu_download_failed
             }
-            Text(stringResource(phase), style = MaterialTheme.typography.bodyMedium)
+            if (state.phase == GpuInstallPhase.FAILED && state.failure == GpuDownloadFailure.NOT_PUBLISHED) {
+                Text(stringResource(R.string.local_gpu_not_published, state.httpCode ?: 404),
+                    style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Text(stringResource(phase), style = MaterialTheme.typography.bodyMedium)
+            }
             if (state.phase == GpuInstallPhase.DOWNLOADING && state.total > 0) {
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                 Text(stringResource(R.string.local_gpu_download_progress, Formatter.formatShortFileSize(context, state.downloaded),
@@ -66,14 +71,25 @@ internal fun LocalGpuSupportCard(manager: LocalModelManager) {
                 Text(if (device!!.isNotBlank()) stringResource(R.string.local_gpu_detected, device!!) else stringResource(R.string.local_gpu_unavailable),
                     style = MaterialTheme.typography.bodySmall)
             }
-            state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            // Known HTTP failures are explained above/in localized text; only
+            // unclassified errors fall back to the raw worker message.
+            if (state.failure != null && state.failure != GpuDownloadFailure.NOT_PUBLISHED) {
+                Text(stringResource(R.string.local_gpu_download_http_failed, state.httpCode ?: 0),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            } else if (state.failure == null) {
+                state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (state.phase) {
                     GpuInstallPhase.CONFIRMATION -> Button(onClick = { context.activity()?.let(manager.gpuSupport::confirm) }) {
                         Text(stringResource(R.string.local_gpu_continue))
                     }
                     GpuInstallPhase.NOT_INSTALLED, GpuInstallPhase.CANCELLED, GpuInstallPhase.FAILED -> Button(onClick = manager.gpuSupport::install) {
-                        Text(stringResource(if (state.phase == GpuInstallPhase.FAILED) R.string.local_gpu_retry_download else R.string.local_gpu_download_action))
+                        Text(stringResource(when {
+                            state.failure == GpuDownloadFailure.NOT_PUBLISHED -> R.string.local_gpu_check_again
+                            state.phase == GpuInstallPhase.FAILED -> R.string.local_gpu_retry_download
+                            else -> R.string.local_gpu_download_action
+                        }))
                     }
                     else -> Unit
                 }

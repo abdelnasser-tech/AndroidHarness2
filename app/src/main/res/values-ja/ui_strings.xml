@@ -435,7 +435,8 @@
     <string name="ui_changes_are_saved_immediately">"変更はすぐに保存されます。"</string>
     <string name="ui_cache_hit">"キャッシュヒット"</string>
     <string name="ui_cache_missed">"キャッシュミス"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"キャッシュ部分ヒット"</string>
+    <string name="ui_drop_last_tool_result">"最後のツール結果を削除"</string>
     <string name="ui_last_completed">" · 最後に完了"</string>
     <string name="ui_hide_cache_details">"キャッシュ詳細を非表示"</string>
     <string name="ui_show_cache_details">"キャッシュ詳細を表示"</string>
@@ -1662,6 +1663,9 @@
     <string name="local_gpu_cancelled">ダウンロードをキャンセルしました。CPU 推論は引き続き利用できます。</string>
     <string name="local_gpu_download_unsupported">このアプリのアーキテクチャでは GPU サポートを利用できません。</string>
     <string name="local_gpu_download_failed">GPU サポートをインストールできませんでした。CPU 推論は引き続き利用できます。</string>
+    <string name="local_gpu_not_published">このビルドの GPU パッケージはまだ公開されていないため（HTTP %1$d）、ダウンロードできるものはありません。ローカルモデルは引き続き CPU で動作します。アプリの更新後に再度確認してください。</string>
+    <string name="local_gpu_check_again">再確認</string>
+    <string name="local_gpu_download_http_failed">GPU のダウンロードに失敗しました（HTTP %1$d）。ローカルモデルは引き続き CPU で動作します。</string>
     <string name="local_gpu_download_progress">%1$s / %2$s · %3$d%%</string>
     <string name="local_gpu_continue">Google Play で続行</string>
     <string name="local_gpu_download_action">GPU サポートをダウンロード</string>

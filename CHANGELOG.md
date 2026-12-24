@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.1-86 (versionCode 126) — 2026-12-24
+
+### Fixed
+- Stats global/peak hit rates exclude unreported rows, matching session math.
+- Gemini RECITATION terminal; error-then-trailing-content no longer emits Done/state/tools on any provider wire.
+- Typed/edited/regenerate messages can no longer append to a policy-blocked history for the same model; recovery dialog offers Compact/Switch.
+- Cache-partial and policy-recovery strings translated in all locales.
+- Dependency locking activation gated all-or-nothing on generated pin files; libsu check requires locked AND verified.
+- GPU package 404/410 classified not-published: no 6-hourly auto-retry forever, localized explanation, CPU fallback named.
+- Emulator device-smoke workflow (manual/nightly only, PR CI cost unchanged).
+- R8 shrink-only release (minify+shrink resources, no obfuscation) with explicit keeps.
+- GitHub Release publication job isolated from signing (only publish job has contents:write, no signing material).
+- Graft remote loads memoized with frozen outcomes; prefix bytes stable across turns.
+
 ## 4.1-85 (versionCode 125) — 2026-12-24
 
 ### Fixed

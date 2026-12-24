@@ -435,7 +435,8 @@
     <string name="ui_changes_are_saved_immediately">"Değişiklikler hemen kaydedilir."</string>
     <string name="ui_cache_hit">"Önbellek isabeti"</string>
     <string name="ui_cache_missed">"Önbellek kaçırıldı"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"Kısmi önbellek isabeti"</string>
+    <string name="ui_drop_last_tool_result">"Son araç sonucunu kaldır"</string>
     <string name="ui_last_completed">" · son tamamlanan"</string>
     <string name="ui_hide_cache_details">"Önbellek ayrıntılarını gizle"</string>
     <string name="ui_show_cache_details">"Önbellek ayrıntılarını göster"</string>
@@ -1667,6 +1668,9 @@
     <string name="local_gpu_cancelled">"İndirme iptal edildi. CPU çıkarımı hâlâ kullanılabilir."</string>
     <string name="local_gpu_download_unsupported">"Bu uygulama mimarisi için GPU desteği mevcut değil."</string>
     <string name="local_gpu_download_failed">"GPU desteği yüklenemedi. CPU çıkarımı hâlâ kullanılabilir."</string>
+    <string name="local_gpu_not_published">Bu sürümün GPU paketi henüz yayımlanmadı (HTTP %1$d), bu yüzden indirilecek bir şey yok. Yerel modeller CPU üzerinde çalışmaya devam ediyor. Uygulama güncellemesinden sonra tekrar kontrol edin.</string>
+    <string name="local_gpu_check_again">Tekrar kontrol et</string>
+    <string name="local_gpu_download_http_failed">GPU indirme başarısız oldu (HTTP %1$d). Yerel modeller CPU üzerinde çalışmaya devam ediyor.</string>
     <string name="local_gpu_download_progress">"%2$s\'nin %1$s\'si · %3$d%%"</string>
     <string name="local_gpu_continue">"Google Oynat ile devam edin"</string>
     <string name="local_gpu_download_action">"GPU desteğini indirin"</string>

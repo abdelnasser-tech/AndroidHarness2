@@ -435,7 +435,8 @@
     <string name="ui_changes_are_saved_immediately">"மாற்றங்கள் உடனடியாக சேமிக்கப்படும்."</string>
     <string name="ui_cache_hit">"கேச் ஹிட்"</string>
     <string name="ui_cache_missed">"தற்காலிக சேமிப்பு தவறிவிட்டது"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"பகுதி கேச் ஹிட்"</string>
+    <string name="ui_drop_last_tool_result">"கடைசி கருவி முடிவை நீக்கு"</string>
     <string name="ui_last_completed">" · கடைசியாக முடிந்தது"</string>
     <string name="ui_hide_cache_details">"கேச் விவரங்களை மறை"</string>
     <string name="ui_show_cache_details">"தற்காலிக சேமிப்பு விவரங்களைக் காட்டு"</string>
@@ -1667,6 +1668,9 @@
     <string name="local_gpu_cancelled">"பதிவிறக்கம் ரத்து செய்யப்பட்டது. CPU அனுமானம் இன்னும் கிடைக்கிறது."</string>
     <string name="local_gpu_download_unsupported">"இந்தப் பயன்பாட்டுக் கட்டமைப்பிற்கு GPU ஆதரவு இல்லை."</string>
     <string name="local_gpu_download_failed">"GPU ஆதரவை நிறுவ முடியவில்லை. CPU அனுமானம் இன்னும் கிடைக்கிறது."</string>
+    <string name="local_gpu_not_published">இந்த பதிப்பிற்கான GPU தொகுப்பு இன்னும் வெளியிடப்படவில்லை (HTTP %1$d), எனவே பதிவிறக்க எதுவும் இல்லை. உள்ளூர் மாதிரிகள் இன்னும் CPU இல் இயங்கும். பயன்பாட்டு புதுப்பிப்புக்குப் பிறகு மீண்டும் சரிபார்க்கவும்.</string>
+    <string name="local_gpu_check_again">மீண்டும் சரிபார்</string>
+    <string name="local_gpu_download_http_failed">GPU பதிவிறக்கம் தோல்வியடைந்தது (HTTP %1$d). உள்ளூர் மாதிரிகள் இன்னும் CPU இல் இயங்கும்.</string>
     <string name="local_gpu_download_progress">"%2$s இல் %1$s · %3$d%%"</string>
     <string name="local_gpu_continue">"Google Play உடன் தொடரவும்"</string>
     <string name="local_gpu_download_action">"GPU ஆதரவைப் பதிவிறக்கவும்"</string>

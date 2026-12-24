@@ -433,7 +433,8 @@
     <string name="ui_changes_are_saved_immediately">"Изменения сохраняются сразу."</string>
     <string name="ui_cache_hit">"Из кэша"</string>
     <string name="ui_cache_missed">"Вне кэша"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"Частично из кэша"</string>
+    <string name="ui_drop_last_tool_result">"Убрать последний результат инструмента"</string>
     <string name="ui_last_completed">" · последний завершённый"</string>
     <string name="ui_hide_cache_details">"Скрыть сведения о кэше"</string>
     <string name="ui_show_cache_details">"Показать сведения о кэше"</string>
@@ -1668,6 +1669,9 @@
     <string name="local_gpu_cancelled">Загрузка отменена. Вывод на CPU по-прежнему доступен.</string>
     <string name="local_gpu_download_unsupported">Поддержка GPU недоступна для этой архитектуры приложения.</string>
     <string name="local_gpu_download_failed">Не удалось установить поддержку GPU. Вывод на CPU по-прежнему доступен.</string>
+    <string name="local_gpu_not_published">Пакет GPU для этой сборки ещё не опубликован (HTTP %1$d), поэтому скачивать нечего. Локальные модели по-прежнему работают на CPU. Проверьте снова после обновления приложения.</string>
+    <string name="local_gpu_check_again">Проверить снова</string>
+    <string name="local_gpu_download_http_failed">Не удалось скачать GPU (HTTP %1$d). Локальные модели по-прежнему работают на CPU.</string>
     <string name="local_gpu_download_progress">%1$s из %2$s · %3$d%%</string>
     <string name="local_gpu_continue">Продолжить в Google Play</string>
     <string name="local_gpu_download_action">Загрузить поддержку GPU</string>

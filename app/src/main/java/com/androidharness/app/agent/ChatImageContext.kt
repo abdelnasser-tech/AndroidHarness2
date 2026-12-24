@@ -26,10 +26,12 @@ import com.androidharness.app.tools.ChatImageSource
  * total grafted images to distinct shown pictures instead of two
  * fresh duplicates per turn, and a source whose load failed gets
  * its failure note once, on that message, not repeated on every
- * later user message. Replay still re-runs the load to reconstruct
- * the graft (remote bytes come from the disk cache), so a load
- * outcome flip between turns remains a residual prefix break; only
- * persisted graft state could freeze it.
+ * later user message. Replay reconstructs the graft through
+ * ImageStore's GraftRemoteMemo, which freezes the first encoded
+ * outcome (bytes or failure) per URL, so load flips cannot rewrite
+ * sent history within a process. A restart or memo eviction can
+ * still flip an outcome; only persisted graft state could freeze
+ * that.
  *
  * Grafted images carry a working-copy ref with origin
  * "chat_context" (never persisted: the DB row keeps the user's own

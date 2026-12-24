@@ -74,6 +74,38 @@ internal object PausedReason {
             targetModelId == blockedModelId
     }
 
+    /**
+     * True when appending a brand-new typed or edited message would
+     * resend this policy-blocked history to the target. A new message
+     * does not clean the history it rides on: the provider filters the
+     * whole prompt again, and repeated violations can restrict the API
+     * key. The same recovery as a plain resend applies — compact first,
+     * or provably switch model/provider — so this is the resend gate
+     * under the append name. Editing truncates after the edited
+     * message, but which part of the remaining history tripped the
+     * filter is unknowable, so edits fail closed too.
+     */
+    fun appendBlocked(
+        reason: String?,
+        targetProviderId: String?,
+        targetModelId: String?,
+        blockedProviderId: String?,
+        blockedModelId: String?,
+    ): Boolean = policyResendBlocked(
+        reason, targetProviderId, targetModelId, blockedProviderId, blockedModelId)
+
+    /** How a Compact tap reaches compaction in each mode. */
+    enum class CompactRoute { CHAT, SLASH }
+
+    /**
+     * Chat mode has no `/compact` slash command: sending the literal
+     * text there appends it as a plain message to the history (after a
+     * policy block, resending the filtered prompt). Chat taps must go
+     * through `compactChat()`; code mode keeps the slash command.
+     */
+    fun compactRoute(isChat: Boolean): CompactRoute =
+        if (isChat) CompactRoute.CHAT else CompactRoute.SLASH
+
     /** True when the card shows less than the full reason, so Details is offered. */
     fun hasMore(reason: String?): Boolean {
         val text = reason?.trim().orEmpty()

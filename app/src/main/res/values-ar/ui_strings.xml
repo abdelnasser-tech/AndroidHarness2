@@ -433,7 +433,8 @@
     <string name="ui_changes_are_saved_immediately">"تُحفظ التغييرات فوراً."</string>
     <string name="ui_cache_hit">"إصابة ذاكرة التخزين المؤقت"</string>
     <string name="ui_cache_missed">"لم تُصب ذاكرة التخزين المؤقت"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"إصابة جزئية لذاكرة التخزين المؤقت"</string>
+    <string name="ui_drop_last_tool_result">"حذف نتيجة الأداة الأخيرة"</string>
     <string name="ui_last_completed">" · آخر إجراء مكتمل"</string>
     <string name="ui_hide_cache_details">"إخفاء تفاصيل التخزين المؤقت"</string>
     <string name="ui_show_cache_details">"عرض تفاصيل التخزين المؤقت"</string>
@@ -1672,6 +1673,9 @@
     <string name="local_gpu_cancelled">أُلغي التنزيل. لا يزال الاستدلال على المعالج متاحًا.</string>
     <string name="local_gpu_download_unsupported">دعم GPU غير متاح لبنية هذا التطبيق.</string>
     <string name="local_gpu_download_failed">تعذّر تثبيت دعم GPU. لا يزال الاستدلال على المعالج متاحًا.</string>
+    <string name="local_gpu_not_published">لم تُنشر حزمة GPU لهذا الإصدار بعد (HTTP %1$d)، فلا يوجد ما يمكن تنزيله. لا تزال النماذج المحلية تعمل على المعالج. تحقق مرة أخرى بعد تحديث التطبيق.</string>
+    <string name="local_gpu_check_again">تحقق مرة أخرى</string>
+    <string name="local_gpu_download_http_failed">فشل تنزيل GPU (HTTP %1$d). لا تزال النماذج المحلية تعمل على المعالج.</string>
     <string name="local_gpu_download_progress">%1$s من %2$s · %3$d%%</string>
     <string name="local_gpu_continue">المتابعة مع Google Play</string>
     <string name="local_gpu_download_action">تنزيل دعم GPU</string>

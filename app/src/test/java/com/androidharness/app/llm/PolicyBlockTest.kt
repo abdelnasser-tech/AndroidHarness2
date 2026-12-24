@@ -12,6 +12,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 
 /**
  * All three Meta policy signals plus 403 user_blocked: exactly one
@@ -22,6 +27,15 @@ class PolicyBlockTest {
     private val json = ProviderFactory.json
     private val chat = OpenAiCompatProvider(okhttp3.OkHttpClient(), json)
     private val responses = OpenAiResponsesProvider(okhttp3.OkHttpClient(), json)
+
+
+    private fun sseClient(vararg events: String) = OkHttpClient.Builder().addInterceptor { chain ->
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
+            .body(events.joinToString("") { "data: $it\n\n" }.toResponseBody("text/event-stream".toMediaType())).build()
+    }.build()
+
+    private fun flat(events: List<StreamEvent>) =
+        events.flatMap { if (it is StreamEvent.Batch) it.events else listOf(it) }
 
     private fun el(payload: String) = json.parseToJsonElement(payload)
 
@@ -223,5 +237,98 @@ class PolicyBlockTest {
         assertTrue(PausedReason.isPolicyBlock("HTTP 403 user_blocked"))
         assertFalse(PausedReason.isPolicyBlock("Stream stalled - no data received"))
         assertFalse(PausedReason.isPolicyBlock(null))
+    }
+    @Test fun `gemini recitation finish is terminal and never done`() = runBlocking {
+        val unit = PolicyBlock.geminiSafetyFailure("RECITATION")!!
+        assertEquals("content_policy_violation", unit.errorCode)
+        assertEquals(false, unit.retryable)
+        assertTrue("finishReason=RECITATION" in unit.message)
+        assertTrue(PolicyBlock.isBlock(unit))
+        assertTrue(PausedReason.isPolicyBlock(unit.message))
+        assertEquals(FallbackFailureKind.TERMINAL, fallbackFailureKind(unit))
+        assertFalse(RetryPolicy.isRetryable(null, unit.message, null))
+        assertTrue(PolicyBlock.geminiSafetyFailure("IMAGE_RECITATION") != null)
+        assertTrue(PolicyBlock.geminiSafetyFailure("IMAGE_PROHIBITED_CONTENT") != null)
+        // Non-policy finishes stay ordinary.
+        assertEquals(null, PolicyBlock.geminiSafetyFailure("LANGUAGE"))
+        assertEquals(null, PolicyBlock.geminiSafetyFailure("MALFORMED_FUNCTION_CALL"))
+
+        val config = ProviderConfig("g", "Gemini", ProviderType.GEMINI,
+            "https://generativelanguage.googleapis.com/v1beta", "gemini-3-flash-preview")
+        val events = flat(GeminiProvider(sseClient(
+            """{"candidates":[{"content":{"parts":[{"text":"partial"}]}}]}""",
+            """{"candidates":[{"content":{"parts":[]},"finishReason":"RECITATION"}],"usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":3}}""",
+        ), json).streamChat(config, "fixture", "sys",
+            listOf(ChatMessage(com.androidharness.app.core.Role.USER, "quote it")),
+            emptyList(), RequestOptions()).toList())
+        val failure = events.filterIsInstance<StreamEvent.Failure>().single()
+        assertEquals(false, failure.retryable)
+        assertTrue(events.none { it is StreamEvent.Done })
+        assertTrue(events.none { it is StreamEvent.ResponseState })
+        assertEquals(100, events.filterIsInstance<StreamEvent.Usage>().single().inputTokens)
+    }
+
+    @Test fun `gemini error chunk is final no done state or trailing content`() = runBlocking {
+        val config = ProviderConfig("g", "Gemini", ProviderType.GEMINI,
+            "https://generativelanguage.googleapis.com/v1beta", "gemini-3-flash-preview")
+        val events = flat(GeminiProvider(sseClient(
+            """{"error":{"code":400,"message":"bad request","status":"INVALID_ARGUMENT"}}""",
+            """{"candidates":[{"content":{"parts":[{"text":"late"},{"functionCall":{"name":"shell","args":{}}}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":2}}""",
+            """{"error":{"code":400,"message":"second error","status":"INVALID_ARGUMENT"}}""",
+        ), json).streamChat(config, "fixture", "sys",
+            listOf(ChatMessage(com.androidharness.app.core.Role.USER, "hi")),
+            emptyList(), RequestOptions()).toList())
+        assertEquals(1, events.filterIsInstance<StreamEvent.Failure>().size)
+        assertTrue(events.none { it is StreamEvent.Done })
+        assertTrue(events.none { it is StreamEvent.ResponseState })
+        assertTrue(events.none { it is StreamEvent.TextDelta })
+        assertTrue(events.none { it is StreamEvent.ToolCallReady })
+        assertEquals(50, events.filterIsInstance<StreamEvent.Usage>().single().inputTokens)
+    }
+
+    @Test fun `anthropic error then message_stop emits no done`() = runBlocking {
+        val events = AnthropicProvider(okhttp3.OkHttpClient(), json).parseStream(flowOf(
+            el("""{"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":1}}}"""),
+            el("""{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"""),
+            el("""{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"late"}}"""),
+            el("""{"type":"message_stop"}"""),
+        )).toList()
+        assertEquals(1, events.filterIsInstance<StreamEvent.Failure>().size)
+        assertTrue(events.none { it is StreamEvent.Done })
+        assertTrue(events.none { it is StreamEvent.ResponseState })
+        assertTrue(events.none { it is StreamEvent.TextDelta })
+    }
+
+    @Test fun `responses error then completed emits no done or state`() = runBlocking {
+        val config = ProviderConfig("r", "Responses", ProviderType.OPENAI_RESPONSES,
+            "https://api.openai.com/v1", "gpt-6.1-sol")
+        val events = OpenAiResponsesProvider(sseClient(
+            """{"error":{"message":"boom","code":"server_error"}}""",
+            """{"type":"response.output_text.delta","item_id":"m1","content_index":0,"delta":"late"}""",
+            """{"type":"response.completed","response":{"output":[],"usage":{"input_tokens":10,"output_tokens":2}}}""",
+        ), json).streamChat(config, "fixture", "sys",
+            listOf(ChatMessage(com.androidharness.app.core.Role.USER, "hi")),
+            emptyList(), RequestOptions()).toList()
+        assertEquals(1, events.filterIsInstance<StreamEvent.Failure>().size)
+        assertTrue(events.none { it is StreamEvent.Done })
+        assertTrue(events.none { it is StreamEvent.ResponseState })
+        assertTrue(events.none { it is StreamEvent.TextDelta })
+        assertEquals(10, events.filterIsInstance<StreamEvent.Usage>().single().inputTokens)
+    }
+
+    @Test fun `compat error emits no done state or leftover tools`() = runBlocking {
+        val config = ProviderConfig("c", "Compat", ProviderType.OPENAI_COMPAT,
+            "https://api.example.com/v1", "some-model")
+        val events = OpenAiCompatProvider(sseClient(
+            """{"choices":[{"delta":{"reasoning_content":"thinking"}}]}""",
+            """{"error":{"message":"boom","code":500}}""",
+            "[DONE]",
+        ), json).streamChat(config, "fixture", "sys",
+            listOf(ChatMessage(com.androidharness.app.core.Role.USER, "hi")),
+            emptyList(), RequestOptions()).toList()
+        assertEquals(1, events.filterIsInstance<StreamEvent.Failure>().size)
+        assertTrue(events.none { it is StreamEvent.Done })
+        assertTrue(events.none { it is StreamEvent.ResponseState })
+        assertTrue(events.none { it is StreamEvent.ToolCallReady || it is StreamEvent.ToolCallBatch })
     }
 }

@@ -66,7 +66,7 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
     val bundle = view.stats.bundle
     val models = view.stats.byModel.map { row -> row to com.androidharness.app.llm.ModelPrices.estimateSplit(
         model = row.model, totalInputTokens = row.inputTokens, outputTokens = row.outputTokens,
-        cachedTokens = row.cachedTokens, cacheWriteTokens = row.cacheWriteTokens,
+        cachedTokens = row.reportedCachedTokens, cacheWriteTokens = row.reportedCacheWriteTokens,
         peakInputTokens = row.peakInputTokens, peakOutputTokens = row.peakOutputTokens,
         peakCachedTokens = row.peakCachedTokens, peakCacheWriteTokens = row.peakCacheWriteTokens,
         providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(row.providerName)) }
@@ -107,7 +107,7 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
                     HorizontalDivider(color = scheme.onPrimaryContainer.copy(alpha = .18f))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         UsageMetric("Estimated cost", cost?.let { "$${"%.2f".format(it)}" } ?: "Unavailable", Modifier.weight(1f))
-                        UsageMetric("Cache hit rate", if (bundle.input > 0) "${"%.1f".format(bundle.cached.toDouble() / bundle.input * 100)}%" else "—", Modifier.weight(1f))
+                        UsageMetric("Cache hit rate", bundle.hitRate?.let { "${"%.1f".format(it * 100)}%" } ?: "—", Modifier.weight(1f))
                     }
                     if (knownPrices.size < models.size) Text(uiContext.getString(R.string.ui_cost_includes_models_with_known_list_prices), style = MaterialTheme.typography.labelSmall)
                     if (models.any { com.androidharness.app.llm.ModelsDev.isExplicitFreeModel(it.first.model) })

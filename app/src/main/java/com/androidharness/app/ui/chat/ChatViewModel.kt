@@ -149,6 +149,8 @@ data class ChatUiState(
     val attachmentImports: List<AttachmentImport> = emptyList(),
     /** The sent message open in the editor sheet, or null. */
     val editDraft: MessageEditDraft? = null,
+    /** True while the policy-append recovery choice (compact / switch model) is up. */
+    val showPolicyAppendGate: Boolean = false,
     val maxContextTokens: Int = 1_000_000,
     /** "providerId|model" to the window its server named when it rejected a request as too long. */
     val learnedContextLimits: Map<String, Int> = emptyMap(),
@@ -1231,6 +1233,13 @@ class ChatViewModel(
     private fun dispatchAgentText(agentText: String, steering: SteeringMode? = null): Boolean {
         val sid = sessionId
         if (sid != null && c.runManager.isRunning(sid)) {
+            // A policy-blocked history must not gain a queued/steered
+            // message either: it would ride the filtered prompt back to
+            // the same model. The draft stays in the composer.
+            if (PausedReason.isPolicyBlock(_state.value.taskControl.reason)) {
+                _state.update { it.copy(showPolicyAppendGate = true) }
+                return false
+            }
             if (_state.value.conversation.isChat && (_state.value.attachments.isNotEmpty() || _state.value.fileAttachments.isNotEmpty())) {
                 _state.update { it.copy(error = c.appContext.getString(R.string.chat_attachment_wait_for_reply)) }
                 return false
@@ -2027,6 +2036,24 @@ class ChatViewModel(
                     ?: provider.model
             else -> s0.activeModel?.takeIf { it.isNotBlank() } ?: provider.model
         }
+        // Appending a brand-new typed or edited message resends the
+        // whole history: after a policy block that repeats the
+        // violation on the model that filtered it, and repeated
+        // violations can restrict the API key. Gate before the draft
+        // or attachments are consumed, and offer the recovery choice
+        // (compact, or switch model/provider) instead. A provable
+        // switch — including a retry-model pick — stays open, as does
+        // sending after compaction rewrote the reason.
+        val blockedProvider = s0.taskControl.provider
+        if (PausedReason.appendBlocked(
+                s0.taskControl.reason,
+                provider.id, roleModel,
+                blockedProvider?.id ?: s0.activeProviderId,
+                blockedProvider?.model ?: s0.activeModel,
+            )) {
+            _state.update { it.copy(showPolicyAppendGate = true) }
+            return false
+        }
         // Reject a removed pinned Harness model before consuming the draft or attachments.
         if (!s0.sameModelAcrossChats && provider.id == com.androidharness.app.llm.HarnessProvider.ID &&
             com.androidharness.app.llm.HarnessProvider.sanitize(roleModel,
@@ -2686,6 +2713,22 @@ class ChatViewModel(
     fun compactChat() {
         if (_state.value.busy || startingRun || compactionJob?.isActive == true) return
         compactionJob = viewModelScope.launch { forceCompact() }
+    }
+
+    /** Closes the policy-append recovery choice; the kept draft can be resent after recovery. */
+    fun dismissPolicyAppendGate() = _state.update { it.copy(showPolicyAppendGate = false) }
+
+    /**
+     * Compact choice from the policy-append gate. Chat mode must not
+     * send the literal `/compact` (it would append as a plain message
+     * to the blocked history); code mode keeps the slash command.
+     */
+    fun compactFromPolicyGate() {
+        dismissPolicyAppendGate()
+        when (PausedReason.compactRoute(_state.value.conversation.isChat)) {
+            PausedReason.CompactRoute.CHAT -> compactChat()
+            PausedReason.CompactRoute.SLASH -> send("/compact")
+        }
     }
 
     fun selectAnswerVersion(expectedUserId: String, versionId: String) {

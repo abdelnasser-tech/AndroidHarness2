@@ -435,7 +435,8 @@
     <string name="ui_changes_are_saved_immediately">"परिवर्तन तुरंत सहेजे जाते हैं."</string>
     <string name="ui_cache_hit">"कैश हिट"</string>
     <string name="ui_cache_missed">"कैश छूट गया"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"आंशिक कैश हिट"</string>
+    <string name="ui_drop_last_tool_result">"अंतिम उपकरण परिणाम हटाएँ"</string>
     <string name="ui_last_completed">" · अंतिम बार पूरा हुआ"</string>
     <string name="ui_hide_cache_details">"कैश विवरण छिपाएँ"</string>
     <string name="ui_show_cache_details">"कैश विवरण दिखाएँ"</string>
@@ -1667,6 +1668,9 @@
     <string name="local_gpu_cancelled">"डाउनलोड रद्द किया गया. CPU अनुमान अभी भी उपलब्ध है।"</string>
     <string name="local_gpu_download_unsupported">"इस ऐप आर्किटेक्चर के लिए GPU समर्थन उपलब्ध नहीं है।"</string>
     <string name="local_gpu_download_failed">"GPU समर्थन स्थापित नहीं किया जा सका. CPU अनुमान अभी भी उपलब्ध है।"</string>
+    <string name="local_gpu_not_published">इस बिल्ड का GPU पैकेज अभी प्रकाशित नहीं हुआ है (HTTP %1$d), इसलिए डाउनलोड करने के लिए कुछ नहीं है। स्थानीय मॉडल अभी भी CPU पर चलते हैं। ऐप अपडेट के बाद फिर जाँचें।</string>
+    <string name="local_gpu_check_again">फिर जाँचें</string>
+    <string name="local_gpu_download_http_failed">GPU डाउनलोड विफल रहा (HTTP %1$d)। स्थानीय मॉडल अभी भी CPU पर चलते हैं।</string>
     <string name="local_gpu_download_progress">"%2$s का %1$s · %3$d%%"</string>
     <string name="local_gpu_continue">"Google प्ले के साथ जारी रखें"</string>
     <string name="local_gpu_download_action">"GPU समर्थन डाउनलोड करें"</string>

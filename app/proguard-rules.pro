@@ -1,5 +1,34 @@
-# R8 optimization OOM-killed CI runners during minify; shrink/obfuscate only.
+# R8 phase B is shrink-only: no optimization (OOM-killed CI runners
+# during minify in the 4-ABI era) and no obfuscation, so every class
+# and member keeps its source name. That makes the name-based entry
+# points below safe by construction; the keeps still matter because
+# shrinking alone can delete reflectively reached code.
 -dontoptimize
+-dontobfuscate
+
+# Native/JNI entry points: RegisterNatives and JNI_OnLoad look these
+# up by literal name/signature, invisible to static reachability.
+-keep class com.androidharness.app.local.LocalNative { *; }
+-keep class com.androidharness.app.local.DeviceTelemetry { *; }
+-keep class com.androidharness.app.terminal.Pty { *; }
+
+# Shizuku and libsu instantiate these by class name in another process
+# (ComponentName from HarnessUserService::class.java.name; RootService
+# bind intent). @Keep already marks them; pin here too so removing an
+# annotation cannot silently break privileged shell tiers.
+-keep class com.androidharness.app.data.env.HarnessUserService { *; }
+-keep class com.androidharness.app.data.env.RootHarnessService { *; }
+-keep class com.androidharness.app.data.env.ShizukuCompatMain { *; }
+-keep class com.androidharness.app.IHarnessService { *; }
+-keep class com.androidharness.app.IHarnessService$* { *; }
+
+# Enum constants are persisted by name in settings/DB rows; shrinking
+# must not drop values()/valueOf or rename constants (no obfuscation
+# already prevents renaming, this pins reachability).
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
 # SPAKE2 registers these private native methods against a literal class name.
 -keep class com.androidharness.app.data.env.adb.PairingContext { *; }
 

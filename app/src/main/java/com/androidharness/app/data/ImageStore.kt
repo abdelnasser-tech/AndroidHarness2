@@ -15,13 +15,19 @@ class ImageStore(private val context: Context) {
     private val dir: File = File(context.filesDir, "images").apply { mkdirs() }
     val imagesDir: File get() = dir
 
+    // Graft loads replay every turn; freeze the first encoded
+    // outcome per URL so replayed history bytes never flip.
+    private val graftMemo = GraftRemoteMemo()
+
     /** Fetch through the same public-address and size checks used by Chat's image viewer. */
-    suspend fun remoteImage(url: String): com.androidharness.app.core.ImageData? {
-        val bitmap = com.androidharness.app.ui.chat.RemoteContentLoader.loadImage(context, url) ?: return null
-        val out = java.io.ByteArrayOutputStream()
-        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)) return null
-        return com.androidharness.app.core.ImageData("image/jpeg", android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP))
-    }
+    suspend fun remoteImage(url: String): com.androidharness.app.core.ImageData? =
+        graftMemo.load(url) {
+            val bitmap = com.androidharness.app.ui.chat.RemoteContentLoader.loadImage(context, url)
+                ?: return@load null
+            val out = java.io.ByteArrayOutputStream()
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)) return@load null
+            com.androidharness.app.core.ImageData("image/jpeg", android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP))
+        }
 
     internal suspend fun remoteOriginal(url: String): ByteArray? =
         com.androidharness.app.ui.chat.RemoteContentLoader.downloadOriginal(context, url)?.bytes

@@ -22,9 +22,23 @@ name: AndroidHarness 2 build
 # plugin or dependency code executes next to the release identity. A
 # separate sign job (no checkout, no Gradle) downloads the unsigned APK,
 # signs it with apksigner, and runs the identity verification gate.
+#
+# Release publication is a further separate job after the gate: it is
+# the only job with contents: write, it never sees the keystore or its
+# passwords, and it also runs no repo code (no checkout, no Gradle) --
+# it downloads the signed artifact, re-verifies package/version/signer,
+# reads CHANGELOG.md and app/build.gradle.kts through the GitHub API at
+# the dispatched commit, and creates the GitHub Release with the signed
+# APK asset and that version's changelog section as the notes. The
+# write token and the signing key therefore never share a job.
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish a GitHub Release (main only, after tests + signing gate)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -324,3 +338,170 @@ jobs:
     steps:
       - name: Tests and signed assemble both green
         run: echo "Unit tests passed and signed release APK assembled, signed in isolation, and identity-verified."
+
+  # GitHub Release publication. Least privilege: this is the only job
+  # granted contents: write (workflow default and every other job stay
+  # contents: read), and it holds no signing material -- no keystore
+  # secret is referenced here, so the write token can never reach the
+  # production key. Like the sign job it runs no repo code: no
+  # checkout and no Gradle, so nothing from the tree executes next to
+  # the write token either; CHANGELOG.md and app/build.gradle.kts are
+  # read as data through the GitHub API at the dispatched commit.
+  # Main-only and opt-out-able per dispatch, so branch test builds and
+  # rebuilds of an already-published version never publish. Re-running
+  # a dispatch whose release already exists with the identical asset
+  # digest is a no-op; a same-version release with different bytes
+  # fails instead of clobbering the published APK.
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [gate]
+    if: ${{ inputs.publish_release && github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: write
+    steps:
+      - name: Download signed release APK
+        uses: actions/download-artifact@v7
+        with:
+          name: androidharness2-release-apk
+          path: signed
+      - name: Set up JDK 21 (apksigner runtime)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      # Re-verify the exact bytes about to be published (package,
+      # version, pinned signer) instead of trusting the artifact name,
+      # then cross-check that version against Gradle and the changelog
+      # head at this commit so the tag, title and notes cannot drift
+      # from the APK. Missing tools or any mismatch fail the job;
+      # nothing is published on a failed check.
+      - name: Verify APK and prepare release notes
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mapfile -t APKS < <(find signed -maxdepth 1 -name '*.apk')
+          if [ "${#APKS[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one signed APK, found ${#APKS[@]}: ${APKS[*]:-none}. Failing."
+            exit 1
+          fi
+          APK="${APKS[0]}"
+          test -s "${APK}"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          AAPT=$(find "${SDK}/build-tools" -maxdepth 2 -name aapt | sort -V | tail -n 1 || true)
+          APKSIGNER=$(find "${SDK}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1 || true)
+          for TOOL in AAPT APKSIGNER; do
+            if [ -z "${!TOOL}" ]; then
+              echo "::error::${TOOL} not found under ${SDK}/build-tools; publish verification cannot run. Failing."
+              exit 1
+            fi
+          done
+          BADGING=$("${AAPT}" dump badging "${APK}")
+          PKG=$(printf '%s\n' "${BADGING}" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          VERSION=$(printf '%s\n' "${BADGING}" | sed -n "s/^package:.* versionName='\([^']*\)'.*/\1/p")
+          CODE=$(printf '%s\n' "${BADGING}" | sed -n "s/^package:.* versionCode='\([0-9]*\)'.*/\1/p")
+          if [ "${PKG}" != "com.androidharness.app2" ]; then
+            echo "::error::Package is ${PKG}, expected com.androidharness.app2 (side-by-side). Failing."
+            exit 1
+          fi
+          # Strict shape before the version is used in a tag or path.
+          if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9]+\.[0-9]+-[0-9]+$' || [ -z "${CODE}" ]; then
+            echo "::error::Unexpected versionName/versionCode from APK: '${VERSION}'/'${CODE}'. Failing."
+            exit 1
+          fi
+          CERTS=$("${APKSIGNER}" verify --print-certs "${APK}")
+          echo "${CERTS}" | grep -qi "SHA-256 digest: ade62a2a5fb32585a4bbe2642c3c0aa79d6910e7a49e9d57bef5cfe0bf05aa25" || {
+            echo "::error::APK signer is not the pinned release key. Failing."
+            exit 1
+          }
+          # Gradle and changelog at the dispatched commit, read as data
+          # via the API (no checkout in this job).
+          gh api "repos/${GITHUB_REPOSITORY}/contents/app/build.gradle.kts?ref=${GITHUB_SHA}" \
+            --jq .content | base64 --decode > /tmp/build.gradle.kts
+          gh api "repos/${GITHUB_REPOSITORY}/contents/CHANGELOG.md?ref=${GITHUB_SHA}" \
+            --jq .content | base64 --decode > /tmp/CHANGELOG.md
+          GRADLE_VERSION=$(sed -n 's/.*versionName[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' /tmp/build.gradle.kts | head -n 1)
+          GRADLE_CODE=$(sed -n 's/.*versionCode[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' /tmp/build.gradle.kts | head -n 1)
+          if [ "${GRADLE_VERSION}" != "${VERSION}" ] || [ "${GRADLE_CODE}" != "${CODE}" ]; then
+            echo "::error::APK ${VERSION} (versionCode ${CODE}) != Gradle ${GRADLE_VERSION} (versionCode ${GRADLE_CODE}). Failing."
+            exit 1
+          fi
+          # Notes are exactly this version's changelog section: from
+          # its "## <version> (versionCode <code>)" heading up to (not
+          # including) the next release heading.
+          awk -v head="## ${VERSION} (versionCode ${CODE})" '
+            index($0, head) == 1 { in_section = 1 }
+            in_section && /^## / && index($0, head) != 1 { exit }
+            in_section { print }
+          ' /tmp/CHANGELOG.md > /tmp/notes.md
+          if [ ! -s /tmp/notes.md ] || ! grep -q "^## ${VERSION} " /tmp/notes.md; then
+            echo "::error::No changelog section for ${VERSION} (versionCode ${CODE}); refusing to publish without notes."
+            exit 1
+          fi
+          ASSET="AndroidHarness2-${VERSION}-arm64-v8a.apk"
+          mv "${APK}" "signed/${ASSET}"
+          SHA256=$(sha256sum "signed/${ASSET}" | awk '{print $1}')
+          printf '%s  %s\n' "${SHA256}" "${ASSET}" > "signed/${ASSET}.sha256"
+          {
+            echo
+            echo "---"
+            echo
+            echo "- APK: \`${ASSET}\` (arm64-v8a, release-signed, package \`com.androidharness.app2\`)"
+            echo "- SHA-256: \`${SHA256}\`"
+            echo "- Commit: ${GITHUB_SHA}"
+          } >> /tmp/notes.md
+          echo "Publishing AndroidHarness 2 ${VERSION} (versionCode ${CODE}), ${ASSET}, sha256 ${SHA256}"
+          {
+            echo "version=${VERSION}"
+            echo "code=${CODE}"
+            echo "asset=signed/${ASSET}"
+            echo "sha256=${SHA256}"
+          } >> "${GITHUB_OUTPUT}"
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.prepare.outputs.version }}
+          ASSET: ${{ steps.prepare.outputs.asset }}
+          SHA256: ${{ steps.prepare.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}"
+          test -s "${ASSET}"
+          test -s "${ASSET}.sha256"
+          test -s /tmp/notes.md
+          # Idempotent re-dispatch: an existing release for this
+          # version must already carry the identical asset bytes,
+          # otherwise fail -- never clobber a published APK with
+          # different bytes under the same version.
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets > /tmp/existing.json 2>/dev/null; then
+            ASSET_NAME=$(basename "${ASSET}")
+            EXISTING_DIGEST=$(jq -r --arg name "${ASSET_NAME}" \
+              '.assets[] | select(.name == $name) | .digest // empty' /tmp/existing.json)
+            if [ "${EXISTING_DIGEST}" = "sha256:${SHA256}" ]; then
+              echo "Release ${TAG} already published with identical ${ASSET_NAME}; nothing to do."
+              gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json url --jq .url
+              exit 0
+            fi
+            echo "::error::Release ${TAG} already exists but ${ASSET_NAME} digest is '${EXISTING_DIGEST:-missing}', expected 'sha256:${SHA256}'. Refusing to overwrite; bump the version or fix the release manually."
+            exit 1
+          fi
+          # A pre-existing tag for this version must point at the
+          # dispatched commit; never publish this APK under a tag
+          # that names different code.
+          if TAGGED_SHA=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq .sha 2>/dev/null); then
+            if [ "${TAGGED_SHA}" != "${GITHUB_SHA}" ]; then
+              echo "::error::Tag ${TAG} points at ${TAGGED_SHA}, not dispatched commit ${GITHUB_SHA}. Failing."
+              exit 1
+            fi
+          fi
+          gh release create "${TAG}" "${ASSET}" "${ASSET}.sha256" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "${GITHUB_SHA}" \
+            --title "AndroidHarness 2 ${VERSION}" \
+            --notes-file /tmp/notes.md \
+            --latest
+          gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" \
+            --json url,assets \
+            --jq '"Published \(.url) with assets: \([.assets[].name] | join(", "))"'

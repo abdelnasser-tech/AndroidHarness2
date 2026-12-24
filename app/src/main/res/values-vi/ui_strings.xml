@@ -435,7 +435,8 @@
     <string name="ui_changes_are_saved_immediately">"Những thay đổi được lưu ngay lập tức."</string>
     <string name="ui_cache_hit">"Lượt truy cập bộ đệm"</string>
     <string name="ui_cache_missed">"Bộ nhớ đệm bị thiếu"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"Truy cập bộ đệm một phần"</string>
+    <string name="ui_drop_last_tool_result">"Bỏ kết quả công cụ cuối cùng"</string>
     <string name="ui_last_completed">" · hoàn thành lần cuối"</string>
     <string name="ui_hide_cache_details">"Ẩn chi tiết bộ đệm"</string>
     <string name="ui_show_cache_details">"Hiển thị chi tiết bộ đệm"</string>
@@ -1665,6 +1666,9 @@
     <string name="local_gpu_cancelled">"Đã hủy tải xuống. Suy luận CPU vẫn có sẵn."</string>
     <string name="local_gpu_download_unsupported">"Hỗ trợ GPU không khả dụng cho kiến trúc ứng dụng này."</string>
     <string name="local_gpu_download_failed">"Không thể cài đặt hỗ trợ GPU. Suy luận CPU vẫn có sẵn."</string>
+    <string name="local_gpu_not_published">Gói GPU cho bản dựng này chưa được xuất bản (HTTP %1$d), nên không có gì để tải xuống. Các mô hình cục bộ vẫn chạy trên CPU. Kiểm tra lại sau khi cập nhật ứng dụng.</string>
+    <string name="local_gpu_check_again">Kiểm tra lại</string>
+    <string name="local_gpu_download_http_failed">Tải GPU xuống thất bại (HTTP %1$d). Các mô hình cục bộ vẫn chạy trên CPU.</string>
     <string name="local_gpu_download_progress">"%1$s của %2$s · %3$d%%"</string>
     <string name="local_gpu_continue">"Tiếp tục với Google Chơi"</string>
     <string name="local_gpu_download_action">"Tải xuống hỗ trợ GPU"</string>
