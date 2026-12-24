@@ -950,8 +950,13 @@ class CacheUsageTest {
         assertTrue(text.contains("Identity: system=same;routingKey=changed."))
         assertTrue(text.contains("firstDiff key"))
         assertTrue(text.contains("Problems:"))
-        // Model bounded to one capped line, never a raw paste.
-        assertEquals(80, exportModelName("x".repeat(200)).length)
+        // Model bounded to one capped line, never a raw paste. A
+        // single over-long token is key-like and dropped whole,
+        // never truncated into a partial secret; the 80-char cap
+        // bounds the surviving tokens together.
+        assertEquals("", exportModelName("x".repeat(200)))
+        assertEquals(80, exportModelName(
+            "a".repeat(40) + " " + "b".repeat(40) + " " + "c".repeat(40)).length)
         assertEquals("a b", exportModelName("a\u0007  b"))
         assertEquals("a b", exportModelName("a\nb"))
     }
