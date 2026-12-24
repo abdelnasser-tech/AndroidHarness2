@@ -107,7 +107,7 @@ class ChatLongPressTest {
         assertTrue(shared.contains("modifier = Modifier.clickable { onOpenFile(path, lineNum.toIntOrNull()) }"))
         // Chat-mode inline tool result/recall text selects like Thought.
         val activity = source("ui/chat/components/ChatActivity.kt")
-        assertTrue(activity.contains("Text(result!!.text.take(6_000)"))
+        assertTrue(activity.contains("Text((resultDisplay ?: result!!.text).take(6_000)"))
         assertTrue(activity.split("SelectionContainer").size >= 6)
         // Rich table grid cells select, disabled while row-selecting.
         val table = source("ui/chat/rich/ResponseDataComponents.kt")

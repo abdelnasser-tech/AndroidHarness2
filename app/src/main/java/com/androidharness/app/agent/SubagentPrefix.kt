@@ -78,19 +78,45 @@ object SubagentPrefix {
 
     /**
      * Session-routing key for a legacy (non-main-prefix) spawn: the
-     * parent session key plus a per-spawn shard, bounded so the shard
-     * always survives. The wire key is capped at 64 chars downstream
-     * (PromptCachePolicy.effectiveSessionKey), so appending the shard
-     * to an already-long parent key silently truncated it away: every
-     * parallel spawn then shared one routing slot, and two distinct
-     * long parent keys sharing a 64-char prefix collided outright.
-     * Trimming the parent part instead keeps spawns sharded and keeps
-     * the key inside the cap. Null stays null: no session identity
-     * means the stable derived identity downstream, unsharded.
+     * parent session key plus a suffix naming the shared prefix head,
+     * NOT the spawn. Round-12 burst decision (hybrid unshard): spawns
+     * whose frozen system head is identical share one routing slot, so
+     * every spawn after the first can read the head (system + tools)
+     * an earlier spawn warmed; spawns with a different head (action
+     * vs read-only, different workspace identity) keep separate slots
+     * because they share almost no prefix bytes anyway. History
+     * divergence needs no split: prefix matching still hits the shared
+     * head on that backend, and splitting by spawn guaranteed a cold
+     * head on every legacy spawn's first iteration on session-routing
+     * wires (OpenAI/OpenRouter prompt_cache_key + session_id, OpenCode
+     * session header), sequential spawns included. It also split the
+     * sticky API-key scope (RotatingKeyProvider.stickyScope and the
+     * Meta learned-key scope both key on effectiveSessionKey), so a
+     * spawn could land on a different saved key than the one whose
+     * account cache held the head. Meta's wire key already shared one
+     * prefix-class key across spawns; this aligns the session wires
+     * with it. The known cost is OpenAI's soft overflow (~15
+     * requests/min per prefix+key spills excess to another machine, a
+     * one-time miss there, not a 429); usage rows record
+     * subagentRoute=legacyShared with head/tools hashes and the
+     * per-head burst60s rate so that trade stays measurable, and the
+     * parent slot is never touched: the suffix keeps legacy traffic
+     * off the parent's routing slot exactly as the shard did.
+     *
+     * Bounded so the suffix always survives: the wire key is capped at
+     * 64 chars downstream (PromptCachePolicy.effectiveSessionKey), so
+     * trimming the parent part keeps the key inside the cap and keeps
+     * two long parent keys sharing a 64-char prefix from colliding
+     * into one slot. [headHash] is hex from
+     * PromptCachePolicy.routingHeadHash; anything else is filtered
+     * out, and a blank head still shares the plain subagent slot.
+     * Null parent stays null: no session identity means the stable
+     * derived identity downstream, already shared per head.
      */
-    fun legacyCacheKey(parentKey: String?, parentCallId: String): String? {
+    fun legacyCacheKey(parentKey: String?, headHash: String): String? {
         val parent = parentKey?.takeIf { it.isNotBlank() } ?: return null
-        val suffix = ":subagent:" + FrozenSystemCache.sha256(parentCallId).take(8)
+        val head = headHash.filter { it in '0'..'9' || it in 'a'..'f' }.take(12)
+        val suffix = if (head.isEmpty()) ":subagent" else ":subagent:" + head
         return parent.take(64 - suffix.length) + suffix
     }
 

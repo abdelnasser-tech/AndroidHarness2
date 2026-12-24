@@ -109,7 +109,12 @@ internal fun ToolActivityReader(call: ToolCallData, result: ChatMessage?, onDism
         }.getOrDefault(call.argumentsJson) }
     }
     val text = if (output) result?.text.orEmpty() else input
-    val chunks by produceState<List<String>>(emptyList(), text) { value = withContext(Dispatchers.Default) { ToolOutputText.chunks(text) } }
+    // Rendered chunks unescape JSON-string stream lines; every copy/share
+    // action below still exports the stored text verbatim.
+    val displayText = remember(call.name, output, text) {
+        if (output) ToolOutputText.displayText(call.name, text) else text
+    }
+    val chunks by produceState<List<String>>(emptyList(), displayText) { value = withContext(Dispatchers.Default) { ToolOutputText.chunks(displayText) } }
     val context = LocalContext.current
     var copied by remember(text) { mutableStateOf(false) }
     var copyMenu by remember { mutableStateOf(false) }

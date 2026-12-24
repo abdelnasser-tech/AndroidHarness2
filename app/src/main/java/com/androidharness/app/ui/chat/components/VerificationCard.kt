@@ -36,6 +36,7 @@ private fun CheckStatus.work(): WorkState = when (this) {
     CheckStatus.FAILED -> WorkState.Failed
     CheckStatus.UNKNOWN -> WorkState.Idle
     CheckStatus.STALE -> WorkState.Waiting
+    CheckStatus.NOT_RUN -> WorkState.Failed
 }
 
 /** Build, test and lint receipt; each recorded command opens as its own terminal panel. */
@@ -44,7 +45,9 @@ internal fun VerificationCard(checks: List<VerificationCheck>) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val scheme = MaterialTheme.colorScheme
     var expanded by rememberSaveable(checks) { mutableStateOf(false) }
-    val failed = checks.count { it.status == CheckStatus.FAILED }
+    val failed = checks.count {
+        it.status == CheckStatus.FAILED || it.status == CheckStatus.NOT_RUN
+    }
     val passed = checks.isNotEmpty() && checks.all { it.status == CheckStatus.PASSED }
     val state = when {
         failed > 0 -> WorkState.Failed
@@ -57,6 +60,7 @@ internal fun VerificationCard(checks: List<VerificationCheck>) {
             CheckStatus.FAILED -> uiContext.getString(R.string.ui_failed_64)
             CheckStatus.UNKNOWN -> uiContext.getString(R.string.ui_unconfirmed)
             CheckStatus.STALE -> uiContext.getString(R.string.ui_recheck_needed)
+            CheckStatus.NOT_RUN -> uiContext.getString(R.string.ui_recheck_needed)
         }
     }
     CodeCard(
@@ -107,7 +111,8 @@ internal fun VerificationCard(checks: List<VerificationCheck>) {
                         check.command,
                         label = label(check.status),
                         prompt = "$",
-                        tone = if (check.status == CheckStatus.FAILED) WorkState.Failed else null,
+                        tone = if (check.status == CheckStatus.FAILED ||
+                            check.status == CheckStatus.NOT_RUN) WorkState.Failed else null,
                     )
                 }
             }

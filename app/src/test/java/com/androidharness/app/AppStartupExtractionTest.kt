@@ -60,6 +60,7 @@ class AppStartupExtractionTest {
             "publish(container)",
             "com.androidharness.app.data.env.StorageGate.installPrivilegedRoute { cwd ->",
             "memoryScope.launch { container.settings.ensureRumbleCombo() }",
+            "container.sessions.backfillProviderAttribution(",
             "memoryScope.launch { runCatching { container.reminders.rescheduleAll() } }",
             "memoryScope.launch { runCatching { container.dailyBackup.reschedule() } }",
             "com.androidharness.app.plugins.PluginAutoUpdateScheduler.schedule(this)",

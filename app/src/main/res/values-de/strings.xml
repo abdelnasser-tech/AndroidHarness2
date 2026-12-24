@@ -879,6 +879,10 @@
     <string name="settings_memory_clear_all">"Alle Erinnerungen löschen"</string>
     <string name="settings_memory_clear_confirm">"Alle Erinnerungen löschen?"</string>
     <string name="settings_memory_clear_body">"Jede gespeicherte Erinnerung wird entfernt. Dies kann nicht rückgängig gemacht werden."</string>
+    <string name="memory_discard_title">Änderungen verwerfen?</string>
+    <string name="memory_discard_desc">Ihre nicht gespeicherten Speicheränderungen gehen verloren.</string>
+    <string name="memory_discard_action">Verwerfen</string>
+    <string name="memory_keep_editing">Weiter bearbeiten</string>
     <string name="settings_memory_category_profile">"Profil"</string>
     <string name="settings_memory_category_preference">"Präferenz"</string>
     <string name="settings_memory_category_project">"Projekt"</string>

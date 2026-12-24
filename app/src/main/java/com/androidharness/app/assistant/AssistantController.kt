@@ -526,6 +526,8 @@ internal class AssistantController(private val context: Context, private val c: 
                                 diagnostics = com.androidharness.app.llm.CacheDiagnostics(
                                     protocol = cfg.type.name, cacheClass = "vision", attemptKind = "first",
                                 ),
+                                providerId = cfg.id,
+                                providerKey = ModelsDev.providerKeyFor(cfg.baseUrl),
                             )
                         } catch (e: CancellationException) {
                             throw e

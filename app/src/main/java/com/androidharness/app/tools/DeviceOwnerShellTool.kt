@@ -42,6 +42,8 @@ class DeviceOwnerShellTool(private val manager: DhizukuManager, private val acce
                 if (!result.timedOut) {
                     exitCodeExplanation(result.exitCode, command, result.stderr)
                         ?.let { appendLine(it) }
+                    if (!noMatch) shellChainFailureNote(command, result.exitCode, result.stderr)
+                        ?.let { appendLine(it) }
                 }
                 appendLine("stdout (JSON string): ${JsonPrimitive(result.output)}")
                 append("stderr (JSON string): ${JsonPrimitive(result.stderr)}")

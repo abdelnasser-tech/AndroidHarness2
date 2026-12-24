@@ -84,6 +84,7 @@ internal object SideQuestionReducer {
                 cachedTokens = cachedInputTokens.toLong(), cacheWriteTokens = cacheWriteTokens.toLong(),
                 createdAt = now, cacheReported = cacheReported,
                 inputPrice = cachePrices?.input, cacheReadPrice = cachePrices?.read, cacheWritePrice = cachePrices?.write,
+                providerId = providerId, providerKey = providerKey,
             ))
         }
         is SideEvent.Retrying -> if (event.stall != null) state.copy(

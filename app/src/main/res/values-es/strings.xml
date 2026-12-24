@@ -879,6 +879,10 @@
     <string name="settings_memory_clear_all">"Eliminar todos los recuerdos"</string>
     <string name="settings_memory_clear_confirm">"¿Eliminar todos los recuerdos?"</string>
     <string name="settings_memory_clear_body">"Se eliminarán todos los recuerdos guardados. Esta acción no se puede deshacer."</string>
+    <string name="memory_discard_title">¿Descartar los cambios?</string>
+    <string name="memory_discard_desc">Se perderán los cambios de memoria sin guardar.</string>
+    <string name="memory_discard_action">Descartar</string>
+    <string name="memory_keep_editing">Seguir editando</string>
     <string name="settings_memory_category_profile">"Perfil"</string>
     <string name="settings_memory_category_preference">"Preferencia"</string>
     <string name="settings_memory_category_project">"Proyecto"</string>

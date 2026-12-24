@@ -92,13 +92,17 @@ fun ContextUsageContent(state: ChatUiState) {
     val model = state.effectiveModel
     val providerKey = state.activeProvider?.let { com.androidharness.app.llm.ModelsDev.providerKeyFor(it.baseUrl) }
     val usesChatGptPlan = com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(state.activeProvider?.id) ||
-        state.sessionModelUsage.any { it.providerName.startsWith("ChatGPT · ") }
+        state.sessionModelUsage.any {
+            com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(it.providerId) ||
+                (it.providerId == null && it.providerName.startsWith("ChatGPT · "))
+        }
     // Known-price subtotal; unpriced models are counted and disclosed,
     // never folded in as $0 (see CostDialog).
     val modelEstimates: List<Double?> = if (usesChatGptPlan) emptyList()
     else if (state.sessionModelUsage.isNotEmpty()) {
         state.sessionModelUsage.map { row ->
-            val pKey = com.androidharness.app.llm.ModelsDev.providerKeyForDisplayName(row.providerName, state.providers)
+            val pKey = com.androidharness.app.llm.ModelsDev.resolveAttribution(
+                row.providerId, row.providerKey, row.providerName, state.providers).providerKey
             ModelPrices.estimateSplit(
                 model = row.model,
                 totalInputTokens = row.inputTokens,
@@ -111,6 +115,10 @@ fun ContextUsageContent(state: ChatUiState) {
                 peakCacheWriteTokens = row.peakCacheWriteTokens,
                 providerKey = pKey,
                 unreportedInputTokens = (row.inputTokens - row.reportedInputTokens).coerceAtLeast(0),
+                longContextInputTokens = row.longContextInputTokens,
+                longContextOutputTokens = row.longContextOutputTokens,
+                longContextCachedTokens = row.longContextCachedTokens,
+                longContextCacheWriteTokens = row.longContextCacheWriteTokens,
             )
         }
     } else {

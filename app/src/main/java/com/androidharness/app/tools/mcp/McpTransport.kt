@@ -301,8 +301,23 @@ internal class SseLegacyTransport(
                                 data.setLength(0)
                                 if (payload.isNotEmpty()) {
                                     if (name == "endpoint") {
-                                        postUrl = resolveUrl(payload.trim())
-                                        endpointReady.complete(Unit)
+                                        // The announced POST endpoint is
+                                        // server-controlled and receives the
+                                        // Authorization header: accept only
+                                        // the configured origin, never an
+                                        // arbitrary host the stream names.
+                                        val resolved = resolveUrl(payload.trim())
+                                        if (McpOAuth.sameOrigin(url, resolved)) {
+                                            postUrl = resolved
+                                            endpointReady.complete(Unit)
+                                        } else {
+                                            endpointReady.completeExceptionally(
+                                                McpTransportUnreachableException(
+                                                    "MCP SSE stream announced a message endpoint " +
+                                                        "on a different origin; refusing to send credentials there",
+                                                ),
+                                            )
+                                        }
                                     } else {
                                         incoming.send(payload)
                                     }

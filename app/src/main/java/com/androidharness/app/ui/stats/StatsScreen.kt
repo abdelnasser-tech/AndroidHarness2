@@ -64,16 +64,23 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
     }
     val view = key(window, range) { flow.collectAsStateWithLifecycle(initialValue = UsageView()).value }
     val bundle = view.stats.bundle
-    val models = view.stats.byModel.map { row -> row to com.androidharness.app.llm.ModelPrices.estimateSplit(
+    // Plan usage is subscription, not API billing: unpriced (null).
+    val models = view.stats.byModel.map { row -> row to
+        if (com.androidharness.app.llm.ModelsDev.isPlanUsage(row.providerId, row.providerName)) null
+        else com.androidharness.app.llm.ModelPrices.estimateSplit(
         model = row.model, totalInputTokens = row.inputTokens, outputTokens = row.outputTokens,
         cachedTokens = row.reportedCachedTokens, cacheWriteTokens = row.reportedCacheWriteTokens,
         peakInputTokens = row.peakInputTokens, peakOutputTokens = row.peakOutputTokens,
         peakCachedTokens = row.peakCachedTokens, peakCacheWriteTokens = row.peakCacheWriteTokens,
-        // Rows store the provider display name, not its endpoint, and
-        // this screen has no configured-provider list to resolve it
-        // against; unknown provider, never a name parsed as a URL.
-        providerKey = null,
-        unreportedInputTokens = (row.inputTokens - row.reportedInputTokens).coerceAtLeast(0)) }
+        // Stored catalog key (v33). Legacy rows the backfill could
+        // not attribute stay null = unknown provider, never a display
+        // name parsed as a URL or a borrowed catalog listing.
+        providerKey = row.providerKey,
+        unreportedInputTokens = (row.inputTokens - row.reportedInputTokens).coerceAtLeast(0),
+        longContextInputTokens = row.longContextInputTokens,
+        longContextOutputTokens = row.longContextOutputTokens,
+        longContextCachedTokens = row.longContextCachedTokens,
+        longContextCacheWriteTokens = row.longContextCacheWriteTokens) }
     val knownPrices = models.mapNotNull { it.second }
     val cost = knownPrices.takeIf { it.isNotEmpty() }?.sum()
     val code = view.code

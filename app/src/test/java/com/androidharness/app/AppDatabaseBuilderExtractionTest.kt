@@ -73,7 +73,8 @@ class AppDatabaseBuilderExtractionTest {
             .map { it.value }.toList()
         assertEquals(
             listOf(
-                "MIGRATION_31_32", "MIGRATION_30_31", "MIGRATION_29_30",
+                "MIGRATION_32_33", "MIGRATION_31_32", "MIGRATION_30_31",
+                "MIGRATION_29_30",
                 "MIGRATION_28_29", "MIGRATION_27_28", "MIGRATION_26_27",
                 "MIGRATION_25_26", "MIGRATION_24_25", "MIGRATION_23_24",
                 "MIGRATION_22_23", "MIGRATION_21_22", "MIGRATION_20_21",

@@ -39,6 +39,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.R
@@ -99,8 +100,14 @@ internal fun PermissionModeButton(
         ExpressiveIconButton(
             onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); expanded = true },
             glassDecoration = false,
-            modifier = Modifier.size(size).testTag("composer-permission")
-                .semantics { contentDescription = label },
+            // 40dp face in its 48dp slot: hit box fills the slot, face unchanged.
+            visualSize = size,
+            modifier = Modifier.testTag("composer-permission")
+                .semantics {
+                    contentDescription = label
+                    stateDescription = uiContext.getString(
+                        if (expanded) R.string.ui_expanded else R.string.ui_collapsed)
+                },
             shape = CircleShape,
             colors = IconButtonDefaults.iconButtonColors(containerColor = container, contentColor = tint),
         ) {

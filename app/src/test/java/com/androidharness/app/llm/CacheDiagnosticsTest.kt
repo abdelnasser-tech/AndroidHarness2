@@ -244,15 +244,15 @@ class CacheDiagnosticsTest {
     }
 
     @Test
-    fun `subagent sharding evidence survives sanitizing`() {
+    fun `subagent routing evidence survives sanitizing`() {
         assertEquals(
-            "subagentRoute=legacyShard;subagentIter=1;" +
+            "subagentRoute=legacyShared;subagentIter=1;" +
                 "subagentHead=h0123abcdef45;subagentShard=h89abcdef;" +
-                "subagentBurst60s=17",
+                "subagentTools=h4567abcdef89;subagentBurst60s=17",
             CacheDiagnostics.sanitizeIdentityDetail(
-                "subagentRoute=legacyShard;subagentIter=1;" +
+                "subagentRoute=legacyShared;subagentIter=1;" +
                     "subagentHead=h0123abcdef45;subagentShard=h89abcdef;" +
-                    "subagentBurst60s=17"))
+                    "subagentTools=h4567abcdef89;subagentBurst60s=17"))
         // A raw session id or call id can never ride these fields.
         assertNull(CacheDiagnostics.sanitizeIdentityDetail(
             "subagentShard=call-123e4567-e89b"))

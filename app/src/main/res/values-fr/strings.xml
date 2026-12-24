@@ -880,6 +880,10 @@
     <string name="settings_memory_clear_all">"Supprimer tous les souvenirs"</string>
     <string name="settings_memory_clear_confirm">"Supprimer tous les souvenirs ?"</string>
     <string name="settings_memory_clear_body">"Chaque mémoire enregistrée sera supprimée. Cela ne peut pas être annulé."</string>
+    <string name="memory_discard_title">Abandonner les modifications ?</string>
+    <string name="memory_discard_desc">Vos modifications de mémoire non enregistrées seront perdues.</string>
+    <string name="memory_discard_action">Abandonner</string>
+    <string name="memory_keep_editing">Continuer l’édition</string>
     <string name="settings_memory_category_profile">"Profil"</string>
     <string name="settings_memory_category_preference">"Préférence"</string>
     <string name="settings_memory_category_project">"Projet"</string>

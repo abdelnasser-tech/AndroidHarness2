@@ -25,9 +25,12 @@ class McpPendingAuthLockingTest {
 
     @Test fun `every pendingAuth clear is identity guarded under the lock`() {
         val src = source()
-        // Exactly two raw null writes: the identity-guarded helper and the
-        // atomic consume inside completeAuthentication's synchronized block.
-        assertEquals(2, Regex("""pendingAuth = null""").findAll(src).count())
+        // Exactly three raw null writes: the identity-guarded helper, the
+        // atomic consume inside completeAuthentication's synchronized block,
+        // and removeServer's server-name-guarded clear under the same lock.
+        assertEquals(3, Regex("""pendingAuth = null""").findAll(src).count())
+        assertTrue(src.contains(
+            "if (pendingAuth?.serverName == name) pendingAuth = null"))
         assertTrue(src.contains(
             "synchronized(this@McpManager) { if (pendingAuth === expected) pendingAuth = null }"))
         // All completion paths clear through the helper.

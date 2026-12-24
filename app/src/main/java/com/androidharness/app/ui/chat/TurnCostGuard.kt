@@ -68,6 +68,7 @@ object TurnCostGuard {
         ackedKeys: Set<String>,
         providerName: String? = null,
         historyTokens: Int? = null,
+        providerId: String? = null,
     ): Warning? {
         if (model.isNullOrBlank()) return null
         // Rows are loaded per session asynchronously; right after a
@@ -80,14 +81,19 @@ object TurnCostGuard {
         val lastMain = own.filter(::isMainCacheRow).maxByOrNull { it.createdAt }
         val lastWarming = warming.maxByOrNull { it.createdAt }
         // Warm evidence must match the identity about to send: same
-        // model, and same provider when both sides name one (a
-        // renamed provider false-warns once per episode; a different
-        // endpoint under one model name is a guaranteed cold cache
-        // that must not stay silent).
+        // model, and same provider when both sides identify one.
+        // Stored provider id (v33) wins when both sides have it, so a
+        // rename no longer false-warns and two same-named providers
+        // no longer share warmth; legacy rows fall back to the name
+        // match (a different endpoint under one model name is a
+        // guaranteed cold cache that must not stay silent).
         val sameIdentity = warming.filter {
-            it.model == model &&
-                (providerName.isNullOrBlank() || it.providerName.isBlank() ||
-                    it.providerName == providerName)
+            it.model == model && when {
+                !providerId.isNullOrBlank() && !it.providerId.isNullOrBlank() ->
+                    it.providerId == providerId
+                else -> providerName.isNullOrBlank() || it.providerName.isBlank() ||
+                    it.providerName == providerName
+            }
         }.maxByOrNull { it.createdAt }
         fun idleOf(row: UsageEventEntity?): Long? = row?.let {
             ((nowMillis - it.createdAt) / 60_000L).coerceAtLeast(0L)

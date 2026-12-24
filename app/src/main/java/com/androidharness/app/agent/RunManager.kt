@@ -1452,6 +1452,8 @@ class RunManager(
                     cacheReported = event.cacheReported,
                     cachePrices = event.cachePrices,
                     diagnostics = event.diagnostics,
+                    providerId = event.providerId,
+                    providerKey = event.providerKey,
                 )
             }
 
@@ -2163,7 +2165,8 @@ class RunManager(
                 sessions.addUsage(sid, inputTokens.toLong(), outputTokens.toLong(), cachedInputTokens.toLong(), cacheWriteTokens.toLong())
                 sessions.recordUsage(sid, providerName, model, inputTokens.toLong(), outputTokens.toLong(),
                     cachedInputTokens.toLong(), cacheWriteTokens.toLong(), turnId = turnId,
-                    cacheReported = cacheReported, cachePrices = cachePrices, diagnostics = diagnostics)
+                    cacheReported = cacheReported, cachePrices = cachePrices, diagnostics = diagnostics,
+                    providerId = providerId, providerKey = providerKey)
             }
             if (event is SideEvent.ProviderChanged) controls.update(sid) { it.copy(usedProviderIds = it.usedProviderIds + event.config.id) }
         }.flowOn(Dispatchers.IO + fallback)
@@ -2261,7 +2264,8 @@ class RunManager(
                 sessions.addUsage(sid, inputTokens.toLong(), outputTokens.toLong(), cachedInputTokens.toLong(), cacheWriteTokens.toLong())
                 sessions.recordUsage(sid, providerName, model, inputTokens.toLong(), outputTokens.toLong(),
                     cachedInputTokens.toLong(), cacheWriteTokens.toLong(), turnId = turnId,
-                    cacheReported = cacheReported, cachePrices = cachePrices, diagnostics = diagnostics)
+                    cacheReported = cacheReported, cachePrices = cachePrices, diagnostics = diagnostics,
+                    providerId = providerId, providerKey = providerKey)
             }
         }.flowOn(Dispatchers.IO)
     }
@@ -2418,7 +2422,8 @@ class RunManager(
                         sessions.addUsage(sid, inputTokens.toLong(), outputTokens.toLong(), cachedInputTokens.toLong(), cacheWriteTokens.toLong())
                         sessions.recordUsage(sid, providerName, model, inputTokens.toLong(), outputTokens.toLong(),
                             cachedInputTokens.toLong(), cacheWriteTokens.toLong(), turnId = usageTurn,
-                            cacheReported = cacheReported, cachePrices = cachePrices, diagnostics = diagnostics)
+                            cacheReported = cacheReported, cachePrices = cachePrices, diagnostics = diagnostics,
+                            providerId = providerId, providerKey = providerKey)
                         controls.update(sid) { it.copy(usedTokens = it.usedTokens + inputTokens + outputTokens) }
                     }
                     is SideEvent.Failed -> failure = event.message

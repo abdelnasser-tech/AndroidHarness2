@@ -65,6 +65,7 @@ import com.androidharness.app.agent.toolPresentation
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.ImageRef
 import com.androidharness.app.core.ToolCallData
+import com.androidharness.app.core.ToolOutputText
 import com.androidharness.app.ui.common.ToolCallProgress
 import com.androidharness.app.ui.common.VisualDiffViewer
 import com.androidharness.app.ui.theme.HarnessMono
@@ -149,6 +150,12 @@ internal fun ToolCallCard(
     val patchDiff = currentDetails?.patch
     val command = currentDetails?.command
     val active = running && result == null
+    // Display-only unescape of JSON-string stream lines; copy below keeps
+    // the stored result bytes. Decode before the 4000-char display cut so
+    // a severed escape cannot force the raw fallback.
+    val resultDisplay = remember(call.name, result?.text) {
+        result?.text?.let { ToolOutputText.displayText(call.name, it) }
+    }
     val state = when {
         awaitingApproval -> WorkState.Waiting
         active -> WorkState.Running
@@ -199,12 +206,12 @@ internal fun ToolCallCard(
             if (!it.isError && call.name in listOf("grep", "search_files", "web_search")) {
                 Surface(color = scheme.surfaceContainerLowest, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Box(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                        ClickableOutput(it.text.take(4000), onOpenFile)
+                        ClickableOutput((resultDisplay ?: it.text).take(4000), onOpenFile)
                     }
                 }
             } else {
                 CodePanel(
-                    it.text.take(4000).ifBlank { "∅" },
+                    (resultDisplay ?: it.text).take(4000).ifBlank { "∅" },
                     label = uiContext.getString(if (it.isError) R.string.ui_failed_64 else R.string.ui_output_1407),
                     tone = if (it.isError) WorkState.Failed else null,
                     // Display truncates at 4000 chars; copy is the full result.

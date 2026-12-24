@@ -276,6 +276,7 @@ object GoalJudge {
         CheckStatus.FAILED -> "failed"
         CheckStatus.STALE -> "passed, but files changed afterwards"
         CheckStatus.UNKNOWN -> "result unclear"
+        CheckStatus.NOT_RUN -> "not run after a tool failure; verification is still owed"
     }
 
     const val COLD_SYSTEM_PROMPT =

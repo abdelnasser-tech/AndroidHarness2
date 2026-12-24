@@ -177,6 +177,18 @@ internal object SubagentRunner {
                 agentPrompt = if (runConfig == null || runConfig.agent == runConfig.config.defaultAgent) ""
                     else runConfig.config.prompt(runConfig.agent),
             )))
+        // Shared-prefix identity for routing and usage evidence: head
+        // hash names the system head spawns share, tools hash proves
+        // the attached tool prefix matches too (the head alone cannot:
+        // tool filtering can differ under an identical system).
+        val subagentHeadHash = com.androidharness.app.llm.PromptCachePolicy
+            .routingHeadHash(frozenSubSystem)
+        val subagentHead = "h" + subagentHeadHash.take(12)
+        val subagentToolsHash = "h" + FrozenSystemCache.sha256(
+            frozenSubTools.joinToString("\u0000") {
+                it.name + "\u0000" + it.description + "\u0000" + it.parametersJson.toString()
+            },
+        ).take(12)
         // Routing follows the prefix actually sent. A reused main prefix
         // pins the routing class and session key to the parent's, like a
         // warm aside, so it lands on the backend holding that prefix;
@@ -195,33 +207,28 @@ internal object SubagentRunner {
             disableKeyFailover = false,
             debugAttempt = 1,
         ) else requestOptions.copy(
-            // Shard parallel legacy subagents per spawn. This only
-            // reaches session-routing wires (OpenAI/OpenRouter
-            // prompt_cache_key + session_id, OpenCode session
-            // header); Meta ignores cacheKey and already shares one
-            // prefix-class key across spawns. OpenAI guidance is
-            // ~15 requests/min per prefix+key before excess spills
-            // to additional machines (a one-time miss each, not a
-            // 429), so unsharding trades that spill risk against
-            // shared-head hits. No device data yet separates the
-            // two: usage rows now record subagentRoute/Iter/Head/
-            // Shard/Burst60s so the decision can be made from
-            // first-iteration cached share vs burst rate. The shard
-            // is bounded inside the 64-char wire cap so a long parent
-            // key cannot truncate it away (legacyCacheKey).
-            cacheKey = SubagentPrefix.legacyCacheKey(requestOptions.cacheKey, parentCallId),
+            // Legacy spawns share one routing slot per identical
+            // prefix head (hybrid unshard, see
+            // SubagentPrefix.legacyCacheKey): per-spawn sharding
+            // guaranteed a cold shared head on every first iteration
+            // and split the sticky API-key scope, while the spill
+            // risk it avoided is a soft ~15 requests/min per
+            // prefix+key overflow (one-time miss, not a 429). Usage
+            // rows record subagentRoute=legacyShared with head/tools
+            // hashes and per-head burst60s so first-iteration cached
+            // share vs burst rate can still falsify this.
+            cacheKey = SubagentPrefix.legacyCacheKey(requestOptions.cacheKey, subagentHeadHash),
             cacheClass = "subagent",
             cacheRoutingClass = null,
             pinnedKeyId = null,
             disableKeyFailover = false,
             debugAttempt = 1,
         )
-        // Sharding evidence for the usage row; see the legacy branch
-        // above. Head hash identifies spawns that truly share a prefix,
-        // shard hash groups one spawn's iterations, burst counts sends
-        // across same-session spawns in the trailing 60s.
-        val subagentHead = "h" + com.androidharness.app.llm.PromptCachePolicy
-            .routingHeadHash(frozenSubSystem).take(12)
+        // Routing evidence for the usage row; see the legacy branch
+        // above. Shard hash groups one spawn's iterations; head and
+        // tools hashes (above) identify spawns that truly share a
+        // prefix; burst counts sends across same-session, same-head
+        // spawns in the trailing 60s.
         val subagentShard = "h" + FrozenSystemCache.sha256(parentCallId).take(8)
         var iteration = 0
         var nudged = false
@@ -272,14 +279,15 @@ internal object SubagentRunner {
             // Same transient-failure retry policy as the main loop. Unlike the
             // main loop, thinking output does not block a retry here: the
             // subagent streams no deltas to the UI, so nothing can duplicate.
-            // Burst window scoped to the provider actually serving the
+            // Burst window scoped to the shared head and provider serving the
             // spawn: a configured subagent provider can carry the same
             // model id as the parent on a different endpoint, and
             // merging their windows would inflate both counts. The key
             // is in-memory only; usage rows persist just the count.
             val subagentBurst60s = com.androidharness.app.llm.PromptCachePolicy
-                .recordBurst("subagent:" + (if (mainPrefix != null) "mainPrefix" else "legacyShard") +
+                .recordBurst("subagent:" + (if (mainPrefix != null) "mainPrefix" else "legacyShared") +
                     ":" + FrozenSystemCache.sha256(sessionId).take(12) +
+                    ":" + subagentHead +
                     ":" + config.id + ":" + config.model)
             val failure = StreamRetrier.run(
                 streamFor = {
@@ -330,12 +338,14 @@ internal object SubagentRunner {
                                 cachePrices = if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(config.id)) null else com.androidharness.app.llm.ModelsDev.exactCachePrices(config.baseUrl, config.model),
                                 parentCallId = parentCallId,
                                 providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(config.baseUrl),
+                                providerId = config.id,
                                 diagnostics = cacheDiagnosticsFor(config, subOptions, event.inputTokens,
                                     identityDetail = "subagentRoute=" +
-                                        (if (mainPrefix != null) "mainPrefix" else "legacyShard") +
+                                        (if (mainPrefix != null) "mainPrefix" else "legacyShared") +
                                         ";subagentIter=" + iteration +
                                         ";subagentHead=" + subagentHead +
                                         ";subagentShard=" + subagentShard +
+                                        ";subagentTools=" + subagentToolsHash +
                                         ";subagentBurst60s=" + subagentBurst60s),
                             ))
                         }

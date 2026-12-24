@@ -52,7 +52,7 @@ class SubagentRunnerExtractionTest {
             "val frozenSubSystem = if (mainPrefix != null) mainPrefix.systemPrompt",
             "SubagentPrefix.firstUserMessage(",
             "cacheRoutingClass = requestOptions.cacheRoutingClass ?: requestOptions.cacheClass,",
-            "cacheKey = SubagentPrefix.legacyCacheKey(requestOptions.cacheKey, parentCallId),",
+            "cacheKey = SubagentPrefix.legacyCacheKey(requestOptions.cacheKey, subagentHeadHash),",
             "val failure = StreamRetrier.run(",
             "history += ChatMessage(role = Role.USER, text = host.answerNudge)",
             "SubagentPrefix.refusal(",
@@ -63,7 +63,7 @@ class SubagentRunnerExtractionTest {
         assertEquals("prefix/routing steps keep their exact order",
             positions.sorted(), positions)
         // Both routing branches label the diagnostics class subagent; only
-        // the legacy branch shards the cache key.
+        // the legacy branch rewrites the cache key (shared per head).
         assertEquals(2, Regex("cacheClass = \"subagent\"").findAll(runner).count())
         assertEquals(2, Regex("requestOptions\\.copy\\(").findAll(runner).count())
     }

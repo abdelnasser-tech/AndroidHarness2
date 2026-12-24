@@ -223,6 +223,17 @@ data class UsageEventEntity(
     val attemptKind: String? = null,
     /** Bounded identity proof (v32); see CacheDiagnostics.identityDetail. */
     val cacheIdentity: String? = null,
+    /**
+     * Stable attribution (v33): the configured provider's id and its
+     * models.dev catalog key at request time. [providerName] stays as
+     * the display label only; it is renameable and duplicable, so it
+     * must never be parsed as an endpoint or used as identity. Legacy
+     * rows keep NULL here (unknown) until the unambiguous-name
+     * backfill or read-time resolution attributes them; NULL is
+     * honest unknown, never a guess.
+     */
+    val providerId: String? = null,
+    val providerKey: String? = null,
 )
 
 /** Per-file line-change stats from one editing tool call, "+N −M" chips in chat. */
@@ -311,6 +322,23 @@ data class StatsUsagePojo(
     val reportedInputTokens: Long = inputTokens,
     val reportedCachedTokens: Long = cachedTokens,
     val reportedCacheWriteTokens: Long = cacheWriteTokens,
+    /**
+     * Subset from single requests over the long-context tier threshold
+     * (ModelsDev.LONG_CONTEXT_TIER_TOKENS), priced at the tier rate.
+     * Without the split an aggregate priced every token at the
+     * standard tier, underpricing long-context requests. Cache
+     * subsets count valid reported rows only, like the peak split.
+     * Defaults are 0 for hand-built rows with no per-request split
+     * (legacy session totals), which therefore keep standard-tier
+     * pricing -- disclosed, not invented.
+     */
+    val longContextInputTokens: Long = 0,
+    val longContextOutputTokens: Long = 0,
+    val longContextCachedTokens: Long = 0,
+    val longContextCacheWriteTokens: Long = 0,
+    /** Stable attribution (v33); NULL on legacy rows = unknown. */
+    val providerId: String? = null,
+    val providerKey: String? = null,
 )
 
 /** Aggregated per (provider, model) usage within a time window. */
@@ -330,6 +358,14 @@ data class ModelUsagePojo(    val providerName: String,
     val reportedInputTokens: Long = inputTokens,
     val reportedCachedTokens: Long = cachedTokens,
     val reportedCacheWriteTokens: Long = cacheWriteTokens,
+    /** Long-context-tier subset; see StatsUsagePojo. */
+    val longContextInputTokens: Long = 0,
+    val longContextOutputTokens: Long = 0,
+    val longContextCachedTokens: Long = 0,
+    val longContextCacheWriteTokens: Long = 0,
+    /** Stable attribution (v33); NULL on legacy rows = unknown. */
+    val providerId: String? = null,
+    val providerKey: String? = null,
 ) {
     val totalTokens: Long get() = inputTokens + outputTokens
 }
@@ -347,6 +383,13 @@ private const val VALID_CACHE_SQL =
  * peak; everything else, including weekends, is off-peak. SQLite's
  * 'unixepoch' modifier is UTC, so no device timezone leaks into the split.
  */
+/**
+ * One request over the long-context tier threshold. Mirrors
+ * ModelsDev.LONG_CONTEXT_TIER_TOKENS (200_000); the tier is sized by
+ * a single request's input, never by an aggregate total.
+ */
+private const val LONG_CONTEXT_SQL = "(inputTokens > 200000)"
+
 private const val PEAK_WINDOW_SQL =
     "(CAST(strftime('%w', createdAt / 1000, 'unixepoch') AS INTEGER) BETWEEN 1 AND 5 " +
         "AND CAST(strftime('%H', createdAt / 1000, 'unixepoch') AS INTEGER) IN (1,2,3,6,7,8,9))"
@@ -744,7 +787,7 @@ interface HarnessDao {
     suspend fun insertUsageEvent(event: UsageEventEntity)
 
     @Query(
-        "SELECT sessionId, providerName, model, SUM(inputTokens) AS inputTokens, " +
+        "SELECT sessionId, providerName, model, providerId, providerKey, SUM(inputTokens) AS inputTokens, " +
             "SUM(outputTokens) AS outputTokens, SUM(cachedTokens) AS cachedTokens, " +
             "SUM(cacheWriteTokens) AS cacheWriteTokens, " +
             "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " THEN inputTokens ELSE 0 END) AS peakInputTokens, " +
@@ -754,9 +797,13 @@ interface HarnessDao {
             "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN inputTokens ELSE 0 END) AS reportedInputTokens, " +
             "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN cachedTokens ELSE 0 END) AS reportedCachedTokens, " +
             "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN cacheWriteTokens ELSE 0 END) AS reportedCacheWriteTokens, " +
+            "SUM(CASE WHEN " + LONG_CONTEXT_SQL + " THEN inputTokens ELSE 0 END) AS longContextInputTokens, " +
+            "SUM(CASE WHEN " + LONG_CONTEXT_SQL + " THEN outputTokens ELSE 0 END) AS longContextOutputTokens, " +
+            "SUM(CASE WHEN " + LONG_CONTEXT_SQL + " AND " + VALID_CACHE_SQL + " THEN cachedTokens ELSE 0 END) AS longContextCachedTokens, " +
+            "SUM(CASE WHEN " + LONG_CONTEXT_SQL + " AND " + VALID_CACHE_SQL + " THEN cacheWriteTokens ELSE 0 END) AS longContextCacheWriteTokens, " +
             "COUNT(*) AS requests " +
             "FROM usage_events WHERE createdAt >= :since AND createdAt < :until " +
-            "GROUP BY sessionId, providerName, model"
+            "GROUP BY sessionId, providerName, providerId, providerKey, model"
     )
     fun statsUsageBetween(since: Long, until: Long): Flow<List<StatsUsagePojo>>
 
@@ -765,7 +812,7 @@ interface HarnessDao {
     fun usageEventsBetween(since: Long, until: Long): Flow<List<UsageEventEntity>>
 
     @Query(
-        "SELECT providerName, model, SUM(inputTokens) AS inputTokens, " +
+        "SELECT providerName, model, providerId, providerKey, SUM(inputTokens) AS inputTokens, " +
             "SUM(outputTokens) AS outputTokens, SUM(cachedTokens) AS cachedTokens, " +
             "SUM(cacheWriteTokens) AS cacheWriteTokens, " +
             "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " THEN inputTokens ELSE 0 END) AS peakInputTokens, " +
@@ -775,14 +822,18 @@ interface HarnessDao {
             "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN inputTokens ELSE 0 END) AS reportedInputTokens, " +
             "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN cachedTokens ELSE 0 END) AS reportedCachedTokens, " +
             "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN cacheWriteTokens ELSE 0 END) AS reportedCacheWriteTokens, " +
+            "SUM(CASE WHEN " + LONG_CONTEXT_SQL + " THEN inputTokens ELSE 0 END) AS longContextInputTokens, " +
+            "SUM(CASE WHEN " + LONG_CONTEXT_SQL + " THEN outputTokens ELSE 0 END) AS longContextOutputTokens, " +
+            "SUM(CASE WHEN " + LONG_CONTEXT_SQL + " AND " + VALID_CACHE_SQL + " THEN cachedTokens ELSE 0 END) AS longContextCachedTokens, " +
+            "SUM(CASE WHEN " + LONG_CONTEXT_SQL + " AND " + VALID_CACHE_SQL + " THEN cacheWriteTokens ELSE 0 END) AS longContextCacheWriteTokens, " +
             "COUNT(*) AS requests " +
             "FROM usage_events WHERE createdAt >= :since " +
-            "GROUP BY providerName, model ORDER BY (SUM(inputTokens) + SUM(outputTokens)) DESC"
+            "GROUP BY providerName, providerId, providerKey, model ORDER BY (SUM(inputTokens) + SUM(outputTokens)) DESC"
     )
     fun usageByModelSince(since: Long): Flow<List<ModelUsagePojo>>
 
     @Query(
-        "SELECT providerName, model, SUM(inputTokens) AS inputTokens, " +
+        "SELECT providerName, model, providerId, providerKey, SUM(inputTokens) AS inputTokens, " +
             "SUM(outputTokens) AS outputTokens, SUM(cachedTokens) AS cachedTokens, " +
             "SUM(cacheWriteTokens) AS cacheWriteTokens, " +
             "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " THEN inputTokens ELSE 0 END) AS peakInputTokens, " +
@@ -792,9 +843,13 @@ interface HarnessDao {
             "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN inputTokens ELSE 0 END) AS reportedInputTokens, " +
             "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN cachedTokens ELSE 0 END) AS reportedCachedTokens, " +
             "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN cacheWriteTokens ELSE 0 END) AS reportedCacheWriteTokens, " +
+            "SUM(CASE WHEN " + LONG_CONTEXT_SQL + " THEN inputTokens ELSE 0 END) AS longContextInputTokens, " +
+            "SUM(CASE WHEN " + LONG_CONTEXT_SQL + " THEN outputTokens ELSE 0 END) AS longContextOutputTokens, " +
+            "SUM(CASE WHEN " + LONG_CONTEXT_SQL + " AND " + VALID_CACHE_SQL + " THEN cachedTokens ELSE 0 END) AS longContextCachedTokens, " +
+            "SUM(CASE WHEN " + LONG_CONTEXT_SQL + " AND " + VALID_CACHE_SQL + " THEN cacheWriteTokens ELSE 0 END) AS longContextCacheWriteTokens, " +
             "COUNT(*) AS requests " +
             "FROM usage_events WHERE sessionId = :sessionId " +
-            "GROUP BY providerName, model ORDER BY (SUM(inputTokens) + SUM(outputTokens)) DESC"
+            "GROUP BY providerName, providerId, providerKey, model ORDER BY (SUM(inputTokens) + SUM(outputTokens)) DESC"
     )
     fun usageByModelForSession(sessionId: String): Flow<List<ModelUsagePojo>>
 
@@ -806,6 +861,22 @@ interface HarnessDao {
 
     @Query("DELETE FROM usage_events WHERE sessionId = :sessionId")
     suspend fun deleteUsageEvents(sessionId: String)
+
+    /** Display names on rows still missing stable attribution (v33 backfill input). */
+    @Query("SELECT DISTINCT providerName FROM usage_events WHERE providerId IS NULL AND providerKey IS NULL")
+    suspend fun unattributedProviderNames(): List<String>
+
+    /**
+     * Freeze one unambiguous legacy attribution. Only rows still
+     * missing both fields are touched, so the backfill is idempotent
+     * and can never overwrite a stored identity; token counts, prices,
+     * and message history are not modified.
+     */
+    @Query(
+        "UPDATE usage_events SET providerId = :providerId, providerKey = :providerKey " +
+            "WHERE providerName = :providerName AND providerId IS NULL AND providerKey IS NULL"
+    )
+    suspend fun backfillProviderAttribution(providerName: String, providerId: String?, providerKey: String?): Int
 
     // file edits (diff chips in chat)
     @Insert
@@ -925,13 +996,32 @@ interface HarnessDao {
         ChatAnswerVersionEntity::class,
         SavedAnswerEntity::class,
     ],
-    version = 32,
+    version = 33,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): HarnessDao
 
     companion object {
+        /**
+         * Additive only: stable provider attribution on usage rows.
+         * Two nullable columns, no table rebuild, no data rewrite in
+         * SQL — the migration cannot see the configured providers
+         * (they live in DataStore, not this database), so legacy rows
+         * keep NULL = unknown here. SessionRepository's backfill then
+         * freezes attribution only where the stored display name
+         * matches exactly one configured provider (or several that
+         * agree on catalog key); renamed/deleted/ambiguous rows stay
+         * NULL and price as unknown, never guessed. Column types must
+         * match the entity exactly or Room identity-hash validation
+         * fails and the destructive fallback would wipe the DB.
+         */
+        val MIGRATION_32_33 = object : androidx.room.migration.Migration(32, 33) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE usage_events ADD COLUMN providerId TEXT")
+                db.execSQL("ALTER TABLE usage_events ADD COLUMN providerKey TEXT")
+            }
+        }
         /** Additive only: bounded cache identity proof on usage rows. */
         val MIGRATION_31_32 = object : androidx.room.migration.Migration(31, 32) {
             override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {

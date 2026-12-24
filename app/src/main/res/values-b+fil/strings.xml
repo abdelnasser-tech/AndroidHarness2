@@ -879,6 +879,10 @@
     <string name="settings_memory_clear_all">"Tanggalin lahat ng alaala"</string>
     <string name="settings_memory_clear_confirm">"Tanggalin lahat ng alaala?"</string>
     <string name="settings_memory_clear_body">"Ang bawat naka-save na memorya ay aalisin. Hindi na ito maaaring bawiin."</string>
+    <string name="memory_discard_title">Itapon ang mga pagbabago?</string>
+    <string name="memory_discard_desc">Mawawala ang hindi pa na-save na mga pagbabago sa memorya.</string>
+    <string name="memory_discard_action">Itapon</string>
+    <string name="memory_keep_editing">Ipagpatuloy ang pag-edit</string>
     <string name="settings_memory_category_profile">"Profile"</string>
     <string name="settings_memory_category_preference">"Kagustuhan"</string>
     <string name="settings_memory_category_project">"Proyekto"</string>

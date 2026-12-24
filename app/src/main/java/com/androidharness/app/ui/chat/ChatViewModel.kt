@@ -2220,6 +2220,7 @@ class ChatViewModel(
                 ackedKeys = ackedCostGuardKeys,
                 providerName = provider.name,
                 historyTokens = s0.estimate?.messagesTokens,
+                providerId = provider.id,
             )
             if (warning != null) {
                 pendingCostRun = PendingCostRun(
@@ -3297,7 +3298,9 @@ class ChatViewModel(
                                     firstDiff = com.androidharness.app.agent.compactionCacheLabel(
                                         summaryPath, summaryColdReason, null,
                                         exactReplay = warm?.exactReplay == true,
-                                        changedComponents = warm?.changedComponents.orEmpty())))
+                                        changedComponents = warm?.changedComponents.orEmpty())),
+                                providerId = cfg.id,
+                                providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(cfg.baseUrl))
                         }
                         // Keep the snapshot unchanged until its summary is committed.
                         is com.androidharness.app.llm.StreamEvent.ProviderChanged -> {

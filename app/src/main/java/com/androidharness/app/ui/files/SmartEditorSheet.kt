@@ -97,10 +97,10 @@ internal fun SmartEditorSheet(action: SmartEditorAction, path: String, editor: C
             }
             Spacer(Modifier.height(12.dp))
             if (action == SmartEditorAction.OUTLINE) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
-                label = { Text(uiContext.getString(R.string.ui_find_symbol)) }, singleLine = true, leadingIcon = { Icon(Icons.Outlined.Search, null) }, shape = RoundedCornerShape(18.dp))
+                label = { Text(uiContext.getString(R.string.ui_find_symbol)) }, singleLine = true, keyboardOptions = CodeKeyboardOptions, leadingIcon = { Icon(Icons.Outlined.Search, null) }, shape = RoundedCornerShape(18.dp))
             if (action == SmartEditorAction.RENAME && !applied) {
                 OutlinedTextField(name, { name = it; rename = null; error = null }, Modifier.fillMaxWidth(),
-                    label = { Text(uiContext.getString(R.string.ui_new_symbol_name)) }, singleLine = true, enabled = !loading, shape = RoundedCornerShape(18.dp))
+                    label = { Text(uiContext.getString(R.string.ui_new_symbol_name)) }, singleLine = true, keyboardOptions = CodeKeyboardOptions, enabled = !loading, shape = RoundedCornerShape(18.dp))
                 Text(uiContext.getString(R.string.ui_review_every_affected_file_changes_open_as),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 10.dp))

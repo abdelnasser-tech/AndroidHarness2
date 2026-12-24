@@ -878,6 +878,10 @@
     <string name="settings_memory_clear_all">"Padam semua kenangan"</string>
     <string name="settings_memory_clear_confirm">"Padamkan semua kenangan?"</string>
     <string name="settings_memory_clear_body">"Setiap memori yang disimpan akan dikeluarkan. Ini tidak boleh dibuat asal."</string>
+    <string name="memory_discard_title">Buang perubahan?</string>
+    <string name="memory_discard_desc">Perubahan memori yang belum disimpan akan hilang.</string>
+    <string name="memory_discard_action">Buang</string>
+    <string name="memory_keep_editing">Terus mengedit</string>
     <string name="settings_memory_category_profile">"Profil"</string>
     <string name="settings_memory_category_preference">"Keutamaan"</string>
     <string name="settings_memory_category_project">"Projek"</string>

@@ -906,6 +906,10 @@
     <string name="settings_memory_clear_all">删除所有记忆</string>
     <string name="settings_memory_clear_confirm">删除所有记忆？</string>
     <string name="settings_memory_clear_body">所有已保存的记忆都会被删除，且无法撤销。</string>
+    <string name="memory_discard_title">放弃更改？</string>
+    <string name="memory_discard_desc">未保存的记忆更改将丢失。</string>
+    <string name="memory_discard_action">放弃</string>
+    <string name="memory_keep_editing">继续编辑</string>
     <string name="settings_memory_category_profile">个人资料</string>
     <string name="settings_memory_category_preference">偏好</string>
     <string name="settings_memory_category_project">项目</string>

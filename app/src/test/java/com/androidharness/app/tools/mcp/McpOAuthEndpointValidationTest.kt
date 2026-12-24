@@ -181,9 +181,9 @@ class McpOAuthEndpointValidationTest {
         val manager = File(
             "src/main/java/com/androidharness/app/tools/mcp/McpManager.kt",
         ).readText()
-        assertTrue(manager.contains("boundServerOrigin(stored.context)"))
+        assertTrue(manager.contains("stateUsableFor(stored, config)"))
         assertTrue(manager.contains("authHeader = { authHeaderFor(config) }"))
-        assertTrue(manager.contains("validateContext(state.context, url)"))
+        assertTrue(manager.contains("stateUsableFor(state, config)"))
         assertTrue(manager.contains("redirectIssuerValid(pending.context, iss)"))
         val browser = File(
             "src/main/java/com/androidharness/app/ui/common/OAuthBrowser.kt",

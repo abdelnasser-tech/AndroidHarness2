@@ -879,6 +879,10 @@
     <string name="settings_memory_clear_all">"Tüm anıları sil"</string>
     <string name="settings_memory_clear_confirm">"Tüm anılar silinsin mi?"</string>
     <string name="settings_memory_clear_body">"Kaydedilen her hafıza silinecektir. Bu geri alınamaz."</string>
+    <string name="memory_discard_title">Değişiklikler atılsın mı?</string>
+    <string name="memory_discard_desc">Kaydedilmemiş bellek değişiklikleriniz kaybolacak.</string>
+    <string name="memory_discard_action">At</string>
+    <string name="memory_keep_editing">Düzenlemeye devam et</string>
     <string name="settings_memory_category_profile">"Profil"</string>
     <string name="settings_memory_category_preference">"Tercih"</string>
     <string name="settings_memory_category_project">"Proje"</string>

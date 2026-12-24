@@ -36,6 +36,48 @@ class ModelPricesHonestyTest {
         assertEquals(0.03, ModelPrices.estimateSplit("muse-ember-1.0", 300_000, 0)!!, 1e-9)
     }
 
+    @Test fun ember10AggregateSplitsLongContextTierSubset() {
+        // Two requests: 300k input (long-context tier, 0.30/1M) and
+        // 100k input (standard, 0.10/1M), 10k output each (tier
+        // output 1.50/1M vs standard 0.50/1M). Blended at the
+        // standard tier this read 0.05; the split prices each
+        // request at the rate it actually billed.
+        assertEquals(0.09 + 0.015 + 0.01 + 0.005, ModelPrices.estimateSplit(
+            "muse-ember-1.0", 400_000, 20_000,
+            longContextInputTokens = 300_000,
+            longContextOutputTokens = 10_000)!!, 1e-9)
+        // Cached long-context tokens bill at the tier cache-read
+        // rate (0.012/1M), not the standard 0.004/1M.
+        assertEquals(0.0036, ModelPrices.estimateSplit(
+            "muse-ember-1.0", 300_000, 0, cachedTokens = 300_000,
+            longContextInputTokens = 300_000,
+            longContextCachedTokens = 300_000)!!, 1e-9)
+        // No long-context subset: standard tier, as before.
+        assertEquals(0.03, ModelPrices.estimateSplit(
+            "muse-ember-1.0", 300_000, 0,
+            longContextInputTokens = 0)!!, 1e-9)
+        // Flat models ignore the subset entirely.
+        assertEquals(0.021, ModelPrices.estimateSplit(
+            "muse-ember-1.1", 300_000, 0,
+            longContextInputTokens = 300_000)!!, 1e-9)
+        // Unreported split stays unknown even with a tier subset.
+        assertNull(ModelPrices.estimateSplit(
+            "muse-ember-1.0", 400_000, 0,
+            unreportedInputTokens = 100_000,
+            longContextInputTokens = 300_000))
+        // Cache writes in the tier subset at Meta's unpublished
+        // write rate: unknown, never a partial total.
+        assertNull(ModelPrices.estimateSplit(
+            "muse-ember-1.0", 300_000, 0, cacheWriteTokens = 50_000,
+            longContextInputTokens = 300_000,
+            longContextCacheWriteTokens = 50_000))
+        // Bogus subset larger than the total is clamped, not
+        // double-counted.
+        assertEquals(0.09, ModelPrices.estimateSplit(
+            "muse-ember-1.0", 300_000, 0,
+            longContextInputTokens = 900_000)!!, 1e-9)
+    }
+
     @Test fun unknownModelsHaveNoPriceInsteadOfAKeywordGuess() {
         for (model in listOf(
             "some-unlisted-model", "acme-flash-9000", "acme-opus-max",

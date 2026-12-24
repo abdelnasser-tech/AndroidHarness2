@@ -879,6 +879,10 @@
     <string name="settings_memory_clear_all">"සියලු මතකයන් ඉවත් කරන්න"</string>
     <string name="settings_memory_clear_confirm">"සියලු මතකයන් ඉවත් කරන්නද?"</string>
     <string name="settings_memory_clear_body">"සෑම මතකයක්ම සුරක්ෂිතව ඉවත් කරනු ලැබේ.This can be removed."</string>
+    <string name="memory_discard_title">වෙනස්කම් ඉවත් කරන්නද?</string>
+    <string name="memory_discard_desc">ඔබගේ සුරකින නොලද මතක වෙනස්කම් නැති වී යනු ඇත.</string>
+    <string name="memory_discard_action">ඉවත් කරන්න</string>
+    <string name="memory_keep_editing">සංස්කරණය දිගටම කරන්න</string>
     <string name="settings_memory_category_profile">"පැතිකඩ"</string>
     <string name="settings_memory_category_preference">"කැමතිකම"</string>
     <string name="settings_memory_category_project">"ව්‍යාපෘතිය"</string>

@@ -2569,6 +2569,8 @@ class CacheKeepaliveManager(
                     cacheReported = observed.cacheReported,
                     cachePrices = prices,
                     diagnostics = failedDiagnostics,
+                    providerId = current.id,
+                    providerKey = ModelsDev.providerKeyFor(current.baseUrl),
                 )
                 recordGlobalSpend(cost)
                 updateRecord(record.copy(
@@ -2612,6 +2614,8 @@ class CacheKeepaliveManager(
             cacheReported = observed.cacheReported,
             cachePrices = prices,
             diagnostics = diagnostics,
+            providerId = current.id,
+            providerKey = ModelsDev.providerKeyFor(current.baseUrl),
         )
         recordGlobalSpend(cost)
         val hit = if (observed.inputTokens > 0) {

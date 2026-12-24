@@ -189,17 +189,123 @@ object ModelsDev {
     }
 
     /**
-     * Catalog key for a usage row's stored provider *display name*.
-     * Rows persist cfg.name, never the endpoint, so feeding the name
-     * to [providerKeyFor] (which parses it as a URL) always returned
-     * null and aggregate pricing silently borrowed the first charged
-     * catalog listing instead of the serving provider's. Resolve only
-     * an unambiguous exact name match among configured providers; a
-     * renamed, deleted, or duplicated provider stays unknown.
+     * Stable attribution for one usage row: the configured provider's
+     * id plus its models.dev catalog key. Either field may be null
+     * (unknown); null is never filled by guessing.
      */
+    data class ProviderAttribution(val providerId: String?, val providerKey: String?) {
+        val isUnknown: Boolean get() = providerId == null && providerKey == null
+    }
+
+    /**
+     * Attribution for a legacy row that stored only the provider
+     * *display name*. Rows persisted cfg.name, never the endpoint, so
+     * feeding the name to [providerKeyFor] (which parses it as a URL)
+     * always returned null and aggregate pricing silently borrowed
+     * the first charged catalog listing instead of the serving
+     * provider's. Resolve only an exact name match among configured
+     * providers: one match attributes id and key; several matches
+     * attribute the key only when they all agree on it (the serving
+     * instance is still ambiguous); a renamed or deleted provider
+     * stays unknown.
+     */
+    fun attributionForDisplayName(name: String, providers: List<ProviderConfig>): ProviderAttribution {
+        if (name.isBlank()) return ProviderAttribution(null, null)
+        val matches = providers.filter { it.name == name }
+        val single = matches.singleOrNull()
+        if (single != null) {
+            return ProviderAttribution(
+                sanitizedProviderId(single.id), catalogKeyFor(single),
+            )
+        }
+        if (matches.isEmpty()) return ProviderAttribution(null, null)
+        val keys = matches.map { catalogKeyFor(it) }.distinct()
+        return ProviderAttribution(null, keys.singleOrNull())
+    }
+
+    /** Catalog key for a legacy display-name row; see [attributionForDisplayName]. */
     fun providerKeyForDisplayName(name: String, providers: List<ProviderConfig>): String? =
-        providers.filter { it.name == name }.singleOrNull()
-            ?.let { providerKeyFor(it.baseUrl) }
+        attributionForDisplayName(name, providers).providerKey
+
+    /**
+     * Attribution a reader should use for a stored row, across the
+     * v33 transition: stored stable fields win as-is (a later rename
+     * or deletion of the provider cannot rewrite history); legacy
+     * rows with neither field fall back to the display-name rules
+     * above. A row with only one stored field keeps it and does not
+     * borrow the other from a possibly different same-named provider.
+     */
+    fun resolveAttribution(
+        storedProviderId: String?,
+        storedProviderKey: String?,
+        providerName: String,
+        providers: List<ProviderConfig>,
+    ): ProviderAttribution {
+        val id = sanitizedProviderId(storedProviderId)
+        val key = if (isChatGptPlanId(id)) null else sanitizedProviderKey(storedProviderKey)
+        if (id != null || key != null) return ProviderAttribution(id, key)
+        return attributionForDisplayName(providerName, providers)
+    }
+
+    /**
+     * ChatGPT-plan configs point at api.openai.com, so endpoint
+     * parsing would attribute subscription usage to the OpenAI API
+     * catalog and price it at API rates the user never paid. Plan
+     * rows keep their stable id and a null catalog key (unknown
+     * price), matching the writers' exactCachePrices suppression.
+     * The prefix mirrors ChatGptProtocol.PROVIDER_PREFIX; ModelsDev
+     * stays free of a chatgpt-package dependency.
+     */
+    fun isChatGptPlanId(providerId: String?): Boolean =
+        providerId?.startsWith("chatgpt:") == true
+
+    /**
+     * Plan-usage row test for pricing readers: stored id (v33) is
+     * authoritative; the legacy display-name prefix covers rows
+     * written before stable attribution existed.
+     */
+    fun isPlanUsage(providerId: String?, providerName: String): Boolean =
+        isChatGptPlanId(providerId) ||
+            (providerId == null && providerName.startsWith("ChatGPT · "))
+
+    private fun catalogKeyFor(config: ProviderConfig): String? =
+        if (isChatGptPlanId(config.id)) null else providerKeyFor(config.baseUrl)
+
+    /**
+     * Sanitized attribution pair for a new write (recordUsage, backup
+     * import): junk becomes unknown, and a plan id never carries an
+     * API catalog key.
+     */
+    fun attributionForWrite(providerId: String?, providerKey: String?): ProviderAttribution {
+        val id = sanitizedProviderId(providerId)
+        return ProviderAttribution(
+            id, if (isChatGptPlanId(id)) null else sanitizedProviderKey(providerKey),
+        )
+    }
+
+    /**
+     * Bounded provider id for persistence: trimmed, non-blank, no
+     * control characters, length-capped. Anything else is unknown
+     * (null), never truncated into a different identity.
+     */
+    fun sanitizedProviderId(raw: String?): String? {
+        val value = raw?.trim().orEmpty()
+        if (value.isEmpty() || value.length > 256) return null
+        if (value.any { it.isISOControl() }) return null
+        return value
+    }
+
+    /**
+     * Bounded catalog key for persistence: models.dev keys are short
+     * slugs. Anything else (a display name, a URL, junk
+     * from a hand-edited backup) is unknown, never reinterpreted.
+     */
+    fun sanitizedProviderKey(raw: String?): String? {
+        val value = raw?.trim().orEmpty()
+        if (value.isEmpty() || value.length > 128) return null
+        if (!value.all { it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' || it == '.' }) return null
+        return value
+    }
 
     /**
      * The app's protocol for a catalog provider's SDK hint. Only protocols the
@@ -307,10 +413,17 @@ object ModelsDev {
      * null (unknown). Ember 1.0 bills the long-context tier in full above
      * 200k input tokens.
      */
+    /**
+     * Per-request input size above which a long-context tier bills in
+     * full (Ember 1.0). Aggregates must split rows at this boundary
+     * (see the usage SQL) instead of pricing a blended total.
+     */
+    const val LONG_CONTEXT_TIER_TOKENS = 200_000L
+
     fun metaCachePrices(model: String, inputTokens: Long): CachePrices? = when (model.lowercase()) {
         "muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1" -> CachePrices(1.25, 0.15, null, output = 4.25)
         "muse-ember-1.1" -> CachePrices(0.07, 0.002, null, output = 0.35)
-        "muse-ember-1.0" -> if (inputTokens > 200_000) CachePrices(0.30, 0.012, null, output = 1.50)
+        "muse-ember-1.0" -> if (inputTokens > LONG_CONTEXT_TIER_TOKENS) CachePrices(0.30, 0.012, null, output = 1.50)
             else CachePrices(0.10, 0.004, null, output = 0.50)
         "muse-wonder-1.0" -> CachePrices(4.00, 0.20, null, output = 20.00)
         else -> null

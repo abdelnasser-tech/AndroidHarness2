@@ -191,6 +191,8 @@ class McpManager(
     private data class PendingAuth(
         val serverName: String,
         val serverUrl: String,
+        /** Config digest at flow start; any config edit aborts completion. */
+        val configBinding: String,
         val state: String,
         val verifier: String,
         val context: McpOAuthContext,
@@ -313,15 +315,25 @@ class McpManager(
     }
 
     suspend fun addServer(config: McpServerConfig) {
-        // Tokens are bound to the origin they were minted for: re-adding a
-        // name with a different URL (paste collision, URL edit) must not
-        // send the previous server's bearer/refresh token to the new host.
+        // Tokens are bound to the exact config digest they were minted
+        // for: re-adding a name with a different endpoint (paste collision,
+        // URL/path/transport/header edit) must not send the previous
+        // server's bearer/refresh token to the new configuration, and a
+        // legacy unbound record is purged for one re-authentication.
         val stored = loadOAuthState(config.name)
-        if (stored != null &&
-            McpOAuth.boundServerOrigin(stored.context) != McpOAuth.serverOrigin(config.url)
-        ) {
+        if (stored != null && !McpOAuth.stateUsableFor(stored, config)) {
             keys.removeMcpOAuthState(config.name)
             authChallenges.keys.removeIf { it.startsWith(config.name + "\n") }
+            if (config.isRemote) {
+                _statuses.update {
+                    it + (config.name to McpServerStatus(
+                        "auth",
+                        error = "Sign-in needs to be renewed because this server's " +
+                            "configuration changed. Tap Authenticate to reconnect your account.",
+                        needsAuth = true,
+                    ))
+                }
+            }
         }
         // A live connection still dials the OLD config; replacing the
         // endpoint (or disabling) must drop it, or tools would keep
@@ -337,6 +349,9 @@ class McpManager(
     }
 
     suspend fun removeServer(name: String) {
+        synchronized(this@McpManager) {
+            if (pendingAuth?.serverName == name) pendingAuth = null
+        }
         disconnect(name)
         lastFailedAt.remove(name)
         keys.removeMcpOAuthState(name)
@@ -956,9 +971,10 @@ class McpManager(
     private fun recordAuth(config: McpServerConfig, e: McpAuthRequiredException) {
         // Metadata is optional on a 401; ConcurrentHashMap cannot store null.
         // Forget any earlier URL so discovery falls back to this server's URL.
-        // Keyed by name + origin so a workspace/test server sharing the name
-        // cannot plant a challenge for the global server (or vice versa).
-        val key = config.name + "\n" + (McpOAuth.serverOrigin(config.url) ?: "")
+        // Keyed by name + exact config digest so a workspace/test server
+        // sharing the name (or a same-origin path swap) cannot plant a
+        // challenge for the global server (or vice versa).
+        val key = config.name + "\n" + config.grantBinding()
         val metadataUrl = e.resourceMetadataUrl
         if (metadataUrl == null) authChallenges.remove(key)
         else authChallenges[key] = metadataUrl
@@ -1136,7 +1152,7 @@ class McpManager(
             McpOAuth.redirectHijackRefusal(
                 McpOAuth.competingRedirectHandlers(handlers, context.packageName),
             )?.let { throw McpOAuthException(it) }
-            val challenge = authChallenges[name + "\n" + (McpOAuth.serverOrigin(url) ?: "")]
+            val challenge = authChallenges[name + "\n" + config.grantBinding()]
             val ctx = McpOAuth.discover(httpClient, challenge, url)
                 ?: throw McpOAuthException(
                     "The server did not advertise an OAuth provider. If it uses a static " +
@@ -1153,7 +1169,7 @@ class McpManager(
             val state = McpOAuth.createState()
             val verifier = McpOAuth.createVerifier()
             synchronized(this@McpManager) {
-                pendingAuth = PendingAuth(name, url, state, verifier, registered)
+                pendingAuth = PendingAuth(name, url, config.grantBinding(), state, verifier, registered)
             }
             McpOAuth.authorizationUrl(registered, state, McpOAuth.codeChallenge(verifier))
         }
@@ -1224,10 +1240,13 @@ class McpManager(
             }
             runCatching {
                 // The config may have been edited while the browser was
-                // open; never exchange/store tokens for a changed origin.
-                val currentUrl = _servers.value
-                    .firstOrNull { it.name == pending.serverName }?.url
-                if (McpOAuth.serverOrigin(currentUrl) !=
+                // open; never exchange/store tokens for a changed config
+                // (any endpoint/path/transport/header edit, not just origin).
+                val current = _servers.value
+                    .firstOrNull { it.name == pending.serverName }
+                if (current == null ||
+                    current.grantBinding() != pending.configBinding ||
+                    McpOAuth.serverOrigin(current.url) !=
                     McpOAuth.serverOrigin(pending.serverUrl) ||
                     !McpOAuth.validateContext(pending.context, pending.serverUrl)
                 ) {
@@ -1245,6 +1264,7 @@ class McpManager(
                             serverOrigin = McpOAuth.serverOrigin(pending.serverUrl),
                         ),
                         tokens.accessToken, tokens.refreshToken, tokens.expiresAtMs,
+                        configBinding = pending.configBinding,
                     ),
                 )
                 clearPendingAuth(pending)
@@ -1265,23 +1285,30 @@ class McpManager(
         val name = config.name
         val url = config.url ?: return null
         // Re-validate persisted state against the *current* config on every
-        // use: tokens are origin-bound, and a planted/legacy context whose
-        // endpoints fail the gate is dropped instead of refreshed unattended.
+        // use: tokens are bound to the exact config digest (full endpoint,
+        // transport, headers), and a planted, legacy-unbound, or
+        // config-swapped record is dropped instead of emitted or refreshed
+        // unattended. The user re-authenticates once; nothing breaks silently
+        // because the purge below surfaces the Authenticate state.
         fun validState(): McpOAuthState? {
             val state = loadOAuthState(name) ?: return null
-            val bound = McpOAuth.boundServerOrigin(state.context)
-            if (bound == null || bound != McpOAuth.serverOrigin(url) ||
-                !McpOAuth.validateContext(state.context, url)
-            ) {
-                // Drop planted state only when this config is the global
-                // server of that name; a workspace/test namesake at another
-                // origin just gets no token, it must not destroy the real
-                // server's stored credentials.
+            if (!McpOAuth.stateUsableFor(state, config)) {
+                // Drop stale state only when this caller is the current
+                // global server of that exact name and config; a workspace
+                // identity or a test variant sharing the name just gets no
+                // token, it must not destroy the real server's credentials.
                 val global = _servers.value.firstOrNull { it.name == name }
-                if (global != null &&
-                    McpOAuth.serverOrigin(global.url) == McpOAuth.serverOrigin(url)
-                ) {
+                if (global != null && global.grantBinding() == config.grantBinding()) {
                     keys.removeMcpOAuthState(name)
+                    authChallenges.keys.removeIf { it.startsWith(name + "\n") }
+                    _statuses.update {
+                        it + (name to McpServerStatus(
+                            "auth",
+                            error = "Sign-in needs to be renewed because this server's " +
+                                "configuration changed. Tap Authenticate to reconnect your account.",
+                            needsAuth = true,
+                        ))
+                    }
                 }
                 return null
             }
@@ -1300,6 +1327,12 @@ class McpManager(
                     current.refreshToken ?: return@withLock null,
                 )
             }.getOrNull() ?: return@withLock null
+            // Config may have been swapped/removed during the refresh
+            // round-trip; never save or emit tokens for a superseded config.
+            val globalNow = _servers.value.firstOrNull { it.name == name }
+            if (globalNow == null || globalNow.grantBinding() != config.grantBinding()) {
+                return@withLock null
+            }
             val updated = current.copy(
                 context = current.context.copy(
                     clientSecret = null,
@@ -1331,6 +1364,14 @@ class McpManager(
         var out = com.androidharness.app.tools.SecretRedactor.redact(McpProvisioning.humanError(message))
         config.env.values.filter { it.length >= 4 }.forEach { out = out.replace(it, "[redacted]") }
         config.headers.values.filter { it.length >= 4 }.forEach { out = out.replace(it, "[redacted]") }
+        // A server can echo the bearer/refresh token it was sent; the
+        // shape-based redactor only catches Bearer/JWT/assignment forms,
+        // so replace the exact stored values too.
+        loadOAuthState(config.name)?.let { state ->
+            listOfNotNull(state.accessToken, state.refreshToken, state.context.clientSecret)
+                .filter { it.length >= 4 }
+                .forEach { out = out.replace(it, "[redacted]") }
+        }
         return out.take(800)
     }
 

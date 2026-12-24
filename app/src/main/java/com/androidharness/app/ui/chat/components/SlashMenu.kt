@@ -298,7 +298,7 @@ private fun SlashRow(
     val fill by animateColorAsState(if (highlighted) scheme.secondaryContainer else scheme.surfaceBright, expressiveEffectsSpec(), label = "slash-row")
     Row(
         modifier.fillMaxWidth().clip(shape).background(fill)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick) else Modifier)
             .heightIn(min = 56.dp)
             .padding(start = 10.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

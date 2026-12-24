@@ -879,6 +879,10 @@
     <string name="settings_memory_clear_all">"تمام خاطرات را پاک کنید"</string>
     <string name="settings_memory_clear_confirm">"همه خاطرات حذف شود؟"</string>
     <string name="settings_memory_clear_body">"هر حافظه ذخیره شده حذف خواهد شد. این قابل واگرد نیست."</string>
+    <string name="memory_discard_title">تغییرات کنار گذاشته شود؟</string>
+    <string name="memory_discard_desc">تغییرات ذخیره‌نشدهٔ حافظه از دست می‌رود.</string>
+    <string name="memory_discard_action">کنار گذاشتن</string>
+    <string name="memory_keep_editing">ادامهٔ ویرایش</string>
     <string name="settings_memory_category_profile">"نمایه"</string>
     <string name="settings_memory_category_preference">"ترجیح"</string>
     <string name="settings_memory_category_project">"پروژه"</string>

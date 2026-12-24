@@ -878,6 +878,10 @@
     <string name="settings_memory_clear_all">"Удалить всю память"</string>
     <string name="settings_memory_clear_confirm">"Удалить всю память?"</string>
     <string name="settings_memory_clear_body">"Все сохранённые записи будут удалены. Это действие нельзя отменить."</string>
+    <string name="memory_discard_title">Отбросить изменения?</string>
+    <string name="memory_discard_desc">Несохранённые изменения памяти будут потеряны.</string>
+    <string name="memory_discard_action">Отбросить</string>
+    <string name="memory_keep_editing">Продолжить редактирование</string>
     <string name="settings_memory_category_profile">"Профиль"</string>
     <string name="settings_memory_category_preference">"Предпочтение"</string>
     <string name="settings_memory_category_project">"Проект"</string>

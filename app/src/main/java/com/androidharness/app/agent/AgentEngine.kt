@@ -2483,6 +2483,7 @@ class AgentEngine(
                             event.cacheWriteTokens, cfg.model, cfg.name, event.cacheReported,
                             com.androidharness.app.llm.ModelsDev.exactCachePrices(cfg.baseUrl, cfg.model),
                             providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(cfg.baseUrl),
+                            providerId = cfg.id,
                             diagnostics = cacheDiagnosticsFor(cfg,
                                 RequestOptions(cacheClass = "vision"), event.inputTokens)))
                         else -> Unit

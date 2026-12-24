@@ -145,6 +145,15 @@ class ShellTool(
                 exitCodeExplanation(res.exitCode, rawCommand, res.rawStderr)
                     ?.let { sb.append(it).append('\n') }
             }
+            // Unconditional chains (; / newline / heredoc follow-ups)
+            // keep running after a stage fails; name that instead of
+            // letting later missing-file errors read as new failures.
+            // Result-tail annotation only: no execution-semantics or
+            // tool-description (cache-prefix) change.
+            if (!res.timedOut && !sigpipeTruncated && !noMatch) {
+                shellChainFailureNote(rawCommand, res.exitCode, res.rawStderr)
+                    ?.let { sb.append(it).append('\n') }
+            }
             val out = res.rawOutput.trimEnd()
             val err = res.rawStderr.trimEnd()
             // Capture itself is capped per stream (head+tail, middle

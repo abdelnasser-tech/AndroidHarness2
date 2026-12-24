@@ -153,6 +153,10 @@ data class BackupUsage(
     val downgradeLevel: Int = 0,
     val attemptKind: String? = null,
     val cacheIdentity: String? = null,
+    // Stable provider attribution (v33); defaults keep old archives
+    // readable, and old archives import as unknown, never guessed.
+    val providerId: String? = null,
+    val providerKey: String? = null,
 )
 
 @Serializable
