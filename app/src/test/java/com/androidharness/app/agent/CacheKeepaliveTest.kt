@@ -706,6 +706,13 @@ class CacheKeepaliveTest {
             assertEquals(messages.filterNot { it.ephemeral }, loaded.messages)
             // A prefix from an older idle period never replays.
             assertNull(store.load("s1", "gen-old"))
+            // Freeze-recovery fallback: exact tools any generation, but
+            // only for the recorded kind; legacy files without a kind
+            // never serve the wrong snapshot.
+            assertNull(store.loadTools("s1", chat = false))
+            assertTrue(store.save("s1", stored.copy(chat = false)))
+            assertEquals(tools, store.loadTools("s1", chat = false))
+            assertNull(store.loadTools("s1", chat = true))
             // Hash verification against the schedule record passes.
             val record = KeepalivePrefixRecord(
                 systemHash = CachePrefixLogger.snapshot(

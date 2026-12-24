@@ -61,6 +61,8 @@ internal class KeepalivePrefixStore(
         val systemPrompt: String,
         val tools: List<ToolSchema>,
         val messages: List<ChatMessage>,
+        /** Chat vs code snapshot kind; null in files from older builds. */
+        val chat: Boolean? = null,
     )
 
     private val lock = Any()
@@ -107,6 +109,24 @@ internal class KeepalivePrefixStore(
         }.getOrNull()
     }
 
+    /**
+     * Exact attached tool bytes for [sessionId]/[chat], any generation.
+     * Freeze-recovery fallback only: when the tool-schema snapshot is
+     * corrupt, replaying these last-sent bytes beats rebuilding from
+     * live candidates. Generation is not checked (that guard is for
+     * billed ping replay); kind is, and legacy files without a kind
+     * never serve as fallback for the wrong snapshot.
+     */
+    fun loadTools(sessionId: String, chat: Boolean): List<ToolSchema>? = synchronized(lock) {
+        runCatching {
+            val file = fileFor(sessionId)
+            if (!file.isFile || file.length() > maxFileBytes) return null
+            val stored = decode(file.readText(Charsets.UTF_8)) ?: return null
+            if (stored.chat != chat) return null
+            stored.tools.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
     fun delete(sessionId: String) {
         synchronized(lock) { runCatching { fileFor(sessionId).delete() } }
     }
@@ -136,6 +156,7 @@ internal class KeepalivePrefixStore(
 
     private fun encode(stored: Stored): String = buildJsonObject {
         put("version", FORMAT_VERSION)
+        stored.chat?.let { put("chat", it) }
         put("generation", stored.generation)
         put("system", stored.systemPrompt)
         putJsonArray("tools") {
@@ -230,7 +251,9 @@ internal class KeepalivePrefixStore(
         val messages = (root["messages"] as? kotlinx.serialization.json.JsonArray)
             ?.map { decodeMessage(it.jsonObject) ?: return null }
             ?: return null
-        return Stored(generation, system, tools, messages)
+        val chat = root["chat"]?.jsonPrimitive?.contentOrNull
+            ?.toBooleanStrictOrNull()
+        return Stored(generation, system, tools, messages, chat)
     }
 
     private fun decodeMessage(obj: JsonObject): ChatMessage? {

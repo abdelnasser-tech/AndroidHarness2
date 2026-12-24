@@ -1350,6 +1350,7 @@ class CacheKeepaliveManager(
                 systemPrompt = side.systemPrompt,
                 tools = side.tools,
                 messages = side.messages.filterNot { it.ephemeral },
+                chat = chat,
             ),
         )
         promoteQueued(records)

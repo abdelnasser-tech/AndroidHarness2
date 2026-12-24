@@ -418,6 +418,8 @@ class AgentEngine(
     private val worldBookFallbacks: () -> List<com.androidharness.app.data.WorldBook.Candidate> = { emptyList() },
     /** Disk root for per-session frozen system and tool-schema snapshots; null keeps them memory-only. */
     private val prefixSnapshotDir: java.io.File? = null,
+    /** Keepalive exact-prefix store dir; its tool bytes back up a corrupt tool snapshot. */
+    private val keepalivePrefixDir: java.io.File? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -479,6 +481,9 @@ class AgentEngine(
     private val toolSchemaSnapshots = ToolSchemaSnapshotStore(
         prefixSnapshotDir?.let { java.io.File(it, "tool-schemas") },
         onPersistFailure = { android.util.Log.w("CachePrefix", it) },
+        fallbackTools = { sessionId, chat ->
+            keepalivePrefixDir?.let { KeepalivePrefixStore(it).loadTools(sessionId, chat) }
+        },
     )
 
     /** Skill fingerprint last loaded per session scope; unchanged skills load once. */
@@ -579,7 +584,6 @@ class AgentEngine(
         chat: Boolean,
         config: ProviderConfig,
         currentMessages: List<ChatMessage>,
-        currentTools: List<com.androidharness.app.llm.ToolSchema>,
         options: RequestOptions,
         prefixDiff: String?,
     ): HistoryCompactor.WarmPrefix? {
@@ -590,8 +594,12 @@ class AgentEngine(
         val system = persisted.systemHash.takeIf { it.isNotBlank() }
             ?.let { frozenSystemCache.persistedByHashPrefix(sessionId, it) }
             ?: return null
+        // Never substitute live tools for a missing snapshot: that
+        // replays a rebuilt head as if warm and bills the history
+        // cold. Null sends the caller to the cheaper transcript path,
+        // exactly like persistedPrefix.
         val tools = toolSchemaSnapshots.persistedAttached(sessionId, chat)
-            ?: currentTools
+            ?: return null
         val changed = com.androidharness.app.llm.CacheDiagnostics
             .firstDiffComponents(prefixDiff)
             .filter { component ->
@@ -2204,7 +2212,7 @@ class AgentEngine(
                         captured, workingForProvider, prefixDiff)
                     ?: persistedWarmPrefix(
                         sessionId, conversation.isChat, config,
-                        workingForProvider, tools, requestOptions, prefixDiff)
+                        workingForProvider, requestOptions, prefixDiff)
                 compact(provider, config, apiKey, working, maxContextTokens,
                     sessionId, conversation.isChat, threshold, budget.recovery,
                     projectConfig.functionalModels,

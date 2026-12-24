@@ -60,6 +60,14 @@ class ToolSchemaSnapshotStore(
     private val maxFileBytes: Long = MAX_FILE_BYTES,
     private val maxTotalBytes: Long = MAX_TOTAL_BYTES,
     private val onPersistFailure: (String) -> Unit = {},
+    /**
+     * Exact attached tools from the keepalive prefix store, used only
+     * when the snapshot file is corrupt or oversized: replaying the
+     * last-sent tool bytes beats rebuilding from live candidates,
+     * which rewrites tools[0] and busts the whole cached prefix.
+     * Null when no exact fallback survived for that session/kind.
+     */
+    private val fallbackTools: (sessionId: String, chat: Boolean) -> List<ToolSchema>? = { _, _ -> null },
 ) {
     init {
         require(maxSessions > 0 && maxTools > 0)
@@ -97,15 +105,28 @@ class ToolSchemaSnapshotStore(
         val pendingSchemaChanges: List<String> = emptyList(),
         /**
          * Where the attached list came from, for cache diagnostics:
-         * disk/memory (frozen bytes replayed), rebuiltMissing /
-         * rebuiltCorrupt / rebuiltOversizedFile / rebuiltUnknownVersion
-         * / rebuiltEmpty (no frozen bytes survived; the list rebuilt
+         * disk/memory (frozen bytes replayed), keepaliveFallbackCorrupt
+         * / keepaliveFallbackOversizedFile (snapshot file unusable,
+         * exact keepalive tool bytes replayed instead of a rebuild),
+         * rebuiltMissing / rebuiltCorrupt / rebuiltOversizedFile /
+         * rebuiltEmpty (no frozen bytes survived; the list rebuilt
          * from live candidates and may differ from last sent),
-         * deferOff (explicit setting appends), fold. A persist
+         * unknownVersionPending (newer format on disk: no silent
+         * rebuild, see [snapshotError]), deferOff (explicit setting
+         * appends), fold. A persist
          * suffix (PersistFailed/PersistOversized/MemoryOnly) names a
          * snapshot that will not survive process death.
          */
         val freezeSource: String = "memory",
+        /**
+         * Explicit snapshot error state, never a silent rebuild: set
+         * when the on-disk snapshot is a newer format this build
+         * cannot read. Attached is empty and every candidate is
+         * pending/blocked until the user folds (explicit adoption)
+         * or a build that reads the format returns; the file is
+         * preserved byte-identical either way.
+         */
+        val snapshotError: String? = null,
     )
 
     private val lock = Any()
@@ -140,7 +161,23 @@ class ToolSchemaSnapshotStore(
             val load = if (key in memory) LoadOutcome(null, "memory")
                 else loadDiskOutcome(sessionId, chat)
             val fromDisk = load.state
+            // Corrupt/oversized snapshot: the bad file was moved aside
+            // (.corrupt, never deleted). Prefer the keepalive store's
+            // exact last-sent tool bytes over rebuilding from live
+            // candidates, which would rewrite tools[0] and discard
+            // the cached history behind it.
+            val fallback = if (fromDisk == null && key !in memory &&
+                (load.source == "corrupt" || load.source == "oversizedFile")) {
+                runCatching { fallbackTools(sessionId, chat) }.getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?.distinctBy { it.name }
+                    ?.let { tools ->
+                        State(chat, deferralActive = tools.any { it.name == ToolSearchTool.NAME },
+                            attached = tools, knownDeferred = emptyList())
+                    }
+            } else null
             val existing = memory[key] ?: fromDisk?.also { memory[key] = it }
+                ?: fallback?.also { memory[key] = it }
             // Only a state actually read from disk counts as persisted.
             // A memory state whose persist failed must stay dirty so an
             // identical resolve retries instead of marking it saved.
@@ -148,10 +185,12 @@ class ToolSchemaSnapshotStore(
                 lastPersisted[key] = checksum(fromDisk)
             }
             val freezeBase = when {
+                existing?.unknownVersion != null -> "unknownVersionPending"
+                fallback != null ->
+                    "keepaliveFallback" + load.source.replaceFirstChar { it.uppercase() }
                 !deferEnabled && existing != null -> "deferOff"
                 existing == null ->
                     "rebuilt" + load.source.replaceFirstChar { it.uppercase() }
-                !existing.persistable -> "rebuiltUnknownVersion"
                 existing.attached.isEmpty() && existing.knownDeferred.isEmpty() &&
                     !existing.deferralActive -> "rebuiltEmpty"
                 load.source == "disk" -> "disk"
@@ -262,8 +301,11 @@ class ToolSchemaSnapshotStore(
             resolvedKeys.remove(memoryKey(sessionId, chat = true))
             resolvedKeys.remove(memoryKey(sessionId, chat = false))
             dir?.let { root ->
-                runCatching { fileFor(root, sessionId, chat = true).delete() }
-                runCatching { fileFor(root, sessionId, chat = false).delete() }
+                for (chat in listOf(true, false)) {
+                    val file = fileFor(root, sessionId, chat)
+                    runCatching { file.delete() }
+                    runCatching { File(root, file.name + ".corrupt").delete() }
+                }
             }
         }
     }
@@ -341,6 +383,15 @@ class ToolSchemaSnapshotStore(
                     blocked[name] = loadFirstMessage(name)
             }
         }
+        val snapshotError = state.unknownVersion?.let {
+            "tool snapshot format v$it is newer than this build reads " +
+                "(v$FORMAT_VERSION); tools are pending, not rebuilt, and the " +
+                "snapshot file is preserved. Update the app or compact to " +
+                "adopt the current tool list explicitly."
+        }
+        if (snapshotError != null) {
+            for (candidate in candidates) blocked.putIfAbsent(candidate.name, snapshotError)
+        }
         return Result(
             attached = state.attached,
             deferred = if (deferring) {
@@ -353,6 +404,7 @@ class ToolSchemaSnapshotStore(
             deferralActive = state.deferralActive,
             pendingSchemaChanges = pendingSchemaChanges(state, candidates, catalogComplete),
             freezeSource = freezeSource,
+            snapshotError = snapshotError,
         )
     }
 
@@ -413,18 +465,37 @@ class ToolSchemaSnapshotStore(
         val file = fileFor(root, sessionId, chat)
         if (!file.isFile) return LoadOutcome(null, "missing")
         if (file.length() > maxFileBytes) {
-            file.delete()
+            moveAsideCorrupt(file)
             return LoadOutcome(null, "oversizedFile")
         }
         val decoded = runCatching { decode(file.readText(Charsets.UTF_8), chat) }.getOrNull()
         if (decoded == null) {
-            // Corrupt or torn beyond the atomic rename: rebuild from the
-            // live candidates and history instead of failing the turn.
-            file.delete()
+            // Corrupt or torn beyond the atomic rename. Never delete:
+            // move aside (.corrupt) so the bytes survive for diagnosis
+            // or a later build, then fall back to exact keepalive
+            // tools or, failing that, rebuild naming the source.
+            moveAsideCorrupt(file)
             return LoadOutcome(null, "corrupt")
         }
         file.setLastModified(System.currentTimeMillis())
         return LoadOutcome(decoded, "disk")
+    }
+
+    /**
+     * Preserve an unusable snapshot beside the live file instead of
+     * deleting it. One .corrupt per session/kind (a newer failure
+     * replaces the older), so disk stays bounded; pruneDisk caps the
+     * total count. Caller holds [lock].
+     */
+    private fun moveAsideCorrupt(file: File) {
+        runCatching {
+            val aside = File(file.parentFile, file.name + ".corrupt")
+            aside.delete()
+            if (!file.renameTo(aside)) {
+                file.copyTo(aside, overwrite = true)
+                file.delete()
+            }
+        }
     }
 
     private fun persist(sessionId: String, state: State): PersistOutcome {
@@ -461,6 +532,11 @@ class ToolSchemaSnapshotStore(
     /** Bounded eviction. Caller holds [lock]. [keep] is never evicted. */
     private fun pruneDisk(root: File, keep: File) {
         root.listFiles()?.filter { it.name.contains(".tmp-") }?.forEach { it.delete() }
+        // Preserved corrupt snapshots are bounded like live ones.
+        val corrupt = root.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".json.corrupt") }
+            ?.sortedBy { it.lastModified() }.orEmpty()
+        corrupt.dropLast(maxSessions).forEach { it.delete() }
         while (true) {
             val files = root.listFiles()
                 ?.filter { it.isFile && FILE_NAME.matches(it.name) }
@@ -561,9 +637,10 @@ class ToolSchemaSnapshotStore(
         private val STUB_NAME = Regex("[A-Za-z0-9_.\\-]{1,128}")
 
         fun stubMessage(name: String): String =
-            "$name is unavailable in this session right now. Its schema stays attached " +
-                "for conversation stability, but it cannot run. Use another tool, or tell " +
-                "the user it is unavailable."
+            "$name is unavailable in this session right now and cannot run. Its schema " +
+                "stays attached at its frozen index until the next compaction fold, so " +
+                "the cached prefix is not rewritten. Use another tool, or tell the user " +
+                "it is unavailable."
 
         fun loadFirstMessage(name: String): String =
             "$name is a deferred tool and has not been loaded in this conversation. " +
@@ -608,10 +685,20 @@ class ToolSchemaSnapshotStore(
             val searchLoaded = searchLoadedRaw.distinct()
                 .filter { STUB_NAME.matches(it) && it != ToolSearchTool.NAME }
 
-            // Unknown-format sentinel and a valid empty snapshot both
-            // rebuild the split: an empty attached list was what was
-            // sent, so rebuilding cannot bust a non-empty prefix, and
-            // core tools must not land in the deferred index.
+            // Unknown future format: never fall through to initial().
+            // This build cannot read the frozen schemas, so rebuilding
+            // from live candidates would silently rewrite tools[0]
+            // and bust the prefix while pretending the freeze held.
+            // Return the sentinel unchanged: attached stays empty,
+            // candidates read as pending/blocked with an explicit
+            // snapshotError, and the file is preserved. Adoption is
+            // explicit only — a compaction fold (mergeFold) or a
+            // build that reads the format.
+            if (existing?.unknownVersion != null) return existing
+            // A valid empty snapshot rebuilds the split: an empty
+            // attached list was what was sent, so rebuilding cannot
+            // bust a non-empty prefix, and core tools must not land
+            // in the deferred index.
             if (existing == null || (existing.attached.isEmpty() && existing.knownDeferred.isEmpty() &&
                     !existing.deferralActive)) {
                 return initial(existing, chat, candidates, candidateByName, loaded, searchLoaded, deferEnabled, maxTools, catalogComplete)
@@ -736,7 +823,10 @@ class ToolSchemaSnapshotStore(
                 known += schema
                 knownNames += schema.name
             }
-            return rebuilt.copy(knownDeferred = known)
+            // Explicit fold adoption clears the unknown-version pending
+            // state (persistable stays false: the newer-format file is
+            // still never overwritten by this build).
+            return rebuilt.copy(knownDeferred = known, unknownVersion = null)
         }
 
         private fun initial(
