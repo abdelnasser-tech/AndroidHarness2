@@ -226,6 +226,67 @@ class DailyBackupTest {
         assertTrue(diagnostics.contains("Enqueue state:"))
     }
 
+    @Test fun `g9 upgrade drops previous build error banner but keeps retry and history`() {
+        // T11: old daily-backup EACCES banner stored, then upgrade.
+        val now = 1798007000000
+        val legacy = DailyBackupSettings(
+            enabled = true, lastSuccessAt = now - 86400000, lastFailureAt = now - 3600000,
+            lastStatus = "EACCES", repairNeeded = true, retryDue = true,
+            runState = "failed", runPhase = "destination",
+            lastErrorClass = "EACCES", lastFailurePhase = "destination",
+            safetyCopyName = "safety.harnessbackup", bannerVersionCode = 0,
+        )
+        val migrated = DailyBackupMigration.migrate(
+            legacy, now, processRestarted = true, currentVersionCode = 119)
+        assertEquals(null, migrated.lastStatus)
+        assertFalse(migrated.repairNeeded)
+        assertEquals("idle", migrated.runState)
+        assertEquals(null, migrated.lastErrorClass)
+        assertEquals(119, migrated.bannerVersionCode)
+        // Work and history survive the banner drop.
+        assertTrue(migrated.retryDue)
+        assertEquals(now - 3600000, migrated.lastFailureAt)
+        assertEquals("safety.harnessbackup", migrated.safetyCopyName)
+        // Next foreground migration must not resurrect the banner from
+        // the kept failure timestamp.
+        val again = DailyBackupMigration.migrate(migrated, now + 60000, currentVersionCode = 119)
+        assertEquals(null, again.lastStatus)
+        assertFalse(again.repairNeeded)
+        assertTrue(again.retryDue)
+    }
+
+    @Test fun `g9 same build restart keeps banner and downgrade drops it`() {
+        val now = 1798007000000
+        val current = DailyBackupSettings(
+            enabled = true, lastSuccessAt = now - 86400000, lastFailureAt = now - 3600000,
+            lastStatus = "Backup failed: denied. Repair or retry is due now.",
+            repairNeeded = true, retryDue = true, runState = "failed",
+            bannerVersionCode = 119,
+        )
+        val restarted = DailyBackupMigration.migrate(
+            current, now, processRestarted = true, currentVersionCode = 119)
+        assertTrue(restarted.repairNeeded)
+        assertTrue(restarted.lastStatus!!.contains("denied"))
+        val downgraded = DailyBackupMigration.migrate(
+            current, now, processRestarted = true, currentVersionCode = 118)
+        assertEquals(null, downgraded.lastStatus)
+        assertFalse(downgraded.repairNeeded)
+        assertEquals(118, downgraded.bannerVersionCode)
+        assertTrue(downgraded.retryDue)
+    }
+
+    @Test fun `g9 success status is not an error banner and survives upgrade`() {
+        val now = 1798007000000
+        val success = DailyBackupSettings(
+            enabled = true, lastSuccessAt = now - 3600000, lastFailureAt = now - 86400000,
+            lastStatus = "Backup complete.", runState = "success", bannerVersionCode = 118,
+        )
+        val migrated = DailyBackupMigration.migrate(
+            success, now, processRestarted = true, currentVersionCode = 119)
+        assertEquals("Backup complete.", migrated.lastStatus)
+        assertEquals("success", migrated.runState)
+    }
+
     @Test fun `stuck in flight expires and restart recovers`() {
         val now = 1798007000000
         val stuck = DailyBackupSettings(
