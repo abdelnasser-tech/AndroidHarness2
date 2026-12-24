@@ -3396,127 +3396,26 @@ class AgentEngine(
         /** Prefix diff of the current main request, for the compaction row label. */
         prefixDiff: String? = null,
         emit: suspend (AgentEvent) -> Unit,
-    ): List<ChatMessage>? {
-        if (overflow.forceCompaction) {
-            // Keeps the window a server named, so the next run budgets against it from the start.
-            overflow.learned?.let { runCatching { learnContextLimit(overflow.key, it) } }
-            emit(AgentEvent.Notice(overflow.notice()))
-        }
-        emit(AgentEvent.Compacting("Summarizing earlier messages…"))
-        return try {
-            // Functional MEMORY override (issue #157); unset keeps run model.
-            val functional = cavemanSettings().functionalModels.mergedWith(harnessFunctional)
-            val resolvedMemory = if (functional.isEmpty) null else
-                com.androidharness.app.data.FunctionalModelResolver.resolve(
-                    com.androidharness.app.data.FunctionalFunction.MEMORY, functional,
-                    functionalProviders(), config, ThinkingLevel.OFF, HistoryCompactor.MAX_SUMMARY_TOKENS)
-            val memoryConfig = resolvedMemory?.config ?: config
-            val memoryProvider = if (memoryConfig.id == config.id && memoryConfig.model == config.model)
-                provider else providerFactory(memoryConfig)
-            val memoryKey = if (memoryConfig.id == config.id) apiKey
-                else memoryConfig.effectiveApiKey(functionalApiKey(memoryConfig.id))
-            val settings = cavemanSettings()
-            // Chunk and output sizing follow the actual summary model:
-            // configured setting lowered by catalog/server and learned limits.
-            val summaryContextTokens = ChatContextPolicy.summaryLimit(configuredContextTokens,
-                catalogContextFor(memoryConfig),
-                com.androidharness.app.llm.ModelsDev.entry(
-                    com.androidharness.app.llm.ModelsDev.providerKeyFor(memoryConfig.baseUrl),
-                    memoryConfig.model)?.contextTokens,
-                com.androidharness.app.llm.ServerContext.tokens(memoryConfig, memoryKey),
-                settings.learnedContextLimits[TextFileWrites.modelKey(memoryConfig.id, memoryConfig.model)])
-            val thinkingOverride = resolvedMemory?.takeIf {
-                it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.thinking
-            val maxSummaryTokens = resolvedMemory?.takeIf {
-                it.source != com.androidharness.app.data.FunctionalSource.INHERITED }?.maxTokens
-            // Retained tail filled by tokens, capped at
-            // AutoCompaction.MAX_RETAINED_TAIL_TOKENS: the tail is a
-            // cold prefix on the first post-fold request, so retaining
-            // toward half a large trigger billed hundreds of thousands
-            // of uncached tokens per fold.
-            val summaryAllowance = (HistoryCompactor.acceptedSummaryChars(summaryContextTokens) /
-                ContextEstimator.sanitized(charsPerToken)).toInt()
-            val retainedBudget = AutoCompaction.retainedBudgetTokens(
-                compactThreshold, fixedOverheadTokens, summaryAllowance, deepen)
-            val messageTokens = working.map { message ->
-                ContextEstimator.estimate(ContextEstimator.messageChars(message),
-                    ContextEstimator.presentImages(message) * IMAGE_ESTIMATE_TOKENS,
-                    charsPerToken, null, "")
-            }
-            var keepCount = AutoCompaction.retainedCount(
-                messageTokens, working.map { it.role }, retainedBudget)
-            if (keepCount >= working.size && working.size > 1) keepCount = working.size - 1
-            val older = working.dropLast(keepCount)
-            if (older.isEmpty()) {
-                emit(AgentEvent.Error(if (chat) "This message is too large for the available context. Shorten it or choose a model with a larger context."
-                    else "This chat is too large for the selected model. Run /compact or choose a model with a larger context."))
-                null
-            } else {
-                // Warm replay whenever the summary model is the main
-                // model on the same endpoint and wire. MEMORY generation
-                // overrides apply to the warm options; they no longer
-                // force a guaranteed-cold transcript. A different MEMORY
-                // model takes the transcript path sized to its own
-                // window, and the usage row says so.
-                val sameWire = HistoryCompactor.sameWire(config, memoryConfig)
-                val warm = warmPrefix?.takeIf { sameWire }
-                    ?.copy(retainedAnchor = working.getOrNull(working.size - keepCount)
-                        ?.let { HistoryCompactor.retainedAnchor(it) })
-                val coldReason = when {
-                    !sameWire -> HistoryCompactor.ColdReason.DIFFERENT_MODEL
-                    warm == null -> HistoryCompactor.ColdReason.NO_PREFIX
-                    else -> HistoryCompactor.ColdReason.NO_PREFIX
-                }
-                var summaryPath = if (warm != null) HistoryCompactor.Path.WARM
-                    else HistoryCompactor.Path.TRANSCRIPT
-                var summaryColdReason: HistoryCompactor.ColdReason? =
-                    if (warm != null) null else coldReason
-                val summary = HistoryCompactor.summarize(memoryProvider, memoryConfig, memoryKey, older, summaryContextTokens, sessionId,
-                    metaReasoningSummary = settings.metaReasoningSummary,
-                    thinkingOverride = thinkingOverride,
-                    temperature = resolvedMemory?.temperature,
-                    maxSummaryTokens = maxSummaryTokens,
-                    stallTimeoutMs = stallSettingMs(),
-                    metaCacheRetention24h = settings.metaCacheRetention24h,
-                    warm = warm,
-                    coldReason = coldReason,
-                    path = { path, reason ->
-                        summaryPath = path
-                        summaryColdReason = reason
-                    },
-                    charsPerToken = if (sameWire) charsPerToken else 3.0,
-                    progress = { emit(AgentEvent.Compacting(it)) },
-                    event = { event, cfg -> when (event) {
-                        is StreamEvent.ProviderChanged -> emit(AgentEvent.ProviderChanged(event.config, event.reason, event.persistSelection))
-                        is StreamEvent.Retrying -> emit(AgentEvent.Retrying(event.attempt, event.delayMs, event.reason))
-                        is StreamEvent.Usage -> emit(AgentEvent.Usage(event.inputTokens, event.outputTokens, event.cachedInputTokens,
-                            event.cacheWriteTokens, cfg.model, cfg.name, event.cacheReported, com.androidharness.app.llm.ModelsDev.exactCachePrices(cfg.baseUrl, cfg.model),
-                            providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(cfg.baseUrl),
-                            diagnostics = cacheDiagnosticsFor(cfg,
-                                RequestOptions(cacheClass = "compaction",
-                                    cacheRoutingClass = if (summaryPath == HistoryCompactor.Path.WARM)
-                                        warm?.options?.let { it.cacheRoutingClass ?: it.cacheClass } else null,
-                                    cacheStrip = warm?.options?.cacheStrip ?: 0,
-                                    metaCacheRetention24h = settings.metaCacheRetention24h),
-                                event.inputTokens,
-                                firstDiff = compactionCacheLabel(
-                                    summaryPath, summaryColdReason, prefixDiff,
-                                    exactReplay = warm?.exactReplay == true,
-                                    changedComponents = warm?.changedComponents.orEmpty()))))
-                        else -> Unit
-                    } })
-                emit(AgentEvent.Compacted(summary, keepCount,
-                    working.drop(working.size - keepCount).firstOrNull { it.id != null }?.id))
-                listOf(ContextHygiene.summaryMessage(summary)) + working.takeLast(keepCount)
-            }
-        } catch (e: CancellationException) { throw e }
-        catch (e: TaskPaused) { throw e }
-        catch (e: Exception) {
-            emit(AgentEvent.Error(if (chat) "Compaction failed: ${e.message}. History was kept. Try sending again or choose another model."
-                else "Compaction failed: ${e.message}. History was kept. Retry /compact or choose another model."))
-            null
-        }
-    }
+    ): List<ChatMessage>? =
+        CompactionRunner.compact(compactionHost(), provider, config, apiKey, working,
+            configuredContextTokens, sessionId, chat, compactThreshold, overflow,
+            harnessFunctional, catalogContextFor, warmPrefix, fixedOverheadTokens,
+            deepen, charsPerToken, prefixDiff, emit)
+
+    /**
+     * Engine dependencies for the extracted compaction fold
+     * ([CompactionRunner.compact]). Providers read the current member
+     * values at call time, exactly as the in-engine code did.
+     */
+    private fun compactionHost() = CompactionRunner.Host(
+        providerFactory = providerFactory,
+        cavemanSettings = cavemanSettings,
+        functionalProviders = functionalProviders,
+        functionalApiKey = functionalApiKey,
+        learnContextLimit = learnContextLimit,
+        stallSettingMs = { stallSettingMs() },
+        imageEstimateTokens = IMAGE_ESTIMATE_TOKENS,
+    )
 
     private suspend fun markSilentWrite(key: String, text: CharSequence, thinking: CharSequence, failure: String?, tools: List<com.androidharness.app.llm.ToolSchema>) =
         EstimateHelpers.markSilentWrite(key, text, thinking, failure, tools, markBufferedToolCalls)
