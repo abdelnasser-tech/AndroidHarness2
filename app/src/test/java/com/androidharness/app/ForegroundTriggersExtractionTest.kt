@@ -21,8 +21,11 @@ class ForegroundTriggersExtractionTest {
     fun containerDelegatesAndKeepsCallSites() {
         val app = source("HarnessApp.kt")
         assertTrue(app.contains("fun onForeground() = handleForeground()"))
-        // Activity-resume call site + delegate definition only.
-        assertEquals(2, Regex("onForeground\\(\\)").findAll(app).count())
+        // Delegate definition only; the activity-resume call site
+        // moved to AppStartup with the onCreate extraction.
+        assertEquals(1, Regex("onForeground\\(\\)").findAll(app).count())
+        assertEquals(1, Regex("container\\.onForeground\\(\\)")
+            .findAll(source("AppStartup.kt")).count())
         assertFalse(app.contains("foregroundDue"))
         assertFalse(app.contains("FOREGROUND_INTERVAL_MS"))
     }
