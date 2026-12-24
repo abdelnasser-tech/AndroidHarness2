@@ -102,3 +102,48 @@ construction. Remaining run() extraction order, safest first:
 takeSteering behind a host seam, then stream-event handling only
 with pinned event-sequence tests; finalGuardsAndCommit,
 executeRound, and the terminal decision last.
+
+## finalGuardsAndCommit + terminal decision audit (ah2-pool-finalguards)
+
+Base: `ah2-80-integrate` @ `59ab122`, AgentEngine.kt 3,098 lines.
+`finalGuardsAndCommit` is the local suspend function at lines
+1065-1167 (round vars declared 1057-1061, call site 1168); the
+terminal decision is the `when` at lines 1170-1216, before the
+`executeRound` local function at 1219.
+
+### Capture / control-flow map
+
+| Piece | Span | Mutates | Notes |
+|---|---:|---|---|
+| Nudge + snapshots | 1066-1080 | `nudge`, `todoItems`, `userRequest`, `hadPriorSubstantiveReport`, `suppressStatusExtra`, `priorSubstantiveReport` | Reads failure/text/thinking/calls/conversation/scopedSearch and the three nudge counters; suppression and substantive-report marking read pre-guard state. |
+| Bounded-choice carding | 1091-1110 | `calls` (appended synthetic ask_user), `text` (preamble), `blockedTools` | Gate: clean round, no nudge, every beside-call todo_write or read-only. Parse, then relaxed parse only after a prior uncertain reprompt. Synthetic call fences both reprompts below by making `calls` non-empty/non-todo-only. |
+| Latest-input reprompt | 1111-1120 | `latestInputGuardUsed` or `choiceGuardUsed`, `pendingNudgeTail`; returns true | Gate: clean, un-nudged, `calls.isEmpty()`. Draft discarded, nothing committed. |
+| Self-awareness / action-ladder reprompt | 1121-1131 | `pendingNudgeTail`; returns true | Gate: clean, un-nudged, every call todo_write. Registry names plus `tool_search` are the available-tool set. |
+| Nudge dispatch + commit | 1132-1165 | nudge counters, `pendingNudgeTail`, `working` (appended assistant), events | ANSWER tail; RESEARCH/IMAGE draft-in-tail; NONE commits clamped assistant bytes, publishes side state, emits AssistantCommitted — or discards a suppressed status extra. |
+| Terminal decision | 1170-1216 | `stopHookActive`, `pendingNudgeTail`, `todoClosureNudges`, events; continue/break | Order: failure (Error, break) -> nudge (continue) -> steering (continue) -> Stop hook (continue) -> todo-closure send-back (continue) -> Finished (break). Calls present fall through to executeRound. Steering and both send-backs require `calls.isEmpty()`; the Stop hook also requires hooks on and no stop requested; todo closure also requires Code, no suppressed extra, and re-checks user-stopped inside. |
+
+In total the two clusters touch ~55 captured round/run variables
+(including emit/publishSide/takeSteering/hook callbacks), five of
+which are assigned inside the local function and read by the
+terminal decision. The local-function shape is deliberate: separate
+bytecode from the run coroutine at the JVM 64 KB method limit (same
+for executeRound).
+
+### Verdict: seam-prep only, no extraction this slice
+
+A verbatim move needs a host seam carrying ~55 captures with exact
+mutation timing (synthetic-call append before reprompt fencing,
+preamble text replacement, counter increments inside branches,
+commit-then-publish-then-emit) plus a result type for the terminal
+continue/break — a bigger behavior surface than any slice so far,
+for zero user-visible gain. Prerequisites before extraction:
+(1) event-sequence tests over a fake provider pinning carding,
+reprompt, commit, steering, Stop-hook, todo-closure, and Finished
+order end to end; (2) a round-state holder so captures become one
+parameter instead of ~55; (3) a terminal result type. This slice
+adds `FinalGuardsOrderTest` source pins instead: local-function
+shape and single call site, guard order and gate conditions
+verbatim, reprompt return/discard shape, terminal branch order and
+gates, exactly two terminal breaks. No production code, prompt,
+tool, schema, wire, settings, or cache-prefix change; ask_user
+carding and action-ladder semantics untouched.
