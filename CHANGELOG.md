@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **CodeGraph updates are checksum-verified, not best-effort**: a missing SHA256SUMS (fetch failed) or one that does not list the release archive used to install the download unverified, unlike the JADX path. The published checksum is now required — missing/unlisted sums or a checksum mismatch refuse the download pre-swap, the previous working bundle stays live (a post-swap failure still rolls back, and a fresh unverified bundle is removed), and the error state names the refusal and what survived ("Previous CodeGraph kept." / "Nothing installed."). Auto-update behavior and defaults unchanged; no new or renamed settings; no prompt, tool, schema, wire, or cache-prefix change.
+
 ## 4.1-79 (versionCode 119)
 
 ### Fixed

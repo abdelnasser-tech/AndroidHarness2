@@ -39,6 +39,20 @@ private const val PROGRESS_TAIL_CHARS = 2_000
 
 private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
+/**
+ * Undoes a bundle swap: restores [previous] over [live] when this attempt
+ * swapped a working bundle out, otherwise removes the unverified fresh
+ * bundle so it never stays live claiming to be installed.
+ */
+internal fun rollbackBundleDirs(live: File, previous: File, hadPrevious: Boolean) {
+    if (hadPrevious && previous.exists()) {
+        live.deleteRecursively()
+        previous.renameTo(live)
+    } else if (!hadPrevious) {
+        live.deleteRecursively()
+    }
+}
+
 internal object CodeGraphCommands {
     private fun quote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
@@ -145,7 +159,7 @@ internal object CodeGraphProvision {
     /** The release archive whose payload is architecture-independent. */
     const val BUNDLE_ASSET = "codegraph-linux-arm64.tar.gz"
 
-    /** Checksums published next to the archive, best effort. */
+    /** Checksums published next to the archive; required, never best effort. */
     const val SUMS_ASSET = "SHA256SUMS"
 
     /** Termux package carrying the Node 24 runtime CodeGraph is built against. */
@@ -227,6 +241,33 @@ internal object CodeGraphProvision {
         val match = Regex("^([0-9a-fA-F]{64})\\s+\\*?(.+)$").find(line.trim()) ?: return@mapNotNull null
         if (match.groupValues[2].trim().substringAfterLast('/') == asset) match.groupValues[1].lowercase() else null
     }.firstOrNull()
+
+    /**
+     * The checksum an install must verify against, or a refusal. A missing
+     * SHA256SUMS (fetch failed, [sums] null) or one that does not list
+     * [asset] refuses the install outright, mirroring the JADX verified
+     * path: an unverified archive is never swapped in, so the previous
+     * working bundle stays live and the error says why.
+     */
+    fun requiredSha256(sums: String?, asset: String, fetchProblem: String? = null): String {
+        if (sums == null) {
+            throw IllegalStateException(
+                "CodeGraph $SUMS_ASSET could not be fetched" +
+                    (fetchProblem?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") +
+                    "; unverified download refused.",
+            )
+        }
+        return sha256For(sums, asset) ?: throw IllegalStateException(
+            "CodeGraph $SUMS_ASSET does not list $asset; unverified download refused.",
+        )
+    }
+
+    /** Refuses a downloaded archive whose bytes do not match the published sum. */
+    fun requireChecksum(actual: String, expected: String, asset: String) {
+        if (!actual.equals(expected, ignoreCase = true)) {
+            throw IllegalStateException("Checksum mismatch for $asset. Download refused.")
+        }
+    }
 
     /**
      * Body for CodeGraph's stored telemetry consent, with telemetry off. The
@@ -462,7 +503,11 @@ class CodeGraphManager(
         }
         if (failure != null) {
             if (swapped) rollbackBundle(hadPrevious)
-            return@busy failure
+            // Say what survived: a pre-swap refusal (missing/mismatched
+            // checksum, download) never touched the live bundle, and a
+            // post-swap failure was just rolled back above.
+            val kept = if (File(root, "bundle").exists()) "Previous CodeGraph kept." else "Nothing installed."
+            return@busy CodeGraphCommandResult(false, "${failure.output} $kept")
         }
         val verified = run(CodeGraphCommands.version, home, 60_000, 4_000)
         val version = if (verified.ok) parseVersion(verified.output) else null
@@ -493,16 +538,7 @@ class CodeGraphManager(
      * never stays live claiming to be installed.
      */
     private fun rollbackBundle(hadPrevious: Boolean) {
-        runCatching {
-            val live = File(root, "bundle")
-            val previous = File(root, "bundle.old")
-            if (hadPrevious && previous.exists()) {
-                live.deleteRecursively()
-                previous.renameTo(live)
-            } else if (!hadPrevious) {
-                live.deleteRecursively()
-            }
-        }
+        runCatching { rollbackBundleDirs(File(root, "bundle"), File(root, "bundle.old"), hadPrevious) }
     }
 
     /**
@@ -525,11 +561,16 @@ class CodeGraphManager(
             // naming the release first, and never fails because a metadata
             // request did.
             setAction("Preparing the CodeGraph download")
-            // Best effort, like upstream's installer: a missing SHA256SUMS
-            // never blocks an install, a published one always wins.
-            val expected = runCatching { fetchText(CodeGraphProvision.latestSumsUrl(), lookupClient) }
-                .getOrNull()
-                ?.let { CodeGraphProvision.sha256For(it, CodeGraphProvision.BUNDLE_ASSET) }
+            // Verified, like the JADX path: no published checksum for the
+            // archive means no install. The refusal lands pre-swap, so the
+            // previous working bundle stays live (see installOrUpdate).
+            val sums = runCatching { fetchText(CodeGraphProvision.latestSumsUrl(), lookupClient) }
+            sums.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            val expected = CodeGraphProvision.requiredSha256(
+                sums.getOrNull(),
+                CodeGraphProvision.BUNDLE_ASSET,
+                sums.exceptionOrNull()?.reason(),
+            )
             setAction("Downloading CodeGraph")
             download(CodeGraphProvision.latestAssetUrl(), archive, expected) { percent ->
                 setAction("Downloading CodeGraph ($percent%)")
@@ -702,7 +743,7 @@ class CodeGraphManager(
             response.body?.string() ?: throw IllegalStateException("Empty response from $url")
         }
 
-    private fun download(url: String, dest: File, expectedSha256: String?, onProgress: (Int) -> Unit) {
+    private fun download(url: String, dest: File, expectedSha256: String, onProgress: (Int) -> Unit) {
         dest.parentFile?.mkdirs()
         client.newCall(Request.Builder().url(url).build()).execute().use { response ->
             if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code} downloading $url")
@@ -724,9 +765,11 @@ class CodeGraphManager(
                 }
             }
             val actual = digest.digest().joinToString("") { "%02x".format(it) }
-            if (expectedSha256 != null && !actual.equals(expectedSha256, ignoreCase = true)) {
+            try {
+                CodeGraphProvision.requireChecksum(actual, expectedSha256, dest.name)
+            } catch (e: IllegalStateException) {
                 dest.delete()
-                throw IllegalStateException("Checksum mismatch for ${dest.name}")
+                throw e
             }
         }
     }
