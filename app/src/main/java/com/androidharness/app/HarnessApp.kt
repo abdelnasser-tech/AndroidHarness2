@@ -165,41 +165,9 @@ class AppContainer(val appContext: Context) {
         ) { id -> db.dao().session(id)?.title }
     }
 
-    @Volatile private var debugPersist = false
+    @Volatile internal var debugPersist = false
 
-    init {
-        // Provider debug console: persisted switches. History lives in its own database,
-        // so nothing has to be restored into memory at startup.
-        val debugCapture = com.androidharness.app.llm.debug.DebugCapture
-        // The file-based archive is gone; drop its leftover so no old log lingers.
-        runCatching { java.io.File(appContext.filesDir, "provider-debug-traces.enc").delete() }
-        ioScope.launch {
-            settings.settings.collect { value ->
-                debugCapture.enabled = value.debugConsoleEnabled
-                debugCapture.captureBodies = value.debugConsoleBodies
-                debugPersist = value.debugConsolePersist && value.debugConsoleEnabled
-            }
-        }
-        ioScope.launch {
-            // A live stream republishes every half second; debounce the write so a
-            // running answer does not hit SQLite on every event.
-            var pending: kotlinx.coroutines.Job? = null
-            debugCapture.store.traces.collect { traces ->
-                if (!debugPersist) return@collect
-                pending?.cancel()
-                pending = launch {
-                    kotlinx.coroutines.delay(800)
-                    runCatching {
-                        debugLog.save(traces)
-                        debugLog.prune()
-                    }.onFailure {
-                        if (it is CancellationException) throw it
-                        android.util.Log.e("HarnessApp", "debug log persist failed", it)
-                    }
-                }
-            }
-        }
-    }
+    init { startDebugCaptureCollectors() }
     private val configurationRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val pluginManager = com.androidharness.app.plugins.PluginManager(appContext, configurationRevision,
         com.androidharness.app.plugins.PluginDownloads(githubToken = { github.accessToken() })) { pluginRuntime }
@@ -269,17 +237,7 @@ class AppContainer(val appContext: Context) {
     /** Delegates to [ManagedComponents.updates]; see there for policy. */
     internal fun managedComponentUpdates() = managedComponents.updates()
 
-    init {
-        // Plugins with automatic updates are checked shortly after start, away from the first screen's work.
-        // The periodic worker covers long-running installs; failures notify either way.
-        ioScope.launch {
-            kotlinx.coroutines.delay(30_000)
-            runCatching { pluginManager.autoUpdate() }.getOrNull()
-                ?.failures?.takeIf { it.isNotEmpty() }
-                ?.let { com.androidharness.app.plugins.PluginAutoUpdateWorker.notifyFailure(appContext, it) }
-            managedComponentUpdates()
-        }
-    }
+    init { startPluginAutoUpdateCheck() }
     internal val runtimePolicy = AppRuntimePolicy(appContext, settings)
     /** Voice providers (speech-to-text and text-to-speech) with per-provider keys. */
     val voiceProviders = com.androidharness.app.data.audio.VoiceProviderRepository(appContext, keys)
