@@ -43,9 +43,14 @@ class ChatLongPressTest {
     }
 
     @Test
-    fun assistantTextHasLongPressAndUserBubbleKeepsItsOwn() {
+    fun assistantLongPressSelectsTextAndUserBubbleKeepsItsOwn() {
         val bubbles = source("ui/chat/components/Bubbles.kt")
-        assertTrue(bubbles.contains("messageLongPress(if (streaming) null else onLongPress)"))
+        // Assistant output: no long-press dialog observer — holding it
+        // starts native text selection. Actions live in ResponseActions.
+        assertFalse(bubbles.contains("messageLongPress(if (streaming) null else onLongPress)"))
+        val markdown = source("ui/chat/MarkdownText.kt")
+        assertFalse(markdown.contains("detectTapGestures"))
+        assertTrue(markdown.contains("PointerEventPass.Initial"))
         // User bubble + gallery tiles use the Initial-pass observer, not
         // combinedClickable (Main pass loses to scroll/child detectors at
         // some positions inside a long bubble — device video on 4.1-75).
@@ -70,7 +75,10 @@ class ChatLongPressTest {
         assertTrue(gallery.contains(".indication(press, ripple(color = scheme.primary))"))
         assertTrue(gallery.contains("indication = null, onClick = { onOpen(index) })"))
         val screen = source("ui/chat/ChatScreen.kt")
-        assertTrue(screen.contains("assistantActionsMessage = message"))
+        assertFalse(screen.contains("assistantActionsMessage"))
         assertTrue(screen.contains("actionsMessage = message"))
+        // Copy/share/regenerate/delete stay reachable from the menu.
+        assertTrue(screen.contains("onRegenerate = if"))
+        assertTrue(screen.contains("onDelete = if"))
     }
 }

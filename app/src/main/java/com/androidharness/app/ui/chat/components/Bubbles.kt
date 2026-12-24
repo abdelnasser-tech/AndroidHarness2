@@ -219,7 +219,6 @@ internal fun AssistantText(
     modifier: Modifier = Modifier,
     onFollowUp: ((com.androidharness.app.core.response.RichResponse.FollowUp) -> Unit)? = null,
     chatImages: Map<String, com.androidharness.app.core.ImageRef>? = null,
-    onLongPress: (() -> Unit)? = null,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val primaryTarget = remember(text, streaming) {
@@ -238,7 +237,10 @@ internal fun AssistantText(
     // and hold-drag is text selection — scaling the text under the finger
     // would fight selection handles. Feedback nuance applies to the
     // bubbled/tiled surfaces (user bubble, gallery) only.
-    Column(modifier = modifier.messageLongPress(if (streaming) null else onLongPress).then(
+    // No long-press observer here: holding assistant output starts native
+    // text selection (SelectionContainer in RichResponseContent). Message
+    // actions live in the action row / ResponseActions menu below the text.
+    Column(modifier = modifier.then(
         // Assistant text is un-bubbled by default; an explicit override opts
         // into a bubble surface with padding, unset renders exactly as before.
         if (assistantBubble != null) Modifier.background(assistantBubble, RoundedCornerShape(18.dp))

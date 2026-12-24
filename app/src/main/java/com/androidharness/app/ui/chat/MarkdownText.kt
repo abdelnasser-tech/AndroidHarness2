@@ -15,7 +15,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
@@ -59,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.background
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -788,13 +788,42 @@ private fun LinkedText(
         color = MaterialTheme.colorScheme.onSurface,
         inlineContent = inlineContent,
         onTextLayout = { layout = it },
-        modifier = modifier.streamFade(fade) { layout }.pointerInput(styled) {
-            detectTapGestures { pos ->
-                val offset = layout?.getOffsetForPosition(pos) ?: return@detectTapGestures
-                styled.getStringAnnotations("url", offset, offset)
-                    .firstOrNull()?.let { ann ->
-                        openMarkdownLink(context, ann.item, currentOpenUrl)
+        // Link taps are observed in the Initial pass and never consumed:
+        // a consuming tap detector here swallowed the long-press before
+        // SelectionContainer could start selecting assistant text. A
+        // short, still tap on a link opens it; a hold selects text.
+        modifier = modifier.streamFade(fade) { layout }.let { base ->
+            if (styled.getStringAnnotations("url", 0, styled.length).isEmpty()) base
+            else base.pointerInput(styled) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val down = awaitPointerEvent(PointerEventPass.Initial)
+                            .changes.firstOrNull { it.pressed } ?: continue
+                        var tapPosition: androidx.compose.ui.geometry.Offset? = null
+                        var tapUptime = 0L
+                        while (true) {
+                            val change = awaitPointerEvent(PointerEventPass.Initial)
+                                .changes.firstOrNull { it.id == down.id } ?: break
+                            if ((change.position - down.position).getDistance() >
+                                viewConfiguration.touchSlop
+                            ) break
+                            if (!change.pressed) {
+                                tapPosition = change.position
+                                tapUptime = change.uptimeMillis
+                                break
+                            }
+                        }
+                        val pos = tapPosition ?: continue
+                        if (tapUptime - down.uptimeMillis >=
+                            viewConfiguration.longPressTimeoutMillis
+                        ) continue
+                        val offset = layout?.getOffsetForPosition(pos) ?: continue
+                        styled.getStringAnnotations("url", offset, offset)
+                            .firstOrNull()?.let { ann ->
+                                openMarkdownLink(context, ann.item, currentOpenUrl)
+                            }
                     }
+                }
             }
         },
     )
