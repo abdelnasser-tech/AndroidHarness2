@@ -1,16 +1,22 @@
 name: Publish GPU runtime packages
 on:
   workflow_dispatch: {}
+# Publishing uses the AH2_GPU_PUBLISH_TOKEN secret (write on
+# AH2-GPU-Runtime), never GITHUB_TOKEN, so this workflow needs no
+# write permission on this repo.
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: gpu-runtime-publication
   cancel-in-progress: false
 jobs:
   packages:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -20,31 +26,37 @@ jobs:
         run: |
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;27.2.12479018'
           sudo apt-get update && sudo apt-get install -y glslc
-      # Same production signing as androidharness2-build.yml: a release
-      # assemble without the app2 keystore now fails instead of silently
-      # producing a debug-signed APK.
-      - name: Restore signing keystore from secret
-        env:
-          APP2_KEYSTORE_BASE64: ${{ secrets.APP2_KEYSTORE_BASE64 }}
+      # Signing isolation, same as androidharness2-build.yml: this job
+      # builds the UNSIGNED release APK (plus the GPU packages, which are
+      # generated during packaging) and never sees the production
+      # keystore or its passwords. The sign job below signs the APK
+      # without running any repo/Gradle code. assembleRelease refuses to
+      # run without the keystore, so the init script registers an
+      # explicit assembleUnsignedRelease task (output *-unsigned.apk).
+      - name: Build unsigned APK and GPU packages
+        run: >-
+          ./gradlew :app:assembleUnsignedRelease
+          -I .github/scripts/unsigned-release.init.gradle
+          --no-daemon --stacktrace
+      - name: Check unsigned APK produced
         run: |
-          mkdir -p signing-keys
-          printf '%s' "$APP2_KEYSTORE_BASE64" | base64 --decode > signing-keys/app2.keystore
-          test -s signing-keys/app2.keystore
-      - name: Build matching APK and GPU packages
-        env:
-          APP2_STORE_PASSWORD: ${{ secrets.APP2_STORE_PASSWORD }}
-          APP2_KEY_PASSWORD: ${{ secrets.APP2_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
-      - name: Remove keystore
-        if: always()
-        run: rm -f signing-keys/app2.keystore
-      - name: Upload matching build artifacts
+          set -euo pipefail
+          mapfile -t APKS < <(find app/build/outputs/apk/release -maxdepth 1 -name '*-unsigned.apk')
+          if [ "${#APKS[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one *-unsigned.apk, found ${#APKS[@]}: ${APKS[*]:-none}. Failing."
+            exit 1
+          fi
+          test -s "${APKS[0]}"
+          sha256sum "${APKS[0]}"
+      - name: Upload unsigned APK and GPU packages (for sign job)
         uses: actions/upload-artifact@v7
         with:
-          name: github-apk-and-gpu-runtime
+          name: github-apk-unsigned-and-gpu-runtime
           path: |
-            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/release/*-unsigned.apk
             app/build/outputs/gpuRuntime/release/*.gz
+          if-no-files-found: error
+          retention-days: 7
       # Publish to AH2-GPU-Runtime main, where the app downloads from,
       # never to the upstream Sanuu7/AH-GPU-Runtime repo. Same mechanism
       # as androidharness2-build.yml: packages are content-addressed,
@@ -76,3 +88,111 @@ jobs:
               -f content="$(base64 -w0 "${pkg}")" \
               --jq .content.name
           done
+
+  # Holds the production keystore, so it runs no repo code: no checkout,
+  # no Gradle. Downloads the unsigned APK + GPU packages, signs with
+  # apksigner, verifies package + pinned signer, and uploads the final
+  # artifact under the original name.
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [packages]
+    permissions:
+      contents: read
+    steps:
+      - name: Download unsigned APK and GPU packages
+        uses: actions/download-artifact@v7
+        with:
+          name: github-apk-unsigned-and-gpu-runtime
+          path: unsigned
+      - name: Set up JDK 21 (apksigner runtime)
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Restore signing keystore from secret
+        env:
+          APP2_KEYSTORE_BASE64: ${{ secrets.APP2_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s' "$APP2_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/app2.keystore"
+          test -s "$RUNNER_TEMP/app2.keystore"
+      - name: Sign release APK
+        env:
+          APP2_STORE_PASSWORD: ${{ secrets.APP2_STORE_PASSWORD }}
+          APP2_KEY_PASSWORD: ${{ secrets.APP2_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          mapfile -t APKS < <(find unsigned -name '*-unsigned.apk')
+          if [ "${#APKS[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one *-unsigned.apk, found ${#APKS[@]}: ${APKS[*]:-none}. Failing."
+            exit 1
+          fi
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          APKSIGNER=$(find "${SDK}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1 || true)
+          if [ -z "${APKSIGNER}" ]; then
+            echo "::error::apksigner not found under ${SDK}/build-tools. Failing."
+            exit 1
+          fi
+          mkdir -p signed
+          # AGP already zipaligns the unsigned APK (including native-lib
+          # page alignment); apksigner preserves stored-entry alignment,
+          # so sign directly rather than re-running zipalign. v2+v3 only,
+          # matching AGP signing for minSdk 26.
+          "${APKSIGNER}" sign \
+            --ks "$RUNNER_TEMP/app2.keystore" \
+            --ks-key-alias androidharness2 \
+            --ks-pass env:APP2_STORE_PASSWORD \
+            --key-pass env:APP2_KEY_PASSWORD \
+            --min-sdk-version 26 \
+            --v1-signing-enabled false \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out signed/app-release.apk \
+            "${APKS[0]}"
+          test -s signed/app-release.apk
+      - name: Verify APK identity
+        run: |
+          set -euo pipefail
+          APK=signed/app-release.apk
+          test -s "${APK}"
+          sha256sum "${APK}"
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          AAPT=$(find "${SDK}/build-tools" -maxdepth 2 -name aapt | sort -V | tail -n 1 || true)
+          APKSIGNER=$(find "${SDK}/build-tools" -maxdepth 2 -name apksigner | sort -V | tail -n 1 || true)
+          ZIPALIGN=$(find "${SDK}/build-tools" -maxdepth 2 -name zipalign | sort -V | tail -n 1 || true)
+          # Missing verification tools fail the gate, never skip it.
+          for TOOL in AAPT APKSIGNER ZIPALIGN; do
+            if [ -z "${!TOOL}" ]; then
+              echo "::error::${TOOL} not found under ${SDK}/build-tools; identity gate cannot run. Failing."
+              exit 1
+            fi
+          done
+          "${ZIPALIGN}" -c 4 "${APK}"
+          PKG=$("${AAPT}" dump badging "${APK}" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          echo "Package: ${PKG}"
+          if [ "${PKG}" != "com.androidharness.app2" ]; then
+            echo "::error::Package is ${PKG}, expected com.androidharness.app2 (side-by-side). Failing."
+            exit 1
+          fi
+          CERTS=$("${APKSIGNER}" verify --print-certs "${APK}")
+          echo "${CERTS}" | grep -iE "SHA-256|Signer"
+          # Pinned signer, same gate as androidharness2-build.yml.
+          echo "${CERTS}" | grep -qi "SHA-256 digest: ade62a2a5fb32585a4bbe2642c3c0aa79d6910e7a49e9d57bef5cfe0bf05aa25"
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/app2.keystore"
+      - name: Collect GPU packages next to signed APK
+        run: |
+          set -euo pipefail
+          find unsigned -name '*.gz' -exec cp {} signed/ \;
+          ls -la signed/
+      - name: Upload matching build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: github-apk-and-gpu-runtime
+          path: |
+            signed/*.apk
+            signed/*.gz
+          if-no-files-found: error
