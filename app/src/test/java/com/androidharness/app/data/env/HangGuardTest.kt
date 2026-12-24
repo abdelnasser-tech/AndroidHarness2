@@ -352,6 +352,92 @@ class HangGuardTest {
         }
     }
 
+    @Test fun counterCompareIsNumericNotLexicographic() {
+        // poll 9 -> poll 10: string order would call "10" < "9" and
+        // poison the template; parsed-number order advances. Isolated
+        // from the device fixture so the boundary itself is pinned.
+        var now = 0L
+        val watchdog = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L },
+            ioBytes = { 0L }, nowMs = { now })
+        watchdog.hung()
+        for (poll in 8..20) {
+            now = (poll - 7) * 30_000L
+            watchdog.onOutputText("poll $poll\n")
+            assertFalse("poll $poll", watchdog.hung())
+        }
+        now += 180_000L
+        assertTrue(watchdog.hung())
+    }
+
+    @Test fun countdownAloneDiesButCountdownPlusProgressAdvances() {
+        // A decreasing countdown alone is not progress: no field
+        // increases, the template poisons, the guard kills.
+        var etaNow = 0L
+        val eta = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L },
+            ioBytes = { 0L }, nowMs = { etaNow })
+        eta.hung()
+        for (mins in 12 downTo 7) {
+            etaNow = (13 - mins) * 30_000L
+            eta.onOutputText("ETA ${mins}m\n")
+            assertFalse("ETA $mins", eta.hung())
+        }
+        etaNow = 180_000L
+        assertTrue(eta.hung())
+
+        // Countdown first, advancing counter second in the same line:
+        // the increasing field carries it (first-field-only comparison
+        // poisoned this shape).
+        var now = 0L
+        val watchdog = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L },
+            ioBytes = { 0L }, nowMs = { now })
+        watchdog.hung()
+        for (done in 1..12) {
+            now = done * 30_000L
+            watchdog.onOutputText("ETA ${13 - done}m, items done $done\n")
+            assertFalse("done $done", watchdog.hung())
+        }
+        now += 180_000L
+        assertTrue(watchdog.hung())
+    }
+
+    @Test fun counterTemplateCapProtectsActiveAndEvictsPoisoned() {
+        // Active counter first: 40 noise templates cannot evict it.
+        var now = 0L
+        val watchdog = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L },
+            ioBytes = { 0L }, nowMs = { now })
+        watchdog.hung()
+        now = 10_000L
+        watchdog.onOutputText("poll 1\n")
+        for (n in 1..40) {
+            watchdog.onOutputText("noise${'a' + (n % 26)}${'a' + (n / 26)} value $n\n")
+        }
+        for (poll in 2..8) {
+            now = poll * 30_000L
+            watchdog.onOutputText("poll $poll\n")
+            assertFalse("poll $poll", watchdog.hung())
+        }
+
+        // Poisoned noise first: filling the cap with decreasing
+        // templates must not starve a real counter appearing later;
+        // a poisoned mark is evicted to make room.
+        var lateNow = 0L
+        val late = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L },
+            ioBytes = { 0L }, nowMs = { lateNow })
+        late.hung()
+        for (n in 1..32) {
+            val tag = "noise${'a' + (n % 26)}${'a' + (n / 26)}"
+            late.onOutputText("$tag value 10\n")
+            late.onOutputText("$tag value 5\n")
+        }
+        for (poll in 1..8) {
+            lateNow = poll * 30_000L
+            late.onOutputText("poll $poll\n")
+            assertFalse("late poll $poll", late.hung())
+        }
+        lateNow += 180_000L
+        assertTrue(late.hung())
+    }
+
     @Test fun silentStorageIoIsProgressButFlatIoIsNot() {
         var now = 0L
         var io = 0L

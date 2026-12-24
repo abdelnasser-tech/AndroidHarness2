@@ -110,7 +110,11 @@ object HangGuard {
 
 /**
  * Tracks last progress (output or CPU advance) for one running command.
- * Reader threads call [onOutput]; the wait loop calls [check] each poll.
+ * Threading model: reader threads call [onOutput]/[onOutputText] (atomics
+ * plus [noveltyLock]-guarded line state); the single wait-loop thread calls
+ * [hung] and the diagnostic getters. The progress/CPU/IO mark fields below
+ * are written only by [hung], but they are @Volatile so a diagnostic read
+ * from any other thread still sees current values instead of stale ones.
  */
 class HangWatchdog(
     private val totalMs: Long,
@@ -126,17 +130,17 @@ class HangWatchdog(
     private val noveltyLock = Any()
     private val recentLineHashes = LinkedHashSet<Int>()
     private val partialLines = HashMap<Int, StringBuilder>()
-    private var lastProgressAt = startedAt
+    @Volatile private var lastProgressAt = startedAt
     private val progressLineAt = AtomicLong(0L)
     private val progressMarks = HashMap<Long, Long>()
-    private val counterMarks = HashMap<String, CounterMark>()
+    private val counterMarks = LinkedHashMap<String, CounterMark>()
 
     private class CounterMark(var values: List<Long>, var poisoned: Boolean = false)
-    private var outputAtProgress = 0L
-    private var cpuAtProgress: Long? = null
-    private var cpuAtStart: Long? = null
-    private var ioAtProgress: Long? = null
-    private var lastCpuTicks: Long? = null
+    @Volatile private var outputAtProgress = 0L
+    @Volatile private var cpuAtProgress: Long? = null
+    @Volatile private var cpuAtStart: Long? = null
+    @Volatile private var ioAtProgress: Long? = null
+    @Volatile private var lastCpuTicks: Long? = null
     @Volatile private var lastCpuProgressAt: Long? = null
 
     val idleLimitMs: Long = HangGuard.idleLimitMs(totalMs)
@@ -190,8 +194,9 @@ class HangWatchdog(
 
         /**
          * Advancing-counter lines: same template (line with every digit
-         * run replaced by '#'), numeric fields strictly advancing in
-         * lexicographic order — "poll 11 07:48:50 PM:" after
+         * run replaced by '#'), at least one numeric field strictly
+         * increasing as a parsed number (never string order: poll 9 ->
+         * poll 10 advances) — "poll 11 07:48:50 PM:" after
          * "poll 10 07:48:35 PM:", "step 3", "attempt 2", a bare
          * timestamp. Device 2026-12-23: a poll loop waiting on a
          * background re-apply printed exactly that every 15s and was
@@ -199,13 +204,16 @@ class HangWatchdog(
          * 512-char bar and carried no fraction/percent form. The
          * counter must come from the work loop and keep changing:
          * an identical repeat never reaches here (novelty hash), a
-         * decrease poisons the template for the rest of the command
+         * line where no field increases and some field decreases
+         * poisons the template for the rest of the command
          * (random/decreasing numbers are not progress), and
          * content-free "heartbeat N" / "elapsed N" lines are excluded
          * by word — elapsed time advancing proves only that time
-         * passed. Lexicographic (not per-field) comparison lets a
+         * passed. Any-field-increase (not first-field) lets a
          * timestamp roll over (07:48:50 -> 07:49:05, seconds decrease)
-         * while the leading counter or minute advances. Fake-progress
+         * and a countdown-plus-progress line ("ETA 5m, done 2" ->
+         * "ETA 4m, done 3") count on the advancing field, while a
+         * decreasing countdown alone never resets. Fake-progress
          * evasion is bounded by the total timeout, as before.
          */
         private val COUNTER_EXCLUDED = Regex("""(?i)\b(?:heartbeat|elapsed)\b""")
@@ -291,25 +299,35 @@ class HangWatchdog(
         val mark = counterMarks[template]
         if (mark == null) {
             // First sighting is only a baseline: one line proves
-            // nothing is advancing yet.
-            if (counterMarks.size < MAX_COUNTER_MARKS) {
-                counterMarks[template] = CounterMark(numbers)
+            // nothing is advancing yet. At the cap, a poisoned template
+            // is evicted to make room — random/decreasing noise must
+            // not starve a real counter that appears later — but a
+            // live (unpoisoned) mark is never evicted, so noise cannot
+            // displace the active counter either.
+            if (counterMarks.size >= MAX_COUNTER_MARKS) {
+                val poisoned = counterMarks.entries.firstOrNull { it.value.poisoned }
+                    ?: return
+                counterMarks.remove(poisoned.key)
             }
+            counterMarks[template] = CounterMark(numbers)
             return
         }
         if (mark.poisoned || mark.values.size != numbers.size) return
+        var increased = false
+        var decreased = false
         for (i in numbers.indices) {
-            if (numbers[i] == mark.values[i]) continue
-            if (numbers[i] > mark.values[i]) {
-                mark.values = numbers
-                progressLineAt.set(nowMs())
-            } else {
-                // Decreasing/random numbers: not a work-loop counter.
-                // Poisoned for the rest of the command so a later
-                // coincidental rise cannot resurrect it.
-                mark.poisoned = true
-            }
-            return
+            if (numbers[i] > mark.values[i]) increased = true
+            if (numbers[i] < mark.values[i]) decreased = true
+        }
+        if (increased) {
+            mark.values = numbers
+            progressLineAt.set(nowMs())
+        } else if (decreased) {
+            // No field advanced and some fell: decreasing countdown or
+            // random numbers, not a work-loop counter. Poisoned for
+            // the rest of the command so a later coincidental rise
+            // cannot resurrect it.
+            mark.poisoned = true
         }
     }
 
