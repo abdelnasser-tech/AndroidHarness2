@@ -2,6 +2,7 @@ package com.androidharness.app.agent
 
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.ToolCallData
+import com.androidharness.app.llm.CacheDiagnostics
 import com.androidharness.app.llm.ProviderConfig
 import com.androidharness.app.llm.StreamEvent
 import com.androidharness.app.llm.hasResponseOutput
@@ -19,8 +20,8 @@ import com.androidharness.app.workspace.WorkspaceFs
  * preparation, stall windows, the image-count hard cap, and the
  * stream-handler sub-clusters that do not need the round's full state
  * (thinking-delta intake, nested batch dispatch, the progress tail,
- * the stall diagnostic detail, and the code/answer intake locals
- * behind a host seam). The loop
+ * the stall diagnostic detail, the usage branch, and the code/answer
+ * intake locals behind host seams). The loop
  * itself (streaming, guards, fold triggers) stays in AgentEngine;
  * these helpers take every input explicitly and preserve the original
  * evaluation order and laziness, so request bytes, cache identity,
@@ -308,6 +309,97 @@ internal object RunLoopHelpers {
             ";stallMs=${stall.silentMs};stallRetry=${stall.retryCount}" +
             ";stallIdentity=${if ("changed" in stall.identitySummary) "changed" else if ("unknown" in stall.identitySummary) "unknown" else "same"}" +
             ";networkKind=${networkKind.name.lowercase()}"
+    }
+
+    /**
+     * Engine dependencies for the usage branch. Callbacks read/write
+     * the run loop's own vars at call time, exactly as the inline
+     * branch did: [config] is re-read for every field (a provider
+     * change earlier in the stream is honored, and no snapshot is
+     * taken before the suspending ratio persist), the pending-request
+     * counts and learned ratios are re-read at each use, and the
+     * pending-prefix label/identity detail are read only while the
+     * usage event's diagnostics argument is built. The three
+     * cache-diagnostic recorders and the diagnostics builder are the
+     * engine's own (CachePrefixLogger / cacheDiagnosticsFor), passed
+     * in so their order against the usage emit is pinned by tests.
+     */
+    data class UsageHost(
+        val sessionId: String,
+        val config: () -> ProviderConfig,
+        val requestOptions: RequestOptions,
+        val setSuccessfulKey: (String?, Int?) -> Unit,
+        val recordUsage: (String, Int, Int) -> Unit,
+        val recordSuccessfulKey: (String, String?, Int?) -> Unit,
+        val pendingRequestChars: () -> Long,
+        val pendingImageTokens: () -> Int,
+        val learnedRatios: () -> Map<String, Double>,
+        val setLearnedRatios: (Map<String, Double>) -> Unit,
+        val setEstimateAnchor: (ContextEstimator.Anchor) -> Unit,
+        val recordAnchor: (String, String, Int, Long, Int) -> Unit,
+        val learnCharsPerToken: suspend (String, Double) -> Unit,
+        val setReasoningTokens: (Int?) -> Unit,
+        val setOutputTokens: (Int) -> Unit,
+        val pendingLabel: () -> String,
+        val pendingIdentityDetail: (String?, Int?) -> String?,
+        val stallInfo: () -> StallRetryInfo?,
+        val networkKind: () -> NetworkFailureKind,
+        val diagnostics: (ProviderConfig, RequestOptions, Int, String?, String?) -> CacheDiagnostics,
+        val emit: suspend (AgentEvent) -> Unit,
+    )
+
+    /**
+     * One usage event from the stream: successful-key capture, the
+     * cache-diagnostic records (usage, successful key, estimate
+     * anchor), chars-per-token learning with its persisted update,
+     * reasoning/output token capture, then the usage emit carrying
+     * the diagnostics built from the pending prefix and any stall
+     * detail, in that order, exactly as the inline branch did. The
+     * records run before the emit, so a usage row never reaches the
+     * UI ahead of the diagnostic state it reports.
+     */
+    suspend fun usage(host: UsageHost, event: StreamEvent.Usage) {
+        if (event.keyId != null) {
+            host.setSuccessfulKey(event.keyId, event.keySlot)
+        }
+        host.recordUsage(host.sessionId, event.cachedInputTokens, event.inputTokens)
+        host.recordSuccessfulKey(host.sessionId, event.keyId, event.keySlot)
+        // Anchor later estimates to this counted request and
+        // learn the chars-per-token ratio for this model.
+        if (event.inputTokens > 0 && host.pendingRequestChars() > 0) {
+            val key = TextFileWrites.modelKey(host.config().id, host.config().model)
+            val learned = ContextEstimator.learn(
+                host.learnedRatios()[key], host.pendingRequestChars(),
+                event.inputTokens, host.pendingImageTokens())
+            val prior = host.learnedRatios()[key]
+            host.setLearnedRatios(host.learnedRatios() + (key to learned))
+            host.setEstimateAnchor(ContextEstimator.Anchor(
+                key, event.inputTokens, host.pendingRequestChars(), host.pendingImageTokens()))
+            host.recordAnchor(host.sessionId, key,
+                event.inputTokens, host.pendingRequestChars(), host.pendingImageTokens())
+            if (prior == null || kotlin.math.abs(learned - prior) > 0.01) {
+                runCatching { host.learnCharsPerToken(key, learned) }
+            }
+        }
+        host.setReasoningTokens(event.reasoningTokens)
+        host.setOutputTokens(event.outputTokens)
+        host.emit(
+            AgentEvent.Usage(
+                event.inputTokens, event.outputTokens,
+                event.cachedInputTokens, event.cacheWriteTokens,
+                host.config().model, host.config().name, cacheReported = event.cacheReported,
+                reasoningTokens = event.reasoningTokens,
+                providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(host.config().baseUrl),
+                cachePrices = if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(host.config().id)) null else com.androidharness.app.llm.ModelsDev.exactCachePrices(host.config().baseUrl, host.config().model),
+                diagnostics = host.diagnostics(host.config(), host.requestOptions, event.inputTokens,
+                    host.pendingLabel(),
+                    listOfNotNull(
+                        host.pendingIdentityDetail(event.keyId, event.keySlot),
+                        stallDiagnosticDetail(
+                            host.stallInfo(), host.networkKind()),
+                    ).joinToString(";").ifBlank { null }),
+            )
+        )
     }
 
     /**

@@ -689,6 +689,42 @@ class AgentEngine(
             var stallInfoForUsage: StallRetryInfo? = null
             var networkKindForUsage: NetworkFailureKind = NetworkFailureKind.NONE
             var lastStreamProgressEmitNs = 0L
+            val usageHost = RunLoopHelpers.UsageHost(
+                sessionId = sessionId,
+                config = { config },
+                requestOptions = requestOptions,
+                setSuccessfulKey = { keyId, keySlot ->
+                    successfulKeyId = keyId
+                    successfulKeySlot = keySlot
+                },
+                recordUsage = { sid, cached, input ->
+                    CachePrefixLogger.recordUsage(sid, cached, input)
+                },
+                recordSuccessfulKey = { sid, keyId, keySlot ->
+                    CachePrefixLogger.recordSuccessfulKey(sid, keyId, keySlot)
+                },
+                pendingRequestChars = { pendingRequestChars },
+                pendingImageTokens = { pendingImageTokens },
+                learnedRatios = { learnedRatios },
+                setLearnedRatios = { learnedRatios = it },
+                setEstimateAnchor = { estimateAnchor = it },
+                recordAnchor = { sid, key, input, chars, images ->
+                    CachePrefixLogger.recordAnchor(sid, key, input, chars, images)
+                },
+                learnCharsPerToken = learnCharsPerToken,
+                setReasoningTokens = { reasoningTokens = it },
+                setOutputTokens = { outputTokens = it },
+                pendingLabel = { pendingPrefix.label },
+                pendingIdentityDetail = { keyId, keySlot ->
+                    pendingPrefix.identityDetailWithKey(keyId, keySlot)
+                },
+                stallInfo = { stallInfoForUsage },
+                networkKind = { networkKindForUsage },
+                diagnostics = { cfg, options, input, label, detail ->
+                    cacheDiagnosticsFor(cfg, options, input, label, detail)
+                },
+                emit = emit,
+            )
             val streamEventHandler: suspend (StreamEvent) -> Unit = { event ->
                 val previousTiming = thinkingTiming
                 thinkingTiming = thinkingTiming.observe(event, ThinkingTiming.now())
@@ -723,50 +759,7 @@ class AgentEngine(
                             },
                             emit = emit,
                         ), event.events)
-                    is StreamEvent.Usage -> {
-                        if (event.keyId != null) {
-                            successfulKeyId = event.keyId
-                            successfulKeySlot = event.keySlot
-                        }
-                        CachePrefixLogger.recordUsage(sessionId, event.cachedInputTokens, event.inputTokens)
-                        CachePrefixLogger.recordSuccessfulKey(sessionId, event.keyId, event.keySlot)
-                        // Anchor later estimates to this counted request and
-                        // learn the chars-per-token ratio for this model.
-                        if (event.inputTokens > 0 && pendingRequestChars > 0) {
-                            val key = TextFileWrites.modelKey(config.id, config.model)
-                            val learned = ContextEstimator.learn(
-                                learnedRatios[key], pendingRequestChars,
-                                event.inputTokens, pendingImageTokens)
-                            val prior = learnedRatios[key]
-                            learnedRatios = learnedRatios + (key to learned)
-                            estimateAnchor = ContextEstimator.Anchor(
-                                key, event.inputTokens, pendingRequestChars, pendingImageTokens)
-                            CachePrefixLogger.recordAnchor(sessionId, key,
-                                event.inputTokens, pendingRequestChars, pendingImageTokens)
-                            if (prior == null || kotlin.math.abs(learned - prior) > 0.01) {
-                                runCatching { learnCharsPerToken(key, learned) }
-                            }
-                        }
-                        reasoningTokens = event.reasoningTokens
-                        outputTokens = event.outputTokens
-                        emit(
-                            AgentEvent.Usage(
-                                event.inputTokens, event.outputTokens,
-                                event.cachedInputTokens, event.cacheWriteTokens,
-                                config.model, config.name, cacheReported = event.cacheReported,
-                                reasoningTokens = event.reasoningTokens,
-                                providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(config.baseUrl),
-                                cachePrices = if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(config.id)) null else com.androidharness.app.llm.ModelsDev.exactCachePrices(config.baseUrl, config.model),
-                                diagnostics = cacheDiagnosticsFor(config, requestOptions, event.inputTokens,
-                                    pendingPrefix.label,
-                                    listOfNotNull(
-                                        pendingPrefix.identityDetailWithKey(event.keyId, event.keySlot),
-                                        RunLoopHelpers.stallDiagnosticDetail(
-                                            stallInfoForUsage, networkKindForUsage),
-                                    ).joinToString(";").ifBlank { null }),
-                            )
-                        )
-                    }
+                    is StreamEvent.Usage -> RunLoopHelpers.usage(usageHost, event)
                     is StreamEvent.Done -> lastFinishReason = event.finishReason
                     else -> {}
                 }
