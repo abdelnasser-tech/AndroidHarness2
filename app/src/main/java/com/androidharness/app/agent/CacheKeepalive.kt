@@ -425,6 +425,13 @@ internal fun keepaliveFailureDetail(
  * money and should go off). Numbers and booleans only — no session
  * id, prompt text, or key material can enter by construction.
  */
+/** Bounded camel token for a stop reason; free text can never enter a row. */
+internal fun keepaliveStopReasonToken(reason: String?): String = reason.orEmpty().lowercase()
+    .replace(Regex("[^a-z0-9]+"), " ").trim().split(" ")
+    .filter { it.isNotBlank() }
+    .mapIndexed { index, word -> if (index == 0) word else word.replaceFirstChar { it.uppercase() } }
+    .joinToString("").take(48).ifBlank { "none" }
+
 internal fun keepaliveTelemetryRow(
     event: String,
     idleSinceLastTouchMin: Int,
@@ -433,13 +440,23 @@ internal fun keepaliveTelemetryRow(
     outputTokens: Int,
     intervalMin: Int,
     appVersionChanged: Boolean,
-): String = "event=${if (event == "return") "return" else "ping"}" +
+    hitPercent: Double? = null,
+    costUsd: Double? = null,
+    stopReason: String? = null,
+): String = "event=${when (event) { "return", "stop" -> event else -> "ping" }}" +
     " idleSinceLastTouchMin=${idleSinceLastTouchMin.coerceAtLeast(0)}" +
     " prefixTokens=${prefixTokens.coerceAtLeast(0)}" +
     " cachedTokens=${cachedTokens.coerceAtLeast(0)}" +
     " outputTokens=${outputTokens.coerceAtLeast(0)}" +
     " intervalMin=${intervalMin.coerceAtLeast(0)}" +
-    " appVersionChanged=${if (appVersionChanged) 1 else 0}"
+    " appVersionChanged=${if (appVersionChanged) 1 else 0}" +
+    (hitPercent?.takeIf { it.isFinite() }?.let {
+        " hitPercent=${"%.1f".format(java.util.Locale.US, it.coerceIn(0.0, 100.0))}"
+    } ?: "") +
+    (costUsd?.takeIf { it.isFinite() }?.let {
+        " costUsd=${"%.6f".format(java.util.Locale.US, it.coerceAtLeast(0.0))}"
+    } ?: "") +
+    (stopReason?.let { " stopReason=${keepaliveStopReasonToken(it)}" } ?: "")
 
 internal fun cacheKeepaliveOptions(
     captured: RequestOptions,
@@ -729,6 +746,13 @@ internal data class KeepaliveRecord(
     val currentIntervalMinutes: Int = 0,
     /** When this idle period stopped, so identity can age the stop. */
     val stoppedAt: Long = 0L,
+    /**
+     * versionCode that scheduled this idle period; 0 = legacy record.
+     * Ping/stop telemetry compares it with the running build so a
+     * ping that lands after an app update no longer logs
+     * appVersionChanged=0 by construction.
+     */
+    val appVersionCode: Int = 0,
 ) {
     fun status(): CacheKeepaliveStatus = CacheKeepaliveStatus(
         state = state, sessionId = sessionId, model = model, pingsSent = pingsSent,
@@ -762,6 +786,7 @@ internal data class KeepaliveRecord(
         put("consecutiveFullHits", consecutiveFullHits)
         put("currentIntervalMinutes", currentIntervalMinutes)
         put("stoppedAt", stoppedAt)
+        put("appVersionCode", appVersionCode)
     }
     companion object {
         fun fromJson(o: org.json.JSONObject): KeepaliveRecord? {
@@ -801,6 +826,7 @@ internal data class KeepaliveRecord(
                 consecutiveFullHits = o.optInt("consecutiveFullHits").coerceAtLeast(0),
                 currentIntervalMinutes = o.optInt("currentIntervalMinutes").coerceAtLeast(0),
                 stoppedAt = o.optLong("stoppedAt"),
+                appVersionCode = o.optInt("appVersionCode").coerceAtLeast(0),
             )
         }
     }
@@ -991,6 +1017,46 @@ class CacheKeepaliveManager(
             .digest(sessionId.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }.take(16)
 
+    private fun appVersionChanged(record: KeepaliveRecord): Boolean {
+        val current = CachePrefixLogger.currentAppVersionCode()
+        return record.appVersionCode > 0 && current > 0 && record.appVersionCode != current
+    }
+
+    /**
+     * One telemetry row per stop, not only per successful ping: a
+     * gate stop, a failed ping, or a cap stop used to leave its
+     * reason only in the record detail, overwritten by the next
+     * idle period and invisible if the user never returned. Numbers
+     * and the bounded stop token only — no session id or free text.
+     */
+    private fun logStopTelemetry(record: KeepaliveRecord, reason: String, now: Long) {
+        val lastTouch = maxOf(record.lastMainAt, record.lastPingAt)
+        runCatching {
+            android.util.Log.i(
+                "HarnessCache",
+                "keepalive class=keepalive pings=${record.pingsSent} " +
+                    keepaliveTelemetryRow(
+                        event = "stop",
+                        idleSinceLastTouchMin = if (lastTouch > 0) {
+                            ((now - lastTouch).coerceAtLeast(0L) / 60_000L).toInt()
+                        } else 0,
+                        prefixTokens = if (record.lastInputTokens > 0) {
+                            record.lastInputTokens
+                        } else record.contextTokens,
+                        cachedTokens = record.lastCachedTokens,
+                        outputTokens = 0,
+                        intervalMin = record.currentIntervalMinutes,
+                        appVersionChanged = appVersionChanged(record),
+                        hitPercent = record.status().lastHitPercent
+                            .takeIf { record.lastInputTokens > 0 },
+                        costUsd = record.lastCostUsd
+                            .takeIf { record.pingsSent > 0 },
+                        stopReason = reason,
+                    ),
+            )
+        }
+    }
+
     fun cancel(reason: String = "cancelled", sessionId: String? = null) {
         val records = loadRecords()
         val now = System.currentTimeMillis()
@@ -1000,6 +1066,7 @@ class CacheKeepaliveManager(
             records.keys.forEach { WorkManager.getInstance(context).cancelUniqueWork(workName(it)) }
             val updated = records.mapValues { (_, record) ->
                 if (record.state == "scheduled" || record.state == "pinging" || record.state == "queued") {
+                    logStopTelemetry(record, reason, now)
                     record.copy(
                         state = "stopped", nextPingAt = 0L, detail = reason,
                         priorDetail = keepalivePriorDetail(record, reason, now),
@@ -1017,6 +1084,10 @@ class CacheKeepaliveManager(
                 // The reason the idle period before it did not ping
                 // (gate stop, overdue schedule) is preserved beside it
                 // instead of being overwritten by the new turn.
+                if (record.state == "scheduled" || record.state == "pinging" ||
+                    record.state == "queued") {
+                    logStopTelemetry(record, reason, now)
+                }
                 records[sessionId] = record.copy(
                     state = "stopped", nextPingAt = 0L, detail = reason,
                     priorDetail = keepalivePriorDetail(record, reason, now),
@@ -1038,11 +1109,7 @@ class CacheKeepaliveManager(
         if (record == null) return "keepaliveState=none;keepaliveChats=$active;keepaliveCoveredNow=$active"
         val now = System.currentTimeMillis()
         fun ageMin(at: Long): Int = if (at > 0) ((now - at).coerceAtLeast(0L) / 60_000L).toInt() else -1
-        fun camel(text: String): String = text.lowercase()
-            .replace(Regex("[^a-z0-9]+"), " ").trim().split(" ")
-            .filter { it.isNotBlank() }
-            .mapIndexed { index, word -> if (index == 0) word else word.replaceFirstChar { it.uppercase() } }
-            .joinToString("").take(48).ifBlank { "none" }
+        fun camel(text: String): String = keepaliveStopReasonToken(text)
         val stop = if (record.state == "scheduled" || record.state == "pinging") "none"
         else camel(record.detail)
         return listOf(
@@ -1183,7 +1250,7 @@ class CacheKeepaliveManager(
         val records = loadRecords()
         val now = System.currentTimeMillis()
         val prior = records[sessionId]
-        records[sessionId] = (prior ?: KeepaliveRecord(sessionId = sessionId)).copy(
+        val updated = (prior ?: KeepaliveRecord(sessionId = sessionId)).copy(
             state = "stopped",
             model = config.model,
             providerId = config.id,
@@ -1198,8 +1265,11 @@ class CacheKeepaliveManager(
             stoppedAt = if (prior?.state == "stopped" && prior.stoppedAt > 0) {
                 prior.stoppedAt
             } else now,
+            appVersionCode = CachePrefixLogger.currentAppVersionCode(),
         )
+        records[sessionId] = updated
         saveRecords(records)
+        logStopTelemetry(prior ?: updated, reason, now)
         promoteQueued()
     }
 
@@ -1218,12 +1288,15 @@ class CacheKeepaliveManager(
             else records.values.firstOrNull { it.generation == generation }) ?: return
         if (record.generation != generation) return
         if (record.state != "scheduled" && record.state != "pinging") return
+        val now = System.currentTimeMillis()
+        val reason = "keepalive worker failed before pinging: $failure"
         records[record.sessionId] = record.copy(
             state = "stopped", nextPingAt = 0L,
-            detail = "keepalive worker failed before pinging: $failure",
-            stoppedAt = System.currentTimeMillis(),
+            detail = reason,
+            stoppedAt = now,
         )
         saveRecords(records)
+        logStopTelemetry(record, reason, now)
         promoteQueued()
     }
 
@@ -1335,6 +1408,7 @@ class CacheKeepaliveManager(
             nextPingAt = now + TimeUnit.MINUTES.toMillis(interval.toLong()),
             detail = "waiting for idle interval",
             currentIntervalMinutes = interval,
+            appVersionCode = CachePrefixLogger.currentAppVersionCode(),
         )
         val records = loadRecords()
         records[sessionId] = record
@@ -1805,7 +1879,10 @@ class CacheKeepaliveManager(
                         cachedTokens = observed.cachedInputTokens,
                         outputTokens = observed.outputTokens,
                         intervalMin = nextInterval,
-                        appVersionChanged = false,
+                        appVersionChanged = appVersionChanged(record),
+                        hitPercent = hit,
+                        costUsd = cost,
+                        stopReason = stopDetail ?: "none",
                     ),
             )
         }
@@ -1836,6 +1913,7 @@ class CacheKeepaliveManager(
                 } else now,
             )
             saveRecords(records)
+            logStopTelemetry(record, reason, now)
         }
         promoteQueued()
     }
