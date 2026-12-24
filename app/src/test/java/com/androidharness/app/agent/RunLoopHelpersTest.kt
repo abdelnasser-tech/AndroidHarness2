@@ -139,9 +139,9 @@ class RunLoopHelpersTest {
         )) {
             assertEquals(call, 1, engine.split(call).size - 1)
         }
-        // Five pending-prefix records per round path: initial, post-fold,
-        // image-count retry, vision fallback, cold-head schema adoption.
-        assertEquals(5, engine.split("RunLoopHelpers.pendingPrefix(").size - 1)
+        // Four pending-prefix records per round path: initial, post-fold,
+        // image-count retry, vision fallback. No cold-adoption record.
+        assertEquals(4, engine.split("RunLoopHelpers.pendingPrefix(").size - 1)
         assertFalse(engine.contains("CachePrefixLogger.prepare("))
         // Identity formula and evaluation order moved verbatim.
         assertTrue(helpers.contains(
