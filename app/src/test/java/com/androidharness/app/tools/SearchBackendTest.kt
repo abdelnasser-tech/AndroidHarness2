@@ -94,6 +94,22 @@ class SearchBackendTest {
     }
 
     @Test
+    fun `named keyless engine is a preference not a sole source`() {
+        val backend = KeylessSearchBackend()
+        // google often parses to zero results (JS/consent wall); naming it
+        // must not fail the whole search while other engines can answer.
+        assertEquals(
+            listOf("google", "duckduckgo", "bing", "brave"),
+            backend.engineChain(" Google "),
+        )
+        assertEquals(
+            listOf("duckduckgo", "bing", "brave", "google"),
+            backend.engineChain("auto"),
+        )
+        assertEquals(backend.engineChain("auto"), backend.engineChain("???"))
+    }
+
+    @Test
     fun `brave parser ignores footer security links and returns empty on no results`() {
         val noResultsHtml = """
             <html>

@@ -314,8 +314,7 @@ class WebSearchTool(
         } catch (e: ToolFailure) {
             return ToolResult(
                 false,
-                notes.toString() + e.message +
-                    " You can also use web_fetch with a known URL.",
+                notes.toString() + e.message,
             )
         } catch (e: Exception) {
             return ToolResult(false, notes.toString() + "Search failed: ${e.message}")
