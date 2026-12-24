@@ -90,14 +90,14 @@ class FinalGuardsEventSequenceTest {
             values[key] as? Boolean ?: defValue
         override fun contains(key: String?): Boolean = values.containsKey(key)
         override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
-            override fun putString(key: String?, value: String?) = apply { values[key] = value }
-            override fun putStringSet(key: String?, valuesSet: MutableSet<String>?) =
+            override fun putString(key: String, value: String?) = apply { values[key] = value }
+            override fun putStringSet(key: String, valuesSet: MutableSet<String>?) =
                 apply { values[key] = valuesSet }
-            override fun putInt(key: String?, value: Int) = apply { values[key] = value }
-            override fun putLong(key: String?, value: Long) = apply { values[key] = value }
-            override fun putFloat(key: String?, value: Float) = apply { values[key] = value }
-            override fun putBoolean(key: String?, value: Boolean) = apply { values[key] = value }
-            override fun remove(key: String?) = apply { values.remove(key) }
+            override fun putInt(key: String, value: Int) = apply { values[key] = value }
+            override fun putLong(key: String, value: Long) = apply { values[key] = value }
+            override fun putFloat(key: String, value: Float) = apply { values[key] = value }
+            override fun putBoolean(key: String, value: Boolean) = apply { values[key] = value }
+            override fun remove(key: String) = apply { values.remove(key) }
             override fun clear() = apply { values.clear() }
             override fun commit(): Boolean = true
             override fun apply() = Unit
@@ -118,8 +118,8 @@ class FinalGuardsEventSequenceTest {
         override fun getDataDir(): File = root
         override fun getExternalFilesDir(type: String?): File = File(root, "external").apply { mkdirs() }
         override fun getPackageName(): String = "com.androidharness.app2"
-        override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs
-        override fun checkPermission(permission: String?, pid: Int, uid: Int): Int =
+        override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = prefs
+        override fun checkPermission(permission: String, pid: Int, uid: Int): Int =
             PackageManager.PERMISSION_DENIED
     }
 

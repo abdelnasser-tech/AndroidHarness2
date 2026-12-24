@@ -51,7 +51,6 @@ class SpeechRecognizersTest {
     }
 
     @Test
-    @Test
     fun `a saved system choice matches by component despite carrying no facts`() {
         // The saved setting unflattens to package+class only; equality against the installed
         // system service (systemApp, signer digests) never matched, so a saved OEM recognizer
