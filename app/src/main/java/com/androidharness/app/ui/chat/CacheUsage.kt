@@ -985,6 +985,39 @@ internal fun hasNoCacheSupport(row: UsageEventEntity): Boolean =
         (row.model.contains("nemotron", ignoreCase = true) ||
             row.providerName.contains("nvidia", ignoreCase = true))
 
+/**
+ * Normal append/tool history at a 90%+ hit is healthy, however deep
+ * the finalized message sits: on device msg[223] with count 238->241
+ * at 97.72% headlined as a problem. Only a low hit, a shrinking
+ * count, an early divergence, or a system/tools/routing change
+ * beside it makes history a problem.
+ */
+private fun healthyAppendHistory(
+    component: String,
+    components: List<String>,
+    row: UsageEventEntity,
+    highHit: Boolean,
+): Boolean {
+    if (!highHit) return false
+    if (components.any { it == "system" || it.startsWith("system[") ||
+            it.startsWith("systemCount(") || it == "tools" ||
+            it.startsWith("tools[") || it == "params" || it == "key" ||
+            it == "strip" }) return false
+    val counts = components.firstNotNullOfOrNull {
+        Regex("""msgCount\((\d+)->(\d+)\)""").matchEntire(it)
+    } ?: return component.startsWith("msgCount")
+    val from = counts.groupValues[1].toInt()
+    val to = counts.groupValues[2].toInt()
+    if (to <= from) return false
+    val index = components.firstNotNullOfOrNull {
+        Regex("""msg\[(\d+)]\([A-Z]+\)""").matchEntire(it)
+            ?.groupValues?.get(1)?.toIntOrNull()
+    } ?: return true
+    // Early divergence rewrites most of the prefix even at a high
+    // hit on a short request; deep history finalization does not.
+    return index >= 16
+}
+
 internal fun cacheProblemKinds(
     row: UsageEventEntity,
     previousMainCached: Long? = null,
@@ -1119,7 +1152,8 @@ internal fun cacheProblemKinds(
                 // problems; the row detail still names them. Deep,
                 // shrinking, or low-hit history changes still flag.
                 if (!foldExplainsHistory(component, components) &&
-                    tailAdjacentHistory(components, row) == null) kinds += "history"
+                    tailAdjacentHistory(components, row) == null &&
+                    !healthyAppendHistory(component, components, row, highHit)) kinds += "history"
             // Unknown component: name it as unknown, never invent a
             // history change. responsesDedupe is a known no-op repair.
             component.startsWith("responsesDedupe") -> Unit

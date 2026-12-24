@@ -32,6 +32,21 @@ class CacheUsageTest {
         assertTrue(cacheProblemKinds(meta[0]).isNotEmpty())
     }
 
+    @Test fun `healthy append history at high hit is not a problem`() {
+        val healthy = row(100_000, 97_720, model = "muse-ember-1.1")
+            .copy(firstDiff = "msg[223](TOOL)+msgCount(238->241)")
+        assertTrue(cacheProblemKinds(healthy).isEmpty())
+        val low = row(100_000, 50_000, model = "muse-ember-1.1")
+            .copy(firstDiff = "msg[223](TOOL)+msgCount(238->241)")
+        assertTrue("history" in cacheProblemKinds(low))
+        val early = row(100_000, 97_720, model = "muse-ember-1.1")
+            .copy(firstDiff = "msg[2](TOOL)+msgCount(238->241)")
+        assertTrue("history" in cacheProblemKinds(early))
+        val system = row(100_000, 97_720, model = "muse-ember-1.1")
+            .copy(firstDiff = "system[0]+msg[223](TOOL)+msgCount(238->241)")
+        assertTrue(cacheProblemKinds(system).isNotEmpty())
+    }
+
     @Test fun `near full and tiny cache hits are never rounded to complete hit or miss`() {
         assertEquals("Cache hit · 99.94%", cacheUsageSummary(listOf(row(125260, 125184))).label)
         assertEquals("Cache hit · 99.99%", cacheUsageSummary(listOf(row(1000000, 999999))).label)
