@@ -72,6 +72,9 @@ class ToolSchemaSnapshotStore(
     init {
         require(maxSessions > 0 && maxTools > 0)
         require(maxFileBytes > 0 && maxTotalBytes > 0)
+        // One file larger than the total cap would make pruneDisk
+        // evict every other session trying to fit it.
+        require(maxFileBytes <= maxTotalBytes)
     }
 
     data class State(
@@ -134,11 +137,31 @@ class ToolSchemaSnapshotStore(
     // oversized. A failed persist stays dirty and retries on the next
     // identical resolve instead of being forgotten once memory matches.
     private val lastPersisted = HashMap<String, String>()
-    private val oversizedKnown = HashSet<String>()
+    // Bounded set of checksums known oversized; unbounded growth
+    // would leak one entry per distinct oversized snapshot forever.
+    private val oversizedKnown = LinkedHashSet<String>()
     private val resolvedKeys = HashSet<String>()
-    private val memory = object : LinkedHashMap<String, State>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, State>) =
-            size > maxSessions
+    // Chat and code are separate keys, so the session bound is
+    // maxSessions * 2 entries, not maxSessions.
+    private val memory = LinkedHashMap<String, State>(16, 0.75f, true)
+
+    /**
+     * Insert and evict least-recently-used entries past the bound.
+     * Eviction must also drop the key's persisted/resolved bookkeeping:
+     * a stale lastPersisted checksum would make a later rebuild of the
+     * same state look already-saved and skip the disk write, and a
+     * stale resolvedKeys entry would let persistedAttached serve an
+     * unknown-format state that is no longer in memory. Caller holds
+     * [lock].
+     */
+    private fun putMemory(key: String, state: State) {
+        memory[key] = state
+        while (memory.size > maxSessions * 2) {
+            val eldest = memory.keys.firstOrNull { it != key } ?: break
+            memory.remove(eldest)
+            lastPersisted.remove(eldest)
+            resolvedKeys.remove(eldest)
+        }
     }
 
     /**
@@ -156,7 +179,8 @@ class ToolSchemaSnapshotStore(
         deferEnabled: Boolean,
         catalogComplete: Boolean = true,
     ): Result = withContext(Dispatchers.IO) {
-        synchronized(lock) {
+        var persistFailure: String? = null
+        val outcome = synchronized(lock) {
             val key = memoryKey(sessionId, chat)
             val load = if (key in memory) LoadOutcome(null, "memory")
                 else loadDiskOutcome(sessionId, chat)
@@ -176,8 +200,8 @@ class ToolSchemaSnapshotStore(
                             attached = tools, knownDeferred = emptyList())
                     }
             } else null
-            val existing = memory[key] ?: fromDisk?.also { memory[key] = it }
-                ?: fallback?.also { memory[key] = it }
+            val existing = memory[key] ?: fromDisk?.also { putMemory(key, it) }
+                ?: fallback?.also { putMemory(key, it) }
             // Only a state actually read from disk counts as persisted.
             // A memory state whose persist failed must stay dirty so an
             // identical resolve retries instead of marking it saved.
@@ -197,12 +221,17 @@ class ToolSchemaSnapshotStore(
                 else -> "memory"
             }
             val merged = merge(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools, catalogComplete)
-            memory[key] = merged
+            putMemory(key, merged)
             resolvedKeys += key
-            val suffix = persistMerged(sessionId, chat, key, merged)
+            val persist = persistMerged(sessionId, chat, key, merged)
+            persistFailure = persist.failure
             result(merged, candidates, deferEnabled, searchLoaded, catalogComplete,
-                freezeSource = freezeBase + suffix)
+                freezeSource = freezeBase + persist.suffix)
         }
+        // External callback never runs under the store lock: a slow or
+        // re-entering listener would wedge every other session.
+        persistFailure?.let { runCatching { onPersistFailure(it) } }
+        outcome
     }
 
 
@@ -222,10 +251,11 @@ class ToolSchemaSnapshotStore(
         deferEnabled: Boolean,
         catalogComplete: Boolean = true,
     ): Result = withContext(Dispatchers.IO) {
-        synchronized(lock) {
+        var persistFailure: String? = null
+        val outcome = synchronized(lock) {
             val key = memoryKey(sessionId, chat)
             val fromDisk = if (key in memory) null else loadDisk(sessionId, chat)
-            val existing = memory[key] ?: fromDisk?.also { memory[key] = it }
+            val existing = memory[key] ?: fromDisk?.also { putMemory(key, it) }
             if (fromDisk != null && fromDisk.persistable && key !in lastPersisted) {
                 lastPersisted[key] = checksum(fromDisk)
             }
@@ -234,12 +264,15 @@ class ToolSchemaSnapshotStore(
             } else {
                 mergeFold(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools)
             }
-            memory[key] = merged
+            putMemory(key, merged)
             resolvedKeys += key
-            val suffix = persistMerged(sessionId, chat, key, merged)
+            val persist = persistMerged(sessionId, chat, key, merged)
+            persistFailure = persist.failure
             result(merged, candidates, deferEnabled, searchLoaded, catalogComplete,
-                freezeSource = (if (catalogComplete) "fold" else "foldIncompleteCatalog") + suffix)
+                freezeSource = (if (catalogComplete) "fold" else "foldIncompleteCatalog") + persist.suffix)
         }
+        persistFailure?.let { runCatching { onPersistFailure(it) } }
+        outcome
     }
 
     internal enum class PersistOutcome { PERSISTED, OVERSIZED, FAILED }
@@ -251,22 +284,28 @@ class ToolSchemaSnapshotStore(
      * a snapshot that will not survive process death, or empty.
      * Caller holds [lock].
      */
-    private fun persistMerged(sessionId: String, chat: Boolean, key: String, merged: State): String {
-        if (!merged.persistable) return "MemoryOnly"
-        if (dir == null) return "MemoryOnly"
+    private data class PersistResult(val suffix: String, val failure: String? = null)
+
+    private fun persistMerged(sessionId: String, chat: Boolean, key: String, merged: State): PersistResult {
+        if (!merged.persistable) return PersistResult("MemoryOnly")
+        if (dir == null) return PersistResult("MemoryOnly")
         val sum = checksum(merged)
-        if (sum in oversizedKnown) return "PersistOversized"
-        if (sum == lastPersisted[key]) return ""
+        if (sum in oversizedKnown) return PersistResult("PersistOversized")
+        if (sum == lastPersisted[key]) return PersistResult("")
         return when (persist(sessionId, merged)) {
-            PersistOutcome.PERSISTED -> { lastPersisted[key] = sum; "" }
-            PersistOutcome.OVERSIZED -> { oversizedKnown += sum; "PersistOversized" }
-            PersistOutcome.FAILED -> {
-                onPersistFailure(
-                    "tool snapshot persist failed session=" +
-                        FrozenSystemCache.sha256(sessionId).take(8) +
-                        " chat=" + chat)
-                "PersistFailed"
+            PersistOutcome.PERSISTED -> { lastPersisted[key] = sum; PersistResult("") }
+            PersistOutcome.OVERSIZED -> {
+                oversizedKnown += sum
+                while (oversizedKnown.size > maxSessions * 2) {
+                    oversizedKnown.remove(oversizedKnown.first())
+                }
+                PersistResult("PersistOversized")
             }
+            PersistOutcome.FAILED -> PersistResult(
+                "PersistFailed",
+                "tool snapshot persist failed session=" +
+                    FrozenSystemCache.sha256(sessionId).take(8) +
+                    " chat=" + chat)
         }
     }
 
@@ -281,7 +320,11 @@ class ToolSchemaSnapshotStore(
         withContext(Dispatchers.IO) {
             synchronized(lock) {
                 val key = memoryKey(sessionId, chat)
-                val state = memory[key] ?: loadDisk(sessionId, chat)?.also { memory[key] = it }
+                val fromDisk = if (key in memory) null else loadDisk(sessionId, chat)
+                if (fromDisk != null && fromDisk.persistable && key !in lastPersisted) {
+                    lastPersisted[key] = checksum(fromDisk)
+                }
+                val state = memory[key] ?: fromDisk?.also { putMemory(key, it) }
                 // Unknown-format state is usable for reconstruction only
                 // after a resolve populated exact attached schemas in
                 // memory; before that nothing exact is known.
@@ -314,27 +357,38 @@ class ToolSchemaSnapshotStore(
     suspend fun copySession(fromId: String, toId: String): Boolean = withContext(Dispatchers.IO) {
         synchronized(lock) {
             var copied = false
+            var allPersisted = true
             for (chat in listOf(true, false)) {
                 val fromKey = memoryKey(fromId, chat)
                 val toKey = memoryKey(toId, chat)
                 if (toKey in memory) continue
-                val state = memory[fromKey] ?: loadDisk(fromId, chat)?.also { memory[fromKey] = it }
+                // Never overwrites means disk too: after a restart the
+                // target may exist only as a file, and clobbering it
+                // would rewrite that session's frozen prefix.
+                if (dir != null && fileFor(dir, toId, chat).isFile) continue
+                val state = memory[fromKey] ?: loadDisk(fromId, chat)?.also { putMemory(fromKey, it) }
                     ?: continue
-                memory[toKey] = state
+                putMemory(toKey, state)
                 if (fromKey in resolvedKeys) resolvedKeys += toKey
                 if (state.persistable && dir != null) {
                     if (persist(toId, state) == PersistOutcome.PERSISTED) {
                         lastPersisted[toKey] = checksum(state)
+                    } else {
+                        // Memory copy still serves this process and a
+                        // later resolve retries (lastPersisted unset),
+                        // but the caller must not hear full success.
+                        allPersisted = false
                     }
                 }
                 copied = true
             }
-            copied
+            copied && allPersisted
         }
     }
 
-    internal fun diskFileCount(): Int =
+    internal fun diskFileCount(): Int = synchronized(lock) {
         dir?.listFiles()?.count { it.isFile && FILE_NAME.matches(it.name) } ?: 0
+    }
 
     private fun memoryKey(sessionId: String, chat: Boolean): String =
         FrozenSystemCache.sha256(sessionId) + if (chat) "|chat" else "|code"
@@ -515,12 +569,19 @@ class ToolSchemaSnapshotStore(
                     out.flush()
                     out.fd.sync()
                 }
+                // Never delete the existing valid snapshot to make
+                // room: if the replace fails, the old frozen list
+                // must survive. Files.move with REPLACE_EXISTING is
+                // an atomic rename on the same filesystem.
                 if (!tmp.renameTo(target)) {
-                    target.delete()
-                    check(tmp.renameTo(target)) { "tool snapshot rename failed" }
+                    java.nio.file.Files.move(
+                        tmp.toPath(), target.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING)
                 }
-                target.setLastModified(System.currentTimeMillis())
                 renamed = true
+                // Timestamp is LRU bookkeeping only; its failure must
+                // not report a successful replace as FAILED.
+                runCatching { target.setLastModified(System.currentTimeMillis()) }
                 runCatching { pruneDisk(root, keep = target) }
             } finally {
                 tmp.delete()
@@ -531,19 +592,31 @@ class ToolSchemaSnapshotStore(
 
     /** Bounded eviction. Caller holds [lock]. [keep] is never evicted. */
     private fun pruneDisk(root: File, keep: File) {
-        root.listFiles()?.filter { it.name.contains(".tmp-") }?.forEach { it.delete() }
+        // Only sweep stale temp files: a fresh .tmp- may be another
+        // instance's in-flight write (the lock is per-instance), and
+        // deleting it before its rename loses that snapshot.
+        val staleBefore = System.currentTimeMillis() - TMP_STALE_MS
+        root.listFiles()
+            ?.filter { it.name.contains(".tmp-") && it.lastModified() < staleBefore }
+            ?.forEach { it.delete() }
         // Preserved corrupt snapshots are bounded like live ones.
+        // Chat+code are separate files, so the file bound is
+        // maxSessions * 2, matching the memory bound.
         val corrupt = root.listFiles()
             ?.filter { it.isFile && it.name.endsWith(".json.corrupt") }
-            ?.sortedBy { it.lastModified() }.orEmpty()
-        corrupt.dropLast(maxSessions).forEach { it.delete() }
+            ?.sortedWith(compareBy({ it.lastModified() }, { it.name })).orEmpty()
+        corrupt.dropLast(maxSessions * 2).forEach { it.delete() }
+        // A victim that cannot be deleted (read-only FS, locked file)
+        // must not spin this loop forever under the store lock.
+        val failed = HashSet<File>()
         while (true) {
             val files = root.listFiles()
                 ?.filter { it.isFile && FILE_NAME.matches(it.name) }
                 .orEmpty()
-            if (files.size <= maxSessions && files.sumOf { it.length() } <= maxTotalBytes) return
-            val victim = files.filter { it != keep }.minByOrNull { it.lastModified() } ?: return
-            victim.delete()
+            if (files.size <= maxSessions * 2 && files.sumOf { it.length() } <= maxTotalBytes) return
+            val victim = files.filter { it != keep && it !in failed }
+                .minWithOrNull(compareBy({ it.lastModified() }, { it.name })) ?: return
+            if (!victim.delete()) failed += victim
         }
     }
 
@@ -561,9 +634,12 @@ class ToolSchemaSnapshotStore(
             add(buildJsonObject {
                 put("name", schema.name)
                 put("description", schema.description)
-                // Raw JSON text, so parameter key order and number literals
-                // round-trip exactly as they went on the wire.
-                put("parameters", schema.parametersJson.toString())
+                // Native object (format v2): v1 stored the parameters
+                // as a quoted JSON string, escaping every quote and
+                // inflating large snapshots toward the file cap.
+                // Key order and number literals round-trip through
+                // JsonObject exactly as they went on the wire.
+                put("parameters", schema.parametersJson)
             })
         }
     }
@@ -571,8 +647,8 @@ class ToolSchemaSnapshotStore(
     private fun decode(text: String, chat: Boolean): State? {
         val root = Json.parseToJsonElement(text).jsonObject
         val version = root["version"]?.jsonPrimitive?.intOrNull ?: return null
-        if (version < 1) return null // corrupt, rebuild and persist v1
-        if (version != FORMAT_VERSION) {
+        if (version < 1) return null // corrupt, rebuild and persist current
+        if (version > FORMAT_VERSION) {
             // A newer app wrote this. Never overwrite it from an older
             // build; serve a memory-only snapshot for this process.
             return State(chat, deferralActive = false, attached = emptyList(),
@@ -587,7 +663,7 @@ class ToolSchemaSnapshotStore(
             knownDeferred = decodeSchemas(root["knownDeferred"] as? JsonArray ?: return null)
                 ?: return null,
         )
-        if (root["checksum"]?.jsonPrimitive?.contentOrNull != checksum(state)) return null
+        if (root["checksum"]?.jsonPrimitive?.contentOrNull != checksum(state, version)) return null
         val names = state.attached.map { it.name }
         if (names.size != names.toSet().size) return null
         val deferredNames = state.knownDeferred.map { it.name }
@@ -601,16 +677,23 @@ class ToolSchemaSnapshotStore(
             val obj = element as? JsonObject ?: return null
             val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return null
             val description = obj["description"]?.jsonPrimitive?.contentOrNull ?: return null
-            val parameters = obj["parameters"]?.jsonPrimitive?.contentOrNull ?: return null
-            val parametersJson = Json.parseToJsonElement(parameters) as? JsonObject ?: return null
+            // v2 native object; v1 quoted JSON string still loads, so
+            // snapshots written by older builds survive the update.
+            val parametersJson = when (val element = obj["parameters"]) {
+                is JsonObject -> element
+                else -> {
+                    val parameters = element?.jsonPrimitive?.contentOrNull ?: return null
+                    Json.parseToJsonElement(parameters) as? JsonObject ?: return null
+                }
+            }
             schemas += ToolSchema(name, description, parametersJson)
         }
         return schemas
     }
 
-    private fun checksum(state: State): String {
+    private fun checksum(state: State, version: Int = FORMAT_VERSION): String {
         val fields = ArrayList<String>()
-        fields += FORMAT_VERSION.toString()
+        fields += version.toString()
         fields += state.chat.toString()
         fields += state.deferralActive.toString()
         fields += state.attached.size.toString()
@@ -621,7 +704,11 @@ class ToolSchemaSnapshotStore(
     }
 
     companion object {
-        const val FORMAT_VERSION = 1
+        // v2: native parameters object. v1 (quoted string) still
+        // decodes; older builds read v2 as unknown-version pending
+        // and preserve the file instead of rebuilding.
+        const val FORMAT_VERSION = 2
+        private const val TMP_STALE_MS = 60_000L
 
         /** Recall tools a direct call may run without a prior tool_search load. */
         private val DIRECT_CALL_RECALL = setOf("search_chats", "recent_chats", "read_chat_snippet")
@@ -710,16 +797,18 @@ class ToolSchemaSnapshotStore(
             val knownNames = knownDeferred.mapTo(HashSet()) { it.name }
             var active = existing.deferralActive
 
-            fun distinctCount(): Int = (attachedNames + knownNames).size
+            var distinctCount = (attachedNames + knownNames).size
             fun appendAttached(schema: ToolSchema) {
                 if (schema.name in attachedNames) return
-                if (schema.name !in knownNames && distinctCount() >= maxTools) return
+                if (schema.name !in knownNames && distinctCount >= maxTools) return
+                if (schema.name !in knownNames) distinctCount++
                 attached += schema
                 attachedNames += schema.name
             }
             fun appendKnown(schema: ToolSchema) {
                 if (schema.name in knownNames) return
-                if (schema.name !in attachedNames && distinctCount() >= maxTools) return
+                if (schema.name !in attachedNames && distinctCount >= maxTools) return
+                if (schema.name !in attachedNames) distinctCount++
                 knownDeferred += schema
                 knownNames += schema.name
             }
@@ -814,14 +903,19 @@ class ToolSchemaSnapshotStore(
             val known = rebuilt.knownDeferred.toMutableList()
             val knownNames = known.mapTo(HashSet()) { it.name }
             // Preserve gated stubs for loaded tools that are gone now.
+            // Attached first: when a name sits in both lists, the
+            // attached schema is the one that was in the prefix head.
             val searchLoaded = searchLoadedRaw.toSet()
-            for (schema in existing.knownDeferred + existing.attached) {
+            val loaded = loadedRaw.toSet()
+            var distinctCount = (attachedNames + knownNames).size
+            for (schema in existing.attached + existing.knownDeferred) {
                 if (schema.name in attachedNames || schema.name in knownNames) continue
                 if (schema.name in candidateByName) continue
-                if (schema.name !in searchLoaded && schema.name !in loadedRaw) continue
-                if ((attachedNames + knownNames).size >= maxTools) break
+                if (schema.name !in searchLoaded && schema.name !in loaded) continue
+                if (distinctCount >= maxTools) break
                 known += schema
                 knownNames += schema.name
+                distinctCount++
             }
             // Explicit fold adoption clears the unknown-version pending
             // state (persistable stays false: the newer-format file is
@@ -876,11 +970,28 @@ class ToolSchemaSnapshotStore(
                 missingLoaded.forEach { name -> knownDeferred += stubSchema(name) }
             }
 
-            val attachedCapped = attached.distinctBy { it.name }.take(maxTools)
-            val distinct = attachedCapped.mapTo(HashSet()) { it.name }
-            val knownCapped = knownDeferred.distinctBy { it.name }.filter { schema ->
-                schema.name in distinct || (distinct.size < maxTools).also { if (it) distinct += schema.name }
+            // Cap must never drop tool_search while deferral claims
+            // active, nor the missing-loaded stubs: they are reserved
+            // first and displace the tail instead. Displaced tools
+            // rejoin via the deferred index on the next merge, gated
+            // and loadable. Output order stays the original order.
+            val distinctAttached = attached.distinctBy { it.name }
+            val distinctKnown = knownDeferred.distinctBy { it.name }
+            val reserved = HashSet<String>()
+            if (distinctAttached.any { it.name == ToolSearchTool.NAME }) {
+                reserved += ToolSearchTool.NAME
             }
+            reserved += missingLoaded
+            val kept = HashSet<String>()
+            for (schema in distinctAttached + distinctKnown) {
+                if (schema.name in reserved && kept.size < maxTools) kept += schema.name
+            }
+            for (schema in distinctAttached + distinctKnown) {
+                if (kept.size >= maxTools) break
+                kept += schema.name
+            }
+            val attachedCapped = distinctAttached.filter { it.name in kept }
+            val knownCapped = distinctKnown.filter { it.name in kept }
             return State(
                 chat = chat,
                 deferralActive = active,
