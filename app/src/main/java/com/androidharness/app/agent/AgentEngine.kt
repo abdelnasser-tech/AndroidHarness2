@@ -18,7 +18,6 @@ import com.androidharness.app.tools.ToolRegistry
 import com.androidharness.app.tools.ToolResult
 import com.androidharness.app.tools.WorkspaceToolRouting
 import com.androidharness.app.workspace.ChatWorkspaceFs
-import com.androidharness.app.workspace.UnboundedFileFs
 import com.androidharness.app.workspace.WorkspaceFs
 import com.androidharness.app.workspace.workspacePaths
 import kotlinx.coroutines.CancellationException
@@ -488,17 +487,14 @@ class AgentEngine(
             // and still leave the chat to compact. With summaries
             // off, an estimate past the hard ceiling relieves oldest
             // images enough to fit, one batch.
-            val relieveImages = if (summary.validated().enabled) 0 else {
-                val estimate = AutoCompaction.estimateBeforeHygiene(
+            val relieveImages = RunLoopHelpers.relieveImages(
+                summary.validated().enabled,
+                estimate = { AutoCompaction.estimateBeforeHygiene(
                     working, systemPrompt.length.toLong(),
                     learnedRatios[TextFileWrites.modelKey(config.id, config.model)],
-                    estimateAnchor, TextFileWrites.modelKey(config.id, config.model))
-                val ceiling = ChatContextPolicy.compactAt(
-                    budget.limit, requestOptions.maxOutputTokens)
-                if (estimate <= ceiling) 0
-                else (estimate - ceiling + IMAGE_ESTIMATE_TOKENS - 1) /
-                    IMAGE_ESTIMATE_TOKENS
-            }
+                    estimateAnchor, TextFileWrites.modelKey(config.id, config.model)) },
+                ceiling = { ChatContextPolicy.compactAt(
+                    budget.limit, requestOptions.maxOutputTokens) })
             val hygieneLabel = applyRoundHygiene(working, deferHygiene, maxContextTokens,
                 iterations, sessionId, config, budget.limit, relieveImages)
             // Read once per round, so a mid-run mode switch applies here;
@@ -520,12 +516,7 @@ class AgentEngine(
             // reaches the model via harness-context/tail appends.
             // Open path resolution only exists on real-filesystem workspaces;
             // SAF has no shell root and stays inside its picked tree.
-            val execWorkspace =
-                if (sandboxOff && !workspace.isSaf && workspace.shellRoot != null) {
-                    UnboundedFileFs(workspace.shellRoot!!)
-                } else {
-                    workspace
-                }
+            val execWorkspace = RunLoopHelpers.execWorkspace(sandboxOff, workspace)
 
             // replySettings equals nextReplySettings here: the check above copied it over when they differed.
             val round = roundRequest(runRegistry, conversation, visionAvailable, runContext, projectConfig, effectiveMode,
@@ -537,14 +528,8 @@ class AgentEngine(
             // and mode switches; forbidden calls are gated at execution
             // instead of removing schemas and breaking the prefix.
             var tools = round.tools
-            var blockedTools = round.blockedTools + buildMap {
-                if (loopBlockTodo) put("todo_write",
-                    "Loop guard: todo_write is blocked this round. Do substantive work or answer instead of updating the task list.")
-                if (!visionAvailable) {
-                    put("view_chat_image", "Image input is unavailable this turn; you cannot inspect images.")
-                    put("zoom_chat_image", "Image input is unavailable this turn; you cannot zoom images.")
-                }
-            }
+            var blockedTools = RunLoopHelpers.roundBlockedTools(
+                round.blockedTools, loopBlockTodo, visionAvailable)
             val requestSystemPrompt = round.systemPrompt
             val bufferKey = round.bufferKey
             val textWrites = round.textWrites
@@ -569,12 +554,9 @@ class AgentEngine(
             fun providerMessages(): List<ChatMessage> =
                 providerMessages(working, worldBookPlan.ephemeral, volatileTailMessage, history.size)
             var workingForProvider: List<ChatMessage> = providerMessages()
-            var pendingPrefix = CachePrefixLogger.prepare(sessionId, requestSystemPrompt, tools, workingForProvider,
-                identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
-                changeLabel = hygieneLabel,
-                hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
-                    config, requestOptions, requestSystemPrompt, tools),
-                identityInputs = requestIdentity(sessionId, config, requestOptions))
+            var pendingPrefix = RunLoopHelpers.pendingPrefix(sessionId, requestSystemPrompt, tools,
+                workingForProvider, config, requestOptions, hygieneLabel) {
+                requestIdentity(sessionId, config, requestOptions) }
             val prefixDiff = pendingPrefix.label
             runContext.stopRequested.get()?.let { reason ->
                 emit(AgentEvent.Notice("A plugin hook stopped the run: $reason"))
@@ -634,15 +616,11 @@ class AgentEngine(
                 toolFreezeSources[sessionId] = adopted.freezeSource
             }
             if (compactionStep.compacted) {
-                pendingPrefix = CachePrefixLogger.prepare(sessionId, requestSystemPrompt, tools,
-                    workingForProvider,
-                    identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
-                    changeLabel = listOfNotNull(
-                        "compaction", compactionStep.imageEvictionLabel)
-                        .joinToString("+"),
-                    hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
-                        config, requestOptions, requestSystemPrompt, tools),
-                    identityInputs = requestIdentity(sessionId, config, requestOptions))
+                pendingPrefix = RunLoopHelpers.pendingPrefix(sessionId, requestSystemPrompt, tools,
+                    workingForProvider, config, requestOptions,
+                    listOfNotNull("compaction", compactionStep.imageEvictionLabel)
+                        .joinToString("+")) {
+                    requestIdentity(sessionId, config, requestOptions) }
             }
             budget.settle()
 
@@ -858,10 +836,9 @@ class AgentEngine(
             val managedFallback = kotlin.coroutines.coroutineContext[com.androidharness.app.llm.FallbackRun]?.policy()?.enabled == true
             // The router guards each attempt with the user's window (10 min for local
             // models), so the outer guard waits a little longer than either.
-            val userStall = StreamRetrier.stallTimeoutMs(replySettings.streamStallTimeoutSeconds)
-            val stallWindow: Long = if (managedFallback) maxOf(userStall, 600_000) + 10_000
-                else if (localChat) maxOf(userStall, 600_000) else userStall
-            val firstOutputWindow = StreamRetrier.firstOutputWindow(stallWindow, requestOptions, config)
+            val (userStall, stallWindow, firstOutputWindow) = RunLoopHelpers.stallWindows(
+                replySettings.streamStallTimeoutSeconds, managedFallback, localChat,
+                requestOptions, config)
 
             // One request with its retries; the image fallback below sends it again.
             suspend fun requestRound(allowRetries: Boolean): String? {
@@ -991,8 +968,7 @@ class AgentEngine(
                 // it leaves headroom for appends. Without one, a cap
                 // one below the present count lands near half present.
                 val statedCap = imageCountCap(failure)
-                val hardMax = minOf(present - 1, statedCap ?: (present - 1))
-                    .coerceAtLeast(1)
+                val hardMax = RunLoopHelpers.imageCountHardMax(present, statedCap)
                 val shrunk = ContextHygiene.shrinkToolResults(working,
                     maxChars = Int.MAX_VALUE,
                     contextTokens = maxContextTokens,
@@ -1008,13 +984,9 @@ class AgentEngine(
                 working.clear()
                 working.addAll(shrunk)
                 workingForProvider = providerMessages()
-                pendingPrefix = CachePrefixLogger.prepare(sessionId, requestSystemPrompt, tools,
-                    providerMessages(),
-                    identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
-                    changeLabel = "imageEvicted",
-                    hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
-                        config, requestOptions, requestSystemPrompt, tools),
-                    identityInputs = requestIdentity(sessionId, config, requestOptions))
+                pendingPrefix = RunLoopHelpers.pendingPrefix(sessionId, requestSystemPrompt, tools,
+                    providerMessages(), config, requestOptions, "imageEvicted") {
+                    requestIdentity(sessionId, config, requestOptions) }
                 failure = requestRound(allowRetries = !managedFallback)
             }
             // Dynamic vision degradation fallback: if provider rejected image input,
@@ -1036,13 +1008,9 @@ class AgentEngine(
                     workingForProvider = providerMessages()
                 }
                 // Snapshot must describe the stripped list actually resent.
-                pendingPrefix = CachePrefixLogger.prepare(sessionId, requestSystemPrompt, tools,
-                    providerMessages(),
-                    identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
-                    changeLabel = "imageEvicted",
-                    hashes = com.androidharness.app.llm.PromptCachePolicy.diagnosticHashes(
-                        config, requestOptions, requestSystemPrompt, tools),
-                    identityInputs = requestIdentity(sessionId, config, requestOptions))
+                pendingPrefix = RunLoopHelpers.pendingPrefix(sessionId, requestSystemPrompt, tools,
+                    providerMessages(), config, requestOptions, "imageEvicted") {
+                    requestIdentity(sessionId, config, requestOptions) }
                 failure = requestRound(allowRetries = !managedFallback)
             }
 

@@ -68,3 +68,37 @@ This slice: PromptBlocks.kt (59 lines), engine 3,838 -> 3,806, delegates
 keep every call site; string-literal multiset old engine == new
 engine+PromptBlocks (script-verified); PromptBlocksTest pins output
 bytes exactly.
+## run() sub-cluster audit (ah2-pool-runloopaudit)
+
+Base: `ah2-80-integrate` @ `0f1cfdd`, AgentEngine.kt 3,838 lines,
+`run()` at lines 307-1366 (~1,060). Line spans below are pre-slice.
+
+| Sub-cluster | Lines | Risk | Notes |
+|---|---:|---|---|
+| Signature, channelFlow, prepareRun handoff, finally hook | ~307-360, 1355-1366 | High | Event-flow ownership; leave. |
+| PreparedRun state aliasing + loop-state init | ~360-445 | High | Delegated vars keep closures consistent; leave. |
+| takeSteering local function | ~445-460 | Medium | Captures working/emit/failure caches; extract only with a host seam. |
+| Round preparation: subagent delivery, iteration cap, steering, hygiene defer/relieve, mode, roundRequest, blocked tools, harness tail, provider messages, pending prefix, stop check | ~460-585 | High | Prefix-adjacent; pure pieces extracted this slice (relieve count, exec workspace, blocked tools, pending prefix). |
+| Compaction step + fold schema adoption + prefix re-prepare | ~585-650 | Highest | Fold economics + prefix identity; pending-prefix call extracted, rest leave. |
+| Stream state, codeReady/codeDelta/blockPreviews/answerText, streamEventHandler | ~650-860 | Highest | Captures ~20 round vars; event sequence is the behavior. Extract only behind pinned event-sequence tests. |
+| Request attempt loop (requestRound local function) | ~860-985 | Highest | Retry/key-pinning/stall recovery; stall-window computation extracted, rest leave. |
+| Image-count eviction + vision fallback | ~985-1060 | High | Prefix rewrite paths; hard-cap formula + pending-prefix calls extracted. |
+| Overflow recover, silent-write mark, alias normalize, file-block drain, round log | ~1060-1100 | Medium | Mostly delegates already. |
+| finalGuardsAndCommit local function | ~1100-1230 | Highest | Nudges, bounded-choice carding, commit bytes; separate bytecode by design. Leave. |
+| Terminal decision (failure/nudge/steering/Stop hook/todo closure/Finished) | ~1230-1300 | High | Continue/break control flow cannot move without a result type; leave. |
+| executeRound local function | ~1300-1355 | High | Answer-only gate, executeCalls, commit results, loop outcome. Leave. |
+
+### This slice
+
+Moved the small pure sub-clusters verbatim to `RunLoopHelpers.kt`
+(image-relief count with lazy estimate/ceiling, exec-workspace
+selection, round blocked-tool additions, the four pending
+cache-prefix preparations with identity/hash evaluation order
+preserved, stall windows, image-count hard cap), plus
+`RunLoopHelpersTest` behavior/source pins. AgentEngine.kt:
+3,838 -> 3,806 lines. No prompt, tool, schema, wire, settings, or
+cache-prefix change; request bytes and event sequence unchanged by
+construction. Remaining run() extraction order, safest first:
+takeSteering behind a host seam, then stream-event handling only
+with pinned event-sequence tests; finalGuardsAndCommit,
+executeRound, and the terminal decision last.
