@@ -425,6 +425,13 @@
     <string name="approval_for_this_run">"การรันนี้"</string>
     <string name="review_changes_action">"ตรวจทาน"</string>
     <string name="settings_permissions_empty">"ไม่มีการจดจำสิทธิ์"</string>
+    <string name="settings_permissions_exact_call">One exact call only · fingerprint %1$s · arguments aren\'t stored</string>
+    <string name="settings_permissions_once">One exact call · this run only, never saved</string>
+    <string name="settings_permissions_shell">%1$s (%2$s)</string>
+    <string name="settings_permissions_backend_auto">auto backend</string>
+    <string name="settings_permissions_cwd">in %1$s</string>
+    <string name="settings_permissions_workspace_root">workspace root</string>
+    <string name="settings_permissions_legacy">Older format · no longer matches new approvals</string>
     <string name="settings_action_revoke">"เพิกถอน"</string>
     <string name="settings_root_title">"การเข้าถึงรูท"</string>
     <string name="settings_root_shizuku_available">"Shizuku · มีรูทอยู่"</string>

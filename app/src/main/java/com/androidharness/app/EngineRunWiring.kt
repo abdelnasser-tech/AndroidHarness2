@@ -47,8 +47,20 @@ internal fun AppContainer.wireEngineRunCallbacks() {
     sessions.onSessionsDeleted = { ids ->
         ids.forEach {
             engine.invalidateFrozenSystem(it)
+            engine.sideContexts.clear(it)
             cacheKeepalive.cancel("session deleted", it)
         }
+    }
+    // Truncating/clearing/replacing history while the chat survives
+    // gets the same purge: the stored exact prefix and side context
+    // still contain the deleted tail, and the ping existence guard
+    // cannot catch it because the session still exists. The frozen
+    // system/tool snapshots are deliberately kept: truncation does
+    // not change those bytes, and invalidating them would cold-start
+    // the edit-and-resend cache.
+    sessions.onSessionHistoryTruncated = { sessionId ->
+        engine.sideContexts.clear(sessionId)
+        cacheKeepalive.cancel("history truncated", sessionId)
     }
     sessions.onSessionForked = { from, to -> engine.copyPrefixSnapshots(from, to) }
     chatBackup.onChatCopied = { from, to -> engine.copyPrefixSnapshots(from, to) }

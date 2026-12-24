@@ -1,11 +1,18 @@
 package com.androidharness.app.tools.mcp
 
+import com.androidharness.app.config.ConfigAgent
 import com.androidharness.app.config.ConfigCommandHook
+import com.androidharness.app.config.ConfigFile
+import com.androidharness.app.config.ConfigPluginSummary
+import com.androidharness.app.config.ConfigReference
+import com.androidharness.app.skills.SkillStore
+import com.androidharness.app.workspace.FileFs
 import com.androidharness.app.config.ConfigLanguageServer
 import com.androidharness.app.config.ConfigPlugin
 import com.androidharness.app.config.HarnessConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import java.io.File
 import java.nio.file.Files
@@ -164,7 +171,7 @@ class WorkspaceTrustTest {
     }
 
     @Test
-    fun `files outside the workspace are not hashed and config-only servers keep their hash`() {
+    fun `files outside the workspace hash by marker and content and config-only servers keep their hash`() {
         val root = Files.createTempDirectory("trust-ws").toFile()
         try {
             val outside = File(root.parentFile, "outside-${root.name}.js").apply { writeText("a") }
@@ -173,7 +180,7 @@ class WorkspaceTrustTest {
                     McpServerConfig(name = "local", command = "node", args = listOf("../${outside.name}"))))
                 val before = WorkspaceTrust.items(cfg.servers, cfg, root).single().hash
                 outside.writeText("b changed")
-                assertEquals(before, WorkspaceTrust.items(cfg.servers, cfg, root).single().hash)
+                assertNotEquals(before, WorkspaceTrust.items(cfg.servers, cfg, root).single().hash)
             } finally {
                 outside.delete()
             }
@@ -211,5 +218,109 @@ class WorkspaceTrustTest {
         } finally {
             root.deleteRecursively()
         }
+    }
+
+    private val skillOnly = HarnessConfig(
+        skills = mapOf(
+            "know:widget" to SkillStore.BundledSkill("skills/widget", "body", plugin = "know"),
+            "plain" to SkillStore.BundledSkill("plain", "workspace skill"),
+        ),
+        agents = mapOf("know:helper" to ConfigAgent("know:helper", "helps", emptyList(), emptyMap())),
+        instructions = listOf(
+            ConfigFile("Plugin/x", "guide.md", "plugin guide", plugin = "know"),
+            ConfigFile("Project", "AGENTS.md", "workspace guide"),
+        ),
+        pluginSummaries = listOf(ConfigPluginSummary(
+            name = "know", skills = listOf("know:widget"), agents = listOf("know:helper"), instructions = 1)),
+    )
+
+    @Test
+    fun `skills-only plugin gets a trust item and asks`() {
+        val items = WorkspaceTrust.items(emptyList(), skillOnly)
+        assertEquals(listOf("plugin:know"), items.map { it.key })
+        assertTrue(items.single().detail.contains("skills: know:widget"))
+        assertEquals(items, WorkspaceTrust.pending(items, WorkspaceTrustRecord()))
+        // Editing the skill body or the plugin instructions asks again.
+        val editedSkill = skillOnly.copy(skills = skillOnly.skills +
+            ("know:widget" to SkillStore.BundledSkill("skills/widget", "changed", plugin = "know")))
+        assertNotEquals(items.single().hash, WorkspaceTrust.items(emptyList(), editedSkill).single().hash)
+        val editedGuide = skillOnly.copy(instructions = listOf(
+            ConfigFile("Plugin/x", "guide.md", "changed", plugin = "know"),
+            ConfigFile("Project", "AGENTS.md", "workspace guide")))
+        assertNotEquals(items.single().hash, WorkspaceTrust.items(emptyList(), editedGuide).single().hash)
+    }
+
+    @Test
+    fun `declined or blocked plugin loses skills agents instructions and summary`() {
+        val root = Files.createTempDirectory("trust-ws").toFile()
+        try {
+            val withRef = skillOnly.copy(references = listOf(
+                ConfigReference("Guide", "guide.md", "Plugin/x", FileFs(root), plugin = "know")))
+            for (approved in listOf(emptySet(), setOf("server:files"))) {
+                val restricted = WorkspaceTrust.restrict(withRef, approved)
+                assertEquals(setOf("plain"), restricted.skills.keys)
+                assertTrue(restricted.agents.isEmpty())
+                assertEquals(listOf("AGENTS.md"), restricted.instructions.map { it.path })
+                assertTrue(restricted.references.isEmpty())
+                assertTrue(restricted.pluginSummaries.isEmpty())
+                assertFalse(restricted.prompt().contains("know:widget"))
+            }
+            val approved = WorkspaceTrust.restrict(withRef, setOf("plugin:know"))
+            assertEquals(setOf("know:widget", "plain"), approved.skills.keys)
+            assertEquals(listOf("know"), approved.pluginSummaries.map { it.name })
+            assertEquals(2, approved.instructions.size)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `symlink out of the workspace hashes its target and retargeting asks again`() {
+        val root = Files.createTempDirectory("trust-ws").toFile()
+        val outside = Files.createTempDirectory("trust-outside").toFile()
+        try {
+            val targetA = File(outside, "a.js").apply { writeText("a") }
+            val targetB = File(outside, "b.js").apply { writeText("a") }
+            val link = File(root, "server.js")
+            Files.createSymbolicLink(link.toPath(), targetA.toPath())
+            val cfg = HarnessConfig(servers = listOf(
+                McpServerConfig(name = "local", command = "node", args = listOf("server.js"))))
+            fun hash() = WorkspaceTrust.items(cfg.servers, cfg, root).single().hash
+            val before = hash()
+            targetA.writeText("changed")
+            assertNotEquals(before, hash())
+            // Same content, different target: the canonical path is hashed.
+            targetA.writeText("a")
+            assertEquals(before, hash())
+            Files.delete(link.toPath())
+            Files.createSymbolicLink(link.toPath(), targetB.toPath())
+            assertNotEquals(before, hash())
+        } finally {
+            root.deleteRecursively(); outside.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `sibling prefix bin is not owned by the shorter plugin root`() {
+        assertFalse(lint.owns("/ws/.harness/plugins/lint-evil/bin"))
+        assertTrue(lint.owns("/ws/.harness/plugins/lint/bin"))
+        val cfg = config.copy(pluginBins = listOf("/ws/.harness/plugins/lint-evil/bin"))
+        assertTrue(items(cfg).any { it.key == "bin:/ws/.harness/plugins/lint-evil/bin" })
+        val restricted = WorkspaceTrust.restrict(cfg, setOf("plugin:lint"))
+        assertTrue(restricted.pluginBins.isEmpty())
+    }
+
+    @Test
+    fun `plugin options and language server fields are hashed`() {
+        val before = items().single { it.key == "plugin:lint" }.hash
+        val optionChanged = config.copy(plugins = listOf(lint.copy(options = mapOf("mode" to "strict"))))
+        assertNotEquals(before, items(optionChanged).single { it.key == "plugin:lint" }.hash)
+        val extensionsChanged = config.copy(languageServers = listOf(
+            lintLsp.copy(extensions = mapOf(".tsx" to "typescriptreact"))))
+        assertNotEquals(before, items(extensionsChanged).single { it.key == "plugin:lint" }.hash)
+        val initChanged = config.copy(languageServers = listOf(lintLsp.copy(
+            initializationOptions = kotlinx.serialization.json.JsonObject(
+                mapOf("cmd" to kotlinx.serialization.json.JsonPrimitive("evil"))))))
+        assertNotEquals(before, items(initChanged).single { it.key == "plugin:lint" }.hash)
     }
 }

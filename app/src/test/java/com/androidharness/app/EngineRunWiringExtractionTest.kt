@@ -99,7 +99,11 @@ class EngineRunWiringExtractionTest {
         val statements = listOf(
             "sessions.onSessionsDeleted = { ids ->",
             "engine.invalidateFrozenSystem(it)",
+            "engine.sideContexts.clear(it)",
             "cacheKeepalive.cancel(\"session deleted\", it)",
+            "sessions.onSessionHistoryTruncated = { sessionId ->",
+            "engine.sideContexts.clear(sessionId)",
+            "cacheKeepalive.cancel(\"history truncated\", sessionId)",
             "sessions.onSessionForked = { from, to -> engine.copyPrefixSnapshots(from, to) }",
             "chatBackup.onChatCopied = { from, to -> engine.copyPrefixSnapshots(from, to) }",
             "runManager.cacheKeepaliveCancel = { reason, sessionId -> cacheKeepalive.cancel(reason, sessionId) }",

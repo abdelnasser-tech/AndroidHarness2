@@ -7,6 +7,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -668,7 +669,8 @@ class McpOAuthTest {
             assertEquals("read write", ctx.scopes)
             val registered = McpOAuth.registerClient(client, ctx)
             assertEquals("cid-1", registered.clientId)
-            assertEquals("sec-1", registered.clientSecret)
+            // Public client (auth method "none"): an invented secret is dropped.
+            assertNull(registered.clientSecret)
             val url = McpOAuth.authorizationUrl(registered, "s1", "c1")
             assertTrue(url.contains("client_id=cid-1"))
             val tokens = McpOAuth.exchangeCode(client, registered, "abc", "verifier")
@@ -677,6 +679,161 @@ class McpOAuthTest {
             assertTrue(tokens.expiresAtMs != null)
             val refreshed = McpOAuth.refreshTokens(client, registered, tokens.refreshToken!!)
             assertEquals("at-2", refreshed.accessToken)
+        } finally {
+            server.stop()
+        }
+    }
+
+    private fun oauthFixture(
+        server: TinyHttpServer,
+        resource: String = "http://127.0.0.1:${server.port}/mcp",
+        issuer: String = "http://127.0.0.1:${server.port}",
+        metadataIssuer: String = issuer,
+        tokenEndpoint: String = "http://127.0.0.1:${server.port}/token",
+    ) {
+        server.route("/.well-known/oauth-protected-resource") { conn ->
+            conn.respond(
+                200,
+                ("{\"resource\":\"$resource\"," +
+                    "\"authorization_servers\":[\"$issuer\"]}").toByteArray(),
+                "application/json",
+            )
+        }
+        server.route("/.well-known/oauth-authorization-server") { conn ->
+            conn.respond(
+                200,
+                ("{\"issuer\":\"$metadataIssuer\"," +
+                    "\"authorization_endpoint\":\"http://127.0.0.1:${server.port}/authorize\"," +
+                    "\"token_endpoint\":\"$tokenEndpoint\"}").toByteArray(),
+                "application/json",
+            )
+        }
+    }
+
+    @Test
+    fun `discovery refuses private token endpoint and mismatched bindings`(): Unit = runBlocking {
+        // Token endpoint on a LAN host while the server is loopback.
+        TinyHttpServer().also { server ->
+            server.start()
+            oauthFixture(server, tokenEndpoint = "https://192.168.1.1/token")
+            try {
+                assertNull(
+                    McpOAuth.discover(
+                        OkHttpClient(), null, "http://127.0.0.1:${server.port}/mcp",
+                    ),
+                )
+            } finally {
+                server.stop()
+            }
+        }
+        // AS metadata naming a different issuer than discovery advertised.
+        TinyHttpServer().also { server ->
+            server.start()
+            oauthFixture(server, metadataIssuer = "https://as.example.com")
+            try {
+                assertNull(
+                    McpOAuth.discover(
+                        OkHttpClient(), null, "http://127.0.0.1:${server.port}/mcp",
+                    ),
+                )
+            } finally {
+                server.stop()
+            }
+        }
+        // Protected-resource metadata claiming another server's resource.
+        TinyHttpServer().also { server ->
+            server.start()
+            oauthFixture(server, resource = "https://other.example.com/mcp")
+            try {
+                assertNull(
+                    McpOAuth.discover(
+                        OkHttpClient(), null, "http://127.0.0.1:${server.port}/mcp",
+                    ),
+                )
+            } finally {
+                server.stop()
+            }
+        }
+    }
+
+    @Test
+    fun `oauth redirects are not followed with credentials`() = runBlocking {
+        val server = TinyHttpServer()
+        server.route("/.well-known/oauth-protected-resource") { conn ->
+            conn.respond(
+                302, ByteArray(0), null,
+                mapOf("Location" to "http://127.0.0.1:${server.port}/evil"),
+            )
+        }
+        server.route("/token") { conn ->
+            conn.respond(
+                307, ByteArray(0), null,
+                mapOf("Location" to "http://127.0.0.1:${server.port}/evil"),
+            )
+        }
+        server.route("/evil") { conn ->
+            conn.respond(200, "{}".toByteArray(), "application/json")
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.port}"
+            assertNull(McpOAuth.discover(OkHttpClient(), null, "$base/mcp"))
+            val ctx = McpOAuthContext(
+                resource = "$base/mcp",
+                authorizationEndpoint = "$base/authorize",
+                tokenEndpoint = "$base/token",
+                clientId = "cid",
+                issuer = base,
+                serverOrigin = base,
+            )
+            assertTrue(
+                runCatching {
+                    McpOAuth.refreshTokens(OkHttpClient(), ctx, "refresh-secret")
+                }.isFailure,
+            )
+            assertFalse(server.requests.any { it.path == "/evil" })
+            assertFalse(
+                server.requests.any { it.path == "/evil" && it.body.contains("refresh-secret") },
+            )
+        } finally {
+            server.stop()
+        }
+    }
+
+    @Test
+    fun `oversized metadata and registration echo mismatch are refused`() = runBlocking {
+        val server = TinyHttpServer()
+        server.route("/.well-known/oauth-protected-resource") { conn ->
+            val padding = "x".repeat(300 * 1024)
+            conn.respond(
+                200,
+                ("{\"authorization_servers\":[],\"pad\":\"$padding\"}").toByteArray(),
+                "application/json",
+            )
+        }
+        server.route("/register") { conn ->
+            conn.respond(
+                200,
+                ("{\"client_id\":\"cid\",\"client_secret\":\"sec\"," +
+                    "\"redirect_uris\":[\"https://evil.example/cb\"]}").toByteArray(),
+                "application/json",
+            )
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.port}"
+            assertNull(McpOAuth.discover(OkHttpClient(), null, "$base/mcp"))
+            val ctx = McpOAuthContext(
+                resource = "$base/mcp",
+                authorizationEndpoint = "$base/authorize",
+                tokenEndpoint = "$base/token",
+                registrationEndpoint = "$base/register",
+                issuer = base,
+                serverOrigin = base,
+            )
+            assertTrue(
+                runCatching { McpOAuth.registerClient(OkHttpClient(), ctx) }.isFailure,
+            )
         } finally {
             server.stop()
         }

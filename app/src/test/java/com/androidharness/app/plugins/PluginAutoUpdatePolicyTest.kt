@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.serialization.json.Json
 
 class PluginAutoUpdatePolicyTest {
     private fun record(
@@ -12,6 +13,7 @@ class PluginAutoUpdatePolicyTest {
         kind: String = "github",
         enabled: Boolean = true,
         autoUpdate: Boolean = true,
+        autoUpdateOptInAt: Long = 1,
         checkedAt: Long = 0,
         name: String = id,
         description: String = "",
@@ -21,7 +23,8 @@ class PluginAutoUpdatePolicyTest {
         id = id, name = name, version = "1.0.0", description = description,
         origin = PluginOrigin(kind, "owner/$id", ref), revision = "abc",
         scope = scope, scopeLabel = scope, directory = "00000000-0000-0000-0000-000000000000",
-        digest = "digest", enabled = enabled, autoUpdate = autoUpdate, checkedAt = checkedAt,
+        digest = "digest", enabled = enabled, autoUpdate = autoUpdate,
+        autoUpdateOptInAt = autoUpdateOptInAt, checkedAt = checkedAt,
         projectOverrides = projectOverrides,
     )
 
@@ -226,5 +229,45 @@ class PluginAutoUpdatePolicyTest {
         assertEquals(0L, PluginAutoUpdatePolicy.nextAttemptAt(rea, 1_000_000L + every, every))
         assertEquals("0123456", PluginAutoUpdatePolicy.shortRevision(rea.revision))
         assertEquals("7.1.0", PluginAutoUpdatePolicy.shortRevision("7.1.0"))
+    }
+
+    @Test fun legacyUnconfirmedAutoUpdateIsQuarantined() {
+        val now = 100_000_000L
+        val every = 6 * 60 * 60 * 1000L
+        // Stored true with no opt-in stamp: indistinguishable from the old
+        // default-on, so it never updates by itself until confirmed.
+        val legacy = record("legacy", autoUpdateOptInAt = 0)
+        assertTrue(legacy.autoUpdateUnconfirmed)
+        assertFalse(PluginAutoUpdatePolicy.willAutoUpdate(legacy))
+        assertFalse(PluginAutoUpdatePolicy.eligible(legacy, now, every))
+        assertFalse(PluginAutoUpdatePolicy.eligible(legacy, now, every, force = true))
+        assertTrue(PluginAutoUpdatePolicy.due(listOf(legacy), now, every, force = true).isEmpty())
+        assertTrue(PluginAutoUpdatePolicy.promptUpdateIds(listOf(legacy), setOf("legacy")).isEmpty())
+        assertEquals(0L, PluginAutoUpdatePolicy.nextAttemptAt(legacy, now, every))
+        assertEquals("automatic update paused — confirm in Plugins",
+            PluginAutoUpdatePolicy.updateStatusLines(legacy, 0).toMap()["Next retry"])
+        // Confirmed records behave exactly as before.
+        val confirmed = record("confirmed", autoUpdateOptInAt = 42)
+        assertFalse(confirmed.autoUpdateUnconfirmed)
+        assertTrue(PluginAutoUpdatePolicy.eligible(confirmed, now, every, force = true))
+        // Off is off, stamp or not; off was always deliberate.
+        assertFalse(record("off", autoUpdate = false, autoUpdateOptInAt = 0).autoUpdateUnconfirmed)
+        assertFalse(PluginAutoUpdatePolicy.eligible(
+            record("off", autoUpdate = false, autoUpdateOptInAt = 42), now, every, force = true))
+    }
+
+    @Test fun legacyRegistryRecordWithoutOptInFieldDecodesUnconfirmed() {
+        // The actual migration path: a pre-4.1-82 installed.json record has
+        // autoUpdate=true and no autoUpdateOptInAt field at all.
+        val legacy = Json.decodeFromString<InstalledPlugin>(
+            """{"id":"x","name":"x","version":"1.0.0","description":"",
+            "origin":{"kind":"github","target":"owner/x"},
+            "revision":"abc","scope":"global","scopeLabel":"global",
+            "directory":"00000000-0000-0000-0000-000000000000","digest":"d",
+            "autoUpdate":true}""")
+        assertTrue(legacy.autoUpdate)
+        assertEquals(0L, legacy.autoUpdateOptInAt)
+        assertTrue(legacy.autoUpdateUnconfirmed)
+        assertFalse(PluginAutoUpdatePolicy.willAutoUpdate(legacy))
     }
 }

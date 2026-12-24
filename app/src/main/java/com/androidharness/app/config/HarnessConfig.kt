@@ -12,8 +12,9 @@ data class ConfigSource(val id: String, val text: String, val fs: WorkspaceFs, v
     /** For managed plugins, where the plugin came from, so launch repair can tell a guessed spec from a declared one. */
     val pluginOriginKind: String = "", val pluginOriginTarget: String = "")
 /** [fs] is where the file lives, so a file that does not fit the prompt can still be read as a reference. */
-data class ConfigFile(val source: String, val path: String, val text: String, val fs: WorkspaceFs? = null)
-data class ConfigReference(val title: String, val path: String, val source: String, val fs: WorkspaceFs)
+/** [plugin] names the plugin that contributed this file, so trust restriction can drop it with that plugin. */
+data class ConfigFile(val source: String, val path: String, val text: String, val fs: WorkspaceFs? = null, val plugin: String = "")
+data class ConfigReference(val title: String, val path: String, val source: String, val fs: WorkspaceFs, val plugin: String = "")
 /**
  * A named Code agent. [tools] switches tool groups off; [allowed], when not empty, is the agent's own tool list (Claude Code
  * names such as Read or Bash, app names or globs) and every other tool is off. [model] is the model it asks for, if any.
@@ -31,7 +32,7 @@ data class ConfigPlugin(val name: String, val script: String, val hooks: Set<Str
     val options: Map<String, String> = emptyMap(),
     /** The plugin's bin folders outside [root]: the launchers of its installed command-line tools. */
     val bins: List<String> = emptyList()) {
-    fun owns(bin: String) = (root.isNotEmpty() && bin.startsWith(root)) || bin in bins
+    fun owns(bin: String) = (root.isNotEmpty() && (bin == root || bin.startsWith(root.trimEnd('/') + "/"))) || bin in bins
 }
 /**
  * One loaded (enabled) plugin as the model sees it: identity plus the
@@ -295,13 +296,13 @@ class HarnessConfigLoader(
         if (found.isEmpty()) warnings += "${value.source}: no files matched $pattern."
         return found
     }
-    private fun instructionFiles(values: List<ConfigValue>, automatic: List<Pair<WorkspaceFs, String>> = emptyList()): List<ConfigFile> {
+    private fun instructionFiles(values: List<ConfigValue>, automatic: List<Pair<WorkspaceFs, String>> = emptyList(), plugin: String = ""): List<ConfigFile> {
         val excludes = values.filter { it.string().orEmpty().startsWith('!') }.map { path(it, it.string()!!.drop(1)) }
         val included = values.filterNot { it.string().orEmpty().startsWith('!') }.flatMap { v -> files(v).map { Triple(it.first, it.second, v.source) } }.toMutableList()
         automatic.forEach { (fs, file) -> if (included.none { it.first === fs && it.second == file }) included += Triple(fs, file, "Project") }
         return included.distinctBy { it.first.displayPath to it.second }
             .filterNot { (fs, file) -> excludes.any { (it.first.displayPath == fs.displayPath || file in setOf("AGENTS.md", "HARNESS.md")) && ConfigGlob.matches(it.second, file) } }
-            .map { (fs, file, src) -> ConfigFile(src, file, read(fs, file, MAX_FILE), fs) }
+            .map { (fs, file, src) -> ConfigFile(src, file, read(fs, file, MAX_FILE), fs, plugin) }
     }
     private fun expand(value: ConfigValue): String = Regex("\\{(env|file|secret):([^{}]+)\\}").replace(value.string().orEmpty()) { match ->
         val resolved = when (match.groupValues[1]) {
@@ -365,7 +366,7 @@ class HarnessConfigLoader(
          * Skills written for other harnesses are read leniently and their files are never rewritten.
          */
         fun skillDir(fs: WorkspaceFs, directory: String, into: MutableMap<String, SkillStore.BundledSkill> = skillFiles,
-            namespace: String? = null, pluginRoot: String? = null) {
+            namespace: String? = null, pluginRoot: String? = null, plugin: String? = null) {
             if (!scannedSkillDirs.add(fs.displayPath to directory)) return
             val dir = fs.resolve(directory)
             require(dir.exists && dir.isDirectory) { "Skill folder is missing: $directory" }
@@ -399,7 +400,7 @@ class HarnessConfigLoader(
                         var n = 2
                         while (key in into) key = "$namespace:${parsed.name}-${n++}"
                     }
-                    into[key] = SkillStore.BundledSkill(base, parsed.raw, support, folder?.path, pluginRoot, name = key.takeIf { it != parsed.name })
+                    into[key] = SkillStore.BundledSkill(base, parsed.raw, support, folder?.path, pluginRoot, name = key.takeIf { it != parsed.name }, plugin = plugin)
                 }
             }
         }
@@ -443,18 +444,18 @@ class HarnessConfigLoader(
                 val folder = baseFs.shellRoot?.resolve(base)?.canonicalPath
                 val namespace = if (configurationSource.startsWith("Managed/") || folder != null) name else null
                 manifest["skills"]?.items.orEmpty().forEach { v ->
-                    runCatching { path(v).let { skillDir(it.first, it.second, stagedSkills, namespace, folder) } }
+                    runCatching { path(v).let { skillDir(it.first, it.second, stagedSkills, namespace, folder, name) } }
                         .onFailure { stagedWarnings += "Plugin $name: ${it.message}" }
                 }
                 manifest["instructions"]?.let { field ->
                     require(field.json is JsonArray && field.items.all { it.string() != null && !it.string().orEmpty().startsWith('!') }) {
                         "$manifestPath instructions must be an array of bundle-relative files."
                     }
-                    stagedInstructions += instructionFiles(field.items)
+                    stagedInstructions += instructionFiles(field.items, plugin = name)
                 }
                 manifest["agents"]?.fields.orEmpty().filterValues { it.json !is JsonNull }.forEach { (agent, v) ->
                     val key = "$name:$agent"
-                    stagedAgents[key] = ConfigAgent(key, v["description"]?.string().orEmpty(), instructionFiles(v["instructions"]?.items.orEmpty()),
+                    stagedAgents[key] = ConfigAgent(key, v["description"]?.string().orEmpty(), instructionFiles(v["instructions"]?.items.orEmpty(), plugin = name),
                         v["tools"]?.fields.orEmpty().mapValues { it.value.json.jsonPrimitive.booleanOrNull ?: true },
                         v["model"]?.string().orEmpty(), v["allowedTools"]?.strings().orEmpty())
                 }
@@ -600,7 +601,7 @@ class HarnessConfigLoader(
             else overflow += file
         }
         val instructions = (pluginInstructions + rootInstructions).distinctBy { it.source to it.path }.filter { it in inPrompt }
-        val overflowRefs = overflow.mapNotNull { file -> file.fs?.let { ConfigReference("Instructions: ${file.path}", file.path, file.source, it) } }
+        val overflowRefs = overflow.mapNotNull { file -> file.fs?.let { ConfigReference("Instructions: ${file.path}", file.path, file.source, it, file.plugin) } }
         if (overflowRefs.isNotEmpty()) warnings += "${overflowRefs.size} instruction file(s) did not fit the prompt and are read on demand as references."
         val serverSources = linkedMapOf<String, ConfigServerSource>()
         val servers = (pluginServers + root["mcp"]?.fields.orEmpty()).filterValues { it.json !is JsonNull }.mapNotNull { (name, v) ->

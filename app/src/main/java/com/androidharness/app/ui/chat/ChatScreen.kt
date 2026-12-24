@@ -1014,7 +1014,8 @@ private fun ChatScreenContent(
         )
     }
 
-    // Long-press menu for YOUR messages.
+    // Message-actions dialog for YOUR messages (ellipsis under the bubble;
+    // long-press on the bubble text itself selects text).
     actionsMessage?.let { msg ->
         AlertDialog(
             onDismissRequest = { actionsMessage = null },
@@ -2189,7 +2190,7 @@ private fun ChatScreenContent(
                                                 onOpenImage = { index -> imagePreview = message.images to index },
                                                 onLongPress = { actionsMessage = message },
                                             )
-                                            // The latest question gets a visible edit button; long-press still opens every action.
+                                            // The latest question gets a visible edit button; the bubble's ellipsis opens every action.
                                             AnimatedVisibility(state.conversation.isChat && message.turnId == latestUserTurnId && !state.busy,
                                                 enter = fadeIn(fastEffectsSpec()) + scaleIn(initialScale = 0.8f, animationSpec = fastEffectsSpec()),
                                                 exit = fadeOut(fastEffectsSpec())) {

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -431,13 +432,18 @@ internal fun CodePanel(
                     }
                 }
             }
-            Text(
-                if (prompt != null) "$prompt $text" else text,
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = HarnessMono,
-                color = if (tone == WorkState.Failed) scheme.onErrorContainer else scheme.onSurface,
-                modifier = Modifier.padding(end = 6.dp).heightIn(max = maxHeight).verticalScroll(rememberScrollState()),
-            )
+            // Selectable: quoting three lines of an error must not need
+            // the whole-payload copy button. Scroll stays inside the
+            // container; selection handles win after a long-press.
+            SelectionContainer {
+                Text(
+                    if (prompt != null) "$prompt $text" else text,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = HarnessMono,
+                    color = if (tone == WorkState.Failed) scheme.onErrorContainer else scheme.onSurface,
+                    modifier = Modifier.padding(end = 6.dp).heightIn(max = maxHeight).verticalScroll(rememberScrollState()),
+                )
+            }
         }
     }
 }

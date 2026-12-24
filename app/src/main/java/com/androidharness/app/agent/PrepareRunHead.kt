@@ -95,12 +95,10 @@ internal object PrepareRunHead {
             // Settings-disabled skills leave the plugin summary too, not
             // just the catalog: the loader cannot see Settings toggles.
             .hidingDisabledSkills(runSettings.disabledSkills)
+        // Unapproved means no plugin component at all: hooks, servers and
+        // bins, but also plugin skills, agents, instructions and summaries.
         val projectConfig = if (pluginsApproved) loadedConfig
-            else loadedConfig.copy(plugins = emptyList(), languageServers = emptyList(), pluginBins = emptyList(),
-                // The summary must not promise components this run stripped.
-                pluginSummaries = loadedConfig.pluginSummaries.map {
-                    it.copy(commands = emptyList(), hooks = 0, languageServers = emptyList())
-                })
+            else com.androidharness.app.tools.mcp.WorkspaceTrust.restrict(loadedConfig, emptySet())
         val selectedSkillStore = withContext(kotlinx.coroutines.Dispatchers.IO) {
             host.skills.forWorkspace(workspace).configured(projectConfig).freeze()
         }

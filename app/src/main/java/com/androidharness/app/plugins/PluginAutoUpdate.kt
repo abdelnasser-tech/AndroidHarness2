@@ -67,13 +67,15 @@ object PluginAutoUpdatePolicy {
 
     /**
      * Whether this plugin may ever update by itself, ignoring the interval
-     * gate: its own toggle is on (new installs default it off), it is
+     * gate: its own toggle is on and explicitly confirmed (new installs
+     * default it off; a legacy default-on record without an opt-in stamp
+     * is quarantined until confirmed), it is
      * enabled somewhere, its source can be resolved, and it is not pinned
      * to an exact version. A disabled plugin's code is not refreshed in
      * the background; re-enabling it makes it eligible again.
      */
     fun willAutoUpdate(record: InstalledPlugin): Boolean =
-        record.autoUpdate && enabledSomewhere(record) &&
+        record.autoUpdate && record.autoUpdateOptInAt > 0 && enabledSomewhere(record) &&
             record.origin.kind in updatableKinds && !isPinned(record.origin)
 
     /**
@@ -114,6 +116,7 @@ object PluginAutoUpdatePolicy {
         if (record.lastUpdateError.isNotBlank()) lines += "Last update error" to record.lastUpdateError
         lines += "Next retry" to when {
             !record.autoUpdate -> "automatic update off"
+            record.autoUpdateUnconfirmed -> "automatic update paused — confirm in Plugins"
             record.origin.kind !in updatableKinds -> "manual only"
             isPinned(record.origin) -> "pinned to ${record.origin.ref.trim()} (automatic update skipped)"
             !enabledSomewhere(record) -> "plugin disabled"

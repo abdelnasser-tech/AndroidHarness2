@@ -28,3 +28,11 @@ plugins {
     alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.ksp) apply false
 }
+
+// Dependency locking: the resolved transitive graph is pinned in each
+// project's gradle.lockfile, so a re-published or newly-released transitive
+// artifact cannot enter a build silently. Lockfiles are generated, never
+// hand-edited: after any version change run
+//   ./gradlew dependencies --write-locks
+// (and the -Pdistribution=play variant) and review the lockfile diff.
+// See "Dependency updates" in CONTRIBUTING.md.

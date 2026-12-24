@@ -921,8 +921,15 @@ object ShellPolicy {
         return tool in allowed
     }
 
-    /** The command inside a current-format shell grant key, or null for legacy/malformed keys. */
-    fun grantCommandOfKey(keySuffix: String): String? {
+    /** Parsed current-format shell grant key, for display (see GrantLabel). */
+    data class ShellGrantParts(val backend: String, val cwd: String, val command: String)
+
+    /**
+     * Backend, decoded cwd, and command inside a current-format shell grant
+     * key, or null for legacy/malformed keys. Display parsing only; grant
+     * matching still compares whole keys.
+     */
+    fun grantPartsOfKey(keySuffix: String): ShellGrantParts? {
         // access=<backend>;cwd=<encoded>;<command> — cwd is percent-encoded,
         // so the first two ';' are framing and the rest is the command
         // verbatim (a quoted ';' inside it survives the limit-3 split).
@@ -931,7 +938,26 @@ object ShellPolicy {
         val backend = parts[0].removePrefix("access=")
         if (backend == parts[0] || normalizeAccess(backend) != backend) return null
         if (!parts[1].startsWith("cwd=") || parts[1].length == 4) return null
-        return parts[2].takeIf { it.isNotBlank() }
+        val command = parts[2].takeIf { it.isNotBlank() } ?: return null
+        return ShellGrantParts(backend, decodeCwd(parts[1].removePrefix("cwd=")), command)
+    }
+
+    /** The command inside a current-format shell grant key, or null for legacy/malformed keys. */
+    fun grantCommandOfKey(keySuffix: String): String? = grantPartsOfKey(keySuffix)?.command
+
+    /** Inverse of [encodeCwd]: decode %XX escapes, leave anything else verbatim. */
+    private fun decodeCwd(encoded: String): String = buildString {
+        var i = 0
+        while (i < encoded.length) {
+            val hex = if (encoded[i] == '%' && i + 2 < encoded.length) {
+                encoded.substring(i + 1, i + 3).toIntOrNull(16)
+            } else null
+            if (hex != null) {
+                append(hex.toChar()); i += 3
+            } else {
+                append(encoded[i]); i++
+            }
+        }
     }
 
     private fun normalizeAccess(access: String?): String? =

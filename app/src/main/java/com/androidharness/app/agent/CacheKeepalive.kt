@@ -22,9 +22,13 @@ import com.androidharness.app.llm.ProviderType
 import com.androidharness.app.llm.RequestOptions
 import com.androidharness.app.llm.ResponsesInputDedupe
 import com.androidharness.app.llm.StreamEvent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -860,6 +864,10 @@ class CacheKeepaliveManager(
     // network or suspend call; synchronized monitors are reentrant,
     // so nested load/save/promote calls under the lock are fine.
     private val recordsLock = Any()
+    // Foreground orphan sweep (see recoverOnForeground): session
+    // existence is a suspend DB read, so it cannot run under
+    // recordsLock or on the caller's thread.
+    private val sweepScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var cachedRecordsRaw: String? = null
     private var cachedRecords: Map<String, KeepaliveRecord>? = null
     private val mutableStatus = MutableStateFlow(loadStatus())
@@ -1215,7 +1223,32 @@ class CacheKeepaliveManager(
         }
         if (changed) saveRecords(recovered)
         promoteQueued()
+        purgeOrphanedRecords()
         }
+
+    /**
+     * Defense in depth for records orphaned by older builds (or a
+     * crash between chat deletion and its keepalive cancel): a record
+     * whose session no longer exists is cancelled and its stored
+     * exact prefix purged, instead of promoteQueued/recovery keeping
+     * its job armed until a ping happens to fire. Runs off-lock; the
+     * ping-time existence guard remains the backstop.
+     */
+    private fun purgeOrphanedRecords() {
+        val ids = loadRecords().keys.toList()
+        if (ids.isEmpty()) return
+        sweepScope.launch {
+            ids.forEach { sessionId ->
+                // Only a successful lookup returning null proves the
+                // chat is gone; a DB error must not cancel a live
+                // chat's coverage.
+                val lookup = runCatching { container.sessions.session(sessionId) }
+                if (lookup.isSuccess && lookup.getOrNull() == null) {
+                    cancel("session deleted", sessionId)
+                }
+            }
+        }
+    }
 
     private fun selectedSessions(records: Map<String, KeepaliveRecord>): List<String> =
         selectKeepaliveSessions(
@@ -1271,6 +1304,9 @@ class CacheKeepaliveManager(
         inputTokens: Int,
     ) = synchronized(recordsLock) {
         WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
+        // Same purge as stop(): an ineligible/gated chat keeps no
+        // stored exact prefix on disk.
+        prefixStore.delete(sessionId)
         val records = loadRecords()
         val now = System.currentTimeMillis()
         val prior = records[sessionId]
@@ -1950,6 +1986,14 @@ class CacheKeepaliveManager(
             return
         }
         WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
+        // A stop ends this idle period's coverage, so the stored
+        // exact prefix goes with it: exact-prefix bytes must not
+        // linger on disk after any stop (gate, provider change, new
+        // turn, truncation). The next main turn re-stores a fresh
+        // prefix when it re-arms keepalive; a rearmed stale stop
+        // falls back to hash-verified reconstruction and stops
+        // safely on mismatch instead of billing a cold call.
+        prefixStore.delete(sessionId)
         existing?.let { record ->
             val now = System.currentTimeMillis()
             records[sessionId] = record.copy(

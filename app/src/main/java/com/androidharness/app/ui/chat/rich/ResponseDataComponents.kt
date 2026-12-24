@@ -33,6 +33,12 @@ import com.androidharness.app.ui.common.Checkbox
 import com.androidharness.app.ui.common.IconButton
 import com.androidharness.app.ui.common.TextButton
 
+/** SelectionContainer content that opts out while [disabled] (row-select mode). */
+@Composable
+private fun MaybeDisableSelection(disabled: Boolean, content: @Composable () -> Unit) {
+    if (disabled) androidx.compose.foundation.text.selection.DisableSelection { content() } else content()
+}
+
 /** Latest explicitly changed component state can accompany a normally typed follow-up. */
 internal val LocalResponseContext = compositionLocalOf<((String, String) -> Unit)?> { null }
 internal val LocalResponseFileOpen = compositionLocalOf<((String, Int?) -> Unit)?> { null }
@@ -130,21 +136,28 @@ internal fun ResponseTable(table: RichResponse.Node.Table, onFollowUp: ((RichRes
                         .padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (selecting) Checkbox(selected[index], null, Modifier.size(24.dp))
-                            Text(row.firstOrNull().orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                            androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f)) {
+                                MaybeDisableSelection(selecting) {
+                                    Text(row.firstOrNull().orEmpty(), style = MaterialTheme.typography.titleSmall)
+                                }
+                            }
                             status?.let { ResponseTableStatus(it.kind) }
                         }
                         row.drop(1).forEachIndexed { column, value ->
                             if (table.columns.size > 2) Text(table.columns[column + 1], style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                             val text = if (column == 0 && status != null) status.detail else value
-                            if (text.isNotBlank()) androidx.compose.foundation.text.selection.SelectionContainer {
-                                com.androidharness.app.ui.chat.MarkdownText(text, media = false)
-                            }
+                            if (text.isNotBlank()) com.androidharness.app.ui.chat.MarkdownText(text, media = false)
                         }
                     }
                 } }
             } else {
                 val selectionWidth = if (selecting) 48.dp else 0.dp
                 val cellWidth = maxOf((128 * fontScale).dp, (maxWidth - selectionWidth) / table.columns.size)
+                // Grid cells select (partial copy); while row-selecting,
+                // DisableSelection keeps long-press from fighting the
+                // toggleable rows.
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                MaybeDisableSelection(selecting) {
                 Column(Modifier.horizontalScroll(tableScroll).width(selectionWidth + cellWidth * table.columns.size)) {
                     Row(Modifier.fillMaxWidth()) {
                         if (selecting) Spacer(Modifier.width(selectionWidth))
@@ -160,6 +173,8 @@ internal fun ResponseTable(table: RichResponse.Node.Table, onFollowUp: ((RichRes
                                 lineHeight = 22.sp, textDirection = androidx.compose.ui.text.style.TextDirection.Content)) }
                         }
                     } }
+                }
+                }
                 }
             }
         }

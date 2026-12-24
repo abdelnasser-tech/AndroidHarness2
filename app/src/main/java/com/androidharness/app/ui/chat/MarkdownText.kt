@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -159,12 +160,18 @@ fun MarkdownText(
         else stabilizeLiveTail(cleanText.substring(cut))
     }
     val tailBlocks = remember(tail) { parseBlocks(tail) }
+    // MarkdownText selects itself: every caller (subagent, btw,
+    // search-target, skills, release notes) gets hold-and-drag
+    // selection without remembering a wrapper, and callers must not
+    // add their own SelectionContainer around it.
+    SelectionContainer {
     Column(Modifier.fillMaxWidth()) {
         // One composition path keeps table scrolling and completed math stable
         // when the live tail becomes a completed block or the message commits.
         MarkdownBlocks(stableBlocks + tailBlocks, liveFrom = if (streaming) stableBlocks.size else Int.MAX_VALUE,
             onOpenUrl = onOpenUrl, media = media,
             codeCopy = if (cappedFence) ({ cleanText.substring(window.fenceBodyStart!!).trimEnd('\n') }) else null)
+    }
     }
 }
 

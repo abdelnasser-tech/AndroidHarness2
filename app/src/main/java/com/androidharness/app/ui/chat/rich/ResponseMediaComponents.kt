@@ -124,13 +124,13 @@ internal fun ResponseEvidence(evidence: RichResponse.Node.Evidence, onOpenUrl: (
         Text(evidence.title, style = MaterialTheme.typography.titleSmall)
         evidence.items.forEachIndexed { index, item ->
             if (index > 0) HorizontalDivider()
-            Text(item.title, style = MaterialTheme.typography.titleSmall)
+            SelectionContainer { Text(item.title, style = MaterialTheme.typography.titleSmall) }
             if (item.status.isNotBlank()) Text(stringResource(R.string.rich_reported_status, stringResource(when (item.status) {
                 "passed" -> R.string.rich_passed; "failed" -> R.string.rich_failed; else -> R.string.rich_unverified
             })), style = MaterialTheme.typography.labelMedium)
-            if (item.text.isNotBlank()) SelectionContainer { MarkdownText(item.text, onOpenUrl = onOpenUrl) }
+            if (item.text.isNotBlank()) MarkdownText(item.text, onOpenUrl = onOpenUrl)
             if (item.path.isNotBlank()) {
-                Text(item.path + (item.line?.let { ":$it" } ?: ""), style = MaterialTheme.typography.labelSmall)
+                SelectionContainer { Text(item.path + (item.line?.let { ":$it" } ?: ""), style = MaterialTheme.typography.labelSmall) }
                 if (openFile != null) TextButton(onClick = { openFile(item.path, item.line) }) { Text(stringResource(R.string.rich_open_file)) }
             }
             if (item.url.isNotBlank() && onOpenUrl != null) TextButton(onClick = { onOpenUrl(item.url) }) { Text(stringResource(R.string.rich_open_source)) }

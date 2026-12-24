@@ -61,11 +61,10 @@ internal fun RichResponseContent(text: String, streaming: Boolean, onOpenUrl: ((
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         parts.forEachIndexed { index, part -> key(index) {
             when (part) {
-                // Keep the same composition when streaming finishes. Changing this
-                // wrapper used to destroy and reload every math WebView in the reply.
-                is RichResponse.Part.Markdown -> SelectionContainer {
+                // MarkdownText wraps itself in SelectionContainer; no
+                // caller wrapper (nested containers: inner wins).
+                is RichResponse.Part.Markdown ->
                     MarkdownText(part.text, streaming && index == parts.lastIndex, onOpenUrl)
-                }
                 is RichResponse.Part.Content -> ResponseNode(part.node, onOpenUrl, if (streaming) null else onFollowUp)
                 RichResponse.Part.Pending -> Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -115,19 +114,19 @@ internal fun ResponseNode(node: RichResponse.Node, onOpenUrl: ((String) -> Unit)
     val colors = MaterialTheme.colorScheme
     val contextChange = LocalResponseContext.current
     when (node) {
-        is RichResponse.Node.Text -> SelectionContainer { MarkdownText(node.text, onOpenUrl = onOpenUrl) }
+        is RichResponse.Node.Text -> MarkdownText(node.text, onOpenUrl = onOpenUrl)
         is RichResponse.Node.Callout -> {
             val accent = when (node.tone) { "warning" -> colors.tertiary; "success" -> colors.primary; else -> colors.primary }
             Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = accent.copy(alpha = 0.07f), border = BorderStroke(1.dp, accent.copy(alpha = 0.22f))) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(node.title, style = MaterialTheme.typography.titleSmall, color = accent)
-                    SelectionContainer { MarkdownText(node.text, onOpenUrl = onOpenUrl) }
+                    SelectionContainer { Text(node.title, style = MaterialTheme.typography.titleSmall, color = accent) }
+                    MarkdownText(node.text, onOpenUrl = onOpenUrl)
                 }
             }
         }
         is RichResponse.Node.Card -> ResponsePanel {
-            Text(node.title, style = MaterialTheme.typography.titleSmall)
-            if (node.text.isNotBlank()) SelectionContainer { MarkdownText(node.text, onOpenUrl = onOpenUrl) }
+            SelectionContainer { Text(node.title, style = MaterialTheme.typography.titleSmall) }
+            if (node.text.isNotBlank()) MarkdownText(node.text, onOpenUrl = onOpenUrl)
             node.children.forEachIndexed { index, child -> key(index) { ResponseNode(child, onOpenUrl, onFollowUp) } }
             if (node.actions.isNotEmpty() && onFollowUp != null) {
                 // Stack at narrow widths and large text rather than squeezing action labels.
@@ -197,7 +196,7 @@ internal fun ResponseNode(node: RichResponse.Node, onOpenUrl: ((String) -> Unit)
                     Text(node.title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                     Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (expanded) uiContext.getString(R.string.ui_collapse_details) else uiContext.getString(R.string.ui_expand_details))
                 }
-                if (expanded) SelectionContainer { MarkdownText(node.text, onOpenUrl = onOpenUrl) }
+                if (expanded) MarkdownText(node.text, onOpenUrl = onOpenUrl)
             }
         }
         is RichResponse.Node.Link -> ResponsePanel {

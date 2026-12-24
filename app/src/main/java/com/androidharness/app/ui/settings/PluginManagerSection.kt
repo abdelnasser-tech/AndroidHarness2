@@ -322,6 +322,33 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
             when (tab) {
                 0 -> {
                     if (installed.size > 3) item { ExpressiveSearchField(installedQuery, { installedQuery = it.take(160) }, stringResource(R.string.pm_search_installed)) }
+                    // Legacy quarantine: auto-update used to default on, and a stored
+                    // true with no opt-in stamp cannot be told apart from that
+                    // default, so those plugins stay paused until answered here.
+                    // (Hardcoded English for now; retranslation owed.)
+                    val unconfirmed = installed.filter { it.autoUpdateUnconfirmed }
+                    if (unconfirmed.isNotEmpty()) item {
+                        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Automatic updates used to be on by default. ${unconfirmed.size} plugin(s) are paused until you choose.",
+                                    style = MaterialTheme.typography.titleSmall)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FilledTonalButton(onClick = { scope.launch {
+                                        try { withContext(Dispatchers.IO) { manager.store.setAutoUpdateForUnconfirmed(true) }
+                                            installed = withContext(Dispatchers.IO) { manager.store.list() } }
+                                        catch (e: CancellationException) { throw e }
+                                        catch (e: Exception) { error = e.message }
+                                    } }, enabled = !busy) { Text("Keep on for all") }
+                                    TextButton(onClick = { scope.launch {
+                                        try { withContext(Dispatchers.IO) { manager.store.setAutoUpdateForUnconfirmed(false) }
+                                            installed = withContext(Dispatchers.IO) { manager.store.list() } }
+                                        catch (e: CancellationException) { throw e }
+                                        catch (e: Exception) { error = e.message }
+                                    } }, enabled = !busy) { Text("Turn off for all") }
+                                }
+                            }
+                        }
+                    }
                     if (updates.isNotEmpty()) item {
                         Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.primaryContainer) {
                             Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
@@ -461,6 +488,19 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                         disabledCheckedIconColor = MaterialTheme.colorScheme.primary,
                                         disabledCheckedBorderColor = MaterialTheme.colorScheme.primary,
                                     ))
+                                }
+                            }
+                            if (record.autoUpdateUnconfirmed) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Automatic update paused — it used to be on by default.",
+                                        Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    TextButton(onClick = { scope.launch {
+                                        try { withContext(Dispatchers.IO) { manager.store.setAutoUpdate(record.id, true) }
+                                            installed = withContext(Dispatchers.IO) { manager.store.list() } }
+                                        catch (e: CancellationException) { throw e }
+                                        catch (e: Exception) { error = e.message }
+                                    } }, enabled = !busy) { Text("Confirm") }
                                 }
                             }
                             if (record.lastUpdateError.isNotBlank()) {
