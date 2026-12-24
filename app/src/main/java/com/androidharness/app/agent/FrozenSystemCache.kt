@@ -598,14 +598,8 @@ class FrozenSystemCache(
     suspend fun pinText(sessionId: String, key: String, text: String): String {
         synchronized(lock) { pins[sessionId]?.get(key)?.let { return it } }
         val root = dir
-        var previousFieldHashes: Map<String, String>? = null
-        var hadPreviousRecord = false
         if (root != null) {
             val fromDisk = withContext(Dispatchers.IO) {
-                readLastUsed(sessionDir(root, sessionId), inputs.isChat)?.let { prev ->
-                    hadPreviousRecord = true
-                    previousFieldHashes = prev.fieldHashes
-                }
                 readDiskFile(pinFile(root, sessionId, key))
             }
             if (fromDisk != null) {
