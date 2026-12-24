@@ -266,6 +266,89 @@ class ContextHygieneTest {
         assertTrue(forced.count { it.text.contains("truncated") } > 0)
     }
 
+    /** A result already shrunk by an earlier fold: marker excess 16,007, present excess zero. */
+    private fun truncatedDump(i: Int) = ChatMessage(
+        role = Role.TOOL,
+        text = "dump-" + i + "-" + "x".repeat(1_000) +
+            "\n[truncated 16007 chars of tool output. Use read_tool_output with " +
+            "tool_call_id=\"c" + i + "\" and offset/limit to retrieve omitted text.]\n" +
+            "x".repeat(1_000),
+        toolCallId = "c" + i, toolName = "shell",
+    )
+
+    @Test
+    fun `already truncated excess never reopens the warm truncation gate`() {
+        // Device shape: history change at msg[223](TOOL), count
+        // 238->241, 6,546 uncached. Twenty-nine fold-truncated
+        // results carry about 464k marker excess, past the 360k
+        // legacy hard ceiling on their own. Counting that
+        // already-removed total kept the warm gate open forever:
+        // as appends pushed previous-turn dumps out of the recent
+        // window, each quantized span crossing truncated the next
+        // aging dump near the tail, although present stale excess
+        // never passed about 96k. Present-only gate: every append
+        // round leaves the sent prefix byte-identical.
+        val present = (101..106).map { dump(it) }
+        var history = listOf(ChatMessage(Role.USER, "start")) +
+            (1..29).map { truncatedDump(it) } + present +
+            listOf(ChatMessage(Role.ASSISTANT, "done"), ChatMessage(Role.USER, "next"))
+        val sent = ContextHygiene.shrinkToolResults(history)
+        assertEquals(history.map { it.text }, sent.map { it.text })
+        for (round in 1..3) {
+            val calls = (1..2).map {
+                com.androidharness.app.core.ToolCallData(
+                    "r" + round + "-" + it, "shell", "{}")
+            }
+            val appended = listOf(ChatMessage(Role.ASSISTANT, toolCalls = calls)) +
+                calls.map {
+                    ChatMessage(Role.TOOL, "ok " + it.id, toolCallId = it.id, toolName = "shell")
+                }
+            val out = ContextHygiene.shrinkToolResults(history + appended)
+            // Byte-identity of the whole sent prefix across the append.
+            assertEquals(history.map { it.text }, out.dropLast(appended.size).map { it.text })
+            assertEquals(present.map { it.text },
+                out.filter { it.toolCallId in present.map { p -> p.toolCallId } }
+                    .map { it.text })
+            history = history + appended
+        }
+        // The fold still batches on the cold prefix: marker-inclusive
+        // quota truncates the oldest present dump, marker bytes and
+        // the remaining present dumps untouched.
+        val folded = ContextHygiene.shrinkToolResults(history,
+            imagePressure = ContextHygiene.ImagePressure(
+                policyEvictionAllowed = true, compactionFoldAvailable = true))
+        val foldedPresent = folded.filter {
+            it.toolCallId in present.map { p -> p.toolCallId }
+        }
+        assertTrue(foldedPresent.first().text.contains("[truncated"))
+        assertEquals(present.drop(1).map { it.text },
+            foldedPresent.drop(1).map { it.text })
+        assertEquals((1..29).map { truncatedDump(it).text },
+            folded.filter { it.toolCallId in (1..29).map { i -> "c" + i } }
+                .map { it.text })
+    }
+
+    @Test
+    fun `present excess past the hard ceiling still batches warm once`() {
+        val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
+            ChatMessage(role = Role.TOOL, text = "keep-" + i, toolCallId = "n" + i, toolName = "grep")
+        }
+        // Thirty present dumps: about 480k present excess, past the
+        // 360k legacy hard ceiling with no marker excess at all.
+        // The warm batch truncates the oldest twenty-five, leaving
+        // about 80k present excess inside the high water mark.
+        val history = (1..30).map { dump(it) } + recent
+        val forced = ContextHygiene.shrinkToolResults(history)
+        assertEquals(25, forced.count { it.text.contains("[truncated") })
+        assertEquals(history.subList(25, 30).map { it.text },
+            forced.subList(25, 30).map { it.text })
+        // Idempotent: the marker excess the batch just created does
+        // not reopen the gate on the next warm pass or append.
+        val again = ContextHygiene.shrinkToolResults(
+            forced + ChatMessage(Role.USER, "next"))
+        assertEquals(forced.map { it.text }, again.dropLast(1).map { it.text })
+    }
+
     @Test
     fun `current turn results and tool_search schemas are never shrunk`() {
         val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->

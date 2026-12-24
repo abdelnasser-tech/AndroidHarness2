@@ -96,6 +96,12 @@ internal fun costDashboardSummary(rows: List<UsageEventEntity>): CostDashboardSu
     for (row in rows) {
         if (!validCacheUsage(row)) {
             unknownInput += row.inputTokens.coerceAtLeast(0)
+            // An unreported/invalid row's cost and savings are unknown
+            // too (the turn footer counts it unpriced). Skipping it
+            // here left costComplete true and the "+ unknown" label
+            // off a subtotal that excluded real spend.
+            unknownCostRows++
+            unknownSavingsRows++
             continue
         }
         validRequests++

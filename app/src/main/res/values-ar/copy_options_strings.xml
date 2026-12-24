@@ -23,6 +23,8 @@
     <string name="copy_thoughts_activity_tools">الأفكار + النشاط + الأدوات</string>
     <string name="copy_user_assistant">المستخدم + المساعد</string>
     <string name="copy_this_message">هذه الرسالة</string>
+    <string name="copy_only_fails">الإخفاقات فقط</string>
+    <string name="copy_no_fails">لا توجد إخفاقات في هذا الدور</string>
     <string name="copy_format_plain">نص عادي</string>
     <string name="copy_format_markdown">Markdown</string>
     <string name="copy_format_xml">XML</string>

@@ -184,6 +184,47 @@ internal object CacheKeepalivePolicy {
         inputTokens > 0 &&
             cachedTokens.toLong() * 100.0 / inputTokens >= FULL_HIT_PERCENT
 
+    /**
+     * A ping only measures retention when the provider reported a
+     * possible cache split. Unreported usage carries cached=0 by
+     * construction, which read as a proven eviction: it stopped the
+     * idle period, set a retention ceiling, and claimed "cache had
+     * evicted" on no evidence. Invalid splits (cached > input) are
+     * likewise not a measurement, in either direction.
+     */
+    fun isMeasuredPing(
+        cacheReported: Boolean,
+        inputTokens: Int,
+        cachedTokens: Int,
+        cacheWriteTokens: Int,
+    ): Boolean = cacheReported && inputTokens > 0 &&
+        cachedTokens in 0..inputTokens &&
+        cacheWriteTokens in 0..(inputTokens - cachedTokens)
+
+    /**
+     * Ledger cost of one ping from observed usage, clamped to the
+     * prompt actually billed (cached > input must not charge for
+     * tokens never sent). Cache writes price at the full input rate:
+     * Meta publishes no write rate, and the ledger is a spend cap,
+     * so it reserves the known rate rather than assuming writes are
+     * free. Unreported splits keep cached=0 and therefore reserve
+     * full input -- conservative for the cap, while [isMeasuredPing]
+     * keeps them out of retention evidence.
+     */
+    fun pingCostUsd(
+        prices: ModelsDev.CachePrices,
+        inputTokens: Int,
+        cachedTokens: Int,
+        outputTokens: Int,
+    ): Double {
+        val input = inputTokens.coerceAtLeast(0)
+        val cached = cachedTokens.coerceIn(0, input)
+        val fresh = input - cached
+        return fresh * prices.input / 1_000_000.0 +
+            cached * (prices.read ?: prices.input) / 1_000_000.0 +
+            outputTokens.coerceAtLeast(0) * (prices.output ?: 0.0) / 1_000_000.0
+    }
+
     /** Consecutive full hits after this ping; a miss or partial resets. */
     fun nextFullHitStreak(previousStreak: Int, cachedTokens: Int, inputTokens: Int): Int =
         if (isFullHit(cachedTokens, inputTokens)) previousStreak.coerceAtLeast(0) + 1 else 0
@@ -2499,12 +2540,10 @@ class CacheKeepaliveManager(
         val prices = observed?.let {
             ModelsDev.metaCachePrices(current.model, it.inputTokens.toLong())
         }
-        val cost = if (prices == null || observed == null) 0.0 else {
-            val fresh = (observed.inputTokens - observed.cachedInputTokens).coerceAtLeast(0)
-            fresh * prices.input / 1_000_000.0 +
-                observed.cachedInputTokens * (prices.read ?: prices.input) / 1_000_000.0 +
-                observed.outputTokens * (prices.output ?: 0.0) / 1_000_000.0
-        }
+        val cost = if (prices == null || observed == null) 0.0 else
+            CacheKeepalivePolicy.pingCostUsd(
+                prices, observed.inputTokens, observed.cachedInputTokens,
+                observed.outputTokens)
         if (failure != null || observed == null) {
             if (observed != null) {
                 val failedDiagnostics = cacheDiagnosticsFor(
@@ -2593,7 +2632,10 @@ class CacheKeepaliveManager(
         // level that removed it measured in-memory survival,
         // which must not stretch spacing for retention chats).
         val evidenceBefore = loadEvidence()
-        val evidence = if (PromptCachePolicy.retentionSent(current, options)) {
+        val measured = CacheKeepalivePolicy.isMeasuredPing(
+            observed.cacheReported, observed.inputTokens,
+            observed.cachedInputTokens, observed.cacheWriteTokens)
+        val evidence = if (measured && PromptCachePolicy.retentionSent(current, options)) {
             recordEvidence(idleGapMinutes, hit)
         } else evidenceBefore
         val nextInterval = CacheKeepalivePolicy.adaptiveIntervalMinutes(
@@ -2612,6 +2654,12 @@ class CacheKeepaliveManager(
         // (and a restart could act on that schedule). One write,
         // final state only.
         val stopDetail = when {
+            // No measurement, no retention claim and no blind
+            // re-pinging: stop this idle period. The ledger above
+            // already reserved full input for the ping.
+            !measured ->
+                "ping usage did not report cache; stopping keepalive " +
+                    "rather than guessing retention"
             hit < CacheKeepalivePolicy.EVICTION_STOP_HIT_PERCENT ->
                 // The ping itself repopulated the prefix. Stop this
                 // idle period rather than paying repeatedly after

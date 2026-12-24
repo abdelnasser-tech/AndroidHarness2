@@ -932,6 +932,7 @@ internal fun MessageComposer(
             },
             onStop = onStop,
             sendBlockedReason = sendBlockedReason,
+            defaultSteering = defaultSteering,
             onDismiss = { editorExpanded = false },
         )
     }
@@ -1021,6 +1022,8 @@ private fun ExpandedComposerEditor(
     onSend: () -> Unit,
     onStop: () -> Unit = {},
     sendBlockedReason: String? = null,
+    /** Settings steering mode a busy send follows; null in chat mode. */
+    defaultSteering: SteeringMode? = null,
     onDismiss: () -> Unit,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
@@ -1117,8 +1120,16 @@ private fun ExpandedComposerEditor(
                         enabled = canSend && sendAllowed,
                         modifier = Modifier.size(48.dp).testTag("composer-expanded-send")
                             .semantics {
-                                contentDescription = uiContext.getString(
-                                    if (busy) R.string.ui_queue_message else R.string.ui_send_message)
+                                // Name the timing like the main queue button,
+                                // not only "Queue message" for both timings.
+                                contentDescription = uiContext.getString(when {
+                                    !busy -> R.string.ui_send_message
+                                    defaultSteering == SteeringMode.AH_AUTO ->
+                                        R.string.steering_send_steer
+                                    defaultSteering == SteeringMode.AFTER_TASK ->
+                                        R.string.steering_send_after
+                                    else -> R.string.ui_queue_message
+                                })
                                 if (canSend && !sendAllowed && sendBlockedReason != null)
                                     stateDescription = sendBlockedReason
                             },
@@ -1652,6 +1663,47 @@ private fun ContextRingPlusButton(
 }
 
 /**
+ * Chevron-badge geometry for [QueueSendButton], in dp relative to the send
+ * button's top-start. The painted badge keeps its old corner position; the
+ * 48dp hit box grows up and to the end from it, with only 2dp of slop toward
+ * the send face, so the send centre stays a queue tap and the hit box never
+ * reaches the stop / ask-aside slots to the start. The overflow past the
+ * composer edge is the price of a full-size target on a corner badge: the
+ * alternative (centring 48dp on the badge) would cover the send arrow.
+ */
+internal data class QueueBadgeHitGeometry(
+    val visualSizeDp: Int,
+    val hitSizeDp: Int,
+    val hitLeftDp: Int,
+    val hitTopDp: Int,
+    val offsetXDp: Int,
+    val offsetYDp: Int,
+    val visualInsetDp: Int,
+)
+
+internal fun queueBadgeHitGeometry(sendSizeDp: Int): QueueBadgeHitGeometry {
+    val visualSizeDp = if (sendSizeDp < 40) 18 else 22
+    val hitSizeDp = 48
+    val slopDp = 2
+    // Painted badge position, unchanged from the 28dp-hit version: its end
+    // edge overhangs the send by 3dp and its top sits 3dp above it.
+    val visualLeftDp = sendSizeDp - visualSizeDp + 3
+    val visualBottomDp = visualSizeDp - 3
+    val hitLeftDp = visualLeftDp - slopDp
+    val hitTopDp = visualBottomDp + slopDp - hitSizeDp
+    return QueueBadgeHitGeometry(
+        visualSizeDp = visualSizeDp,
+        hitSizeDp = hitSizeDp,
+        hitLeftDp = hitLeftDp,
+        hitTopDp = hitTopDp,
+        // align(TopEnd) parks the hit box at (sendSize - hit, 0) before offset.
+        offsetXDp = hitLeftDp - (sendSizeDp - hitSizeDp),
+        offsetYDp = hitTopDp,
+        visualInsetDp = slopDp,
+    )
+}
+
+/**
  * Send while the agent works. Tap queues with the Settings steering mode;
  * holding — or tapping the chevron badge, so the menu is discoverable
  * without knowing the long-press — opens a menu to steer at the next step
@@ -1688,7 +1740,12 @@ private fun QueueSendButton(
     })
     val chooseLabel = uiContext.getString(R.string.steering_send_menu_label)
     val menuHint = uiContext.getString(R.string.steering_send_menu_hint)
-    Box {
+    val badge = queueBadgeHitGeometry(size.value.toInt())
+    val badgeInteractions = remember { MutableInteractionSource() }
+    val badgePressed by badgeInteractions.collectIsPressedAsState()
+    // Pinned to the send size: the badge hit box overflows this box, and
+    // letting it measure into the parent would grow the composer row.
+    Box(Modifier.size(size)) {
         Box(
             Modifier.size(size)
                 .combinedClickable(
@@ -1725,31 +1782,48 @@ private fun QueueSendButton(
         // Visible affordance for the timing menu: long-press alone was
         // undiscoverable. The badge is its own button (same label as the
         // long-press), disabled with the send so it cannot queue past a
-        // blocked attachment.
-        val badgeSize = if (size < 40.dp) 18.dp else 22.dp
-        // Hit area is larger than the painted badge.
+        // blocked attachment. Its hit box is a full 48dp (see
+        // queueBadgeHitGeometry); requiredSize lets it overflow the pinned
+        // send box instead of being coerced to it, and no clip keeps the
+        // hit corners live. Press feedback paints on the badge itself, so
+        // the clickable carries no square 48dp ripple over the composer.
         Box(
             Modifier.align(Alignment.TopEnd)
-                .offset(x = 6.dp, y = (-6).dp)
-                .size(badgeSize + 6.dp)
-                .clip(CircleShape)
+                .offset(x = badge.offsetXDp.dp, y = badge.offsetYDp.dp)
+                .requiredSize(badge.hitSizeDp.dp)
                 .clickable(
+                    interactionSource = badgeInteractions,
+                    indication = null,
                     enabled = enabled,
                     role = androidx.compose.ui.semantics.Role.Button,
                     onClickLabel = chooseLabel,
                 ) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menuOpen = true }
-                .semantics { contentDescription = chooseLabel }
+                .semantics {
+                    contentDescription = chooseLabel
+                    // A blocked reason wins, as on the send; otherwise say
+                    // when the menu this badge opens is already open.
+                    if (!enabled) sendBlockedReason?.let { stateDescription = it }
+                    else if (menuOpen) stateDescription =
+                        uiContext.getString(R.string.ui_expanded)
+                }
                 .testTag("composer-queue-send-menu"),
-            contentAlignment = Alignment.Center,
+            contentAlignment = Alignment.BottomStart,
         ) {
             Box(
-                Modifier.size(badgeSize)
+                Modifier.padding(start = badge.visualInsetDp.dp, bottom = badge.visualInsetDp.dp)
+                    .size(badge.visualSizeDp.dp)
+                    .graphicsLayer {
+                        val badgeScale = if (badgePressed) .9f else 1f
+                        scaleX = badgeScale; scaleY = badgeScale
+                    }
                     .clip(CircleShape)
-                    .background(scheme.surface.copy(alpha = if (enabled) 1f else .38f))
+                    .background(
+                        if (badgePressed && enabled) scheme.primaryContainer
+                        else scheme.surface.copy(alpha = if (enabled) 1f else .38f))
                     .border(1.dp, scheme.outlineVariant, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Filled.ExpandLess, null, Modifier.size(badgeSize * .7f),
+                Icon(Icons.Filled.ExpandLess, null, Modifier.size(badge.visualSizeDp.dp * .7f),
                     tint = if (enabled) scheme.primary else scheme.onSurfaceVariant)
             }
         }

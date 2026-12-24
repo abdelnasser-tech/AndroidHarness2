@@ -180,12 +180,14 @@ class MemoryReliabilityDeviceTest {
                 fail("Stale text must be rejected")
             } catch (_: ToolFailure) { }
             assertEquals(current.text, db.dao().memory(original.id)!!.text)
-            try {
-                tool.execute(buildJsonObject { put("text", "Use detailed Kotlin examples for Android development") }, ctx)
-                fail("A similar fact needs explicit review instead of another automatic save")
-            } catch (_: ToolFailure) { }
+            // A near-duplicate re-save dedupes by id: same record, updated
+            // text, no duplicate and no similar-memory block.
+            val deduped = tool.execute(buildJsonObject { put("text", "Use detailed Kotlin examples for Android development") }, ctx)
+            assertTrue(deduped.output, deduped.output.contains("existing similar memory"))
+            assertTrue(deduped.output, deduped.output.contains("[memory_id:" + current.id + "]"))
             assertEquals(1, db.dao().allMemories().size)
-            val fromCode = tool.execute(buildJsonObject { put("memory_id", current.id); put("previous_text", current.text); put("text", "Edited from Code") },
+            assertEquals("Use detailed Kotlin examples for Android development", db.dao().memory(current.id)!!.text)
+            val fromCode = tool.execute(buildJsonObject { put("memory_id", current.id); put("previous_text", "Use detailed Kotlin examples for Android development"); put("text", "Edited from Code") },
                 ToolContext(FileFs(root), sessionId = "code"))
             assertTrue(fromCode.output.contains("[memory_action:updated]"))
             val edited = requireNotNull(db.dao().memory(current.id))

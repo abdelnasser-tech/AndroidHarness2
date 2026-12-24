@@ -304,6 +304,7 @@ class LocalizationResourcesTest {
             "copy_tool_input", "copy_tool_output", "copy_tool_both", "copy_share_tool",
             "copy_options", "copy_xml_source", "copy_message", "copy_whole_turn",
             "copy_all_assistant", "copy_thoughts_activity_tools", "copy_user_assistant", "copy_this_message",
+            "copy_only_fails", "copy_no_fails",
             "copy_format_plain", "copy_nothing", "copy_char_count", "copy_share_file",
             "copy_too_large_shared_file", "copy_share_whole_turn",
             // strings.xml group: backup, summary, mass transfer, worldbook editor,

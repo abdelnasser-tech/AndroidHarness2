@@ -99,4 +99,20 @@ class CostDashboardTest {
         assertEquals(1, dash.unknownRequests)
         assertTrue(dash.partial)
     }
+
+    @Test fun `unreported rows count as unknown cost and savings`() {
+        // The known subtotal excludes the unreported row, so it must
+        // not read complete: footer counts such a row unpriced.
+        val dash = costDashboardSummary(listOf(
+            row(100_000, 90_000),
+            row(900_000, 0, reported = false),
+            row(850_000, 0, reported = false, cacheClass = "keepalive"),
+        ))
+        assertEquals(2, dash.unknownRequests)
+        assertEquals(2, dash.unknownCostRows)
+        assertEquals(2, dash.unknownSavingsRows)
+        assertFalse(dash.costComplete)
+        // Keepalive hit-rate counters stay valid-rows-only.
+        assertEquals(0, dash.keepaliveRequests)
+    }
 }

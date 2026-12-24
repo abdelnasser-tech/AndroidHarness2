@@ -132,7 +132,7 @@ class DependencyPinsTest {
                 "grep \"com.github.topjohnwu.libsu:service:\" app/gradle.lockfile",
             ),
         )
-        assertTrue(workflow.contains("test -s \"\$f\""))
+        assertTrue(workflow.contains("[ ! -s \"\$f\" ]"))
     }
 
     @Test
@@ -220,5 +220,56 @@ class DependencyPinsTest {
         // files are committed; that false claim is what this slice
         // exists to correct.
         assertTrue(contributing.contains("are **not active yet**"))
+    }
+
+    @Test
+    fun firstRunTimeoutsFailureArtifactAndStrayLockfiles() {
+        // Every step is time-bounded inside the job cap; a hung
+        // Gradle invocation must not eat the whole dispatch.
+        assertTrue(workflow.contains("timeout-minutes: 120"))
+        assertTrue(
+            Regex("timeout-minutes:").findAll(workflow).count() >= 14,
+        )
+        // Secret-free and read-only: generation never sees signing
+        // material and never commits (signing isolation).
+        assertFalse(workflow.contains("secrets."))
+        assertFalse(workflow.contains("contents: write"))
+        // Missing/empty pins are named before any grep runs, so a
+        // negated grep on a missing file cannot invert to success.
+        assertTrue(
+            workflow.indexOf("Generated pin file missing or empty") <
+                workflow.indexOf("com.github.topjohnwu.libsu:core:"),
+        )
+        // Stray lockfiles the gate does not cover must fail the
+        // check: root play lockfile (init script renames root too)
+        // and a non-play local_gpu lockfile.
+        assertTrue(workflow.contains("[ -f gradle-play.lockfile ]"))
+        assertTrue(workflow.contains("[ -f local_gpu/gradle.lockfile ]"))
+        // Re-run replaces the sha-bound artifact; a failed run
+        // still uploads partial pins under a -failed- name that
+        // CONTRIBUTING says never to commit.
+        assertTrue(workflow.contains("overwrite: true"))
+        assertTrue(workflow.contains("retention-days: 90"))
+        assertTrue(workflow.contains("if: failure()"))
+        assertTrue(
+            workflow.contains(
+                "dependency-pins-failed-\${{ github.sha }}",
+            ),
+        )
+        assertTrue(contributing.contains("dependency-pins-failed-"))
+        // Digests let the reviewer prove the downloaded artifact
+        // matches this run's output; NDK cache key is shared with
+        // the main build workflow.
+        assertTrue(workflow.contains("sha256sum app/gradle.lockfile"))
+        // No "! grep" checks: errexit never fires on a command
+        // whose status is inverted with !, so a negated grep check
+        // passes silently (the feature-delivery split check was
+        // toothless in exactly this way). Explicit if/exit only.
+        assertFalse(workflow.contains("! grep"))
+        assertTrue(
+            workflow.contains(
+                "key: ndk-27.2.12479018-\${{ runner.os }}",
+            ),
+        )
     }
 }

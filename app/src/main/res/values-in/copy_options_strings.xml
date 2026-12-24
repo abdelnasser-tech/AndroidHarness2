@@ -23,6 +23,8 @@
     <string name="copy_thoughts_activity_tools">Pemikiran + aktivitas + alat</string>
     <string name="copy_user_assistant">Pengguna + asisten</string>
     <string name="copy_this_message">Pesan ini</string>
+    <string name="copy_only_fails">Hanya kegagalan</string>
+    <string name="copy_no_fails">Tidak ada kegagalan di giliran ini</string>
     <string name="copy_format_plain">Teks biasa</string>
     <string name="copy_format_markdown">Markdown</string>
     <string name="copy_format_xml">XML</string>

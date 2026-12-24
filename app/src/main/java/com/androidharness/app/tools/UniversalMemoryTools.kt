@@ -14,8 +14,9 @@ import kotlinx.serialization.json.jsonPrimitive
 class RememberTool(private val memory: MemoryRepository) : Tool {
     override val name = "remember"
     override val description =
-        "Save a durable fact in the global memory shared by Chat, Code and every workspace. Recall related facts before saving. " +
-        "To correct a saved fact, pass its memory_id and exact previous_text instead of creating a duplicate. " +
+        "Save a durable fact in the global memory shared by Chat, Code and every workspace. " +
+        "Re-saving the same or a near-duplicate fact updates the existing memory in place (same memory_id) instead of duplicating it. " +
+        "To correct a saved fact whose wording changed a lot, pass its memory_id and exact previous_text. " +
         "For a consolidated memory, first retrieve its full text with recall(memory_id) and preserve the other facts when editing. " +
             "Use it for stable user preferences, ongoing work, decisions, and reusable project facts. " +
             "Keep each entry short and standalone. Do not save secrets, credentials, transient details, " +
@@ -28,7 +29,7 @@ class RememberTool(private val memory: MemoryRepository) : Tool {
         mapOf(
             "memory_id" to Schema.string("Existing memory ID to update. Omit only for a new fact."),
             "previous_text" to Schema.string("Required when updating: exact text most recently supplied or recalled for this ID."),
-            "allow_similar" to Schema.boolean("Set true only after checking the similar memory and confirming these are distinct facts."),
+            "allow_similar" to Schema.boolean("Set true only when this is a distinct fact from a similar saved memory; otherwise a near-duplicate re-save updates that memory in place."),
             "text" to Schema.string("The fact to remember, written as a short standalone statement."),
             "category" to Schema.string(
                 "One of profile, preference, project, decision, or fact (default fact). Ignored when folder is set.",
@@ -70,10 +71,12 @@ class RememberTool(private val memory: MemoryRepository) : Tool {
         } catch (e: IllegalArgumentException) { throw ToolFailure(e.message ?: "Could not save memory.") }
           catch (e: IllegalStateException) { throw ToolFailure(e.message ?: "Could not save memory.") }
         val action = result.action.name.lowercase()
-        return ToolResult(true, when (result.action) {
-            MemoryRepository.Action.SAVED -> "Memory saved."
-            MemoryRepository.Action.UPDATED -> "Memory updated."
-            MemoryRepository.Action.UNCHANGED -> "Already saved; no duplicate was created."
+        return ToolResult(true, when {
+            result.deduped && result.action == MemoryRepository.Action.UPDATED ->
+                "Updated the existing similar memory in place; no duplicate was created."
+            result.action == MemoryRepository.Action.SAVED -> "Memory saved."
+            result.action == MemoryRepository.Action.UPDATED -> "Memory updated."
+            else -> "Already saved; no duplicate was created."
         } + (result.createdFolder?.let { "\nCreated folder \"$it\". Tell the user, since it shows in Settings > Memory." } ?: "") +
             "\n[memory_id:${result.memory.id}]\n[folder:${com.androidharness.app.data.MemoryFolders.label(result.memory)}]" +
             (if (result.memory.keywords.isNotBlank()) "\n[keywords:${result.memory.keywords}]" else "") +

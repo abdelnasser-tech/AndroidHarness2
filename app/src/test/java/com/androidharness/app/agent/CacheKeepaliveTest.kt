@@ -1313,4 +1313,31 @@ class CacheKeepaliveTest {
         assertFalse(source.contains(
             "now - maxOf(record.lastPingAt, record.lastMainAt) > 15"))
     }
+
+    @Test
+    fun `unreported or invalid ping usage is not a retention measurement`() {
+        // Unreported carries cached=0 by construction; that is not a
+        // proven eviction and must not set evidence or stop as one.
+        assertFalse(CacheKeepalivePolicy.isMeasuredPing(false, 400_000, 0, 0))
+        assertFalse(CacheKeepalivePolicy.isMeasuredPing(true, 400_000, 400_001, 0))
+        assertFalse(CacheKeepalivePolicy.isMeasuredPing(true, 400_000, 300_000, 100_001))
+        assertFalse(CacheKeepalivePolicy.isMeasuredPing(true, 0, 0, 0))
+        assertTrue(CacheKeepalivePolicy.isMeasuredPing(true, 400_000, 0, 0))
+        assertTrue(CacheKeepalivePolicy.isMeasuredPing(true, 400_000, 399_000, 500))
+    }
+
+    @Test
+    fun `ping ledger cost clamps cached to billed input`() {
+        val prices = com.androidharness.app.llm.ModelsDev
+            .metaCachePrices("muse-ember-1.1", 400_000)!!
+        // 100k fresh at 0.07 + 300k cached at 0.002 + 1 output at 0.35, per 1M.
+        assertEquals(0.007 + 0.0006 + 0.00000035,
+            CacheKeepalivePolicy.pingCostUsd(prices, 400_000, 300_000, 1), 1e-12)
+        // Bogus cached > input charges at most the prompt, at read rate.
+        assertEquals(0.0008,
+            CacheKeepalivePolicy.pingCostUsd(prices, 400_000, 900_000, 0), 1e-12)
+        // Unreported split reserves full input for the spend cap.
+        assertEquals(0.028,
+            CacheKeepalivePolicy.pingCostUsd(prices, 400_000, 0, 0), 1e-12)
+    }
 }

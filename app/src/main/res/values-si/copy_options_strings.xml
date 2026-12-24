@@ -23,6 +23,8 @@
     <string name="copy_thoughts_activity_tools">සිතුවිලි + ක්‍රියාකාරකම + මෙවලම්</string>
     <string name="copy_user_assistant">පරිශීලක + සහායක</string>
     <string name="copy_this_message">මෙම පණිවිඩය</string>
+    <string name="copy_only_fails">අසාර්ථක ඒවා පමණි</string>
+    <string name="copy_no_fails">මෙම වාරයේ අසාර්ථකත්වයන් නැත</string>
     <string name="copy_format_plain">සාමාන්‍ය පෙළ</string>
     <string name="copy_format_markdown">Markdown</string>
     <string name="copy_format_xml">XML</string>

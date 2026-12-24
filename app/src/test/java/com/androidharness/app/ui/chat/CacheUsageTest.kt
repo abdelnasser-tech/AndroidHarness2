@@ -1478,4 +1478,30 @@ class CacheUsageTest {
         assertEquals(250L, usage.costCachedTokens)
         assertEquals(40L, usage.costCacheWriteTokens)
     }
+
+    @Test fun `footer prices static table models without a catalog`() {
+        // Session cost priced claude-sonnet-4 from the offline table
+        // while the footer, consulting only the catalog, said unknown.
+        ModelsDev.replaceForTesting(emptyMap())
+        val r = row(1_000_000, 500_000, writes = 100_000, model = "claude-sonnet-4")
+        val price = cachePricesFor(r)!!
+        assertEquals(3.0, price.input, 1e-9)
+        assertEquals(0.3, price.read!!, 1e-9)
+        assertEquals(3.75, price.write!!, 1e-9)
+        // 400k uncached at 3 + 500k read at 0.3 + 100k write at 3.75, per 1M.
+        assertEquals(1.2 + 0.15 + 0.375, totalInputCost(r, price)!!, 1e-9)
+    }
+
+    @Test fun `fresh and unreported input count reported rows only`() {
+        // 100 reported (80 cached, 10 write) inside 1000 total input:
+        // fresh is 10, not 1000 - 80 - 10 invented fresh tokens.
+        val usage = UsageStats(totalInput = 1000, totalCached = 80, totalCacheWrite = 10,
+            reportedInput = 100, reportedCached = 80, reportedCacheWrite = 10)
+        assertEquals(900L, usage.unreportedInputTokens)
+        assertEquals(10L, usage.freshInputTokens)
+        // Legacy session without usage events: totals are the record.
+        val legacy = UsageStats(totalInput = 1000, totalCached = 250, totalCacheWrite = 40)
+        assertEquals(0L, legacy.unreportedInputTokens)
+        assertEquals(710L, legacy.freshInputTokens)
+    }
 }

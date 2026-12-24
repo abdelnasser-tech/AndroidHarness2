@@ -23,6 +23,8 @@
     <string name="copy_thoughts_activity_tools">চিন্তা + কার্যকলাপ + টুল</string>
     <string name="copy_user_assistant">ব্যবহারকারী + সহকারী</string>
     <string name="copy_this_message">এই বার্তা</string>
+    <string name="copy_only_fails">শুধু ব্যর্থতা</string>
+    <string name="copy_no_fails">এই টার্নে কোনো ব্যর্থতা নেই</string>
     <string name="copy_format_plain">সাধারণ পাঠ্য</string>
     <string name="copy_format_markdown">Markdown</string>
     <string name="copy_format_xml">XML</string>

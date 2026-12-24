@@ -23,6 +23,8 @@
     <string name="copy_thoughts_activity_tools">افکار + فعالیت + ابزارها</string>
     <string name="copy_user_assistant">کاربر + دستیار</string>
     <string name="copy_this_message">این پیام</string>
+    <string name="copy_only_fails">فقط شکست‌ها</string>
+    <string name="copy_no_fails">در این نوبت شکستی نیست</string>
     <string name="copy_format_plain">متن ساده</string>
     <string name="copy_format_markdown">Markdown</string>
     <string name="copy_format_xml">XML</string>

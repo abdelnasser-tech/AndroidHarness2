@@ -23,6 +23,8 @@
     <string name="copy_thoughts_activity_tools">Мысли + активность + инструменты</string>
     <string name="copy_user_assistant">Пользователь + ассистент</string>
     <string name="copy_this_message">Это сообщение</string>
+    <string name="copy_only_fails">Только сбои</string>
+    <string name="copy_no_fails">В этом ходе нет сбоев</string>
     <string name="copy_format_plain">Обычный текст</string>
     <string name="copy_format_markdown">Markdown</string>
     <string name="copy_format_xml">XML</string>

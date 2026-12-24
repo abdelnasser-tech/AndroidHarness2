@@ -442,7 +442,13 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
     }
 
     enum class Action { SAVED, UPDATED, UNCHANGED }
-    data class WriteResult(val memory: MemoryEntity, val action: Action, val createdFolder: String? = null)
+    data class WriteResult(
+        val memory: MemoryEntity,
+        val action: Action,
+        val createdFolder: String? = null,
+        /** True when a re-save updated an existing same/near-duplicate record in place. */
+        val deduped: Boolean = false,
+    )
 
     suspend fun remember(text: String, category: MemoryCategory, requestedScope: MemoryScope, sessionId: String?): MemoryEntity? =
         if (text.isBlank()) null else rememberResult(text, category, requestedScope, sessionId).memory
@@ -481,15 +487,38 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
             } else {
                 val clean = checkedText(text)
                 // Requested scope is legacy input; memories always land global.
+                // Dedupe by id: re-saving the same or a near-duplicate fact
+                // updates that record in place instead of duplicating it or
+                // blocking on the similar-memory guard (which fired on the
+                // agent's own mistake log). allow_similar still means the
+                // caller confirmed a distinct fact, so only an exact match
+                // dedupes then. Folder/category/keywords/trigger are kept
+                // unless the re-save explicitly provides them.
                 val candidates = available.filter { !it.isSummary }
-                val duplicate = candidates.firstOrNull { MemoryMatch.key(it.text) == MemoryMatch.key(clean) }
-                if (duplicate != null) {
-                    check(duplicate.enabled) { "This fact already exists as a disabled memory. Enable it in Settings before using it again." }
-                    return@withTransaction WriteResult(duplicate, Action.UNCHANGED)
-                }
-                if (!allowSimilar) {
-                    val near = candidates.firstOrNull { MemoryMatch.key(it.text) != MemoryMatch.key(clean) && MemoryMatch.similar(it.text, clean) }
-                    check(near == null) { "Similar memory [id:${near?.id}]: ${near?.text}. Recall it and update by memory_id, or set allow_similar only if these are distinct facts." }
+                val exact = candidates.firstOrNull { MemoryMatch.key(it.text) == MemoryMatch.key(clean) }
+                val target = exact ?: if (allowSimilar) null else MemoryMatch.dedupeTarget(candidates, clean)
+                if (target != null) {
+                    check(target.enabled) { "This fact already exists as a disabled memory. Enable it in Settings before using it again." }
+                    val (folderTarget, created) = if (folder != null) {
+                        ensure(MemoryFolders.target(folder, category ?: MemoryCategory.fromStored(target.category)))
+                    } else {
+                        MemoryFolderTarget(category ?: MemoryCategory.fromStored(target.category),
+                            target.folder.takeIf { category == null }) to null
+                    }
+                    if (!MemoryFolders.same(folderTarget.folder, target.folder)) viewer.checkFolder(folderTarget.folder)
+                    val words = keywords?.let { MemoryKeywords.checked(it) } ?: target.keywords
+                    val gated = checkedTriggerOnly(triggerOnly ?: target.triggerOnly, words)
+                    // A casing/punctuation-only re-save is unchanged, not an edit.
+                    if (MemoryMatch.key(target.text) == MemoryMatch.key(clean) &&
+                        target.category == folderTarget.category.name &&
+                        target.folder == folderTarget.folder && target.keywords == words && target.triggerOnly == gated) {
+                        return@withTransaction WriteResult(target, Action.UNCHANGED, deduped = true)
+                    }
+                    val updated = target.copy(text = clean, category = folderTarget.category.name,
+                        folder = folderTarget.folder, keywords = words, triggerOnly = gated,
+                        updatedAt = System.currentTimeMillis())
+                    dao.upsertMemory(updated)
+                    return@withTransaction WriteResult(updated, Action.UPDATED, created, deduped = true)
                 }
                 val words = MemoryKeywords.checked(keywords)
                 val gated = checkedTriggerOnly(triggerOnly == true, words)

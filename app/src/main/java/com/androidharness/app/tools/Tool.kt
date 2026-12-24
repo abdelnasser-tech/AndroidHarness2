@@ -166,7 +166,9 @@ class ToolRegistry(private val tools: List<Tool>) {
                 DeleteFileTool(),
                 MoveFileTool(),
                 WebFetchTool(httpClient, searchApi = searchApi, refreshApi = searchApiRefresh,
-                    renderedReader = browserController?.let { browser -> { budget -> BrowserReadTool(browser, budget) } }),
+                    renderedReader = browserController?.let { browser -> { budget -> BrowserReadTool(browser, budget) } },
+                    // Non-rotating setup snapshot: keyless extract follows the keyless toggle.
+                    keylessExtractEnabled = { searchSetup().keyless }),
                 WebFetchTool(httpClient, searchApi = searchApi, refreshApi = searchApiRefresh).let { pages ->
                     WebSearchTool(httpClient, searchApi, refreshApi = searchApiRefresh,
                         pageReader = SearchPageReader(pages::readText), setup = searchSetup, refreshSetup = searchSetupRefresh)

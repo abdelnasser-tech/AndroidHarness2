@@ -38,9 +38,14 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     # x86_64 native (llama/Vulkan) compile dominates; the smoke tests
-    # themselves are seconds. 90 matches the worst observed native
-    # build plus emulator boot, with headroom.
-    timeout-minutes: 90
+    # themselves are seconds. 120, not 90: this workflow has never
+    # run, and a cold runner pays NDK + system-image downloads, the
+    # full x86_64 native build, and emulator boot in one job -- the
+    # arm64 release assemble alone is capped at 75 in the main
+    # workflow. Per-step timeouts below bound any single hang well
+    # inside this cap, so the extra headroom only absorbs slow
+    # first-run work, it does not let a hang burn longer per step.
+    timeout-minutes: 120
     steps:
       - name: Checkout
         timeout-minutes: 5
@@ -62,13 +67,38 @@ jobs:
       # Same toolchain the PR/nightly builds install: the runner image
       # does not carry the pinned NDK, and AGP refuses to configure
       # without it.
+      # Same cache key/path as the main build workflow, so the
+      # pinned NDK is shared instead of re-downloaded nightly.
+      - name: Cache pinned NDK
+        timeout-minutes: 10
+        uses: actions/cache@v4
+        id: ndk-cache
+        with:
+          path: /usr/local/lib/android/sdk/ndk/27.2.12479018
+          key: ndk-27.2.12479018-${{ runner.os }}
+
       - name: Install pinned NDK
         timeout-minutes: 15
+        if: steps.ndk-cache.outputs.cache-hit != 'true'
         run: "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager --install 'ndk;27.2.12479018'"
 
       - name: Install Vulkan shader compiler
         timeout-minutes: 10
         run: sudo apt-get update && sudo apt-get install -y glslc
+
+      # Build both APKs before spending anything on the emulator:
+      # a compile failure then surfaces without the system-image
+      # download and boot, and the native build does not compete
+      # with the booted emulator for RAM. connectedDebugAndroidTest
+      # below reuses these outputs (up-to-date) and only installs
+      # and runs. Same sanctioned ABI swap as the test step.
+      - name: Prebuild app and test APKs (x86_64)
+        timeout-minutes: 60
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest \
+            -Pah2.ciTestAbi=x86_64 \
+            --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-prebuild.log"
 
       # GitHub's ubuntu runners expose /dev/kvm but not to the runner
       # user by default; without this the emulator falls back to full
@@ -103,6 +133,9 @@ jobs:
           set -uo pipefail
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           yes | timeout 120 "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          # 480s per candidate: licenses (120) + both candidates
+          # must fit this step's 20-minute cap, or the step timeout
+          # kills the fallback install it exists to allow.
           # API fallback: android-35 google_apis x86_64 is the
           # preferred image; if that package is unavailable on the
           # runner's SDK channel (first-run risk), fall back to 34
@@ -116,7 +149,7 @@ jobs:
           chosen=""
           for api in $candidates; do
             echo "Trying system image android-$api"
-            if timeout 600 "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
+            if timeout 480 "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
                 "emulator" "platform-tools" \
                 "system-images;android-$api;google_apis;x86_64"; then
               chosen="$api"; break
@@ -132,10 +165,11 @@ jobs:
           "$SDK/emulator/emulator" -accel-check || \
             echo "::warning::emulator -accel-check failed; boot may be slow"
 
-      # 40, not 15: auto fallback can boot twice (35 fails, 34
-      # installs and boots) inside this one step.
+      # 50, not 15: auto fallback can boot twice (35 fails, 34
+      # installs and boots) and a same-API retry boots twice,
+      # inside this one step.
       - name: Create and boot emulator
-        timeout-minutes: 40
+        timeout-minutes: 50
         env:
           REQUESTED_API: ${{ inputs.api-level }}
         run: |
@@ -162,21 +196,31 @@ jobs:
             fi
             nohup "$SDK/emulator/emulator" -avd ah2-smoke \
               -no-window -no-audio -no-boot-anim -no-snapshot \
-              -gpu swiftshader_indirect -accel on \
+              -gpu swiftshader_indirect -accel on -no-metrics \
               -memory 4096 -cores 2 \
               > "$RUNNER_TEMP/emulator.log" 2>&1 &
             echo $! > "$RUNNER_TEMP/emulator.pid"
-            # Bounded: an unbounded wait-for-device hangs to the
-            # 90-minute job timeout with no diagnostics.
-            if ! timeout 180 "$SDK/platform-tools/adb" wait-for-device; then
-              echo "::error::adb wait-for-device timed out after 180s (API $api)"
-              tail -n 100 "$RUNNER_TEMP/emulator.log" || true
-              return 1
-            fi
+            # Bounded, and fail-fast if the emulator process dies:
+            # a plain wait-for-device would sit out the full 180s
+            # on an instantly-crashed emulator, log unread.
+            deadline=$((SECONDS + 180))
+            until [ "$(timeout 10 "$SDK/platform-tools/adb" get-state 2>/dev/null | tr -d '\r')" = "device" ]; do
+              if ! kill -0 "$(cat "$RUNNER_TEMP/emulator.pid")" 2>/dev/null; then
+                echo "::error::Emulator process died before adb saw it (API $api)"
+                tail -n 100 "$RUNNER_TEMP/emulator.log" || true
+                return 1
+              fi
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                echo "::error::adb did not see the emulator within 180s (API $api)"
+                tail -n 100 "$RUNNER_TEMP/emulator.log" || true
+                return 1
+              fi
+              sleep 5
+            done
             # wait-for-device returns before Android finishes
             # booting; poll sys.boot_completed with a hard deadline.
             deadline=$((SECONDS + 600))
-            until [ "$("$SDK/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
+            until [ "$(timeout 10 "$SDK/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do
               if ! kill -0 "$(cat "$RUNNER_TEMP/emulator.pid")" 2>/dev/null; then
                 echo "::error::Emulator process died during boot (API $api)"
                 tail -n 100 "$RUNNER_TEMP/emulator.log" || true
@@ -191,17 +235,17 @@ jobs:
             done
             # Verify, don't just print: a wrong-ABI or wrong-API
             # image would fail every test as noise.
-            sdk_level="$("$SDK/platform-tools/adb" shell getprop ro.build.version.sdk | tr -d '\r')"
-            abi="$("$SDK/platform-tools/adb" shell getprop ro.product.cpu.abi | tr -d '\r')"
+            sdk_level="$(timeout 10 "$SDK/platform-tools/adb" shell getprop ro.build.version.sdk | tr -d '\r')"
+            abi="$(timeout 10 "$SDK/platform-tools/adb" shell getprop ro.product.cpu.abi | tr -d '\r')"
             echo "Emulator ready: API $sdk_level ABI $abi"
             [ "$sdk_level" = "$api" ] || { echo "::error::Expected API $api, got $sdk_level"; return 1; }
             [ "$abi" = "x86_64" ] || { echo "::error::Expected x86_64 ABI, got $abi"; return 1; }
             # Deterministic device state for instrumentation:
             # animations off, lock screen dismissed.
             for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
-              "$SDK/platform-tools/adb" shell settings put global "$scale" 0 || true
+              timeout 10 "$SDK/platform-tools/adb" shell settings put global "$scale" 0 || true
             done
-            "$SDK/platform-tools/adb" shell input keyevent 82 || true
+            timeout 10 "$SDK/platform-tools/adb" shell input keyevent 82 || true
             return 0
           }
           stop_emulator() {
@@ -215,19 +259,32 @@ jobs:
           if try_boot "$chosen"; then
             exit 0
           fi
+          # Preserve the first attempt's log before any second boot
+          # overwrites it; the upload step carries both.
+          cp "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/emulator-first-attempt.log" 2>/dev/null || true
+          stop_emulator
           # Auto mode only: explicit dispatch choice is honored
-          # exactly, including its failure.
+          # exactly (no silent downgrade to another API level).
           if [ "${REQUESTED_API:-auto}" = "auto" ] && [ "$chosen" = "35" ]; then
             echo "::warning::API 35 installed but did not boot; falling back to API 34"
-            cp "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/emulator-api35.log" 2>/dev/null || true
-            stop_emulator
             if timeout 600 "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
                 "system-images;android-34;google_apis;x86_64" && try_boot 34; then
               echo "AH2_SMOKE_API=34" >> "$GITHUB_ENV"
               exit 0
             fi
+            echo "::error::Emulator failed to boot (requested: auto, tried: 35 then 34)"
+            exit 1
           fi
-          echo "::error::Emulator failed to boot (requested: ${REQUESTED_API:-auto}, first tried: $chosen)"
+          # No fallback applies (explicit choice, or auto already
+          # landed on 34 at install time): one same-API retry, so a
+          # transient boot failure does not fail the whole nightly.
+          # The AVD is recreated --force inside try_boot, so the
+          # retry starts from the same clean state.
+          echo "::warning::Emulator API $chosen did not boot; retrying once"
+          if try_boot "$chosen"; then
+            exit 0
+          fi
+          echo "::error::Emulator failed to boot after retry (requested: ${REQUESTED_API:-auto}, API: $chosen)"
           exit 1
 
       # -Pah2.ciTestAbi=x86_64 is the one sanctioned ABI swap (see
@@ -248,7 +305,8 @@ jobs:
       # rest of the 140+ androidTest suite) stay out. Widening this
       # list is a conscious edit here and in DeviceSmokeWorkflowTest.
       - name: Run emulator smoke tests
-        timeout-minutes: 60
+        # APKs are prebuilt above; this is install + run only.
+        timeout-minutes: 45
         run: |
           set -o pipefail
           ./gradlew :app:connectedDebugAndroidTest \
@@ -271,13 +329,15 @@ jobs:
           # Placeholders so the artifact always carries every log
           # name, even when an early step died before creating it;
           # a missing file then means upload failure, not ambiguity.
-          for f in emulator.log emulator-api35.log logcat.txt device-props.txt gradle-smoke.log; do
+          for f in emulator.log emulator-first-attempt.log logcat.txt device-props.txt gradle-prebuild.log gradle-smoke.log; do
             [ -f "$RUNNER_TEMP/$f" ] || echo "not captured (step did not reach it)" > "$RUNNER_TEMP/$f"
           done
           ls -l "$RUNNER_TEMP"/emulator.log "$RUNNER_TEMP"/logcat.txt \
             "$RUNNER_TEMP"/gradle-smoke.log 2>/dev/null || true
+          df -h / | tail -1 || true
           {
             echo "### Device smoke"
+            echo "- Commit: ${{ github.sha }}"
             echo "- Requested API: ${{ inputs.api-level || 'auto (schedule)' }}"
             echo "- Booted API: ${AH2_SMOKE_API:-unknown}"
             echo "- Job status: ${{ job.status }}"
@@ -293,10 +353,15 @@ jobs:
             app/build/reports/androidTests/connected
             app/build/outputs/androidTest-results/connected
             ${{ runner.temp }}/emulator.log
-            ${{ runner.temp }}/emulator-api35.log
+            ${{ runner.temp }}/emulator-first-attempt.log
             ${{ runner.temp }}/logcat.txt
             ${{ runner.temp }}/device-props.txt
+            ${{ runner.temp }}/gradle-prebuild.log
             ${{ runner.temp }}/gradle-smoke.log
+          # Re-running a failed attempt must replace the report,
+          # not fail the upload on an artifact name conflict --
+          # the flaky-emulator re-run is exactly when this matters.
+          overwrite: true
           if-no-files-found: ignore
           retention-days: 14
 

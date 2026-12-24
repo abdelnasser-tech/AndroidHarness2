@@ -54,13 +54,32 @@ internal object MemoryMatch {
         val matches = terms.intersect(content).size
         return matches.toDouble() / terms.size + if (key(query).isNotBlank() && key(text).contains(key(query))) 1.0 else 0.0
     }
-    /** A suggestion, never permission to overwrite a differently worded fact. */
+    /** Token overlap of the smaller text, 0..1; 0 when either side has no content words. */
+    fun overlap(a: String, b: String): Double {
+        val left = tokens(a); val right = tokens(b)
+        if (left.isEmpty() || right.isEmpty()) return 0.0
+        return left.intersect(right).size.toDouble() / minOf(left.size, right.size)
+    }
+
     fun similar(a: String, b: String): Boolean {
         val left = tokens(a); val right = tokens(b)
         if (left.isEmpty() || right.isEmpty()) return false
-        val overlap = left.intersect(right).size.toDouble() / minOf(left.size, right.size)
-        return overlap >= .8 && left.intersect(right).size >= 3 &&
+        return overlap(a, b) >= .8 && left.intersect(right).size >= 3 &&
             minOf(left.size, right.size).toDouble() / maxOf(left.size, right.size) >= .65
+    }
+
+    /**
+     * The existing memory a re-save should update in place instead of
+     * duplicating or blocking on the similar-memory guard: an exact match
+     * first, else the most similar near-duplicate. Null means genuinely new.
+     * Summaries are never targets; editing a digest stays an explicit
+     * memory_id update so its other facts cannot be clobbered by a re-save.
+     */
+    fun dedupeTarget(candidates: List<MemoryEntity>, clean: String): MemoryEntity? {
+        val pool = candidates.filter { !it.isSummary && it.consolidatedInto == null }
+        pool.firstOrNull { key(it.text) == key(clean) }?.let { return it }
+        return pool.filter { similar(it.text, clean) }
+            .maxWithOrNull(compareBy<MemoryEntity> { overlap(it.text, clean) }.thenBy { it.updatedAt })
     }
 }
 

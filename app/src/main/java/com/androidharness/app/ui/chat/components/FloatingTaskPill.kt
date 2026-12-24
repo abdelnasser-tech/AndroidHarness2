@@ -39,9 +39,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -86,8 +86,25 @@ import kotlinx.coroutines.launch
 internal object TaskUiSizes {
     /** Smallest status/control glyph in the task UI. */
     val MIN_ICON = 20.dp
-    /** Slot every row status icon sits in. */
+    /** Slot every row status icon sits in; the text column starts after it. */
     val STATUS_SLOT = 24.dp
+    /** Visual diameter every status glyph aims for inside the slot. */
+    val STATUS_GLYPH = 22.dp
+    /** Pending ring diameter: a full-slot empty circle read oversized beside
+     *  the inset cookie/block glyphs, so it sits inside the slot instead. */
+    val PENDING_RING = 20.dp
+    /** Row start padding, shared by header, task rows, and the completed row
+     *  so their left columns line up exactly. */
+    val ROW_START = 10.dp
+    /** Gap between the status slot and the row text. */
+    val STATUS_GAP = 10.dp
+    /** PlayArrow's triangle fills only ~11x14 of its 24 viewport, so the
+     *  nominal icon must overshoot the slot for the triangle itself to read
+     *  at glyph size (24 * 1.15 nominal, ~13x16dp triangle). */
+    const val PLAY_ICON_FRACTION = 1.15f
+    /** Always-drawn ring track width: at 0/N the progress arc is empty, so
+     *  this track is the only ring the pill shows. */
+    val RING_TRACK = 3.dp
     /** Minimum touch target: pill, collapse button, completed-count row. */
     val TOUCH_TARGET = 48.dp
     val PILL_HEIGHT = 48.dp
@@ -99,6 +116,18 @@ internal object TaskUiSizes {
 /** Pill label width cap for a screen: chrome is margins + ring + paddings. */
 internal fun taskPillTextMaxWidth(screenWidth: Dp): Dp =
     (screenWidth - 32.dp - 61.dp).coerceIn(100.dp, TaskUiSizes.PILL_TEXT_MAX)
+
+/** Nominal size each status draws at inside the fixed 24dp slot. Filled and
+ *  ring shapes draw at their visual diameter; icon-font glyphs (block, pause,
+ *  the morphing cookie) are inset in their nominal box, so they draw at the
+ *  full slot to land at the same visual diameter. */
+internal fun taskStatusGlyphSize(status: TodoItem.Status): Dp = when (status) {
+    TodoItem.Status.COMPLETED -> TaskUiSizes.STATUS_GLYPH
+    TodoItem.Status.PENDING -> TaskUiSizes.PENDING_RING
+    TodoItem.Status.IN_PROGRESS,
+    TodoItem.Status.BLOCKED,
+    TodoItem.Status.DEFERRED -> TaskUiSizes.STATUS_SLOT
+}
 
 /** Ring count size: bigger than the old 9sp, shrinking only for 2-3 digit totals. */
 internal fun taskRingCountSp(done: Int, total: Int): Int = when {
@@ -388,10 +417,14 @@ internal fun FloatingTaskPill(
                 Surface(Modifier.width(width).heightIn(max = maxPanelHeight)
                     // Any touch on the open list keeps it open; the pill closes it.
                     .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false); touchList() } },
-                    shape = RoundedCornerShape(20.dp), color = scheme.surfaceContainerHigh, shadowElevation = 9.dp) {
+                    shape = RoundedCornerShape(20.dp), color = scheme.surfaceContainerHigh, shadowElevation = 9.dp,
+                    // Opaque surface plus a hairline edge: the floating panel
+                    // covers chat content (the Thoughts header included), and
+                    // without an edge that content read as overlapping rows.
+                    border = androidx.compose.foundation.BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = .6f))) {
                     Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 6.dp)) {
                         // One line of header: the title and the count, then the collapse button.
-                        Row(Modifier.fillMaxWidth().heightIn(min = TaskUiSizes.TOUCH_TARGET).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = TaskUiSizes.TOUCH_TARGET).padding(start = TaskUiSizes.ROW_START), verticalAlignment = Alignment.CenterVertically) {
                             AnimatedContent(headerSummary, Modifier.weight(1f), label = "Task summary", transitionSpec = {
                                 (slideInVertically(expressiveDefaultSpatialSpec()) { it / 2 } + fadeIn(expressiveEffectsSpec())) togetherWith
                                     (slideOutVertically(expressiveEffectsSpec()) { -it / 2 } + fadeOut(tween(90)))
@@ -415,17 +448,23 @@ internal fun FloatingTaskPill(
                                     if (showCompleted) R.string.ui_collapse_task_list else R.string.ui_expand_task_list)
                                 Row(Modifier.fillMaxWidth()
                                     .heightIn(min = TaskUiSizes.TOUCH_TARGET)
-                                    .clip(RoundedCornerShape(5.dp))
+                                    .clip(RoundedCornerShape(
+                                        topStart = if (presentation.activeRows.isEmpty()) 14.dp else 5.dp,
+                                        topEnd = if (presentation.activeRows.isEmpty()) 14.dp else 5.dp,
+                                        bottomStart = if (presentation.completedRows.isEmpty()) 14.dp else 5.dp,
+                                        bottomEnd = if (presentation.completedRows.isEmpty()) 14.dp else 5.dp))
                                     .background(scheme.surfaceContainerLowest)
                                     .clickable(role = Role.Button, onClickLabel = completedToggleLabel) {
                                         showCompleted = !showCompleted
                                     }
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    .padding(start = TaskUiSizes.ROW_START, end = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Box(Modifier.size(TaskUiSizes.STATUS_SLOT).background(success, CircleShape),
-                                        contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Filled.Check, null, Modifier.size(TaskUiSizes.MIN_ICON), tint = scheme.surface)
+                                    horizontalArrangement = Arrangement.spacedBy(TaskUiSizes.STATUS_GAP)) {
+                                    Box(Modifier.size(TaskUiSizes.STATUS_SLOT), contentAlignment = Alignment.Center) {
+                                        Box(Modifier.size(taskStatusGlyphSize(TodoItem.Status.COMPLETED))
+                                            .background(success, CircleShape), contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Filled.Check, null, Modifier.size(TaskUiSizes.MIN_ICON), tint = scheme.surface)
+                                        }
                                     }
                                     Text(stringResource(R.string.ui_todo_completed_count, presentation.completedCount),
                                         style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant,
@@ -561,17 +600,24 @@ private fun TaskRing(progress: Float, done: Int, total: Int, allDone: Boolean, j
                         Icon(Icons.Filled.Check, null, Modifier.size(TaskUiSizes.MIN_ICON), tint = scheme.surface)
                     }
                     RingFace.JUST_FINISHED -> Box(Modifier.size(RING), contentAlignment = Alignment.Center) {
+                        // Own track ring, always drawn (see PROGRESS).
+                        Box(Modifier.fillMaxSize().border(TaskUiSizes.RING_TRACK, scheme.outlineVariant, CircleShape))
                         com.androidharness.app.ui.common.AppCircularProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxSize(),
-                            color = success, trackColor = scheme.surfaceContainerLow)
+                            color = success, trackColor = androidx.compose.ui.graphics.Color.Transparent)
                         Box(Modifier.size(TaskUiSizes.STATUS_SLOT).background(success, CircleShape),
                             contentAlignment = Alignment.Center) {
                             Icon(Icons.Filled.Check, null, Modifier.size(TaskUiSizes.MIN_ICON), tint = scheme.surface)
                         }
                     }
                     RingFace.PROGRESS -> Box(Modifier.size(RING), contentAlignment = Alignment.Center) {
+                        // Own track ring, always drawn: at 0/N the progress arc
+                        // is empty and the indicator's own track
+                        // (surfaceContainerLow on the pill) was invisible, so
+                        // the pill showed a bare count with no ring icon.
+                        Box(Modifier.fillMaxSize().border(TaskUiSizes.RING_TRACK, scheme.outlineVariant, CircleShape))
                         com.androidharness.app.ui.common.AppCircularProgressIndicator(progress = { progress },
                             modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = twist.value },
-                            color = scheme.primary, trackColor = scheme.surfaceContainerLow)
+                            color = scheme.primary, trackColor = androidx.compose.ui.graphics.Color.Transparent)
                         AnimatedContent(done, label = "Task ring count", transitionSpec = {
                             (slideInVertically(expressiveDefaultSpatialSpec()) { it } + fadeIn(expressiveEffectsSpec())) togetherWith
                                 (slideOutVertically(expressiveEffectsSpec()) { -it } + fadeOut(tween(90)))
@@ -626,9 +672,13 @@ private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, c
     val lift = with(LocalDensity.current) { 14.dp.toPx() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(TaskUiSizes.STATUS_GAP),
         modifier = Modifier.fillMaxWidth()
             .graphicsLayer {
+                // Scale from the left edge: a center origin inset each row's
+                // icon/text column by a different amount while rows staggered
+                // in, which read as misaligned rows.
+                transformOrigin = TransformOrigin(0f, .5f)
                 val p = rise.value
                 alpha = p.coerceIn(0f, 1f)
                 translationY = (1f - p) * lift
@@ -638,25 +688,32 @@ private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, c
             .clip(RoundedCornerShape(topStart = if (first) 14.dp else 5.dp, topEnd = if (first) 14.dp else 5.dp,
                 bottomStart = if (last) 14.dp else 5.dp, bottomEnd = if (last) 14.dp else 5.dp))
             .background(glow.value)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .padding(start = TaskUiSizes.ROW_START, end = 10.dp, vertical = 6.dp)
             .semantics(mergeDescendants = true) { stateDescription = status },
     ) {
-        // 24dp status slot: the in-progress play glyph was 0.45*18dp
-        // (~8dp) beside bodySmall text and read as a speck on device.
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            AnimatedContent(todo.status, label = "Task status", transitionSpec = {
+        // Fixed 24dp status slot for every state, glyph centered in it, so
+        // the icon column and the text column never move between rows or
+        // across a status change. AnimatedContent gets the slot size too:
+        // wrap-content sizing let it animate 22<->24dp and shift the glyph.
+        Box(Modifier.size(TaskUiSizes.STATUS_SLOT), contentAlignment = Alignment.Center) {
+            AnimatedContent(todo.status, Modifier.size(TaskUiSizes.STATUS_SLOT),
+                contentAlignment = Alignment.Center, label = "Task status", transitionSpec = {
                 (scaleIn(expressiveSpatialSpec(), initialScale = .3f) + fadeIn(expressiveEffectsSpec())) togetherWith
                     (scaleOut(tween(120), targetScale = .5f) + fadeOut(tween(100)))
             }) { state ->
                 when (state) {
-                    TodoItem.Status.COMPLETED -> Box(Modifier.size(24.dp).background(success, CircleShape), contentAlignment = Alignment.Center) {
+                    TodoItem.Status.COMPLETED -> Box(Modifier.size(taskStatusGlyphSize(state)).background(success, CircleShape), contentAlignment = Alignment.Center) {
                         Icon(Icons.Filled.Check, null, Modifier.size(TaskUiSizes.MIN_ICON), tint = scheme.surface)
                     }
-                    // Play glyph = 24dp * 0.9 = 21.6dp, matching text height.
-                    TodoItem.Status.IN_PROGRESS -> MorphingStatusBadge(WorkState.Running, Icons.Outlined.PlayArrow, size = 24.dp, showOutcome = false, iconFraction = 0.9f)
-                    TodoItem.Status.PENDING -> Box(Modifier.size(24.dp).border(1.5.dp, scheme.outlineVariant, CircleShape))
-                    TodoItem.Status.BLOCKED -> Icon(Icons.Outlined.Block, null, Modifier.size(22.dp), tint = scheme.tertiary)
-                    TodoItem.Status.DEFERRED -> Icon(Icons.Outlined.Pause, null, Modifier.size(22.dp), tint = scheme.onSurfaceVariant)
+                    // Filled play at an overshoot fraction: the outlined
+                    // triangle at 0.9 of the slot was ~10dp wide and read as
+                    // a speck beside the pending ring.
+                    TodoItem.Status.IN_PROGRESS -> MorphingStatusBadge(WorkState.Running, Icons.Filled.PlayArrow,
+                        size = taskStatusGlyphSize(state), showOutcome = false,
+                        iconFraction = TaskUiSizes.PLAY_ICON_FRACTION)
+                    TodoItem.Status.PENDING -> Box(Modifier.size(taskStatusGlyphSize(state)).border(1.5.dp, scheme.outline, CircleShape))
+                    TodoItem.Status.BLOCKED -> Icon(Icons.Outlined.Block, null, Modifier.size(taskStatusGlyphSize(state)), tint = scheme.tertiary)
+                    TodoItem.Status.DEFERRED -> Icon(Icons.Outlined.Pause, null, Modifier.size(taskStatusGlyphSize(state)), tint = scheme.onSurfaceVariant)
                 }
             }
         }

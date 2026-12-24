@@ -198,7 +198,7 @@ private suspend fun runGit(
         )
     }
     if (res.exitCode != 0 && fullOutput.contains("not a git repository", ignoreCase = true)) {
-        return buildGitResult(res)
+        return buildGitResult(res, command = command)
     }
     // Defense in depth: -c should make dubious ownership impossible, but an
     // exotic setup that still hits it gets '*' persisted into the global
@@ -216,15 +216,17 @@ private suspend fun runGit(
             return buildGitResult(
                 res,
                 note = "[note: added safe.directory '*' to the global git config; the repository was owned by another uid]",
+                command = command,
             )
         }
     }
-    return buildGitResult(res)
+    return buildGitResult(res, command = command)
 }
 
 internal fun buildGitResult(
     res: com.androidharness.app.data.env.ShellRunResult,
     note: String? = null,
+    command: String? = null,
 ): ToolResult {
     val full = "${res.rawOutput}\n${res.rawStderr}"
     if (res.exitCode != 0 && (full.contains("not a git repository", ignoreCase = true) ||
@@ -270,7 +272,7 @@ internal fun buildGitResult(
             // Same shape as the shell tool, so a failed git call never reads like a success.
             if (res.timedOut) append("\nexit code: killed (timeout)")
             else if (res.exitCode != 0) append("\nexit code: ").append(res.exitCode)
-            if (!res.timedOut) exitCodeExplanation(res.exitCode)?.let { append("\n").append(it) }
+            if (!res.timedOut) exitCodeExplanation(res.exitCode, command ?: "git", res.rawStderr)?.let { append("\n").append(it) }
         }.trimEnd(),
     )
 }

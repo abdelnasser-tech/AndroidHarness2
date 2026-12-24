@@ -16,6 +16,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.graphicsLayer
 
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -212,6 +213,16 @@ internal fun queueTimingSummary(queue: List<QueuedPrompt>, defaultSteering: Stee
 /** Send now stops the in-flight run first, so while busy it needs a confirm. */
 internal fun queueSendNowNeedsStopConfirm(busy: Boolean): Boolean = busy
 
+/**
+ * TalkBack label for one queued item's action. Every item used to announce
+ * the identical "Edit queued message" / "Remove queued message", so with
+ * several queued there was no way to tell which item an action belonged to;
+ * the position suffix is numerals only, so it needs no translation. A lone
+ * item keeps the plain label.
+ */
+internal fun queueItemActionLabel(base: String, index: Int, count: Int): String =
+    if (count > 1) "$base, ${index + 1} / $count" else base
+
 @Composable
 fun MessageQueueCard(
     queue: List<QueuedPrompt>, onEdit: (String, String) -> Unit,
@@ -236,7 +247,11 @@ fun MessageQueueCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column {
             Row(Modifier.fillMaxWidth()
-                .clickable(role = androidx.compose.ui.semantics.Role.Button) { expanded = !expanded }
+                .clickable(
+                    role = androidx.compose.ui.semantics.Role.Button,
+                    onClickLabel = uiContext.getString(
+                        if (expanded) R.string.ui_collapse else R.string.ui_expand),
+                ) { expanded = !expanded }
                 .semantics {
                     stateDescription = uiContext.getString(
                         if (expanded) R.string.steering_queue_expanded else R.string.steering_queue_collapsed)
@@ -268,7 +283,13 @@ fun MessageQueueCard(
                     HorizontalDivider()
                     Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
                         Text(com.androidharness.app.core.response.UserMessageContent.visibleText(item.text), maxLines = 3, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().clickable { editingId = item.id }
+                            modifier = Modifier.fillMaxWidth()
+                                .clickable(
+                                    role = androidx.compose.ui.semantics.Role.Button,
+                                    onClickLabel = queueItemActionLabel(
+                                        uiContext.getString(R.string.ui_edit_queued_message),
+                                        index, queue.size),
+                                ) { editingId = item.id }
                                 .heightIn(min = 48.dp).padding(4.dp),
                             style = MaterialTheme.typography.bodySmall)
                         if (busy) Text(uiContext.getString(
@@ -280,23 +301,28 @@ fun MessageQueueCard(
                         FlowRow(Modifier.fillMaxWidth()) {
                             IconButton(onClick = { onMove(item.id, -1) }, enabled = index > 0,
                                 modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Default.KeyboardArrowUp, uiContext.getString(R.string.ui_move_message_up))
+                                Icon(Icons.Default.KeyboardArrowUp, queueItemActionLabel(uiContext.getString(R.string.ui_move_message_up), index, queue.size))
                             }
                             IconButton(onClick = { onMove(item.id, 1) }, enabled = index < queue.lastIndex,
                                 modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Default.KeyboardArrowDown, uiContext.getString(R.string.ui_move_message_down))
+                                Icon(Icons.Default.KeyboardArrowDown, queueItemActionLabel(uiContext.getString(R.string.ui_move_message_down), index, queue.size))
                             }
                             IconButton(onClick = { editingId = item.id }, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Default.Edit, uiContext.getString(R.string.ui_edit_queued_message))
+                                Icon(Icons.Default.Edit, queueItemActionLabel(uiContext.getString(R.string.ui_edit_queued_message), index, queue.size))
                             }
                             // Removal used to be one unconfirmed tap on the X
                             // beside Edit; the text was gone with no undo.
                             IconButton(onClick = { removeId = item.id }, modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Default.Close, uiContext.getString(R.string.ui_remove_queued_message))
+                                Icon(Icons.Default.Close, queueItemActionLabel(uiContext.getString(R.string.ui_remove_queued_message), index, queue.size))
                             }
                             TextButton(onClick = {
                                 if (queueSendNowNeedsStopConfirm(busy)) sendNowId = item.id else onSendNow(item.id)
-                            }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            }, modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    contentDescription = queueItemActionLabel(
+                                        uiContext.getString(R.string.ui_send_now),
+                                        index, queue.size)
+                                }) {
                                 Text(uiContext.getString(R.string.ui_send_now))
                             }
                         }
@@ -309,16 +335,16 @@ fun MessageQueueCard(
         var text by remember(item.id) { mutableStateOf(com.androidharness.app.core.response.UserMessageContent.visibleText(item.text)) }
         AlertDialog(onDismissRequest = { editingId = null }, title = { Text(uiContext.getString(R.string.ui_edit_queued_message)) },
             text = { OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 8) },
-            confirmButton = { TextButton(onClick = { onEdit(item.id, com.androidharness.app.core.response.UserMessageContent.edit(text, item.text)); editingId = null }, enabled = text.isNotBlank()) { Text(uiContext.getString(R.string.settings_action_save)) } },
-            dismissButton = { TextButton(onClick = { editingId = null }) { Text(uiContext.getString(R.string.settings_action_cancel)) } })
+            confirmButton = { TextButton(onClick = { onEdit(item.id, com.androidharness.app.core.response.UserMessageContent.edit(text, item.text)); editingId = null }, enabled = text.isNotBlank(), modifier = Modifier.heightIn(min = 48.dp)) { Text(uiContext.getString(R.string.settings_action_save)) } },
+            dismissButton = { TextButton(onClick = { editingId = null }, modifier = Modifier.heightIn(min = 48.dp)) { Text(uiContext.getString(R.string.settings_action_cancel)) } })
     }
     queue.firstOrNull { it.id == removeId }?.let { item ->
         AlertDialog(onDismissRequest = { removeId = null },
             title = { Text(uiContext.getString(R.string.ui_remove_queued_message)) },
             text = { Text(uiContext.getString(R.string.steering_queue_remove_body)) },
-            confirmButton = { TextButton(onClick = { onEdit(item.id, ""); removeId = null }) {
+            confirmButton = { TextButton(onClick = { onEdit(item.id, ""); removeId = null }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(uiContext.getString(R.string.settings_action_remove)) } },
-            dismissButton = { TextButton(onClick = { removeId = null }) {
+            dismissButton = { TextButton(onClick = { removeId = null }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(uiContext.getString(R.string.settings_action_cancel)) } })
     }
     queue.firstOrNull { it.id == sendNowId }?.let { item ->
@@ -326,9 +352,9 @@ fun MessageQueueCard(
         AlertDialog(onDismissRequest = { sendNowId = null },
             title = { Text(uiContext.getString(R.string.steering_queue_send_now_title)) },
             text = { Text(uiContext.getString(R.string.steering_queue_send_now_body)) },
-            confirmButton = { TextButton(onClick = { onSendNow(item.id); sendNowId = null }) {
+            confirmButton = { TextButton(onClick = { onSendNow(item.id); sendNowId = null }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(uiContext.getString(R.string.steering_queue_send_now_confirm)) } },
-            dismissButton = { TextButton(onClick = { sendNowId = null }) {
+            dismissButton = { TextButton(onClick = { sendNowId = null }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(uiContext.getString(R.string.settings_action_cancel)) } })
     }
 }

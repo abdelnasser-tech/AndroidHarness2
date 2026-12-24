@@ -111,4 +111,47 @@ class ModelPricesHonestyTest {
         assertEquals(0.0, ModelPrices.estimate("acme/model-x:free", 1_000_000, 1_000_000)!!, 0.0)
         assertEquals(0.0, ModelPrices.costFor("local-model:qwen-05b")!!.input, 0.0)
     }
+
+    @Test fun metaTableMatchesVerifiedListRates() {
+        // Verified per-1M list rates, 2026-12-24: input / cached / output.
+        fun rates(model: String) = ModelsDev.metaCachePrices(model, 100_000)!!
+        assertEquals(0.07, rates("muse-ember-1.1").input, 0.0)
+        assertEquals(0.002, rates("muse-ember-1.1").read!!, 0.0)
+        assertEquals(0.35, rates("muse-ember-1.1").output!!, 0.0)
+        assertEquals(0.10, rates("muse-ember-1.0").input, 0.0)
+        assertEquals(0.004, rates("muse-ember-1.0").read!!, 0.0)
+        assertEquals(0.50, rates("muse-ember-1.0").output!!, 0.0)
+        for (model in listOf("muse-spark-1.1", "muse-spark-1.2", "muse-spark-1.3")) {
+            assertEquals(model, 1.25, rates(model).input, 0.0)
+            assertEquals(model, 0.15, rates(model).read!!, 0.0)
+            assertEquals(model, 4.25, rates(model).output!!, 0.0)
+        }
+        assertEquals(4.00, rates("muse-wonder-1.0").input, 0.0)
+        assertEquals(0.20, rates("muse-wonder-1.0").read!!, 0.0)
+        assertEquals(20.00, rates("muse-wonder-1.0").output!!, 0.0)
+        // No Meta cache-write rate is published; unknown, never free.
+        assertNull(rates("muse-ember-1.1").write)
+    }
+
+    @Test fun unreportedCacheSplitIsUnknownNotAnInventedMiss() {
+        // Aggregate: 100k reported (90k cached) + 900k unreported.
+        // Pricing the unreported share at full input invented a miss
+        // the footer/dashboard call unknown.
+        assertNull(ModelPrices.estimate(
+            "muse-ember-1.1", 1_000_000, 0, cachedTokens = 90_000,
+            unreportedInputTokens = 900_000))
+        assertNull(ModelPrices.estimateSplit(
+            "muse-ember-1.1", 1_000_000, 0, cachedTokens = 90_000,
+            unreportedInputTokens = 900_000))
+        // Live single request with no reported split: unknown.
+        assertNull(ModelPrices.estimateAt(
+            "muse-ember-1.1", 100_000, 0, atMillis = 0L, cacheReported = false))
+        // Fully reported prices exactly as before.
+        assertEquals(0.007, ModelPrices.estimateAt(
+            "muse-ember-1.1", 100_000, 0, atMillis = 0L, cacheReported = true)!!, 1e-9)
+        // Provably zero models stay zero whatever the split was.
+        assertEquals(0.0, ModelPrices.estimate(
+            "acme/model-x:free", 1_000_000, 1_000_000,
+            unreportedInputTokens = 1_000_000)!!, 0.0)
+    }
 }

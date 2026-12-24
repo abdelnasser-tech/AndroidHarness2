@@ -28,28 +28,50 @@ concurrency:
 jobs:
   generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # Five Gradle invocations (two lockfile resolutions, then
+    # debug+release+unit-test, androidTest, and play release
+    # verification builds) on a cold runner: 90 left no headroom
+    # over a single release assemble's 75 in the main workflow.
+    # Manual dispatch only, and per-step timeouts below bound any
+    # single hang well inside this cap.
+    timeout-minutes: 120
     steps:
       - name: Checkout
+        timeout-minutes: 5
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Set up JDK 21
+        timeout-minutes: 5
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Gradle (caching)
+        timeout-minutes: 10
         uses: gradle/actions/setup-gradle@v6
 
       # Same toolchain as the PR build: the runner image does not carry
       # the pinned NDK, and AGP refuses to configure without it.
+      # Same cache key/path as the main build workflow, so the
+      # pinned NDK is shared instead of re-downloaded per dispatch.
+      - name: Cache pinned NDK
+        timeout-minutes: 10
+        uses: actions/cache@v4
+        id: ndk-cache
+        with:
+          path: /usr/local/lib/android/sdk/ndk/27.2.12479018
+          key: ndk-27.2.12479018-${{ runner.os }}
+
       - name: Install pinned NDK
+        timeout-minutes: 15
+        if: steps.ndk-cache.outputs.cache-hit != 'true'
         run: "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager --install 'ndk;27.2.12479018'"
 
       - name: Install Vulkan shader compiler
+        timeout-minutes: 10
         run: sudo apt-get update && sudo apt-get install -y glslc
 
       # Lockfiles for both distributions. The init script activates
@@ -71,12 +93,14 @@ jobs:
       # with bumped versions must not fail against the old committed
       # verification metadata before the steps below rewrite it.
       - name: Generate lockfiles (github distribution)
+        timeout-minutes: 20
         run: >-
           ./gradlew -I .github/scripts/dependency-locking.init.gradle
           :app:dependencies --write-locks
           --dependency-verification off --no-daemon --stacktrace
 
       - name: Generate lockfiles (play distribution)
+        timeout-minutes: 20
         run: >-
           ./gradlew -I .github/scripts/dependency-locking.init.gradle
           -Pdistribution=play :app:dependencies
@@ -89,6 +113,7 @@ jobs:
       # design, so use the same unsigned-release init script as the
       # release workflow; it resolves the identical release graph.
       - name: Generate verification metadata (github distribution)
+        timeout-minutes: 45
         run: >-
           ./gradlew --write-verification-metadata sha256
           -I .github/scripts/unsigned-release.init.gradle
@@ -107,6 +132,7 @@ jobs:
       # Any artifact generated before this step existed is stale:
       # regenerate, do not commit it.
       - name: Generate verification metadata (androidTest, emulator ABI)
+        timeout-minutes: 30
         run: >-
           ./gradlew --write-verification-metadata sha256
           -Pah2.ciTestAbi=x86_64
@@ -121,6 +147,7 @@ jobs:
       # proceed without the production keystore; this job's APKs are
       # discarded, only the verification metadata is uploaded.
       - name: Generate verification metadata (play distribution)
+        timeout-minutes: 45
         run: >-
           ./gradlew --write-verification-metadata sha256
           -Pdistribution=play -PallowDebugSignedRelease
@@ -131,8 +158,23 @@ jobs:
       # Fail loudly instead of uploading pins that silently omit the
       # one JitPack dependency this exercise exists to pin.
       - name: Check libsu is pinned
+        timeout-minutes: 5
         run: |
           set -euo pipefail
+          # Existence first, named: a missing/empty pin must fail
+          # here saying which file, not as a cryptic grep exit 2
+          # (and a negated grep on a missing file would invert to
+          # success). The root build gate activates locking only
+          # when this complete set is committed, and fails
+          # configuration on a partial set.
+          for f in app/gradle.lockfile app/gradle-play.lockfile \
+              local_gpu/gradle-play.lockfile \
+              gradle/verification-metadata.xml; do
+            if [ ! -s "$f" ]; then
+              echo "::error::Generated pin file missing or empty: $f"
+              exit 1
+            fi
+          done
           # Separate greps: one grep over both files would pass if
           # libsu appeared in only one of them, and the whole point
           # is that it is locked AND checksum-verified.
@@ -152,13 +194,36 @@ jobs:
           # every github build's lock validation).
           grep "com.google.android.play:feature-delivery:" \
             app/gradle-play.lockfile
-          ! grep -q "com.google.android.play:feature-delivery:" \
-            app/gradle.lockfile
+          # Explicit if/exit, never "! grep": errexit does not
+          # fire on a command whose status is inverted with !, so
+          # the negated form would let this check pass silently.
+          if grep -q "com.google.android.play:feature-delivery:" \
+              app/gradle.lockfile; then
+            echo "::error::feature-delivery leaked into the github lockfile"
+            exit 1
+          fi
           # Root has no project dependencies today; if a root
           # lockfile with module entries ever appears, the gate's
           # file list must grow before activation, not after.
-          if [ -f gradle.lockfile ]; then
-            ! grep -qvE '^(#|empty=|$)' gradle.lockfile
+          if [ -f gradle.lockfile ] && \
+              grep -qvE '^(#|empty=|$)' gradle.lockfile; then
+            echo "::error::Root gradle.lockfile has module entries; extend the gate file list before activation"
+            exit 1
+          fi
+          # Same for the play name: the init script renames the
+          # lockfile for every project in play mode, root included,
+          # so a root gradle-play.lockfile with entries would be
+          # neither uploaded nor gated. local_gpu likewise must not
+          # grow a non-play lockfile (it only exists in play).
+          if [ -f gradle-play.lockfile ] && \
+              grep -qvE '^(#|empty=|$)' gradle-play.lockfile; then
+            echo "::error::Root gradle-play.lockfile has module entries; extend the gate file list before activation"
+            exit 1
+          fi
+          if [ -f local_gpu/gradle.lockfile ] && \
+              grep -qvE '^(#|empty=|$)' local_gpu/gradle.lockfile; then
+            echo "::error::local_gpu/gradle.lockfile has module entries; local_gpu must only have the play lockfile"
+            exit 1
           fi
           grep -q 'sha256 value="[0-9a-f]\{64\}"' \
             gradle/verification-metadata.xml
@@ -166,27 +231,60 @@ jobs:
           # device-smoke breaks on activation while PR/release stay
           # green (the r5 coverage hole).
           grep "androidx.test" gradle/verification-metadata.xml
-          # All four files, non-empty: the root build file activates
-          # locking only when the complete set is committed, and
-          # fails configuration on a partial set.
-          for f in app/gradle.lockfile app/gradle-play.lockfile \
-              local_gpu/gradle-play.lockfile \
-              gradle/verification-metadata.xml; do
-            test -s "$f"
-          done
           ls -l app/gradle.lockfile app/gradle-play.lockfile \
             local_gpu/gradle-play.lockfile \
             gradle/verification-metadata.xml
+          # Digests in the log + summary, so the reviewer can prove
+          # the downloaded artifact is byte-identical to this run's
+          # output before committing it.
+          sha256sum app/gradle.lockfile app/gradle-play.lockfile \
+            local_gpu/gradle-play.lockfile \
+            gradle/verification-metadata.xml | tee "$RUNNER_TEMP/pin-digests.txt"
+          {
+            echo "### Dependency pins"
+            echo "- Commit: ${{ github.sha }}"
+            echo '```'
+            cat "$RUNNER_TEMP/pin-digests.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload generated pins for review
+        timeout-minutes: 5
         uses: actions/upload-artifact@v7
         with:
           # Bound to the dispatched commit so a stale artifact from
           # an older run cannot be committed by mistake.
           name: dependency-pins-${{ github.sha }}
+          # Re-running this dispatch (same SHA) must replace the
+          # artifact, not fail the upload on a name conflict.
+          overwrite: true
+          retention-days: 90
           if-no-files-found: error
           path: |
             app/gradle.lockfile
             app/gradle-play.lockfile
             local_gpu/gradle-play.lockfile
+            gradle/verification-metadata.xml
+
+      # First-run diagnosability: if generation or the check step
+      # fails (e.g. a grep format assumption is wrong), the partial
+      # pins are still inspectable. The -failed- name is deliberate:
+      # only the green run's dependency-pins-<sha> artifact may be
+      # committed (CONTRIBUTING "Dependency updates").
+      - name: Upload partial pins on failure (diagnostics only)
+        if: failure()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@v7
+        with:
+          name: dependency-pins-failed-${{ github.sha }}
+          overwrite: true
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            app/gradle.lockfile
+            app/gradle-play.lockfile
+            local_gpu/gradle.lockfile
+            local_gpu/gradle-play.lockfile
+            gradle.lockfile
+            gradle-play.lockfile
             gradle/verification-metadata.xml

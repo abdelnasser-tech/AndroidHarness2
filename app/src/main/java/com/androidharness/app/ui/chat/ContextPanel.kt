@@ -86,9 +86,9 @@ fun ContextUsageContent(state: ChatUiState) {
         else com.androidharness.app.ui.chat.components.codeContextLimit(state)).toLong().coerceAtLeast(1)
     val fraction = (used.toFloat() / max.toFloat()).coerceIn(0f, 1f)
     val estimate = state.estimate
-    // Fresh prompt tokens = total input minus cache reads/writes (pi semantics).
-    val freshInput = (state.usage.totalInput - state.usage.costCachedTokens - state.usage.costCacheWriteTokens)
-        .coerceAtLeast(0)
+    // Fresh prompt tokens over reported rows only; unreported input
+    // is neither fresh nor cached (see UsageStats.freshInputTokens).
+    val freshInput = state.usage.freshInputTokens
     val model = state.effectiveModel
     val providerKey = state.activeProvider?.let { com.androidharness.app.llm.ModelsDev.providerKeyFor(it.baseUrl) }
     val usesChatGptPlan = com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(state.activeProvider?.id) ||
@@ -98,7 +98,7 @@ fun ContextUsageContent(state: ChatUiState) {
     val modelEstimates: List<Double?> = if (usesChatGptPlan) emptyList()
     else if (state.sessionModelUsage.isNotEmpty()) {
         state.sessionModelUsage.map { row ->
-            val pKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(row.providerName)
+            val pKey = com.androidharness.app.llm.ModelsDev.providerKeyForDisplayName(row.providerName, state.providers)
             ModelPrices.estimateSplit(
                 model = row.model,
                 totalInputTokens = row.inputTokens,
@@ -110,6 +110,7 @@ fun ContextUsageContent(state: ChatUiState) {
                 peakCachedTokens = row.peakCachedTokens,
                 peakCacheWriteTokens = row.peakCacheWriteTokens,
                 providerKey = pKey,
+                unreportedInputTokens = (row.inputTokens - row.reportedInputTokens).coerceAtLeast(0),
             )
         }
     } else {
@@ -121,6 +122,7 @@ fun ContextUsageContent(state: ChatUiState) {
                 cachedTokens = state.usage.costCachedTokens,
                 cacheWriteTokens = state.usage.costCacheWriteTokens,
                 providerKey = providerKey,
+                unreportedInputTokens = state.usage.unreportedInputTokens,
             )
         })
     }

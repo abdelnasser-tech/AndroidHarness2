@@ -160,6 +160,7 @@ internal fun CopyMessageSheet(
                     CopyText.Scope.THOUGHTS_ACTIVITY_TOOLS to R.string.copy_thoughts_activity_tools,
                     CopyText.Scope.USER_ASSISTANT to R.string.copy_user_assistant,
                     CopyText.Scope.MESSAGE to R.string.copy_this_message,
+                    CopyText.Scope.ONLY_FAILS to R.string.copy_only_fails,
                 ).forEach { (value, label) ->
                     FilterChip(
                         selected = scope == value,
@@ -186,7 +187,11 @@ internal fun CopyMessageSheet(
             }
             SelectionContainer(modifier = Modifier.weight(1f, fill = false)) {
                 Text(
-                    exact.ifBlank { context.getString(R.string.copy_nothing) },
+                    exact.ifBlank {
+                        context.getString(
+                            if (scope == CopyText.Scope.ONLY_FAILS) R.string.copy_no_fails
+                            else R.string.copy_nothing)
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -212,11 +217,14 @@ internal fun CopyMessageSheet(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = {
-                    shareText(context, context.getString(R.string.copy_whole_turn), full)
-                    onDismiss()
-                }) { Text(context.getString(R.string.copy_share)) }
-                Button(onClick = {
+                TextButton(
+                    onClick = {
+                        shareText(context, context.getString(R.string.copy_whole_turn), full)
+                        onDismiss()
+                    },
+                    enabled = full.isNotBlank(),
+                ) { Text(context.getString(R.string.copy_share)) }
+                Button(enabled = full.isNotBlank(), onClick = {
                     if (CopyText.needsFile(full)) {
                         shareTextFile(context, context.getString(R.string.copy_message), full)
                     } else {

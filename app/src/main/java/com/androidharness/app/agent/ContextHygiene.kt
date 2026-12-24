@@ -134,9 +134,15 @@ object ContextHygiene {
      * from a DB reload as from the already-shrunk working copy: a
      * truncated result carries its original length in its marker, and an
      * evicted image carries its base64 length on its ref stamp.
-     * Tradeoff: up to the high water mark of stale excess stays in
-     * context, bounded so context cannot grow without limit, and
-     * compaction still bounds the total.
+     * Warm passes count present excess only ([presentExcessChars]):
+     * marker excess is already-removed chars, and letting it reopen
+     * the hard-ceiling gate slid the boundary into aging results
+     * near the tail every few rounds in long chats. The
+     * marker-inclusive total still drives the fold batch, where the
+     * prefix is cold. Tradeoff: up to the hard ceiling of present
+     * stale excess stays in context between folds, bounded so
+     * context cannot grow without limit, and compaction still
+     * bounds the total.
      */
     const val STALE_HIGH_WATER_CHARS = 120_000L
     const val STALE_LOW_WATER_CHARS = 40_000L
@@ -165,11 +171,12 @@ object ContextHygiene {
         staleHighWaterChars(contextTokens) / 3
 
     /**
-     * Mid-turn hard ceiling as a multiple of the high water mark.
-     * Below it a deferred (mid-turn) pass never truncates: the batch
-     * waits for the turn boundary or compaction instead of rewriting
+     * Warm hard ceiling as a multiple of the high water mark, over
+     * present stale excess only. Below it no warm pass truncates:
+     * the batch waits for a compaction fold instead of rewriting
      * the prefix the current turn is actively reusing. Past it the
-     * quantized batch still runs so one very long turn stays bounded.
+     * quantized batch still runs so present stale output stays
+     * bounded even when no fold comes.
      */
     const val STALE_HARD_WATER_MULTIPLE = 3L
 
@@ -179,6 +186,8 @@ object ContextHygiene {
      * Excess chars a stale tool result contributes, recovered from the
      * truncation marker when the working copy was already shrunk, so the
      * boundary math sees the same total as a DB reload of the full text.
+     * Fold quota only: on a warm pass this cumulative-ever total must
+     * not reopen the hard-ceiling gate (see [presentExcessChars]).
      */
     internal fun staleExcessChars(message: ChatMessage, maxChars: Int = STALE_TOOL_CHARS): Long {
         if (message.text.length > maxChars) return (message.text.length - maxChars).toLong()
@@ -189,6 +198,36 @@ object ContextHygiene {
         if (callId != null &&
             !message.text.contains("tool_call_id=${kotlinx.serialization.json.JsonPrimitive(callId)}")) return 0L
         return marker.groupValues[1].toLongOrNull()?.coerceAtLeast(0) ?: 0L
+    }
+
+    /**
+     * Excess chars a stale tool result still occupies in this request:
+     * chars beyond [maxChars] in the text actually sent. An
+     * already-truncated result contributes zero however large its
+     * marker, because those chars left the context when it was
+     * shrunk. The warm hard-ceiling gate and quota use this, so a
+     * long chat whose cumulative removed output exceeds the ceiling
+     * does not keep truncating aging results near the tail; only
+     * present pressure past the ceiling, or a compaction fold,
+     * rewrites sent history. Replay makes the DB reload present the
+     * same truncated bytes, so this total matches the working copy.
+     */
+    internal fun presentExcessChars(message: ChatMessage, maxChars: Int = STALE_TOOL_CHARS): Long {
+        // Already shrunk by us: never re-truncate sent bytes, even
+        // when a very long call id pushed the marker form a few
+        // chars past the cap. Re-truncating would also shrink the
+        // marker count truncatedToolKeys recovers the original
+        // length from, breaking replay identity.
+        if (hasOwnTruncationMarker(message)) return 0L
+        return (message.text.length - maxChars).coerceAtLeast(0).toLong()
+    }
+
+    /** True when [message] already carries this object's truncation marker naming its call. */
+    private fun hasOwnTruncationMarker(message: ChatMessage): Boolean {
+        if (!TRUNCATED_MARKER.containsMatchIn(message.text)) return false
+        val callId = message.toolCallId ?: return true
+        return message.text.contains(
+            "tool_call_id=${kotlinx.serialization.json.JsonPrimitive(callId)}")
     }
 
     /**
@@ -408,22 +447,49 @@ object ContextHygiene {
                 history[it].toolName != com.androidharness.app.tools.ToolSearchTool.NAME
         }
         val staleExcess = staleIndices.sumOf { staleExcessChars(history[it], maxChars) }
+        val presentExcess = staleIndices.sumOf { presentExcessChars(history[it], maxChars) }
         val highWater = staleHighWaterChars(contextTokens)
         // Maximum cache tradeoff: stale-output hygiene never
         // rewrites a warm turn boundary below the hard ceiling.
         // The batch runs on the folded tail after compaction, where
         // the prefix is already cold, or past the hard ceiling,
         // where context or request size is the binding limit.
-        val removal = if (!imagePressure.policyEvictionAllowed &&
-            staleExcess <= highWater * STALE_HARD_WATER_MULTIPLE) 0L
-            else batchRemoval(staleExcess, highWater, staleLowWaterChars(contextTokens))
+        //
+        // The warm gate and quota count present excess only, never
+        // the marker excess of results already truncated. Marker
+        // excess is cumulative-ever removed chars: once it passed
+        // the hard ceiling on its own, the gate stayed open forever
+        // and every quantized span crossing truncated the next
+        // aging results at the recent-window edge, rewriting a
+        // sent TOOL message near the tail every few rounds (device:
+        // history change at msg[223](TOOL), count 238->241, 6,546
+        // uncached) although the excess actually occupying context
+        // was far below the ceiling. This is the same present-only
+        // rule the image pool below already follows for stamped
+        // refs. On a fold the prefix is cold by design, so the
+        // marker-inclusive quota stays: it shrinks the retained
+        // tail hardest exactly when rewriting is free, and replay
+        // keys then freeze that boundary for warm passes.
+        val foldBatch = imagePressure.policyEvictionAllowed
+        val removal = when {
+            foldBatch ->
+                batchRemoval(staleExcess, highWater, staleLowWaterChars(contextTokens))
+            presentExcess <= highWater * STALE_HARD_WATER_MULTIPLE -> 0L
+            else ->
+                batchRemoval(presentExcess, highWater, staleLowWaterChars(contextTokens))
+        }
         val truncatedIndices = HashSet<Int>()
         if (removal > 0) {
             var removed = 0L
             for (index in staleIndices) {
                 if (removed >= removal) break
+                // Warm quota is present chars, so already-truncated
+                // results neither consume it nor enter the set.
+                val excess = if (foldBatch) staleExcessChars(history[index], maxChars)
+                    else presentExcessChars(history[index], maxChars)
+                if (excess <= 0L) continue
                 truncatedIndices += index
-                removed += staleExcessChars(history[index], maxChars)
+                removed += excess
             }
         }
 
@@ -624,7 +690,11 @@ object ContextHygiene {
         }
 
         val result = withEvictedImages.mapIndexed { i, m ->
-            if (i !in truncatedIndices || m.text.length <= maxChars) m
+            // Already-shrunk bytes are sent history: truncating them
+            // again rewrites the prefix and breaks marker-based
+            // replay identity, on a fold as much as warm.
+            if (i !in truncatedIndices || m.text.length <= maxChars ||
+                hasOwnTruncationMarker(m)) m
             else m.copy(text = truncate(m.text, maxChars, m.toolCallId))
         }
         return result to evictionReport

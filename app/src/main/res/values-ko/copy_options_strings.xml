@@ -23,6 +23,8 @@
     <string name="copy_thoughts_activity_tools">생각 + 활동 + 도구</string>
     <string name="copy_user_assistant">사용자 + 어시스턴트</string>
     <string name="copy_this_message">이 메시지</string>
+    <string name="copy_only_fails">실패만</string>
+    <string name="copy_no_fails">이 턴에 실패가 없습니다</string>
     <string name="copy_format_plain">일반 텍스트</string>
     <string name="copy_format_markdown">Markdown</string>
     <string name="copy_format_xml">XML</string>

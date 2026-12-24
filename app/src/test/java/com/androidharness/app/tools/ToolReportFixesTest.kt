@@ -80,7 +80,8 @@ class ToolReportFixesTest {
         val failed = buildGitResult(com.androidharness.app.data.env.ShellRunResult(
             128, false, "", "fatal: 'origin' does not appear to be a git repository", com.androidharness.app.data.env.ExecutionTier.APP_LINUX, null))
         assertFalse(failed.ok)
-        assertTrue(failed.output, failed.output.endsWith("exit code: 128"))
+        assertTrue(failed.output, failed.output.contains("exit code: 128"))
+        assertTrue(failed.output, failed.output.contains("git fatal error"))
         val ok = buildGitResult(com.androidharness.app.data.env.ShellRunResult(
             0, false, "done", "", com.androidharness.app.data.env.ExecutionTier.APP_LINUX, null))
         assertFalse(ok.output, ok.output.contains("exit code"))

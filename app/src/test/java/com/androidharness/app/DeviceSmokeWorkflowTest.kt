@@ -108,11 +108,11 @@ class DeviceSmokeWorkflowTest {
     @Test
     fun emulatorBootIsAcceleratedBoundedAndFirstParty() {
         // KVM or the boot eats the job; a boot deadline or a dead
-        // emulator hangs to the 90-minute timeout with no log.
+        // emulator hangs to the job timeout with no log.
         assertTrue(workflow.contains("99-kvm4all.rules"))
         assertTrue(workflow.contains("sys.boot_completed"))
         assertTrue(workflow.contains("deadline=\$((SECONDS + 600))"))
-        assertTrue(workflow.contains("timeout-minutes: 90"))
+        assertTrue(workflow.contains("timeout-minutes: 120"))
         // Preferred image named in the fallback candidates; the
         // installed package is built from the chosen API level.
         assertTrue(workflow.contains("candidates=\"35 34\""))
@@ -132,6 +132,8 @@ class DeviceSmokeWorkflowTest {
                 "actions/checkout@v7",
                 "actions/setup-java@v6",
                 "gradle/actions/setup-gradle@v6",
+                // NDK cache, same action/key as the main build.
+                "actions/cache@v4",
                 "actions/upload-artifact@v7",
             ),
             actions,
@@ -147,9 +149,12 @@ class DeviceSmokeWorkflowTest {
         assertTrue(workflow.contains("No emulator system image"))
         // No unbounded waits: adb and sdkmanager are timeout-wrapped
         // and every long step carries its own timeout inside the
-        // 90-minute job cap.
-        assertTrue(workflow.contains("timeout 180"))
-        assertTrue(workflow.contains("wait-for-device"))
+        // job cap. The adb-appearance wait is a deadline loop
+        // that also watches the emulator PID, so an instantly
+        // crashed emulator fails fast instead of sitting out a
+        // plain wait-for-device.
+        assertTrue(workflow.contains("deadline=\$((SECONDS + 180))"))
+        assertTrue(workflow.contains("Emulator process died before adb saw it"))
         assertTrue(workflow.contains("timeout 600"))
         assertTrue(
             Regex("timeout-minutes:").findAll(workflow).count() >= 8,
@@ -173,10 +178,10 @@ class DeviceSmokeWorkflowTest {
         // preserving the 35 log; explicit choice keeps its failure.
         assertTrue(workflow.contains("try_boot()"))
         assertTrue(workflow.contains("installed but did not boot"))
-        assertTrue(workflow.contains("emulator-api35.log"))
+        assertTrue(workflow.contains("emulator-first-attempt.log"))
         assertTrue(
             workflow.contains(
-                "runner.temp }}/emulator-api35.log",
+                "runner.temp }}/emulator-first-attempt.log",
             ),
         )
         // KVM absence fails in seconds, not after image installs:
@@ -203,5 +208,42 @@ class DeviceSmokeWorkflowTest {
         // readable without downloading the artifact.
         assertTrue(workflow.contains("GITHUB_STEP_SUMMARY"))
         assertTrue(workflow.contains("not captured"))
+    }
+
+    @Test
+    fun firstRunPrebuildRetryAndRerunSafety() {
+        // APKs build before any emulator spend, so a compile
+        // failure surfaces without the image download/boot and
+        // the native build never competes with the emulator RAM.
+        assertTrue(
+            workflow.indexOf("Prebuild app and test APKs") <
+                workflow.indexOf("Install emulator and system image"),
+        )
+        assertTrue(workflow.contains(":app:assembleDebugAndroidTest"))
+        assertTrue(workflow.contains("gradle-prebuild.log"))
+        // No fallback applies -> one same-API boot retry, first
+        // attempt's log preserved either way.
+        assertTrue(workflow.contains("retrying once"))
+        assertTrue(workflow.contains("failed to boot after retry"))
+        // Every adb call in the boot path is timeout-wrapped: a
+        // hung adb must not defeat the boot deadline checks.
+        assertTrue(
+            workflow.contains(
+                "timeout 10 \"\$SDK/platform-tools/adb\" shell getprop sys.boot_completed",
+            ),
+        )
+        // Install candidates fit the step cap (120 + 480 + 480).
+        assertTrue(workflow.contains("timeout 480"))
+        // Re-running a failed attempt replaces the report instead
+        // of failing on an artifact name conflict, and the job
+        // stays secret-free and read-only.
+        assertTrue(workflow.contains("overwrite: true"))
+        assertFalse(workflow.contains("secrets."))
+        // Shared NDK cache key with the main build workflow.
+        assertTrue(
+            workflow.contains(
+                "key: ndk-27.2.12479018-\${{ runner.os }}",
+            ),
+        )
     }
 }

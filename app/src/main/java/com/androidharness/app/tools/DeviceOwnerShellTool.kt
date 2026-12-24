@@ -34,9 +34,15 @@ class DeviceOwnerShellTool(private val manager: DhizukuManager, private val acce
             ctx.onToolProgress(com.androidharness.app.agent.ToolProgressInfo("Dhizuku shell starting", processAlive = null))
             val result = manager.run(ShellPipefail.wrap(command), timeout * 1000L, ctx.onToolProgress)
             access.recordOwnerExecution()
-            ToolResult(result.exitCode == 0 && !result.timedOut, buildString {
+            val noMatch = shellExitNoMatchInformational(
+                command, result.exitCode, result.stderr, result.timedOut)
+            ToolResult((result.exitCode == 0 || noMatch) && !result.timedOut, buildString {
                 appendLine("Dhizuku Device Owner app UID (not ADB/root).")
                 appendLine("exit code: ${result.exitCode}; timeout: ${result.timedOut}")
+                if (!result.timedOut) {
+                    exitCodeExplanation(result.exitCode, command, result.stderr)
+                        ?.let { appendLine(it) }
+                }
                 appendLine("stdout (JSON string): ${JsonPrimitive(result.output)}")
                 append("stderr (JSON string): ${JsonPrimitive(result.stderr)}")
             }, execution = listOf(ExecutionReceipt(DeviceBackend.DHIZUKU)))

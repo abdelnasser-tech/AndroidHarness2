@@ -89,7 +89,7 @@ object CopyText {
             }
         }.joinToString("\n\n---\n\n")
 
-    enum class Scope { WHOLE_TURN, ALL_ASSISTANT, THOUGHTS_ACTIVITY_TOOLS, USER_ASSISTANT, MESSAGE }
+    enum class Scope { WHOLE_TURN, ALL_ASSISTANT, THOUGHTS_ACTIVITY_TOOLS, USER_ASSISTANT, MESSAGE, ONLY_FAILS }
     enum class Format { PLAIN, MARKDOWN, XML }
 
     private fun esc(value: String) = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -109,6 +109,7 @@ object CopyText {
         message: ChatMessage? = null,
         userText: (ChatMessage) -> String = { it.text },
     ): String {
+        if (scope == Scope.ONLY_FAILS) return fails(messages, results, format)
         val selected = when (scope) {
             Scope.MESSAGE -> listOfNotNull(message ?: messages.lastOrNull { it.role == Role.ASSISTANT })
             else -> messages
@@ -178,6 +179,120 @@ object CopyText {
                         kind == "activity" -> append("<activity>\n${esc(text)}\n</activity>\n")
                         kind.startsWith("tool_call:") -> append("<tool_call name=\"${esc(kind.substringAfter(':'))}\">\n${esc(text)}\n</tool_call>\n")
                         kind.startsWith("tool_result:") -> append("<tool_result name=\"${esc(kind.substringAfter(':'))}\">\n${esc(text)}\n</tool_result>\n")
+                    }
+                }
+                append("</turn>")
+            }
+        }
+    }
+
+    /** Args in a fails payload are a summary, not a second copy of a huge write. */
+    private const val MAX_FAIL_ARGS_CHARS = 2_000
+
+    // Tools whose result text carries the structured "exit code:" line the
+    // shell/git/device-shell tools emit (same line VerificationEvidence reads).
+    private fun emitsExitCode(name: String): Boolean =
+        name == "shell" || name == "device_owner_shell" || name.startsWith("git_")
+
+    private val exitCodeLine = Regex("(?m)^exit code: (-?\\d+|killed \\(timeout\\))")
+
+    /**
+     * A tool result failed when its structured error flag is set (tool
+     * errors, policy/hook blocks and loop-breaker refusals all persist as
+     * isError results), or when a shell-like result reports a nonzero or
+     * killed exit code even though the flag stayed clear.
+     */
+    private fun isFailedResult(name: String, result: ChatMessage): Boolean {
+        if (result.isError) return true
+        if (!emitsExitCode(name)) return false
+        val code = exitCodeLine.find(result.text)?.groupValues?.get(1) ?: return false
+        return code == "killed (timeout)" || (code.toIntOrNull() ?: 0) != 0
+    }
+
+    /**
+     * Only the failed items of a turn: failed tool calls with an args
+     * summary and their error output, plus assistant/system segments whose
+     * structured error flag is set. Empty string when nothing failed.
+     * Tool output was already redacted at execution time; the same
+     * [com.androidharness.app.tools.SecretRedactor] runs again here because
+     * arguments persist as the model emitted them and a fails payload is
+     * exactly what gets pasted elsewhere for debugging.
+     */
+    private fun fails(
+        messages: List<ChatMessage>,
+        results: Map<String, ChatMessage?>,
+        format: Format,
+    ): String {
+        fun redact(text: String) = com.androidharness.app.tools.SecretRedactor.redact(text)
+        fun argsSummary(argumentsJson: String): String {
+            val args = redact(argumentsJson.ifBlank { "{}" })
+            return if (args.length <= MAX_FAIL_ARGS_CHARS) args
+            else args.take(MAX_FAIL_ARGS_CHARS) + "\n… [args truncated, ${args.length} chars total]"
+        }
+        // kind to text, same block shape as turn(): fail_call:<name>,
+        // fail_result:<name>, error:<role>.
+        val blocks = mutableListOf<Pair<String, String>>()
+        val seenCallIds = mutableSetOf<String>()
+        messages.forEach { msg ->
+            when (msg.role) {
+                Role.ASSISTANT -> {
+                    if (msg.isError) {
+                        val text = msg.text.ifBlank { msg.thinking }
+                        if (text.isNotBlank()) blocks += "error:assistant" to redact(text.trim())
+                    }
+                    msg.toolCalls.forEach { call ->
+                        seenCallIds += call.id
+                        val result = results[call.id]
+                            ?: messages.firstOrNull { it.role == Role.TOOL && it.toolCallId == call.id }
+                        if (result != null && isFailedResult(call.name, result)) {
+                            blocks += "fail_call:${call.name}" to argsSummary(call.argumentsJson)
+                            blocks += "fail_result:${call.name}" to
+                                redact(result.text.ifBlank { "(empty)" }.trim())
+                        }
+                    }
+                }
+                Role.TOOL -> {
+                    // Orphan failed result whose call is not in this turn list.
+                    val name = msg.toolName ?: "tool"
+                    if ((msg.toolCallId.isNullOrEmpty() || msg.toolCallId !in seenCallIds) &&
+                        isFailedResult(name, msg)
+                    ) {
+                        blocks += "fail_result:$name" to redact(msg.text.ifBlank { "(empty)" }.trim())
+                    }
+                }
+                Role.SYSTEM -> if (msg.isError && msg.text.isNotBlank()) {
+                    blocks += "error:system" to redact(msg.text.trim())
+                }
+                Role.USER -> Unit
+            }
+        }
+        if (blocks.isEmpty()) return ""
+        return when (format) {
+            Format.PLAIN -> blocks.joinToString("\n\n") { (kind, text) ->
+                when {
+                    kind.startsWith("fail_call:") -> "Failed tool call: ${kind.substringAfter(':')}\n$text"
+                    kind.startsWith("fail_result:") -> "Tool error: ${kind.substringAfter(':')}\n$text"
+                    else -> "Error\n$text"
+                }
+            }
+            Format.MARKDOWN -> blocks.joinToString("\n\n") { (kind, text) ->
+                when {
+                    kind.startsWith("fail_call:") ->
+                        "### Failed tool call: ${kind.substringAfter(':')}\n\n${codeMarkdown(text, "json")}"
+                    kind.startsWith("fail_result:") -> "### Tool error: ${kind.substringAfter(':')}\n\n$text"
+                    else -> "## Error\n\n$text"
+                }
+            }
+            Format.XML -> buildString {
+                append("<turn scope=\"only_fails\">\n")
+                blocks.forEach { (kind, text) ->
+                    when {
+                        kind.startsWith("fail_call:") -> append(
+                            "<tool_call name=\"${esc(kind.substringAfter(':'))}\" failed=\"true\">\n${esc(text)}\n</tool_call>\n")
+                        kind.startsWith("fail_result:") -> append(
+                            "<tool_result name=\"${esc(kind.substringAfter(':'))}\" is_error=\"true\">\n${esc(text)}\n</tool_result>\n")
+                        else -> append(
+                            "<error role=\"${esc(kind.substringAfter(':'))}\">\n${esc(text)}\n</error>\n")
                     }
                 }
                 append("</turn>")

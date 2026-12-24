@@ -32,7 +32,14 @@ data class WebSearchResult(
 )
 
 /** Results plus the source that produced them, for the [via …] output tag. */
-internal data class SearchOutcome(val results: List<WebSearchResult>, val via: String?)
+internal data class SearchOutcome(
+    val results: List<WebSearchResult>,
+    val via: String?,
+    /** One-line disclosure that must ride with the results (search retry rule). */
+    val note: String? = null,
+    /** Grouped per-provider results when one call fanned out (search retry rule). */
+    val sections: List<RuleSection> = emptyList(),
+)
 
 /** Per-call search options. Freshness is day, week, month, year or null. */
 internal data class SearchOptions(

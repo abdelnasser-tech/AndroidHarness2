@@ -108,4 +108,132 @@ class CopyTextTest {
         val one = CopyText.turn(messages, results, CopyText.Scope.MESSAGE, CopyText.Format.XML, messages[1])
         assertTrue(one.contains("<think>")); assertTrue(one.contains("Working")); assertTrue(!one.contains("Final"))
     }
+
+    private fun failsTurn(): Pair<List<ChatMessage>, Map<String, ChatMessage?>> {
+        val ok = ToolCallData("1", "search", "{\"q\":\"x\"}")
+        val bad = ToolCallData("2", "shell", "{\"command\":\"make test\"}")
+        val messages = listOf(
+            ChatMessage(Role.USER, text = "Question"),
+            ChatMessage(Role.ASSISTANT, text = "Working", thinking = "Plan", toolCalls = listOf(ok, bad)),
+            ChatMessage(Role.TOOL, text = "Found", toolCallId = "1", toolName = "search"),
+            ChatMessage(Role.TOOL, text = "exit code: 2\nboom", toolCallId = "2", toolName = "shell", isError = true),
+            ChatMessage(Role.ASSISTANT, text = "Final answer"),
+        )
+        return messages to mapOf("1" to messages[2], "2" to messages[3])
+    }
+
+    @Test fun onlyFailsKeepsFailedToolDropsEverythingElse() {
+        val (messages, results) = failsTurn()
+        val md = CopyText.turn(messages, results, CopyText.Scope.ONLY_FAILS, CopyText.Format.MARKDOWN)
+        assertTrue(md.contains("### Failed tool call: shell"))
+        assertTrue(md.contains("make test"))
+        assertTrue(md.contains("### Tool error: shell"))
+        assertTrue(md.contains("boom"))
+        assertTrue(!md.contains("Question")); assertTrue(!md.contains("Plan"))
+        assertTrue(!md.contains("Working")); assertTrue(!md.contains("Final answer"))
+        assertTrue(!md.contains("search")); assertTrue(!md.contains("Found"))
+        // Result present in both the turn list and the results map counts once.
+        assertEquals(1, Regex("Tool error: shell").findAll(md).count())
+        val plain = CopyText.turn(messages, results, CopyText.Scope.ONLY_FAILS, CopyText.Format.PLAIN)
+        assertTrue(plain.contains("Failed tool call: shell"))
+        assertTrue(plain.contains("Tool error: shell"))
+        assertTrue(!plain.contains("###"))
+    }
+
+    @Test fun onlyFailsXmlEscapesAndMarksFailures() {
+        val call = ToolCallData("1", "shell", "{\"command\":\"echo <hi>\"}")
+        val messages = listOf(
+            ChatMessage(Role.ASSISTANT, text = "Working", toolCalls = listOf(call)),
+            ChatMessage(Role.TOOL, text = "failed & <broken>", toolCallId = "1", toolName = "shell", isError = true),
+        )
+        val xml = CopyText.turn(messages, mapOf("1" to messages[1]),
+            CopyText.Scope.ONLY_FAILS, CopyText.Format.XML)
+        assertTrue(xml.startsWith("<turn scope=\"only_fails\">"))
+        assertTrue(xml.contains("<tool_call name=\"shell\" failed=\"true\">"))
+        assertTrue(xml.contains("echo &lt;hi&gt;"))
+        assertTrue(xml.contains("<tool_result name=\"shell\" is_error=\"true\">"))
+        assertTrue(xml.contains("failed &amp; &lt;broken&gt;"))
+        assertTrue(xml.trimEnd().endsWith("</turn>"))
+    }
+
+    @Test fun onlyFailsUsesExitCodeWhenErrorFlagClear() {
+        fun turnWith(name: String, output: String): String {
+            val call = ToolCallData("1", name, "{}")
+            val messages = listOf(
+                ChatMessage(Role.ASSISTANT, text = "Working", toolCalls = listOf(call)),
+                ChatMessage(Role.TOOL, text = output, toolCallId = "1", toolName = name),
+            )
+            return CopyText.turn(messages, mapOf("1" to messages[1]),
+                CopyText.Scope.ONLY_FAILS, CopyText.Format.PLAIN)
+        }
+        assertTrue(turnWith("shell", "exit code: 1\nnope").contains("nope"))
+        assertTrue(turnWith("shell", "exit code: killed (timeout)\npartial").contains("partial"))
+        assertTrue(turnWith("git_commit", "rejected\nexit code: 128").contains("rejected"))
+        assertEquals("", turnWith("shell", "exit code: 0\nfine"))
+        // A non-shell tool merely quoting an exit code line is not a failure.
+        assertEquals("", turnWith("read_file", "exit code: 1"))
+    }
+
+    @Test fun onlyFailsIncludesErrorSegmentsAndOrphanResults() {
+        val messages = listOf(
+            ChatMessage(Role.USER, text = "Question"),
+            ChatMessage(Role.ASSISTANT, text = "Provider blew up", isError = true),
+            ChatMessage(Role.SYSTEM, text = "Policy blocked the run", isError = true),
+            ChatMessage(Role.SYSTEM, text = "Compaction summary"),
+            ChatMessage(Role.TOOL, text = "orphan failure", toolCallId = "gone",
+                toolName = "fetch", isError = true),
+            ChatMessage(Role.ASSISTANT, text = "Recovered"),
+        )
+        val plain = CopyText.turn(messages, emptyMap(), CopyText.Scope.ONLY_FAILS, CopyText.Format.PLAIN)
+        assertTrue(plain.contains("Error\nProvider blew up"))
+        assertTrue(plain.contains("Error\nPolicy blocked the run"))
+        assertTrue(plain.contains("Tool error: fetch"))
+        assertTrue(plain.contains("orphan failure"))
+        assertTrue(!plain.contains("Question")); assertTrue(!plain.contains("Compaction summary"))
+        assertTrue(!plain.contains("Recovered"))
+        val xml = CopyText.turn(messages, emptyMap(), CopyText.Scope.ONLY_FAILS, CopyText.Format.XML)
+        assertTrue(xml.contains("<error role=\"assistant\">"))
+        assertTrue(xml.contains("<error role=\"system\">"))
+    }
+
+    @Test fun onlyFailsEmptyWhenNothingFailed() {
+        val (messages, _) = failsTurn()
+        val clean = messages.map { if (it.isError) it.copy(isError = false, text = "exit code: 0\nok") else it }
+        val results = mapOf("1" to clean[2], "2" to clean[3])
+        CopyText.Format.entries.forEach { format ->
+            assertEquals("", CopyText.turn(clean, results, CopyText.Scope.ONLY_FAILS, format))
+        }
+        assertEquals("", CopyText.turn(emptyList(), emptyMap(),
+            CopyText.Scope.ONLY_FAILS, CopyText.Format.MARKDOWN))
+    }
+
+    @Test fun onlyFailsRedactsSecretsInArgsAndOutput() {
+        val secret = "sk-abcdefghij1234567890"
+        val call = ToolCallData("1", "shell", "{\"command\":\"curl -H 'key: $secret'\"}")
+        val messages = listOf(
+            ChatMessage(Role.ASSISTANT, text = "Working", toolCalls = listOf(call)),
+            ChatMessage(Role.TOOL, text = "auth failed for $secret", toolCallId = "1",
+                toolName = "shell", isError = true),
+        )
+        CopyText.Format.entries.forEach { format ->
+            val text = CopyText.turn(messages, mapOf("1" to messages[1]),
+                CopyText.Scope.ONLY_FAILS, format)
+            assertTrue(!text.contains(secret))
+            assertTrue(text.contains("[redacted]"))
+        }
+    }
+
+    @Test fun onlyFailsSummarizesHugeArgs() {
+        val call = ToolCallData("1", "write_file", "{\"content\":\"" + "x".repeat(5_000) + "\"}")
+        val messages = listOf(
+            ChatMessage(Role.ASSISTANT, text = "Working", toolCalls = listOf(call)),
+            ChatMessage(Role.TOOL, text = "disk full", toolCallId = "1",
+                toolName = "write_file", isError = true),
+        )
+        val plain = CopyText.turn(messages, mapOf("1" to messages[1]),
+            CopyText.Scope.ONLY_FAILS, CopyText.Format.PLAIN)
+        assertTrue(plain.contains("args truncated"))
+        assertTrue(plain.contains("disk full"))
+        assertTrue(plain.length < 3_000)
+    }
 }

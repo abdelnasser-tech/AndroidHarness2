@@ -79,7 +79,7 @@ class MemoryReliabilityUiDeviceTest {
                 scenario.onActivity { activity -> activity.setContent {
                     HarnessTheme(themeMode = ThemeMode.DARK, dynamicColor = false) {
                         val prefs by c.settings.settings.collectAsStateWithLifecycle(initialValue = AppSettings(memoryEntryUnlimited = true))
-                        MemoryEditDialog(null, emptyList(), onDismiss = {}, onDelete = {}, settings = prefs,
+                        MemoryEditDialog(null, folders = emptyList(), onDismiss = {}, onDelete = {}, settings = prefs,
                             onSave = { draft -> savedText = draft.text })
                     }
                 } }

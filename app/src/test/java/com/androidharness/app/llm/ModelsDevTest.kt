@@ -343,4 +343,21 @@ class ModelsDevTest {
         }
         assertEquals(emptyList<String>(), ModelsDev.providersFlow.value.map { it.id })
     }
+
+    @Test
+    fun `provider key resolves from stored display name only when unambiguous`() {
+        val meta = ProviderConfig("meta", "Meta", ProviderType.OPENAI_RESPONSES,
+            "https://api.meta.ai/v1", "muse-ember-1.1")
+        val openai = ProviderConfig("openai", "OpenAI", ProviderType.OPENAI_COMPAT,
+            "https://api.openai.com/v1", "gpt-5")
+        assertEquals("openai",
+            ModelsDev.providerKeyForDisplayName("OpenAI", listOf(meta, openai)))
+        // A display name is not a URL: the old providerKeyFor(name)
+        // call always returned null for every aggregate row.
+        assertNull(ModelsDev.providerKeyFor("OpenAI"))
+        // Renamed/deleted and duplicated names stay unknown.
+        assertNull(ModelsDev.providerKeyForDisplayName("Gone", listOf(meta, openai)))
+        val dupe = openai.copy(id = "openai-2", baseUrl = "https://openrouter.ai/api/v1")
+        assertNull(ModelsDev.providerKeyForDisplayName("OpenAI", listOf(openai, dupe)))
+    }
 }
