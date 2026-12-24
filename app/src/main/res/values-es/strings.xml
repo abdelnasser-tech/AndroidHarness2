@@ -1025,9 +1025,9 @@
     <string name="auto_compact_invalid">Introduce una proporción de 0.1 a 0.95, o un porcentaje como 75%.</string>
     <string name="summary_settings_title">Ajustes del resumen</string>
     <string name="summary_settings_enable">Activar el resumen de la conversación</string>
-    <string name="summary_settings_enable_desc">Chat y Código. Compacta según la proporción de resumen, o por número de mensajes cuando el uso del contexto alcanza el 90 por ciento de ese límite. /autocompact por chat establece la proporción.</string>
+    <string name="summary_settings_enable_desc">Chat y Código. Compacta según la proporción de resumen, o por número de mensajes cuando el uso del contexto alcanza el 90 por ciento del límite efectivo. En ventanas grandes de precio fijo con lecturas de caché baratas (como Ember 1.1 en 1M), una proporción de 0.75 o mayor aplaza el plegado a 0.90 para ahorrar dinero; una proporción menor nunca se eleva. /autocompact por chat establece la proporción.</string>
     <string name="summary_settings_token_threshold">Proporción de resumen</string>
-    <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
+    <string name="summary_settings_token_threshold_desc">Parte del contexto disponible que activa un resumen (0.1 a 0.95, predeterminado 0.75). Se reserva margen para la respuesta. Con 0.75 o más en una ventana grande con caché barato, el plegado se aplaza a 0.90.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Activar el resumen por número de mensajes</string>
     <string name="summary_settings_by_message_count_desc">Activar también el resumen según los mensajes desde el último resumen de compactación, pero solo cuando el uso del contexto alcance el 90 por ciento del límite de la proporción de resumen. Compactar con un uso bajo de tokens destruye la caché del prompt y cuesta más de lo que ahorra, por lo que el número de mensajes por sí solo nunca lo activa.</string>
@@ -1507,7 +1507,7 @@
     <string name="restore_everything_merge">Combinar</string>
     <string name="restore_everything_replace">Reemplazar</string>
     <string name="cache_keepalive_title">Keepalive de caché de Meta</string>
-    <string name="cache_keepalive_on">Activado: cuando los chats grandes de Ember 1.1 quedan inactivos, se repiten los prefijos exactos en caché de hasta 3 de los chats elegibles más grandes, primer ping a los 25 minutos de inactividad y luego cada 30 minutos tras un acierto completo (se conserva un intervalo seleccionado más largo). La expulsión y el enrutamiento son probabilísticos, así que esto mejora las probabilidades y no garantiza un acierto. Solo Ember, se aplican límites.</string>
+    <string name="cache_keepalive_on">Activado: cuando los chats grandes de Ember 1.1 quedan inactivos, se repiten los prefijos exactos en caché de hasta 3 de los chats elegibles más grandes, primer ping a los 25 minutos de inactividad y luego cada 30 minutos tras un acierto completo (se conserva un intervalo seleccionado más largo). Requiere que la retención de caché Meta de 24h anterior esté activada; con la retención desactivada no se envían pings. La expulsión y el enrutamiento son probabilísticos, así que esto mejora las probabilidades y no garantiza un acierto. Solo Ember, se aplican límites.</string>
     <string name="cache_keepalive_off">Desactivado: no se envían pings de caché en segundo plano. La caché inactiva de Meta puede expulsarse y el siguiente turno se factura sin caché.</string>
     <string name="cache_keepalive_interval">Intervalo de inactividad</string>
     <string name="cache_keepalive_max_pings">Pings máximos por período de inactividad</string>

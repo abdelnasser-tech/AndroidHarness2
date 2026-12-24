@@ -1025,9 +1025,9 @@
     <string name="auto_compact_invalid">نسبتی از 0.1 تا 0.95 وارد کنید، یا درصدی مثل 75%.</string>
     <string name="summary_settings_title">تنظیمات خلاصه</string>
     <string name="summary_settings_enable">فعال کردن خلاصه گفتگو</string>
-    <string name="summary_settings_enable_desc">گفتگو و کد. در نسبت خلاصه فشرده می‌کند، یا بر اساس شمار پیام وقتی استفاده از زمینه به 90 درصد آن حد برسد. /autocompact هر گفتگو نسبت را تنظیم می‌کند.</string>
+    <string name="summary_settings_enable_desc">گفتگو و کد. در نسبت خلاصه فشرده می‌کند، یا بر اساس شمار پیام وقتی استفاده از زمینه به 90 درصد حد مؤثر برسد. در پنجره‌های بزرگ با قیمت ثابت و خواندن ارزان حافظه پنهان (مانند Ember 1.1 در 1M)، نسبت 0.75 یا بالاتر تا شدن را برای صرفه‌جویی تا 0.90 به تعویق می‌اندازد؛ نسبت کمتر هرگز بالا برده نمی‌شود. /autocompact هر گفتگو نسبت را تنظیم می‌کند.</string>
     <string name="summary_settings_token_threshold">نسبت خلاصه</string>
-    <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
+    <string name="summary_settings_token_threshold_desc">سهم زمینه موجود که خلاصه را فعال می‌کند (0.1 تا 0.95، پیش‌فرض 0.75). فضای پاسخ نگه داشته می‌شود. در 0.75 یا بالاتر در پنجره بزرگ با حافظه پنهان ارزان، تا شدن تا 0.90 به تعویق می‌افتد.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">راه‌اندازی خلاصه بر اساس شمار پیام</string>
     <string name="summary_settings_by_message_count_desc">خلاصه را بر اساس پیام‌های پس از آخرین خلاصه فشرده‌سازی نیز فعال کنید، اما فقط زمانی که استفاده از زمینه به 90 درصد حد نسبت خلاصه برسد. فشرده‌سازی در استفاده کم از توکن، حافظه پنهان اعلان را از بین می‌برد و هزینه آن بیشتر از صرفه‌جویی آن است، بنابراین تعداد پیام به تنهایی هرگز آن را فعال نمی‌کند.</string>
@@ -1507,7 +1507,7 @@
     <string name="restore_everything_merge">ادغام</string>
     <string name="restore_everything_replace">جایگزینی</string>
     <string name="cache_keepalive_title">زنده نگه داشتن حافظه پنهان Meta</string>
-    <string name="cache_keepalive_on">روشن: وقتی چت‌های بزرگ Ember 1.1 بیکار می‌شوند، پیشوندهای دقیق حافظه پنهان برای حداکثر 3 چت واجد شرایط بزرگ‌تر دوباره ارسال می‌شوند، اولین ping پس از 25 دقیقه بیکاری و سپس هر 30 دقیقه پس از برخورد کامل (فاصله انتخابی طولانی‌تر حفظ می‌شود). اخراج و مسیریابی احتمالی هستند، پس این شانس را بهتر می‌کند و برخورد را تضمین نمی‌کند. فقط Ember، سقف‌ها اعمال می‌شوند.</string>
+    <string name="cache_keepalive_on">روشن: وقتی چت‌های بزرگ Ember 1.1 بیکار می‌شوند، پیشوندهای دقیق حافظه پنهان برای حداکثر 3 چت واجد شرایط بزرگ‌تر دوباره ارسال می‌شوند، اولین ping پس از 25 دقیقه بیکاری و سپس هر 30 دقیقه پس از برخورد کامل (فاصله انتخابی طولانی‌تر حفظ می‌شود). نیازمند روشن بودن نگهداری حافظه پنهان Meta 24h در بالا است؛ با خاموش بودن نگهداری هیچ ping ارسال نمی‌شود. اخراج و مسیریابی احتمالی هستند، پس این شانس را بهتر می‌کند و برخورد را تضمین نمی‌کند. فقط Ember، سقف‌ها اعمال می‌شوند.</string>
     <string name="cache_keepalive_off">خاموش: هیچ ping حافظه پنهان پس‌زمینه‌ای ارسال نمی‌شود. حافظه پنهان بیکار Meta ممکن است اخراج شود و نوبت بعدی بدون حافظه پنهان صورتحساب شود.</string>
     <string name="cache_keepalive_interval">فاصله بیکاری</string>
     <string name="cache_keepalive_max_pings">حداکثر ping در هر دوره بیکاری</string>

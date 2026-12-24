@@ -1024,9 +1024,9 @@
     <string name="auto_compact_invalid">ป้อนอัตราส่วนตั้งแต่ 0.1 ถึง 0.95 หรือเปอร์เซ็นต์เช่น 75%</string>
     <string name="summary_settings_title">การตั้งค่าสรุป</string>
     <string name="summary_settings_enable">เปิดใช้สรุปบทสนทนา</string>
-    <string name="summary_settings_enable_desc">แชทและโค้ด จะบีบอัดตามอัตราส่วนสรุป หรือตามจำนวนข้อความเมื่อการใช้บริบทถึง 90 เปอร์เซ็นต์ของขีดจำกัดนั้น คำสั่ง /autocompact สำหรับแต่ละแชทจะกำหนดอัตราส่วน</string>
+    <string name="summary_settings_enable_desc">แชทและโค้ด จะบีบอัดตามอัตราส่วนสรุป หรือตามจำนวนข้อความเมื่อการใช้บริบทถึง 90 เปอร์เซ็นต์ของขีดจำกัดที่มีผล บนหน้าต่างขนาดใหญ่ราคาเหมาจ่ายที่อ่านแคชได้ถูก (เช่น Ember 1.1 ที่ 1M) อัตราส่วน 0.75 ขึ้นไปจะเลื่อนการพับไปเป็น 0.90 เพื่อประหยัดเงิน อัตราส่วนที่ต่ำกว่าจะไม่ถูกยกขึ้นเลย คำสั่ง /autocompact สำหรับแต่ละแชทจะกำหนดอัตราส่วน</string>
     <string name="summary_settings_token_threshold">อัตราส่วนสรุป</string>
-    <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
+    <string name="summary_settings_token_threshold_desc">ส่วนของบริบทที่ใช้ได้ซึ่งกระตุ้นให้สรุป (0.1 ถึง 0.95 ค่าเริ่มต้น 0.75) จะสำรองพื้นที่สำหรับคำตอบไว้ ที่ 0.75 ขึ้นไปบนหน้าต่างขนาดใหญ่ที่แคชถูก การพับจะเลื่อนไปเป็น 0.90</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">ทริกเกอร์สรุปตามจำนวนข้อความ</string>
     <string name="summary_settings_by_message_count_desc">เริ่มสรุปตามจำนวนข้อความตั้งแต่การสรุปการบีบอัดครั้งล่าสุดด้วย แต่เฉพาะเมื่อการใช้บริบทถึงร้อยละ 90 ของขีดจำกัดอัตราส่วนการสรุปเท่านั้น การบีบอัดเมื่อใช้โทเค็นน้อยจะทำลายแคชของพรอมต์และมีค่าใช้จ่ายมากกว่าที่ประหยัดได้ ดังนั้นจำนวนข้อความเพียงอย่างเดียวจะไม่เริ่มการสรุปเลย</string>
@@ -1494,7 +1494,7 @@
     <string name="restore_everything_merge">ผสาน</string>
     <string name="restore_everything_replace">แทนที่</string>
     <string name="cache_keepalive_title">Keepalive แคช Meta</string>
-    <string name="cache_keepalive_on">เปิด: เมื่อแชท Ember 1.1 ขนาดใหญ่ไม่ใช้งาน จะเล่นซ้ำคำนำหน้าที่แคชไว้อย่างแม่นยำสำหรับแชทที่มีสิทธิ์ใหญ่ที่สุดสูงสุด 3 แชท ping แรกที่ 25 นาทีที่ไม่ใช้งาน จากนั้นทุก 30 นาทีหลังการโดนเต็ม (ช่วงที่เลือกนานกว่าจะคงไว้) การขับออกและการกำหนดเส้นทางเป็นแบบความน่าจะเป็น ดังนั้นจึงเพิ่มโอกาสและไม่รับประกันการโดน เฉพาะ Ember ใช้ขีดจำกัด</string>
+    <string name="cache_keepalive_on">เปิด: เมื่อแชท Ember 1.1 ขนาดใหญ่ไม่ใช้งาน จะเล่นซ้ำคำนำหน้าที่แคชไว้อย่างแม่นยำสำหรับแชทที่มีสิทธิ์ใหญ่ที่สุดสูงสุด 3 แชท ping แรกที่ 25 นาทีที่ไม่ใช้งาน จากนั้นทุก 30 นาทีหลังการโดนเต็ม (ช่วงที่เลือกนานกว่าจะคงไว้) ต้องเปิดการเก็บแคช Meta 24h ด้านบนไว้ หากปิดการเก็บไว้ จะไม่มีการส่ง ping ใด ๆ การขับออกและการกำหนดเส้นทางเป็นแบบความน่าจะเป็น ดังนั้นจึงเพิ่มโอกาสและไม่รับประกันการโดน เฉพาะ Ember ใช้ขีดจำกัด</string>
     <string name="cache_keepalive_off">ปิด: ไม่ส่ง ping แคชพื้นหลัง แคช Meta ที่ไม่ใช้งานอาจถูกขับออกและเทิร์นถัดไปจะถูกเรียกเก็บโดยไม่มีแคช</string>
     <string name="cache_keepalive_interval">ช่วงไม่ใช้งาน</string>
     <string name="cache_keepalive_max_pings">ping สูงสุดต่อช่วงไม่ใช้งาน</string>

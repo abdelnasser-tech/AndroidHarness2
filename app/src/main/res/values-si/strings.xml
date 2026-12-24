@@ -1025,9 +1025,9 @@
     <string name="auto_compact_invalid">0.1 සිට 0.95 දක්වා අනුපාතයක්, නැතහොත් 75% වැනි ප්‍රතිශතයක් ඇතුළත් කරන්න.</string>
     <string name="summary_settings_title">සාරාංශ සැකසුම්</string>
     <string name="summary_settings_enable">සංවාද සාරාංශය සක්‍රිය කරන්න</string>
-    <string name="summary_settings_enable_desc">කතාබස් සහ කේතය. සාරාංශ අනුපාතයෙන්, හෝ සන්දර්භ භාවිතය එම සීමාවෙන් සියයට 90 දක්වා ළඟා වූ පසු පණිවිඩ ගණන අනුව සංක්ෂිප්ත කරයි. කතාබස අනුව /autocompact අනුපාතය සකසයි.</string>
+    <string name="summary_settings_enable_desc">කතාබස් සහ කේතය. සාරාංශ අනුපාතයෙන්, හෝ සන්දර්භ භාවිතය ඵලදායී සීමාවෙන් සියයට 90 දක්වා ළඟා වූ පසු පණිවිඩ ගණන අනුව සංක්ෂිප්ත කරයි. ලාභ හැඹිලි කියවීම් සහිත විශාල ස්ථාවර මිල කවුළුවල (1M හි Ember 1.1 වැනි), 0.75 හෝ වැඩි අනුපාතයක් මුදල් ඉතිරි කිරීමට නැමීම 0.90 දක්වා කල් දමයි; අඩු අනුපාතයක් කිසිවිටෙක ඉහළ නොදමයි. කතාබස අනුව /autocompact අනුපාතය සකසයි.</string>
     <string name="summary_settings_token_threshold">සාරාංශ අනුපාතය</string>
-    <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
+    <string name="summary_settings_token_threshold_desc">සාරාංශයක් ආරම්භ කරන ලබා ගත හැකි සන්දර්භයේ කොටස (0.1 සිට 0.95 දක්වා, පෙරනිමිය 0.75). පිළිතුර සඳහා ඉඩ වෙන් කර ඇත. ලාභ හැඹිලි විශාල කවුළුවක 0.75 හෝ වැඩි විට නැමීම 0.90 දක්වා කල් යයි.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">පණිවිඩ ගණන අනුව සාරාංශය ආරම්භ කරන්න</string>
     <string name="summary_settings_by_message_count_desc">අවසාන සංයුක්ත සාරාංශයෙන් පසු පණිවිඩ අනුවද සාරාංශය ආරම්භ කරන්න, නමුත් සන්දර්භ භාවිතය සාරාංශ අනුපාත සීමාවෙන් සියයට 90කට ළඟා වූ විට පමණි. අඩු ටෝකන් භාවිතයකදී සංයුක්ත කිරීම විමසුම් හැඹිලිය විනාශ කරන අතර ඉතිරි කරනවාට වඩා වියදම් වන බැවින්, පණිවිඩ ගණන පමණක් කිසිවිටෙක එය ආරම්භ නොකරයි.</string>
@@ -1507,7 +1507,7 @@
     <string name="restore_everything_merge">ඒකාබද්ධ කරන්න</string>
     <string name="restore_everything_replace">ප්‍රතිස්ථාපනය කරන්න</string>
     <string name="cache_keepalive_title">Meta හැඹිලි keepalive</string>
-    <string name="cache_keepalive_on">සක්‍රියයි: විශාල Ember 1.1 කතාබස් නිෂ්ක්‍රීය වූ විට, සුදුසු විශාලතම කතාබස් 3ක් දක්වා නිවැරදි හැඹිලි කළ උපසර්ග නැවත යවනු ලැබේ, පළමු ping එක නිෂ්ක්‍රීය මිනිත්තු 25දී, ඉන්පසු සම්පූර්ණ hit එකකින් පසු සෑම මිනිත්තු 30කටම (දිගු තෝරාගත් පරතරය තබා ගනී). නෙරපීම සහ මාර්ගගත කිරීම සම්භාවිතාත්මක බැවින් මෙය අවස්ථාව වැඩි කරයි, hit එකක් සහතික නොකරයි. Ember පමණි, සීමා අදාළ වේ.</string>
+    <string name="cache_keepalive_on">සක්‍රියයි: විශාල Ember 1.1 කතාබස් නිෂ්ක්‍රීය වූ විට, සුදුසු විශාලතම කතාබස් 3ක් දක්වා නිවැරදි හැඹිලි කළ උපසර්ග නැවත යවනු ලැබේ, පළමු ping එක නිෂ්ක්‍රීය මිනිත්තු 25දී, ඉන්පසු සම්පූර්ණ hit එකකින් පසු සෑම මිනිත්තු 30කටම (දිගු තෝරාගත් පරතරය තබා ගනී). ඉහත Meta 24h හැඹිලි රඳවා ගැනීම සක්‍රිය වීම අවශ්‍යයි; රඳවා ගැනීම අක්‍රිය නම් ping කිසිවක් නොයවයි. නෙරපීම සහ මාර්ගගත කිරීම සම්භාවිතාත්මක බැවින් මෙය අවස්ථාව වැඩි කරයි, hit එකක් සහතික නොකරයි. Ember පමණි, සීමා අදාළ වේ.</string>
     <string name="cache_keepalive_off">අක්‍රියයි: පසුබිම් හැඹිලි ping කිසිවක් නොයවයි. නිෂ්ක්‍රීය Meta හැඹිලිය නෙරපිය හැකි අතර ඊළඟ වාරය හැඹිලියකින් තොරව අය කෙරේ.</string>
     <string name="cache_keepalive_interval">නිෂ්ක්‍රීය පරතරය</string>
     <string name="cache_keepalive_max_pings">නිෂ්ක්‍රීය කාලයකට උපරිම ping</string>

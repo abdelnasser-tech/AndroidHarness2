@@ -1063,9 +1063,9 @@
     <string name="auto_compact_invalid">请输入 0.1 到 0.95 的比例，或像 75% 这样的百分比。</string>
     <string name="summary_settings_title">摘要设置</string>
     <string name="summary_settings_enable">启用对话摘要</string>
-    <string name="summary_settings_enable_desc">聊天和代码。按摘要比例压缩，或当上下文使用量达到该限制的 90% 时按消息数压缩。每个聊天的 /autocompact 可设置该比例。</string>
+    <string name="summary_settings_enable_desc">聊天和代码。按摘要比例压缩，或当上下文使用量达到有效限制的 90% 时按消息数压缩。在缓存读取便宜的大型固定价格窗口（例如 1M 的 Ember 1.1）上，0.75 或更高的比例会将折叠推迟到 0.90 以省钱；较低的比例永远不会被提高。每个聊天的 /autocompact 可设置该比例。</string>
     <string name="summary_settings_token_threshold">摘要比例</string>
-    <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
+    <string name="summary_settings_token_threshold_desc">触发摘要的可用上下文比例（0.1 到 0.95，默认 0.75）。保留回复空间。在缓存便宜的大型窗口上，0.75 或更高时折叠推迟到 0.90。</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">按消息数触发摘要</string>
     <string name="summary_settings_by_message_count_desc" formatted="false">也可根据自上次压缩摘要以来的消息数触发摘要，但仅当上下文使用量达到摘要比例上限的 90% 时才触发。在 token 使用量较低时压缩会破坏提示缓存，且成本高于节省的费用，因此仅凭消息数永远不会触发。</string>
@@ -1527,7 +1527,7 @@
     <string name="restore_everything_merge">合并</string>
     <string name="restore_everything_replace">替换</string>
     <string name="cache_keepalive_title">Meta 缓存保活</string>
-    <string name="cache_keepalive_on">开启：当大型 Ember 1.1 聊天变为空闲时，为最多 3 个最大的符合条件聊天重放确切的缓存前缀，首次 ping 在空闲 25 分钟后，之后在完全命中后每 30 分钟一次（保留更长的所选间隔）。驱逐和路由是概率性的，因此这能提高机会，但不保证命中。仅限 Ember，适用上限。</string>
+    <string name="cache_keepalive_on">开启：当大型 Ember 1.1 聊天变为空闲时，为最多 3 个最大的符合条件聊天重放确切的缓存前缀，首次 ping 在空闲 25 分钟后，之后在完全命中后每 30 分钟一次（保留更长的所选间隔）。需要开启上方的 Meta 24h 缓存保留；保留关闭时不会发送任何 ping。驱逐和路由是概率性的，因此这能提高机会，但不保证命中。仅限 Ember，适用上限。</string>
     <string name="cache_keepalive_off">关闭：不发送后台缓存 ping。空闲的 Meta 缓存可能被驱逐，下一轮将按无缓存计费。</string>
     <string name="cache_keepalive_interval">空闲间隔</string>
     <string name="cache_keepalive_max_pings">每个空闲期间的最大 ping 数</string>

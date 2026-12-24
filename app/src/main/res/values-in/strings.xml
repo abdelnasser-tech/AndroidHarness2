@@ -1024,9 +1024,9 @@
     <string name="auto_compact_invalid">Masukkan rasio dari 0.1 hingga 0.95, atau persen seperti 75%.</string>
     <string name="summary_settings_title">Pengaturan Ringkasan</string>
     <string name="summary_settings_enable">Aktifkan Ringkasan Percakapan</string>
-    <string name="summary_settings_enable_desc">Obrolan dan Kode. Memadatkan pada rasio ringkasan, atau berdasarkan jumlah pesan begitu penggunaan konteks mencapai 90 persen dari batas tersebut. /autocompact per obrolan mengatur rasionya.</string>
+    <string name="summary_settings_enable_desc">Obrolan dan Kode. Memadatkan pada rasio ringkasan, atau berdasarkan jumlah pesan begitu penggunaan konteks mencapai 90 persen dari batas efektif. Pada jendela besar berharga tetap dengan baca cache murah (seperti Ember 1.1 pada 1M), rasio 0.75 atau lebih tinggi menunda lipatan ke 0.90 untuk menghemat uang; rasio yang lebih rendah tidak pernah dinaikkan. /autocompact per obrolan mengatur rasionya.</string>
     <string name="summary_settings_token_threshold">Rasio Ringkasan</string>
-    <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
+    <string name="summary_settings_token_threshold_desc">Bagian konteks yang tersedia yang memicu ringkasan (0.1 hingga 0.95, default 0.75). Ruang untuk balasan dicadangkan. Pada 0.75 atau lebih tinggi di jendela besar cache murah, lipatan ditunda ke 0.90.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Picu ringkasan berdasarkan jumlah pesan</string>
     <string name="summary_settings_by_message_count_desc">Picu ringkasan juga berdasarkan pesan sejak ringkasan pemadatan terakhir, tetapi hanya setelah penggunaan konteks mencapai 90 persen batas rasio ringkasan. Memadatkan saat penggunaan token rendah merusak cache prompt dan biayanya lebih besar daripada penghematannya, jadi jumlah pesan saja tidak pernah memicunya.</string>
@@ -1494,7 +1494,7 @@
     <string name="restore_everything_merge">Gabungkan</string>
     <string name="restore_everything_replace">Ganti</string>
     <string name="cache_keepalive_title">Keepalive cache Meta</string>
-    <string name="cache_keepalive_on">Aktif: saat chat Ember 1.1 yang besar menjadi tidak aktif, awalan cache yang persis diulang untuk hingga 3 chat yang memenuhi syarat terbesar, ping pertama pada 25 menit tidak aktif lalu setiap 30 menit setelah hit penuh (interval terpilih yang lebih lama dipertahankan). Pengusiran dan perutean bersifat probabilistik, jadi ini meningkatkan peluang dan tidak menjamin hit. Hanya Ember, batas berlaku.</string>
+    <string name="cache_keepalive_on">Aktif: saat chat Ember 1.1 yang besar menjadi tidak aktif, awalan cache yang persis diulang untuk hingga 3 chat yang memenuhi syarat terbesar, ping pertama pada 25 menit tidak aktif lalu setiap 30 menit setelah hit penuh (interval terpilih yang lebih lama dipertahankan). Memerlukan retensi cache Meta 24h di atas aktif; dengan retensi mati, tidak ada ping yang dikirim. Pengusiran dan perutean bersifat probabilistik, jadi ini meningkatkan peluang dan tidak menjamin hit. Hanya Ember, batas berlaku.</string>
     <string name="cache_keepalive_off">Nonaktif: tidak ada ping cache latar belakang yang dikirim. Cache Meta yang tidak aktif dapat terusir dan giliran berikutnya ditagih tanpa cache.</string>
     <string name="cache_keepalive_interval">Interval tidak aktif</string>
     <string name="cache_keepalive_max_pings">Ping maksimum per periode tidak aktif</string>
