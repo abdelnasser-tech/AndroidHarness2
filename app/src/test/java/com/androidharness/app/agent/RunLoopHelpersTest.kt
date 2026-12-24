@@ -22,7 +22,7 @@ import org.junit.Test
  * Pins the run() sub-clusters extracted verbatim into RunLoopHelpers:
  * steering intake, round-preparation decisions, stream-handler
  * sub-clusters (thinking intake, batch dispatch, progress tail, stall
- * diagnostic detail), image-relief count,
+ * diagnostic detail, code/answer intake), image-relief count,
  * execution workspace, round blocked tools, stall windows, image-count
  * hard cap, and the pending cache-prefix call shape. The loop's
  * streaming/guard/fold order stays in AgentEngine; these helpers must
@@ -421,9 +421,9 @@ class RunLoopHelpersTest {
         assertEquals(1, engine.split("RunLoopHelpers.stallDiagnosticDetail(").size - 1)
         assertEquals(2, engine.split("thinkingDelta(event.text)").size - 1 +
             engine.split("thinkingDelta = { thinkingDelta(it) }").size - 1)
-        // Token stamping is one local function, called from codeDelta,
-        // answerText, and the thinking host; the inline copies are gone.
-        assertEquals(4, engine.split("markToken()").size - 1)
+        // Token stamping is one local function, handed to the thinking
+        // and code-intake hosts; the inline copies are gone.
+        assertEquals(3, engine.split("markToken()").size - 1)
         assertEquals(1, engine.split("if (firstTokenNs == 0L) firstTokenNs = now").size - 1)
         // Host callbacks read/write the round's own vars at call time.
         assertTrue(engine.contains("appendThinking = { thinking.append(it) }"))
@@ -440,5 +440,188 @@ class RunLoopHelpersTest {
         assertTrue(helpers.contains("stallKind="))
         assertTrue(helpers.contains("250_000_000L"))
         assertFalse(engine.contains("250_000_000L"))
+    }
+
+    /** Records every host interaction in order for the intake tests. */
+    private class IntakeFixture(
+        val isChat: Boolean = false,
+        val fileBlocks: FileBlockStream? = null,
+        var bufferedModels: Set<String> = emptySet(),
+    ) {
+        val order = mutableListOf<String>()
+        val calls = mutableListOf<ToolCallData>()
+        val text = StringBuilder()
+        val fragments = HashMap<String, Int>()
+        var declined = false
+        var nowNs = 1_000_000_000L
+        val host = RunLoopHelpers.CodeIntakeHost(
+            isChat = isChat,
+            bufferKey = "provider|model",
+            bufferedToolCallModels = { order += "models"; bufferedModels },
+            markBufferedToolCalls = { order += "markBuffered:$it" },
+            markFileBlocksDeclined = { order += "markDeclined:$it" },
+            fileBlocks = fileBlocks,
+            fileBlocksDeclined = { declined },
+            setFileBlocksDeclined = { order += "setDeclined"; declined = true },
+            workspaceCall = { order += "label:${it.id}"; it.copy(name = it.name + "@ws") },
+            appendCall = { order += "appendCall:${it.id}:${it.name}"; calls += it },
+            codeTracker = LiveCodeTracker { nowNs },
+            execWorkspace = FileFs(File(System.getProperty("java.io.tmpdir"), "ah2-runloop-test")),
+            argumentFragments = fragments,
+            markToken = { order += "mark" },
+            appendText = { order += "appendText:$it"; text.append(it) },
+            nowNs = { nowNs },
+            emit = { order += "emit:" + it.javaClass.simpleName },
+        )
+    }
+
+    @Test
+    fun answerTextAndCodeDeltaMarkAppendEmitInOrder() = runBlocking {
+        val f = IntakeFixture()
+        // Empty answer delta: no token stamp, still appends and emits
+        // (no file-block stream is active).
+        RunLoopHelpers.answerText(f.host, "")
+        RunLoopHelpers.answerText(f.host, "hi")
+        assertEquals(
+            listOf("appendText:", "emit:Text", "mark", "appendText:hi", "emit:Text"),
+            f.order)
+        assertEquals("hi", f.text.toString())
+        // Non-empty fragment: stamp, count, then the live draft.
+        f.order.clear()
+        RunLoopHelpers.codeDelta(f.host,
+            StreamEvent.ToolCallDelta("c1", "write_file", "{\"path\":\"a.kt\",\"content\":\"x"))
+        assertEquals(listOf("mark", "emit:CodeDraft"), f.order)
+        assertEquals(1, f.fragments["c1"])
+        // Empty fragment: no stamp, no count; the tracker still sees it
+        // (throttled to no draft here).
+        f.order.clear()
+        RunLoopHelpers.codeDelta(f.host, StreamEvent.ToolCallDelta("c1", "write_file", ""))
+        assertEquals(emptyList<String>(), f.order)
+        assertEquals(1, f.fragments["c1"])
+    }
+
+    @Test
+    fun codeReadyLearnsBufferedLabelsAppendsThenDrafts() = runBlocking {
+        val big = "{\"path\":\"a.kt\",\"content\":\"" + "x".repeat(500) + "\"}"
+        val f = IntakeFixture()
+        RunLoopHelpers.codeReady(f.host, ToolCallData("c1", "write_file", big))
+        // Buffered-model learning first, then label, append, draft.
+        assertEquals(
+            listOf("models", "markBuffered:provider|model", "label:c1",
+                "appendCall:c1:write_file@ws", "emit:CodeDraft"),
+            f.order)
+        // Fragmented delivery (2+ fragments) is not buffered: no learning.
+        val g = IntakeFixture()
+        g.fragments["c1"] = 2
+        RunLoopHelpers.codeReady(g.host, ToolCallData("c1", "write_file", big))
+        assertEquals(
+            listOf("models", "label:c1", "appendCall:c1:write_file@ws", "emit:CodeDraft"),
+            g.order)
+        // Already-known buffered model: no re-mark.
+        val h = IntakeFixture(bufferedModels = setOf("provider|model"))
+        RunLoopHelpers.codeReady(h.host, ToolCallData("c1", "write_file", big))
+        assertFalse(h.order.any { it.startsWith("markBuffered") })
+        // Chat: no learning, no labeling, no draft; the call appends as-is.
+        val chat = IntakeFixture(isChat = true)
+        RunLoopHelpers.codeReady(chat.host, ToolCallData("c1", "write_file", big))
+        assertEquals(listOf("appendCall:c1:write_file"), chat.order)
+    }
+
+    @Test
+    fun answerTextHidesFileBlockAndCodeReadyFillsMarker() = runBlocking {
+        val stream = FileBlockStream("d")
+        val f = IntakeFixture(fileBlocks = stream)
+        RunLoopHelpers.answerText(f.host,
+            "Writing.\n`````file src/Main.kt\nline one\n`````\nDone.\n")
+        // Visible text only, emitted before the block preview draft.
+        assertEquals(
+            listOf("mark", "appendText:Writing.\nDone.\n", "emit:Text", "emit:CodeDraft"),
+            f.order)
+        assertEquals("Writing.\nDone.\n", f.text.toString())
+        f.order.clear()
+        RunLoopHelpers.codeReady(f.host, ToolCallData("c1", "write_file",
+            "{\"path\":\"src/Main.kt\",\"content\":\"@file-block\"}"))
+        // Draft-removed fires before label/append/draft; the appended
+        // call carries the block contents, not the marker.
+        assertEquals(
+            listOf("emit:CodeDraftRemoved", "label:c1",
+                "appendCall:c1:write_file@ws", "emit:CodeDraft"),
+            f.order)
+        assertTrue(f.calls.single().argumentsJson.contains("line one"))
+        assertFalse(f.calls.single().argumentsJson.contains("@file-block"))
+    }
+
+    @Test
+    fun markerWithoutBlockLearnsDeclinedOnce() = runBlocking {
+        val f = IntakeFixture(fileBlocks = FileBlockStream("d"))
+        val marker = ToolCallData("c1", "write_file",
+            "{\"path\":\"src/Main.kt\",\"content\":\"@file-block\"}")
+        RunLoopHelpers.codeReady(f.host, marker)
+        // Flag set before the persisted mark, both before append.
+        assertEquals(
+            listOf("setDeclined", "markDeclined:provider|model", "label:c1",
+                "appendCall:c1:write_file@ws", "emit:CodeDraft"),
+            f.order)
+        assertTrue(f.declined)
+        // Second marker call: already declined, no re-mark.
+        f.order.clear()
+        RunLoopHelpers.codeReady(f.host, marker.copy(id = "c2"))
+        assertFalse(f.order.any { it.contains("Declined") })
+    }
+
+    @Test
+    fun blockPreviewsThrottleOpenBlocksAndSkipConsumed() = runBlocking {
+        val stream = FileBlockStream("d")
+        val f = IntakeFixture(fileBlocks = stream)
+        RunLoopHelpers.answerText(f.host, "`````file a.txt\nhello\n")
+        val block = stream.blocks.single()
+        assertEquals(f.nowNs, block.previewAt)
+        // Inside the 80ms window an open block does not re-preview.
+        f.order.clear()
+        RunLoopHelpers.blockPreviews(f.host, stream)
+        assertEquals(emptyList<String>(), f.order)
+        // Exactly at the window boundary it previews again.
+        f.nowNs += 80_000_000L
+        RunLoopHelpers.blockPreviews(f.host, stream)
+        assertEquals(listOf("emit:CodeDraft"), f.order)
+        assertEquals(f.nowNs, block.previewAt)
+        // Consumed blocks never preview, however stale.
+        block.consumed = true
+        f.order.clear()
+        f.nowNs += 80_000_000L
+        RunLoopHelpers.blockPreviews(f.host, stream)
+        assertEquals(emptyList<String>(), f.order)
+    }
+
+    @Test
+    fun codeIntakeCallSites() {
+        val engine = source("AgentEngine.kt")
+        val helpers = source("RunLoopHelpers.kt")
+        // Each intake local delegates once to the helper host seam.
+        assertEquals(1, engine.split("RunLoopHelpers.codeReady(codeIntakeHost, original)").size - 1)
+        assertEquals(1, engine.split("RunLoopHelpers.codeDelta(codeIntakeHost, event)").size - 1)
+        assertEquals(1, engine.split("RunLoopHelpers.answerText(codeIntakeHost, delta)").size - 1)
+        assertEquals(1, engine.split("RunLoopHelpers.CodeIntakeHost(").size - 1)
+        // Host callbacks read/write the round's own vars at call time
+        // (attempt reset swaps text/calls; settings and the declined
+        // flag are read live).
+        assertTrue(engine.contains("appendText = { text.append(it) }"))
+        assertTrue(engine.contains("appendCall = { calls += it }"))
+        assertTrue(engine.contains("bufferedToolCallModels = { replySettings.bufferedToolCallModels }"))
+        assertTrue(engine.contains("fileBlocksDeclined = { fileBlocksDeclined }"))
+        assertTrue(engine.contains("setFileBlocksDeclined = { fileBlocksDeclined = true }"))
+        assertTrue(engine.contains("workspaceCall = { workspaceCall(it, execWorkspace) }"))
+        assertTrue(engine.contains("argumentFragments = argumentFragments"))
+        assertTrue(engine.contains("codeTracker = codeTracker"))
+        // Intake bodies live only in the helper now.
+        for (literal in listOf("TextFileWrites.fill(", "TextFileWrites.isMarkerCall(",
+            "TextFileWrites.previewArguments(", "TextFileWrites.BUFFERED_MIN_CHARS",
+            "80_000_000L")) {
+            assertFalse(literal, engine.contains(literal))
+            assertTrue(literal, helpers.contains(literal))
+        }
+        // The handler dispatch and tracker reset stay in the engine.
+        assertTrue(engine.contains("is StreamEvent.ToolCallReady -> codeReady(event.call)"))
+        assertTrue(engine.contains("codeTracker.clear()"))
     }
 }
