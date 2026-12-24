@@ -17,7 +17,7 @@
     <string name="pm_empty_hint">"Mag-browse sa marketplace, o mag-paste ng npx command, GitHub link o Claude plugin command sa Add."</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
-    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
+    <string name="pm_copy_update_diagnostics">Kopyahin ang diagnostics ng update</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">"I-uninstall ang %1$s"</string>
     <string name="pm_next_run">"Nalalapat ang mga pagbabago sa susunod na Code run. Pinapanatili ng mga kasalukuyang tumatakbo ang kanilang nakunan na configuration."</string>

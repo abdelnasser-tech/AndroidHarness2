@@ -259,13 +259,24 @@ class LocalizationResourcesTest {
 
     @Test fun retranslationDebtStringsAreTranslatedInEveryLocale() {
         // These shipped English in all 22 locales (keepalive Option C disclosure,
-        // Delete-message dialog, assistant-message dialog, btw side-thread actions).
+        // Delete-message dialog, assistant-message dialog, btw side-thread actions,
+        // plugin update diagnostics, skills group/delete/move hints). The skills
+        // group-action strings below shipped English in 9 locales; pinning them in
+        // every locale keeps the already-translated ones from regressing too.
         val keys = listOf(
             "cache_keepalive_title", "cache_keepalive_on", "cache_keepalive_off",
             "cache_keepalive_interval", "cache_keepalive_max_pings", "cache_keepalive_status",
             "cache_keepalive_cost_disclosure", "ui_assistant_message",
             "ui_delete_this_message", "ui_delete_message_body",
             "btw_clear", "btw_hide", "btw_expand", "btw_collapse",
+            "pm_copy_update_diagnostics",
+            "sk_delete_hint", "sk_groups_hint", "sk_group_empty", "sk_delete_group_hint",
+            "sk_group_name_hint", "sk_group_failed", "sk_move_hint", "sk_move_readonly",
+            "sk_bundled_readonly", "sk_delete_result", "sk_delete_refused",
+            "sk_new_group", "sk_ungrouped", "sk_rename_group", "sk_delete_group",
+            "sk_delete_group_title", "sk_group_name", "sk_group_created",
+            "sk_group_renamed", "sk_move", "sk_group_actions", "sk_expand_group",
+            "sk_collapse_group",
         )
         val locales = listOf(
             "values-ar", "values-b+fil", "values-b+zh+Hant", "values-bn", "values-de",

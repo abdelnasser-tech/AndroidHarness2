@@ -34,7 +34,7 @@
     <string name="sk_saved">"%1$s সংরক্ষিত হয়েছে"</string>
     <string name="sk_fix_frontmatter">"frontmatter ঠিক করুন"</string>
     <string name="sk_chars">"%1$d / %2$d অক্ষর"</string>
-    <string name="sk_delete_hint">Your and workspace skills move to a timestamped .trash backup in their own layer. Bundled and plugin skills cannot be deleted here.</string>
+    <string name="sk_delete_hint">আপনার ও ওয়ার্কস্পেসের স্কিলগুলি নিজ নিজ স্তরে টাইমস্ট্যাম্পসহ .trash ব্যাকআপে যাবে। বান্ডল করা ও প্লাগইন স্কিল এখানে মোছা যাবে না।</string>
     <string name="sk_discard_title">"আপনার পরিবর্তন বাতিল করবেন?"</string>
     <string name="sk_discard">"বাতিল করুন"</string>
     <string name="sk_keep_editing">"সম্পাদনা করতে থাকুন"</string>
@@ -58,25 +58,25 @@
         <item quantity="one">"%1$dটি দক্ষতা মুছবেন?"</item>
         <item quantity="other">"%1$dটি দক্ষতা মুছবেন?"</item>
     </plurals>
-    <string name="sk_new_group">New group</string>
-    <string name="sk_groups_hint">Group your and workspace skills into folders. Grouping never changes a skill name or how it loads.</string>
-    <string name="sk_ungrouped">Ungrouped</string>
-    <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
-    <string name="sk_rename_group">Rename group</string>
-    <string name="sk_delete_group">Delete group</string>
-    <string name="sk_delete_group_title">Delete group %1$s?</string>
-    <string name="sk_delete_group_hint">The group folder is removed. Its skills move to Ungrouped and are never deleted.</string>
-    <string name="sk_group_name">Group name</string>
-    <string name="sk_group_name_hint">Letters, numbers, spaces, - or _. Use / for a subgroup, such as medical/usmle.</string>
-    <string name="sk_group_created">Group %1$s created</string>
-    <string name="sk_group_renamed">Group renamed to %1$s</string>
-    <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
-    <string name="sk_move">Move</string>
-    <string name="sk_move_hint">Your and workspace skills move inside their own layer. The whole skill folder moves, including its files.</string>
-    <string name="sk_move_readonly">Bundled and plugin skills cannot be moved or deleted here. Disable a bundled skill or edit a copy instead.</string>
-    <string name="sk_group_actions">Group actions</string>
-    <string name="sk_expand_group">Expand group</string>
-    <string name="sk_collapse_group">Collapse group</string>
+    <string name="sk_new_group">নতুন গোষ্ঠী</string>
+    <string name="sk_groups_hint">আপনার ও ওয়ার্কস্পেসের স্কিলগুলি ফোল্ডারে গোষ্ঠীভুক্ত করুন। গোষ্ঠীকরণ কখনো স্কিলের নাম বা লোড হওয়ার ধরন বদলায় না।</string>
+    <string name="sk_ungrouped">গোষ্ঠীহীন</string>
+    <string name="sk_group_empty">এই গোষ্ঠীতে এখনো কোনো স্কিল নেই। স্কিল নির্বাচন করে সরান-এ ট্যাপ করুন।</string>
+    <string name="sk_rename_group">গোষ্ঠীর নাম বদলান</string>
+    <string name="sk_delete_group">গোষ্ঠী মুছুন</string>
+    <string name="sk_delete_group_title">%1$s গোষ্ঠী মুছবেন?</string>
+    <string name="sk_delete_group_hint">গোষ্ঠীর ফোল্ডার সরানো হবে। এর স্কিলগুলি গোষ্ঠীহীন-এ যাবে এবং কখনো মোছা হবে না।</string>
+    <string name="sk_group_name">গোষ্ঠীর নাম</string>
+    <string name="sk_group_name_hint">অক্ষর, সংখ্যা, স্পেস, - বা _। উপগোষ্ঠীর জন্য / ব্যবহার করুন, যেমন medical/usmle।</string>
+    <string name="sk_group_created">%1$s গোষ্ঠী তৈরি হয়েছে</string>
+    <string name="sk_group_renamed">গোষ্ঠীর নাম %1$s করা হয়েছে</string>
+    <string name="sk_group_failed">গোষ্ঠী পরিবর্তন ব্যর্থ হয়েছে। কিছুই সরানো হয়নি।</string>
+    <string name="sk_move">সরান</string>
+    <string name="sk_move_hint">আপনার ও ওয়ার্কস্পেসের স্কিলগুলি নিজ নিজ স্তরের মধ্যে সরবে। ফাইলসহ পুরো স্কিল ফোল্ডার সরবে।</string>
+    <string name="sk_move_readonly">বান্ডল করা ও প্লাগইন স্কিল এখানে সরানো বা মোছা যাবে না। বান্ডল করা স্কিল নিষ্ক্রিয় করুন বা বদলে একটি কপি সম্পাদনা করুন।</string>
+    <string name="sk_group_actions">গোষ্ঠীর কাজ</string>
+    <string name="sk_expand_group">গোষ্ঠী প্রসারিত করুন</string>
+    <string name="sk_collapse_group">গোষ্ঠী সংকুচিত করুন</string>
     <plurals name="sk_moved_snack">
         <item quantity="one">Moved %1$d skills</item>
         <item quantity="other">Moved %1$d skills</item>
@@ -97,7 +97,7 @@
         <item quantity="one">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
         <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
     </plurals>
-    <string name="sk_bundled_readonly">Bundled skills cannot be deleted or moved. Disable it or edit a copy instead.</string>
-    <string name="sk_delete_result">Deleted %1$d skills. Backup saved in .trash.</string>
-    <string name="sk_delete_refused">Could not delete: %1$s. Bundled and plugin skills stay installed.</string>
+    <string name="sk_bundled_readonly">বান্ডল করা স্কিল মোছা বা সরানো যাবে না। এটি নিষ্ক্রিয় করুন বা বদলে একটি কপি সম্পাদনা করুন।</string>
+    <string name="sk_delete_result">%1$dটি স্কিল মোছা হয়েছে। ব্যাকআপ .trash-এ সংরক্ষিত হয়েছে।</string>
+    <string name="sk_delete_refused">মোছা যায়নি: %1$s। বান্ডল করা ও প্লাগইন স্কিল ইনস্টল থাকবে।</string>
 </resources>

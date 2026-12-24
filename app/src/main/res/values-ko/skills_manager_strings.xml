@@ -34,7 +34,7 @@
     <string name="sk_saved">"%1$s 저장됨"</string>
     <string name="sk_fix_frontmatter">"frontmatter 수정"</string>
     <string name="sk_chars">"%1$d / %2$d자"</string>
-    <string name="sk_delete_hint">Your and workspace skills move to a timestamped .trash backup in their own layer. Bundled and plugin skills cannot be deleted here.</string>
+    <string name="sk_delete_hint">내 스킬과 작업 공간 스킬은 각 계층의 타임스탬프가 있는 .trash 백업으로 이동합니다. 번들 및 플러그인 스킬은 여기에서 삭제할 수 없습니다.</string>
     <string name="sk_discard_title">"변경 사항을 버릴까요?"</string>
     <string name="sk_discard">"버리기"</string>
     <string name="sk_keep_editing">"계속 편집"</string>
@@ -54,21 +54,21 @@
         <item quantity="other">"스킬 %1$d개를 삭제할까요?"</item>
     </plurals>
     <string name="sk_new_group">새 그룹</string>
-    <string name="sk_groups_hint">Group your and workspace skills into folders. Grouping never changes a skill name or how it loads.</string>
+    <string name="sk_groups_hint">내 스킬과 작업 공간 스킬을 폴더로 그룹화하세요. 그룹화는 스킬 이름이나 로드 방식을 바꾸지 않습니다.</string>
     <string name="sk_ungrouped">그룹 없음</string>
-    <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
+    <string name="sk_group_empty">이 그룹에는 아직 스킬이 없습니다. 스킬을 선택하고 이동을 탭하세요.</string>
     <string name="sk_rename_group">그룹 이름 바꾸기</string>
     <string name="sk_delete_group">그룹 삭제</string>
     <string name="sk_delete_group_title">그룹 %1$s을(를) 삭제할까요?</string>
-    <string name="sk_delete_group_hint">The group folder is removed. Its skills move to Ungrouped and are never deleted.</string>
+    <string name="sk_delete_group_hint">그룹 폴더가 제거됩니다. 그 스킬은 그룹 없음으로 이동하며 삭제되지 않습니다.</string>
     <string name="sk_group_name">그룹 이름</string>
-    <string name="sk_group_name_hint">Letters, numbers, spaces, - or _. Use / for a subgroup, such as medical/usmle.</string>
+    <string name="sk_group_name_hint">문자, 숫자, 공백, - 또는 _. 하위 그룹에는 /를 사용하세요(예: medical/usmle).</string>
     <string name="sk_group_created">그룹 %1$s 생성됨</string>
     <string name="sk_group_renamed">그룹 이름이 %1$s(으)로 변경됨</string>
-    <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
+    <string name="sk_group_failed">그룹 변경에 실패했습니다. 아무것도 이동하지 않았습니다.</string>
     <string name="sk_move">이동</string>
-    <string name="sk_move_hint">Your and workspace skills move inside their own layer. The whole skill folder moves, including its files.</string>
-    <string name="sk_move_readonly">Bundled and plugin skills cannot be moved or deleted here. Disable a bundled skill or edit a copy instead.</string>
+    <string name="sk_move_hint">내 스킬과 작업 공간 스킬은 각 계층 안에서 이동합니다. 파일을 포함해 스킬 폴더 전체가 이동합니다.</string>
+    <string name="sk_move_readonly">번들 및 플러그인 스킬은 여기에서 이동하거나 삭제할 수 없습니다. 번들 스킬을 비활성화하거나 복사본을 편집하세요.</string>
     <string name="sk_group_actions">그룹 작업</string>
     <string name="sk_expand_group">그룹 펼치기</string>
     <string name="sk_collapse_group">그룹 접기</string>
@@ -87,7 +87,7 @@
     <plurals name="sk_duplicate_detail">
         <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
     </plurals>
-    <string name="sk_bundled_readonly">Bundled skills cannot be deleted or moved. Disable it or edit a copy instead.</string>
-    <string name="sk_delete_result">Deleted %1$d skills. Backup saved in .trash.</string>
-    <string name="sk_delete_refused">Could not delete: %1$s. Bundled and plugin skills stay installed.</string>
+    <string name="sk_bundled_readonly">번들 스킬은 삭제하거나 이동할 수 없습니다. 비활성화하거나 복사본을 편집하세요.</string>
+    <string name="sk_delete_result">스킬 %1$d개를 삭제했습니다. 백업이 .trash에 저장되었습니다.</string>
+    <string name="sk_delete_refused">삭제할 수 없습니다: %1$s. 번들 및 플러그인 스킬은 설치된 상태로 유지됩니다.</string>
 </resources>

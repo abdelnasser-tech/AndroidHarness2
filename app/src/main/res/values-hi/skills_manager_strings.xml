@@ -34,7 +34,7 @@
     <string name="sk_saved">"%1$s सहेजा गया"</string>
     <string name="sk_fix_frontmatter">"frontmatter ठीक करें"</string>
     <string name="sk_chars">"%1$d / %2$d अक्षर"</string>
-    <string name="sk_delete_hint">Your and workspace skills move to a timestamped .trash backup in their own layer. Bundled and plugin skills cannot be deleted here.</string>
+    <string name="sk_delete_hint">आपकी और वर्कस्पेस स्किल अपनी परत में टाइमस्टैम्प वाले .trash बैकअप में जाती हैं। बंडल और प्लगइन स्किल यहाँ हटाई नहीं जा सकतीं।</string>
     <string name="sk_discard_title">"अपने परिवर्तन त्यागें?"</string>
     <string name="sk_discard">"त्यागें"</string>
     <string name="sk_keep_editing">"संपादन करते रहें"</string>
@@ -59,21 +59,21 @@
         <item quantity="other">"%1$d कौशल हटाएँ?"</item>
     </plurals>
     <string name="sk_new_group">नया समूह</string>
-    <string name="sk_groups_hint">Group your and workspace skills into folders. Grouping never changes a skill name or how it loads.</string>
+    <string name="sk_groups_hint">अपनी और वर्कस्पेस स्किल को फ़ोल्डरों में समूहित करें। समूहन कभी स्किल का नाम या उसके लोड होने का तरीका नहीं बदलता।</string>
     <string name="sk_ungrouped">बिना समूह</string>
-    <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
+    <string name="sk_group_empty">इस समूह में अभी कोई स्किल नहीं है। स्किल चुनें और ले जाएं पर टैप करें।</string>
     <string name="sk_rename_group">समूह का नाम बदलें</string>
     <string name="sk_delete_group">समूह हटाएं</string>
     <string name="sk_delete_group_title">समूह %1$s हटाएं?</string>
-    <string name="sk_delete_group_hint">The group folder is removed. Its skills move to Ungrouped and are never deleted.</string>
+    <string name="sk_delete_group_hint">समूह फ़ोल्डर हटाया जाता है। इसकी स्किल बिना समूह में जाती हैं और कभी हटाई नहीं जातीं।</string>
     <string name="sk_group_name">समूह का नाम</string>
-    <string name="sk_group_name_hint">Letters, numbers, spaces, - or _. Use / for a subgroup, such as medical/usmle.</string>
+    <string name="sk_group_name_hint">अक्षर, अंक, स्पेस, - या _। उपसमूह के लिए / का उपयोग करें, जैसे medical/usmle।</string>
     <string name="sk_group_created">समूह %1$s बनाया गया</string>
     <string name="sk_group_renamed">समूह का नाम %1$s किया गया</string>
-    <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
+    <string name="sk_group_failed">समूह परिवर्तन विफल रहा। कुछ भी नहीं ले जाया गया।</string>
     <string name="sk_move">ले जाएं</string>
-    <string name="sk_move_hint">Your and workspace skills move inside their own layer. The whole skill folder moves, including its files.</string>
-    <string name="sk_move_readonly">Bundled and plugin skills cannot be moved or deleted here. Disable a bundled skill or edit a copy instead.</string>
+    <string name="sk_move_hint">आपकी और वर्कस्पेस स्किल अपनी परत के भीतर जाती हैं। फ़ाइलों सहित पूरा स्किल फ़ोल्डर जाता है।</string>
+    <string name="sk_move_readonly">बंडल और प्लगइन स्किल यहाँ ले जाई या हटाई नहीं जा सकतीं। बंडल स्किल अक्षम करें या इसके बजाय एक प्रति संपादित करें।</string>
     <string name="sk_group_actions">समूह क्रियाएं</string>
     <string name="sk_expand_group">समूह खोलें</string>
     <string name="sk_collapse_group">समूह बंद करें</string>
@@ -97,7 +97,7 @@
         <item quantity="one">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
         <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
     </plurals>
-    <string name="sk_bundled_readonly">Bundled skills cannot be deleted or moved. Disable it or edit a copy instead.</string>
-    <string name="sk_delete_result">Deleted %1$d skills. Backup saved in .trash.</string>
-    <string name="sk_delete_refused">Could not delete: %1$s. Bundled and plugin skills stay installed.</string>
+    <string name="sk_bundled_readonly">बंडल स्किल हटाई या ले जाई नहीं जा सकतीं। इसे अक्षम करें या इसके बजाय एक प्रति संपादित करें।</string>
+    <string name="sk_delete_result">%1$d स्किल हटाई गईं। बैकअप .trash में सहेजा गया।</string>
+    <string name="sk_delete_refused">हटाया नहीं जा सका: %1$s। बंडल और प्लगइन स्किल स्थापित रहती हैं।</string>
 </resources>

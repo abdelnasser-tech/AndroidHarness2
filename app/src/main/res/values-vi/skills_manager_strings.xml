@@ -34,7 +34,7 @@
     <string name="sk_saved">"Đã lưu %1$s"</string>
     <string name="sk_fix_frontmatter">"sửa frontmatter"</string>
     <string name="sk_chars">"%1$d / %2$d ký tự"</string>
-    <string name="sk_delete_hint">Your and workspace skills move to a timestamped .trash backup in their own layer. Bundled and plugin skills cannot be deleted here.</string>
+    <string name="sk_delete_hint">Kỹ năng của bạn và kỹ năng không gian làm việc chuyển tới bản sao lưu .trash có dấu thời gian trong lớp riêng. Kỹ năng tích hợp và plugin không thể xóa tại đây.</string>
     <string name="sk_discard_title">"Bỏ các thay đổi?"</string>
     <string name="sk_discard">"Bỏ"</string>
     <string name="sk_keep_editing">"Tiếp tục chỉnh sửa"</string>
@@ -53,25 +53,25 @@
     <plurals name="sk_delete_title">
         <item quantity="other">"Xóa %1$d kỹ năng?"</item>
     </plurals>
-    <string name="sk_new_group">New group</string>
-    <string name="sk_groups_hint">Group your and workspace skills into folders. Grouping never changes a skill name or how it loads.</string>
-    <string name="sk_ungrouped">Ungrouped</string>
-    <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
-    <string name="sk_rename_group">Rename group</string>
-    <string name="sk_delete_group">Delete group</string>
-    <string name="sk_delete_group_title">Delete group %1$s?</string>
-    <string name="sk_delete_group_hint">The group folder is removed. Its skills move to Ungrouped and are never deleted.</string>
-    <string name="sk_group_name">Group name</string>
-    <string name="sk_group_name_hint">Letters, numbers, spaces, - or _. Use / for a subgroup, such as medical/usmle.</string>
-    <string name="sk_group_created">Group %1$s created</string>
-    <string name="sk_group_renamed">Group renamed to %1$s</string>
-    <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
-    <string name="sk_move">Move</string>
-    <string name="sk_move_hint">Your and workspace skills move inside their own layer. The whole skill folder moves, including its files.</string>
-    <string name="sk_move_readonly">Bundled and plugin skills cannot be moved or deleted here. Disable a bundled skill or edit a copy instead.</string>
-    <string name="sk_group_actions">Group actions</string>
-    <string name="sk_expand_group">Expand group</string>
-    <string name="sk_collapse_group">Collapse group</string>
+    <string name="sk_new_group">Nhóm mới</string>
+    <string name="sk_groups_hint">Nhóm kỹ năng của bạn và kỹ năng không gian làm việc vào thư mục. Việc nhóm không bao giờ đổi tên kỹ năng hay cách tải.</string>
+    <string name="sk_ungrouped">Chưa nhóm</string>
+    <string name="sk_group_empty">Chưa có kỹ năng nào trong nhóm này. Chọn kỹ năng rồi chạm Di chuyển.</string>
+    <string name="sk_rename_group">Đổi tên nhóm</string>
+    <string name="sk_delete_group">Xóa nhóm</string>
+    <string name="sk_delete_group_title">Xóa nhóm %1$s?</string>
+    <string name="sk_delete_group_hint">Thư mục nhóm bị xóa. Kỹ năng của nó chuyển tới Chưa nhóm và không bao giờ bị xóa.</string>
+    <string name="sk_group_name">Tên nhóm</string>
+    <string name="sk_group_name_hint">Chữ cái, số, khoảng trắng, - hoặc _. Dùng / cho nhóm con, như medical/usmle.</string>
+    <string name="sk_group_created">Đã tạo nhóm %1$s</string>
+    <string name="sk_group_renamed">Đã đổi tên nhóm thành %1$s</string>
+    <string name="sk_group_failed">Thay đổi nhóm thất bại. Không có gì được di chuyển.</string>
+    <string name="sk_move">Di chuyển</string>
+    <string name="sk_move_hint">Kỹ năng của bạn và kỹ năng không gian làm việc di chuyển trong lớp riêng. Toàn bộ thư mục kỹ năng di chuyển, gồm cả tệp.</string>
+    <string name="sk_move_readonly">Kỹ năng tích hợp và plugin không thể di chuyển hay xóa tại đây. Tắt kỹ năng tích hợp hoặc sửa một bản sao.</string>
+    <string name="sk_group_actions">Thao tác nhóm</string>
+    <string name="sk_expand_group">Mở rộng nhóm</string>
+    <string name="sk_collapse_group">Thu gọn nhóm</string>
     <plurals name="sk_moved_snack">
         <item quantity="other">Moved %1$d skills</item>
     </plurals>
@@ -87,7 +87,7 @@
     <plurals name="sk_duplicate_detail">
         <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
     </plurals>
-    <string name="sk_bundled_readonly">Bundled skills cannot be deleted or moved. Disable it or edit a copy instead.</string>
-    <string name="sk_delete_result">Deleted %1$d skills. Backup saved in .trash.</string>
-    <string name="sk_delete_refused">Could not delete: %1$s. Bundled and plugin skills stay installed.</string>
+    <string name="sk_bundled_readonly">Kỹ năng tích hợp không thể xóa hay di chuyển. Tắt nó hoặc sửa một bản sao.</string>
+    <string name="sk_delete_result">Đã xóa %1$d kỹ năng. Bản sao lưu đã lưu trong .trash.</string>
+    <string name="sk_delete_refused">Không thể xóa: %1$s. Kỹ năng tích hợp và plugin vẫn được cài đặt.</string>
 </resources>
