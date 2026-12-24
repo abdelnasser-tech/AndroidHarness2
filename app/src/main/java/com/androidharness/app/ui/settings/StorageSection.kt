@@ -171,7 +171,7 @@ internal fun StorageSection(container: AppContainer) {
                 }
             }
             Button(onClick = { reviewing = true; outcome = null; selected = data.plan.defaultSelection() },
-                enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                enabled = !busy, modifier = Modifier.fillMaxWidth().settingsAnchor(R.string.settings_storage_review_cleanup)) {
                 Icon(Icons.Rounded.CleaningServices, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.settings_storage_review_cleanup))
             }

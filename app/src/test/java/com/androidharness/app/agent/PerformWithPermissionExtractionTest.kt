@@ -91,7 +91,7 @@ class PerformWithPermissionExtractionTest {
             // SubagentRuns foreground/background preserved.
             "runs.background(run, kotlin.coroutines.coroutineContext, execute)",
             "return runs.foreground(run, emitEvent, execute)",
-            "actionTools = !background && agentMode == AgentMode.ACT && host.cavemanSettings().subagentFullAccess",
+            "!background && agentMode == AgentMode.ACT && host.cavemanSettings().subagentFullAccess)",
             // Phone-control gate keys.
             "\"\$PHONE_CONTROL_KEY\$PHONE_CONTROL_ONCE\$sessionId\"",
             // ask_user report-dump hard stop state stays engine-owned.

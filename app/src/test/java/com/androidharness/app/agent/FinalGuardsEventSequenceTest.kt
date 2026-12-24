@@ -1,7 +1,9 @@
 package com.androidharness.app.agent
 
+import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import com.androidharness.app.config.ConfigCommandHook
 import com.androidharness.app.config.ConfigPlugin
@@ -113,13 +115,35 @@ class FinalGuardsEventSequenceTest {
     /** Only the surface the managers touch at construction/run time. */
     private class FakeContext(private val root: File) : ContextWrapper(null) {
         private val prefs = FakePreferences()
+
+        // The mockable android.jar returns null here, and ShizukuManager
+        // dereferences applicationInfo.flags at construction (CI run
+        // 51487680287: all 9 tests NPE'd there). flags = 0: not
+        // debuggable, like a release build; dataDir/sourceDir point at
+        // the temp root for the managers that read them off the info.
+        private val appInfo = ApplicationInfo().apply {
+            packageName = "com.androidharness.app2"
+            dataDir = root.absolutePath
+            sourceDir = File(root, "base.apk").absolutePath
+            nativeLibraryDir = File(root, "lib").absolutePath
+            flags = 0
+            enabled = true
+        }
+
         override fun getFilesDir(): File = File(root, "files").apply { mkdirs() }
         override fun getCacheDir(): File = File(root, "cache").apply { mkdirs() }
         override fun getDataDir(): File = root
         override fun getExternalFilesDir(type: String?): File = File(root, "external").apply { mkdirs() }
         override fun getPackageName(): String = "com.androidharness.app2"
+        override fun getApplicationInfo(): ApplicationInfo = appInfo
+        override fun getApplicationContext(): Context = this
         override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = prefs
         override fun checkPermission(permission: String, pid: Int, uid: Int): Int =
+            PackageManager.PERMISSION_DENIED
+
+        // The stub jar's default int return is 0 == PERMISSION_GRANTED;
+        // keep direct checks consistent with checkPermission above.
+        override fun checkSelfPermission(permission: String): Int =
             PackageManager.PERMISSION_DENIED
     }
 

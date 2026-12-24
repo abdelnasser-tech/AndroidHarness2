@@ -227,12 +227,20 @@ class PrepareRunHeadHistoryExtractionTest {
     @Test fun historyTextOnlyStripsAndImageCapableDoesNot() {
         val stripCalls = mutableListOf<List<ChatMessage>>()
         val history = listOf(ChatMessage(Role.USER, "hello"))
+        // muse-ember is a known vision family, so with no catalog entry
+        // the family hint already makes it image-capable; a text-only
+        // run needs the provider catalog to report imageInput = false,
+        // which overrides the hint.
         val textOnly = runBlocking {
             PrepareRunHistory.prepare(
                 historyHost(stripCalls),
                 config = config,
                 apiKey = "key",
-                options = RequestOptions(),
+                options = RequestOptions(
+                    modelCatalogs = mapOf(
+                        "meta" to listOf(ModelEntry("muse-ember-1.1", imageInput = false)),
+                    ),
+                ),
                 conversation = ConversationConfig(kind = ConversationKind.CHAT),
                 history = history,
                 localChat = false,

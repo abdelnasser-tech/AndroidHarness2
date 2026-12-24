@@ -276,7 +276,7 @@ object ShellPolicy {
         val operands = sub.indices
             .filter {
                 it > cmdIndex && !sub[it].startsWith("-") && !isRedirectionOp(sub[it]) &&
-                    // "tee" itself counts as a redirection op elsewhere; its first operand is a target.
+                    // A redirection target is not an operand of the command.
                     !(isRedirectionOp(sub[it - 1]) && it - 1 != cmdIndex)
             }
             .map { sub[it] }
@@ -562,7 +562,7 @@ object ShellPolicy {
     }
 
     private fun isRedirectionOp(op: String): Boolean =
-        op == ">" || op == ">>" || op == "<" || op == "1>" || op == "2>" || op == "1>>" || op == "2>>" || op == "&>" || op == "&>>" || op == "tee"
+        op == ">" || op == ">>" || op == "<" || op == "1>" || op == "2>" || op == "1>>" || op == "2>>" || op == "&>" || op == "&>>"
 
     private fun isAllowedSystemPath(path: String): Boolean {
         val allowedPrefixes = listOf(

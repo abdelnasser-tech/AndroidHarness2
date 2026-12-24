@@ -54,7 +54,7 @@ internal object RuntimeEnvironmentPrompt {
                     "Full access permits local absolute paths; use it only within the user's task.\n"
                 else "File paths stay inside the workspace root; use relative paths.\n")
             val local = bindings.any { it.fs !is com.androidharness.app.workspace.SshFs }
-            if (local) append("Device: Android ${android.os.Build.VERSION.RELEASE}, API ${android.os.Build.VERSION.SDK_INT}, ABI ${android.os.Build.SUPPORTED_ABIS.firstOrNull()}, app UID ${android.os.Process.myUid()}.\n")
+            if (local) append("Device: Android ${android.os.Build.VERSION.RELEASE}, API ${android.os.Build.VERSION.SDK_INT}, ABI ${android.os.Build.SUPPORTED_ABIS?.firstOrNull()}, app UID ${android.os.Process.myUid()}.\n")
             for (binding in bindings) {
                 val fs = binding.fs
                 append("\nWorkspace ").append(HarnessEnvironmentPrompt.value(binding.name))

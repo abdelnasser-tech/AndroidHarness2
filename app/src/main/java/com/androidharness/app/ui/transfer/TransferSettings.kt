@@ -71,7 +71,7 @@ internal fun SyncSettingsSection(c: AppContainer) {
             }
             profile?.let { Text("${it.protocol} · ${it.host}:${it.port}${it.remoteFolder}", style = MaterialTheme.typography.bodySmall) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = loaded && !locked, onClick = { editing = SyncProfile() }) { Text(stringResource(R.string.sync_add_connection)) }
+                OutlinedButton(enabled = loaded && !locked, onClick = { editing = SyncProfile() }, modifier = Modifier.settingsAnchor(R.string.sync_add_connection)) { Text(stringResource(R.string.sync_add_connection)) }
                 profile?.let { p ->
                     TextButton(enabled = !locked, onClick = { editing = p }) { Text(stringResource(R.string.settings_action_edit)) }
                     TextButton(enabled = !locked, onClick = { deleting = p }) { Text(stringResource(R.string.settings_action_delete)) }

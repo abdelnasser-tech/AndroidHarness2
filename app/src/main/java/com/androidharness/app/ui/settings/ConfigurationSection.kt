@@ -141,7 +141,7 @@ internal fun ConfigurationSection(container: AppContainer, workspaceOverride: Wo
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Button(onClick = {
                                 editorWorkspace = fs; editorDocument = document; editWorkspacePath = fs?.displayPath.orEmpty(); editor = true
-                            }, enabled = document != null && !loading, modifier = Modifier.weight(1f)) {
+                            }, enabled = document != null && !loading, modifier = Modifier.weight(1f).settingsAnchor(R.string.config_create)) {
                                 Icon(Icons.Rounded.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
                                 Text(stringResource(if (document?.second == null) R.string.config_create else R.string.config_edit))
                             }

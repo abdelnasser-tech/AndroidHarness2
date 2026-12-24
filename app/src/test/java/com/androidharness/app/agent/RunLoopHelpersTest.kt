@@ -628,8 +628,16 @@ class RunLoopHelpersTest {
             fileBlocks = fileBlocks,
             fileBlocksDeclined = { declined },
             setFileBlocksDeclined = { order += "setDeclined"; declined = true },
-            workspaceCall = { order += "label:${it.id}"; it.copy(name = it.name + "@ws") },
-            appendCall = { order += "appendCall:${it.id}:${it.name}"; calls += it },
+            // Production workspaceCall only stamps workspaceId/Name; it
+            // never renames the tool. Renaming here made LiveCodeTracker
+            // reject the call (write_file@ws is not a preview tool), so
+            // codeReady emitted no CodeDraft.
+            workspaceCall = { order += "label:${it.id}"; it.copy(workspaceName = "ws") },
+            appendCall = {
+                order += "appendCall:${it.id}:${it.name}" +
+                    (it.workspaceName?.let { name -> "@$name" } ?: "")
+                calls += it
+            },
             codeTracker = LiveCodeTracker { nowNs },
             execWorkspace = FileFs(File(System.getProperty("java.io.tmpdir"), "ah2-runloop-test")),
             argumentFragments = fragments,

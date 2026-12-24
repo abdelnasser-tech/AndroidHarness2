@@ -568,6 +568,20 @@ object WorldBook {
             isSlugShapedName(group.name)
 
     /**
+     * True when [source] (the preserved original a regeneration derives
+     * from) is [group]'s own slug id. After a first migration the current
+     * name is no longer the slug, so [isAutoSlugGroup] alone would route
+     * regeneration of a poor generated name ("Worldbook Group" for
+     * "group-3") through the generic generator, which degrades it to a
+     * capitalized slug ("Group-3") and breaks idempotence. Slug sources
+     * must always derive through [autoGroupName], first pass or later.
+     */
+    private fun isSlugSourceGroup(group: Group, source: String): Boolean =
+        isAutoSlugGroup(group) ||
+            (group.id != UNGROUPED_ID && source == group.id &&
+                isSlugShapedName(source))
+
+    /**
      * Real name for an auto-created group, derived from its slug id:
      * "study-guard-rules" -> "Study Guard Rules", known acronyms kept
      * ("ah2-mcp-cache" -> "AH2 MCP Cache"). A slug with nothing
@@ -1428,7 +1442,7 @@ object WorldBook {
                 // Identical duplicates suffix; they do not take a
                 // descriptive alternative name from the same content.
                 val duplicate = !groupSeen.add(source to group.description)
-                val name = if (isAutoSlugGroup(group)) {
+                val name = if (isSlugSourceGroup(group, source)) {
                     autoGroupName(group.id, group.description, groupTaken)
                 } else {
                     generateRealName(
@@ -2071,7 +2085,7 @@ object WorldBook {
         } else {
             val source = extraString(group.extra, ORIGINAL_NAME_KEY)
                 ?.takeIf { it.isNotBlank() } ?: group.name
-            val name = if (slugName) {
+            val name = if (isSlugSourceGroup(group, source)) {
                 autoGroupName(
                     group.id, group.description,
                     book.groups.filter { it.id != group.id }

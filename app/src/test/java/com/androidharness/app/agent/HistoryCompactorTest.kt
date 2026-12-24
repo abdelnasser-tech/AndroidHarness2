@@ -377,9 +377,16 @@ class HistoryCompactorTest {
         }, history = listOf(ChatMessage(role = Role.USER, text = "small history")))
         assertEquals("short summary", result)
         assertEquals(2, calls)
-        // Collection stopped at the stream guard (plus the short prompt).
-        assertTrue(compressionInput.length <=
-            HistoryCompactor.acceptedSummaryChars(32_000) * 3 + 300)
+        // Collection stopped exactly at the stream guard; the only extra
+        // chars are the compression prompt itself, whose PRESERVE_DETAIL
+        // list lengthened past the old fixed 300-char allowance. The cap
+        // is unchanged, so derive the overhead from the prompt template
+        // instead of pinning a stale constant.
+        assertEquals(
+            HistoryCompactor.acceptedSummaryChars(32_000) * 3 +
+                HistoryCompactor.compressionPrompt(
+                    HistoryCompactor.summaryPromptChars(32_000), "").length,
+            compressionInput.length)
     }
 
     @Test fun `oversized compression stream is accepted capped, never failed for size`() = runBlocking {

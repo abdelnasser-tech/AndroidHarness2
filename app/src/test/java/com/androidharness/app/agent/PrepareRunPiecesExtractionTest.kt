@@ -97,7 +97,7 @@ class PrepareRunPiecesExtractionTest {
             """
             {"version":2,"groups":[{"id":"core","name":"Core","entries":[
               {"id":"always-aside","title":"Always aside","keywords":[],"always":true,
-               "content":"$alwaysContent","injection_target":"assistant"},
+               "content":"$alwaysContent","injection_target":"assistant","injection_depth":1},
               {"id":"dragon-aside","title":"Dragon aside","keywords":["dragon"],"always":false,
                "content":"Dynamic dragon aside.","injection_target":"assistant"},
               {"id":"dragon-note","title":"Dragon note","keywords":["dragon"],"always":false,
@@ -128,6 +128,9 @@ class PrepareRunPiecesExtractionTest {
         val first = prepare(host, root)
         // Dynamic assistant entry rides the volatile tail with the user
         // note; the always entry stays an anchored ephemeral insertion.
+        // The always entry sits at depth 1: ephemeral sections group by
+        // (target, depth), so at depth 0 it would merge into the dynamic
+        // entry's injection and ride the tail with it, unpinned.
         assertTrue(first.tail.contains("Dynamic dragon aside."))
         assertTrue(first.tail.contains("Dragon tail note."))
         assertFalse(first.tail.contains("Pinned always aside."))

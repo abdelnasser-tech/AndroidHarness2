@@ -512,7 +512,11 @@ internal object HistoryCompactor {
             // A strict server that rejects the thinking-off dial as an unknown field
             // gets one plain retry; without the dial the summary takes its old path.
             // The dial only goes to local servers, so a remote 400 is not retried.
+            // A context-overflow 400 is not a dial rejection: retrying the same
+            // oversized request without the dial only bills it twice before the
+            // warm-to-transcript fallback or chunk split that actually fixes it.
             if (failure != null && failureCode in setOf(400, 422) && requestOptions.forceThinkingOff &&
+                !ContextOverflow.isOverflow(failure) &&
                 OpenAiCompatProvider.isLocalHost(cfg.baseUrl)) {
                 progress("Retrying summary without the thinking dial")
                 thinkingDial = false

@@ -56,7 +56,7 @@ class SubagentRunnerExtractionTest {
             "val failure = StreamRetrier.run(",
             "history += ChatMessage(role = Role.USER, text = host.answerNudge)",
             "SubagentPrefix.refusal(",
-            "skillScope = \"\$sessionId:sub:\$parentCallId\"",
+            "\"\$sessionId:sub:\$parentCallId\",",
         )
         val positions = steps.map { runner.indexOf(it) }
         assertTrue("every prefix/routing step present", positions.all { it >= 0 })
