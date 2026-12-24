@@ -54,7 +54,7 @@ server.js                 # optional, self-contained MCP server
 }
 ```
 
-`name` is a stable identifier containing 1–64 lowercase letters, digits or hyphens, starting with a letter or digit. `version` is required. Optional metadata includes `description`, `author` and `homepage`. At least one instruction, valid skill, MCP server or hook is required. Unknown manifest fields are rejected. The [manifest schema](plugin.schema.json) describes the supported structure.
+`name` is a stable identifier containing 1–64 lowercase letters, digits or hyphens, starting with a letter or digit. `version` is optional; when omitted it is shown as not declared. Optional metadata includes `description`, `author` and `homepage`. At least one component is required: instructions, a valid skill, an MCP server, hooks, command hooks, agents, a language server (`lsp`) or a `bin` folder. Unknown manifest fields are ignored with a warning in the install review. The [manifest schema](plugin.schema.json) describes the supported structure, including `agents`, `commandHooks`, `lsp`, `bin`, `settings` (user options collected in the plugin manager) and `tools` (command-line tools installed from the bundle's own Python or npm packaging).
 
 `instructions` contains relative UTF-8 file paths, up to 64 KiB per file and 64,000 bytes in total. Their text joins the Code system prompt. Keep large background material in project references instead. `skills` contains folders of skill subdirectories, each with `SKILL.md`; duplicate skill names inside one bundle are rejected. Explicit project skills retain priority over plugin skills.
 
