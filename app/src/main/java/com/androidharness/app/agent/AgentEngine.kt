@@ -1436,57 +1436,15 @@ class AgentEngine(
         // reported on usage after rotation failover; keepalive reuses it.
         var successfulKeyId: String? = null
         var successfulKeySlot: Int? = null
-        // Native worldbook: match once, pre-dispatch, against recent user
-        // messages per entry scan depth. Cache-safe mapping: always-active
-        // system entries join the frozen snapshot keyed by their hash,
-        // dynamic system and user entries ride the volatile tail, and
-        // assistant or at-depth entries are ephemeral insertions that are
-        // never persisted. Personalization-off chats skip it with saved
-        // memory. A missing or invalid entries file fails closed.
-        val worldBookPlan = if (agentContextEnabled && replySettings.worldBookEnabled &&
-            conversation.personalizationEnabled) {
-            withContext(kotlinx.coroutines.Dispatchers.IO) {
-                when (val loaded = com.androidharness.app.data.WorldBook.load(workspace, worldBookFallbacks())) {
-                    is com.androidharness.app.data.WorldBook.LoadResult.Loaded ->
-                        com.androidharness.app.data.WorldBook.match(
-                            book = loaded.book,
-                            userTexts = history.filter { it.role == Role.USER }
-                                .takeLast(101).map { it.text },
-                            characterIds = listOfNotNull(
-                                conversation.agent?.id,
-                                conversation.agent?.name,
-                            ),
-                        )
-                    else -> com.androidharness.app.data.WorldBook.Match()
-                }
-            }
-        } else com.androidharness.app.data.WorldBook.Match()
-        // Dynamic at-depth/assistant entries churn turn to turn; in the
-        // volatile tail that churn costs tail tokens only, instead of
-        // moving an ephemeral insertion and re-billing history after it.
-        // Always-active ephemeral entries keep their anchored placement.
-        val dynamicEphemeral = worldBookPlan.ephemeral.filter { injection ->
-            injection.entryIds.any { worldBookPlan.reasons[it] != "always" }
-        }
-        val worldBookTail = (listOf(worldBookPlan.tail) + dynamicEphemeral.map { it.text })
-            .filter { it.isNotBlank() }.joinToString("\n\n")
-        // Always-active ephemeral insertions sit at a fixed history
-        // anchor, so their bytes are part of the sent prefix: pin the
-        // first-served text per session (persisted like the frozen
-        // system prompt) so a worldbook rename or edit landing while
-        // the chat is warm cannot rewrite the prefix from the anchor
-        // on. New chats pin current text; a changed entry set, target,
-        // or depth is a different insertion and pins fresh.
-        val worldBookPlanStable = worldBookPlan.copy(
-            ephemeral = (worldBookPlan.ephemeral - dynamicEphemeral.toSet())
-                .map { injection ->
-                    injection.copy(text = frozenSystemCache.pinText(
-                        sessionId,
-                        "wb-ephemeral|${injection.target}|${injection.depth}|" +
-                            injection.entryIds.joinToString(","),
-                        injection.text,
-                    ))
-                })
+        // Native worldbook match, volatile tail and stable ephemeral
+        // pin: see RunWorldbook (extracted verbatim; prefix bytes
+        // identical).
+        val worldBook = RunWorldbook.prepare(
+            RunWorldbook.Host(frozenSystemCache, worldBookFallbacks),
+            agentContextEnabled, replySettings, conversation, workspace, history, sessionId)
+        val worldBookPlan = worldBook.plan
+        val worldBookTail = worldBook.tail
+        val worldBookPlanStable = worldBook.stable
         var suppliedMemories = emptyList<com.androidharness.app.core.SuppliedMemory>()
         var memoryQuery = recentMemoryQuery(history)
         // Memory gets a share of this model's window; it shrinks with the window when a server rejects a request as too long.
@@ -1507,23 +1465,12 @@ class AgentEngine(
             selectedSkillStore, projectConfig, runContext, repoMapEnabled, workspace, sessionId,
             searchDepth, chatImageFrequency, chatInstructions, worldBookPlan)
         val memoryOn = universalMemory?.isEnabled(sessionId) == true && conversation.personalizationEnabled
-        // Chat gets a run-scoped web_search so the header's research depth
-        // limits distinct sources per turn without touching other sessions.
-        val scopedSearch = if (conversation.isChat) {
-            (registry.get("web_search") as? com.androidharness.app.tools.WebSearchTool)?.forDepth(searchDepth,
-                images = com.androidharness.app.core.ChatExperience.effectiveImageFrequency(conversation.imageFrequency, chatImageFrequency) ==
-                    com.androidharness.app.data.ImageFrequency.ALWAYS)
-        } else null
-        // Same run budget for page reads: deep research must not only collect
-        // snippets, and every read is counted against the same turn.
-        val scopedFetch = if (conversation.isChat) {
-            (registry.get("web_fetch") as? com.androidharness.app.tools.WebFetchTool)
-                ?.forBudget(scopedSearch?.budget())
-        } else null
-        val scopedBrowser = if (conversation.isChat) {
-            (chatOnlyTools.firstOrNull { it.name == "browser_read" } as? com.androidharness.app.tools.BrowserReadTool)
-                ?.forBudget(scopedSearch?.budget())
-        } else null
+        // Run-scoped Chat research tools sharing one source budget:
+        // see ScopedRunTools (extracted verbatim).
+        val scopedTools = ScopedRunTools.build(
+            ScopedRunTools.Host(registry, chatOnlyTools),
+            conversation, searchDepth, chatImageFrequency)
+        val scopedSearch = scopedTools.search
         // The provider's catalog knows best in both modes; the name heuristic only fills in when it is silent.
         val capabilities = com.androidharness.app.llm.ModelCapabilities.of(config, options.modelCatalogs)
         if (!localChat && !capabilities.modelType.chatLike &&
@@ -1558,7 +1505,7 @@ class AgentEngine(
         // the holder var the loop updates, not this setup local.
         lateinit var preparedRef: PreparedRun
         val runRegistry = runRegistry(conversation, searchDepth, projectConfig, extraTools, subagentRuns, sessionId,
-            imageCapable, memoryOn, turnImages, listOfNotNull(scopedSearch, scopedFetch, scopedBrowser?.forImageInput { preparedRef.visionAvailable })) { working.toList() }
+            imageCapable, memoryOn, turnImages, scopedTools.extra { preparedRef.visionAvailable }) { working.toList() }
         val provider = providerFactory(config)
         // Stable per-session cache routing for providers that support it.
         val requestOptions = options.copy(cacheKey = sessionId)
