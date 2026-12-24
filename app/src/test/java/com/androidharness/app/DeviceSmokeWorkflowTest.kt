@@ -97,7 +97,7 @@ class DeviceSmokeWorkflowTest {
         assertTrue(workflow.contains("candidates=\"35 34\""))
         assertTrue(
             workflow.contains(
-                "system-images;android-$api;google_apis;x86_64",
+                "system-images;android-\$api;google_apis;x86_64",
             ),
         )
         assertTrue(workflow.contains("-no-window"))

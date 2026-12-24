@@ -31,7 +31,7 @@ class ToolErrorMessagesTest {
             plainToolError("write_file", SecurityException("Permission denied")),
             plainToolError("shell", IOException("java.io.IOException: open failed: EACCES (Permission denied) errno=13")),
             plainToolError("grep", IllegalArgumentException("bad value")),
-            plainToolError("browser_click", RuntimeException("android.view.ViewRootImpl$CalledFromWrongThreadException: wrong thread")),
+            plainToolError("browser_click", RuntimeException("android.view.ViewRootImpl\$CalledFromWrongThreadException: wrong thread")),
         )
         for (message in cases) {
             assertTrue(message, "Next:" in message)
