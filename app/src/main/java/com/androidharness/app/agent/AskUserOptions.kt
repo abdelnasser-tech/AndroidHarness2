@@ -464,23 +464,23 @@ internal object BoundedChoiceGuard {
      * Synthetic ask_user call for a confident parse. The harness executes
      * it by name through the existing question UI; no attached schema is
      * required, so existing chats keep their frozen tool list exactly.
-     * Rich option objects preserve full descriptions even when the live
-     * schema in that chat is the old string-only form.
+     * Options are vanilla strings ("label — description"), never rich
+     * {label, description, recommended} objects: the call lands in
+     * conversation history, and rich objects there teach the model to
+     * keep generating the fork's old shape instead of vanilla strings.
+     * The description rides inside the string so nothing is lost; the
+     * recommended choice uses the vanilla top-level argument below.
      */
     fun syntheticCall(parsed: Parsed, id: String): com.androidharness.app.core.ToolCallData {
         val args = kotlinx.serialization.json.buildJsonObject {
             put("question", kotlinx.serialization.json.JsonPrimitive(parsed.question))
             put("options", kotlinx.serialization.json.buildJsonArray {
                 parsed.options.forEach { option ->
-                    add(kotlinx.serialization.json.buildJsonObject {
-                        put("label", kotlinx.serialization.json.JsonPrimitive(option.label))
-                        option.description?.let {
-                            put("description", kotlinx.serialization.json.JsonPrimitive(it))
-                        }
-                        if (option.recommended) {
-                            put("recommended", kotlinx.serialization.json.JsonPrimitive(true))
-                        }
-                    })
+                    val text = option.description
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { "${option.label} — $it" }
+                        ?: option.label
+                    add(kotlinx.serialization.json.JsonPrimitive(text))
                 }
             })
             if (parsed.multiSelect) {
