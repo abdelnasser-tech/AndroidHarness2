@@ -17,6 +17,7 @@
     <string name="ws_switch_description">"Utiliser %1$s pour la recherche web"</string>
     <string name="ws_panel_keyless">"Rien à configurer. DuckDuckGo, Bing, Brave et Google sont essayés ensemble."</string>
     <string name="ws_panel_shared_key">"Fonctionne déjà avec la clé partagée, qui est très sollicitée. Votre propre clé gratuite évite ses limites de débit."</string>
+    <string name="ws_panel_keyless_fallback">"Fonctionne dès maintenant sans clé : %1$s répond via son repli gratuit sans clé (limité en débit), y compris pour son emplacement dans le trio de recherche. Ajoutez une clé pour des limites plus élevées et la profondeur complète."</string>
     <string name="ws_panel_no_key">"Ajoutez une clé et l'agent pourra utiliser %1$s."</string>
     <string name="ws_panel_off">"Désactivé. L'agent n'utilisera pas %1$s tant que vous ne le réactiverez pas."</string>
     <plurals name="ws_summary_keys">
@@ -58,8 +59,10 @@
     <string name="ws_desc_jina">"Recherche et lit les pages en un seul appel. 10 M de tokens gratuits par nouvelle clé."</string>
     <string name="ws_desc_firecrawl">"Recherche depuis la plateforme de scraping Firecrawl. Crédit de départ gratuit."</string>
     <string name="ws_trio_label">"Trio de recherche"</string>
-    <string name="ws_trio_ready">"Prêt"</string>
+    <string name="ws_trio_ready">"Prêt · clé"</string>
+    <string name="ws_trio_ready_keyless">"Prêt · sans clé"</string>
     <string name="ws_trio_complete">"Les trois sont prêts. Une recherche complète demande 10 résultats à chacun, réessaie un fournisseur en échec chez un autre et signale tout manque."</string>
+    <string name="ws_trio_complete_keyless">"Les trois emplacements peuvent être servis. %1$s fonctionne avec son repli gratuit sans clé (limité en débit ; une clé enregistrée le remplace). Une recherche complète demande 10 résultats à chacun, réessaie un fournisseur en échec chez un autre et signale tout manque."</string>
     <string name="ws_trio_incomplete">"Manque encore : %1$s. Tant que le trio est incomplet, cette place est réessayée chez un autre fournisseur et le manque est signalé dans le résultat."</string>
     <string name="ws_trio_get_langsearch">"Obtenir une clé LangSearch gratuite"</string>
     <string name="ws_trio_add_langsearch">"Ajouter la clé LangSearch"</string>

@@ -32,7 +32,8 @@ class DeviceOwnerShellTool(private val manager: DhizukuManager, private val acce
         val timeout = (args["timeout_seconds"]?.jsonPrimitive?.intOrNull ?: 30).coerceIn(1, 120)
         return try {
             ctx.onToolProgress(com.androidharness.app.agent.ToolProgressInfo("Dhizuku shell starting", processAlive = null))
-            val result = manager.run(ShellPipefail.wrap(command), timeout * 1000L, ctx.onToolProgress)
+            val guarded = ShellScriptSyntaxGuard.prepare(command, java.io.File("/"))
+            val result = manager.run(ShellPipefail.wrap(guarded), timeout * 1000L, ctx.onToolProgress)
             access.recordOwnerExecution()
             val noMatch = shellExitNoMatchInformational(
                 command, result.exitCode, result.stderr, result.timedOut)

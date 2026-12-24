@@ -43,6 +43,10 @@ name: AndroidHarness 2 build
 # the dispatched commit, and creates the GitHub Release with the signed
 # APK asset and that version's changelog section as the notes. The
 # write token and the signing key therefore never share a job.
+# The GPU runtime package publication is likewise its own job:
+# the assemble job that executes Gradle/dependency code holds no
+# secret at all, and the AH2_GPU_PUBLISH_TOKEN only exists in a
+# no-checkout job that downloads the content-addressed package.
 
 on:
   workflow_dispatch:
@@ -112,6 +116,9 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
+          # Re-running a failed attempt must replace the
+          # artifact, not fail on a name conflict.
+          overwrite: true
           name: androidharness2-unit-test-report
           path: app/build/reports/tests/testDebugUnitTest
 
@@ -246,6 +253,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
+          # Re-running a failed attempt must replace the
+          # artifact, not fail on a name conflict.
+          overwrite: true
           name: androidharness2-r8-mapping
           path: app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: warn
@@ -254,6 +264,9 @@ jobs:
         timeout-minutes: 10
         uses: actions/upload-artifact@v7
         with:
+          # Re-running a failed attempt must replace the
+          # artifact, not fail on a name conflict.
+          overwrite: true
           name: androidharness2-release-apk-unsigned
           path: app/build/outputs/apk/release/*-unsigned.apk
           if-no-files-found: error
@@ -262,37 +275,18 @@ jobs:
         timeout-minutes: 10
         uses: actions/upload-artifact@v7
         with:
+          # Re-running a failed attempt must replace the
+          # artifact, not fail on a name conflict.
+          overwrite: true
           name: androidharness2-gpu-runtime
           path: app/build/outputs/gpuRuntime/release/*.so.gz
-          if-no-files-found: warn
-      # The GPU asset is content-addressed by this build's native library
-      # hash, so upstream's release never contains it. Publish the exact
-      # artifact from this run to AH2-GPU-Runtime main, which is where
-      # the app downloads it from (raw.githubusercontent.com/.../main); the APK
-      # bundles the expected SHA-256 and verifies before loading, so the
-      # public host cannot substitute different code. Needs a token with
-      # contents write on that repo, stored as AH2_GPU_PUBLISH_TOKEN.
-      - name: Publish GPU runtime package
-        timeout-minutes: 10
-        env:
-          GH_TOKEN: ${{ secrets.AH2_GPU_PUBLISH_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ -z "${GH_TOKEN}" ]; then
-            echo "::warning::AH2_GPU_PUBLISH_TOKEN not set; GPU package not published to AH2-GPU-Runtime main, in-app GPU download will 404 if the native hash changed."
-            exit 0
-          fi
-          PKG=$(ls app/build/outputs/gpuRuntime/release/*.so.gz)
-          NAME=$(basename "${PKG}")
-          if gh api "repos/abdelnasser-tech/AH2-GPU-Runtime/contents/${NAME}" >/dev/null 2>&1; then
-            echo "${NAME} already on AH2-GPU-Runtime main"
-            exit 0
-          fi
-          gh api -X PUT "repos/abdelnasser-tech/AH2-GPU-Runtime/contents/${NAME}" \
-            -f message="AH2 GPU runtime ${NAME}" \
-            -f content="$(base64 -w0 "${PKG}")" \
-            --jq .content.name
-
+          # The package is generated during packaging; missing
+          # means a broken build, and the gpu-publish job's
+          # download must not be the step that discovers it.
+          if-no-files-found: error
+      # GPU package publication lives in the gpu-publish job
+      # below so this job, which executes Gradle/dependency
+      # code, holds no secret at all.
       - name: Assemble step summary
         timeout-minutes: 5
         if: always()
@@ -332,6 +326,55 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # GPU runtime publication, isolated like signing/publishing:
+  # no checkout, no Gradle, only the content-addressed package
+  # artifact and the AH2-GPU-Runtime write token. The APK bundles
+  # the expected SHA-256 and verifies before loading, so the
+  # public host cannot substitute different code. A failure here
+  # blocks the gate (and therefore release publication) exactly
+  # as it did when this step ran inside assemble; a missing token
+  # still only warns, leaving the package in the run artifact.
+  gpu-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [assemble]
+    permissions:
+      contents: read
+    steps:
+      - name: Download GPU runtime package
+        timeout-minutes: 10
+        uses: actions/download-artifact@v7
+        with:
+          name: androidharness2-gpu-runtime
+          path: gpu
+      - name: Publish GPU runtime package
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ secrets.AH2_GPU_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::warning::AH2_GPU_PUBLISH_TOKEN not set; GPU package not published to AH2-GPU-Runtime main, in-app GPU download will 404 if the native hash changed."
+            exit 0
+          fi
+          shopt -s nullglob
+          packages=(gpu/*.so.gz)
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo "::error::No GPU runtime package in the downloaded artifact. Failing."
+            exit 1
+          fi
+          for pkg in "${packages[@]}"; do
+            name=$(basename "${pkg}")
+            if gh api "repos/abdelnasser-tech/AH2-GPU-Runtime/contents/${name}" >/dev/null 2>&1; then
+              echo "${name} already on AH2-GPU-Runtime main"
+              continue
+            fi
+            gh api -X PUT "repos/abdelnasser-tech/AH2-GPU-Runtime/contents/${name}" \
+              -f message="AH2 GPU runtime ${name}" \
+              -f content="$(base64 -w0 "${pkg}")" \
+              --jq .content.name
+          done
+
   # Signing isolation: this job holds the production keystore, so it runs
   # no repo code at all -- no checkout, no Gradle, no dependency code. It
   # only downloads the unsigned APK artifact, signs it with apksigner from
@@ -339,7 +382,10 @@ jobs:
   # unit tests as well as assemble so a failing build is never signed.
   sign:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Step caps sum past 15 (download/sign/verify/upload are 10
+    # each); a slow artifact transfer must not kill the job
+    # after the identity gate passed and waste the assemble.
+    timeout-minutes: 30
     needs: [assemble, test]
     permissions:
       contents: read
@@ -428,11 +474,19 @@ jobs:
             fi
           done
           "${ZIPALIGN}" -c 4 "${APK}"
-          "${AAPT}" dump badging "${APK}" | grep -E "^package:|^application-label:" || true
-          PKG=$("${AAPT}" dump badging "${APK}" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-          echo "Package: ${PKG}"
+          BADGING=$("${AAPT}" dump badging "${APK}")
+          printf '%s\n' "${BADGING}" | grep -E "^package:|^application-label:" || true
+          PKG=$(printf '%s\n' "${BADGING}" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          VERSION=$(printf '%s\n' "${BADGING}" | sed -n "s/^package:.* versionName='\([^']*\)'.*/\1/p")
+          echo "Package: ${PKG} version: ${VERSION}"
           if [ "${PKG}" != "com.androidharness.app2" ]; then
             echo "::error::Package is ${PKG}, expected com.androidharness.app2 (side-by-side). Failing."
+            exit 1
+          fi
+          # Strict shape before the version names the artifact
+          # file below (same shape the publish job enforces).
+          if ! printf '%s' "${VERSION}" | grep -Eq '^[0-9]+\.[0-9]+-[0-9]+$'; then
+            echo "::error::Unexpected versionName from APK: '${VERSION}'. Failing."
             exit 1
           fi
           CERTS=$("${APKSIGNER}" verify --print-certs "${APK}")
@@ -472,22 +526,40 @@ jobs:
                       if i.filename.startswith("lib/") and i.filename.endswith(".so")]
               if not libs:
                   print("::error::No native libraries in APK"); sys.exit(1)
+              # A duplicated entry could hide the library the
+              # installer actually extracts behind the one this
+              # gate parsed (zip readers disagree on duplicates).
+              names = [i.filename for i in libs]
+              dupes = sorted({n for n in names if names.count(n) > 1})
+              if dupes:
+                  print(f"::error::Duplicate native library entries: {dupes}")
+                  sys.exit(1)
               stored = [i.filename for i in libs if i.compress_type == zipfile.ZIP_STORED]
-              print(f"Native libs: {len(libs)}, stored uncompressed: {len(stored)}")
+              print(f"Native libs: {len(libs)}, stored uncompressed: {len(stored)} {stored}")
               if len(stored) == len(libs):
                   print("::error::All native libraries stored uncompressed; "
                         "jniLibs.useLegacyPackaging regressed"); sys.exit(1)
               for info in libs:
-                  data = z.read(info.filename)
-                  if data[:4] != b"\x7fELF" or data[4] != 2:
-                      bad.append(f"{info.filename}: not ELF64"); continue
-                  e_phoff = struct.unpack_from("<Q", data, 32)[0]
-                  e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
-                  aligns = []
-                  for n in range(e_phnum):
-                      off = e_phoff + n * e_phentsize
-                      if struct.unpack_from("<I", data, off)[0] == 1:  # PT_LOAD
-                          aligns.append(struct.unpack_from("<Q", data, off + 48)[0])
+                  # Parse errors must name the library, not die as
+                  # a bare traceback the first run cannot act on.
+                  try:
+                      data = z.read(info.filename)
+                      if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2:
+                          bad.append(f"{info.filename}: not ELF64"); continue
+                      e_phoff = struct.unpack_from("<Q", data, 32)[0]
+                      e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
+                      if e_phentsize < 56 or e_phnum == 0:
+                          bad.append(f"{info.filename}: bad program headers "
+                                     f"(entsize={e_phentsize}, num={e_phnum})")
+                          continue
+                      aligns = []
+                      for n in range(e_phnum):
+                          off = e_phoff + n * e_phentsize
+                          if struct.unpack_from("<I", data, off)[0] == 1:  # PT_LOAD
+                              aligns.append(struct.unpack_from("<Q", data, off + 48)[0])
+                  except Exception as exc:
+                      bad.append(f"{info.filename}: unparseable ELF ({exc})")
+                      continue
                   print(f"{info.filename}: PT_LOAD p_align={aligns}")
                   if not aligns or min(aligns) < 16384:
                       bad.append(f"{info.filename}: PT_LOAD p_align {aligns} < 16384")
@@ -496,6 +568,17 @@ jobs:
           sys.exit(1 if bad else 0)
           PY
           echo "Native library legacy-packaging/16 KB alignment OK"
+          # Deliverable naming (version + ABI) already on the
+          # run artifact, not only on the published release
+          # asset: a downloaded artifact must never be a generic
+          # app-release.apk that could be mistaken for another
+          # build. The publish job derives the same name and
+          # tolerates the file already carrying it.
+          ASSET="AndroidHarness2-${VERSION}-arm64-v8a.apk"
+          mv "${APK}" "signed/${ASSET}"
+          (cd signed && sha256sum "${ASSET}" > "${ASSET}.sha256")
+          ls -l signed/
+          cat "signed/${ASSET}.sha256"
       - name: Remove keystore
         timeout-minutes: 5
         if: always()
@@ -504,8 +587,11 @@ jobs:
         timeout-minutes: 10
         uses: actions/upload-artifact@v7
         with:
+          # Re-running a failed attempt must replace the
+          # artifact, not fail on a name conflict.
+          overwrite: true
           name: androidharness2-release-apk
-          path: signed/*.apk
+          path: signed/*
           if-no-files-found: error
 
   # Delivery gate: signed artifact exists once the sign job finishes,
@@ -513,11 +599,11 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: [test, assemble, sign]
+    needs: [test, assemble, sign, gpu-publish]
     steps:
       - name: Tests and signed assemble both green
         timeout-minutes: 5
-        run: echo "Unit tests passed and signed release APK assembled, signed in isolation, and identity-verified."
+        run: echo "Unit tests passed, signed release APK assembled, signed in isolation and identity-verified, and GPU package published or already present."
 
   # GitHub Release publication. Least privilege: this is the only job
   # granted contents: write (workflow default and every other job stay
@@ -534,7 +620,10 @@ jobs:
   # fails instead of clobbering the published APK.
   publish:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Not 10: the job cap must not land inside gh release create
+    # (ambiguous published state) after download/setup/verify
+    # spent part of it; step caps still bound each hang.
+    timeout-minutes: 20
     needs: [gate]
     if: ${{ inputs.publish_release && github.ref == 'refs/heads/main' }}
     permissions:
@@ -624,7 +713,11 @@ jobs:
             exit 1
           fi
           ASSET="AndroidHarness2-${VERSION}-arm64-v8a.apk"
-          mv "${APK}" "signed/${ASSET}"
+          # The sign job already names the artifact file this
+          # way; mv onto itself would fail the publish job.
+          if [ "${APK}" != "signed/${ASSET}" ]; then
+            mv "${APK}" "signed/${ASSET}"
+          fi
           SHA256=$(sha256sum "signed/${ASSET}" | awk '{print $1}')
           printf '%s  %s\n' "${SHA256}" "${ASSET}" > "signed/${ASSET}.sha256"
           {

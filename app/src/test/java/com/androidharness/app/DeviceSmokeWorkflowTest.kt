@@ -103,7 +103,14 @@ class DeviceSmokeWorkflowTest {
             // A smoke class that is ignored, or that assumes an
             // externally pushed fixture, would report green on the
             // nightly while testing nothing.
-            val source = File(path).readText()
+            // Comment lines stripped: a comment mentioning
+            // @Ignore/@Test is not an annotation.
+            val source = File(path).readLines()
+                .filterNot {
+                    val line = it.trimStart()
+                    line.startsWith("//") || line.startsWith("*")
+                }
+                .joinToString("\n")
             assertFalse("$fqcn must not be @Ignore-d", source.contains("@Ignore"))
             assertFalse(
                 "$fqcn must not assume a pushed fixture",
@@ -270,5 +277,43 @@ class DeviceSmokeWorkflowTest {
         // cannot hide "zero tests ran".
         assertTrue(workflow.contains("Tests executed:"))
         assertTrue(workflow.contains("androidTest-results"))
+    }
+
+    @Test
+    fun zeroExecutedTestsFailTheJobNotJustTheSummary() {
+        // The capture-step counts only print; the verify step is
+        // the fail-capable gate. Its expected list must match the
+        // class filter exactly, or a class could drop out of one
+        // list and silently stop being checked.
+        assertTrue(workflow.contains("Verify smoke tests actually executed"))
+        assertTrue(
+            workflow.contains("zero smoke tests executed"),
+        )
+        assertTrue(
+            workflow.contains("Smoke classes with zero executed tests"),
+        )
+        val filter = Regex(
+            """testInstrumentationRunnerArguments\.class=([^\s]+)""",
+        ).find(workflow)?.groupValues?.get(1)?.split(",")
+        val verifyBlock = workflow.substringAfter(
+            "Verify smoke tests actually executed",
+        ).substringBefore("Capture emulator logs")
+        val expected = Regex(
+            "\"(com\\.androidharness\\.[A-Za-z0-9_.]+DeviceTest)\"",
+        ).findAll(verifyBlock).map { it.groupValues[1] }.toList()
+        assertEquals(filter, expected)
+        // Skipped-only classes count as zero executed, and XML
+        // failures fail even if the Gradle step reported green.
+        assertTrue(verifyBlock.contains("skipped"))
+        assertTrue(verifyBlock.contains("androidTest-results"))
+        // Report artifact is bound to the dispatched commit, and
+        // the boot retry waits for the old emulator to actually
+        // exit before recreating the AVD under it.
+        assertTrue(
+            workflow.contains(
+                "name: device-smoke-report-\${{ github.sha }}",
+            ),
+        )
+        assertTrue(workflow.contains("seq 1 20"))
     }
 }

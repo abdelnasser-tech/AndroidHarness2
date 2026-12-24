@@ -15,6 +15,7 @@
     <string name="ws_switch_description">"Dùng %1$s để tìm kiếm web"</string>
     <string name="ws_panel_keyless">"Không cần cấu hình. DuckDuckGo, Bing, Brave và Google được thử cùng nhau."</string>
     <string name="ws_panel_shared_key">"Dùng được ngay với khóa dùng chung đang quá tải. Khóa miễn phí của riêng bạn tránh được giới hạn tốc độ."</string>
+    <string name="ws_panel_keyless_fallback">"Đã hoạt động không cần khóa: %1$s trả lời qua phương án dự phòng miễn phí không cần khóa (giới hạn tốc độ), kể cả vị trí của nó trong bộ ba tìm kiếm. Thêm khóa để có giới hạn cao hơn và độ sâu đầy đủ."</string>
     <string name="ws_panel_no_key">"Thêm khóa để tác nhân bắt đầu dùng %1$s."</string>
     <string name="ws_panel_off">"Đã tắt. Tác nhân sẽ không dùng %1$s cho đến khi bạn bật lại."</string>
     <plurals name="ws_summary_keys">
@@ -50,8 +51,10 @@
     <string name="ws_desc_jina">"Tìm kiếm và đọc trang trong một lần gọi. 10 triệu token miễn phí cho mỗi khóa mới."</string>
     <string name="ws_desc_firecrawl">"Tìm kiếm từ nền tảng thu thập dữ liệu Firecrawl. Có tín dụng khởi đầu miễn phí."</string>
     <string name="ws_trio_label">"Bộ ba tìm kiếm"</string>
-    <string name="ws_trio_ready">"Sẵn sàng"</string>
+    <string name="ws_trio_ready">"Sẵn sàng · khóa"</string>
+    <string name="ws_trio_ready_keyless">"Sẵn sàng · không khóa"</string>
     <string name="ws_trio_complete">"Cả ba đã sẵn sàng. Tìm kiếm đầy đủ yêu cầu mỗi nhà cung cấp 10 kết quả, thử lại nhà cung cấp thất bại ở nhà khác và công khai mọi thiếu hụt."</string>
+    <string name="ws_trio_complete_keyless">"Cả ba vị trí đều có thể phục vụ. %1$s chạy bằng phương án dự phòng miễn phí không cần khóa (giới hạn tốc độ; khóa đã lưu sẽ thay thế). Tìm kiếm đầy đủ yêu cầu mỗi nhà cung cấp 10 kết quả, thử lại nhà cung cấp thất bại ở nhà khác và công khai mọi thiếu hụt."</string>
     <string name="ws_trio_incomplete">"Còn thiếu: %1$s. Cho đến khi bộ ba hoàn chỉnh, vị trí đó được thử lại ở nhà cung cấp khác và thiếu hụt được công khai trong kết quả."</string>
     <string name="ws_trio_get_langsearch">"Lấy khóa LangSearch miễn phí"</string>
     <string name="ws_trio_add_langsearch">"Thêm khóa LangSearch"</string>

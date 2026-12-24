@@ -19,8 +19,14 @@ import org.junit.Test
  * existing same-version release is never clobbered.
  */
 class ReleasePublishWorkflowTest {
+    // Comment lines stripped before pinning: workflow comments
+    // explain the isolation rules in prose, and a comment
+    // mentioning a secret/checkout/write grant must neither
+    // satisfy nor trip a code pin.
     private val workflow =
-        File("../.github/workflows/androidharness2-build.yml").readText()
+        File("../.github/workflows/androidharness2-build.yml").readLines()
+            .filterNot { it.trimStart().startsWith("#") }
+            .joinToString("\n")
 
     /** Text of one top-level job, from its `  name:` line to the next job. */
     private fun jobBlock(name: String): String {
@@ -154,5 +160,82 @@ class ReleasePublishWorkflowTest {
         // A pre-existing tag must name the dispatched commit.
         assertTrue(publish.contains("commits/\${TAG}"))
         assertTrue(publish.contains("not dispatched commit"))
+    }
+
+    @Test
+    fun assembleHoldsNoSecretAndGpuPublishIsIsolated() {
+        // The assemble job executes Gradle/dependency code, so it
+        // must hold no secret at all -- including the GPU publish
+        // token, which used to ride a step in that job. GPU
+        // publication is its own no-checkout job, and the gate
+        // needs it so a GPU publish failure still blocks release
+        // publication exactly as it did from inside assemble.
+        val assemble = jobBlock("assemble")
+        assertFalse(assemble.contains("secrets."))
+        assertFalse(assemble.contains("AH2_GPU_PUBLISH_TOKEN"))
+        val gpu = jobBlock("gpu-publish")
+        assertTrue(gpu.contains("needs: [assemble]"))
+        assertTrue(gpu.contains("contents: read"))
+        assertFalse(gpu.contains("contents: write"))
+        assertFalse(gpu.contains("actions/checkout"))
+        assertFalse(gpu.contains("gradlew"))
+        assertFalse(gpu.contains("APP2_"))
+        assertTrue(gpu.contains("secrets.AH2_GPU_PUBLISH_TOKEN"))
+        assertTrue(gpu.contains("name: androidharness2-gpu-runtime"))
+        // Missing package fails instead of warning past: the
+        // artifact upload in assemble is if-no-files-found error.
+        assertTrue(assemble.contains("if-no-files-found: error"))
+        assertTrue(gpu.contains("No GPU runtime package"))
+        val gate = jobBlock("gate")
+        assertTrue(
+            gate.contains("needs: [test, assemble, sign, gpu-publish]"),
+        )
+    }
+
+    @Test
+    fun rerunSafeArtifactsVersionedSignedNameAndJobCaps() {
+        // Every upload replaces on re-run instead of failing on
+        // an artifact name conflict (the flaky-failure re-run is
+        // exactly when this matters).
+        val uploads = Regex("uses: actions/upload-artifact@")
+            .findAll(workflow).count()
+        assertEquals(
+            uploads,
+            Regex("overwrite: true").findAll(workflow).count(),
+        )
+        assertTrue(uploads >= 5)
+        // Signed artifact file already carries version + ABI and
+        // a sha256 sidecar; publish tolerates the pre-named file
+        // instead of mv-ing it onto itself.
+        val sign = jobBlock("sign")
+        assertTrue(
+            sign.contains(
+                "ASSET=\"AndroidHarness2-\${VERSION}-arm64-v8a.apk\"",
+            ),
+        )
+        assertTrue(sign.contains("\${ASSET}.sha256"))
+        assertTrue(sign.contains("path: signed/*"))
+        assertTrue(sign.contains("timeout-minutes: 30"))
+        val publish = jobBlock("publish")
+        assertTrue(
+            publish.contains(
+                "if [ \"\${APK}\" != \"signed/\${ASSET}\" ]",
+            ),
+        )
+        // Job cap must not land inside gh release create.
+        assertTrue(publish.contains("timeout-minutes: 20"))
+        // Identity gate names unparseable/duplicate libraries
+        // instead of dying as a bare traceback or parsing the
+        // wrong duplicate entry.
+        assertTrue(sign.contains("Duplicate native library entries"))
+        assertTrue(sign.contains("unparseable ELF"))
+        // No negated-grep checks anywhere in the workflow: under
+        // set -e a standalone "! grep" never fails the step.
+        // (The publish notes check is an if-condition, where the
+        // negation is the condition itself, not a check.)
+        for (line in workflow.lineSequence()) {
+            val trimmed = line.trim()
+            assertFalse(line, trimmed.startsWith("! grep"))
+        }
     }
 }

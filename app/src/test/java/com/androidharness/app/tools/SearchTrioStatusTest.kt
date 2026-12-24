@@ -35,10 +35,54 @@ class SearchTrioStatusTest {
         assertEquals(listOf("langsearch", "marginalia"), status.missingIds)
     }
 
-    @Test fun `zero enabled keys does not count as ready`() {
+    @Test fun `zero enabled keys does not count as keyed ready`() {
         val status = SearchTrio.status(emptySet(), mapOf("tavily" to 0, "langsearch" to 0, "marginalia" to 0))
-        assertEquals(listOf("tavily", "langsearch"), status.needsKeyIds)
+        // No key anywhere: Tavily falls back to keyless, LangSearch truly
+        // needs its key, Marginalia rides the shared key.
+        assertEquals(SearchTrio.SlotState.READY_KEYLESS, status.slot("tavily")?.state)
+        assertEquals(listOf("langsearch"), status.needsKeyIds)
         assertEquals(SearchTrio.SlotState.READY_SHARED, status.slot("marginalia")?.state)
+        assertFalse(status.complete)
+    }
+
+    @Test fun `tavily keyless completes the trio only with a langsearch key`() {
+        val status = SearchTrio.status(emptySet(), mapOf("langsearch" to 1))
+        assertTrue(status.complete)
+        assertEquals(SearchTrio.SlotState.READY_KEYLESS, status.slot("tavily")?.state)
+        assertEquals(listOf("tavily"), status.keylessIds)
+        assertTrue(status.missingIds.isEmpty())
+        assertTrue(status.needsKeyIds.isEmpty())
+    }
+
+    @Test fun `langsearch is never keyless, so a substituted slot is not a full trio`() {
+        // Tavily keyless + Marginalia shared cannot paper over LangSearch.
+        val status = SearchTrio.status(emptySet(), emptyMap())
+        assertFalse(status.complete)
+        assertEquals(SearchTrio.SlotState.NEEDS_KEY, status.slot("langsearch")?.state)
+        assertEquals(listOf("langsearch"), status.missingIds)
+    }
+
+    @Test fun `public engines off removes the tavily keyless path`() {
+        val status = SearchTrio.status(setOf(SearchProviders.KEYLESS), mapOf("langsearch" to 1))
+        assertEquals(SearchTrio.SlotState.NEEDS_KEY, status.slot("tavily")?.state)
+        assertFalse(status.complete)
+        assertEquals(listOf("tavily"), status.missingIds)
+        val explicit = SearchTrio.status(emptySet(), mapOf("langsearch" to 1), keylessEnabled = false)
+        assertEquals(SearchTrio.SlotState.NEEDS_KEY, explicit.slot("tavily")?.state)
+    }
+
+    @Test fun `tavily turned off beats its keyless fallback and saved key`() {
+        val status = SearchTrio.status(setOf("tavily"), mapOf("tavily" to 1, "langsearch" to 1))
+        assertEquals(SearchTrio.SlotState.OFF, status.slot("tavily")?.state)
+        assertFalse(status.complete)
+        assertEquals(listOf("tavily"), status.offIds)
+    }
+
+    @Test fun `saved tavily key reports keyed, not keyless`() {
+        val status = SearchTrio.status(emptySet(), mapOf("tavily" to 1, "langsearch" to 1))
+        assertEquals(SearchTrio.SlotState.READY_WITH_KEY, status.slot("tavily")?.state)
+        assertTrue(status.keylessIds.isEmpty())
+        assertTrue(status.complete)
     }
 
     @Test fun `own marginalia key reports ready with key`() {

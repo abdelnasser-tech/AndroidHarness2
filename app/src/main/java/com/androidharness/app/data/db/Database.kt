@@ -331,9 +331,13 @@ data class StatsUsagePojo(
      * Defaults are 0 for hand-built rows with no per-request split.
      * Legacy session totals must not price through this split (0
      * would read as "no long-context request" and silently bill a
-     * tiered model at the standard rate); they price through
-     * ModelPrices.estimateLegacyAggregate, which proves the tier
-     * from the totals or returns unknown.
+     * tiered model at the standard rate). They also store no
+     * model/provider, so they price through
+     * ModelPrices.estimateLegacySessionTotals with null attribution
+     * and read unknown, never at the currently selected model; only
+     * totals with stored attribution may reach
+     * estimateLegacyAggregate, which proves the tier or returns
+     * unknown.
      */
     val longContextInputTokens: Long = 0,
     val longContextOutputTokens: Long = 0,

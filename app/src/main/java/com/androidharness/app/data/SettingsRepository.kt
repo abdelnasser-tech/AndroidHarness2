@@ -142,8 +142,11 @@ data class AppSettings(
      * at least 100k context tokens, a first ping at 25 idle minutes
      * (a longer configured interval is kept), then retention-probe
      * spacing (30/45/60/90/120m after full hits, evidence-capped),
-     * 24 pings, 30 hours, a budget of half the cold-miss
-     * saving, and a 5 cent total cap. Other models never ping.
+     * 24 pings, 30 hours, a budget of half the cold-miss saving
+     * (rising to 60 percent after 7 idle hours only at 45m or
+     * shorter spacing with a full-hit streak, so short proven
+     * spacing can still cover an overnight return), and a 5 cent
+     * total cap. Other models never ping.
      */
     val cacheKeepaliveEnabled: Boolean = true,
     val cacheKeepaliveIntervalMinutes: Int = 25,

@@ -2,6 +2,7 @@ package com.androidharness.app.agent
 
 import com.androidharness.app.core.ToolCallData
 import com.androidharness.app.data.env.HangGuard
+import com.androidharness.app.tools.bgEffectiveWaitSeconds
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -1078,7 +1079,9 @@ data class RunActivity(
                     networkRollbackState = rollback,
                 )
                 "bg_list" -> {
-                    val waitMs = (intArg("wait_seconds") ?: 0).coerceIn(0, 300) * 1000L
+                    // Same checkpoint cap the tool enforces, so the
+                    // expected-wait/quiet clocks match the real wait.
+                    val waitMs = bgEffectiveWaitSeconds(intArg("wait_seconds")) * 1000L
                     ToolRunMetadata(
                         route = "background job wait",
                         timeoutMs = waitMs.takeIf { it > 0 },

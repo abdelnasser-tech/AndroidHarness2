@@ -569,68 +569,14 @@ class AgentEngine(
                 requestIdentity(sessionId, config, requestOptions) }
             var prefixDiff = pendingPrefix.label
             var pendingSchemas = round.pendingSchemaChanges
-            // Opportunistic fold adoption: pending schema changes normally
-            // wait for a compaction fold, so a long chat that never compacts
-            // accumulates them across app updates (11 seen on device). When
-            // this request is already provider-cold — head divergence ahead
-            // of the tool list (system changed, provider switched), a
-            // routing-key change re-routing away from the warm backend, or
-            // an uncovered long-idle return after an update — adopting now
-            // is free: the cached prefix is already lost, and waiting only
-            // leaves stale schemas to bust a later warm prefix at the fold.
-            // A warm restart (keepalive-covered, system unchanged) never
-            // adopts here. Volatile system diffs adopt on the same cold
-            // point for the same reason, even with no schemas pending.
-            val coldAdoption = agentContextEnabled &&
-                ToolSchemaSnapshotStore.coldAdoptionPoint(
-                    prefixDiff, pendingPrefix.identityDetail)
-            if (coldAdoption) {
-                frozenSystemCache.markFoldAdoption(sessionId)
-                systemPrompt = runSystemPrompt(agentContextEnabled, conversation, prefixSettings,
-                    pinnedInstructions, selectedSkillStore, projectConfig, runContext,
-                    repoMapEnabled, workspace, sessionId, searchDepth, chatImageFrequency,
-                    chatInstructions, worldBookPlan)
-                requestSystemPrompt = systemPrompt
-            }
-            if (pendingSchemas.isNotEmpty() && coldAdoption && catalogComplete) {
-                val adopted = toolSchemaSnapshots.adoptAtFold(
-                    sessionId = sessionId,
-                    chat = conversation.isChat,
-                    candidates = roundRegistry.schemas(
-                        readOnlyOnly = false,
-                        context = ToolContext(execWorkspace, sandboxOff, sessionId,
-                            configuration = projectConfig, skills = runContext.skills),
-                    ),
-                    loaded = DeferredTools.loaded(working),
-                    searchLoaded = DeferredTools.loadedFromSearch(working),
-                    deferEnabled = replySettings.deferTools,
-                    catalogComplete = catalogComplete,
-                    // True cold point: tool set changes adopt here too.
-                    coldPoint = true,
-                )
-                tools = adopted.attached
-                blockedTools = RunLoopHelpers.foldBlockedTools(adopted.blockedTools, blockedTools)
-                if (replySettings.deferTools && adopted.deferralActive) {
-                    roundRegistry = roundRegistry.withExtra(listOf(
-                        com.androidharness.app.tools.ToolSearchTool(
-                            adopted.deferred,
-                            alreadyLoaded = DeferredTools.loadedWithSchema(working),
-                        )))
-                }
-                pendingSchemas = adopted.pendingSchemaChanges
-                if (pendingSchemas.isEmpty()) pendingToolSchemaChanges.remove(sessionId)
-                else pendingToolSchemaChanges[sessionId] = pendingSchemas
-                toolFreezeSources[sessionId] = adopted.freezeSource
-            }
-            if (coldAdoption) {
-                // System and/or tools may have adopted above; the
-                // pending record must describe the request actually
-                // sent, not the pre-adoption prefix.
-                pendingPrefix = RunLoopHelpers.pendingPrefix(sessionId, requestSystemPrompt, tools,
-                    workingForProvider, config, requestOptions, hygieneLabel) {
-                    requestIdentity(sessionId, config, requestOptions) }
-                prefixDiff = pendingPrefix.label
-            }
+            // Adoption only at a compaction fold (below) or an
+            // intentional rebuild. A restart, long idle, routing-key
+            // change, or already-diverged head must never adopt pending
+            // system/tool changes here: on device that turned a
+            // restart return into a system+tools+history+routing
+            // prefix adoption (sections 5->6, Request 1 at 34.99%).
+            // Persisted frozen bytes and tool freeze serve unchanged
+            // across restart/update until the fold.
             runContext.stopRequested.get()?.let { reason ->
                 emit(AgentEvent.Notice("A plugin hook stopped the run: $reason"))
                 emit(AgentEvent.Finished())
@@ -1851,7 +1797,7 @@ class AgentEngine(
             "identity" to (modelIdentity(config, options.modelCatalogs) +
                 "\n" + com.androidharness.app.llm.ModelCapabilities.of(config, options.modelCatalogs).promptLine() + "\n" +
                 (if (!settings.subagentsEnabled) "\nSubagents are turned off by the user: task and subagent tools cannot run. Explore and do the work yourself, and do not offer to delegate.\n" else "") +
-                (if (settings.autoContinueQuestions) "\nQuestions auto-continue: if nobody answers ask_user within 5 minutes the app continues with the recommended option.\n" else "") +
+                (if (settings.autoContinueQuestions) "\n${QuestionAutoContinue.PROMPT_LINE}\n" else "") +
                 searchConfiguration?.let { "\n## Current web research configuration\n$it\n" }.orEmpty()),
         )
         turnImages.update(working)

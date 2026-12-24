@@ -112,18 +112,38 @@ class WebSearchTool(
             current.keyless -> "No search API key is saved. web_search uses public keyless engines. Use web_fetch for pages and browser_read for JavaScript pages."
             else -> "Every search provider is turned off in Web search settings, so web_search cannot run. Use web_fetch with known URLs."
         }
-        val readyIds = current.apis.filter { usable(it) }.map { it.provider }.toSet()
+        val readyIds = trioReadyIds(current)
         val ruleNote = if (readyIds.containsAll(SearchRetryRule.PROVIDER_IDS)) {
             " Search retry rule is enforced in code: an auto web_search fans out to Tavily (natural question), LangSearch (short keywords) " +
                 "and Marginalia (simplest phrase), 10 results each, retrying a failed, empty or irrelevant provider on a different one in the " +
                 "same call and disclosing any shortfall in one line. Do not call web_search three times or set count for this; name a provider " +
-                "only when you deliberately want just that one."
+                "only when you deliberately want just that one." +
+                (if (tavilyKeylessServes(current)) {
+                    " No Tavily key is saved, so the Tavily slot runs on its free keyless fallback (rate-limited) " +
+                        "and the result disclosure says so; a saved Tavily key replaces it."
+                } else "")
         } else ""
         return base + (if (guide.isBlank()) "" else " $guide") + ruleNote + budgetNote
     }
 
     private fun usable(config: SearchApiConfig): Boolean =
         config.keys.isNotEmpty() || SearchProviders.info(config.provider)?.sharedKey != null
+
+    /**
+     * True when Tavily's verified keyless mode serves its trio slot: no
+     * usable saved Tavily key, Tavily itself not turned off, and the public
+     * engines (which the keyless fallback rides) on. LangSearch has no such
+     * path, so it is never added this way.
+     */
+    private fun tavilyKeylessServes(current: SearchSetup): Boolean =
+        current.keyless && "tavily" !in current.disabled &&
+            SearchProviders.info("tavily")?.keylessFallback == true &&
+            current.apis.none { it.provider == "tavily" && usable(it) }
+
+    /** Trio slots their own provider can serve, counting Tavily keyless as Tavily. */
+    private fun trioReadyIds(current: SearchSetup): Set<String> =
+        current.apis.filter { usable(it) }.map { it.provider }.toSet() +
+            if (tavilyKeylessServes(current)) setOf("tavily") else emptySet()
 
     private fun providerGuide(current: SearchSetup): String = buildString {
         val ids = current.providerIds
@@ -266,7 +286,7 @@ class WebSearchTool(
                 "${budget?.maxSources ?: 0} sources, fewer than the rule's 10 results from each of Tavily, LangSearch and Marginalia; " +
                 "raise the research depth or search without retry_rule]")
         }
-        val readyIds = current.apis.filter { usable(it) }.map { it.provider }.toSet()
+        val readyIds = trioReadyIds(current)
         if (SearchRetryRule.applies(explicitRule, provider, requested, readyIds, depthBlocksRule)) {
             return searchRetryRule(current, query, explicitQueries, options, searchClient, shown)
         }
@@ -363,11 +383,15 @@ class WebSearchTool(
 
     /**
      * One call, three providers, 10 results each (see [SearchRetryRule]).
-     * Configured providers are used as-is; a missing slot provider is filled
-     * by a remaining configured provider first, then keyless substitutes
-     * (Exa keyless, the keyless engines, Tavily keyless) when keyless search
-     * is on. LangSearch has no keyless backend, so without a saved LangSearch
-     * key its slot is served by a substitute and the disclosure says so.
+     * Configured providers are used as-is. Without a saved Tavily key, the
+     * Tavily slot's own provider is its keyless backend (public engines on,
+     * Tavily not turned off), disclosed as "Tavily (keyless)" rather than as
+     * a substitution. A still-missing slot provider is filled by a remaining
+     * configured provider first, then keyless substitutes (Exa keyless, the
+     * keyless engines, Tavily keyless) when keyless search is on. LangSearch
+     * has no keyless backend, so without a saved LangSearch key its slot is
+     * served by a substitute and the disclosure says so — the trio is not
+     * claimed complete in that case.
      */
     private suspend fun searchRetryRule(
         current: SearchSetup,
@@ -382,12 +406,23 @@ class WebSearchTool(
             searchBackendFor(config)?.let { config to RuleProvider(config.provider, it.label, it) }
         }
         val byId = configured.associate { it.second.id to it.second }
-        val primary = SearchRetryRule.PROVIDER_IDS.associateWith { byId[it] }
-        val ruleProviders = SearchRetryRule.PROVIDER_IDS.mapNotNull { byId[it] }
-        val keylessSubstitutes = if (current.keyless) listOf(
+        // Tavily keyless is the Tavily slot's own provider, not a substitute:
+        // same slot id, keyless label kept for the disclosure.
+        val tavilyKeyless = if (tavilyKeylessServes(current)) {
+            RuleProvider("tavily", "Tavily (keyless)", TavilyKeylessBackend())
+        } else null
+        val primary = SearchRetryRule.PROVIDER_IDS.associateWith { id ->
+            byId[id] ?: tavilyKeyless?.takeIf { id == "tavily" }
+        }
+        val ruleProviders = SearchRetryRule.PROVIDER_IDS.mapNotNull { primary[it] }
+        val keylessSubstitutes = if (current.keyless) listOfNotNull(
             RuleProvider("exa-keyless", "Exa (keyless)", ExaKeylessMcpBackend()),
             RuleProvider(SearchProviders.KEYLESS, keyless.label, keyless),
-            RuleProvider("tavily-keyless", "Tavily (keyless)", TavilyKeylessBackend()),
+            // Already the Tavily slot's own provider above; retrying the same
+            // rate-limited keyless backend for another slot would just 429.
+            if (tavilyKeyless == null) {
+                RuleProvider("tavily-keyless", "Tavily (keyless)", TavilyKeylessBackend())
+            } else null,
         ) else emptyList()
         val otherProviders = configured.map { it.second }.filter { it.id !in SearchRetryRule.PROVIDER_IDS } +
             keylessSubstitutes
@@ -395,6 +430,8 @@ class WebSearchTool(
         val cacheKey = listOf(
             "retry-rule", formulations.tavily, formulations.langsearch, formulations.marginalia,
             configured.joinToString(",") { it.second.label }, current.keyless,
+            // Keyless-primary vs substituted Tavily slot must not share a cache entry.
+            primary.values.joinToString(",") { it?.label.orEmpty() },
             options.freshness, options.language, options.country, options.deep, options.readPages,
             configured.joinToString(",") { it.first.credentialIdentity() },
         ).joinToString("|")
@@ -451,7 +488,7 @@ class WebSearchTool(
             out.append("\n\n[")
             out.append(section.label)
             if (section.servedBy != null && section.servedBy != section.label &&
-                !section.servedBy.startsWith(section.label)) {
+                (!section.servedBy.startsWith(section.label) || "(keyless)" in section.servedBy)) {
                 out.append(" slot served by ").append(section.servedBy)
             }
             out.append(" · ").append(kept.size).append(" results · query: \"")

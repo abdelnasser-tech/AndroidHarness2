@@ -291,7 +291,6 @@ class ToolSchemaSnapshotStore(
         searchLoaded: List<String>,
         deferEnabled: Boolean,
         catalogComplete: Boolean = true,
-        coldPoint: Boolean = false,
     ): Result = withContext(Dispatchers.IO) {
         var persistFailure: String? = null
         val outcome = synchronized(lock) {
@@ -309,7 +308,7 @@ class ToolSchemaSnapshotStore(
             val merged = if (!catalogComplete) {
                 merge(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools, catalogComplete)
             } else {
-                mergeFold(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools, coldPoint)
+                mergeFold(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools)
             }
             putMemory(key, merged)
             resolvedKeys += key
@@ -758,107 +757,6 @@ class ToolSchemaSnapshotStore(
         const val FORMAT_VERSION = 2
         private const val TMP_STALE_MS = 60_000L
 
-        /**
-         * True when this request's prefix head is already cold for a
-         * reason ahead of the tool list, so adopting pending schema
-         * changes now costs no extra cache: a system-section change
-         * (tools sit after the whole system prompt on the wire, so
-         * everything behind it is cold anyway) or a provider/model
-         * switch (different cache namespace). A restart with an
-         * unchanged system, an append, or a history-only divergence
-         * keeps a warm head and must NOT adopt: the frozen tools are
-         * part of that warm prefix. [label] is the CachePrefixLogger
-         * firstDiff label for the request about to be sent.
-         */
-        internal fun headAlreadyCold(label: String): Boolean =
-            label.split('+').any { component ->
-                // Bare "system" is CachePrefixLogger.systemDiff's
-                // verdict when section hashes cannot localize the
-                // change (legacy snapshot with no section list, or
-                // sections agreeing while the raw hash moved). It is
-                // still divergence ahead of the tools; missing it
-                // skipped adoption on exactly the legacy-upgrade
-                // cold request adoption exists for.
-                component == "system" ||
-                    component.startsWith("system[") ||
-                    component.startsWith("systemCount(") ||
-                    component == "firstRequestProviderSwitch"
-            }
-
-        /**
-         * True when this request is a free adoption point for pending
-         * fold items (tool schemas, volatile system diffs) even though
-         * the system bytes are unchanged: the provider-side prefix is
-         * already cold, so adopting now costs no extra cache and stops
-         * pending items accumulating across updates waiting for a fold
-         * a short chat may never produce (11 pending seen on device
-         * after an upgrade, 339m idle, routing key changed, 0 cached).
-         *
-         * Signals, strongest first:
-         * - [headAlreadyCold]: divergence ahead of the tools.
-         * - Routing key changed (`key` label component /
-         *   `routingKey=changed` identity): the request routes to a
-         *   different backend grouping than the one holding the warm
-         *   prefix — a key-formula migration across an app update
-         *   does exactly this with system/tools/history all same.
-         * - App version changed AND idle >= [COLD_IDLE_MINUTES] with
-         *   no keepalive coverage: on-device evidence has retention
-         *   dead by a 341m uncovered gap, so the prefix this request
-         *   would bust is already gone.
-         * - Idle >= [COLD_LONG_IDLE_MINUTES] uncovered, version or
-         *   not: past the keepalive coverage cap nothing was pinging
-         *   this prefix.
-         *
-         * Keepalive-covered returns never adopt on routing/idle/
-         * version alone: coverage is proof the prefix was being
-         * held warm — after an update the re-armed ping re-warms
-         * the NEW routing backend, so a routingKey=changed return
-         * with coverage is warm, and adopting there busts the
-         * prefix the ping just paid to hold. Head/provider
-         * divergence still adopts under coverage: the ping held
-         * the old system/provider prefix, not this request's.
-         * A recent keepalive ping likewise blocks routing/idle
-         * adoption even when coverage has since stopped (cap
-         * reached after the ping): idleMin counts from the last
-         * MAIN request, so a ping 20m ago inside a 610m main gap
-         * leaves a warm prefix the idle signal alone calls cold.
-         * A warm restart/append with none of these signals keeps the
-         * frozen tools inside the cached prefix and must NOT adopt.
-         * [identityDetail] is the sanitized `k=v;...` identity string
-         * for the request about to be sent; missing fields fail
-         * closed (no adoption).
-         */
-        internal fun coldAdoptionPoint(label: String, identityDetail: String?): Boolean {
-            if (headAlreadyCold(label)) return true
-            val fields = identityDetail.orEmpty().split(';')
-                .mapNotNull { part ->
-                    val eq = part.indexOf('=')
-                    if (eq <= 0) null else part.substring(0, eq) to part.substring(eq + 1)
-                }.toMap()
-            // Provider namespace changed without a provider-switch
-            // label (legacy snapshot with a blank identity hash but
-            // persisted model/endpoint/wire hashes): a different
-            // model, endpoint, or wire protocol holds none of this
-            // prefix, coverage of the old namespace notwithstanding.
-            if (fields["model"] == "changed" || fields["endpoint"] == "changed" ||
-                fields["wire"] == "changed") return true
-            if (fields["keepaliveCoveredNow"] == "1") return false
-            val lastPingAgeMin = fields["keepaliveLastAgeMin"]?.toIntOrNull()
-            if (lastPingAgeMin != null && lastPingAgeMin in 0 until COLD_IDLE_MINUTES &&
-                (fields["keepalivePings"]?.toIntOrNull() ?: 0) > 0) return false
-            if (label.split('+').any { it == "key" }) return true
-            if (fields["routingKey"] == "changed") return true
-            val idleMin = fields["idleMin"]?.toIntOrNull() ?: return false
-            if (idleMin >= COLD_LONG_IDLE_MINUTES) return true
-            return fields["appVersionChanged"] == "1" && idleMin >= COLD_IDLE_MINUTES
-        }
-
-        /** Uncovered idle after an update at which the prefix is treated cold. */
-        internal const val COLD_IDLE_MINUTES: Int = 300
-
-        /** Uncovered idle past keepalive coverage at which the prefix is cold. */
-        internal const val COLD_LONG_IDLE_MINUTES: Int = 600
-
         /** Recall tools a direct call may run without a prior tool_search load. */
         private val DIRECT_CALL_RECALL = setOf("search_chats", "recent_chats", "read_chat_snippet")
         // 128 sessions: evicting a live chat's attached schemas forces a
@@ -1029,14 +927,13 @@ class ToolSchemaSnapshotStore(
          * core tool, a gone tool, a preload-threshold flip) changes
          * bytes at tools[i] and re-bills everything behind it.
          * On device a fold rebuild changed tools[10] on a 586k-token
-         * request. Set changes therefore defer to a true cold point
-         * ([coldPoint]: system divergence, provider/routing change,
-         * uncovered long idle — prefix already lost) exactly like
-         * pending schemas defer to the fold. At a plain fold only
+         * request, and inferred cold points (restart, idle, routing
+         * change) proved not free on device either. Set changes
+         * therefore never adopt in an existing chat. At a plain fold only
          * schema CONTENT adopts, in place at its frozen index; set
          * changes stay pending (new tools load through the deferred
-         * index, gone tools stay execution-gated stubs) until the
-         * cold point rebuilds the split. Explicit exceptions keep
+         * index, gone tools stay execution-gated stubs) for the life
+         * of the chat; a new chat adopts the current set. Explicit exceptions keep
          * the full rebuild: deferral switched off by the user, an
          * unknown-format snapshot the user folds to adopt, and a
          * first/empty snapshot with no frozen set to protect.
@@ -1049,8 +946,7 @@ class ToolSchemaSnapshotStore(
             searchLoadedRaw: List<String>,
             deferEnabled: Boolean,
             maxTools: Int = MAX_TOOLS,
-            coldPoint: Boolean = false,
-        ): State {
+            ): State {
             val candidates = candidatesRaw
                 .filter { it.name != ToolSearchTool.NAME }
                 .distinctBy { it.name }
@@ -1064,7 +960,7 @@ class ToolSchemaSnapshotStore(
                 deferEnabled, maxTools, catalogComplete = true,
             )
             if (existing == null) return rebuilt
-            if (!coldPoint && deferEnabled && existing.unknownVersion == null &&
+            if (deferEnabled && existing.unknownVersion == null &&
                 existing.attached.isNotEmpty()) {
                 return mergeFoldPreservingSet(
                     existing, rebuilt, candidateByName, maxTools)

@@ -102,9 +102,11 @@ internal object JadxProvision {
                     ?: return null
             else -> return null
         }
-        // The pinned release keeps its in-code checksum even if the API
-        // payload omits the digest.
-        return JadxRelease(version, assetName, url, sha256 ?: SHA256.takeIf { version == VERSION })
+        // Digest is mandatory: the pinned release keeps its in-code
+        // checksum if the API omits the digest; any other release
+        // without a published digest never auto-installs.
+        val expected = sha256 ?: SHA256.takeIf { version == VERSION } ?: return null
+        return JadxRelease(version, assetName, url, expected)
     }
 
     /** Marker file body: version on line one, recorded checksum after it. */
@@ -485,7 +487,8 @@ class JadxManager(private val linuxEnv: LinuxEnvironmentManager) {
             }
             val actual = digest.digest().joinToString("") { "%02x".format(it) }
             val expected = release.sha256
-            if (expected != null && !actual.equals(expected, ignoreCase = true)) {
+                ?: throw IllegalStateException("JADX MCP has no published checksum. Download refused.")
+            if (!actual.equals(expected, ignoreCase = true)) {
                 dest.delete()
                 throw IllegalStateException("JADX MCP checksum mismatch. Download refused.")
             }

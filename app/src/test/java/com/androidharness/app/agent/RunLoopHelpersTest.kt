@@ -267,8 +267,8 @@ class RunLoopHelpersTest {
         assertTrue(engine.contains("invalidateDeterministicFailures = { deterministicFailures.invalidate() }"))
         assertTrue(engine.contains("invalidateToolCallCache = { toolCallCache.invalidate() }"))
         // Round-preparation pieces delegate once each.
-        // Fold blocked-tools merge runs on both fold paths (auto + manual).
-        assertEquals(2, engine.split(
+        // Fold blocked-tools merge runs only on the compaction fold.
+        assertEquals(1, engine.split(
             "RunLoopHelpers.foldBlockedTools(adopted.blockedTools, blockedTools)").size - 1)
         for (call in listOf(
             "RunLoopHelpers.deferHygiene(iterations)",
@@ -285,10 +285,12 @@ class RunLoopHelpersTest {
         // The round system prompt is reassignable so fold adoption can
         // replace it before the first post-fold request is sent.
         assertEquals(1, engine.split("var requestSystemPrompt = round.systemPrompt").size - 1)
-        // prepareRun builds once; fold rebuild second; cold-adoption
-        // rebuild on routing-cold return third.
-        assertEquals(3, engine.split("systemPrompt = runSystemPrompt(").size - 1)
-        assertEquals(2, engine.split("requestSystemPrompt = systemPrompt").size - 1)
+        // prepareRun builds once; fold rebuild second. No cold
+        // adoption rebuild on restart/idle/routing return.
+        assertEquals(2, engine.split("systemPrompt = runSystemPrompt(").size - 1)
+        assertEquals(1, engine.split("requestSystemPrompt = systemPrompt").size - 1)
+        assertFalse(engine.contains("coldAdoptionPoint"))
+        assertEquals(1, engine.split("toolSchemaSnapshots.adoptAtFold(").size - 1)
         // The fold mark is set before the breakRun exit, so a fold
         // that fails its post-fold size check still adopts next run.
         val mark = engine.indexOf("if (agentContextEnabled) frozenSystemCache.markFoldAdoption(sessionId)")

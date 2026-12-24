@@ -124,6 +124,59 @@ class ModelPricesHonestyTest {
             requests = 1))
     }
 
+    @Test fun legacySessionTotalsWithoutAttributionAreUnknownNotCurrentModel() {
+        // Session totals store no model/provider and the current
+        // selection is mutable, so unattributed totals are unknown
+        // however priceable the selected model would be: flat-rate,
+        // tier-provable, and even explicitly free selections must not
+        // lend their rate to tokens another model may have served.
+        assertNull(ModelPrices.estimateLegacySessionTotals(
+            null, null, 300_000, 10_000, requests = 5))
+        assertNull(ModelPrices.estimateLegacySessionTotals(
+            null, null, 300_000, 0, cachedTokens = 300_000, requests = 1))
+        assertNull(ModelPrices.estimateLegacySessionTotals(
+            "", null, 100_000, 0, requests = 1))
+        assertNull(ModelPrices.estimateLegacySessionTotals(
+            "  ", "meta", 100_000, 0, requests = 1))
+        // Bogus cached-only legacy totals still record tokens, so
+        // they are unknown rather than provably zero.
+        assertNull(ModelPrices.estimateLegacySessionTotals(
+            null, null, 0, 0, cachedTokens = 50_000))
+        // No tokens at all is the one provable case: exactly zero
+        // under every model, attributed or not.
+        assertEquals(0.0, ModelPrices.estimateLegacySessionTotals(
+            null, null, 0, 0)!!, 0.0)
+        assertEquals(0.0, ModelPrices.estimateLegacySessionTotals(
+            "muse-ember-1.1", null, 0, 0, requests = 3)!!, 0.0)
+        // Stored attribution prices exactly as before, Meta list
+        // rates and long-context tier honesty included.
+        assertEquals(0.021, ModelPrices.estimateLegacySessionTotals(
+            "muse-ember-1.1", null, 300_000, 0, requests = 5)!!, 1e-9)
+        assertEquals(0.09 + 0.015, ModelPrices.estimateLegacySessionTotals(
+            "muse-ember-1.0", null, 300_000, 10_000, requests = 1)!!, 1e-9)
+        assertNull(ModelPrices.estimateLegacySessionTotals(
+            "muse-ember-1.0", null, 300_000, 0, requests = 2))
+        assertEquals(0.0, ModelPrices.estimateLegacySessionTotals(
+            "acme/model-x:free", null, 1_000_000, 1_000_000, requests = 9)!!, 0.0)
+    }
+
+    @Test fun unattributedRemainderCountsOnlyTokensNoRowAccountsFor() {
+        // Fully row-backed totals have no legacy share.
+        assertEquals(0L, ModelPrices.unattributedRemainderTokens(
+            10_000, 1_000, 10_000, 1_000))
+        // Legacy tokens alongside dated rows count per side.
+        assertEquals(9_900L + 990L, ModelPrices.unattributedRemainderTokens(
+            10_000, 1_000, 100, 10))
+        assertEquals(500L, ModelPrices.unattributedRemainderTokens(
+            10_000, 1_000, 10_000, 500))
+        // Rows exceeding the totals invent no negative share and do
+        // not offset the other side.
+        assertEquals(0L, ModelPrices.unattributedRemainderTokens(
+            100, 10, 10_000, 1_000))
+        assertEquals(900L, ModelPrices.unattributedRemainderTokens(
+            100, 1_000, 10_000, 100))
+    }
+
     @Test fun unknownModelsHaveNoPriceInsteadOfAKeywordGuess() {
         for (model in listOf(
             "some-unlisted-model", "acme-flash-9000", "acme-opus-max",

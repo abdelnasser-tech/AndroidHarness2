@@ -16,6 +16,7 @@
     <string name="ws_switch_description">"Usar %1$s na busca na web"</string>
     <string name="ws_panel_keyless">"Nada para configurar. DuckDuckGo, Bing, Brave e Google são testados juntos."</string>
     <string name="ws_panel_shared_key">"Já funciona com a chave compartilhada, que é muito disputada. Sua própria chave grátis evita os limites de uso."</string>
+    <string name="ws_panel_keyless_fallback">"Já funciona sem chave: %1$s responde pela alternativa gratuita sem chave (com limite de taxa), incluindo seu espaço no trio de busca. Adicione uma chave para limites maiores e profundidade completa."</string>
     <string name="ws_panel_no_key">"Adicione uma chave e o agente poderá começar a usar %1$s."</string>
     <string name="ws_panel_off">"Desativado. O agente não usará %1$s até você ativar de novo."</string>
     <plurals name="ws_summary_keys">
@@ -54,8 +55,10 @@
     <string name="ws_desc_jina">"Busca e lê páginas em uma chamada. 10 M de tokens grátis por chave nova."</string>
     <string name="ws_desc_firecrawl">"Busca da plataforma de scraping Firecrawl. Crédito inicial grátis."</string>
     <string name="ws_trio_label">"Trio de busca"</string>
-    <string name="ws_trio_ready">"Pronto"</string>
+    <string name="ws_trio_ready">"Pronto · chave"</string>
+    <string name="ws_trio_ready_keyless">"Pronto · sem chave"</string>
     <string name="ws_trio_complete">"Os três estão prontos. Uma busca completa pede 10 resultados a cada um, tenta de novo um provedor que falhou em outro e declara qualquer falta."</string>
+    <string name="ws_trio_complete_keyless">"Os três espaços podem ser atendidos. %1$s funciona com sua alternativa gratuita sem chave (com limite de taxa; uma chave salva a substitui). Uma busca completa pede 10 resultados a cada um, tenta de novo um provedor que falhou em outro e declara qualquer falta."</string>
     <string name="ws_trio_incomplete">"Ainda falta: %1$s. Até o trio estar completo, esse lugar é tentado de novo em outro provedor e a falta é declarada no resultado."</string>
     <string name="ws_trio_get_langsearch">"Obter uma chave gratuita do LangSearch"</string>
     <string name="ws_trio_add_langsearch">"Adicionar chave do LangSearch"</string>

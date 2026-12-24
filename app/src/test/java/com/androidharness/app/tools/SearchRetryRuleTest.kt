@@ -156,6 +156,24 @@ class SearchRetryRuleTest {
         assertTrue(outcome.disclosure(), outcome.disclosure().contains("retried on Exa, 4 results"))
     }
 
+    @Test fun `keyless tavily slot is disclosed as keyless and langsearch substitution stays explicit`() = runBlocking {
+        val exa = provider("exa", "Exa")
+        val tavilyKeyless = provider("tavily", "Tavily (keyless)")
+        val primary = mapOf("tavily" to tavilyKeyless, "langsearch" to null, "marginalia" to trioProviders[2])
+        val outcome = runSearchRetryRule(
+            formulations, labels, primary, listOf(tavilyKeyless, trioProviders[2]), listOf(exa),
+        ) { p, _ -> relevant(p.id, 4) }
+        assertEquals("Tavily (keyless)", outcome.slots[0].servedBy)
+        assertFalse(outcome.slots[0].substituted)
+        assertTrue(outcome.slots[1].substituted)
+        val disclosure = outcome.disclosure()
+        assertTrue(disclosure, disclosure.contains("Tavily (keyless) 4"))
+        assertTrue(disclosure, disclosure.contains("LangSearch is not configured"))
+        assertTrue(disclosure, disclosure.contains("no keyless path"))
+        assertTrue(disclosure, disclosure.contains("retried on Exa, 4 results"))
+        assertFalse(disclosure.contains("Tavily is not configured"))
+    }
+
     // --- tool integration over stub HTTP --------------------------------------
 
     private fun client(handler: (Request) -> Pair<Int, String>): OkHttpClient =
@@ -261,5 +279,54 @@ class SearchRetryRuleTest {
         val note = tool(client { 200 to "{}" }, trioSetup).configurationNote()
         assertTrue(note, note.contains("Search retry rule is enforced in code"))
         assertTrue(note, note.contains("10 results each"))
+    }
+
+    // No saved Tavily key, but LangSearch keyed + Marginalia shared + public
+    // engines on: the Tavily slot is served keyless, so auto still fans out.
+    private val keylessTavilySetup = SearchSetup(
+        listOf(
+            SearchApiConfig("langsearch", "lang-" + tag),
+            SearchApiConfig("marginalia", ""),
+        ), keyless = true,
+    )
+
+    @Test fun `auto with tavily keyless and langsearch keyed fans out and discloses keyless`() = runBlocking {
+        val tavilyModes = Collections.synchronizedList(ArrayList<String>())
+        val http = client { request ->
+            when (request.url.host) {
+                "api.tavily.com" -> {
+                    tavilyModes += (request.header("X-Tavily-Access-Mode") ?: "none") +
+                        "/" + (request.header("Authorization") ?: "no-auth")
+                    200 to """{"results":[{"title":"Hypertrophy training guide","url":"https://t.example/keyless","content":"hypertrophy volume"}]}"""
+                }
+                "api.langsearch.com" ->
+                    200 to """{"code":200,"data":{"webPages":{"value":[{"name":"Hypertrophy training","url":"https://l.example/keyless","snippet":"hypertrophy"}]}}}"""
+                "api2.marginalia-search.com" ->
+                    200 to """{"results":[{"url":"https://m.example/keyless","title":"Hypertrophy","description":"hypertrophy training"}]}"""
+                else -> error("unexpected host " + request.url.host)
+            }
+        }
+        val result = tool(http, keylessTavilySetup).execute(buildJsonObject {
+            put("query", JsonPrimitive("What is hypertrophy training " + tag + " keyless?"))
+        }, ctx)
+        assertTrue(result.output, result.ok)
+        assertEquals(listOf("keyless/no-auth"), tavilyModes.toList())
+        assertTrue(result.output, result.output.startsWith(
+            "[search retry rule: Tavily (keyless) 1 | LangSearch 1 | Marginalia 1]"))
+        assertTrue(result.output, result.output.contains("[Tavily slot served by Tavily (keyless)"))
+        assertFalse(result.output.contains("not configured"))
+    }
+
+    @Test fun `configuration note names the keyless tavily slot instead of claiming a key`() = runBlocking {
+        val note = tool(client { 200 to "{}" }, keylessTavilySetup).configurationNote()
+        assertTrue(note, note.contains("Search retry rule is enforced in code"))
+        assertTrue(note, note.contains("Tavily slot runs on its free keyless fallback"))
+    }
+
+    @Test fun `tavily turned off does not announce a keyless trio`() = runBlocking {
+        val setup = keylessTavilySetup.copy(disabled = setOf("tavily"))
+        val note = tool(client { 200 to "{}" }, setup).configurationNote()
+        assertFalse(note, note.contains("Search retry rule is enforced in code"))
+        assertFalse(note, note.contains("keyless fallback"))
     }
 }

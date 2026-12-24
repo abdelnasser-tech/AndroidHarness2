@@ -16,6 +16,37 @@ import kotlinx.coroutines.flow.transformWhile
 object QuestionAutoContinue {
     const val DELAY_MS = 5 * 60 * 1000L
 
+    /**
+     * The auto-continue statement in the committed identity harness
+     * section (AgentEngine stableSections), shown only while the
+     * setting is on. It must state the risk classifier's rule, not an
+     * unconditional promise: the pre-r14 wording claimed every
+     * unanswered ask_user continues with the recommendation, which
+     * r13 made false for high-risk questions.
+     *
+     * Cache adoption: this rides the identity stable section, not the
+     * frozen system prompt or a tool schema, so existing chats adopt
+     * it append-only -- HarnessContext.appendIfChanged sees the new
+     * identity hash and appends one superseding section at the end of
+     * history ("newer one wins"); every byte before it stays cached.
+     * The one-time cost per existing chat with the setting on is that
+     * single re-committed identity section, after which the new bytes
+     * are part of the cached prefix. With the setting off the line is
+     * absent before and after, so identity bytes are unchanged and
+     * adoption costs nothing. The frozen system-prompt and ask_user
+     * tool-description guidance ("never recommend an option that
+     * deletes data, spends money or cannot be undone") is stricter
+     * than this line, not unsafe, and is deliberately left
+     * byte-identical: changing frozen system bytes would rebuild
+     * warm prefixes, and a tool-schema change would only adopt at a
+     * compaction fold or in a new chat.
+     */
+    const val PROMPT_LINE =
+        "Questions auto-continue only if safe/reversible: if nobody answers ask_user " +
+            "in 5 minutes the app may continue with the recommended option; destructive, " +
+            "privileged, permission/credential, purchase, policy-blocked or " +
+            "publish/external actions never do."
+
     private val marker = Regex("\\s*[(\\[]\\s*recommended\\s*[)\\]]\\s*", RegexOption.IGNORE_CASE)
 
     /** Options with any "(Recommended)" label removed, since the card shows its own badge. */

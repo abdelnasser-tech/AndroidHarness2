@@ -527,7 +527,7 @@ class ToolSchemaSnapshotTest {
     }
 
     @Test
-    fun `new chat gets rich ask_user core and cold point adopts pending set change`() {
+    fun `new chat gets rich ask_user core and existing chat keeps frozen set`() {
         val dir = tempDir()
         val rich = schema("ask_user", "Rich ask_user schema.")
         val fresh = resolve(
@@ -554,23 +554,14 @@ class ToolSchemaSnapshotTest {
         assertEquals(existing.attached, folded.attached)
         assertTrue("ask_user" in folded.pendingSchemaChanges)
         assertTrue("ask_user" in names(folded.deferred))
-        // At a true cold point the set change adopts for free.
-        val adopted = runBlocking {
-            ToolSchemaSnapshotStore(dir).adoptAtFold(
-                sessionId = "old", chat = true,
-                candidates = base + rich,
-                loaded = emptyList(), searchLoaded = emptyList(),
-                deferEnabled = true, catalogComplete = true,
-                coldPoint = true,
-            )
-        }
+    }
         assertTrue("ask_user" in names(adopted.attached))
         assertFalse("ask_user" in adopted.pendingSchemaChanges)
     }
 
 
     @Test
-    fun `fold adopts schema content in place but defers set changes to cold point`() {
+    fun `fold adopts schema content in place but never moves the set`() {
         // Device shape: fold rebuild changed tools[10] because the
         // split rebuilt sorted, dropping a gone tool and attaching a
         // new core tool mid-list. Content may adopt at the fold;
@@ -605,14 +596,6 @@ class ToolSchemaSnapshotTest {
         assertTrue("ask_user" in pending)
         assertTrue("gone_tool" in pending)
         assertFalse("shell" in pending)
-        // Cold point: set rebuilds, gone drops, new core attaches.
-        val cold = ToolSchemaSnapshotStore.mergeFold(
-            existing, chat = false, candidatesRaw = candidates,
-            loadedRaw = emptyList(), searchLoadedRaw = emptyList(),
-            deferEnabled = true, coldPoint = true)
-        assertFalse("gone_tool" in names(cold.attached))
-        assertTrue("ask_user" in names(cold.attached))
-        assertTrue(store.pendingSchemaChanges(cold, candidates).isEmpty())
     }
 
     @Test
@@ -925,103 +908,5 @@ class ToolSchemaSnapshotTest {
         assertEquals(first.deferred, folded.deferred)
         assertEquals(first.index, folded.index)
         assertTrue(folded.pendingSchemaChanges.isEmpty())
-    }
-
-    @Test
-    fun `headAlreadyCold only when divergence is ahead of the tools`() {
-        // System changed: tools sit behind the whole system prompt, so
-        // adopting pending schemas on this request is free.
-        assertTrue(ToolSchemaSnapshotStore.headAlreadyCold(
-            "firstRequestPrefixChanged+system[0]+msg[8](TOOL)+msgCount(180->186)"))
-        assertTrue(ToolSchemaSnapshotStore.headAlreadyCold("system[3]"))
-        assertTrue(ToolSchemaSnapshotStore.headAlreadyCold("systemCount(4->5)+append(+2)"))
-        assertTrue(ToolSchemaSnapshotStore.headAlreadyCold(
-            "firstRequestProviderSwitch+none"))
-        // Bare "system": systemDiff's unlocalized verdict for a
-        // legacy snapshot with no section list (or sections agreeing
-        // while the raw hash moved) is still head divergence.
-        assertTrue(ToolSchemaSnapshotStore.headAlreadyCold(
-            "firstRequestPrefixChanged+system+append(+1)"))
-        assertTrue(ToolSchemaSnapshotStore.headAlreadyCold("system"))
-        // Warm head: restart/append/history-only divergence keeps the
-        // frozen tools inside the cached prefix; never adopt.
-        assertFalse(ToolSchemaSnapshotStore.headAlreadyCold("firstRequestRestart+append(+2)"))
-        assertFalse(ToolSchemaSnapshotStore.headAlreadyCold("append(+1)"))
-        assertFalse(ToolSchemaSnapshotStore.headAlreadyCold("none"))
-        assertFalse(ToolSchemaSnapshotStore.headAlreadyCold(
-            "firstRequestPrefixChanged+msg[8](TOOL)"))
-        assertFalse(ToolSchemaSnapshotStore.headAlreadyCold("tools[2]+append(+1)"))
-        assertFalse(ToolSchemaSnapshotStore.headAlreadyCold(""))
-    }
-
-    @Test
-    fun `cold adoption point covers routing key change and uncovered long idle`() {
-        val cold = ToolSchemaSnapshotStore::coldAdoptionPoint
-        // Device case 2026-12-24: upgrade 122->125, 339m idle,
-        // system/tools/history same, routing key changed, 0 cached,
-        // 11 schemas pending. Adoption on this request is free.
-        assertTrue(cold(
-            "firstRequestRestart+append(+4)+key",
-            "system=same;tools=same;history=append(+4);routingKey=changed;" +
-                "idleMin=339;appVersionChanged=1;keepaliveCoveredNow=0;" +
-                "toolSchemaPendingFold=11"))
-        // Routing-key change alone, no identity detail needed.
-        assertTrue(cold("append(+1)+key", null))
-        assertTrue(cold("append(+1)", "routingKey=changed;idleMin=5"))
-        // Head divergence still qualifies through headAlreadyCold.
-        assertTrue(cold("system[0]+append(+1)", null))
-        // Update + long uncovered idle, even if the key survived.
-        assertTrue(cold("firstRequestRestart+append(+4)",
-            "routingKey=same;idleMin=339;appVersionChanged=1;keepaliveCoveredNow=0"))
-        // Very long uncovered idle without an update.
-        assertTrue(cold("append(+1)",
-            "routingKey=same;idleMin=700;appVersionChanged=0;keepaliveCoveredNow=0"))
-        // Warm paths never adopt: covered return, short idle after
-        // update, plain append, missing identity fields fail closed.
-        assertFalse(cold("firstRequestRestart+append(+2)",
-            "routingKey=same;idleMin=339;appVersionChanged=1;keepaliveCoveredNow=1"))
-        assertFalse(cold("append(+1)",
-            "routingKey=same;idleMin=700;appVersionChanged=0;keepaliveCoveredNow=1"))
-        assertFalse(cold("firstRequestRestart+append(+2)",
-            "routingKey=same;idleMin=60;appVersionChanged=1;keepaliveCoveredNow=0"))
-        assertFalse(cold("append(+1)",
-            "routingKey=same;idleMin=299;appVersionChanged=1;keepaliveCoveredNow=0"))
-        assertFalse(cold("append(+1)", "routingKey=same;appVersionChanged=1"))
-        assertFalse(cold("append(+1)", null))
-        assertFalse(cold("none", ""))
-    }
-
-    @Test
-    fun `cold adoption never busts a keepalive warmed prefix`() {
-        val cold = ToolSchemaSnapshotStore::coldAdoptionPoint
-        // Update re-armed keepalive and its ping re-warmed the new
-        // routing backend: routingKey vs the last main snapshot
-        // reads changed, but coverage says this prefix is warm.
-        assertFalse(cold(
-            "firstRequestRestart+append(+4)+key",
-            "routingKey=changed;idleMin=339;appVersionChanged=1;" +
-                "keepaliveCoveredNow=1;keepalivePings=3;keepaliveLastAgeMin=12"))
-        assertFalse(cold("append(+1)+key", "keepaliveCoveredNow=1"))
-        // Coverage stopped at its cap after a recent ping: idleMin
-        // counts from the last main request (610m), but the ping
-        // 20m ago left the frozen prefix warm.
-        assertFalse(cold("append(+1)",
-            "routingKey=same;idleMin=610;appVersionChanged=0;" +
-                "keepaliveCoveredNow=0;keepalivePings=9;keepaliveLastAgeMin=20"))
-        // A stale ping is no proof of warmth: long idle still adopts.
-        assertTrue(cold("append(+1)",
-            "routingKey=same;idleMin=610;appVersionChanged=0;" +
-                "keepaliveCoveredNow=0;keepalivePings=9;keepaliveLastAgeMin=400"))
-        // Head/provider divergence adopts even under coverage: the
-        // ping held the old system/provider prefix, not this one.
-        assertTrue(cold("system[0]+append(+1)", "keepaliveCoveredNow=1"))
-        assertTrue(cold("append(+1)",
-            "model=changed;keepaliveCoveredNow=1;idleMin=5"))
-        assertTrue(cold("append(+1)",
-            "endpoint=changed;keepaliveCoveredNow=0;idleMin=5"))
-        assertTrue(cold("append(+1)", "wire=changed;idleMin=5"))
-        // Same namespace fields stay warm-path.
-        assertFalse(cold("append(+1)",
-            "model=same;endpoint=same;wire=same;routingKey=same;idleMin=5"))
     }
 }

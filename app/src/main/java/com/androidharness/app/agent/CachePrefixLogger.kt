@@ -1266,6 +1266,19 @@ object CachePrefixLogger {
             previousValue == currentValue -> "same"
             else -> "changed"
         }
+        // Field-order hash format versions differ in length: the
+        // pre-alignment 16-hex hash signed whole request shape, the
+        // current 24-hex hash signs ordering only. Comparing across
+        // formats would invent fieldOrder=changed on the first
+        // request after the update, so it reads unknown; same-format
+        // hashes still prove same/changed exactly.
+        fun fieldOrderState(): String {
+            val previousValue = previous?.fieldOrderHash.orEmpty()
+            val currentValue = current.fieldOrderHash
+            return if (previousValue.isNotBlank() && currentValue.isNotBlank() &&
+                previousValue.length != currentValue.length) "unknown"
+            else state(previousValue, currentValue)
+        }
         // Legacy snapshots have message hashes but no wire hashes; those
         // still prove append versus mutation exactly.
         val useWire = previous?.wireMessageHashes?.isNotEmpty() == true &&
@@ -1375,7 +1388,7 @@ object CachePrefixLogger {
             "headers=${state(previous?.headersHash.orEmpty(), current.headersHash)}",
             "headersOrder=${state(previous?.headersOrderHash.orEmpty(), current.headersOrderHash)}",
             "safety=${state(previous?.safetyHash.orEmpty(), current.safetyHash)}",
-            "fieldOrder=${state(previous?.fieldOrderHash.orEmpty(), current.fieldOrderHash)}",
+            "fieldOrder=${fieldOrderState()}",
             "metadataUserId=$metadataUserIdState",
             "keyIdentity=${state(previous?.keyIdentityHash.orEmpty(), current.keyIdentityHash)}",
             "retention=$retention",
@@ -1437,7 +1450,7 @@ object CachePrefixLogger {
             state(previous?.paramsHash.orEmpty(), current.paramsHash),
             state(previous?.headersHash.orEmpty(), current.headersHash),
             state(previous?.headersOrderHash.orEmpty(), current.headersOrderHash),
-            state(previous?.fieldOrderHash.orEmpty(), current.fieldOrderHash),
+            fieldOrderState(),
         ).any { it == "changed" }
         fields += "tailEffect=" + when (tailState) {
             "changed" -> "ephemeralTailOnly"

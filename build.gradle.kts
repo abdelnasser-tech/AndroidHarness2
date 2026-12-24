@@ -73,7 +73,23 @@ val dependencyPinFiles = listOf(
 val presentPinFiles = dependencyPinFiles.filter {
     file(it).isFile && file(it).length() > 0
 }
+// Generation necessarily passes through partial states: the pins
+// workflow writes the three lockfiles first, so its verification
+// steps would see 3 of 4 pins and trip the partial-set failure
+// below before verification-metadata.xml exists (and, mirrored,
+// metadata-first ordering would trip it the other way). The
+// workflow therefore passes this property on every Gradle
+// invocation; it disables both the partial-set failure and
+// activation from any already-committed pins, so regeneration
+// resolves the new graph instead of the old locked one (the
+// lockfile steps re-enable locking via the init script). Only
+// the dependency-pins workflow and the CONTRIBUTING local
+// commands may pass it -- DependencyPinsTest pins that no other
+// workflow does, so normal builds can never bypass the gate.
+val generatingDependencyPins =
+    providers.gradleProperty("ah2.generatingDependencyPins").orNull == "true"
 when {
+    generatingDependencyPins -> Unit // generation in progress; see above
     presentPinFiles.isEmpty() -> Unit // pins not landed yet; see above
     presentPinFiles.size == dependencyPinFiles.size -> allprojects {
         extensions.configure<org.gradle.api.artifacts.dsl.DependencyLockingHandler> {

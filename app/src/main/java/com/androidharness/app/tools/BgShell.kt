@@ -38,7 +38,8 @@ class ShellBackgroundTool(
             if (remote != null) {
                 val deny = if (ctx.sandboxOff) null else ShellPolicy.denyReason(rawCommand, java.io.File(remote.root), java.io.File(remote.root))
                 if (deny != null) return@withContext ToolResult(false, deny)
-                return@withContext com.androidharness.app.workspace.SshJobs.start(remote, ShellPipefail.wrap(rawCommand))
+                return@withContext com.androidharness.app.workspace.SshJobs.start(
+                    remote, ShellPipefail.wrap(ShellScriptSyntaxGuard.prepare(rawCommand, null)))
             }
             val cwd = ctx.workspace.shellRoot
                 ?: throw ToolFailure(
@@ -54,7 +55,9 @@ class ShellBackgroundTool(
             }
 
             // Auto-append --no-bin-links for npm install on shared storage (symlinks unsupported).
-            val (command, npmNote) = NpmOnSharedStorage.prepare(rawCommand, cwd)
+            val (afterNpm, npmNote) = NpmOnSharedStorage.prepare(rawCommand, cwd)
+            // Same syntax-check guard as the foreground shell tool.
+            val command = ShellScriptSyntaxGuard.prepare(afterNpm, cwd)
 
             try {
                 val started = store.start(PluginBinPath.prefix(ctx, ShellPipefail.wrap(command)), cwd, ctx.sessionId)
@@ -68,7 +71,10 @@ class ShellBackgroundTool(
                     true,
                     notes.toString() +
                         "Started background process ${started.entry.id}: ${command.take(80)}\n" +
-                        "Wait for it with one bg_list call: id=${started.entry.id}, wait_seconds up to 300. Do not poll.\n" +
+                        "Wait for it with bg_list: id=${started.entry.id}, wait_seconds=60 " +
+                        "(checkpoint cap ${BG_WAIT_CHECKPOINT_SECONDS}s, returns early on exit or " +
+                        "${BG_WAIT_STALL_SECONDS}s with no log growth). Do not poll, and do not verify " +
+                        "or mutate state this job is changing while it runs.\n" +
                         "Log: ${started.entry.logPath}",
                 )
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -107,37 +113,60 @@ class BgListTool(
             // id="5" as "no id" listed every job and waited on all of them.
             val id = bgIntArg(args, "id")
             val requestedWait = bgIntArg(args, "wait_seconds")
-            val waitSeconds = (requestedWait ?: 0).coerceIn(0, 300)
+            // Checkpoint cap, not the schema's 300: one blind 300s wait
+            // burned the full budget on a long mutating job, after which
+            // state was verified in parallel with the still-running job.
+            // Returning at the checkpoint with a log-growth heartbeat
+            // lets the caller re-wait shorter or do unrelated work.
+            // Result-note/behavior only; description/schema untouched so
+            // the cached tool prefix stays byte-identical.
+            val waitSeconds = bgEffectiveWaitSeconds(requestedWait)
             val requestedTail = bgIntArg(args, "log_tail_chars")
             val logTailChars = (requestedTail ?: 4000).coerceIn(0, 20_000)
             val clampNotes = listOfNotNull(
-                requestedWait?.takeIf { it !in 0..300 }
-                    ?.let { "[note: wait_seconds=$it clamped to $waitSeconds]\n" },
+                bgWaitCapNote(requestedWait, waitSeconds),
                 requestedTail?.takeIf { it !in 0..20_000 }
                     ?.let { "[note: log_tail_chars=$it clamped to $logTailChars]\n" },
             ).joinToString("")
             (ctx.workspace as? com.androidharness.app.workspace.SshFs)?.let {
                 val remote = com.androidharness.app.workspace.SshJobs.list(it, id, waitSeconds, logTailChars)
-                return@withContext if (clampNotes.isEmpty()) remote
-                    else remote.copy(output = clampNotes + remote.output)
+                val warning = bgRemoteStillRunningWarning(remote.output)
+                return@withContext remote.copy(
+                    output = clampNotes + remote.output +
+                        (warning?.let { "\n" + it } ?: ""),
+                )
             }
             val scope = bgStringArg(args, "scope")?.trim()?.lowercase() ?: "chat"
             if (scope !in setOf("chat", "workspace", "all")) {
                 throw ToolFailure("scope must be chat, workspace or all")
             }
             val startedWait = System.currentTimeMillis()
+            val heartbeat = BgWaitHeartbeat(startedWait)
+            var stallSuspected = false
             if (waitSeconds > 0) {
                 // One blocking wait instead of a poll per model round.
                 // Cancellable delay, no lock held: steer/stop still work.
                 // Unverified jobs (backend disconnected) are not waitable:
                 // their liveness is unknown, so waiting the full budget
                 // and then claiming "still running" was a false report.
+                // Log size/mtime are sampled on the same 2s tick: growth
+                // proves progress, and a full stall window with no growth
+                // returns early instead of burning the whole wait on a
+                // hung or silently-blocked job.
                 val deadline = startedWait + waitSeconds * 1000L
                 while (System.currentTimeMillis() < deadline) {
-                    val running = store.listForDisplay().any { (entry, alive) ->
+                    val now = System.currentTimeMillis()
+                    val running = store.listForDisplay().filter { (entry, alive) ->
                         bgWaitable(entry, alive) && bgListMatches(entry, scope, ctx, id)
                     }
-                    if (!running) break
+                    if (running.isEmpty()) break
+                    heartbeat.sample(running.map { (entry, _) -> bgLogSample(store, entry) }, now)
+                    if (waitSeconds > BG_WAIT_STALL_SECONDS &&
+                        heartbeat.stalled(now)
+                    ) {
+                        stallSuspected = true
+                        break
+                    }
                     kotlinx.coroutines.delay(minOf(2_000L, (deadline - System.currentTimeMillis()).coerceAtLeast(1L)))
                 }
             }
@@ -153,18 +182,35 @@ class BgListTool(
             // Prune/rotation events since the last listing: deletions are
             // reported here, not done silently behind the model's back.
             store.drainMaintenanceNotes().forEach { sb.append(it).append('\n') }
+            // Final heartbeat sample covers growth up to exit/expiry,
+            // including a job that finished between ticks.
+            heartbeat.sample(
+                entries.filter { (entry, alive) ->
+                    bgWaitable(entry, alive) || heartbeat.hasSeen(entry.id)
+                }.map { (entry, _) -> bgLogSample(store, entry) },
+                System.currentTimeMillis(),
+            )
+            val stillRunning = entries.any { (e, alive) -> bgWaitable(e, alive) }
             if (waitSeconds > 0) {
-                val waited = (System.currentTimeMillis() - startedWait) / 1000
-                val stillRunning = entries.any { (e, alive) -> bgWaitable(e, alive) }
+                val now = System.currentTimeMillis()
                 val unknown = entries.any {
                     it.first.termination == "unverified" || it.first.termination == "daemonized-unverified"
                 }
-                sb.append("[waited ${waited}s; ").append(when {
-                    entries.isEmpty() && stale.isEmpty() -> "no matching job"
-                    stillRunning -> "still running, wait again with bg_list wait_seconds instead of polling"
-                    unknown -> "status unknown (backend disconnected or daemon monitor heartbeat stale); reconnect/check instead of waiting again"
-                    else -> "finished"
-                }).append("]\n")
+                sb.append(bgWaitResultNote(
+                    waitedSeconds = (now - startedWait) / 1000,
+                    requestedWait = requestedWait,
+                    effectiveWait = waitSeconds,
+                    noMatchingJob = entries.isEmpty() && stale.isEmpty(),
+                    stillRunning = stillRunning,
+                    unknown = unknown,
+                    stallSuspected = stallSuspected && stillRunning,
+                    heartbeat = heartbeat,
+                    nowMs = now,
+                )).append('\n')
+            } else if (stillRunning) {
+                // Even a status-only listing must not invite parallel
+                // verification of state the running job is mutating.
+                sb.append(BG_STILL_RUNNING_WARNING).append('\n')
             }
             if (entries.isEmpty() && hidden == 0 && stale.isEmpty()) {
                 sb.append(if (id != null) "No background process with id $id."
@@ -278,6 +324,147 @@ internal fun bgWaitable(entry: com.androidharness.app.data.BgProcessEntry, alive
     alive && entry.termination != "unverified" && entry.termination != "daemonized-unverified"
 
 internal const val BG_LIST_LOG_BUDGET = 24_000
+
+/** Longest single bg_list wait: a checkpoint, not a blind burn. The
+ * schema still advertises 0-300 (changing it would break the cached
+ * tool prefix); requests above the cap are clamped with a loud note. */
+internal const val BG_WAIT_CHECKPOINT_SECONDS = 90
+
+/** No log growth for this long during a longer wait returns early as a
+ * possible stall/silent phase instead of burning the rest of the wait. */
+internal const val BG_WAIT_STALL_SECONDS = 45
+
+internal const val BG_STILL_RUNNING_WARNING =
+    "[still running: do not verify or mutate state this job is changing until it " +
+        "finishes — that races its writes; wait 30-60s with bg_list or do unrelated work]"
+
+internal fun bgEffectiveWaitSeconds(requested: Int?): Int =
+    (requested ?: 0).coerceIn(0, BG_WAIT_CHECKPOINT_SECONDS)
+
+internal fun bgWaitCapNote(requested: Int?, effective: Int): String? = when {
+    requested == null -> null
+    requested > BG_WAIT_CHECKPOINT_SECONDS ->
+        "[note: wait_seconds=$requested capped to a ${effective}s checkpoint, not a " +
+            "${requested}s blind wait; if still running, the result reports log growth " +
+            "so you can re-wait 30-60s or do unrelated work]\n"
+    requested < 0 -> "[note: wait_seconds=$requested clamped to 0]\n"
+    else -> null
+}
+
+/** Warning for the SSH listing, whose running state is only in its text.
+ * Daemonized-unverified ("daemonized?:") is excluded: liveness unknown. */
+internal fun bgRemoteStillRunningWarning(output: String): String? =
+    if (output.contains("] running") || output.contains("] daemonized:"))
+        BG_STILL_RUNNING_WARNING else null
+
+internal data class BgLogSample(
+    val id: Int,
+    val sizeBytes: Long,
+    val modifiedMs: Long,
+    val droppedBytes: Long,
+)
+
+internal fun bgLogSample(
+    store: BgProcessStore,
+    entry: com.androidharness.app.data.BgProcessEntry,
+): BgLogSample {
+    val file = runCatching { store.logFileFor(entry) }.getOrNull()
+    return BgLogSample(
+        id = entry.id,
+        sizeBytes = runCatching { file?.length() ?: 0L }.getOrDefault(0L),
+        modifiedMs = runCatching { file?.lastModified() ?: 0L }.getOrDefault(0L),
+        droppedBytes = entry.logDroppedBytes,
+    )
+}
+
+/**
+ * Log-growth heartbeat over one bg_list wait. Any size/mtime/dropped
+ * change is activity (rotation can shrink the file while the job is
+ * actively writing, so a shrink is progress, not a stall); growth
+ * counts only positive size plus rotation-dropped deltas.
+ */
+internal class BgWaitHeartbeat(private val startedAtMs: Long) {
+    var growthBytes: Long = 0L
+        private set
+    var totalLogBytes: Long = 0L
+        private set
+    var lastActivityAtMs: Long = startedAtMs
+        private set
+    var lastOutputAtMs: Long? = null
+        private set
+    private val previous = mutableMapOf<Int, BgLogSample>()
+
+    fun hasSeen(id: Int): Boolean = id in previous
+
+    val sampled: Boolean get() = previous.isNotEmpty()
+
+    fun sample(samples: List<BgLogSample>, nowMs: Long) {
+        totalLogBytes = samples.sumOf { it.sizeBytes }
+        for (sample in samples) {
+            if (sample.sizeBytes > 0 && sample.modifiedMs > 0) {
+                lastOutputAtMs = maxOf(lastOutputAtMs ?: 0L, sample.modifiedMs)
+            }
+            val before = previous.put(sample.id, sample) ?: continue
+            if (sample != before) {
+                lastActivityAtMs = nowMs
+                growthBytes += (sample.sizeBytes - before.sizeBytes).coerceAtLeast(0L) +
+                    (sample.droppedBytes - before.droppedBytes).coerceAtLeast(0L)
+            }
+        }
+    }
+
+    fun stalled(nowMs: Long): Boolean =
+        nowMs - lastActivityAtMs >= BG_WAIT_STALL_SECONDS * 1000L
+
+    fun silentSeconds(nowMs: Long): Long =
+        ((nowMs - lastActivityAtMs) / 1000).coerceAtLeast(0L)
+}
+
+internal fun bgWaitResultNote(
+    waitedSeconds: Long,
+    requestedWait: Int?,
+    effectiveWait: Int,
+    noMatchingJob: Boolean,
+    stillRunning: Boolean,
+    unknown: Boolean,
+    stallSuspected: Boolean,
+    heartbeat: BgWaitHeartbeat,
+    nowMs: Long,
+): String {
+    val heartbeatText = when {
+        // Job already finished before the first tick: no baseline, so
+        // claim no growth figure at all rather than a false zero.
+        !heartbeat.sampled -> ""
+        heartbeat.totalLogBytes == 0L && heartbeat.growthBytes == 0L ->
+            "no log output yet"
+        else -> {
+            val age = heartbeat.lastOutputAtMs
+                ?.let { ", last output ${((nowMs - it) / 1000).coerceAtLeast(0L)}s ago" }
+                .orEmpty()
+            "log +${heartbeat.growthBytes} bytes during wait " +
+                "(${heartbeat.totalLogBytes} bytes total$age)"
+        }
+    }
+    val capped = if ((requestedWait ?: 0) > effectiveWait)
+        " of requested ${requestedWait}s (checkpoint cap)" else ""
+    return "[waited ${waitedSeconds}s$capped; " + when {
+        noMatchingJob -> "no matching job"
+        stillRunning && stallSuspected ->
+            "still running but no log growth for ${heartbeat.silentSeconds(nowMs)}s " +
+                "($heartbeatText) — possible stall or silent phase; inspect the log tail " +
+                "below before waiting again, and if you do, wait 30-60s. " +
+                "Do not verify or mutate state this job is changing until it finishes"
+        stillRunning ->
+            "still running, $heartbeatText" +
+                (if (heartbeat.growthBytes > 0) " (active)" else "") +
+                "; do not verify or mutate state this job is changing until it finishes " +
+                "— that races its writes; wait again 30-60s with bg_list or do unrelated work"
+        unknown ->
+            "status unknown (backend disconnected or daemon monitor heartbeat stale); " +
+                "reconnect/check instead of waiting again"
+        else -> "finished" + if (heartbeatText.isEmpty()) "" else ", $heartbeatText"
+    } + "]"
+}
 
 /**
  * Per-job log-tail allocations in display order, sharing one aggregate

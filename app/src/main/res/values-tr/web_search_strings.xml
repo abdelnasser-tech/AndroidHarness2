@@ -16,6 +16,7 @@
     <string name="ws_switch_description">"Web aramasında %1$s kullan"</string>
     <string name="ws_panel_keyless">"Ayarlanacak bir şey yok. DuckDuckGo, Bing, Brave ve Google birlikte denenir."</string>
     <string name="ws_panel_shared_key">"Yoğun paylaşılan anahtarla hemen çalışır. Kendi ücretsiz anahtarın hız sınırlarını önler."</string>
+    <string name="ws_panel_keyless_fallback">"Şimdiden anahtarsız çalışıyor: %1$s ücretsiz anahtarsız yedeğiyle yanıt verir (hız sınırlı), arama üçlüsündeki yuvası da dahil. Daha yüksek sınırlar ve tam derinlik için anahtar ekleyin."</string>
     <string name="ws_panel_no_key">"Bir anahtar ekle, ajan %1$s kullanmaya başlasın."</string>
     <string name="ws_panel_off">"Kapalı. Yeniden açana kadar ajan %1$s kullanmaz."</string>
     <plurals name="ws_summary_keys">
@@ -54,8 +55,10 @@
     <string name="ws_desc_jina">"Tek çağrıda arar ve sayfaları okur. Her yeni anahtar için 10 milyon ücretsiz token."</string>
     <string name="ws_desc_firecrawl">"Firecrawl kazıma platformundan arama. Ücretsiz başlangıç kredisi."</string>
     <string name="ws_trio_label">"Arama üçlüsü"</string>
-    <string name="ws_trio_ready">"Hazır"</string>
+    <string name="ws_trio_ready">"Hazır · anahtar"</string>
+    <string name="ws_trio_ready_keyless">"Hazır · anahtarsız"</string>
     <string name="ws_trio_complete">"Üçü de hazır. Tam bir arama her birinden 10 sonuç ister, başarısız bir sağlayıcıyı diğerinde yeniden dener ve her eksikliği bildirir."</string>
+    <string name="ws_trio_complete_keyless">"Üç yuva da karşılanabilir. %1$s ücretsiz anahtarsız yedeğiyle çalışır (hız sınırlı; kayıtlı bir anahtar onun yerini alır). Tam bir arama her birinden 10 sonuç ister, başarısız bir sağlayıcıyı diğerinde yeniden dener ve her eksikliği bildirir."</string>
     <string name="ws_trio_incomplete">"Hâlâ eksik: %1$s. Üçlü tamamlanana kadar o yer başka bir sağlayıcıda yeniden denenir ve eksiklik sonuçta bildirilir."</string>
     <string name="ws_trio_get_langsearch">"Ücretsiz LangSearch anahtarı al"</string>
     <string name="ws_trio_add_langsearch">"LangSearch anahtarı ekle"</string>

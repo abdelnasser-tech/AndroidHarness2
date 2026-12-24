@@ -16,6 +16,7 @@
     <string name="ws_switch_description">"Gamitin ang %1$s para sa web search"</string>
     <string name="ws_panel_keyless">"Walang ise-set up. Sinusubukan nang sabay ang DuckDuckGo, Bing, Brave at Google."</string>
     <string name="ws_panel_shared_key">"Gumagana na sa abalang shared na key. Iniiwasan ng sarili mong libreng key ang mga limitasyon sa bilis."</string>
+    <string name="ws_panel_keyless_fallback">"Gumagana na ngayon nang walang key: sumasagot ang %1$s sa libreng keyless fallback nito (may rate limit), kasama ang slot nito sa search trio. Magdagdag ng key para sa mas mataas na limit at buong lalim."</string>
     <string name="ws_panel_no_key">"Magdagdag ng key at makakagamit na ang agent ng %1$s."</string>
     <string name="ws_panel_off">"Nakaoff. Hindi gagamitin ng agent ang %1$s hanggang i-on mo itong muli."</string>
     <plurals name="ws_summary_keys">
@@ -54,8 +55,10 @@
     <string name="ws_desc_jina">"Naghahanap at nagbabasa ng pahina sa isang tawag. 10 milyong libreng token sa bawat bagong key."</string>
     <string name="ws_desc_firecrawl">"Paghahanap mula sa Firecrawl scraping platform. May libreng starter credit."</string>
     <string name="ws_trio_label">"Trio ng paghahanap"</string>
-    <string name="ws_trio_ready">"Handa"</string>
+    <string name="ws_trio_ready">"Handa · key"</string>
+    <string name="ws_trio_ready_keyless">"Handa · walang key"</string>
     <string name="ws_trio_complete">"Handa na ang tatlo. Ang buong paghahanap ay humihingi ng 10 resulta sa bawat isa, inuulit sa iba ang nabigong provider, at ipinapaalam ang anumang kulang."</string>
+    <string name="ws_trio_complete_keyless">"Maaaring pagsilbihan ang tatlong slot. Tumatakbo ang %1$s sa libreng keyless fallback nito (may rate limit; papalitan ito ng naka-save na key). Ang buong paghahanap ay humihingi ng 10 resulta sa bawat isa, inuulit sa iba ang nabigong provider, at ipinapaalam ang anumang kulang."</string>
     <string name="ws_trio_incomplete">"Kulang pa: %1$s. Hanggang makumpleto ang trio, inuulit ang slot na iyon sa ibang provider at ipinapaalam ang kulang sa resulta."</string>
     <string name="ws_trio_get_langsearch">"Kumuha ng libreng LangSearch key"</string>
     <string name="ws_trio_add_langsearch">"Magdagdag ng LangSearch key"</string>

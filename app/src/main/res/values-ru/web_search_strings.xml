@@ -18,6 +18,7 @@
     <string name="ws_switch_description">"Использовать %1$s для веб-поиска"</string>
     <string name="ws_panel_keyless">"Настраивать нечего. DuckDuckGo, Bing, Brave и Google пробуются вместе."</string>
     <string name="ws_panel_shared_key">"Уже работает с общим ключом, но он перегружен. Свой бесплатный ключ избавит от ограничений скорости."</string>
+    <string name="ws_panel_keyless_fallback">"Работает уже без ключа: %1$s отвечает через бесплатный запасной вариант без ключа (с ограничением скорости), включая свой слот в поисковом трио. Добавьте ключ для более высоких лимитов и полной глубины."</string>
     <string name="ws_panel_no_key">"Добавьте ключ, и агент сможет использовать %1$s."</string>
     <string name="ws_panel_off">"Выключено. Агент не будет использовать %1$s, пока вы не включите это снова."</string>
     <plurals name="ws_summary_keys">
@@ -62,8 +63,10 @@
     <string name="ws_desc_jina">"Ищет и читает страницы за один вызов. 10 млн бесплатных токенов на каждый новый ключ."</string>
     <string name="ws_desc_firecrawl">"Поиск от платформы сбора данных Firecrawl. Бесплатный стартовый кредит."</string>
     <string name="ws_trio_label">"Поисковое трио"</string>
-    <string name="ws_trio_ready">"Готово"</string>
+    <string name="ws_trio_ready">"Готово · ключ"</string>
+    <string name="ws_trio_ready_keyless">"Готово · без ключа"</string>
     <string name="ws_trio_complete">"Все три готовы. Полный поиск запрашивает у каждого 10 результатов, повторяет неудавшегося провайдера на другом и сообщает о любом недостатке."</string>
+    <string name="ws_trio_complete_keyless">"Все три слота могут быть обслужены. %1$s работает через бесплатный запасной вариант без ключа (с ограничением скорости; сохранённый ключ его заменит). Полный поиск запрашивает у каждого 10 результатов, повторяет неудавшегося провайдера на другом и сообщает о любом недостатке."</string>
     <string name="ws_trio_incomplete">"Ещё не хватает: %1$s. Пока трио не полное, это место повторяется на другом провайдере, а недостаток указывается в результате."</string>
     <string name="ws_trio_get_langsearch">"Получить бесплатный ключ LangSearch"</string>
     <string name="ws_trio_add_langsearch">"Добавить ключ LangSearch"</string>

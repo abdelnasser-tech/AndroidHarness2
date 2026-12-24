@@ -16,6 +16,7 @@
     <string name="ws_switch_description">"Nutze %1$s für die Websuche"</string>
     <string name="ws_panel_keyless">"Nichts einzurichten. DuckDuckGo, Bing, Brave und Google werden zusammen versucht."</string>
     <string name="ws_panel_shared_key">"Funktioniert jetzt mit dem ausgelasteten geteilten Schlüssel. Ein eigener kostenloser Schlüssel umgeht die Ratenlimits."</string>
+    <string name="ws_panel_keyless_fallback">"Funktioniert jetzt ohne Schlüssel: %1$s antwortet über seinen kostenlosen Fallback ohne Schlüssel (ratenbegrenzt), auch in seinem Slot des Such-Trios. Füge einen Schlüssel für höhere Limits und volle Tiefe hinzu."</string>
     <string name="ws_panel_no_key">"Füge einen Schlüssel hinzu, dann kann der Agent %1$s nutzen."</string>
     <string name="ws_panel_off">"Ausgeschaltet. Der Agent nutzt %1$s erst wieder, wenn du es einschaltest."</string>
     <plurals name="ws_summary_keys">
@@ -54,8 +55,10 @@
     <string name="ws_desc_jina">"Sucht und liest Seiten in einem Aufruf. 10 Mio. Gratis-Token pro neuem Schlüssel."</string>
     <string name="ws_desc_firecrawl">"Suche von der Firecrawl-Scraping-Plattform. Kostenloses Startguthaben."</string>
     <string name="ws_trio_label">"Such-Trio"</string>
-    <string name="ws_trio_ready">"Bereit"</string>
+    <string name="ws_trio_ready">"Bereit · Schlüssel"</string>
+    <string name="ws_trio_ready_keyless">"Bereit · ohne Schlüssel"</string>
     <string name="ws_trio_complete">"Alle drei sind bereit. Eine vollständige Suche fragt bei jedem 10 Ergebnisse an, wiederholt einen fehlgeschlagenen Anbieter bei einem anderen und weist auf jeden Mangel hin."</string>
+    <string name="ws_trio_complete_keyless">"Alle drei Slots können bedient werden. %1$s läuft über seinen kostenlosen Fallback ohne Schlüssel (ratenbegrenzt; ein gespeicherter Schlüssel ersetzt ihn). Eine vollständige Suche fragt bei jedem 10 Ergebnisse an, wiederholt einen fehlgeschlagenen Anbieter bei einem anderen und weist auf jeden Mangel hin."</string>
     <string name="ws_trio_incomplete">"Noch fehlend: %1$s. Bis das Trio vollständig ist, wird dieser Platz bei einem anderen Anbieter wiederholt und der Mangel im Ergebnis ausgewiesen."</string>
     <string name="ws_trio_get_langsearch">"Kostenlosen LangSearch-Schlüssel holen"</string>
     <string name="ws_trio_add_langsearch">"LangSearch-Schlüssel hinzufügen"</string>

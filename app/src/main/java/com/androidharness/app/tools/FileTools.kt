@@ -773,6 +773,8 @@ class WriteFileTool : Tool {
                     val bytes = written.toByteArray(Charsets.UTF_8).size
                     append("${if (existed) "Overwrote" else "Created"} $path ($characters characters, $bytes bytes$note)")
                     if (warn != null) append('\n').append(warn)
+                    ShellScriptSyntaxGuard.scriptEditNote(
+                        path, written.lineSequence().firstOrNull())?.let { append(it) }
                 },
             )
         }
@@ -820,7 +822,9 @@ class EditFileTool : Tool {
                     } else ""
                     ToolResult(
                         true,
-                        "Edited $path (${r.count} replacement${if (r.count > 1) "s" else ""})$note",
+                        "Edited $path (${r.count} replacement${if (r.count > 1) "s" else ""})$note" +
+                            (ShellScriptSyntaxGuard.scriptEditNote(
+                                path, r.newText.lineSequence().firstOrNull()) ?: ""),
                     )
                 }
                 is FuzzyEdit.Result.Ambiguous -> throw ToolFailure(

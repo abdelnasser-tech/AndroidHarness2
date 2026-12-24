@@ -105,6 +105,10 @@ class JadxProvisionTest {
         assertEquals(null, JadxProvision.parseLatestRelease(releaseJson(
             tag = "v0.10.1", asset = "jadx-headless-mcp-0.10.1-all.jar",
             url = goodUrl, digest = "sha256:not-hex")))
+        // No digest on a non-pinned release: never auto-installs.
+        assertEquals(null, JadxProvision.parseLatestRelease(releaseJson(
+            tag = "v0.10.1", asset = "jadx-headless-mcp-0.10.1-all.jar",
+            url = goodUrl, digest = null)))
         assertEquals(null, JadxProvision.parseLatestRelease("not json"))
         assertEquals(null, JadxProvision.parseLatestRelease("{}"))
     }

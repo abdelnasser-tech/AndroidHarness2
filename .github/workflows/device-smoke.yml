@@ -277,6 +277,13 @@ jobs:
             timeout 30 "$SDK/platform-tools/adb" emu kill >/dev/null 2>&1 || true
             if [ -f "$RUNNER_TEMP/emulator.pid" ]; then
               kill "$(cat "$RUNNER_TEMP/emulator.pid")" 2>/dev/null || true
+              # Wait (bounded) for actual exit: recreating the AVD
+              # --force under a still-dying emulator can fail on
+              # its lock files and turn a boot retry into noise.
+              for _ in $(seq 1 20); do
+                kill -0 "$(cat "$RUNNER_TEMP/emulator.pid")" 2>/dev/null || break
+                sleep 1
+              done
             fi
             timeout 30 "$SDK/platform-tools/adb" kill-server >/dev/null 2>&1 || true
           }
@@ -344,6 +351,65 @@ jobs:
             -Pandroid.testInstrumentationRunnerArguments.class=com.androidharness.app.EmulatorSmokeDeviceTest,com.androidharness.app.data.UntouchedChatPruneDeviceTest,com.androidharness.app.tools.FileSearchCompatibilityDeviceTest,com.androidharness.app.ui.chat.ChatHistoryPagingDeviceTest,com.androidharness.app.data.MemoryReliabilityDeviceTest,com.androidharness.app.data.SettingsBackupDeviceTest,com.androidharness.app.tools.ToolReliabilityDeviceTest,com.androidharness.app.tools.IntentHandlersDeviceTest \
             --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-smoke.log"
 
+      # Fail-capable zero-test gate. The summary counts in the
+      # capture step only print; a green connectedDebugAndroidTest
+      # that executed nothing (filter drift, every test
+      # assumption-skipped, a class silently dropped) must fail
+      # the job, not hide in a summary nobody diffs. Runs only
+      # when the test step succeeded (default if), so a real test
+      # failure keeps its own signal; capture/upload below are
+      # always() and still carry the evidence either way. The
+      # expected list must match the class filter above exactly
+      # (DeviceSmokeWorkflowTest pins the two lists equal), and
+      # each class needs at least one non-skipped testcase in
+      # the JUnit XML AGP writes under androidTest-results.
+      - name: Verify smoke tests actually executed
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import glob, sys
+          import xml.etree.ElementTree as ET
+          expected = [
+              "com.androidharness.app.EmulatorSmokeDeviceTest",
+              "com.androidharness.app.data.UntouchedChatPruneDeviceTest",
+              "com.androidharness.app.tools.FileSearchCompatibilityDeviceTest",
+              "com.androidharness.app.ui.chat.ChatHistoryPagingDeviceTest",
+              "com.androidharness.app.data.MemoryReliabilityDeviceTest",
+              "com.androidharness.app.data.SettingsBackupDeviceTest",
+              "com.androidharness.app.tools.ToolReliabilityDeviceTest",
+              "com.androidharness.app.tools.IntentHandlersDeviceTest",
+          ]
+          files = sorted(glob.glob(
+              "app/build/outputs/androidTest-results/**/*.xml",
+              recursive=True))
+          if not files:
+              print("::error::No androidTest result XML; zero smoke tests executed")
+              sys.exit(1)
+          executed = {name: 0 for name in expected}
+          failures = 0
+          for path in files:
+              for case in ET.parse(path).getroot().iter("testcase"):
+                  cls = case.get("classname", "")
+                  if case.find("failure") is not None or \
+                          case.find("error") is not None:
+                      failures += 1
+                  elif case.find("skipped") is None and cls in executed:
+                      executed[cls] += 1
+          for name in expected:
+              print(f"{name}: {executed[name]} executed")
+          missing = [n for n in expected if executed[n] == 0]
+          if missing:
+              print("::error::Smoke classes with zero executed tests: "
+                    + ", ".join(missing))
+              sys.exit(1)
+          if failures:
+              print(f"::error::{failures} smoke testcase failures/errors in XML")
+              sys.exit(1)
+          print(f"Smoke tests executed: {sum(executed.values())} "
+                f"across {len(expected)} classes")
+          PY
+
       # First-run failures are undiagnosable without these: the
       # emulator log, device logcat, and build log are captured on
       # every outcome (bounded, best-effort) and uploaded below.
@@ -387,7 +453,10 @@ jobs:
         timeout-minutes: 5
         uses: actions/upload-artifact@v7
         with:
-          name: device-smoke-report
+          # Bound to the dispatched commit, like the pins
+          # artifact: a downloaded report must not be mistaken
+          # for another run's evidence.
+          name: device-smoke-report-${{ github.sha }}
           path: |
             app/build/reports/androidTests/connected
             app/build/outputs/androidTest-results/connected

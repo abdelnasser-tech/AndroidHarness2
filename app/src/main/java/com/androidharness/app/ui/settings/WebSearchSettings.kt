@@ -91,19 +91,27 @@ private fun descriptionFor(id: String): Int = when (id) {
 }
 
 /** Where one provider stands, which decides its pill and whether search can use it. */
-private enum class Readiness { OFF, FREE, KEYS, SHARED, NEEDS_KEY }
+private enum class Readiness { OFF, FREE, KEYS, SHARED, KEYLESS_FALLBACK, NEEDS_KEY }
 
-private fun readiness(id: String, on: Boolean, pool: ProviderKeyPool?): Readiness {
+private fun readiness(id: String, on: Boolean, pool: ProviderKeyPool?, keylessOn: Boolean): Readiness {
     val info = SearchProviders.info(id)
     return when {
         !on -> Readiness.OFF
         info == null -> Readiness.FREE
         (pool?.keys?.count { it.enabled } ?: 0) > 0 -> Readiness.KEYS
         info.sharedKey != null -> Readiness.SHARED
+        // Tavily answers keyless while the public engines are on; calling
+        // that "Needs key" contradicted the working fallback (and trio slot).
+        info.keylessFallback && keylessOn -> Readiness.KEYLESS_FALLBACK
         else -> Readiness.NEEDS_KEY
     }
 }
 
+/**
+ * Counted in the overview card. KEYLESS_FALLBACK is left out on purpose:
+ * the public engines already count once, and the keyless mode is their
+ * fallback plus the trio slot, not a separate ready provider.
+ */
 private fun Readiness.usable() = this == Readiness.FREE || this == Readiness.KEYS || this == Readiness.SHARED
 
 /**
@@ -125,8 +133,13 @@ internal fun WebSearchSettingsSection(container: AppContainer) {
     // Set by the trio card's Add button so the LangSearch row opens straight
     // into its paste field; any manual row press clears it.
     var addLangSearch by rememberSaveable { mutableStateOf(false) }
-    val states = SearchProviders.ids.associateWith { readiness(it, it !in disabled, pools[it]) }
-    val trio = SearchTrio.status(disabled, pools.mapValues { (_, pool) -> pool.keys.count { it.enabled } })
+    val keylessOn = SearchProviders.KEYLESS !in disabled
+    val states = SearchProviders.ids.associateWith { readiness(it, it !in disabled, pools[it], keylessOn) }
+    val trio = SearchTrio.status(
+        disabled,
+        pools.mapValues { (_, pool) -> pool.keys.count { it.enabled } },
+        keylessEnabled = keylessOn,
+    )
     val context = LocalContext.current
 
     SearchOverviewCard(
@@ -253,7 +266,9 @@ private fun ProviderRow(
             SettingsMorphBadge(
                 seed = SearchProviders.ids.indexOf(id) * 3 + 1,
                 pressed = pressed || open,
-                tone = if (state.usable()) SettingsTone.PRIMARY else SettingsTone.NEUTRAL,
+                tone = if (state.usable() || state == Readiness.KEYLESS_FALLBACK) {
+                    SettingsTone.PRIMARY
+                } else SettingsTone.NEUTRAL,
                 modifier = Modifier.alpha(dim),
             ) { tint ->
                 if (info == null) Icon(Icons.Rounded.Public, null, Modifier.size(22.dp), tint = tint)
@@ -272,6 +287,8 @@ private fun ProviderRow(
                             Readiness.FREE -> SettingsStatusPill(stringResource(R.string.ws_status_free), ok = true)
                             Readiness.KEYS -> SettingsStatusPill(pluralStringResource(R.plurals.ws_row_keys, n, n), ok = true)
                             Readiness.SHARED -> SettingsStatusPill(stringResource(R.string.ws_status_shared_key), ok = true)
+                            Readiness.KEYLESS_FALLBACK ->
+                                SettingsStatusPill(stringResource(R.string.ws_trio_ready_keyless), ok = true)
                             Readiness.NEEDS_KEY -> SettingsStatusPill(stringResource(R.string.ws_status_no_key), ok = false)
                         }
                     }
@@ -340,6 +357,7 @@ private fun ProviderPanel(
                 enabled > 0 -> if (saved.rotate) pluralStringResource(R.plurals.ws_summary_keys, enabled, enabled)
                     else pluralStringResource(R.plurals.ws_summary_keys_ordered, enabled, enabled)
                 info.sharedKey != null -> stringResource(R.string.ws_panel_shared_key)
+                state == Readiness.KEYLESS_FALLBACK -> stringResource(R.string.ws_panel_keyless_fallback, name)
                 else -> stringResource(R.string.ws_panel_no_key, name)
             },
             style = MaterialTheme.typography.bodyMedium,
@@ -477,9 +495,11 @@ private fun pasteIssueMessage(context: android.content.Context, issue: SearchKey
 /**
  * The search trio at a glance: Tavily, LangSearch and Marginalia, the three
  * providers every full search asks (10 results each, same-call retry,
- * disclosed shortfall). LangSearch is the one with no keyless path, so while
- * it is missing the card carries the free-key route: one tap to its key
- * page, one tap into the paste field below.
+ * disclosed shortfall). Tavily can serve its slot keyless (free fallback,
+ * rate-limited) and says so on its pill; LangSearch is the one with no
+ * keyless path, so while it is missing the trio is incomplete — never
+ * claimed complete on a substitute — and the card carries the free-key
+ * route: one tap to its key page, one tap into the paste field below.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -506,6 +526,8 @@ private fun SearchTrioCard(
                             SettingsStatusPill(stringResource(R.string.ws_trio_ready), ok = true)
                         SearchTrio.SlotState.READY_SHARED ->
                             SettingsStatusPill(stringResource(R.string.ws_status_shared_key), ok = true)
+                        SearchTrio.SlotState.READY_KEYLESS ->
+                            SettingsStatusPill(stringResource(R.string.ws_trio_ready_keyless), ok = true)
                         SearchTrio.SlotState.NEEDS_KEY ->
                             SettingsStatusPill(stringResource(R.string.ws_status_no_key), ok = false)
                         SearchTrio.SlotState.OFF ->
@@ -514,11 +536,17 @@ private fun SearchTrioCard(
                 }
             }
             Text(
-                if (trio.complete) stringResource(R.string.ws_trio_complete)
-                else stringResource(
-                    R.string.ws_trio_incomplete,
-                    trio.missingIds.joinToString(", ") { SearchProviders.name(it) ?: it },
-                ),
+                when {
+                    trio.complete && trio.keylessIds.isNotEmpty() -> stringResource(
+                        R.string.ws_trio_complete_keyless,
+                        trio.keylessIds.joinToString(", ") { SearchProviders.name(it) ?: it },
+                    )
+                    trio.complete -> stringResource(R.string.ws_trio_complete)
+                    else -> stringResource(
+                        R.string.ws_trio_incomplete,
+                        trio.missingIds.joinToString(", ") { SearchProviders.name(it) ?: it },
+                    )
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

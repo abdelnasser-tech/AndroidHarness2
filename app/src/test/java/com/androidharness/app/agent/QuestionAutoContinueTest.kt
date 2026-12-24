@@ -1,5 +1,7 @@
 package com.androidharness.app.agent
 
+import com.androidharness.app.core.ChatMessage
+import com.androidharness.app.core.Role
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -8,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -257,5 +260,61 @@ class QuestionAutoContinueTest {
             request("What name?", emptyList(), recommended = emptyList())))
         assertFalse(QuestionAutoContinue.autoContinueAllowed(
             request("Which one?", listOf("A", "B"), recommended = emptyList())))
+    }
+
+    @Test fun promptLineStatesTheRiskClassifierRuleNotAnUnconditionalPromise() {
+        val line = QuestionAutoContinue.PROMPT_LINE
+        assertTrue(line.contains("only if safe/reversible"))
+        assertTrue(line.contains("may continue with the recommended option"))
+        assertTrue(line.contains("5 minutes"))
+        // The pre-r14 unconditional claim must not survive in any form.
+        assertFalse(line.contains("the app continues with"))
+        // Every never-category the line names is one the classifier
+        // actually blocks, and a safe/reversible question may continue.
+        val blocked = listOf(
+            "destructive" to request("Delete all backups?", listOf("Yes", "No")),
+            "privileged" to request("Run it with sudo?", listOf("Yes", "No")),
+            "permission/credential" to
+                request("Grant accessibility permission?", listOf("Allow", "Deny")),
+            "purchase" to request("Buy the plan?", listOf("Buy now", "Later")),
+            "policy-blocked" to request(
+                "The request got a 403 user_blocked. Resubmit it unchanged?",
+                listOf("Resubmit", "Stop")),
+            "publish/external" to request("Publish the post?", listOf("Publish", "Keep draft")),
+        )
+        for ((word, case) in blocked) {
+            assertTrue(word, line.contains(word))
+            assertFalse(case.question, QuestionAutoContinue.autoContinueAllowed(case))
+        }
+        // Credential sharing is the other half of permission/credential.
+        assertFalse(QuestionAutoContinue.autoContinueAllowed(
+            request("Share the API key with the plugin?", listOf("Share it", "No"))))
+        assertTrue(QuestionAutoContinue.autoContinueAllowed(
+            request("Which database library?", listOf("Room", "SQLDelight"))))
+    }
+
+    @Test fun existingChatsAdoptTheNewLineAppendOnlyAndSettingOffIsByteNeutral() {
+        // The line rides the identity stable section: a chat committed
+        // under the old wording adopts the new one as exactly one
+        // superseding append at the end of history, then never again,
+        // so no earlier cached byte is rewritten.
+        val oldLine = "Questions auto-continue: if nobody answers ask_user within " +
+            "5 minutes the app continues with the recommended option."
+        val oldIdentity = "model line\n\n" + oldLine + "\n"
+        val newIdentity = "model line\n\n" + QuestionAutoContinue.PROMPT_LINE + "\n"
+        val history = mutableListOf(ChatMessage(Role.USER, "hi"))
+        history += HarnessContext.appendIfChanged(history, "identity", oldIdentity)!!
+        history += ChatMessage(Role.ASSISTANT, "hello")
+        val adopted = HarnessContext.appendIfChanged(history, "identity", newIdentity)
+        assertNotNull(adopted)
+        assertTrue(adopted!!.text.contains(QuestionAutoContinue.PROMPT_LINE))
+        assertTrue(adopted.text.contains("newer one wins"))
+        history += adopted
+        assertNull(HarnessContext.appendIfChanged(history, "identity", newIdentity))
+        // Setting off: the line is absent before and after, so the
+        // identity bytes are unchanged and adoption appends nothing.
+        val offHistory = mutableListOf<ChatMessage>()
+        offHistory += HarnessContext.appendIfChanged(offHistory, "identity", "model line\n")!!
+        assertNull(HarnessContext.appendIfChanged(offHistory, "identity", "model line\n"))
     }
 }

@@ -87,6 +87,9 @@ internal fun sshJobListScript(
     retainedExited: Int = SSH_JOBS_RETAINED_EXITED,
     exitedRetentionMinutes: Int = SSH_JOB_EXITED_RETENTION_MINUTES,
     deadGraceMinutes: Int = SSH_JOB_DEAD_GRACE_MINUTES,
+    // Mirrors BG_WAIT_STALL_SECONDS in BgShell.kt (no import: tools
+    // already depends on this package). Parameterized for tests.
+    stallSeconds: Int = 45,
 ): String {
     // One remote channel: optionally wait for the exit file, then prune,
     // rotate finished logs, and list newest first sharing one aggregate
@@ -98,17 +101,39 @@ internal fun sshJobListScript(
     else ""
     val wait = if (waitSeconds > 0) {
         val target = if (id != null) ".harness/ssh-jobs/$id/exit" else null
-        if (target != null)
+        // Log-growth heartbeat on the same 2s tick, mirroring local
+        // bg_list: any byte-count change (growth or rotation shrink)
+        // is activity; a full stall window with no change returns
+        // early instead of burning the rest of the wait.
+        val logGlob = if (id != null) ".harness/ssh-jobs/$id/output.log"
+            else ".harness/ssh-jobs/[0-9]*/output.log"
+        val sample = "_now_bytes=\$(_hbg_bytes); " +
+            "if [ \"\$_now_bytes\" != \"\$_last_bytes\" ]; then _last_bytes=\$_now_bytes; _silent=0; " +
+            "else _silent=\$((_silent+2)); fi; " +
+            if (waitSeconds > stallSeconds)
+                "if [ \$_silent -ge $stallSeconds ]; then _stalled=1; break; fi; "
+            else ""
+        val prefix = "_hbg_bytes() { _t=0; for _f in $logGlob; do [ -f \"\$_f\" ] || continue; " +
+            "_s=\$(wc -c < \"\$_f\" 2>/dev/null | tr -d ' '); " +
+            "case \"\$_s\" in ''|*[!0-9]*) _s=0;; esac; _t=\$((_t+_s)); done; echo \$_t; }; " +
+            "n=0; _silent=0; _stalled=0; _start_bytes=\$(_hbg_bytes); _last_bytes=\$_start_bytes; "
+        val suffix = "_now_bytes=\$(_hbg_bytes); " +
+            "printf '[waited %ss; log bytes %s -> %s' \"\$n\" \"\$_start_bytes\" \"\$_now_bytes\"; " +
+            "if [ \$_stalled -eq 1 ]; then " +
+            "echo \"; no log growth for \${_silent}s — if still running below, possible stall or silent phase; inspect the log tail before waiting again (30-60s)]\"; " +
+            "else echo ']'; fi; "
+        val loop = if (target != null)
             // A fresh daemon marker means the launcher exited but a
             // daemonized child still runs: keep waiting on it.
-            "n=0; while [ \$n -lt $waitSeconds ]; do " +
+            "while [ \$n -lt $waitSeconds ]; do " +
                 "if [ -f ${sshQuote(target)} ] && [ -z \"\$(find ${sshQuote(".harness/ssh-jobs/$id/output.log.daemon")} -mmin -2 2>/dev/null)\" ]; then break; fi; " +
-                "sleep 2; n=\$((n+2)); done; "
+                "sleep 2; n=\$((n+2)); " + sample + "done; "
         else
-            "n=0; while [ \$n -lt $waitSeconds ]; do r=0; for d in .harness/ssh-jobs/[0-9]*; do [ -d \"\$d\" ] || continue; " +
+            "while [ \$n -lt $waitSeconds ]; do r=0; for d in .harness/ssh-jobs/[0-9]*; do [ -d \"\$d\" ] || continue; " +
                 "if [ -n \"\$(find \"\$d/output.log.daemon\" -mmin -2 2>/dev/null)\" ]; then r=1; " +
                 "elif [ ! -f \"\$d/exit\" ] && [ -f \"\$d/pid\" ] && kill -0 \"\$(cat \"\$d/pid\" 2>/dev/null)\" 2>/dev/null; then r=1; fi; done; " +
-                "[ \$r -eq 0 ] && break; sleep 2; n=\$((n+2)); done; "
+                "[ \$r -eq 0 ] && break; sleep 2; n=\$((n+2)); " + sample + "done; "
+        prefix + loop + suffix
     } else ""
     val only = id?.toString() ?: ""
     val tailSegment = if (logTailChars > 0)

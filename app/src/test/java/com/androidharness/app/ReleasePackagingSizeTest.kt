@@ -19,7 +19,19 @@ import org.junit.Test
  * is recorded beside the flag in build.gradle.kts.
  */
 class ReleasePackagingSizeTest {
-    private val buildFile = File("build.gradle.kts").readText()
+    // Comment lines stripped before pinning: a comment naming a
+    // forbidden flag/block must not trip a pin, and a comment
+    // naming a required one must not satisfy it.
+    private fun codeOnly(path: String): String =
+        File(path).readLines()
+            .filterNot {
+                val line = it.trimStart()
+                line.startsWith("#") || line.startsWith("//") ||
+                    line.startsWith("<!--")
+            }
+            .joinToString("\n")
+
+    private val buildFile = codeOnly("build.gradle.kts")
 
     @Test
     fun nativeLibrariesCompressInApk() {
@@ -51,14 +63,14 @@ class ReleasePackagingSizeTest {
         // useLegacyPackaging=true makes AGP emit extractNativeLibs=true
         // in the merged manifest; a source-manifest false would fight
         // it and break loadLibrary on the compressed libraries.
-        val manifest = File("src/main/AndroidManifest.xml").readText()
+        val manifest = codeOnly("src/main/AndroidManifest.xml")
         assertFalse(manifest.contains("extractNativeLibs=\"false\""))
         // Single-ABI APK: no ABI splits block may reappear beside the
         // abiFilters pin above.
         assertFalse(buildFile.contains("splits {"))
         // The Play dynamic feature carries only the Vulkan backend and
         // must stay arm64-v8a like the base APK.
-        val localGpu = File("../local_gpu/build.gradle.kts").readText()
+        val localGpu = codeOnly("../local_gpu/build.gradle.kts")
         assertTrue(localGpu.contains("abiFilters += listOf(\"arm64-v8a\")"))
     }
 
@@ -83,7 +95,7 @@ class ReleasePackagingSizeTest {
     fun sixteenKbPageAlignmentPinnedInSourceAndCi() {
         // Own CMake targets link 16 KB aligned, and the flexible-page
         // flag covers the FetchContent ggml/llama targets.
-        val cmake = File("src/main/cpp/CMakeLists.txt").readText()
+        val cmake = codeOnly("src/main/cpp/CMakeLists.txt")
         for (target in listOf(
             "harness_device", "harness_pty", "harness_adb",
             "harness_local", "harness_gpu_unavailable", "ggml-vulkan",
@@ -101,7 +113,7 @@ class ReleasePackagingSizeTest {
         // Dependency AAR libraries are invisible to source pins, so the
         // signed-APK identity gate checks PT_LOAD alignment and that
         // legacy packaging actually deflated the .so entries.
-        val workflow = File("../.github/workflows/androidharness2-build.yml").readText()
+        val workflow = codeOnly("../.github/workflows/androidharness2-build.yml")
         assertTrue(workflow.contains("PT_LOAD p_align"))
         assertTrue(workflow.contains("min(aligns) < 16384"))
         assertTrue(workflow.contains("jniLibs.useLegacyPackaging regressed"))

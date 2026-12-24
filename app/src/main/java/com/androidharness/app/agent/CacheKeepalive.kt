@@ -427,10 +427,16 @@ internal object CacheKeepalivePolicy {
     /**
      * First ping of an idle period. Without evidence it lands at
      * the starting interval; with fresh proof retention held at
-     * least 45m (and no ceiling at or below that proof), the
+     * least 30m (and no ceiling at or below that proof), the
      * first ping waits the proven gap — pinging at 25m to guard
      * a gap retention demonstrably survives is the double-pay
-     * this removes. A user base at or above 30m is kept exactly.
+     * this removes: a return inside the proven gap is warm
+     * whether or not the early ping fired, so the early ping
+     * only shifts every later ping earlier and shortens the
+     * coverage the same budget buys (proven 30m: last of 16
+     * pings at 475m from a 25m first ping, 480m from a 30m one;
+     * proven 37m from a Doze-delayed gap likewise waits 37m).
+     * A user base at or above 30m is kept exactly.
      */
     fun adaptiveFirstIntervalMinutes(
         baseIntervalMinutes: Int,
@@ -442,7 +448,7 @@ internal object CacheKeepalivePolicy {
         val current = evidence.fresh(now)
         val proven = minOf(current.provenSurvivalMinutes, PROBE_CAP_MINUTES)
         val ceilingBlocks = current.evictionCeilingMinutes in 1..proven
-        return if (proven >= 45 && !ceilingBlocks) {
+        return if (proven >= BACKOFF_CAP_MINUTES && !ceilingBlocks) {
             minOf(proven, evidenceCapMinutes(current, now))
         } else START_INTERVAL_MINUTES
     }
@@ -476,13 +482,109 @@ internal object CacheKeepalivePolicy {
      * wall only needs to not cut it short. The old 75 percent
      * needed a >75 percent chance of returning warm to break
      * even; 50 percent needs >50 percent within the covered
-     * window. Tail risk is accepted on
+     * window. Where proven spacing is 45m or less that window
+     * ends before an overnight return (16 pings at 45m end at
+     * 720m), so a gated extension tranche raises the fraction
+     * to 60 percent late in a full-hit idle period; see
+     * [OVERNIGHT_BUDGET_FRACTION] for the marginal math and why
+     * 30m/25m spacing is still not bought all the way overnight.
+     * Tail risk is accepted on
      * purpose: an eviction mid-streak can still total ~1.5x the
      * cold-miss extra, but bounding that worst case collapsed
      * coverage to one ping and lost more in expectation.
      */
+    /** Base budget fraction of the cold-miss saving. See below. */
+    const val BASE_BUDGET_FRACTION = 0.50
+    /**
+     * Overnight extension tranche: fraction cap once the gates in
+     * [budgetFraction] all hold. Incremental spend over the base
+     * budget is at most 10 percent of one cold-miss saving (at
+     * most 4 extra full-hit pings: 16 -> 20, total spend at most
+     * 58.8 percent of the saving once output is reserved), and
+     * it is only spent ping by ping while idle persists, so a
+     * return early in the tranche spends less. Marginally, the
+     * tranche pays in expectation when the chance of returning
+     * warm inside the extended window, given the chat already
+     * stayed idle and full-hit into it, exceeds the incremental
+     * fraction actually spent (at most ~11.8 percent), not the
+     * 60 percent total: the base spend is already sunk at that
+     * decision point. The absolute [MAX_TOTAL_COST_USD] cap and
+     * the global cap still bind on top, so for very large
+     * prefixes where the absolute cap binds first there is no
+     * extension at all.
+     */
+    const val OVERNIGHT_BUDGET_FRACTION = 0.60
+    /** Idle minutes before the extension can unlock (7h). */
+    const val OVERNIGHT_MIN_IDLE_MINUTES = 420
+    /**
+     * Extension only where spacing is this short or less: at
+     * 60m+ spacing the base 16-ping budget already covers 16h+,
+     * so there is no overnight shortfall to buy. At 45m the
+     * extension moves last-ping coverage 720m -> 900m (warm
+     * return window to 945m, covering the 848m device return);
+     * at 30m, 480m -> 600m (window to 630m). Covering 848m at
+     * 30m spacing would need 28 pings (82 percent of the
+     * saving) and at 25m 33 pings (97 percent): that loses in
+     * expectation unless return is near-certain, so short
+     * proven spacing still binds before a full overnight by
+     * design, just later and with bounded incremental spend.
+     */
+    const val OVERNIGHT_MAX_SPACING_MINUTES = 45
+    /**
+     * Consecutive full hits required to unlock: a partial-hit
+     * reset (95-99.5 percent, possible active trimming) must
+     * rebuild proof the prefix is comfortably warm before any
+     * extra spend. An eviction (<95 percent) still stops the
+     * idle period outright; the extension never overrides it.
+     */
+    const val OVERNIGHT_MIN_FULL_HIT_STREAK = 8
+
+    /**
+     * Budget fraction for the next ping decision. The extension
+     * is a function of state already observed (idle elapsed,
+     * current spacing, full-hit streak), never of a forecast:
+     * it cannot unlock early in an idle period, at wide
+     * spacing, or after a partial hit, and unknown spacing
+     * (0, e.g. a legacy record) never unlocks it.
+     */
+    fun budgetFraction(
+        idleMinutes: Int,
+        spacingMinutes: Int,
+        fullHitStreak: Int,
+    ): Double = if (
+        idleMinutes >= OVERNIGHT_MIN_IDLE_MINUTES &&
+        spacingMinutes in 1..OVERNIGHT_MAX_SPACING_MINUTES &&
+        fullHitStreak >= OVERNIGHT_MIN_FULL_HIT_STREAK
+    ) OVERNIGHT_BUDGET_FRACTION else BASE_BUDGET_FRACTION
+
     fun maxTotalCostUsd(economics: Economics): Double =
-        minOf(MAX_TOTAL_COST_USD, economics.coldMissExtraUsd * 0.50)
+        minOf(MAX_TOTAL_COST_USD, economics.coldMissExtraUsd * BASE_BUDGET_FRACTION)
+
+    /** Budget at a ping decision point, extension gates applied. */
+    fun maxTotalCostUsd(
+        economics: Economics,
+        idleMinutes: Int,
+        spacingMinutes: Int,
+        fullHitStreak: Int,
+    ): Double = minOf(
+        MAX_TOTAL_COST_USD,
+        economics.coldMissExtraUsd *
+            budgetFraction(idleMinutes, spacingMinutes, fullHitStreak),
+    )
+
+    /**
+     * Idle minutes until the [pings]-th ping lands at fixed
+     * spacing (evidence-capped or user-chosen), first ping at
+     * [firstIntervalMinutes]. Fixture arithmetic for the
+     * spacing/budget table, not a runtime gate.
+     */
+    fun fixedSpacingCoverageMinutes(
+        firstIntervalMinutes: Int,
+        spacingMinutes: Int,
+        pings: Int,
+    ): Int = if (pings <= 0) 0 else
+        firstIntervalMinutes.coerceAtLeast(0) +
+            (pings - 1) * spacingMinutes.coerceAtLeast(0)
 
     /**
      * What the next ping must reserve against the budget: the cached
@@ -680,7 +782,11 @@ internal fun keepaliveShouldRearmTransient(
     return CacheKeepalivePolicy.shouldContinueReason(
         record.pingsSent, maxPings, startedAt, now, record.totalCostUsd,
         CacheKeepalivePolicy.nextPingReserveUsd(economics, record.lastCostUsd),
-        CacheKeepalivePolicy.maxTotalCostUsd(economics),
+        CacheKeepalivePolicy.maxTotalCostUsd(
+            economics,
+            ((now - startedAt) / 60_000L).toInt(),
+            record.currentIntervalMinutes,
+            record.consecutiveFullHits),
     ) == null
 }
 
@@ -2424,7 +2530,11 @@ class CacheKeepaliveManager(
             System.currentTimeMillis(),
             status.totalCostUsd,
             CacheKeepalivePolicy.nextPingReserveUsd(economics, status.lastCostUsd),
-            CacheKeepalivePolicy.maxTotalCostUsd(economics),
+            CacheKeepalivePolicy.maxTotalCostUsd(
+                economics,
+                ((System.currentTimeMillis() - startedAt) / 60_000L).toInt(),
+                record.currentIntervalMinutes,
+                record.consecutiveFullHits),
         )?.let { return stop(it, sessionId, record.generation) }
         val globalEntries = loadGlobalSpend()
         val globalSpent = keepaliveGlobalSpendUsd(
@@ -2562,7 +2672,11 @@ class CacheKeepaliveManager(
                     status.totalCostUsd,
                     CacheKeepalivePolicy.nextPingReserveUsd(
                         economics, status.lastCostUsd),
-                    CacheKeepalivePolicy.maxTotalCostUsd(economics))) {
+                    CacheKeepalivePolicy.maxTotalCostUsd(
+                        economics,
+                        ((System.currentTimeMillis() - startedAt) / 60_000L).toInt(),
+                        record.currentIntervalMinutes,
+                        record.consecutiveFullHits))) {
                 break
             }
         }
@@ -2722,7 +2836,11 @@ class CacheKeepaliveManager(
                 System.currentTimeMillis(),
                 totalCostUsd,
                 CacheKeepalivePolicy.nextPingReserveUsd(economics, cost),
-                CacheKeepalivePolicy.maxTotalCostUsd(economics),
+                CacheKeepalivePolicy.maxTotalCostUsd(
+                    economics,
+                    ((pingFinishedAt - startedAt) / 60_000L).toInt(),
+                    nextInterval,
+                    fullHitStreak),
             ) ?: if (keepaliveGlobalSpendUsd(
                     loadGlobalSpend(), System.currentTimeMillis()) +
                 CacheKeepalivePolicy.globalReserveUsd(
@@ -2784,6 +2902,9 @@ class CacheKeepaliveManager(
                 .takeIf { it > 0 } ?: record.appVersionCode,
         )
         updateRecord(record, onlyIfGeneration = true)
+        val effectiveBudgetUsd = CacheKeepalivePolicy.maxTotalCostUsd(
+            economics, ((pingFinishedAt - startedAt) / 60_000L).toInt(),
+            nextInterval, fullHitStreak)
         runCatching {
             android.util.Log.i(
                 "HarnessCache",
@@ -2791,7 +2912,7 @@ class CacheKeepaliveManager(
                     "ping=${updatedStatus.pingsSent} idleGapMin=$idleGapMinutes intervalMin=$nextInterval baseIntervalMin=$baseInterval fullHitStreak=$fullHitStreak " +
                     "input=${observed.inputTokens} cached=${observed.cachedInputTokens} " +
                     "ratio=${"%.1f".format(hit)}% costUsd=${"%.6f".format(cost)} totalCostUsd=${"%.6f".format(updatedStatus.totalCostUsd)} " +
-                    "budgetUsd=${"%.6f".format(CacheKeepalivePolicy.maxTotalCostUsd(economics))} keySlot=$keySlot " +
+                    "budgetUsd=${"%.6f".format(effectiveBudgetUsd)} keySlot=$keySlot " +
                     "retentionProvenMin=${evidence.provenSurvivalMinutes} " +
                     "retentionCeilingMin=${evidence.evictionCeilingMinutes} " +
                     keepaliveTelemetryRow(

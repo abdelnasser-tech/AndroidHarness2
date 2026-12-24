@@ -15,6 +15,7 @@
     <string name="ws_switch_description">"使用 %1$s 進行網路搜尋"</string>
     <string name="ws_panel_keyless">"無需設定。會同時嘗試 DuckDuckGo、Bing、Brave 和 Google。"</string>
     <string name="ws_panel_shared_key">"現在可使用繁忙的共用金鑰。使用自己的免費金鑰可避開速率限制。"</string>
+    <string name="ws_panel_keyless_fallback">"現在免金鑰即可運作：%1$s 透過免費免金鑰備援回應（有速率限制），包括其在搜尋三人組中的位置。加入金鑰可獲得更高額度與完整深度。"</string>
     <string name="ws_panel_no_key">"新增金鑰後，代理就能開始使用 %1$s。"</string>
     <string name="ws_panel_off">"已關閉。在你重新開啟前，代理不會使用 %1$s。"</string>
     <plurals name="ws_summary_keys">
@@ -50,8 +51,10 @@
     <string name="ws_desc_jina">"一次呼叫完成搜尋與閱讀網頁。每個新金鑰贈送 1,000 萬免費 token。"</string>
     <string name="ws_desc_firecrawl">"來自 Firecrawl 擷取平台的搜尋。贈送免費入門額度。"</string>
     <string name="ws_trio_label">"搜尋三人組"</string>
-    <string name="ws_trio_ready">"就緒"</string>
+    <string name="ws_trio_ready">"就緒 · 金鑰"</string>
+    <string name="ws_trio_ready_keyless">"就緒 · 免金鑰"</string>
     <string name="ws_trio_complete">"三者皆已就緒。完整搜尋會向每家索取 10 筆結果，某家失敗時改用另一家重試，並揭露任何不足。"</string>
+    <string name="ws_trio_complete_keyless">"三個位置皆可提供服務。%1$s 以免費免金鑰備援運作（有速率限制；儲存金鑰後將改用金鑰）。完整搜尋會向每家索取 10 筆結果，某家失敗時改用另一家重試，並揭露任何不足。"</string>
     <string name="ws_trio_incomplete">"仍缺少：%1$s。在三人組完整之前，該位置會改用其他供應商重試，不足之處會在結果中揭露。"</string>
     <string name="ws_trio_get_langsearch">"取得免費 LangSearch 金鑰"</string>
     <string name="ws_trio_add_langsearch">"新增 LangSearch 金鑰"</string>

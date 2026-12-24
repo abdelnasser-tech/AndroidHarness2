@@ -54,13 +54,17 @@ data class CacheDiagnostics(
          */
         val safetyHash: String = "",
         /**
-         * Hash of the JSON field-order shape actually sent: canonical
-         * top-level order for the fields present, nested object
-         * templates in construction order, and deep-sorted tool-schema
-         * key paths. Values never enter it. Empty only on legacy
-         * snapshots. Without this a serializer reorder changed every
-         * wire byte after the first moved field while identity read
-         * all-same.
+         * Hash of the wire's field-ORDER template: canonical
+         * top-level order and nested wrapper construction order for
+         * every field the builder can emit, tool schemas represented
+         * only by the deep-sort rule. Request shape (which optional
+         * fields are present, tool set, schema properties) never
+         * enters it; those diff under params/strip/tools/system.
+         * 24 hex chars; the pre-alignment 16-hex whole-shape format
+         * reads unknown against it, never a false change. Empty only
+         * on legacy snapshots. Without this a serializer reorder
+         * changed every wire byte after the first moved field while
+         * identity read all-same.
          */
         val fieldOrderHash: String = "",
         /**
