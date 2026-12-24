@@ -67,9 +67,12 @@ internal data class CacheUsageSummary(
     val partials: Int,
     val misses: Int,
     val unknown: Int,
+    val noSupport: Int = 0,
 ) {
     val rate: Double? get() = if (input > 0) cached * 100.0 / input else null
     val label: String get() = when {
+        noSupport > 0 && hits == 0 && partials == 0 && misses == 0 ->
+            "No cache support \u00b7 expected"
         rate == null -> "Cache unavailable"
         cached == 0L -> "Cache missed"
         isCacheHit(cached, input) -> "Cache hit · ${cachePercentage(cached, input)}%"
@@ -969,11 +972,25 @@ private fun foldExplainsHistory(component: String, components: List<String>): Bo
     }
 }
 
+/**
+ * Provider/model with no prompt-cache support: zero cached, no cache
+ * read/write price recorded, and not a Meta model (Meta stays strict).
+ * Expected cold, never a problem or a miss.
+ */
+internal fun hasNoCacheSupport(row: UsageEventEntity): Boolean =
+    row.cachedTokens <= 0 && row.cacheWriteTokens <= 0 &&
+        row.cacheReadPrice == null && row.cacheWritePrice == null &&
+        !row.model.startsWith("muse-", ignoreCase = true) &&
+        !row.providerName.contains("meta", ignoreCase = true) &&
+        (row.model.contains("nemotron", ignoreCase = true) ||
+            row.providerName.contains("nvidia", ignoreCase = true))
+
 internal fun cacheProblemKinds(
     row: UsageEventEntity,
     previousMainCached: Long? = null,
     previousMainInput: Long? = null,
 ): List<String> {
+    if (hasNoCacheSupport(row)) return emptyList()
     if (!validCacheUsage(row)) return listOf("unreported")
     val kinds = linkedSetOf<String>()
     val components = CacheDiagnostics.firstDiffComponents(row.firstDiff)
@@ -1467,14 +1484,17 @@ internal fun headlineCacheRows(rows: List<UsageEventEntity>): List<UsageEventEnt
 
 internal fun cacheUsageSummary(rows: List<UsageEventEntity>): CacheUsageSummary {
     val headline = headlineCacheRows(rows)
-    val known = headline.filter(::validCacheUsage)
+    val noSupport = headline.count(::hasNoCacheSupport)
+    val known = headline.filter { validCacheUsage(it) && !hasNoCacheSupport(it) }
     return CacheUsageSummary(
-        input = known.sumOf { it.inputTokens },
+        input = known.sumOf { it.inputTokens } +
+            headline.filter(::hasNoCacheSupport).sumOf { it.inputTokens },
         cached = known.sumOf { it.cachedTokens.coerceIn(0, it.inputTokens) },
         hits = known.count { isCacheHit(it.cachedTokens, it.inputTokens) },
         partials = known.count { isCachePartial(it.cachedTokens, it.inputTokens) },
         misses = known.count { it.cachedTokens <= 0 },
-        unknown = headline.size - known.size,
+        unknown = headline.size - known.size - noSupport,
+        noSupport = noSupport,
     )
 }
 

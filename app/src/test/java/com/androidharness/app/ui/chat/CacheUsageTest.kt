@@ -18,6 +18,20 @@ class CacheUsageTest {
         rows.forEach { assertNull(cacheReadCost(it, ModelsDev.CachePrices(2.0, 0.5, 2.5))) }
     }
 
+    @Test fun `nemotron no cache support is expected not a problem or miss`() {
+        val rows = listOf(row(252_000, 0, model = "nvidia/nemotron-3-ultra:free"))
+        val summary = cacheUsageSummary(rows)
+        assertEquals("No cache support \u00b7 expected", summary.label)
+        assertEquals(0, summary.misses)
+        assertEquals(1, summary.noSupport)
+        assertTrue(cacheProblemKinds(rows[0]).isEmpty())
+        assertNull(cacheProblemSummary(rows))
+        // Meta stays strict.
+        val meta = listOf(row(252_000, 0, model = "muse-ember-1.1"))
+        assertEquals(1, cacheUsageSummary(meta).misses)
+        assertTrue(cacheProblemKinds(meta[0]).isNotEmpty())
+    }
+
     @Test fun `near full and tiny cache hits are never rounded to complete hit or miss`() {
         assertEquals("Cache hit · 99.94%", cacheUsageSummary(listOf(row(125260, 125184))).label)
         assertEquals("Cache hit · 99.99%", cacheUsageSummary(listOf(row(1000000, 999999))).label)
