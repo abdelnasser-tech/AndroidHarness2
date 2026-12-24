@@ -265,6 +265,7 @@ class LocalizationResourcesTest {
         // every locale keeps the already-translated ones from regressing too.
         // voice/provider settings, and copy options). copy_format_markdown and
         // copy_format_xml stay identical: Markdown/XML are format proper names.
+        // and the strings.xml group below).
         val keys = listOf(
             "cache_keepalive_title", "cache_keepalive_on", "cache_keepalive_off",
             "cache_keepalive_interval", "cache_keepalive_max_pings", "cache_keepalive_status",
@@ -305,6 +306,36 @@ class LocalizationResourcesTest {
             "copy_all_assistant", "copy_thoughts_activity_tools", "copy_user_assistant", "copy_this_message",
             "copy_format_plain", "copy_nothing", "copy_char_count", "copy_share_file",
             "copy_too_large_shared_file", "copy_share_whole_turn",
+            // strings.xml group: backup, summary, mass transfer, worldbook editor,
+            // memory bulk actions, model auto-refresh (112 strings).
+            "daily_backup_desc", "daily_backup_notify_permission", "daily_backup_notify_desc", "chat_activity_label",
+            "chat_no_summary", "chat_no_summary_tokens", "chat_thoughts_not_returned", "chat_thoughts_not_returned_tokens",
+            "chat_thoughts_not_returned_responses", "chat_thoughts_not_returned_responses_tokens", "summary_settings_title", "summary_settings_enable",
+            "summary_settings_enable_desc", "summary_settings_token_threshold", "summary_settings_by_message_count", "summary_settings_message_count_threshold",
+            "summary_settings_message_count_invalid", "mass_transfer_title", "mass_export_all", "mass_export_selected",
+            "mass_import_file", "mass_import_paste", "mass_share", "mass_preview_title",
+            "mass_preview_counts", "mass_mode_merge", "mass_mode_replace", "mass_mode_skip",
+            "mass_apply", "mass_done", "mass_backup_note", "mass_exported",
+            "mass_paste_hint", "daily_backup_keep_error", "restore_everything_settings", "restore_everything_skills",
+            "restore_everything_worldbook", "restore_everything_plugins", "restore_everything_workspace_files", "restore_everything_includes_keys",
+            "restore_everything_mode_label", "restore_everything_merge", "restore_everything_replace", "meta_reasoning_summary_title",
+            "meta_reasoning_summary_desc", "meta_reasoning_summary_auto", "meta_reasoning_summary_concise", "meta_reasoning_summary_detailed",
+            "model_auto_refresh_title", "model_auto_refresh_on", "model_auto_refresh_off", "model_auto_refresh_every_hours",
+            "model_auto_refresh_all", "model_auto_refresh_now", "model_auto_refresh_last", "model_auto_refresh_failed",
+            "model_auto_refresh_never", "ui_model_new", "ui_model_unavailable", "worldbook_basic_info",
+            "worldbook_basic_info_desc", "worldbook_insert_template", "worldbook_insert_template_hint", "worldbook_character_card",
+            "worldbook_no_character_card", "worldbook_no_character_card_desc", "worldbook_character_card_hint", "worldbook_matching_enablement",
+            "worldbook_enable_entry", "worldbook_enable_entry_desc", "worldbook_always_active", "worldbook_always_active_desc",
+            "worldbook_regex", "worldbook_regex_desc", "worldbook_case_sensitive", "worldbook_case_sensitive_desc",
+            "worldbook_injection_strategy", "worldbook_injection_strategy_desc", "worldbook_priority", "worldbook_scan_depth",
+            "worldbook_scan_depth_hint", "worldbook_injection_target", "worldbook_target_system", "worldbook_target_user",
+            "worldbook_target_assistant", "worldbook_injection_target_hint", "worldbook_injection_position", "worldbook_position_prepend",
+            "worldbook_position_append", "worldbook_position_at_depth", "worldbook_injection_position_hint", "worldbook_insertion_depth",
+            "worldbook_insertion_depth_hint", "worldbook_disabled_entry", "memory_status_all", "memory_status_enabled",
+            "memory_status_disabled", "memory_disabled_badge", "memory_bulk_enable", "memory_bulk_disable",
+            "memory_move_scope", "memory_move_scope_title", "memory_move_scope_destination", "memory_move_scope_preview",
+            "memory_move_all_filtered", "memory_move_scope_done", "memory_move_scope_undo", "pm_update_failed_next",
+            "pm_update_next_attempt", "pm_revision", "pm_installed_on", "pm_update_pushed",
         )
         val locales = listOf(
             "values-ar", "values-b+fil", "values-b+zh+Hant", "values-bn", "values-de",
