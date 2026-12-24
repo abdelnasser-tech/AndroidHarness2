@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Daily-backup error banner keyed by versionCode (handoff guard G9, fixture T11)**: a stale EACCES banner from the previous build rode across an update and Backup now looked dead beside it. The banner is now stamped with the versionCode of the build that produced it (legacy unkeyed banners count as another build's), and on start a banner whose versionCode differs from the running build — upgrade or downgrade — clears before Settings renders: status text, repair flag, error class/phase, and failed/interrupted state drop, while failure history, the app-private safety copy, and a due retry are kept so the retry still runs and only re-banners if it fails again under the running build. Same-build process restart keeps the banner (keyed by versionCode, not by process), a success status is not an error banner and survives updates, and a dropped banner does not resurrect from its kept failure timestamp on later foreground migrations. Backup-now duplicate taps already named the live run and its start time; that half of G9 was already in place. Diagnostics now name the banner versionCode. No new or renamed settings; no prompt, tool, schema, or cache-prefix change.
+
 ## 4.1-79 (versionCode 119)
 
 ### Fixed
