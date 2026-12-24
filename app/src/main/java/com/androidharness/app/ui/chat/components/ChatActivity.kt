@@ -657,8 +657,10 @@ private fun ChatActivityRow(
             if (expandable) TextButton(onClick = {
                 pauseParent(); detailScroll?.pause()
                 val next = expansionStore.toggle(resolvedStateKey, autoExpand, expandable)
-                if (next.expanded) { userAwayInCard = false; userDragged = false; explicitFollow = true }
-                revealOnOpen = next.expanded
+                if (next.expanded && live && followLatest) { userAwayInCard = false; userDragged = false; explicitFollow = true }
+                // Preserve scroll anchor: opening searched-web results
+                // must not yank the transcript to the bottom.
+                revealOnOpen = false
             }, modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 4.dp)) { header() }
             else Box(Modifier.weight(1f).heightIn(min = 36.dp).padding(horizontal = 4.dp), contentAlignment = Alignment.CenterStart) { header() }
