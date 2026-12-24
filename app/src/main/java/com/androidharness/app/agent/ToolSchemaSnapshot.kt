@@ -909,9 +909,19 @@ class ToolSchemaSnapshotStore(
             val loaded = loadedRaw.toSet()
             var distinctCount = (attachedNames + knownNames).size
             for (schema in existing.attached + existing.knownDeferred) {
-                if (schema.name in attachedNames || schema.name in knownNames) continue
+                if (schema.name in attachedNames) continue
                 if (schema.name in candidateByName) continue
                 if (schema.name !in searchLoaded && schema.name !in loaded) continue
+                if (schema.name in knownNames) {
+                    // initial() stubs a gone loaded tool before this loop
+                    // runs; the surviving real schema (attached first)
+                    // replaces that generic stub in place.
+                    val idx = known.indexOfFirst { it.name == schema.name }
+                    if (idx >= 0 && known[idx] == stubSchema(schema.name)) {
+                        known[idx] = schema
+                    }
+                    continue
+                }
                 if (distinctCount >= maxTools) break
                 known += schema
                 knownNames += schema.name

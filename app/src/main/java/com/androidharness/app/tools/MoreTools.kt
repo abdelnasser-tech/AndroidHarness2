@@ -473,11 +473,23 @@ class WebFetchTool(
             return "No passages matched \"$terms\".\n" + renderPage(text, 0, maxChars, null)
         }
         val out = StringBuilder("[passages matching \"").append(terms).append("\"]\n")
+        // Silent slicing here was the phantom-missing trap: a passage
+        // cut at maxChars (or matching passages never shown) must say
+        // so loudly, like the standard paging path and shell output.
+        val totalMatching = scored.sumOf { it.second.length }
+        var shownMatching = 0
         for ((_, paragraph) in scored) {
             val room = maxChars - out.length
             if (room <= 0) break
-            out.append(paragraph.take(room)).append("\n\n")
+            val shown = paragraph.take(room)
+            shownMatching += shown.length
+            out.append(shown).append("\n\n")
             if (paragraph.length > room) break
+        }
+        if (shownMatching < totalMatching) {
+            out.append("[TRUNCATED: showing ").append(shownMatching).append(" of ")
+                .append(totalMatching).append(" matching chars — do not claim anything is absent ")
+                .append("from this output; use a larger max_chars or narrower find terms.]")
         }
         return out.toString().trimEnd()
     }
