@@ -25,7 +25,7 @@ import com.androidharness.app.llm.ModelPrices
  * re-warns on the resend. Cancelling records nothing; the next send
  * attempt warns again.
  */
-internal object TurnCostGuard {
+object TurnCostGuard {
     const val THRESHOLD_USD = 0.02
     const val LONG_IDLE_MINUTES = 180L
 
