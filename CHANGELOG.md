@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.1-79 (versionCode 119)
 
 ### Fixed
 - **Hash-format boundary no longer forfeits keepalive or invents a tools change across update**: device row 113->118 missed the whole 456,460-token prefix (0 cached, append(+3), tools changed at tools[0], toolSchemaPendingFold=9, keepalive prior stop exactPrefixUnavailableAfterProcessRestart(tools diverged), 187 idle minutes). The frozen attached tools never changed — pending-fold held the nine changed core schemas correctly — but 4.1-74 canonicalized the diagnostic tool/reasoning hashes to deep-sorted key order while snapshots and keepalive records written by 4.1-73 carry stored-order hashes of the same wire bytes (the wire itself deep-sorted since 4.1-28). Identity compared formats, read tools=changed, and the post-restart keepalive worker refused the exact prefix as diverged, so nothing pinged for 153 minutes and the prefix evicted. Snapshots now carry both hash formats (legacy hashes ride persisted column 13; older builds ignore them), identity/first-diff/keepalive matching accept either format as proof of same, and a real schema change still reads changed and names tools[0]. Tool-freeze diagnostics now name where the attached list came from (toolFreeze=disk/memory/rebuiltMissing/rebuiltCorrupt/rebuiltOversizedFile/rebuiltUnknownVersion/rebuiltEmpty/deferOff/fold, plus PersistFailed/PersistOversized/MemoryOnly suffixes) instead of leaving a rebuilt list indistinguishable from a frozen one. No new or renamed settings; no prompt, tool, schema, wire, or cache-prefix change.
