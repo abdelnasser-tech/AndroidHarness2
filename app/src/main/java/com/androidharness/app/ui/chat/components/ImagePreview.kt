@@ -207,7 +207,7 @@ private fun GalleryTile(
                 },
                 pressInteractions = press,
             )
-            .expressivePressFeedback(press)
+            .expressivePressFeedback(press, fixedEdgeInset = 1.25.dp)
             .indication(press, ripple(color = scheme.primary))
             .clickable(interactionSource = clickSource,
                 indication = null, onClick = { onOpen(index) }),

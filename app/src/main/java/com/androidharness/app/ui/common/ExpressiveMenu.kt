@@ -19,7 +19,12 @@ import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -88,10 +93,43 @@ internal fun ExpressiveDropdownMenuItem(
     )
 }
 
-/** Paint-only feedback keeps the hit target and neighboring rows stationary. */
+/**
+ * Press scale for one axis when the shrink should move each edge by a
+ * fixed inset instead of a fixed percentage: a 1.5% scale moves the
+ * edges of a 2000dp-tall bubble ~15dp (a visible jump) but a 40dp
+ * bubble's edges ~0.3dp (nothing). Fixed inset reads the same at any
+ * size; [minScale] caps the percentage on small surfaces so they do
+ * not over-shrink either.
+ */
+internal fun pressScaleForEdgeInset(sizePx: Int, insetPx: Float, minScale: Float = .99f): Float {
+    if (sizePx <= 0 || insetPx <= 0f) return 1f
+    return (1f - 2f * insetPx / sizePx).coerceIn(minScale, 1f)
+}
+
+/**
+ * Paint-only feedback keeps the hit target and neighboring rows stationary.
+ * Default is the expressive 1.5% shrink (menus, sidebar rows: small,
+ * uniform surfaces). Pass [fixedEdgeInset] for message bubbles and
+ * gallery tiles, whose heights vary by orders of magnitude: each edge
+ * then moves by that inset (capped at 1% per axis), so a long bubble
+ * and a short one shrink by the same subtle amount instead of the
+ * long one jumping.
+ */
 @Composable
-internal fun Modifier.expressivePressFeedback(interactions: MutableInteractionSource): Modifier {
+internal fun Modifier.expressivePressFeedback(
+    interactions: MutableInteractionSource,
+    fixedEdgeInset: Dp? = null,
+): Modifier {
     val pressed by interactions.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) .985f else 1f, expressiveSpatialSpec(), label = "pressScale")
-    return graphicsLayer { scaleX = scale; scaleY = scale }
+    val progress by animateFloatAsState(
+        if (pressed) 1f else 0f, expressiveSpatialSpec(), label = "pressScale",
+    )
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val insetPx = fixedEdgeInset?.let { with(LocalDensity.current) { it.toPx() } }
+    val targetX = if (insetPx == null) .985f else pressScaleForEdgeInset(size.width, insetPx)
+    val targetY = if (insetPx == null) .985f else pressScaleForEdgeInset(size.height, insetPx)
+    return onSizeChanged { size = it }.graphicsLayer {
+        scaleX = 1f - (1f - targetX) * progress
+        scaleY = 1f - (1f - targetY) * progress
+    }
 }

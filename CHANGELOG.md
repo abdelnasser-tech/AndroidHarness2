@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Press shrink consistent at any bubble size**: the expressive press feedback scaled by a fixed 1.5 percent, so holding a long message moved its edges ~15dp (a visible jump) while a short message barely moved. Message bubbles and sent-image gallery tiles now shrink by a fixed 1.25dp edge inset per axis, capped at 1 percent so small surfaces do not over-shrink, animated with the same spatial spec; the red tint is unchanged. Menus and sidebar rows keep the original percentage shrink. No new or renamed settings; no prompt, tool, schema, or cache-prefix change.
+
 ## 4.1-77 (versionCode 117)
 
 ### Fixed

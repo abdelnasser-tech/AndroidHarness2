@@ -2,7 +2,9 @@ package com.androidharness.app
 
 import java.io.File
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import com.androidharness.app.ui.common.pressScaleForEdgeInset
 import org.junit.Test
 
 /**
@@ -20,6 +22,24 @@ class ChatLongPressTest {
     @Test
     fun listIsNotDrawnBelowItsTouchBounds() {
         assertFalse(source("ui/chat/ChatScreen.kt").contains("glassViewportExtra"))
+    }
+
+    @Test
+    fun pressShrinkEdgeInsetIsSizeConsistent() {
+        // 1.25dp inset at density 3 = 3.75px per edge.
+        val inset = 3.75f
+        // Long bubble (2000dp tall): edges move the inset, not 1.5% (15dp).
+        val longY = pressScaleForEdgeInset(6000, inset)
+        assertEquals(1f - 2f * inset / 6000, longY, 0.00001f)
+        assertEquals(inset, (1f - longY) * 6000 / 2f, 0.001f)
+        // Typical bubble width (350dp): same inset per edge.
+        val width = pressScaleForEdgeInset(1050, inset)
+        assertEquals(inset, (1f - width) * 1050 / 2f, 0.001f)
+        // Short bubble (40dp tall): capped at 1% so it does not over-shrink.
+        assertEquals(.99f, pressScaleForEdgeInset(120, inset), 0.00001f)
+        // Degenerate sizes never shrink or NaN.
+        assertEquals(1f, pressScaleForEdgeInset(0, inset), 0f)
+        assertEquals(1f, pressScaleForEdgeInset(100, 0f), 0f)
     }
 
     @Test
@@ -45,7 +65,8 @@ class ChatLongPressTest {
         assertTrue(bubbles.contains("PressInteraction.Cancel(press)"))
         assertTrue(bubbles.contains(".indication(press, ripple(color = scheme.primary))"))
         assertTrue(bubbles.contains("indication = null, onClick = {})"))
-        assertTrue(gallery.contains(".expressivePressFeedback(press)"))
+        assertTrue(gallery.contains(".expressivePressFeedback(press, fixedEdgeInset = 1.25.dp)"))
+        assertTrue(bubbles.contains(".expressivePressFeedback(press, fixedEdgeInset = 1.25.dp)"))
         assertTrue(gallery.contains(".indication(press, ripple(color = scheme.primary))"))
         assertTrue(gallery.contains("indication = null, onClick = { onOpen(index) })"))
         val screen = source("ui/chat/ChatScreen.kt")
