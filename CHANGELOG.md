@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Worldbook auto-created groups get real names, not slugs**: an entry upserted into an unknown group auto-created that group named by its raw slug id ("study-guard-rules"), and an imported group with no name field kept its slug id as its name — the one creation path the 4.1-72 real-name work missed, since a slug passes the structural name checks. Auto groups now derive a real name from the slug ("Study Guard Rules", known acronyms kept: "ah2-mcp-cache" -> "AH2 MCP Cache"; a slug with nothing descriptive in it derives from the group description, then the generic fallback), marked with the same original/generated extra fields as a migration rename. Existing slug-named groups migrate on load, import merge, and import replace, deterministically and idempotently (slug variants that collide suffix: "Study Guard Rules 2"); a human rename is a real name and is never touched, and the original slug is preserved in `original_name`. Editor validation rejects a slug group name with the derived real name as the suggestion. A blank entry group id lands in Ungrouped instead of a nameless auto group. Only the injected group-path heading changes, adopting through the normal frozen-snapshot fold or a new chat, never by rewriting an existing chat prefix mid-run. No new or renamed settings; no prompt, tool, or schema change.
+
 ## 4.1-79 (versionCode 119)
 
 ### Fixed
