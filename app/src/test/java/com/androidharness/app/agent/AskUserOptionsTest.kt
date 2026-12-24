@@ -401,4 +401,45 @@ class AskUserOptionsTest {
             listOf(AskUserOption("Full fix"), AskUserOption("Backup only")),
             priorRejections = 1))
     }
+
+    @Test fun syntheticChecklistDumpDoesNotCardGenuineChoiceStillDoes() {
+        // Gemini line review (4.1-79): a trailing report checklist that
+        // merely contains a choose cue must not become a synthetic
+        // card skipping the report-dump check.
+        val checklist = "**Worldbook items in this turn**\n" +
+            "1. **Search optimization** - acknowledged. No new online search was needed " +
+            "for this step, because package installation was verified directly with the " +
+            "package manager, which is authoritative for installed packages, and the " +
+            "broader website searches were already done in prior turns.\n" +
+            "2. **Address every element** - acknowledged. This turn contained only " +
+            "worldbook entries, with no attachments and no new task beyond the " +
+            "verification reported in full above, and each entry is named here so " +
+            "that nothing is skipped or left silent.\n" +
+            "Reply with a number to select."
+        assertEquals(null, BoundedChoiceGuard.parse(checklist))
+        assertEquals(null, BoundedChoiceGuard.parseRelaxed(checklist))
+        // Genuine pinned device choice still cards.
+        assertTrue(BoundedChoiceGuard.parse(exactChoice) != null)
+    }
+
+    @Test fun syntheticCallEmitsVanillaStringOptions() {
+        val parsed = BoundedChoiceGuard.parse(exactChoice)!!
+        val call = BoundedChoiceGuard.syntheticCall(parsed, "ask-vanilla")
+        val args = Json.parseToJsonElement(call.argumentsJson) as kotlinx.serialization.json.JsonObject
+        val options = args["options"] as kotlinx.serialization.json.JsonArray
+        // Vanilla shape: every option a plain string, no rich objects
+        // teaching the model the legacy form in history.
+        assertTrue(options.all { it is kotlinx.serialization.json.JsonPrimitive && it.isString })
+        assertTrue(!call.argumentsJson.contains("\"label\""))
+        assertTrue(!call.argumentsJson.contains("\"description\""))
+        // Essential description folds into the string; recommended
+        // rides the vanilla top-level field.
+        assertTrue(call.argumentsJson.contains("codeberg.org"))
+        assertTrue(call.argumentsJson.contains(" — "))
+        assertEquals(
+            listOf("1"),
+            (args["recommended"] as kotlinx.serialization.json.JsonArray)
+                .map { (it as kotlinx.serialization.json.JsonPrimitive).content },
+        )
+    }
 }

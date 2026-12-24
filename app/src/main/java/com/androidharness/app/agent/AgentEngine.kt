@@ -3737,8 +3737,12 @@ class AgentEngine(
             }
             // Minimal report-dump check only (see AskUserOptions);
             // vanilla behavior otherwise. Synthetic BoundedChoiceGuard
-            // cards (ask-user-<turn>-<round>) stay exempt.
-            if (!call.id.startsWith("ask-user-")) {
+            // cards go through the same check: exempting them let a
+            // report checklist with a choose cue card as a synthetic
+            // ask_user, skipping the check entirely (Gemini line
+            // review, 4.1-79). Genuine synthetic choices ask something
+            // and pass unchanged.
+            run {
                 val dumpKey = "$sessionId/$turnId"
                 val rejection = askUserReportDumpRejection(
                     questionText, richOptions, askUserDumpRejections[dumpKey] ?: 0)

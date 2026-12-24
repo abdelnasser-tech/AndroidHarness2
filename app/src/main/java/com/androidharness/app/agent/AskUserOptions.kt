@@ -421,6 +421,13 @@ internal object BoundedChoiceGuard {
             replyFooter.containsMatchIn(sectionText)
         if (!relaxed && explained < 2 && optionChars < 120 && !explicitScope) return null
         if (!segment.numbered && !Regex("""(?i)reply with|choose|pick|select""").containsMatchIn(sectionText)) return null
+        // A report checklist that merely contains a choose cue ("reply
+        // with", "select", ...) is still a report, not a choice: the
+        // same minimal dump check the model-called path uses applies
+        // here, so synthetic cards cannot bypass it (Gemini line
+        // review, 4.1-79). Genuine choices ask something and pass.
+        val effectiveQuestion = question.ifBlank { "Which option should I use?" }
+        if (askUserReportDumpRejection(effectiveQuestion, options) != null) return null
         val multi = Regex("""(?i)all that apply|multiple|select all""").containsMatchIn(sectionText)
         return Parsed(
             question.ifBlank { "Which option should I use?" }.take(600),
@@ -464,23 +471,22 @@ internal object BoundedChoiceGuard {
      * Synthetic ask_user call for a confident parse. The harness executes
      * it by name through the existing question UI; no attached schema is
      * required, so existing chats keep their frozen tool list exactly.
-     * Rich option objects preserve full descriptions even when the live
-     * schema in that chat is the old string-only form.
+     * Options are vanilla short strings, matching the restored vanilla
+     * schema: emitting legacy rich {label, description, recommended}
+     * objects here kept rich-object calls in conversation history,
+     * teaching the model to keep generating them (Gemini line review,
+     * 4.1-79). A description that carries essential info folds into
+     * the string as "label — description"; the recommended marking
+     * rides the vanilla top-level recommended field below.
      */
     fun syntheticCall(parsed: Parsed, id: String): com.androidharness.app.core.ToolCallData {
         val args = kotlinx.serialization.json.buildJsonObject {
             put("question", kotlinx.serialization.json.JsonPrimitive(parsed.question))
             put("options", kotlinx.serialization.json.buildJsonArray {
                 parsed.options.forEach { option ->
-                    add(kotlinx.serialization.json.buildJsonObject {
-                        put("label", kotlinx.serialization.json.JsonPrimitive(option.label))
-                        option.description?.let {
-                            put("description", kotlinx.serialization.json.JsonPrimitive(it))
-                        }
-                        if (option.recommended) {
-                            put("recommended", kotlinx.serialization.json.JsonPrimitive(true))
-                        }
-                    })
+                    val text = option.description?.takeIf { it.isNotBlank() }
+                        ?.let { "${option.label} — $it" } ?: option.label
+                    add(kotlinx.serialization.json.JsonPrimitive(text))
                 }
             })
             if (parsed.multiSelect) {
@@ -500,7 +506,7 @@ internal object BoundedChoiceGuard {
     /** Tail instruction for the one uncertain-case reprompt; append-only. */
     fun reprompt(parsed: Parsed): String = buildString {
         append("\n\nYour previous draft presented bounded choices as a text list. Do not send that list. ")
-        append("Call ask_user now with this question and these exact options, preserving descriptions and the recommended marker. ")
+        append("Call ask_user now with this question and these exact options as plain strings, preserving descriptions and the recommended marker. ")
         append("Question: ").append(parsed.question).append("\nOptions:")
         parsed.options.forEachIndexed { index, option ->
             append("\n").append(index + 1).append(". ").append(option.label)
