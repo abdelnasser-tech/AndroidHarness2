@@ -180,7 +180,8 @@ internal class AppPluginsTool(
             all.forEach { record ->
                 val tools = record.tools.joinToString { "${it.name} ${it.state}" }.takeIf { it.isNotEmpty() }?.let { " · tools: $it" }.orEmpty()
                 val here = when {
-                    record.scope != "global" && scope != null && record.scope != scope -> "other project"
+                    record.scope != "global" && scope == null -> "project-scoped, workspace unknown"
+                    record.scope != "global" && record.scope != scope -> "other project"
                     record.enabledIn(scope) -> "on here"
                     else -> "off here"
                 }

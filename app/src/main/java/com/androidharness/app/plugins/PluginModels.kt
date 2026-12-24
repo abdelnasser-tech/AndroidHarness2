@@ -154,27 +154,43 @@ object PluginIdentity {
      * apply here first (active ones named with their description so the
      * model can judge relevance without being told a name), then
      * disabled-here ones, then a count of plugins installed only for
-     * other projects, which must never read as usable here. A null
-     * [scope] (no workspace known) falls back to global state.
+     * other projects, which must never read as usable here.
+     *
+     * [chatSection] is the Chat section, which runs with no plugin
+     * configuration loaded: nothing is active there, whatever the
+     * workspace scope says, so no line may claim otherwise. A null
+     * [scope] (workspace unknown) only proves global plugins apply;
+     * project-scoped ones are counted, never named as active here.
+     * Output order follows [records] exactly, so the same state always
+     * renders byte-identical lines.
      */
-    fun envStatusLines(records: List<InstalledPlugin>, scope: String?): List<String> {
+    fun envStatusLines(
+        records: List<InstalledPlugin>,
+        scope: String?,
+        chatSection: Boolean = false,
+    ): List<String> {
         if (records.isEmpty()) return emptyList()
-        val applicable = records.filter { it.scope == "global" || scope == null || it.scope == scope }
-        val otherProjects = records.size - applicable.size
-        fun line(record: InstalledPlugin): String = buildString {
-            append(inventoryLabel(record, scope))
+        fun line(record: InstalledPlugin, labelScope: String?): String = buildString {
+            append(inventoryLabel(record, labelScope))
             if (record.scope != "global") append(" [").append(record.scopeLabel).append(']')
             record.description.replace(Regex("\\s+"), " ").trim().take(160)
                 .takeIf(String::isNotBlank)?.let { append(" — ").append(it) }
         }
+        if (chatSection) return listOf(
+            "not active in Chat (plugins apply in Code chats; do not use here): " +
+                records.joinToString("; ") { line(it, null) })
+        val applicable = records.filter { it.scope == "global" || it.scope == scope }
+        val otherProjects = records.size - applicable.size
         val active = applicable.filter { it.enabledIn(scope) }
         val inactive = applicable.filterNot { it.enabledIn(scope) }
         return buildList {
             if (active.isNotEmpty()) add("active here, use unprompted when relevant: " +
-                active.joinToString("; ") { line(it) })
+                active.joinToString("; ") { line(it, scope) })
             if (inactive.isNotEmpty()) add("installed but not active here, do not use: " +
-                inactive.joinToString("; ") { line(it) })
-            if (otherProjects > 0) add("$otherProjects installed only for other projects, not active here")
+                inactive.joinToString("; ") { line(it, scope) })
+            if (otherProjects > 0) add(if (scope == null)
+                "$otherProjects installed for specific projects; workspace unknown here, not active here"
+            else "$otherProjects installed only for other projects, not active here")
         }
     }
 

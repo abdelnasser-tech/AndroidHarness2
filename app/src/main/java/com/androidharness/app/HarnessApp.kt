@@ -648,6 +648,9 @@ class AppContainer(val appContext: Context) {
         val app = settings.settings.first()
         val statuses = mcp.statuses.value
         val pluginRecords = runCatching { pluginManager.store.list() }.getOrDefault(emptyList())
+        val chatSection = sessionId?.let { sessions.session(it) }
+            ?.let { com.androidharness.app.data.ConversationConfig.decode(it.conversationJson).isChat }
+            ?: false
         return com.androidharness.app.data.env.CapabilitySnapshot(
             accessMode = prefs.mode.label,
             rootReady = device.rootReady,
@@ -676,11 +679,15 @@ class AppContainer(val appContext: Context) {
             },
             // Scope-aware: active here vs disabled here vs other projects,
             // so env_status never presents a disabled or foreign plugin
-            // as usable in this workspace.
+            // as usable in this workspace. The Chat section loads no
+            // plugin configuration at all, so it must never read as
+            // active there even though a workspace scope exists.
             plugins = com.androidharness.app.plugins.PluginIdentity.envStatusLines(
                 pluginRecords,
                 workspace?.let { runCatching { pluginManager.workspaceScope(it) }.getOrNull() },
+                chatSection = chatSection,
             ),
+            chatSection = chatSection,
             jadxVersion = jadx.state.value.version,
             jadxEnabled = jadxMcpEnabled.get(),
             jadxRunning = jadx.state.value.running,
