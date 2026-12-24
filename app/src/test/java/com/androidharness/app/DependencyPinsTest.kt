@@ -161,7 +161,12 @@ class DependencyPinsTest {
         val androidTestStep = workflow.substringAfter(
             "Generate verification metadata (androidTest")
             .substringBefore("Generate verification metadata (play")
-        assertFalse(androidTestStep.contains("assembleUnsignedRelease"))
+        // Task invocation, not the bare word: the play step's
+        // leading comment (inside this slice) mentions
+        // assembleUnsignedRelease while explaining the signing gate.
+        assertFalse(
+            androidTestStep.contains(":app:assembleUnsignedRelease"),
+        )
         // Check step proves androidTest artifacts actually landed in
         // the metadata, and stale pre-androidTest artifacts are
         // called out as regenerate-don't-commit.
