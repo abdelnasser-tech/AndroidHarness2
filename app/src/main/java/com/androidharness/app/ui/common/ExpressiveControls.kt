@@ -64,6 +64,24 @@ internal fun composerHitOverflowDp(visualSizeDp: Int): Int =
     (composerHitSizeDp(visualSizeDp) - visualSizeDp) / 2
 
 /**
+ * Minimum height of the composer text field. The field's touch target is
+ * its own bounds, so unlike the actions it cannot overflow a smaller
+ * painted face: 48dp is the floor everywhere, and the roomy desktop
+ * layout (not the compact desktop-input one) keeps its taller 72dp.
+ */
+internal fun composerFieldMinHeightDp(desktopLarge: Boolean): Int =
+    if (desktopLarge) 72 else 48
+
+/**
+ * Layout width reserved for the expand control. Its 36dp face carries a
+ * centred 48dp hit box, so the slot itself must be 48dp wide: in the old
+ * 40dp slot the hit box overflowed 4dp into each neighbour and the
+ * improve/voice control beside it (a later sibling) won that strip,
+ * leaving expand only ~44dp of exclusive width.
+ */
+internal fun composerExpandSlotWidthDp(): Int = 48
+
+/**
  * Native press morphing inside the caller's existing bounds and touch target.
  *
  * With [visualSize] set, the painted face keeps that size and the layout

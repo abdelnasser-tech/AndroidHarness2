@@ -53,4 +53,18 @@
     <string name="ws_desc_langsearch">"API de busca na web grátis feita para apps de IA."</string>
     <string name="ws_desc_jina">"Busca e lê páginas em uma chamada. 10 M de tokens grátis por chave nova."</string>
     <string name="ws_desc_firecrawl">"Busca da plataforma de scraping Firecrawl. Crédito inicial grátis."</string>
+    <string name="ws_trio_label">"Trio de busca"</string>
+    <string name="ws_trio_ready">"Pronto"</string>
+    <string name="ws_trio_complete">"Os três estão prontos. Uma busca completa pede 10 resultados a cada um, tenta de novo um provedor que falhou em outro e declara qualquer falta."</string>
+    <string name="ws_trio_incomplete">"Ainda falta: %1$s. Até o trio estar completo, esse lugar é tentado de novo em outro provedor e a falta é declarada no resultado."</string>
+    <string name="ws_trio_get_langsearch">"Obter uma chave gratuita do LangSearch"</string>
+    <string name="ws_trio_add_langsearch">"Adicionar chave do LangSearch"</string>
+    <string name="ws_trio_turn_on_langsearch">"Ativar o LangSearch"</string>
+    <string name="ws_get_free_key">"Obter uma chave gratuita"</string>
+    <string name="ws_langsearch_steps">"O LangSearch não tem opção sem chave, mas a chave é gratuita: sem cartão, com uma cota diária. Abra a página de chaves, crie uma chave e cole aqui. Ela fica no armazenamento criptografado do app e só é enviada ao LangSearch."</string>
+    <string name="ws_key_paste_blank">"Cole uma chave primeiro."</string>
+    <string name="ws_key_paste_quotes">"Remova as aspas ao redor da chave e cole só a chave. Esta verificação acontece no seu aparelho e não usa cota."</string>
+    <string name="ws_key_paste_spaces">"O texto colado contém espaços ou quebras de linha. Cole só a chave. Esta verificação acontece no seu aparelho e não usa cota."</string>
+    <string name="ws_key_paste_url">"Isso parece um endereço web ou e-mail, não uma chave. Cole a chave da página de chaves do provedor. Esta verificação acontece no seu aparelho e não usa cota."</string>
+    <string name="ws_key_paste_short">"Isso parece curto demais para ser uma chave. Cole a chave inteira. Esta verificação acontece no seu aparelho e não usa cota."</string>
 </resources>

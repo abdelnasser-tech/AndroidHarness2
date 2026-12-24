@@ -129,24 +129,39 @@ internal object CanonicalRequestOrder {
         "tools", "messages", "input", "contents",
     )
 
+    // Every map rebuilt here is an explicit LinkedHashMap. The wire
+    // bytes are the map iteration order (JsonStreamingBody walks the
+    // tree), and the order-preserving behavior of stdlib helpers such
+    // as toMap()/associate()/mapValues() is an implementation detail
+    // (toMap even special-cases 0/1 entries) that a stdlib or
+    // serializer upgrade could change under an identical logical
+    // request, silently reordering the cached prefix across an app
+    // update. Explicit insertion order makes byte stability a
+    // property of this code, not of the library version.
+    private fun orderedObject(entries: Iterable<Pair<String, JsonElement>>): JsonObject {
+        val map = LinkedHashMap<String, JsonElement>()
+        for ((key, value) in entries) map[key] = value
+        return JsonObject(map)
+    }
+
     fun apply(body: JsonObject): JsonObject {
         val sortedTools = (body["tools"] as? JsonArray)?.let { tools ->
             JsonArray(tools.map { tool ->
                 val obj = tool as? JsonObject ?: return@map tool
-                JsonObject(obj.mapValues { (key, value) ->
-                    when {
+                orderedObject(obj.entries.map { (key, value) ->
+                    key to when {
                         key == "parameters" || key == "input_schema" || key == "parametersJsonSchema" ->
                             deepSort(value)
-                        key == "function" && value is JsonObject -> JsonObject(
-                            value.mapValues { (fnKey, fnValue) ->
-                                if (fnKey == "parameters") deepSort(fnValue) else fnValue
+                        key == "function" && value is JsonObject -> orderedObject(
+                            value.entries.map { (fnKey, fnValue) ->
+                                fnKey to if (fnKey == "parameters") deepSort(fnValue) else fnValue
                             },
                         )
                         key == "functionDeclarations" && value is JsonArray -> JsonArray(
                             value.map { decl ->
                                 val declObj = decl as? JsonObject ?: return@map decl
-                                JsonObject(declObj.mapValues { (declKey, declValue) ->
-                                    if (declKey == "parametersJsonSchema" || declKey == "parameters") {
+                                orderedObject(declObj.entries.map { (declKey, declValue) ->
+                                    declKey to if (declKey == "parametersJsonSchema" || declKey == "parameters") {
                                         deepSort(declValue)
                                     } else declValue
                                 })
@@ -162,7 +177,7 @@ internal object CanonicalRequestOrder {
         }
         val head = HEAD.mapNotNull { key -> entries.firstOrNull { it.first == key } }
         val tail = entries.filter { it.first !in HEAD }.sortedBy { it.first }
-        return JsonObject((head + tail).toMap())
+        return orderedObject(head + tail)
     }
 
     /** Top-level keys in canonical wire order: head list, then alphabetical. */
@@ -192,8 +207,8 @@ internal object CanonicalRequestOrder {
 
     /** Recursive key sort for schema objects; array order is preserved. */
     fun deepSort(element: JsonElement): JsonElement = when (element) {
-        is JsonObject -> JsonObject(
-            element.entries.sortedBy { it.key }.associate { it.key to deepSort(it.value) },
+        is JsonObject -> orderedObject(
+            element.entries.sortedBy { it.key }.map { it.key to deepSort(it.value) },
         )
         is JsonArray -> JsonArray(element.map(::deepSort))
         else -> element

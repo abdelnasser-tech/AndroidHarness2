@@ -186,6 +186,8 @@ import com.androidharness.app.ui.chat.GroqRecordState
 import com.androidharness.app.ui.theme.defaultEffectsSpec
 import com.androidharness.app.ui.theme.fastSpatialSpec
 import com.androidharness.app.ui.common.ExpressiveIconButton
+import com.androidharness.app.ui.common.composerExpandSlotWidthDp
+import com.androidharness.app.ui.common.composerFieldMinHeightDp
 import com.androidharness.app.ui.common.composerHitSizeDp
 import com.androidharness.app.ui.theme.expressiveEffectsSpec
 import com.androidharness.app.ui.theme.expressiveSpatialSpec
@@ -661,7 +663,7 @@ internal fun MessageComposer(
                             // BasicTextField owns scrolling, selection and IME composition.
                             Box(
                                 Modifier.fillMaxWidth()
-                                    .heightIn(min = if (desktop && !desktopInput) 72.dp else 44.dp)
+                                    .heightIn(min = composerFieldMinHeightDp(desktop && !desktopInput).dp)
                                     .padding(vertical = inputPadding),
                                 contentAlignment = Alignment.CenterStart,
                             ) {
@@ -846,6 +848,10 @@ internal fun MessageComposer(
             else -> voice()
         }
     }
+    // Every action slot is a full hit-size tile in both axes, so centred
+    // 48dp hit boxes tile edge to edge instead of overflowing into (and
+    // losing strips to) neighbouring controls or the field. Painted faces
+    // keep actionSize; only the reserved slot grows where it was smaller.
     val slotSize = actionSize.coerceAtLeast(48.dp)
     val voiceSlot = updateTransition(isGroqLocked || isGroqTranscribing, label = "voice slot")
     val voiceSlotWidth by voiceSlot.animateDp(
@@ -866,13 +872,13 @@ internal fun MessageComposer(
                 modifier = Modifier.fillMaxWidth().heightIn(min = if (isGroqActive) 64.dp else 0.dp).padding(horizontal = 4.dp,
                     vertical = if (isGroqActive || focused && !desktop && LocalHarnessGlass.current.mode == HarnessGlassMode.OFF) 8.dp else 4.dp),
             ) {
-                Box(Modifier.layoutId(ComposerSlot.LEADING).width(slotSize), contentAlignment = Alignment.Center) { leading() }
+                Box(Modifier.layoutId(ComposerSlot.LEADING).size(slotSize), contentAlignment = Alignment.Center) { leading() }
                 if (!chatOnly && !isGroqActive) permissionControl?.let { control ->
-                    Box(Modifier.layoutId(ComposerSlot.PERMISSION).width(48.dp), contentAlignment = Alignment.Center) { control() }
+                    Box(Modifier.layoutId(ComposerSlot.PERMISSION).size(48.dp, slotSize), contentAlignment = Alignment.Center) { control() }
                 }
                 Box(Modifier.layoutId(ComposerSlot.FIELD)) { field() }
                 if (!isGroqActive && showQueueSend) {
-                    Box(Modifier.layoutId(ComposerSlot.EXPAND).size(48.dp, actionSize), contentAlignment = Alignment.Center) {
+                    Box(Modifier.layoutId(ComposerSlot.EXPAND).size(48.dp, slotSize), contentAlignment = Alignment.Center) {
                         ExpressiveIconButton(preserveFill = true,
                             onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onStop() },
                             visualSize = 40.dp,
@@ -888,7 +894,7 @@ internal fun MessageComposer(
                         }
                     }
                 } else if (!isGroqActive) {
-                    Box(Modifier.layoutId(ComposerSlot.EXPAND).size(40.dp, actionSize), contentAlignment = Alignment.Center) {
+                    Box(Modifier.layoutId(ComposerSlot.EXPAND).size(composerExpandSlotWidthDp().dp, slotSize), contentAlignment = Alignment.Center) {
                         ExpressiveIconButton(
                             onClick = { editorExpanded = true },
                             glassDecoration = false,
@@ -907,7 +913,7 @@ internal fun MessageComposer(
                 }
                 if (onImprovePrompt != null && !isGroqActive && value.text.isNotBlank() && !busy &&
                     !value.text.trimStart().startsWith("/")) {
-                    Box(Modifier.layoutId(ComposerSlot.IMPROVE).size(48.dp, actionSize), contentAlignment = Alignment.Center) {
+                    Box(Modifier.layoutId(ComposerSlot.IMPROVE).size(48.dp, slotSize), contentAlignment = Alignment.Center) {
                         if (improveShown > 0f) ImprovePromptButton(
                             modifier = Modifier.graphicsLayer {
                                 alpha = improveShown.coerceIn(0f, 1f)
@@ -920,13 +926,13 @@ internal fun MessageComposer(
                     }
                 }
                 // The held mic retains its node and position until release or lock.
-                Box(Modifier.layoutId(ComposerSlot.VOICE).width(voiceSlotWidth.coerceAtLeast(0.dp)), contentAlignment = Alignment.Center) {
+                Box(Modifier.layoutId(ComposerSlot.VOICE).size(voiceSlotWidth.coerceAtLeast(0.dp), slotSize), contentAlignment = Alignment.Center) {
                     // Expose a touch target only after the slot has fully reopened.
                     if (!voiceSlot.currentState && !voiceSlot.targetState) {
                         if (showQueueSend && !isGroqActive && onAskAside != null) AskAsideButton(actionSize, onAskAside) else voice()
                     }
                 }
-                Box(Modifier.layoutId(ComposerSlot.SEND).width(slotSize), contentAlignment = Alignment.Center) {
+                Box(Modifier.layoutId(ComposerSlot.SEND).size(slotSize), contentAlignment = Alignment.Center) {
                     when {
                         isGroqLocked -> trailing()
                         isGroqActive -> Spacer(Modifier.size(actionSize))

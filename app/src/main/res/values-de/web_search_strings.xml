@@ -53,4 +53,18 @@
     <string name="ws_desc_langsearch">"Kostenlose Websuche-API für KI-Apps."</string>
     <string name="ws_desc_jina">"Sucht und liest Seiten in einem Aufruf. 10 Mio. Gratis-Token pro neuem Schlüssel."</string>
     <string name="ws_desc_firecrawl">"Suche von der Firecrawl-Scraping-Plattform. Kostenloses Startguthaben."</string>
+    <string name="ws_trio_label">"Such-Trio"</string>
+    <string name="ws_trio_ready">"Bereit"</string>
+    <string name="ws_trio_complete">"Alle drei sind bereit. Eine vollständige Suche fragt bei jedem 10 Ergebnisse an, wiederholt einen fehlgeschlagenen Anbieter bei einem anderen und weist auf jeden Mangel hin."</string>
+    <string name="ws_trio_incomplete">"Noch fehlend: %1$s. Bis das Trio vollständig ist, wird dieser Platz bei einem anderen Anbieter wiederholt und der Mangel im Ergebnis ausgewiesen."</string>
+    <string name="ws_trio_get_langsearch">"Kostenlosen LangSearch-Schlüssel holen"</string>
+    <string name="ws_trio_add_langsearch">"LangSearch-Schlüssel hinzufügen"</string>
+    <string name="ws_trio_turn_on_langsearch">"LangSearch einschalten"</string>
+    <string name="ws_get_free_key">"Kostenlosen Schlüssel holen"</string>
+    <string name="ws_langsearch_steps">"LangSearch hat keine schlüssellose Option, aber sein Schlüssel ist kostenlos: keine Karte nötig, mit täglichem Kontingent. Öffne die Schlüsselseite, erstelle einen Schlüssel und füge ihn hier ein. Er bleibt im verschlüsselten Speicher der App und wird nur an LangSearch gesendet."</string>
+    <string name="ws_key_paste_blank">"Füge zuerst einen Schlüssel ein."</string>
+    <string name="ws_key_paste_quotes">"Entferne die Anführungszeichen um den Schlüssel und füge nur den Schlüssel selbst ein. Diese Prüfung geschieht auf deinem Gerät und verbraucht kein Kontingent."</string>
+    <string name="ws_key_paste_spaces">"Das Eingefügte enthält Leerzeichen oder Zeilenumbrüche. Füge nur den Schlüssel selbst ein. Diese Prüfung geschieht auf deinem Gerät und verbraucht kein Kontingent."</string>
+    <string name="ws_key_paste_url">"Das sieht wie eine Webadresse oder E-Mail aus, nicht wie ein Schlüssel. Füge den Schlüssel von der Schlüsselseite des Anbieters ein. Diese Prüfung geschieht auf deinem Gerät und verbraucht kein Kontingent."</string>
+    <string name="ws_key_paste_short">"Das sieht zu kurz für einen Schlüssel aus. Füge den ganzen Schlüssel ein. Diese Prüfung geschieht auf deinem Gerät und verbraucht kein Kontingent."</string>
 </resources>

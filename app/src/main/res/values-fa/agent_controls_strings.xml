@@ -2,9 +2,10 @@
 <resources>
     <string name="question_recommended">پیشنهادشده</string>
     <string name="question_auto_continue">پاسخی نیست؟ تا %1$s با گزینه پیشنهادی ادامه می‌یابد.</string>
+    <string name="question_no_auto_continue">این به پاسخ شما نیاز دارد — خودش ادامه نمی‌دهد.</string>
     <string name="questions_group">پرسش‌ها</string>
     <string name="auto_continue_title">ادامه خودکار پرسش‌ها</string>
-    <string name="auto_continue_desc">وقتی فعال باشد، پرسش‌های عامل پس از ۵ دقیقه بی‌پاسخ به‌طور خودکار با گزینه پیشنهادی ادامه می‌یابند. وقتی غیرفعال باشد، پرسش‌های فعلی و آینده منتظر پاسخ شما می‌مانند.</string>
+    <string name="auto_continue_desc">وقتی فعال باشد، پرسش‌های عامل پس از ۵ دقیقه بی‌پاسخ به‌طور خودکار با گزینه پیشنهادی ادامه می‌یابند. وقتی غیرفعال باشد، پرسش‌های فعلی و آینده منتظر پاسخ شما می‌مانند. پرسش‌هایی که چیزی مخرب، دارای امتیاز، پولی یا برگشت‌ناپذیر را تأیید می‌کنند همیشه منتظر پاسخ شما می‌مانند.</string>
     <string name="auto_continue_search_desc">اجازه دادن به پرسش‌های بی‌پاسخ برای ادامه با گزینه پیشنهادی پس از ۵ دقیقه</string>
     <string name="show_todo_title">نمایش فهرست کارها</string>
     <string name="show_todo_desc">نمایش فهرست کارهای عامل بالای کادر پیام در Code. وقتی خاموش باشد، فهرست پنهان می‌ماند و عامل به همان شکل کار می‌کند.</string>

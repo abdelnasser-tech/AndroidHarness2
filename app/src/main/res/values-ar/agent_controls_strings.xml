@@ -2,9 +2,10 @@
 <resources>
     <string name="question_recommended">موصى به</string>
     <string name="question_auto_continue">لا إجابة؟ ستتابع بالخيار الموصى به خلال %1$s.</string>
+    <string name="question_no_auto_continue">هذا يحتاج إلى إجابتك — لن يتابع من تلقاء نفسه.</string>
     <string name="questions_group">الأسئلة</string>
     <string name="auto_continue_title">متابعة الأسئلة تلقائياً</string>
-    <string name="auto_continue_desc">عند التفعيل، تستمر أسئلة الوكيل تلقائياً بالخيار الموصى به بعد 5 دقائق دون إجابة. عند التعطيل، تنتظر الأسئلة الحالية والمستقبلية ردّك.</string>
+    <string name="auto_continue_desc">عند التفعيل، تستمر أسئلة الوكيل تلقائياً بالخيار الموصى به بعد 5 دقائق دون إجابة. عند التعطيل، تنتظر الأسئلة الحالية والمستقبلية ردّك. الأسئلة التي توافق على شيء مدمّر أو ذي امتيازات أو مدفوع أو لا رجعة فيه تنتظر إجابتك دائمًا.</string>
     <string name="auto_continue_search_desc">السماح لأسئلة الوكيل غير المجاب عنها بالمتابعة بالخيار الموصى به بعد 5 دقائق</string>
     <string name="show_todo_title">إظهار قائمة المهام</string>
     <string name="show_todo_desc">إظهار قائمة مهام الوكيل فوق مربع الرسالة في Code. عند الإيقاف، تبقى القائمة مخفية ويعمل الوكيل بالطريقة نفسها.</string>

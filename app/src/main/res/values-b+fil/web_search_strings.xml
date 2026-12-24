@@ -53,4 +53,18 @@
     <string name="ws_desc_langsearch">"Libreng web search API para sa mga AI app."</string>
     <string name="ws_desc_jina">"Naghahanap at nagbabasa ng pahina sa isang tawag. 10 milyong libreng token sa bawat bagong key."</string>
     <string name="ws_desc_firecrawl">"Paghahanap mula sa Firecrawl scraping platform. May libreng starter credit."</string>
+    <string name="ws_trio_label">"Trio ng paghahanap"</string>
+    <string name="ws_trio_ready">"Handa"</string>
+    <string name="ws_trio_complete">"Handa na ang tatlo. Ang buong paghahanap ay humihingi ng 10 resulta sa bawat isa, inuulit sa iba ang nabigong provider, at ipinapaalam ang anumang kulang."</string>
+    <string name="ws_trio_incomplete">"Kulang pa: %1$s. Hanggang makumpleto ang trio, inuulit ang slot na iyon sa ibang provider at ipinapaalam ang kulang sa resulta."</string>
+    <string name="ws_trio_get_langsearch">"Kumuha ng libreng LangSearch key"</string>
+    <string name="ws_trio_add_langsearch">"Magdagdag ng LangSearch key"</string>
+    <string name="ws_trio_turn_on_langsearch">"I-on ang LangSearch"</string>
+    <string name="ws_get_free_key">"Kumuha ng libreng key"</string>
+    <string name="ws_langsearch_steps">"Walang opsyong walang key ang LangSearch, pero libre ang key nito: walang card na kailangan, may pang-araw-araw na allowance. Buksan ang pahina ng key, gumawa ng key, pagkatapos ay i-paste dito. Nananatili ito sa naka-encrypt na storage ng app at sa LangSearch lang ipinapadala."</string>
+    <string name="ws_key_paste_blank">"Mag-paste muna ng key."</string>
+    <string name="ws_key_paste_quotes">"Alisin ang mga panipi sa paligid ng key at i-paste lang ang key mismo. Sa device mo ginagawa ang check na ito at walang quota na nagagamit."</string>
+    <string name="ws_key_paste_spaces">"May mga espasyo o line break ang na-paste. I-paste lang ang key mismo. Sa device mo ginagawa ang check na ito at walang quota na nagagamit."</string>
+    <string name="ws_key_paste_url">"Mukhang web address o email iyan, hindi key. I-paste ang key mula sa pahina ng key ng provider. Sa device mo ginagawa ang check na ito at walang quota na nagagamit."</string>
+    <string name="ws_key_paste_short">"Mukhang masyadong maikli iyan para maging key. I-paste ang buong key. Sa device mo ginagawa ang check na ito at walang quota na nagagamit."</string>
 </resources>

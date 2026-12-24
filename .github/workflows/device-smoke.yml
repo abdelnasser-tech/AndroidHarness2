@@ -96,7 +96,14 @@ jobs:
         timeout-minutes: 60
         run: |
           set -o pipefail
-          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest \
+          # Disk headroom first: x86_64 native outputs + NDK + the
+          # system image still to come are the likeliest silent
+          # first-run killer, and df after the fact is in capture.
+          df -h / | tail -1
+          # Shell timeout inside the step cap: a hung Gradle ends
+          # as this step failing (logs captured below), not as a
+          # step/job kill that can eat the capture steps' time.
+          timeout 3300 ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest \
             -Pah2.ciTestAbi=x86_64 \
             --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-prebuild.log"
 
@@ -233,6 +240,24 @@ jobs:
               fi
               sleep 5
             done
+            # boot_completed=1 precedes PackageManager readiness;
+            # installing into that gap is a classic first-run
+            # flake ("device not ready" / install parse errors).
+            # Bounded poll, same fail-fast contract as boot.
+            deadline=$((SECONDS + 120))
+            until timeout 10 "$SDK/platform-tools/adb" shell service check package 2>/dev/null | grep -q "found"; do
+              if ! kill -0 "$(cat "$RUNNER_TEMP/emulator.pid")" 2>/dev/null; then
+                echo "::error::Emulator process died waiting for package service (API $api)"
+                tail -n 100 "$RUNNER_TEMP/emulator.log" || true
+                return 1
+              fi
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                echo "::error::Package service not ready within 120s of boot (API $api)"
+                tail -n 100 "$RUNNER_TEMP/emulator.log" || true
+                return 1
+              fi
+              sleep 5
+            done
             # Verify, don't just print: a wrong-ABI or wrong-API
             # image would fail every test as noise.
             sdk_level="$(timeout 10 "$SDK/platform-tools/adb" shell getprop ro.build.version.sdk | tr -d '\r')"
@@ -309,7 +334,12 @@ jobs:
         timeout-minutes: 45
         run: |
           set -o pipefail
-          ./gradlew :app:connectedDebugAndroidTest \
+          # Shell timeout inside the 45-min step cap, same reason
+          # as prebuild: one hung instrumented test (no per-test
+          # timeout in the runner) must end as a failed step with
+          # logs captured, not a job-cap kill. Prebuilt APKs mean
+          # install + 8 classes should take minutes, not 40.
+          timeout 2400 ./gradlew :app:connectedDebugAndroidTest \
             -Pah2.ciTestAbi=x86_64 \
             -Pandroid.testInstrumentationRunnerArguments.class=com.androidharness.app.EmulatorSmokeDeviceTest,com.androidharness.app.data.UntouchedChatPruneDeviceTest,com.androidharness.app.tools.FileSearchCompatibilityDeviceTest,com.androidharness.app.ui.chat.ChatHistoryPagingDeviceTest,com.androidharness.app.data.MemoryReliabilityDeviceTest,com.androidharness.app.data.SettingsBackupDeviceTest,com.androidharness.app.tools.ToolReliabilityDeviceTest,com.androidharness.app.tools.IntentHandlersDeviceTest \
             --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-smoke.log"
@@ -322,7 +352,7 @@ jobs:
         timeout-minutes: 5
         run: |
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          timeout 60 "$SDK/platform-tools/adb" logcat -d -t 5000 \
+          timeout 60 "$SDK/platform-tools/adb" logcat -d -t 20000 \
             > "$RUNNER_TEMP/logcat.txt" 2>/dev/null || true
           timeout 30 "$SDK/platform-tools/adb" shell getprop \
             > "$RUNNER_TEMP/device-props.txt" 2>/dev/null || true
@@ -335,12 +365,21 @@ jobs:
           ls -l "$RUNNER_TEMP"/emulator.log "$RUNNER_TEMP"/logcat.txt \
             "$RUNNER_TEMP"/gradle-smoke.log 2>/dev/null || true
           df -h / | tail -1 || true
+          # Test counts in the summary: "job green" must not hide
+          # "zero tests ran" (empty filter, wrong variant), and a
+          # red job should say how many tests actually executed
+          # before it died. Best-effort parse of the JUnit XML.
+          xml_count=$(find app/build/outputs/androidTest-results -name '*.xml' 2>/dev/null | wc -l)
+          tests_total=$(grep -rho 'tests="[0-9]*"' app/build/outputs/androidTest-results 2>/dev/null | grep -o '[0-9]*' | awk '{s+=$1} END {print s+0}')
+          failures_total=$(grep -rhoE '(failures|errors)="[0-9]*"' app/build/outputs/androidTest-results 2>/dev/null | grep -o '[0-9]*' | awk '{s+=$1} END {print s+0}')
           {
             echo "### Device smoke"
             echo "- Commit: ${{ github.sha }}"
             echo "- Requested API: ${{ inputs.api-level || 'auto (schedule)' }}"
             echo "- Booted API: ${AH2_SMOKE_API:-unknown}"
             echo "- Job status: ${{ job.status }}"
+            echo "- Test result XML files: $xml_count"
+            echo "- Tests executed: $tests_total (failures+errors: $failures_total)"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload device test report

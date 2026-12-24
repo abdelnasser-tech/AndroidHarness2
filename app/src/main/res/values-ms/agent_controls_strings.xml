@@ -2,9 +2,10 @@
 <resources>
     <string name="question_recommended">Disyorkan</string>
     <string name="question_auto_continue">Tiada jawapan? Akan terus dengan pilihan yang disyorkan dalam %1$s.</string>
+    <string name="question_no_auto_continue">Ini memerlukan jawapan anda — ia tidak akan diteruskan sendiri.</string>
     <string name="questions_group">Soalan</string>
     <string name="auto_continue_title">Teruskan soalan secara automatik</string>
-    <string name="auto_continue_desc">Apabila didayakan, soalan ejen terus secara automatik dengan pilihan yang disyorkan selepas 5 minit tanpa jawapan. Apabila dinyahdayakan, soalan semasa dan akan datang menunggu jawapan anda.</string>
+    <string name="auto_continue_desc">Apabila didayakan, soalan ejen terus secara automatik dengan pilihan yang disyorkan selepas 5 minit tanpa jawapan. Apabila dinyahdayakan, soalan semasa dan akan datang menunggu jawapan anda. Soalan yang akan meluluskan sesuatu yang merosakkan, berprivileg, berbayar atau tidak boleh diterbalikkan sentiasa menunggu jawapan anda.</string>
     <string name="auto_continue_search_desc">Benarkan soalan ejen yang tidak dijawab terus dengan pilihan yang disyorkan selepas 5 minit</string>
     <string name="show_todo_title">Tunjukkan senarai tugasan</string>
     <string name="show_todo_desc">Tunjukkan senarai tugasan ejen di atas kotak mesej dalam Code. Apabila dimatikan, senarai kekal tersembunyi dan ejen terus bekerja seperti biasa.</string>

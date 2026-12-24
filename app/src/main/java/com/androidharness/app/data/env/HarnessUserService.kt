@@ -161,8 +161,23 @@ class HarnessUserService() : IHarnessService.Stub() {
     fun stopDetachedCommands(): Int = pidToLog.keys.toList().count { killProcess(it) }
 
     override fun killTrackedProcess(pid: Int, logPath: String): Boolean = runCatching {
-        val start = processStart(pid) ?: return@runCatching false
         val canonical = File(logPath).canonicalPath
+        val start = processStart(pid)
+        if (start == null) {
+            // Launcher already dead: a self-daemonizing child may still
+            // hold the log (and its port). Holding this job's unique log
+            // is the identity check; kill those holders, or report true
+            // when none remain so a stale daemon record can close.
+            val holders = associatedPids(pid, canonical)
+                .filter { it != android.os.Process.myPid() && processLive(it) }
+            if (holders.isEmpty()) return@runCatching true
+            KillEscalation.terminate(
+                signalAll = { signal -> holders.forEach { signalTree(it, signal) } },
+                alive = { holders.any { processLive(it) || HangGuard.groupHasLive(it) } },
+            )
+            reapZombies()
+            return@runCatching holders.none { processLive(it) }
+        }
         val descriptors = File("/proc/$pid/fd").listFiles().orEmpty()
         if (descriptors.none { runCatching { android.system.Os.readlink(it.path) == canonical }.getOrDefault(false) }) return@runCatching false
         // Capture identity before adopting the recovered job; killProcess checks it again.

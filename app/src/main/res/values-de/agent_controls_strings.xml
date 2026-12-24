@@ -2,9 +2,10 @@
 <resources>
     <string name="question_recommended">Empfohlen</string>
     <string name="question_auto_continue">Keine Antwort? Fährt in %1$s mit der empfohlenen Option fort.</string>
+    <string name="question_no_auto_continue">Das braucht deine Antwort — es fährt nicht von selbst fort.</string>
     <string name="questions_group">Fragen</string>
     <string name="auto_continue_title">Fragen automatisch fortsetzen</string>
-    <string name="auto_continue_desc">Wenn aktiviert, fahren Agentenfragen nach 5 Minuten ohne Antwort automatisch mit der empfohlenen Option fort. Wenn deaktiviert, warten aktuelle und künftige Fragen auf deine Antwort.</string>
+    <string name="auto_continue_desc">Wenn aktiviert, fahren Agentenfragen nach 5 Minuten ohne Antwort automatisch mit der empfohlenen Option fort. Wenn deaktiviert, warten aktuelle und künftige Fragen auf deine Antwort. Fragen, die etwas Zerstörerisches, Privilegiertes, Kostenpflichtiges oder Unumkehrbares genehmigen würden, warten immer auf deine Antwort.</string>
     <string name="auto_continue_search_desc">Unbeantwortete Agentenfragen nach 5 Minuten mit der empfohlenen Option fortsetzen</string>
     <string name="show_todo_title">To-do-Liste anzeigen</string>
     <string name="show_todo_desc">Die Aufgabenliste des Agenten über dem Eingabefeld in Code anzeigen. Wenn deaktiviert, bleibt die Liste verborgen und der Agent arbeitet unverändert weiter.</string>

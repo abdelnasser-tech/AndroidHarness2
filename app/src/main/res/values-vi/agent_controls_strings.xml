@@ -2,9 +2,10 @@
 <resources>
     <string name="question_recommended">Đề xuất</string>
     <string name="question_auto_continue">Không có câu trả lời? Sẽ tiếp tục với tùy chọn được đề xuất trong %1$s.</string>
+    <string name="question_no_auto_continue">Điều này cần câu trả lời của bạn — nó sẽ không tự tiếp tục.</string>
     <string name="questions_group">Câu hỏi</string>
     <string name="auto_continue_title">Tự động tiếp tục câu hỏi</string>
-    <string name="auto_continue_desc">Khi bật, câu hỏi của tác nhân tự động tiếp tục với tùy chọn được đề xuất sau 5 phút không có câu trả lời. Khi tắt, câu hỏi hiện tại và sau này sẽ chờ câu trả lời của bạn.</string>
+    <string name="auto_continue_desc">Khi bật, câu hỏi của tác nhân tự động tiếp tục với tùy chọn được đề xuất sau 5 phút không có câu trả lời. Khi tắt, câu hỏi hiện tại và sau này sẽ chờ câu trả lời của bạn. Các câu hỏi sẽ phê duyệt điều gì đó phá hoại, đặc quyền, trả phí hoặc không thể đảo ngược luôn chờ câu trả lời của bạn.</string>
     <string name="auto_continue_search_desc">Cho phép câu hỏi chưa trả lời của tác nhân tiếp tục với tùy chọn được đề xuất sau 5 phút</string>
     <string name="show_todo_title">Hiện danh sách việc cần làm</string>
     <string name="show_todo_desc">Hiện danh sách công việc của tác nhân phía trên ô nhập tin nhắn trong Code. Khi tắt, danh sách vẫn ẩn và tác nhân vẫn làm việc như cũ.</string>

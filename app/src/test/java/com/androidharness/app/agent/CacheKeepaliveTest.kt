@@ -59,9 +59,12 @@ class CacheKeepaliveTest {
         assertEquals(24, CacheKeepalivePolicy.maxPings(99))
         assertTrue(CacheKeepalivePolicy.shouldContinue(11, 12, 0L, 1_000L, 0.02, 0.002))
         assertFalse(CacheKeepalivePolicy.shouldContinue(12, 12, 0L, 1_000L, 0.02, 0.002))
-        // A ping landing exactly on the 10 hour boundary is inside
-        // the duration cap; one millisecond past it is not.
-        assertEquals(10L * 60L * 60L * 1_000L, CacheKeepalivePolicy.MAX_DURATION_MS)
+        // A ping landing exactly on the 30 hour boundary is inside
+        // the duration cap; one millisecond past it is not. The
+        // global spend window stays a rolling 10 hours: lengthening
+        // one idle period must not ration the global cap over 30h.
+        assertEquals(30L * 60L * 60L * 1_000L, CacheKeepalivePolicy.MAX_DURATION_MS)
+        assertEquals(10L * 60L * 60L * 1_000L, CacheKeepalivePolicy.GLOBAL_SPEND_WINDOW_MS)
         assertTrue(CacheKeepalivePolicy.shouldContinue(35, 36, 0L, CacheKeepalivePolicy.MAX_DURATION_MS, 0.0, 0.002))
         assertFalse(CacheKeepalivePolicy.shouldContinue(1, 12, 0L, CacheKeepalivePolicy.MAX_DURATION_MS + 1, 0.0, 0.002))
         assertFalse(CacheKeepalivePolicy.shouldContinue(1, 12, 0L, 1_000L, 0.049, 0.002))
@@ -965,12 +968,82 @@ class CacheKeepaliveTest {
         assertEquals(45, CacheKeepalivePolicy.adaptiveIntervalMinutes(45, 9, none, 0L))
         assertEquals(60, CacheKeepalivePolicy.adaptiveFirstIntervalMinutes(60, none, 0L))
         // Coverage: 7 probe pings pass the old 16-ping/475m point,
-        // so the same budget reaches the 10h cap or the same
-        // window costs under half the pings.
+        // and the full 16-ping budget lands its last ping at
+        // 1,570m (26.2h), inside the 30h duration cap, so the
+        // same spend covers an overnight gap instead of stopping
+        // at the old 10h wall with half the budget unspent.
         assertEquals(490, CacheKeepalivePolicy.probeCoverageMinutes(7))
+        assertEquals(1_570, CacheKeepalivePolicy.probeCoverageMinutes(16))
+        assertTrue(CacheKeepalivePolicy.probeCoverageMinutes(16) * 60_000L <
+            CacheKeepalivePolicy.MAX_DURATION_MS)
         assertTrue(CacheKeepalivePolicy.probeCoverageMinutes(7) >
             CacheKeepalivePolicy.backoffCoverageMinutes(25, 16))
         assertEquals(0, CacheKeepalivePolicy.probeCoverageMinutes(0))
+    }
+
+    @Test
+    fun `overnight idle stays covered inside the same cost ceiling`() {
+        // Device fixture 2026-12-24: 872,609 tokens, 848 idle
+        // minutes (14.1h), prior stop was the old 10h duration cap
+        // and the return billed cold. Ember prices: cached ping
+        // 872,609 x $0.002/1M = $0.001745, cold input
+        // 872,609 x $0.07/1M = $0.0611, cold-miss extra $0.0593.
+        // The 50 percent budget ($0.0297) buys 16 full-hit pings;
+        // at probe spacing the last lands at 1,570m (26.2h), so
+        // the 30h wall lets the already-budgeted pings cover the
+        // overnight window without raising any spend ceiling.
+        val economics = CacheKeepalivePolicy.economics(
+            "muse-ember-1.1", 872_609, finalTurnBoundTokens = 0)!!
+        assertEquals(0.001745, economics.cachedPingCostUsd, 0.000001)
+        assertEquals(0.061083, economics.coldPingCostUsd, 0.000001)
+        assertEquals(0.059337, economics.coldMissExtraUsd, 0.000001)
+        val budget = CacheKeepalivePolicy.maxTotalCostUsd(economics)
+        assertEquals(economics.coldMissExtraUsd * 0.50, budget, 1e-12)
+        var spent = 0.0
+        var lastCost = 0.0
+        var pings = 0
+        while (CacheKeepalivePolicy.shouldContinue(
+                pings, 24, 0L,
+                CacheKeepalivePolicy.probeCoverageMinutes(pings + 1) * 60_000L,
+                spent, CacheKeepalivePolicy.nextPingReserveUsd(economics, lastCost),
+                budget)) {
+            lastCost = economics.cachedPingCostUsd + economics.maxOutputCostUsd
+            spent += lastCost
+            pings++
+        }
+        assertEquals(16, pings)
+        assertEquals(1_570, CacheKeepalivePolicy.probeCoverageMinutes(pings))
+        assertTrue(spent <= budget + 1e-12)
+        // The 848m device return now falls between the 730m and
+        // 850m probe pings instead of 248m after a duration stop,
+        // and both 14h and 24h idle are inside the wall.
+        assertTrue(CacheKeepalivePolicy.shouldContinue(
+            8, 24, 0L, 848L * 60_000L, 8 * lastCost,
+            CacheKeepalivePolicy.nextPingReserveUsd(economics, lastCost), budget))
+        assertNull(CacheKeepalivePolicy.shouldContinueReason(
+            8, 24, 0L, 14L * 60L * 60L * 1_000L, 8 * lastCost,
+            CacheKeepalivePolicy.nextPingReserveUsd(economics, lastCost), budget))
+        assertNull(CacheKeepalivePolicy.shouldContinueReason(
+            13, 24, 0L, 24L * 60L * 60L * 1_000L, 13 * lastCost,
+            CacheKeepalivePolicy.nextPingReserveUsd(economics, lastCost), budget))
+        // Cost ceiling still binds first: after 16 pings the next
+        // is refused on budget even though the wall has hours
+        // left, so an abandoned chat cannot burn indefinitely.
+        assertTrue(CacheKeepalivePolicy.shouldContinueReason(
+            pings, 24, 0L,
+            CacheKeepalivePolicy.probeCoverageMinutes(pings + 1) * 60_000L,
+            spent, CacheKeepalivePolicy.nextPingReserveUsd(economics, lastCost),
+            budget)!!.contains("budget"))
+        // And the wall still binds with budget left: past 30h the
+        // stop names the duration cap, terminally (never a
+        // transient re-arm, and a policy stop never re-arms).
+        val durationStop = CacheKeepalivePolicy.shouldContinueReason(
+            1, 24, 0L, CacheKeepalivePolicy.MAX_DURATION_MS + 1,
+            0.0, economics.cachedPingCostUsd, budget)!!
+        assertEquals("keepalive duration cap reached (30h idle period)", durationStop)
+        assertFalse(keepaliveTransientStop(durationStop))
+        assertFalse(keepaliveTransientStop(
+            "ping failed, not retried: HTTP 403 user_blocked"))
     }
 
     @Test
@@ -1070,7 +1143,7 @@ class CacheKeepaliveTest {
         )) assertTrue(detail, keepaliveTransientStop(detail))
         for (detail in listOf(
             "keepalive cached-spend budget reached",
-            "keepalive duration cap reached (10h idle period)",
+            "keepalive duration cap reached (30h idle period)",
             "max pings cap reached (24 of 24)",
             "cache had evicted, ping repopulated it",
             "provider or model changed",
@@ -1096,10 +1169,16 @@ class CacheKeepaliveTest {
         assertEquals(
             now + hour,
             keepaliveGlobalCapRetryAt(entries, now, 0.001, startedAt = now - hour))
+        // Overnight idle period (14h in, past the old 10h wall):
+        // the slide still lands inside the 30h duration cap, so
+        // the deferral is offered instead of a terminal stop.
+        assertEquals(
+            now + hour,
+            keepaliveGlobalCapRetryAt(entries, now, 0.001, startedAt = now - 14 * hour))
         // Same window, but this idle period's duration cap lands
         // before the slide: terminal, no deferral.
         assertNull(keepaliveGlobalCapRetryAt(
-            entries, now, 0.001, startedAt = now - 19 * hour / 2))
+            entries, now, 0.001, startedAt = now - 59 * hour / 2))
         // Under the cap already: retry now.
         assertEquals(
             now,

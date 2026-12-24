@@ -164,4 +164,98 @@ class QuestionAutoContinueTest {
         assertNull(deadlines[1])
         assertTrue(deadlines[2]!! >= reenabled + 400)
     }
+
+    private fun request(
+        question: String,
+        options: List<String>,
+        recommended: List<Int> = listOf(0),
+        multiSelect: Boolean = false,
+        descriptions: List<String?> = emptyList(),
+    ) = QuestionRequest("c", question, options, multiSelect, recommended, descriptions)
+
+    @Test fun reversibleLowRiskQuestionsMayAutoContinue() {
+        // Device shape: apply webblock rules, snapshots saved, reversible.
+        val webblock = request(
+            "Apply the webblock rules? Snapshots are saved and this can be reverted.",
+            listOf("Apply", "Not now"),
+        )
+        assertEquals(QuestionAutoContinue.Risk.LOW, QuestionAutoContinue.risk(webblock))
+        assertTrue(QuestionAutoContinue.autoContinueAllowed(webblock))
+        assertTrue(QuestionAutoContinue.autoContinueAllowed(
+            request("Which database library?", listOf("Room", "SQLDelight"))))
+        assertTrue(QuestionAutoContinue.autoContinueAllowed(
+            request("Which checks should run?", listOf("Tests", "Docs", "Lint"),
+                recommended = listOf(0, 2), multiSelect = true)))
+    }
+
+    @Test fun silenceNeverApprovesDestructiveOrIrreversibleActions() {
+        val cases = listOf(
+            request("Delete all backups?", listOf("Yes, delete everything", "No")),
+            // Noun answer: no verb in the recommendation, still approval.
+            request("Which database should I drop?", listOf("staging", "production")),
+            // Risky recommended label under a benign-sounding question.
+            request("Which cleanup?", listOf("Delete all backups", "Skip")),
+            request("Run it with sudo?", listOf("Yes", "No")),
+            request("Buy the plan?", listOf("Buy now", "Later")),
+            request("Grant accessibility permission?", listOf("Allow", "Deny")),
+            request("Share the API key with the plugin?", listOf("Share it", "No")),
+            request("The request got a 403 user_blocked. Resubmit it unchanged?", listOf("Resubmit", "Stop")),
+            request("Bypass the filter to retry?", listOf("Yes", "No")),
+            request("Publish the post?", listOf("Publish", "Keep draft")),
+            request("Force push to main?", listOf("Yes", "No")),
+            request("This cannot be undone. Continue?", listOf("Continue", "Cancel")),
+            // A safe-sounding start does not launder a destructive tail.
+            request("Which files stay?", listOf("Keep the new file, delete the old", "Keep both")),
+        )
+        for (case in cases) {
+            assertEquals(case.question, QuestionAutoContinue.Risk.HIGH, QuestionAutoContinue.risk(case))
+            assertFalse(case.question, QuestionAutoContinue.autoContinueAllowed(case))
+            assertTrue(case.question, QuestionAutoContinue.highRiskCategory(case) != null)
+        }
+    }
+
+    @Test fun highRiskCategoriesNameTheReason() {
+        assertEquals("destructive", QuestionAutoContinue.highRiskCategory(
+            request("Delete all backups?", listOf("Yes", "No"))))
+        assertEquals("policy-blocked resubmission", QuestionAutoContinue.highRiskCategory(
+            request("It returned 403 user_blocked; resubmit unchanged?", listOf("Yes", "No"))))
+        assertEquals("purchase or payment", QuestionAutoContinue.highRiskCategory(
+            request("Checkout now?", listOf("Yes", "No"))))
+        assertNull(QuestionAutoContinue.highRiskCategory(
+            request("Use Room or SQLDelight?", listOf("Room", "SQLDelight"))))
+    }
+
+    @Test fun aRecommendedSafeDeclineMayAutoContinue() {
+        // Continuing with the decline is the safe outcome, even when the
+        // question itself is high-risk.
+        for (label in listOf("Keep both", "Don't delete", "Cancel", "No", "Leave as is", "Not now")) {
+            val case = request("Delete all backups?", listOf(label, "Yes, delete everything"))
+            assertTrue(label, QuestionAutoContinue.autoContinueAllowed(case))
+        }
+    }
+
+    @Test fun oneHighRiskRecommendationBlocksAMultiSelect() {
+        val case = request(
+            "Which cleanup steps?",
+            listOf("Run tests", "Delete old snapshots", "Update docs"),
+            recommended = listOf(0, 1), multiSelect = true,
+        )
+        assertFalse(QuestionAutoContinue.autoContinueAllowed(case))
+    }
+
+    @Test fun aRiskyDescriptionBlocksEvenWithABlandLabel() {
+        val case = request(
+            "Which option?",
+            listOf("Option A", "Option B"),
+            descriptions = listOf("Deletes every saved snapshot first", "Keeps everything"),
+        )
+        assertFalse(QuestionAutoContinue.autoContinueAllowed(case))
+    }
+
+    @Test fun noOptionsOrNoRecommendationNeverAutoContinues() {
+        assertFalse(QuestionAutoContinue.autoContinueAllowed(
+            request("What name?", emptyList(), recommended = emptyList())))
+        assertFalse(QuestionAutoContinue.autoContinueAllowed(
+            request("Which one?", listOf("A", "B"), recommended = emptyList())))
+    }
 }

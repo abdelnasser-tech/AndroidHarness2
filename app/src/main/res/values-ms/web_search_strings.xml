@@ -49,4 +49,18 @@
     <string name="ws_desc_langsearch">"API carian web percuma untuk aplikasi AI."</string>
     <string name="ws_desc_jina">"Mencari dan membaca halaman dalam satu panggilan. 10 juta token percuma setiap kunci baharu."</string>
     <string name="ws_desc_firecrawl">"Carian daripada platform pengikisan Firecrawl. Kredit permulaan percuma."</string>
+    <string name="ws_trio_label">"Trio carian"</string>
+    <string name="ws_trio_ready">"Sedia"</string>
+    <string name="ws_trio_complete">"Ketiga-tiganya sedia. Carian penuh meminta 10 hasil daripada setiap satu, mencuba semula pembekal yang gagal pada yang lain, dan mendedahkan sebarang kekurangan."</string>
+    <string name="ws_trio_incomplete">"Masih kurang: %1$s. Sehingga trio lengkap, slot itu dicuba semula pada pembekal lain dan kekurangannya didedahkan dalam hasil."</string>
+    <string name="ws_trio_get_langsearch">"Dapatkan kunci LangSearch percuma"</string>
+    <string name="ws_trio_add_langsearch">"Tambah kunci LangSearch"</string>
+    <string name="ws_trio_turn_on_langsearch">"Hidupkan LangSearch"</string>
+    <string name="ws_get_free_key">"Dapatkan kunci percuma"</string>
+    <string name="ws_langsearch_steps">"LangSearch tiada pilihan tanpa kunci, tetapi kuncinya percuma: tiada kad diperlukan, dengan elaun harian. Buka halaman kunci, buat kunci, kemudian tampal di sini. Ia kekal dalam storan disulitkan aplikasi dan hanya dihantar ke LangSearch."</string>
+    <string name="ws_key_paste_blank">"Tampal kunci dahulu."</string>
+    <string name="ws_key_paste_quotes">"Buang tanda petik di sekeliling kunci dan tampal kunci itu sahaja. Semakan ini dibuat pada peranti anda dan tidak menggunakan kuota."</string>
+    <string name="ws_key_paste_spaces">"Tampalan itu mengandungi ruang atau pemisah baris. Tampal kunci itu sahaja. Semakan ini dibuat pada peranti anda dan tidak menggunakan kuota."</string>
+    <string name="ws_key_paste_url">"Itu kelihatan seperti alamat web atau e-mel, bukan kunci. Tampal kunci dari halaman kunci pembekal. Semakan ini dibuat pada peranti anda dan tidak menggunakan kuota."</string>
+    <string name="ws_key_paste_short">"Itu kelihatan terlalu pendek untuk menjadi kunci. Tampal kunci sepenuhnya. Semakan ini dibuat pada peranti anda dan tidak menggunakan kuota."</string>
 </resources>

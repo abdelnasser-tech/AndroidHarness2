@@ -49,4 +49,18 @@
     <string name="ws_desc_langsearch">"為 AI 應用打造的免費網路搜尋 API。"</string>
     <string name="ws_desc_jina">"一次呼叫完成搜尋與閱讀網頁。每個新金鑰贈送 1,000 萬免費 token。"</string>
     <string name="ws_desc_firecrawl">"來自 Firecrawl 擷取平台的搜尋。贈送免費入門額度。"</string>
+    <string name="ws_trio_label">"搜尋三人組"</string>
+    <string name="ws_trio_ready">"就緒"</string>
+    <string name="ws_trio_complete">"三者皆已就緒。完整搜尋會向每家索取 10 筆結果，某家失敗時改用另一家重試，並揭露任何不足。"</string>
+    <string name="ws_trio_incomplete">"仍缺少：%1$s。在三人組完整之前，該位置會改用其他供應商重試，不足之處會在結果中揭露。"</string>
+    <string name="ws_trio_get_langsearch">"取得免費 LangSearch 金鑰"</string>
+    <string name="ws_trio_add_langsearch">"新增 LangSearch 金鑰"</string>
+    <string name="ws_trio_turn_on_langsearch">"開啟 LangSearch"</string>
+    <string name="ws_get_free_key">"取得免費金鑰"</string>
+    <string name="ws_langsearch_steps">"LangSearch 沒有免金鑰選項，但其金鑰免費：不需信用卡，每日有額度。開啟金鑰頁面、建立金鑰，然後貼到這裡。它會留在應用程式的加密儲存中，只傳送給 LangSearch。"</string>
+    <string name="ws_key_paste_blank">"請先貼上金鑰。"</string>
+    <string name="ws_key_paste_quotes">"移除金鑰周圍的引號，只貼上金鑰本身。此檢查在您的裝置上進行，不耗用額度。"</string>
+    <string name="ws_key_paste_spaces">"貼上的內容含有空格或換行。只貼上金鑰本身。此檢查在您的裝置上進行，不耗用額度。"</string>
+    <string name="ws_key_paste_url">"那看起來像網址或電子郵件，不是金鑰。請從供應商的金鑰頁面貼上金鑰。此檢查在您的裝置上進行，不耗用額度。"</string>
+    <string name="ws_key_paste_short">"那看起來太短，不像是金鑰。請貼上完整金鑰。此檢查在您的裝置上進行，不耗用額度。"</string>
 </resources>

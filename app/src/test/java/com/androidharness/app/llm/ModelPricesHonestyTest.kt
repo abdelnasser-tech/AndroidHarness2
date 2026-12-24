@@ -78,6 +78,52 @@ class ModelPricesHonestyTest {
             longContextInputTokens = 900_000)!!, 1e-9)
     }
 
+    @Test fun legacyAggregateWithoutUsageRowsProvesTierOrIsUnknown() {
+        // Total at/under the threshold proves no request crossed it,
+        // however many requests made the total: standard tier.
+        assertEquals(0.015 + 0.005, ModelPrices.estimateLegacyAggregate(
+            "muse-ember-1.0", 150_000, 10_000, requests = 5)!!, 1e-9)
+        assertEquals(0.02, ModelPrices.estimateLegacyAggregate(
+            "muse-ember-1.0", 200_000, 0, requests = 2)!!, 1e-9)
+        // Exactly one request over the threshold billed at the tier
+        // rate in full, output and cache reads included.
+        assertEquals(0.09 + 0.015, ModelPrices.estimateLegacyAggregate(
+            "muse-ember-1.0", 300_000, 10_000, requests = 1)!!, 1e-9)
+        assertEquals(0.0036, ModelPrices.estimateLegacyAggregate(
+            "muse-ember-1.0", 300_000, 0, cachedTokens = 300_000,
+            requests = 1)!!, 1e-9)
+        assertEquals(0.0600003, ModelPrices.estimateLegacyAggregate(
+            "muse-ember-1.0", 200_001, 0, requests = 1)!!, 1e-9)
+        // Several requests (or an unknown count) over the threshold
+        // could be one tier request or many standard ones. The old
+        // fallback chose standard; that invention is now unknown,
+        // even when the total proves at least one request crossed.
+        assertNull(ModelPrices.estimateLegacyAggregate(
+            "muse-ember-1.0", 300_000, 0, requests = 2))
+        assertNull(ModelPrices.estimateLegacyAggregate(
+            "muse-ember-1.0", 300_000, 0, requests = 0))
+        assertNull(ModelPrices.estimateLegacyAggregate(
+            "muse-ember-1.0", 1_000_000, 0, requests = 3))
+        assertNull(ModelPrices.estimateLegacyAggregate(
+            "muse-ember-1.0", 200_001, 0, requests = 2))
+        // Flat models price the aggregate as before at any size.
+        assertEquals(0.021, ModelPrices.estimateLegacyAggregate(
+            "muse-ember-1.1", 300_000, 0, requests = 5)!!, 1e-9)
+        // Provably-zero and unknown models keep their honesty rules.
+        assertEquals(0.0, ModelPrices.estimateLegacyAggregate(
+            "acme/model-x:free", 1_000_000, 1_000_000, requests = 9)!!, 0.0)
+        assertNull(ModelPrices.estimateLegacyAggregate(
+            "some-unlisted-model", 100_000, 0, requests = 1))
+        // Unreported split and unpublished cache-write rate stay
+        // unknown even where the tier itself is provable.
+        assertNull(ModelPrices.estimateLegacyAggregate(
+            "muse-ember-1.0", 300_000, 0, requests = 1,
+            unreportedInputTokens = 100_000))
+        assertNull(ModelPrices.estimateLegacyAggregate(
+            "muse-ember-1.0", 300_000, 0, cacheWriteTokens = 50_000,
+            requests = 1))
+    }
+
     @Test fun unknownModelsHaveNoPriceInsteadOfAKeywordGuess() {
         for (model in listOf(
             "some-unlisted-model", "acme-flash-9000", "acme-opus-max",

@@ -3785,13 +3785,17 @@ private fun CostDialog(
             )
         }
     } else {
+        // Legacy session totals, no per-request rows: a tiered model
+        // prices only where the totals prove the tier, else unknown
+        // (counted in unpricedModels below), never standard by default.
         listOf(model?.let {
-            com.androidharness.app.llm.ModelPrices.estimate(
+            com.androidharness.app.llm.ModelPrices.estimateLegacyAggregate(
                 it,
                 state.usage.totalInput,
                 state.usage.totalOutput,
                 state.usage.costCachedTokens,
                 state.usage.costCacheWriteTokens,
+                requests = state.usage.requests,
                 providerKey = providerKey,
                 unreportedInputTokens = state.usage.unreportedInputTokens,
             )

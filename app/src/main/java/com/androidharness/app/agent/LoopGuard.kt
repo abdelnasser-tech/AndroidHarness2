@@ -44,6 +44,7 @@ enum class LoopGuardReason {
     USELESS_REPEAT,
     TOOL_DISCOVERY,
     ANSWER_ONLY_IGNORED,
+    QUESTION_AUTO_CONTINUE,
 }
 
 data class LoopGuardVerdict(
@@ -141,6 +142,9 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
          *  already blocked twice. Escalation wording changes per attempt,
          *  so result/error fingerprints cannot track it. */
         val loopBreakerRefusal: Boolean = false,
+        /** ask_user nobody answered: the app continued with the model's
+         *  own recommendation. Not user input and not progress. */
+        val autoAnsweredAsk: Boolean = false,
     )
 
     private data class TextEntry(val fingerprint: String, val tokens: Set<String>)
@@ -177,6 +181,11 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
      *  survives soft progress and todo flips; cleared only by a distinct
      *  mutation, when state actually changed. */
     private val breakerCounts = LinkedHashMap<String, Int>()
+    /** Auto-answered ask_user rounds since the last distinct mutation.
+     *  Survives soft progress and todo flips like [uselessCounts]: a
+     *  varied read between two unanswered questions does not turn the
+     *  second silence into a decision. */
+    private var autoAnsweredAsks = 0
 
     fun reset() {
         synchronized(this) {
@@ -203,6 +212,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             seenMutationSigs.clear()
             uselessCounts.clear()
             breakerCounts.clear()
+            autoAnsweredAsks = 0
         }
     }
 
@@ -293,7 +303,33 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         if (distinctMutation) {
             uselessCounts.clear()
             breakerCounts.clear()
+            autoAnsweredAsks = 0
         } else {
+            // Repeated silence is not a decision loop the model may run
+            // on its own: the second auto-answered question with no
+            // distinct mutation since the first steers, the third goes
+            // answer-only, and any further tool call (ask_user included)
+            // defies that into STOP above. One auto-continue in an
+            // otherwise progressing turn stays free.
+            val autoAsks = infos.count { it.autoAnsweredAsk }
+            if (autoAsks > 0) {
+                autoAnsweredAsks += autoAsks
+                if (autoAnsweredAsks >= 2) {
+                    appendRound(infos, text, thinking)
+                    strikes += 1
+                    stage = when (strikes) {
+                        1 -> LoopGuardStage.STEER
+                        2 -> LoopGuardStage.ANSWER_ONLY
+                        else -> LoopGuardStage.STOP
+                    }
+                    lastReason = LoopGuardReason.QUESTION_AUTO_CONTINUE
+                    return verdict(
+                        stage,
+                        LoopGuardReason.QUESTION_AUTO_CONTINUE,
+                        "$autoAnsweredAsks questions auto-continued unanswered with no change made between them",
+                    )
+                }
+            }
             var breakerWorst: CallEntry? = null
             var breakerWorstCount = 0
             for (info in infos) {
@@ -457,6 +493,10 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         LoopGuardReason.TODO_NO_PROGRESS ->
             "Only write the todo list when a status actually changes. Do the next " +
                 "task, or answer and name the blocker."
+        LoopGuardReason.QUESTION_AUTO_CONTINUE ->
+            "Nobody is answering: stop asking and either do the reversible " +
+                "work you already have a recommendation for, or give the final " +
+                "answer naming the decision that is waiting."
         LoopGuardReason.TEXT_REPETITION, LoopGuardReason.THINKING_REPETITION ->
             "Do not restate the same plan. Take a materially different next step, " +
                 "or answer with what you have."
@@ -773,6 +813,8 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         // result is empty/short/generic, an explicit no-result, or a
         // dedupe pointer. A substantive changing result is monitoring
         // and never counts; mutations keep exact-repeat handling.
+        val autoAnsweredAsk = call.name == "ask_user" && ok == true &&
+            result?.output?.trimStart()?.startsWith(QuestionAutoContinue.AUTO_ANSWER_PREFIX) == true
         val uselessSuccess = ok == true && !mutationCandidate && !polling && !bgWait &&
             call.name != "todo_write" && call.name != "ask_user" &&
             normalizedResult != null &&
@@ -796,12 +838,16 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             // A useless success is never progress, even when its pointer
             // text is new: counting it reset strikes/epoch, so dedupe and
             // loop-guard refusals laundered the loop they reported.
-            progressResult = (newResult && !uselessSuccess) || pollNumbersMoved,
+            // An auto-answered question is the model agreeing with
+            // itself: its fresh-looking result must not reset strikes
+            // or the epoch, or ask/auto-continue launders any loop.
+            progressResult = (newResult && !uselessSuccess && !autoAnsweredAsk) || pollNumbersMoved,
             sleepSeconds = sleepSecondsIn(command),
             timedOut = result != null && !result.ok && TIMEOUT_MARKER.containsMatchIn(result.output),
             discoveryHint = discoveryHint,
             uselessSuccess = uselessSuccess,
             loopBreakerRefusal = loopBreakerRefusal,
+            autoAnsweredAsk = autoAnsweredAsk,
         )
     }
 

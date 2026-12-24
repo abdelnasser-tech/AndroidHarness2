@@ -42,6 +42,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,7 +67,9 @@ import com.androidharness.app.llm.ProviderApiKey
 import com.androidharness.app.llm.ProviderKeyCheck
 import com.androidharness.app.llm.ProviderKeyPool
 import com.androidharness.app.tools.SearchKeyCheck
+import com.androidharness.app.tools.SearchKeyPaste
 import com.androidharness.app.tools.SearchProviders
+import com.androidharness.app.tools.SearchTrio
 import com.androidharness.app.ui.common.SecureScreenEffect
 import com.androidharness.app.ui.theme.LocalStatusColors
 import kotlinx.coroutines.Dispatchers
@@ -119,11 +122,27 @@ internal fun WebSearchSettingsSection(container: AppContainer) {
         SearchProviders.apiIds.associateWith { id -> runCatching { container.keys.searchKeyPool(id) }.getOrDefault(ProviderKeyPool()) }
     }
     var open by rememberSaveable { mutableStateOf<String?>(null) }
+    // Set by the trio card's Add button so the LangSearch row opens straight
+    // into its paste field; any manual row press clears it.
+    var addLangSearch by rememberSaveable { mutableStateOf(false) }
     val states = SearchProviders.ids.associateWith { readiness(it, it !in disabled, pools[it]) }
+    val trio = SearchTrio.status(disabled, pools.mapValues { (_, pool) -> pool.keys.count { it.enabled } })
+    val context = LocalContext.current
 
     SearchOverviewCard(
         ready = SearchProviders.ids.filter { states[it]?.usable() == true },
         modifier = Modifier.settingsAnchor(R.string.settings_search_web_backend_label),
+    )
+
+    SearchTrioCard(
+        trio = trio,
+        onGetLangSearchKey = {
+            SearchProviders.info("langsearch")?.let { info ->
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.keyUrl))) }
+            }
+        },
+        onAddLangSearchKey = { open = "langsearch"; addLangSearch = true },
+        onTurnOnLangSearch = { scope.launch { container.settings.setSearchProviderEnabled("langsearch", true) } },
     )
 
     val groups = listOf(
@@ -136,9 +155,10 @@ internal fun WebSearchSettingsSection(container: AppContainer) {
         SettingsGroup {
             ids.forEach { id ->
                 val on = id !in disabled
-                pressItem(selected = open == id, onClick = { open = if (open == id) null else id }) { pressed ->
+                pressItem(selected = open == id, onClick = { addLangSearch = false; open = if (open == id) null else id }) { pressed ->
                     ProviderRow(
                         container, id, on, states.getValue(id), pressed, open == id, pools[id] ?: ProviderKeyPool(),
+                        startEditing = addLangSearch && id == "langsearch",
                         onToggle = { scope.launch { container.settings.setSearchProviderEnabled(id, it) } },
                         onKeysChanged = { keyEpoch++ },
                     )
@@ -215,6 +235,7 @@ private fun ProviderRow(
     pressed: Boolean,
     open: Boolean,
     pool: ProviderKeyPool,
+    startEditing: Boolean = false,
     onToggle: (Boolean) -> Unit,
     onKeysChanged: () -> Unit,
 ) {
@@ -266,7 +287,7 @@ private fun ProviderRow(
             enter = expandVertically(motion.defaultSpatialSpec(), expandFrom = Alignment.Top) + fadeIn(motion.defaultEffectsSpec()),
             exit = shrinkVertically(motion.fastSpatialSpec(), shrinkTowards = Alignment.Top) + fadeOut(motion.fastEffectsSpec()),
         ) {
-            ProviderPanel(container, id, state, pool, onKeysChanged)
+            ProviderPanel(container, id, state, pool, startEditing, onKeysChanged)
         }
     }
 }
@@ -279,6 +300,7 @@ private fun ProviderPanel(
     provider: String,
     state: Readiness,
     saved: ProviderKeyPool,
+    startEditing: Boolean = false,
     onKeysChanged: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -292,6 +314,13 @@ private fun ProviderPanel(
     var confirmRemove by remember(provider) { mutableStateOf(false) }
     val enabled = saved.keys.count { it.enabled }
     SecureScreenEffect(container, draft != null)
+    // Trio card's Add button: land directly in the paste field.
+    LaunchedEffect(startEditing) {
+        if (startEditing && draft == null && saved.keys.isEmpty()) {
+            draft = ProviderKeyPool(listOf(ProviderApiKey(value = "")))
+            status = null
+        }
+    }
     val motion = MaterialTheme.motionScheme
     val enterFade = motion.defaultEffectsSpec<Float>()
     val exitFade = motion.fastEffectsSpec<Float>()
@@ -317,6 +346,11 @@ private fun ProviderPanel(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
+        if (provider == "langsearch" && saved.keys.isEmpty()) {
+            Text(stringResource(R.string.ws_langsearch_steps), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+
         if (info != null) AnimatedContent(
             draft != null,
             transitionSpec = { fadeIn(enterFade) togetherWith fadeOut(exitFade) },
@@ -327,7 +361,12 @@ private fun ProviderPanel(
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 draft?.let { pool ->
                     ProviderKeysEditor(pool, onChange = { draft = it; status = null }, enabled = !saving,
-                        onTest = { key -> SearchKeyCheck.check(provider, key) },
+                        onTest = { key ->
+                            // Paste mistakes are caught on-device; only a plausible
+                            // key spends a test search from the provider's allowance.
+                            SearchKeyPaste.issue(key)?.let { ProviderKeyCheck.Result.Failed(pasteIssueMessage(context, it)) }
+                                ?: SearchKeyCheck.check(provider, key)
+                        },
                         testHint = stringResource(R.string.ws_test_hint))
                 }
                 Text(stringResource(R.string.ws_key_storage, info.name), style = MaterialTheme.typography.bodySmall,
@@ -336,6 +375,13 @@ private fun ProviderPanel(
                     Button(enabled = !saving, onClick = {
                         val pool = draft ?: return@Button
                         pool.error()?.let { status = it; return@Button }
+                        val pasteError = pool.keys.withIndex().firstNotNullOfOrNull { (index, key) ->
+                            if (!key.enabled || saved.keys.any { it.value == key.value }) null
+                            else SearchKeyPaste.issue(key.value)?.let {
+                                context.getString(R.string.search_key_check_failed, index + 1, pasteIssueMessage(context, it))
+                            }
+                        }
+                        if (pasteError != null) { status = pasteError; return@Button }
                         saving = true
                         status = null
                         scope.launch {
@@ -373,7 +419,7 @@ private fun ProviderPanel(
                     }
                     OutlinedButton(onClick = ::openKeyPage) {
                         Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(16.dp))
-                        Text(stringResource(R.string.ws_get_key), Modifier.padding(start = 8.dp))
+                        Text(stringResource(if (provider == "langsearch") R.string.ws_get_free_key else R.string.ws_get_key), Modifier.padding(start = 8.dp))
                     }
                     TextButton(onClick = { confirmRemove = true }) {
                         Text(stringResource(R.string.ws_remove_all), color = MaterialTheme.colorScheme.error)
@@ -381,7 +427,7 @@ private fun ProviderPanel(
                 } else {
                     Button(onClick = ::openKeyPage) {
                         Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(16.dp))
-                        Text(stringResource(R.string.ws_get_key), Modifier.padding(start = 8.dp))
+                        Text(stringResource(if (provider == "langsearch") R.string.ws_get_free_key else R.string.ws_get_key), Modifier.padding(start = 8.dp))
                     }
                     OutlinedButton(onClick = { draft = ProviderKeyPool(listOf(ProviderApiKey(value = ""))); status = null }) {
                         Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
@@ -414,4 +460,87 @@ private fun ProviderPanel(
         },
         dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text(stringResource(R.string.settings_action_cancel)) } },
     )
+}
+
+/** Localized copy for a paste mistake caught on-device, before any test request. */
+private fun pasteIssueMessage(context: android.content.Context, issue: SearchKeyPaste.Issue): String =
+    context.getString(
+        when (issue) {
+            SearchKeyPaste.Issue.BLANK -> R.string.ws_key_paste_blank
+            SearchKeyPaste.Issue.WRAPPED_IN_QUOTES -> R.string.ws_key_paste_quotes
+            SearchKeyPaste.Issue.CONTAINS_SPACE_OR_BREAK -> R.string.ws_key_paste_spaces
+            SearchKeyPaste.Issue.LOOKS_LIKE_URL_OR_EMAIL -> R.string.ws_key_paste_url
+            SearchKeyPaste.Issue.TOO_SHORT -> R.string.ws_key_paste_short
+        },
+    )
+
+/**
+ * The search trio at a glance: Tavily, LangSearch and Marginalia, the three
+ * providers every full search asks (10 results each, same-call retry,
+ * disclosed shortfall). LangSearch is the one with no keyless path, so while
+ * it is missing the card carries the free-key route: one tap to its key
+ * page, one tap into the paste field below.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchTrioCard(
+    trio: SearchTrio.Status,
+    onGetLangSearchKey: () -> Unit,
+    onAddLangSearchKey: () -> Unit,
+    onTurnOnLangSearch: () -> Unit,
+) {
+    val langSearch = trio.slot("langsearch")?.state
+    SettingsPanel(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(stringResource(R.string.ws_trio_label), style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            trio.slots.forEach { slot ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(SearchProviders.name(slot.id) ?: slot.id, style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f))
+                    when (slot.state) {
+                        SearchTrio.SlotState.READY_WITH_KEY ->
+                            SettingsStatusPill(stringResource(R.string.ws_trio_ready), ok = true)
+                        SearchTrio.SlotState.READY_SHARED ->
+                            SettingsStatusPill(stringResource(R.string.ws_status_shared_key), ok = true)
+                        SearchTrio.SlotState.NEEDS_KEY ->
+                            SettingsStatusPill(stringResource(R.string.ws_status_no_key), ok = false)
+                        SearchTrio.SlotState.OFF ->
+                            SettingsStatusPill(stringResource(R.string.ws_status_off), ok = false)
+                    }
+                }
+            }
+            Text(
+                if (trio.complete) stringResource(R.string.ws_trio_complete)
+                else stringResource(
+                    R.string.ws_trio_incomplete,
+                    trio.missingIds.joinToString(", ") { SearchProviders.name(it) ?: it },
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            when (langSearch) {
+                SearchTrio.SlotState.NEEDS_KEY -> FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(onClick = onGetLangSearchKey) {
+                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, Modifier.size(16.dp))
+                        Text(stringResource(R.string.ws_trio_get_langsearch), Modifier.padding(start = 8.dp))
+                    }
+                    OutlinedButton(onClick = onAddLangSearchKey) {
+                        Icon(Icons.Rounded.Add, null, Modifier.size(18.dp))
+                        Text(stringResource(R.string.ws_trio_add_langsearch), Modifier.padding(start = 8.dp))
+                    }
+                }
+                SearchTrio.SlotState.OFF -> OutlinedButton(onClick = onTurnOnLangSearch) {
+                    Text(stringResource(R.string.ws_trio_turn_on_langsearch))
+                }
+                else -> Unit
+            }
+        }
+    }
 }

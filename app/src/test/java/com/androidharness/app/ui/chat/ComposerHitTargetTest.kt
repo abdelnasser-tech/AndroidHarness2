@@ -2,6 +2,8 @@ package com.androidharness.app.ui.chat
 
 import com.androidharness.app.ui.chat.components.attachmentRemoveLabel
 import com.androidharness.app.ui.chat.components.removeBadgeHitGeometry
+import com.androidharness.app.ui.common.composerExpandSlotWidthDp
+import com.androidharness.app.ui.common.composerFieldMinHeightDp
 import com.androidharness.app.ui.common.composerHitOverflowDp
 import com.androidharness.app.ui.common.composerHitSizeDp
 import java.io.File
@@ -36,6 +38,48 @@ class ComposerHitTargetTest {
         assertEquals(2, composerHitOverflowDp(44))
         assertEquals(0, composerHitOverflowDp(48))
         assertEquals(0, composerHitOverflowDp(52))
+    }
+
+    @Test fun `text field min height and expand slot meet the 48dp target`() {
+        // The field's target is its own bounds: 48dp floor, 72dp only for
+        // the roomy desktop layout.
+        assertEquals(48, composerFieldMinHeightDp(desktopLarge = false))
+        assertEquals(72, composerFieldMinHeightDp(desktopLarge = true))
+        // Expand reserves a full 48dp slot for its centred 48dp hit box,
+        // so no strip is shared with (and lost to) the field on one side
+        // or improve/voice on the other. The 36dp face overflows 6dp a
+        // side into its own slot, never into a neighbour.
+        assertEquals(48, composerExpandSlotWidthDp())
+        assertEquals(composerHitSizeDp(36), composerExpandSlotWidthDp())
+        assertTrue(composerHitOverflowDp(36) * 2 + 36 <= composerExpandSlotWidthDp())
+    }
+
+    @Test fun `composer slots tile at hit size so neighbours cannot steal strips`() {
+        val composer = source(
+            "src/main/java/com/androidharness/app/ui/chat/components/MessageComposer.kt")
+        // Field floor routes through the tested constant, not a bare 44dp.
+        assertTrue(composer.contains(
+            "heightIn(min = composerFieldMinHeightDp(desktop && !desktopInput).dp)"))
+        assertFalse(composer.contains("else 44.dp"))
+        // Expand slot is the full 48dp, not the old 40dp that left only
+        // ~44dp exclusive once improve/voice claimed the overflow strip.
+        assertTrue(composer.contains(
+            "ComposerSlot.EXPAND).size(composerExpandSlotWidthDp().dp, slotSize)"))
+        assertFalse(composer.contains("size(40.dp, actionSize)"))
+        // Every slot is slotSize tall (48dp phone, 52dp desktop), so hit
+        // boxes no longer overflow 2dp above/below into the field (which,
+        // as a later sibling, stole the leading/permission top strip when
+        // stacked) or the attachments above.
+        assertFalse(composer.contains("size(48.dp, actionSize)"))
+        assertTrue(composer.contains("ComposerSlot.LEADING).size(slotSize)"))
+        assertTrue(composer.contains("ComposerSlot.PERMISSION).size(48.dp, slotSize)"))
+        assertTrue(composer.contains("ComposerSlot.IMPROVE).size(48.dp, slotSize)"))
+        assertTrue(composer.contains(
+            "ComposerSlot.VOICE).size(voiceSlotWidth.coerceAtLeast(0.dp), slotSize)"))
+        assertTrue(composer.contains("ComposerSlot.SEND).size(slotSize)"))
+        // TalkBack label for expand is unchanged.
+        assertTrue(composer.contains("testTag(\"composer-expand\")"))
+        assertTrue(composer.contains("contentDescription = uiContext.getString(R.string.ui_expand)"))
     }
 
     @Test fun `attachment remove badge hit box is 48dp and keeps the painted badge`() {

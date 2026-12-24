@@ -379,7 +379,7 @@ class LocalizationResourcesTest {
             }
             val disclosure = translated.getValue("cache_keepalive_cost_disclosure")
             assertFalse("$locale disclosure still claims 7.9 hours", disclosure.contains("7.9"))
-            assertTrue("$locale disclosure missing 10 hour cap", disclosure.contains("10"))
+            assertTrue("$locale disclosure missing 30 hour cap", disclosure.contains("30"))
         }
     }
 

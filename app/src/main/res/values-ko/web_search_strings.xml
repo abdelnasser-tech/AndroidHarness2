@@ -49,4 +49,18 @@
     <string name="ws_desc_langsearch">"AI 앱을 위한 무료 웹 검색 API입니다."</string>
     <string name="ws_desc_jina">"한 번의 호출로 검색과 페이지 읽기를 합니다. 새 키마다 1,000만 토큰 무료."</string>
     <string name="ws_desc_firecrawl">"Firecrawl 스크래핑 플랫폼의 검색입니다. 무료 시작 크레딧 제공."</string>
+    <string name="ws_trio_label">"검색 트리오"</string>
+    <string name="ws_trio_ready">"준비됨"</string>
+    <string name="ws_trio_complete">"세 곳 모두 준비됐습니다. 전체 검색은 각각에 결과 10개를 요청하고, 실패한 제공업체는 다른 곳에서 재시도하며, 부족한 부분을 알립니다."</string>
+    <string name="ws_trio_incomplete">"아직 부족합니다: %1$s. 트리오가 완성될 때까지 그 자리는 다른 제공업체에서 재시도되고 부족함이 결과에 표시됩니다."</string>
+    <string name="ws_trio_get_langsearch">"무료 LangSearch 키 받기"</string>
+    <string name="ws_trio_add_langsearch">"LangSearch 키 추가"</string>
+    <string name="ws_trio_turn_on_langsearch">"LangSearch 켜기"</string>
+    <string name="ws_get_free_key">"무료 키 받기"</string>
+    <string name="ws_langsearch_steps">"LangSearch에는 키 없는 옵션이 없지만 키는 무료입니다: 카드가 필요 없고 일일 할당량이 있습니다. 키 페이지를 열어 키를 만든 뒤 여기에 붙여넣으세요. 앱의 암호화 저장소에 보관되며 LangSearch에만 전송됩니다."</string>
+    <string name="ws_key_paste_blank">"먼저 키를 붙여넣으세요."</string>
+    <string name="ws_key_paste_quotes">"키 주변의 따옴표를 제거하고 키 자체만 붙여넣으세요. 이 검사는 기기에서 이루어지며 할당량을 사용하지 않습니다."</string>
+    <string name="ws_key_paste_spaces">"붙여넣은 내용에 공백이나 줄바꿈이 있습니다. 키 자체만 붙여넣으세요. 이 검사는 기기에서 이루어지며 할당량을 사용하지 않습니다."</string>
+    <string name="ws_key_paste_url">"키가 아니라 웹 주소나 이메일처럼 보입니다. 제공업체의 키 페이지에서 키를 붙여넣으세요. 이 검사는 기기에서 이루어지며 할당량을 사용하지 않습니다."</string>
+    <string name="ws_key_paste_short">"키라고 하기에는 너무 짧아 보입니다. 키 전체를 붙여넣으세요. 이 검사는 기기에서 이루어지며 할당량을 사용하지 않습니다."</string>
 </resources>

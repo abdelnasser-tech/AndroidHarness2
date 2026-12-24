@@ -69,4 +69,18 @@
     <string name="ws_desc_langsearch">"واجهة بحث ويب مجانية مصمّمة لتطبيقات الذكاء الاصطناعي."</string>
     <string name="ws_desc_jina">"يبحث ويقرأ الصفحات في استدعاء واحد. 10 ملايين رمز مجاني لكل مفتاح جديد."</string>
     <string name="ws_desc_firecrawl">"بحث من منصة الاستخراج Firecrawl. رصيد بداية مجاني."</string>
+    <string name="ws_trio_label">"ثلاثي البحث"</string>
+    <string name="ws_trio_ready">"جاهز"</string>
+    <string name="ws_trio_complete">"الثلاثة جاهزون. البحث الكامل يطلب من كل واحد 10 نتائج، ويعيد المحاولة عند فشل مزوّد لدى آخر، ويُعلن أي نقص."</string>
+    <string name="ws_trio_incomplete">"ما زال مفقودًا: %1$s. حتى يكتمل الثلاثي، تُعاد محاولة ذلك الموضع لدى مزوّد آخر ويُعلن النقص في النتيجة."</string>
+    <string name="ws_trio_get_langsearch">"احصل على مفتاح LangSearch مجاني"</string>
+    <string name="ws_trio_add_langsearch">"أضف مفتاح LangSearch"</string>
+    <string name="ws_trio_turn_on_langsearch">"شغّل LangSearch"</string>
+    <string name="ws_get_free_key">"احصل على مفتاح مجاني"</string>
+    <string name="ws_langsearch_steps">"لا يوفّر LangSearch خيارًا بدون مفتاح، لكن مفتاحه مجاني: بدون بطاقة، مع حدّ يومي. افتح صفحة المفاتيح، أنشئ مفتاحًا، ثم الصقه هنا. يبقى في تخزين التطبيق المشفّر ولا يُرسل إلا إلى LangSearch."</string>
+    <string name="ws_key_paste_blank">"الصق مفتاحًا أولًا."</string>
+    <string name="ws_key_paste_quotes">"أزل علامات الاقتباس حول المفتاح والصق المفتاح نفسه فقط. يتم هذا الفحص على جهازك ولا يستهلك أي حصة."</string>
+    <string name="ws_key_paste_spaces">"يحتوي ما لصقته على مسافات أو فواصل أسطر. الصق المفتاح نفسه فقط. يتم هذا الفحص على جهازك ولا يستهلك أي حصة."</string>
+    <string name="ws_key_paste_url">"يبدو هذا عنوان ويب أو بريدًا إلكترونيًا، لا مفتاحًا. الصق المفتاح من صفحة مفاتيح المزوّد. يتم هذا الفحص على جهازك ولا يستهلك أي حصة."</string>
+    <string name="ws_key_paste_short">"يبدو هذا أقصر من أن يكون مفتاحًا. الصق المفتاح كاملًا. يتم هذا الفحص على جهازك ولا يستهلك أي حصة."</string>
 </resources>

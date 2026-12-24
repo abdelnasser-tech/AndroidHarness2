@@ -1543,7 +1543,7 @@
     <string name="cache_keepalive_interval">空闲间隔</string>
     <string name="cache_keepalive_max_pings">每个空闲期间的最大 ping 数</string>
     <string name="cache_keepalive_status">状态：%1$s。Ping：%2$d。上次命中：%3$s%%。上次费用：%4$s。本空闲期间总计：%5$s。%6$s</string>
-    <string name="cache_keepalive_cost_disclosure">费用披露：每个 ping 都是一个真实计费的 Meta 请求，关闭思考且只有一个输出 token。在 850k 缓存 Ember token 时约为 $0.0017，而一次冷未命中额外约为 $0.058。每个聊天的 ping 支出预算为冷未命中节省的一半（约 16 个 ping；间隔探测会随着保留证明更长间隔而把覆盖拉向 10 小时上限，因此证明更长间隔后一般支出会下降），最多 3 个聊天共享 $0.15 的全局上限。如果缓存在连续 ping 中途被驱逐，一个 ping 可能在先前 ping 之外按无缓存计费，因此最坏情况总计可能超过一次冷未命中；预算按最低预期费用设定，而不是最坏情况界限。20 分钟间隔曾完全未命中，227 分钟间隔曾命中，因此没有任何间隔保证温暖。Ping 和返回命中率、空闲间隔和 token 数会被记录，以学习驱逐曲线。WorkManager 能在进程死亡和应用更新后存续，并在前台重新启用，但 Android Doze 可能延迟 ping，强制停止会阻止后台工作，直到应用再次打开。Ping 文本不会添加到聊天历史中。</string>
+    <string name="cache_keepalive_cost_disclosure">费用披露：每个 ping 都是一个真实计费的 Meta 请求，关闭思考且只有一个输出 token。在 850k 缓存 Ember token 时约为 $0.0017，而一次冷未命中额外约为 $0.058。每个聊天的 ping 支出预算为冷未命中节省的一半（约 16 个 ping；间隔探测会随着保留证明更长间隔而把覆盖拉向 30 小时上限，因此证明更长间隔后一般支出会下降），最多 3 个聊天共享 $0.15 的全局上限。如果缓存在连续 ping 中途被驱逐，一个 ping 可能在先前 ping 之外按无缓存计费，因此最坏情况总计可能超过一次冷未命中；预算按最低预期费用设定，而不是最坏情况界限。20 分钟间隔曾完全未命中，227 分钟间隔曾命中，因此没有任何间隔保证温暖。Ping 和返回命中率、空闲间隔和 token 数会被记录，以学习驱逐曲线。WorkManager 能在进程死亡和应用更新后存续，并在前台重新启用，但 Android Doze 可能延迟 ping，强制停止会阻止后台工作，直到应用再次打开。Ping 文本不会添加到聊天历史中。</string>
     <string name="meta_reasoning_summary_title">Meta 推理摘要</string>
     <string name="meta_reasoning_summary_desc">仅适用于确切的 Meta Responses。详细模式会在思考中保留更多推理结构。原始思维链仍保持私密。</string>
     <string name="meta_reasoning_summary_auto">自动</string>

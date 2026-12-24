@@ -261,23 +261,53 @@ class BgProcessStore(
                 return@forEach
             }
             val recordedExit = e.exitCodePath?.let { runCatching { File(it).readText().trim().toIntOrNull() }.getOrNull() }
+            // Self-daemonizing job: the launcher wrote its exit file and
+            // died, but a double-forked child still holds the log (and
+            // its port). The in-shell monitor detects the surviving fd
+            // holder, keeps capping the log, and refreshes a .daemon
+            // marker beside it. Reporting plain "exited" here was false
+            // and made bg_kill refuse to stop the daemon.
+            val logFile = logFileFor(e)
+            val daemonMarker = File(logFile.path + ".daemon")
+            val markerAgeMs = if (daemonMarker.exists())
+                System.currentTimeMillis() - daemonMarker.lastModified() else null
+            val markerFresh = markerAgeMs != null && markerAgeMs <= BG_DAEMON_MARKER_FRESH_MS
+            val appHandle = if (e.source == "APP") appProcesses[e.id] else null
+            // Same-uid fd holders are directly verifiable for APP jobs;
+            // a fresh marker alone must not resurrect a job whose
+            // holders a direct scan just proved gone.
+            val appHolders = e.source == "APP" &&
+                (recordedExit != null || daemonMarker.exists() || appHandle?.isAlive != true) &&
+                pidsWithFd(logFile).isNotEmpty()
+            val daemonState = when {
+                e.source == "APP" -> when {
+                    appHolders && !(appHandle?.isAlive == true && recordedExit == null && !daemonMarker.exists()) -> "daemonized"
+                    else -> null
+                }
+                markerFresh -> "daemonized"
+                daemonMarker.exists() -> "daemonized-unverified"
+                else -> null
+            }
+            if (daemonState != null) {
+                val daemonized = e.copy(
+                    exitCode = recordedExit ?: e.exitCode,
+                    finishedAt = null, termination = daemonState)
+                if (daemonized != e) { entries[e.id] = daemonized; changed = true }
+                out += daemonized to true
+                return@forEach
+            }
             val observed = when (e.source) {
                 "ROOT" -> if (recordedExit != null) false else rootLiveness(e.pid)
                 "SHIZUKU" -> if (recordedExit != null) false else privilegedLiveness(e.pid)
-                else -> {
-                    val handle = appProcesses[e.id]
-                    when {
-                        handle != null -> handle.isAlive
-                        recordedExit != null -> false
-                        // Previous app session: no Process handle survives,
-                        // but an app-uid child can outlive the app as an
-                        // orphan still holding its log (and its port).
-                        // Reporting it "exited" here also made bg_kill
-                        // refuse to stop it. Same-uid fd holders are the
-                        // reachable truth.
-                        e.startedAt < bootAt -> pidsWithFd(logFileFor(e)).isNotEmpty()
-                        else -> false
-                    }
+                else -> when {
+                    appHandle != null -> appHandle.isAlive
+                    recordedExit != null -> false
+                    // Previous app session: no Process handle survives,
+                    // but an app-uid child can outlive the app as an
+                    // orphan still holding its log (and its port).
+                    // Same-uid fd holders are the reachable truth
+                    // (handled as daemonized above when present).
+                    else -> false
                 }
             }
             if (observed == null) {
@@ -287,7 +317,15 @@ class BgProcessStore(
                 out += e to true
             } else {
                 val code = recordedExit ?: appProcesses[e.id]?.let { runCatching { it.exitValue() }.getOrNull() }
-                val finished = e.copy(exitCode = code, finishedAt = System.currentTimeMillis(), termination = "exited")
+                val wasDaemonized = e.termination?.startsWith("daemonized") == true
+                if (wasDaemonized) noteMaintenance(
+                    "[job ${e.id}: daemonized process no longer holds its log; " +
+                        "launcher exit ${code?.toString() ?: "unknown"}, daemon exit unknown]")
+                // Verified no holders (APP) or no marker (privileged):
+                // a leftover marker must not resurrect the job.
+                if (e.source == "APP") runCatching { daemonMarker.delete() }
+                val finished = e.copy(exitCode = code, finishedAt = System.currentTimeMillis(),
+                    termination = if (wasDaemonized) "exited-after-daemon" else "exited")
                 entries[e.id] = finished
                 appProcesses.remove(e.id)
                 out += finished to false
@@ -315,6 +353,7 @@ class BgProcessStore(
                     runCatching { File(log.path + ".exit").delete() }
                     runCatching { File(log.path + ".rot").delete() }
                     runCatching { File(log.path + ".rot.2").delete() }
+                    runCatching { File(log.path + ".daemon").delete() }
                 }
                 entry.exitCodePath?.takeIf { it.contains("/.harness/bg/") }
                     ?.let { runCatching { File(it).delete() } }
@@ -382,17 +421,25 @@ class BgProcessStore(
         if (e.source == "SHIZUKU" && privilegedLiveness(e.pid) == null) return false
         if (e.source == "ROOT" && rootLiveness(e.pid) == null) return false
         val logFile = logFileFor(e)
+        // Daemonized: launcher pid is already dead, so wrapper liveness
+        // proves nothing about the daemon. The privileged service kills
+        // by log-fd holders in that case and its result is the truth;
+        // ignoring it reported "killed" while the daemon kept its port.
+        val daemonized = e.termination?.startsWith("daemonized") == true ||
+            File(logFile.path + ".daemon").exists()
         val ok = when (e.source) {
             "ROOT" -> {
-                runCatching { deviceAccess?.root?.service?.killTrackedProcess(e.pid, logFile.absolutePath) }
-                rootLiveness(e.pid) == false
+                val result = runCatching {
+                    deviceAccess?.root?.service?.killTrackedProcess(e.pid, logFile.absolutePath)
+                }.getOrNull() == true
+                rootLiveness(e.pid) == false && (!daemonized || result)
             }
             "SHIZUKU" -> {
-                shizuku.killProcess(e.pid, logFile.absolutePath)
+                val result = shizuku.killProcess(e.pid, logFile.absolutePath)
                 // Service already escalated TERM->grace->KILL; any fd
                 // holder still reachable from the app uid is a survivor.
                 signalPidsWithFd(logFile, android.system.OsConstants.SIGKILL)
-                privilegedLiveness(e.pid) == false
+                privilegedLiveness(e.pid) == false && (!daemonized || result)
             }
             else -> {
                 val p = appProcesses[id]
@@ -405,6 +452,21 @@ class BgProcessStore(
                     // Explicit stop escalates: SIGTERM group/children/fd
                     // holders/leader, bounded grace, SIGKILL survivors.
                     // Was SIGKILL-first plus destroyForcibly.
+                    // A daemonized child escapes the wrapper's process
+                    // group; only its log fd betrays it. Include fd
+                    // holders in the alive check (throttled: a /proc
+                    // scan every 50ms escalation tick is waste) or a
+                    // TERM-ignoring daemon never reaches SIGKILL.
+                    var fdCheckAt = 0L
+                    var fdAlive = false
+                    fun holdersAlive(): Boolean {
+                        val nowMs = System.currentTimeMillis()
+                        if (nowMs - fdCheckAt >= 250L) {
+                            fdCheckAt = nowMs
+                            fdAlive = pidsWithFd(logFile).isNotEmpty()
+                        }
+                        return fdAlive
+                    }
                     KillEscalation.terminate(
                         signalAll = { signal ->
                             if (pid != null && pid > 0) {
@@ -421,11 +483,12 @@ class BgProcessStore(
                             else p.destroy()
                         },
                         alive = {
-                            p.isAlive || (pid != null && pid > 0 && HangGuard.groupHasLive(pid))
+                            p.isAlive || (pid != null && pid > 0 && HangGuard.groupHasLive(pid)) ||
+                                holdersAlive()
                         },
                     )
                     p.waitFor(2, TimeUnit.SECONDS)
-                    !p.isAlive
+                    !p.isAlive && pidsWithFd(logFile).isEmpty()
                 } else {
                     // No local Process handle (previous app session): the
                     // fd holders are all we can reach; same escalation.
@@ -444,8 +507,13 @@ class BgProcessStore(
         // file (written when the wrapper shell survives long enough).
         // TERM-responsive stops now exit 128+15, not always 128+9, so an
         // unrecorded privileged stop is unknown rather than assumed 137.
-        val exitCode = appProcesses[id]?.let { runCatching { it.exitValue() }.getOrNull() }
-            ?: e.exitCodePath?.let { runCatching { File(it).readText().trim().toIntOrNull() }.getOrNull() }
+        // For a daemonized job the exit file holds the launcher's code,
+        // not the daemon's; reporting it as the killed job's exit code
+        // would be false. Daemon exit stays unknown.
+        val exitCode = if (daemonized) null
+            else appProcesses[id]?.let { runCatching { it.exitValue() }.getOrNull() }
+                ?: e.exitCodePath?.let { runCatching { File(it).readText().trim().toIntOrNull() }.getOrNull() }
+        runCatching { File(logFile.path + ".daemon").delete() }
         appProcesses.remove(id)
         entries[id] = e.copy(finishedAt = System.currentTimeMillis(), exitCode = exitCode, termination = "killed")
         persist()
@@ -487,6 +555,13 @@ class BgProcessStore(
             bgLogRotationNotice(String(buf, Charsets.UTF_8).lineSequence().firstOrNull().orEmpty())
         }
     }.getOrNull()
+
+    /** True while the in-shell monitor is refreshing the daemon marker. */
+    fun daemonMonitorFresh(entry: BgProcessEntry): Boolean {
+        val marker = File(logFileFor(entry).path + ".daemon")
+        return marker.exists() &&
+            System.currentTimeMillis() - marker.lastModified() <= BG_DAEMON_MARKER_FRESH_MS
+    }
 
     /** Pids holding [logFile] open (same-uid visible only). */
     private fun pidsWithFd(logFile: File): List<Int> {
@@ -535,6 +610,8 @@ internal const val BG_LOG_CAP_BYTES = 1_048_576L
 internal const val BG_LOG_KEEP_BYTES = 524_288L
 internal const val BG_LOG_HEAD_BYTES = 131_072L
 internal const val BG_LOG_ROTATE_POLL_SECONDS = 15
+/** Monitor refreshes the .daemon marker at least every 5s; 90s = dead monitor. */
+internal const val BG_DAEMON_MARKER_FRESH_MS = 90_000L
 internal const val BG_TERMINAL_RETAINED = 100
 internal const val BG_TERMINAL_RETENTION_MS = 30L * 24 * 60 * 60 * 1000
 internal const val BG_QUARANTINE_RETENTION_MS = 30L * 24 * 60 * 60 * 1000
@@ -605,10 +682,25 @@ internal fun rotateBgLogIfNeeded(
 }
 
 /**
- * POSIX sh function rotating "$1" in place; shared by the in-shell
- * monitor and the SSH list script so both tiers cap identically.
+ * POSIX sh helpers for the in-shell monitor, shared by local jobs and
+ * the SSH list script so both tiers cap identically. Written for
+ * Android's mksh + toybox (and dash/bash/busybox on SSH hosts): no
+ * bashisms, no `local`, no arrays, integer-only sleep, and every
+ * external command is either probed with `command -v` or its failure
+ * aborts the rotation BEFORE the log is truncated. That last point
+ * matters: `missing-cmd > log` truncates the log before the shell
+ * reports the missing command, so an unguarded final `cat > log` on a
+ * toybox build without cat would destroy the log it meant to cap.
+ * Size comes from stat (toybox/GNU -c %s, BSD -f %z) with wc as the
+ * fallback, so a poll need not read the whole log where wc lacks an
+ * fstat shortcut. The previous dropped-bytes total is parsed with
+ * pure shell instead of sed, and `tr -d ' '` replaces `tr -d ' \t'`
+ * (whether toybox tr expands \t is build-dependent; wc pads with
+ * spaces, never tabs, when reading stdin).
  * Requires an O_APPEND writer (local appendTo, SSH >>) for the same
- * inode reason as [rotateBgLogIfNeeded].
+ * inode reason as [rotateBgLogIfNeeded]. Sets _hbg_sz to the log size
+ * it last saw (post-rotation size after a successful rotation) so the
+ * monitor can adapt its poll interval.
  */
 internal fun bgLogRotateShellFunction(
     capBytes: Long = BG_LOG_CAP_BYTES,
@@ -616,29 +708,73 @@ internal fun bgLogRotateShellFunction(
     headBytes: Long = BG_LOG_HEAD_BYTES,
 ): String {
     val tailBytes = keepBytes - headBytes
-    return "harness_bg_rotate() { _log=\"\$1\"; " +
-        "_sz=\$(wc -c < \"\$_log\" 2>/dev/null | tr -d ' \\t'); " +
-        "case \"\$_sz\" in ''|*[!0-9]*) return 1;; esac; " +
+    return "harness_bg_size() { _s=\$(stat -c %s \"\$1\" 2>/dev/null); " +
+        "case \"\$_s\" in ''|*[!0-9]*) _s=\$(stat -f %z \"\$1\" 2>/dev/null);; esac; " +
+        "case \"\$_s\" in ''|*[!0-9]*) _s=\$(wc -c < \"\$1\" 2>/dev/null | tr -d ' ');; esac; " +
+        "case \"\$_s\" in ''|*[!0-9]*) _s='';; esac; printf '%s' \"\$_s\"; }\n" +
+        "harness_bg_rotate() { _log=\"\$1\"; _hbg_sz=0; " +
+        "_sz=\$(harness_bg_size \"\$_log\"); " +
+        "case \"\$_sz\" in ''|*[!0-9]*) return 1;; esac; _hbg_sz=\$_sz; " +
         "[ \"\$_sz\" -gt $capBytes ] || return 0; " +
-        "_prev=\$(sed -n '1s/^\\[log rotated: dropped \\([0-9][0-9]*\\) bytes.*/\\1/p' \"\$_log\" 2>/dev/null); " +
-        "case \"\$_prev\" in ''|*[!0-9]*) _prev=0;; esac; " +
+        "for _c in head tail cat rm; do command -v \"\$_c\" >/dev/null 2>&1 || return 1; done; " +
+        "_prev=0; _first=''; IFS= read -r _first < \"\$_log\" 2>/dev/null; " +
+        "case \"\$_first\" in '[log rotated: dropped '*) " +
+        "_rest=\${_first#'[log rotated: dropped '}; _prev=\${_rest%% *}; " +
+        "case \"\$_prev\" in ''|*[!0-9]*) _prev=0;; esac;; esac; " +
         "_tmp=\"\$_log.rot\"; " +
-        "{ head -c $headBytes \"\$_log\"; printf '\\n[log rotated: middle dropped]\\n'; " +
-        "tail -c $tailBytes \"\$_log\"; } > \"\$_tmp\" 2>/dev/null || { rm -f \"\$_tmp\"; return 1; }; " +
-        "_new=\$(wc -c < \"\$_tmp\" 2>/dev/null | tr -d ' \\t'); " +
+        "head -c $headBytes \"\$_log\" > \"\$_tmp\" 2>/dev/null && " +
+        "printf '\\n[log rotated: middle dropped]\\n' >> \"\$_tmp\" && " +
+        "tail -c $tailBytes \"\$_log\" >> \"\$_tmp\" 2>/dev/null || " +
+        "{ rm -f \"\$_tmp\"; return 1; }; " +
+        "_new=\$(harness_bg_size \"\$_tmp\"); " +
         "case \"\$_new\" in ''|*[!0-9]*) rm -f \"\$_tmp\"; return 1;; esac; " +
         "_dropped=\$((_prev + _sz - _new)); " +
-        "{ printf '[log rotated: dropped %s bytes from the middle; kept head+tail, cap %s bytes - do not claim anything is absent from this log]\\n' \"\$_dropped\" $capBytes; cat \"\$_tmp\"; } > \"\$_tmp.2\" 2>/dev/null && " +
-        "cat \"\$_tmp.2\" > \"\$_log\" 2>/dev/null; _rc=\$?; rm -f \"\$_tmp\" \"\$_tmp.2\"; return \$_rc; }"
+        "{ printf '[log rotated: dropped %s bytes from the middle; kept head+tail, cap %s bytes - do not claim anything is absent from this log]\\n' \"\$_dropped\" $capBytes; " +
+        "cat \"\$_tmp\"; } > \"\$_tmp.2\" 2>/dev/null && cat \"\$_tmp.2\" > \"\$_log\" 2>/dev/null; " +
+        "_rc=\$?; rm -f \"\$_tmp\" \"\$_tmp.2\"; " +
+        "[ \$_rc -eq 0 ] && _hbg_sz=\$_new; return \$_rc; }"
 }
+
+/**
+ * True when some process holds "$1" open, via /proc fd symlinks. The
+ * monitor runs as the job's own uid (app, shell, or root), so the
+ * daemon's fd is visible to it even when the app cannot see it.
+ * Primary path is one ls+grep; the subshell swallows ls's exit code
+ * (permission-denied fd dirs make ls fail even with good output, and
+ * pipefail would otherwise turn a match into a miss). Fallback is a
+ * readlink loop when ls/grep are absent. No /proc (macOS SSH host)
+ * means no detection: holders report absent, as before this check.
+ */
+internal fun bgLogHoldersShellFunction(): String =
+    "harness_bg_holders() { " +
+        "if command -v ls >/dev/null 2>&1 && command -v grep >/dev/null 2>&1; then " +
+        "( ls -l /proc/[0-9]*/fd 2>/dev/null; exit 0 ) | grep -F -e \" -> \$1\" >/dev/null 2>&1; " +
+        "return \$?; fi; " +
+        "command -v readlink >/dev/null 2>&1 || return 1; " +
+        "for _fd in /proc/[0-9]*/fd/*; do _tgt=\$(readlink \"\$_fd\" 2>/dev/null); " +
+        "case \"\$_tgt\" in \"\$1\"|\"\$1 (deleted)\") return 0;; esac; done; return 1; }"
 
 /**
  * Background monitor keeping the log capped while the job runs, so a
  * dev server nobody lists for days still cannot fill storage. Watches
  * the wrapper shell ($$ in the launching shell) and the exit file;
  * holds no log fd except during a rotation, so fd-holder liveness and
- * kill escalation see only the job itself. Overshoot between polls is
- * bounded by write rate x poll interval.
+ * kill escalation see only the job itself.
+ *
+ * Self-daemonizing jobs: when the launcher exits but a double-forked
+ * child still holds the log, the monitor stays alive, keeps rotating,
+ * and refreshes "<log>.daemon" every poll so bg_list can report the
+ * daemon truthfully instead of plain "exited" (and bg_kill can still
+ * reach it). The marker is removed when no holder remains; a stale
+ * marker means the monitor itself died.
+ *
+ * Poll overshoot: the first recheck is after ~3s (not a full base
+ * poll) so the growth rate is learned early, then the interval adapts
+ * to headroom/rate and to size tiers near the cap, bounded by
+ * [pollSeconds]. Sleeps are sub-polled every <=5s so launcher exit
+ * (and daemon detection) is noticed promptly instead of up to a full
+ * base poll late. A burst faster than any poll can still overshoot
+ * between checks; the cap is a rotation trigger, not a hard limit.
  */
 internal fun bgLogRotateMonitorScript(
     logPath: String,
@@ -647,10 +783,49 @@ internal fun bgLogRotateMonitorScript(
     keepBytes: Long = BG_LOG_KEEP_BYTES,
     headBytes: Long = BG_LOG_HEAD_BYTES,
     pollSeconds: Int = BG_LOG_ROTATE_POLL_SECONDS,
-): String = bgLogRotateShellFunction(capBytes, keepBytes, headBytes) + "\n" +
-    "( while [ ! -f ${bgShellQuote(exitPath)} ] && kill -0 \$\$ 2>/dev/null; do " +
-    "sleep $pollSeconds; [ -f ${bgShellQuote(exitPath)} ] && break; " +
-    "harness_bg_rotate ${bgShellQuote(logPath)}; done ) >/dev/null 2>&1 </dev/null &"
+): String {
+    val base = pollSeconds.coerceAtLeast(1)
+    val nearCapPoll = maxOf(1, base / 5)
+    val midPoll = maxOf(1, base / 3)
+    val firstPoll = minOf(3, base)
+    return bgLogRotateShellFunction(capBytes, keepBytes, headBytes) + "\n" +
+        bgLogHoldersShellFunction() + "\n" +
+        "( _log=${bgShellQuote(logPath)}; _exit=${bgShellQuote(exitPath)}; " +
+        "_marker=\"\$_log.daemon\"; " +
+        // Fd symlink targets are canonical; a relative or symlinked log
+        // path would never match them. Resolve the directory once.
+        "_dir=\${_log%/*}; _base=\${_log##*/}; " +
+        "case \"\$_dir\" in \"\$_log\") _dir=.;; '') _dir=/;; esac; " +
+        "_real=\$(cd \"\$_dir\" 2>/dev/null && pwd -P 2>/dev/null); " +
+        "case \"\$_real\" in /*) _log=\"\$_real/\$_base\"; _marker=\"\$_log.daemon\";; esac; " +
+        // Without sleep the loop would spin; one check, then give up.
+        "command -v sleep >/dev/null 2>&1 || { harness_bg_rotate \"\$_log\"; exit 0; }; " +
+        "_daemon=0; _prev=0; _slept=0; _first=1; " +
+        "while :; do " +
+        "harness_bg_rotate \"\$_log\"; _rc=\$?; _sz=\${_hbg_sz:-0}; " +
+        "if [ -f \"\$_exit\" ] || ! kill -0 \$\$ 2>/dev/null; then " +
+        "_n=0; while kill -0 \$\$ 2>/dev/null && [ \$_n -lt 5 ]; do sleep 1; _n=\$((_n+1)); done; " +
+        "if harness_bg_holders \"\$_log\"; then _daemon=1; " +
+        "printf '%s\\n' 'daemonized: launcher exited; a process still holds this log' > \"\$_marker\" 2>/dev/null; " +
+        "else rm -f \"\$_marker\" 2>/dev/null; break; fi; fi; " +
+        "_poll=$base; " +
+        "if [ \$_first -eq 1 ]; then _poll=$firstPoll; _first=0; " +
+        "elif [ \$_rc -eq 0 ]; then " +
+        "if [ \$_sz -gt ${capBytes * 3 / 4} ]; then _poll=$nearCapPoll; " +
+        "elif [ \$_sz -gt ${capBytes / 2} ]; then _poll=$midPoll; fi; " +
+        "if [ \$_slept -gt 0 ] && [ \$_sz -gt \$_prev ] && [ \$_sz -lt $capBytes ]; then " +
+        "_rate=\$(((_sz - _prev) / _slept)); " +
+        "if [ \$_rate -gt 0 ]; then _eta=\$((($capBytes - _sz) / _rate / 2)); " +
+        "[ \$_eta -lt 2 ] && _eta=2; [ \$_eta -lt \$_poll ] && _poll=\$_eta; fi; fi; fi; " +
+        "if [ \$_daemon -eq 1 ] && [ \$_poll -gt $midPoll ]; then _poll=$midPoll; fi; " +
+        "[ \$_poll -lt 1 ] && _poll=1; [ \$_poll -gt $base ] && _poll=$base; " +
+        "_prev=\$_sz; _n=0; " +
+        "while [ \$_n -lt \$_poll ]; do _step=\$((_poll - _n)); " +
+        "[ \$_step -gt $midPoll ] && _step=$midPoll; " +
+        "sleep \$_step; _n=\$((_n + _step)); " +
+        "[ -f \"\$_exit\" ] && break; kill -0 \$\$ 2>/dev/null || break; done; " +
+        "_slept=\$_n; done ) >/dev/null 2>&1 </dev/null &"
+}
 
 /** Delete quarantined corrupt registries past retention; one note per file. */
 internal fun pruneQuarantinedBgRegistries(
@@ -670,7 +845,7 @@ internal fun pruneQuarantinedBgRegistries(
 }
 
 private val BG_LOG_FILE_NAME =
-    Regex("""^\d+(-[0-9a-z]+)?\.log(\.exit|\.rot(\.2)?)?$""")
+    Regex("""^\d+(-[0-9a-z]+)?\.log(\.exit|\.daemon|\.rot(\.2)?)?$""")
 
 /**
  * Delete our own log/exit/rotation files in [dir] that no registry row
@@ -686,8 +861,8 @@ internal fun pruneOrphanedBgLogs(
     val files = dir.listFiles { f -> f.isFile && BG_LOG_FILE_NAME.matches(f.name) }
         ?: return emptyList()
     return files.filter { f ->
-        val base = File(dir, f.name.removeSuffix(".exit").removeSuffix(".rot.2")
-            .removeSuffix(".rot"))
+        val base = File(dir, f.name.removeSuffix(".exit").removeSuffix(".daemon")
+            .removeSuffix(".rot.2").removeSuffix(".rot"))
         val basePath = runCatching { base.canonicalPath }.getOrDefault(base.absolutePath)
         basePath !in referencedLogPaths && now - f.lastModified() > retentionMs
     }.map { f ->

@@ -156,11 +156,13 @@ class BgListTool(
             if (waitSeconds > 0) {
                 val waited = (System.currentTimeMillis() - startedWait) / 1000
                 val stillRunning = entries.any { (e, alive) -> bgWaitable(e, alive) }
-                val unknown = entries.any { it.first.termination == "unverified" }
+                val unknown = entries.any {
+                    it.first.termination == "unverified" || it.first.termination == "daemonized-unverified"
+                }
                 sb.append("[waited ${waited}s; ").append(when {
                     entries.isEmpty() && stale.isEmpty() -> "no matching job"
                     stillRunning -> "still running, wait again with bg_list wait_seconds instead of polling"
-                    unknown -> "status unknown (backend disconnected); reconnect it instead of waiting again"
+                    unknown -> "status unknown (backend disconnected or daemon monitor heartbeat stale); reconnect/check instead of waiting again"
                     else -> "finished"
                 }).append("]\n")
             }
@@ -182,8 +184,22 @@ class BgListTool(
                 val uptime = (((e.finishedAt ?: System.currentTimeMillis()) - e.startedAt) / 1000)
                     .coerceAtLeast(0)
                 sb.append("[${e.id}] ")
-                    .append(if (e.termination == "unverified") "status unknown (reconnect ${e.source.lowercase()})"
-                        else if (alive) "running" else "${e.termination ?: "exited"} (exit ${e.exitCode?.toString() ?: "unknown"})")
+                    .append(when {
+                        e.termination == "unverified" -> "status unknown (reconnect ${e.source.lowercase()})"
+                        // Launcher exit code is not the daemon's; label it.
+                        e.termination == "daemonized" ->
+                            "daemonized: launcher exited (exit ${e.exitCode?.toString() ?: "unknown"}), " +
+                                "a process still holds the log" +
+                                if (store.daemonMonitorFresh(e)) " (monitor capping it; bg_kill stops it)"
+                                else " (log monitor not running; log may grow past the cap; bg_kill stops it)"
+                        e.termination == "daemonized-unverified" ->
+                            "daemonized?: launcher exited (exit ${e.exitCode?.toString() ?: "unknown"}), " +
+                                "monitor heartbeat stale so the daemon may have ended; bg_kill tries its log holders"
+                        e.termination == "exited-after-daemon" ->
+                            "daemonized process ended (launcher exit ${e.exitCode?.toString() ?: "unknown"}; daemon exit unknown)"
+                        alive -> "running"
+                        else -> "${e.termination ?: "exited"} (exit ${e.exitCode?.toString() ?: "unknown"})"
+                    })
                     .append(" (${uptime}s, via ").append(e.source.lowercase()).append(")")
                     .append(if (e.startedAt < store.bootAt) " [prev app session]" else "")
                     .append(" ")
@@ -256,9 +272,10 @@ internal fun bgListMatches(
     entry: com.androidharness.app.data.BgProcessEntry, scope: String, ctx: ToolContext, id: Int?,
 ): Boolean = if (id != null) entry.id == id else backgroundJobMatches(entry, scope, ctx)
 
-/** Only a verified-live job is worth blocking a wait on. */
+/** Only a verified-live job is worth blocking a wait on. A daemonized
+ * job with a fresh monitor heartbeat is verified-live; a stale one is not. */
 internal fun bgWaitable(entry: com.androidharness.app.data.BgProcessEntry, alive: Boolean): Boolean =
-    alive && entry.termination != "unverified"
+    alive && entry.termination != "unverified" && entry.termination != "daemonized-unverified"
 
 internal const val BG_LIST_LOG_BUDGET = 24_000
 

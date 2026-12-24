@@ -57,4 +57,18 @@
     <string name="ws_desc_langsearch">"API de recherche web gratuite pour les applications IA."</string>
     <string name="ws_desc_jina">"Recherche et lit les pages en un seul appel. 10 M de tokens gratuits par nouvelle clé."</string>
     <string name="ws_desc_firecrawl">"Recherche depuis la plateforme de scraping Firecrawl. Crédit de départ gratuit."</string>
+    <string name="ws_trio_label">"Trio de recherche"</string>
+    <string name="ws_trio_ready">"Prêt"</string>
+    <string name="ws_trio_complete">"Les trois sont prêts. Une recherche complète demande 10 résultats à chacun, réessaie un fournisseur en échec chez un autre et signale tout manque."</string>
+    <string name="ws_trio_incomplete">"Manque encore : %1$s. Tant que le trio est incomplet, cette place est réessayée chez un autre fournisseur et le manque est signalé dans le résultat."</string>
+    <string name="ws_trio_get_langsearch">"Obtenir une clé LangSearch gratuite"</string>
+    <string name="ws_trio_add_langsearch">"Ajouter la clé LangSearch"</string>
+    <string name="ws_trio_turn_on_langsearch">"Activer LangSearch"</string>
+    <string name="ws_get_free_key">"Obtenir une clé gratuite"</string>
+    <string name="ws_langsearch_steps">"LangSearch n'a pas d'option sans clé, mais sa clé est gratuite : aucune carte requise, avec un quota quotidien. Ouvrez la page des clés, créez une clé, puis collez-la ici. Elle reste dans le stockage chiffré de l'application et n'est envoyée qu'à LangSearch."</string>
+    <string name="ws_key_paste_blank">"Collez d'abord une clé."</string>
+    <string name="ws_key_paste_quotes">"Retirez les guillemets autour de la clé et collez uniquement la clé. Cette vérification se fait sur votre appareil et ne consomme aucun quota."</string>
+    <string name="ws_key_paste_spaces">"Le texte collé contient des espaces ou des sauts de ligne. Collez uniquement la clé. Cette vérification se fait sur votre appareil et ne consomme aucun quota."</string>
+    <string name="ws_key_paste_url">"Cela ressemble à une adresse web ou un e-mail, pas à une clé. Collez la clé depuis la page des clés du fournisseur. Cette vérification se fait sur votre appareil et ne consomme aucun quota."</string>
+    <string name="ws_key_paste_short">"Cela semble trop court pour une clé. Collez la clé entière. Cette vérification se fait sur votre appareil et ne consomme aucun quota."</string>
 </resources>

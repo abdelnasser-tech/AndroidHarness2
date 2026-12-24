@@ -2,9 +2,10 @@
 <resources>
     <string name="question_recommended">推荐</string>
     <string name="question_auto_continue">没有回答?将在 %1$s 后使用推荐选项继续。</string>
+    <string name="question_no_auto_continue">这需要你的回答——不会自行继续。</string>
     <string name="questions_group">问题</string>
     <string name="auto_continue_title">自动继续问题</string>
-    <string name="auto_continue_desc">开启后,代理问题在 5 分钟无人回答后会自动使用推荐选项继续。关闭后,当前和以后的问题都会等待你的回答。</string>
+    <string name="auto_continue_desc">开启后,代理问题在 5 分钟无人回答后会自动使用推荐选项继续。关闭后,当前和以后的问题都会等待你的回答。 会批准破坏性、特权、付费或不可逆事项的问题，一律等待你的回答。</string>
     <string name="auto_continue_search_desc">允许未回答的代理问题在 5 分钟后使用推荐选项继续</string>
     <string name="show_todo_title">显示待办列表</string>
     <string name="show_todo_desc">在 Code 的消息框上方显示代理的任务列表。关闭后列表保持隐藏,代理仍照常工作。</string>

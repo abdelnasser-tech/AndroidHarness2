@@ -53,4 +53,18 @@
     <string name="ws_desc_langsearch">"AI ऐप के लिए मुफ़्त वेब खोज API।"</string>
     <string name="ws_desc_jina">"एक कॉल में खोजता और पेज पढ़ता है। हर नई कुंजी के लिए 1 करोड़ मुफ़्त टोकन।"</string>
     <string name="ws_desc_firecrawl">"Firecrawl स्क्रेपिंग प्लेटफ़ॉर्म से खोज। मुफ़्त शुरुआती क्रेडिट।"</string>
+    <string name="ws_trio_label">"खोज त्रयी"</string>
+    <string name="ws_trio_ready">"तैयार"</string>
+    <string name="ws_trio_complete">"तीनों तैयार हैं। पूरी खोज हर एक से 10 परिणाम माँगती है, विफल प्रदाता को दूसरे पर फिर आज़माती है, और किसी भी कमी की जानकारी देती है।"</string>
+    <string name="ws_trio_incomplete">"अभी भी गायब है: %1$s। जब तक त्रयी पूरी न हो, वह स्थान दूसरे प्रदाता पर फिर आज़माया जाता है और कमी परिणाम में बताई जाती है।"</string>
+    <string name="ws_trio_get_langsearch">"मुफ़्त LangSearch कुंजी लें"</string>
+    <string name="ws_trio_add_langsearch">"LangSearch कुंजी जोड़ें"</string>
+    <string name="ws_trio_turn_on_langsearch">"LangSearch चालू करें"</string>
+    <string name="ws_get_free_key">"मुफ़्त कुंजी लें"</string>
+    <string name="ws_langsearch_steps">"LangSearch में बिना कुंजी का विकल्प नहीं है, लेकिन इसकी कुंजी मुफ़्त है: कार्ड ज़रूरी नहीं, रोज़ाना सीमा के साथ। कुंजी पेज खोलें, कुंजी बनाएँ, फिर यहाँ चिपकाएँ। यह ऐप के एन्क्रिप्टेड स्टोरेज में रहती है और केवल LangSearch को भेजी जाती है।"</string>
+    <string name="ws_key_paste_blank">"पहले एक कुंजी चिपकाएँ।"</string>
+    <string name="ws_key_paste_quotes">"कुंजी के आसपास के उद्धरण हटाकर केवल कुंजी ही चिपकाएँ। यह जाँच आपके डिवाइस पर होती है और कोई कोटा खर्च नहीं होता।"</string>
+    <string name="ws_key_paste_spaces">"चिपकाए गए पाठ में स्पेस या लाइन ब्रेक हैं। केवल कुंजी ही चिपकाएँ। यह जाँच आपके डिवाइस पर होती है और कोई कोटा खर्च नहीं होता।"</string>
+    <string name="ws_key_paste_url">"यह वेब पता या ईमेल लगता है, कुंजी नहीं। प्रदाता के कुंजी पेज से कुंजी चिपकाएँ। यह जाँच आपके डिवाइस पर होती है और कोई कोटा खर्च नहीं होता।"</string>
+    <string name="ws_key_paste_short">"यह कुंजी होने के लिए बहुत छोटा लगता है। पूरी कुंजी चिपकाएँ। यह जाँच आपके डिवाइस पर होती है और कोई कोटा खर्च नहीं होता।"</string>
 </resources>

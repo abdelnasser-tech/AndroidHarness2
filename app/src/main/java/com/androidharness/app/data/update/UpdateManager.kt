@@ -211,11 +211,17 @@ class UpdateManager(
                 val total = body.contentLength().takeIf { it > 0 } ?: release.apkBytes
                 require(total <= UpdateInstallPolicy.MAX_APK_BYTES) { "Update APK is too large." }
                 val digest = java.security.MessageDigest.getInstance("SHA-256")
+                // Overall deadline, not just the 60s read timeout: a
+                // trickling connection (a byte every few seconds)
+                // would otherwise hold Step.Downloading -- and with
+                // it every later check -- indefinitely.
+                val deadlineNanos = System.nanoTime() + DOWNLOAD_TIMEOUT_MS * 1_000_000L
                 var read = 0L
                 body.byteStream().use { input -> java.io.FileOutputStream(partial).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         if (cancelled.get() || Thread.currentThread().isInterrupted) throw kotlinx.coroutines.CancellationException()
+                        check(System.nanoTime() < deadlineNanos) { "Update download timed out. Try again." }
                         val n = input.read(buffer); if (n < 0) break
                         read += n; require(read <= UpdateInstallPolicy.MAX_APK_BYTES) { "Update APK is too large." }
                         output.write(buffer, 0, n); digest.update(buffer, 0, n)
@@ -233,7 +239,9 @@ class UpdateManager(
                 // never downgrade to an unverified install.
                 val sidecarHex = release.checksumUrl?.let { url ->
                     require(UpdateInstallPolicy.trustedAsset(url)) { "Update checksum could not be verified." }
-                    client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                    client.newCall(Request.Builder().url(url).build())
+                        .apply { timeout().timeout(30, TimeUnit.SECONDS) }
+                        .execute().use { r ->
                         check(r.isSuccessful) { "Update checksum could not be verified." }
                         val sidecarBody = requireNotNull(r.body) { "Empty checksum" }
                         check(sidecarBody.contentLength() in -1L..4096L) { "Update checksum could not be verified." }
@@ -317,6 +325,8 @@ class UpdateManager(
         const val RELEASES_API = "https://api.github.com/repos/abdelnasser-tech/AndroidHarness2/releases"
         /** How long "Later" hides the same release tag from automatic checks. */
         const val SNOOZE_MS = 24L * 60 * 60 * 1000
+        /** Whole-download cap; the APK is ~70 MB, so 20 min is slow-network headroom, not a target. */
+        const val DOWNLOAD_TIMEOUT_MS = 20L * 60 * 1000
 
         /** Only the exact snoozed tag, and only until the deadline, is hidden. */
         internal fun snoozeSuppresses(
@@ -324,7 +334,13 @@ class UpdateManager(
             snoozedUntilMs: Long,
             releaseTag: String,
             nowMs: Long,
-        ): Boolean = snoozedTag != null && snoozedTag == releaseTag && nowMs < snoozedUntilMs
+        ): Boolean = snoozedTag != null && snoozedTag == releaseTag &&
+            nowMs < snoozedUntilMs && snoozedUntilMs - nowMs <= SNOOZE_MS
+        // The upper bound matters after a clock correction: a snooze
+        // written while the clock was set far ahead would otherwise
+        // suppress that tag for as long as the skew lasted (days to
+        // years), not 24h. A deadline more than one snooze window
+        // out is corrupt/skewed, so prompt instead of hiding.
 
         const val NEED_INSTALL_PERMISSION =
             "Allow installs from this source to continue. Grant it, then tap Update again."
@@ -356,15 +372,25 @@ class UpdateManager(
             // Parsing only the dotted core made 4.1-88 == 4.1-87, so the
             // in-app check never prompted for a published release.
             VERSION_CORE_RE.find(version)?.let { match ->
-                val parts = match.value.split('.').map { it.toIntOrNull() ?: 0 }.toMutableList()
+                val segments = match.value.split('.')
+                // Absurd segments are not versions: a date tag
+                // (v2026.12.24) would otherwise outrank 4.1-NN and
+                // prompt every install, and an overflowing segment
+                // silently parsed as 0. Fail closed (never prompt)
+                // instead; real AH2 versions are small (4.1-95).
+                if (segments.any { it.length > 6 }) return null
+                val parts = segments.map { it.toInt() }.toMutableList()
+                if (parts.first() > 999) return null
                 val rest = version.substring(match.range.last + 1)
-                Regex("^-([0-9]+)(?![0-9])").find(rest)?.groupValues?.get(1)
-                    ?.toIntOrNull()?.let(parts::add)
+                Regex("^-([0-9]+)(?![0-9])").find(rest)?.groupValues?.get(1)?.let { build ->
+                    if (build.length > 6) return null
+                    parts.add(build.toInt())
+                }
                 return parts
             }
-            return version.trim().takeIf { it.matches(Regex("(?i)(?:v|alpha-v)?[0-9]+")) }
+            return version.trim().takeIf { it.matches(Regex("(?i)(?:v|alpha-v)?[0-9]{1,3}")) }
                 ?.replace(Regex("(?i)^(?:alpha-v|v)"), "")
-                ?.split('.')?.map { it.toIntOrNull() ?: 0 }
+                ?.split('.')?.map { it.toInt() }
         }
 
         /**
