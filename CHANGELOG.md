@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.1-80 (versionCode 120) — 2026-12-23
 
 ### Added
 - **End-to-end event-sequence tests for the terminal paths**: `FinalGuardsEventSequenceTest` drives the real `AgentEngine.run` over a scripted fake provider (no network, no device) and pins the exact significant event order for the finalGuards/terminal cluster — plain final commits once and finishes; a bounded choice discards the draft, commits only the preamble, cards a synthetic vanilla-string ask_user, and continues with the continuation-marker tool result; stale-recap and unsupported-limit drafts are discarded and reprompted with the guard text in the next request; a thinking-only round gets the answer nudge instead of a commit; steering at the terminal boundary injects the user message and keeps the turn going; a blocking stop hook surfaces its notice and feedback and fires once; an empty final with an open todo is sent back for closure; a terminal provider failure errors with no commit and no Finished. This is the safety net the finalGuards extraction prerequisite called for. Test only; no behavior, prompt, tool, schema, wire, settings, or cache-prefix change.
