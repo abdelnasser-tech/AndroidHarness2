@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Speech recognizer selection verifies provenance before trusting a service with audio**: selection preferred a system recognizer but never read any signing certificate, matched the saved recognition service by data-class equality (which a saved system recognizer could never satisfy, so a saved OEM choice silently lost to Google's preference), and otherwise auto-picked the first installed service in PackageManager order. Candidates now carry SHA-256 signing-certificate digests (SigningInfo rotation history / multi-signer set on API 28+, GET_SIGNATURES on API 26-27) and system-partition provenance (FLAG_SYSTEM or FLAG_UPDATED_SYSTEM_APP). Trust order: the phone's saved choice (explicit user/system decision, matched by component), a system recognizer with a readable certificate (Google first, then OEM), a third-party recognizer with a readable certificate that does not claim a brand prefix (com.google./com.android./com.samsung./com.sec. — any ordinary install can declare those names), then a system recognizer whose certificate could not be read (partition provenance alone, so a transient PackageManager failure does not break voice). A lone non-system brand claim or a recognizer with no readable certificate now resolves to no recognizer instead of silently receiving microphone audio; a legitimate one must be set as the phone's saved recognition service. No new or renamed settings; no prompt, tool, schema, or cache-prefix change.
+
 ## 4.1-79 (versionCode 119)
 
 ### Fixed
