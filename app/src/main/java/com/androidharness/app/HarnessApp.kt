@@ -259,7 +259,8 @@ class AppContainer(val appContext: Context) {
     @Volatile
     internal var projectSkillsDir: java.io.File? = null
     internal val disabledSkills = AtomicReference<Set<String>>(emptySet())
-    internal val search = SearchSetupResolver(keys, settings)
+    /** Delegates to [buildSearchSetupResolver] in McpGithubWiring.kt. */
+    internal val search = buildSearchSetupResolver()
 
     /** Delegates to [SearchSetupResolver.setup]; see there for policy. */
     val searchSetup: com.androidharness.app.tools.SearchSetup
@@ -275,7 +276,8 @@ class AppContainer(val appContext: Context) {
     internal suspend fun resolveSearchApiConfig(): com.androidharness.app.tools.SearchApiConfig? =
         search.resolveApiConfig()
 
-    internal val cavemanSettings = AtomicReference(com.androidharness.app.data.AppSettings())
+    /** Delegates to [buildCavemanSettings] in McpGithubWiring.kt. */
+    internal val cavemanSettings = buildCavemanSettings()
     /** Delegates to [buildSkillStore] in ToolRegistryWiring.kt. */
     val skills = buildSkillStore()
     /** Delegates to [buildBrowserController] in ToolRegistryWiring.kt. */
@@ -288,9 +290,10 @@ class AppContainer(val appContext: Context) {
         workspace: com.androidharness.app.workspace.WorkspaceFs? = null,
     ) = capabilitySnapshots.snapshot(sessionId, workspace)
 
-    val mcp = com.androidharness.app.tools.mcp.McpManager(appContext, linuxEnv, keys, codeGraph, configuration, jadx, jadxEnabled = { jadxMcpEnabled.get() })
-    val github = com.androidharness.app.github.GitHubAuth(BuildConfig.GITHUB_CLIENT_ID,
-        keys::githubCredential, keys::putGitHubCredential, { refreshGitHubAuth() })
+    /** Delegates to [buildMcpManager] in McpGithubWiring.kt. */
+    val mcp = buildMcpManager()
+    /** Delegates to [buildGitHubAuth] in McpGithubWiring.kt; its token-change callback still runs refreshGitHubAuth() on the container. */
+    val github = buildGitHubAuth()
     /** Delegates to [buildRoutedProvider] in EngineWiring.kt. */
     fun routedProvider(): com.androidharness.app.llm.LlmProvider = buildRoutedProvider()
 

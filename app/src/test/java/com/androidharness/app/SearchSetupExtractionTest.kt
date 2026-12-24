@@ -21,7 +21,8 @@ class SearchSetupExtractionTest {
     @Test
     fun containerDelegatesAndKeepsCallSites() {
         val app = source("HarnessApp.kt")
-        assertTrue(app.contains("internal val search = SearchSetupResolver(keys, settings)"))
+        assertTrue(app.contains("internal val search = buildSearchSetupResolver()"))
+        assertTrue(source("McpGithubWiring.kt").contains("return SearchSetupResolver(keys, settings)"))
         assertTrue(app.contains("get() = search.setup"))
         assertTrue(app.contains("get() = search.apiConfig"))
         assertTrue(app.contains("search.resolveSetup()"))
