@@ -106,21 +106,25 @@ class HarnessApp : Application() {
             com.androidharness.app.agent.ImageHeapPressure.signal()
             // Synchronous, cheap cache drops first: a long chat reopening
             // under pressure must not OOM before an IO coroutine runs.
-            container.sessions.clearMessageCache()
-            com.androidharness.app.ui.chat.RemoteContentLoader.clearMemoryCache()
-            com.androidharness.app.ui.chat.components.ToolImageMemory.clear()
-            memoryScope.launch { container.localModels.releaseCachedModel() }
+            releaseMemoryCaches()
         }
     }
     override fun onLowMemory() {
         super.onLowMemory()
         com.androidharness.app.agent.ImageHeapPressure.signal()
         if (::container.isInitialized) {
-            container.sessions.clearMessageCache()
-            com.androidharness.app.ui.chat.RemoteContentLoader.clearMemoryCache()
-            com.androidharness.app.ui.chat.components.ToolImageMemory.clear()
-            memoryScope.launch { container.localModels.releaseCachedModel() }
+            releaseMemoryCaches()
         }
+    }
+    // Shared cache-drop block for both memory callbacks. The guards and
+    // the ImageHeapPressure signal deliberately stay at the call sites:
+    // trim signals only when the container exists and the level is at
+    // least RUNNING_LOW, low-memory signals unconditionally.
+    private fun releaseMemoryCaches() {
+        container.sessions.clearMessageCache()
+        com.androidharness.app.ui.chat.RemoteContentLoader.clearMemoryCache()
+        com.androidharness.app.ui.chat.components.ToolImageMemory.clear()
+        memoryScope.launch { container.localModels.releaseCachedModel() }
     }
 }
 
@@ -128,23 +132,15 @@ class AppContainer(val appContext: Context) {
     /** Shared scope for unmanaged IO work, supervised by [BackgroundWork]. */
     internal val ioScope = BackgroundWork.ioScope("container")
 
-    /** Deep-link channel: run-result notifications deliver a session id here. */
-    val pendingSessionId = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 1)
-    val pendingSubagentChat = kotlinx.coroutines.flow.MutableStateFlow<Pair<String, String>?>(null)
-    /** Successful repository imports open their own files, independent of the old chat's workspace. */
-    val pendingImportedWorkspace = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
-
-    /** Share-target channel: content awaiting a regular Chat destination and draft import. */
-    val pendingShare = kotlinx.coroutines.flow.MutableStateFlow<com.androidharness.app.data.PendingShare?>(null)
-
-    /** Selected-code prompt waiting for its specific chat composer. */
-    val pendingCodeDraft = kotlinx.coroutines.flow.MutableStateFlow<com.androidharness.app.ui.files.CodeChatDraft?>(null)
-
-    /** Build/test failure prompt waiting for a fresh chat to run it. */
-    val pendingAgentPrompt = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
-
-    /** In-app nav channel: a screen asking Settings to scroll to a section. */
-    val pendingSettingsScroll = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** Pending navigation/share channels; see [PendingNavChannels]. */
+    val pendingNav = PendingNavChannels()
+    val pendingSessionId get() = pendingNav.pendingSessionId
+    val pendingSubagentChat get() = pendingNav.pendingSubagentChat
+    val pendingImportedWorkspace get() = pendingNav.pendingImportedWorkspace
+    val pendingShare get() = pendingNav.pendingShare
+    val pendingCodeDraft get() = pendingNav.pendingCodeDraft
+    val pendingAgentPrompt get() = pendingNav.pendingAgentPrompt
+    val pendingSettingsScroll get() = pendingNav.pendingSettingsScroll
 
     val keys = KeyStoreManager(appContext)
     init {
