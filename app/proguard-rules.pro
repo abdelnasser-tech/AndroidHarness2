@@ -133,3 +133,10 @@
 -keep class com.androidharness.app.agent.LoopGuardReason { *; }
 -keep class com.androidharness.app.agent.LoopGuardVerdict { *; }
 -keep class com.androidharness.app.agent.DeterministicToolFailureLoop { *; }
+
+# Missing classes from first R8 run (4.1-87 release, run 51623310082):
+# optional/transitive references absent at runtime by design.
+-dontwarn android.app.ActivityThread
+-dontwarn com.google.api.expr.v1alpha1.**
+-dontwarn java.beans.**
+-dontwarn kotlin.Cloneable$DefaultImpls
