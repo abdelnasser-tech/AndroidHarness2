@@ -13,9 +13,18 @@
 //
 // Usage (generation, CI):
 //   ./gradlew -I .github/scripts/dependency-locking.init.gradle \
-//       dependencies --write-locks
+//       :app:dependencies --write-locks  (project-qualified:
+//       unqualified `dependencies` runs only on the root project)
+// Play gets its own lockfile name, matching the activation gate in
+// the root build file: the play graph adds feature-delivery, and
+// lock entries must match the resolved graph, so one app lockfile
+// cannot serve both distributions.
+def distribution = gradle.startParameter.projectProperties['distribution']
 allprojects { project ->
     project.dependencyLocking {
         lockAllConfigurations()
+        if (distribution == 'play') {
+            lockFile = project.file('gradle-play.lockfile')
+        }
     }
 }

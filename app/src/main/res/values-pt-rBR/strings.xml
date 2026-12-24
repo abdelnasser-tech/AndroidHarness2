@@ -1596,4 +1596,10 @@
     <string name="chat_policy_append_title">Mensagem não enviada</string>
     <string name="chat_policy_append_blocked">O histórico desta conversa foi filtrado pela política de conteúdo do provedor. Enviar uma mensagem nova ou editada reenviaria esse histórico ao mesmo modelo, e violações repetidas podem restringir a chave de API. Seu rascunho foi mantido. Compacte a conversa ou troque de modelo/provedor e envie novamente.</string>
     <string name="chat_policy_switch_model">Trocar de modelo</string>
+    <string name="chat_policy_blocked_title">Bloqueado pela política do provedor</string>
+    <string name="chat_policy_recovery_hint">Retomar reenviaria o mesmo histórico filtrado e pode restringir a chave de API. Compacte o chat, descarte o último resultado de ferramenta ou troque de modelo/provedor.</string>
+    <string name="chat_policy_user_blocked_title">Chave de API restringida</string>
+    <string name="chat_policy_user_blocked_hint">Este provedor restringiu a chave de API após violações repetidas da política. Compactar ou retomar aqui o contataria de novo e pode piorar. Troque de provedor ou aguarde o fim da restrição. Seu rascunho foi mantido.</string>
+    <string name="chat_policy_switch_provider">Trocar de provedor</string>
+    <string name="chat_policy_no_tool_result">Não há resultado de ferramenta para descartar. Compacte o chat ou troque de modelo/provedor.</string>
 </resources>

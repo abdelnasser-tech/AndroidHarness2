@@ -71,9 +71,20 @@ class DeviceSmokeWorkflowTest {
                 "com.androidharness.app.EmulatorSmokeDeviceTest",
                 "com.androidharness.app.data.UntouchedChatPruneDeviceTest",
                 "com.androidharness.app.tools.FileSearchCompatibilityDeviceTest",
+                // Round 9 expansion: each audited deterministic and
+                // dependency-free on a bare google_apis image (no
+                // network/model/Shizuku/pushed fixture/credentials).
+                "com.androidharness.app.ui.chat.ChatHistoryPagingDeviceTest",
+                "com.androidharness.app.data.MemoryReliabilityDeviceTest",
+                "com.androidharness.app.data.SettingsBackupDeviceTest",
+                "com.androidharness.app.tools.ToolReliabilityDeviceTest",
+                "com.androidharness.app.tools.IntentHandlersDeviceTest",
             ),
             filter?.split(","),
         )
+        // The smoke set stays a smoke set: a handful of classes, not
+        // a drift toward the full androidTest suite.
+        assertTrue(filter!!.split(",").size <= 10)
         // Every named class must exist, so a rename fails this unit
         // test in PR CI instead of failing the nightly emulator run
         // with "no tests found".
@@ -81,6 +92,16 @@ class DeviceSmokeWorkflowTest {
             val path = "src/androidTest/java/" +
                 fqcn.replace('.', '/') + ".kt"
             assertTrue("$fqcn missing at $path", File(path).isFile)
+            // A smoke class that is ignored, or that assumes an
+            // externally pushed fixture, would report green on the
+            // nightly while testing nothing.
+            val source = File(path).readText()
+            assertFalse("$fqcn must not be @Ignore-d", source.contains("@Ignore"))
+            assertFalse(
+                "$fqcn must not assume a pushed fixture",
+                source.contains("Push the") || source.contains("push the"),
+            )
+            assertTrue("$fqcn has no @Test", source.contains("@Test"))
         }
     }
 

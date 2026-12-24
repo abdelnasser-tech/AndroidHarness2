@@ -198,4 +198,27 @@ class ChatWorkspacesTest {
         blocked { WorkspaceToolRouting.route(artifact, args(), fs) }
     }
 
+    @Test fun `grant scope distinguishes same-named picked folders`() {
+        // Two SAF folders can share a display name; remembered approvals
+        // scoped by that name would carry into the other folder.
+        fun picked(uri: String): WorkspaceFs {
+            val disk = FileFs(tmp.newFolder("picked-${System.nanoTime()}"))
+            return object : WorkspaceFs by disk {
+                override val displayPath = "Documents (picked folder)"
+                override val grantScopeKey = "saf:$uri"
+                override val shellRoot: File? = null
+                override val isSaf = true
+            }
+        }
+        val one = ChatWorkspaceFs("docs", listOf(
+            ChatWorkspaceBinding("docs", "Documents", true, picked("content://a/tree/primary%3ADocuments"))))
+        val two = ChatWorkspaceFs("docs", listOf(
+            ChatWorkspaceBinding("docs", "Documents", true, picked("content://b/tree/primary%3ADocuments"))))
+        assertEquals(one.displayPath, two.displayPath)
+        assertNotEquals(one.grantScopeKey, two.grantScopeKey)
+        // Same folder, same selection: stable across instances.
+        val again = ChatWorkspaceFs("docs", listOf(
+            ChatWorkspaceBinding("docs", "Documents", true, picked("content://a/tree/primary%3ADocuments"))))
+        assertEquals(one.grantScopeKey, again.grantScopeKey)
+    }
 }

@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">"อ่านหลังข้อความหรือการเรียกเครื่องมือปัจจุบัน"</string>
     <string name="steering_send_after">"ส่งหลังงาน"</string>
     <string name="steering_send_after_desc">"รอจนงานทั้งหมดเสร็จ"</string>
+    <string name="steering_queue_mixed_badge">เวลาผสมกัน</string>
+    <string name="steering_queue_mixed">ข้อความแต่ละรายการด้านล่างแสดงว่าจะถูกอ่านเมื่อใด</string>
+    <string name="steering_queue_idle">รอการส่ง ส่งตอนนี้จะเริ่มทันที</string>
+    <string name="steering_queue_remove_body">ข้อความในคิวนี้จะไม่ถูกส่ง</string>
+    <string name="steering_queue_send_now_title">หยุดและส่งตอนนี้หรือไม่?</string>
+    <string name="steering_queue_send_now_body">การดำเนินการนี้จะหยุดการทำงานปัจจุบัน แล้วส่งข้อความนี้เป็นเทิร์นใหม่ ข้อความในคิวอื่นจะยังอยู่ในคิว</string>
+    <string name="steering_queue_send_now_confirm">หยุดและส่ง</string>
+    <string name="steering_queue_expanded">ขยายแล้ว</string>
+    <string name="steering_queue_collapsed">ยุบแล้ว</string>
 </resources>

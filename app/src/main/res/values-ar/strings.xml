@@ -1648,4 +1648,10 @@
     <string name="chat_policy_append_title">لم تُرسل الرسالة</string>
     <string name="chat_policy_append_blocked">تمت تصفية سجل هذه المحادثة وفق سياسة المحتوى لدى المزوّد. إرسال رسالة جديدة أو معدّلة سيعيد إرسال هذا السجل إلى النموذج نفسه، وتكرار المخالفات قد يقيّد مفتاح API. مسودتك محفوظة. اضغط المحادثة أو بدّل النموذج/المزوّد ثم أرسل مجددًا.</string>
     <string name="chat_policy_switch_model">بدّل النموذج</string>
+    <string name="chat_policy_blocked_title">حظرته سياسة المزوّد</string>
+    <string name="chat_policy_recovery_hint">الاستئناف سيعيد إرسال السجل المصفّى نفسه وقد يقيّد مفتاح API. اضغط المحادثة أو احذف آخر نتيجة أداة أو بدّل النموذج/المزوّد.</string>
+    <string name="chat_policy_user_blocked_title">مفتاح API مقيّد</string>
+    <string name="chat_policy_user_blocked_hint">قيّد هذا المزوّد مفتاح API بعد مخالفات متكررة للسياسة. الضغط أو الاستئناف هنا سيتصل به مجددًا وقد يزيد الأمر سوءًا. بدّل المزوّد أو انتظر رفع القيد. مسودتك محفوظة.</string>
+    <string name="chat_policy_switch_provider">بدّل المزوّد</string>
+    <string name="chat_policy_no_tool_result">لا توجد نتيجة أداة لحذفها. اضغط المحادثة أو بدّل النموذج/المزوّد بدلًا من ذلك.</string>
 </resources>

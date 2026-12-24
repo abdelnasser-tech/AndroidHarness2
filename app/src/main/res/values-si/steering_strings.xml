@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">"වර්තමාන පණිවිඩය හෝ මෙවලම් ඇමතුමෙන් පසු කියවේ"</string>
     <string name="steering_send_after">"කාර්යයෙන් පසු යවන්න"</string>
     <string name="steering_send_after_desc">"මුළු කාර්යය අවසන් වන තුරු රැඳී සිටී"</string>
+    <string name="steering_queue_mixed_badge">මිශ්‍ර වේලාවන්</string>
+    <string name="steering_queue_mixed">පහත සෑම පණිවිඩයක්ම එය කියවන වේලාව පෙන්වයි.</string>
+    <string name="steering_queue_idle">යැවීමට බලා සිටී. දැන් යවන්න එය වහාම ආරම්භ කරයි.</string>
+    <string name="steering_queue_remove_body">මෙම පෝලිම් පණිවිඩය නොයවනු ඇත.</string>
+    <string name="steering_queue_send_now_title">නවත්වා දැන් යවන්නද?</string>
+    <string name="steering_queue_send_now_body">මෙය වත්මන් ධාවනය නවතා, මෙම පණිවිඩය නව වාරයක් ලෙස යවයි. අනෙක් පෝලිම් පණිවිඩ පෝලිමේම පවතී.</string>
+    <string name="steering_queue_send_now_confirm">නවත්වා යවන්න</string>
+    <string name="steering_queue_expanded">පුළුල් කර ඇත</string>
+    <string name="steering_queue_collapsed">හකුළා ඇත</string>
 </resources>

@@ -54,10 +54,17 @@ plugins {
 // never land apart. Never hand-write the pin files; regenerate them
 // (see "Dependency updates" in CONTRIBUTING.md for the exact
 // integrator steps).
+// No root lockfile: the root project has no project dependencies
+// (its buildscript classpath cannot be locked; verification
+// metadata covers it), and the generation workflow fails if a root
+// lockfile with module entries ever appears. App gets one lockfile
+// per distribution because the play graph adds feature-delivery and
+// lock entries must match the resolved graph; local_gpu only exists
+// in the play distribution, so only its play lockfile is gated.
 val dependencyPinFiles = listOf(
-    "gradle.lockfile",
     "app/gradle.lockfile",
-    "local_gpu/gradle.lockfile",
+    "app/gradle-play.lockfile",
+    "local_gpu/gradle-play.lockfile",
     "gradle/verification-metadata.xml",
 )
 // Non-empty required: a truncated/empty committed pin file must count
@@ -71,6 +78,17 @@ when {
     presentPinFiles.size == dependencyPinFiles.size -> allprojects {
         extensions.configure<org.gradle.api.artifacts.dsl.DependencyLockingHandler> {
             lockAllConfigurations()
+            // STRICT: a locked configuration with no lock state
+            // fails instead of resolving unlocked silently, so a
+            // generation coverage hole is loud on the activation PR.
+            lockMode.set(
+                org.gradle.api.artifacts.dsl.LockMode.STRICT,
+            )
+            if (providers.gradleProperty("distribution").orNull == "play") {
+                lockFile.set(
+                    layout.projectDirectory.file("gradle-play.lockfile"),
+                )
+            }
         }
     }
     else -> throw org.gradle.api.GradleException(

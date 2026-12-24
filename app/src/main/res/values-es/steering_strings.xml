@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">"Se lee después del mensaje o la llamada de herramienta actual"</string>
     <string name="steering_send_after">"Enviar tras la tarea"</string>
     <string name="steering_send_after_desc">"Espera a que termine toda la tarea"</string>
+    <string name="steering_queue_mixed_badge">Tiempos mixtos</string>
+    <string name="steering_queue_mixed">Cada mensaje de abajo muestra cuándo se leerá.</string>
+    <string name="steering_queue_idle">Esperando para enviarse. Enviar ahora lo inicia de inmediato.</string>
+    <string name="steering_queue_remove_body">Este mensaje en cola no se enviará.</string>
+    <string name="steering_queue_send_now_title">¿Detener y enviar ahora?</string>
+    <string name="steering_queue_send_now_body">Esto detiene la ejecución actual y luego envía este mensaje como un turno nuevo. Los demás mensajes en cola se quedan en cola.</string>
+    <string name="steering_queue_send_now_confirm">Detener y enviar</string>
+    <string name="steering_queue_expanded">Expandido</string>
+    <string name="steering_queue_collapsed">Contraído</string>
 </resources>

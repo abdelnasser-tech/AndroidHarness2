@@ -143,4 +143,48 @@ class PausedReasonTest {
         assertEquals("quota exhausted", PausedReason.summary(reason))
         assertTrue(PausedReason.hasMore(reason))
     }
+
+    @Test fun `recovery plan offers history changing steps while still blocked`() {
+        val plan = PausedReason.recoveryPlan(policyReason, "meta", "ember", "meta", "ember",
+            compactAvailable = true, dropAvailable = true)
+        assertTrue(plan.policyBlocked)
+        assertFalse(plan.userBlocked)
+        assertEquals(setOf(PausedReason.RecoveryAction.COMPACT,
+            PausedReason.RecoveryAction.DROP_LAST_TOOL_RESULT,
+            PausedReason.RecoveryAction.SWITCH_MODEL), plan.actions)
+        // Unavailable steps are not offered; switch always is.
+        val bare = PausedReason.recoveryPlan(policyReason, "meta", "ember", "meta", "ember",
+            compactAvailable = false, dropAvailable = false)
+        assertEquals(setOf(PausedReason.RecoveryAction.SWITCH_MODEL), bare.actions)
+    }
+
+    @Test fun `recovery plan reopens resume after a provable switch`() {
+        // The card previously hid Resume forever, even after the user
+        // did exactly what the gate dialog told them to do.
+        val plan = PausedReason.recoveryPlan(policyReason, "meta", "spark", "meta", "ember")
+        assertEquals(setOf(PausedReason.RecoveryAction.RESUME), plan.actions)
+        val other = PausedReason.recoveryPlan(policyReason, "other", "ember", "meta", "ember")
+        assertEquals(setOf(PausedReason.RecoveryAction.RESUME), other.actions)
+    }
+
+    @Test fun `user blocked plan offers only switching provider`() {
+        val reason = "The provider restricted this API key after repeated " +
+            "content-policy violations (HTTP 403; code: user_blocked)."
+        assertTrue(PausedReason.isUserBlocked(reason))
+        // Same provider, any model: compact/drop would contact the
+        // restricted provider again, so neither is offered.
+        val plan = PausedReason.recoveryPlan(reason, "meta", "spark", "meta", "ember",
+            compactAvailable = true, dropAvailable = true)
+        assertTrue(plan.userBlocked)
+        assertEquals(setOf(PausedReason.RecoveryAction.SWITCH_PROVIDER), plan.actions)
+        // A different provider reopens resume.
+        val switched = PausedReason.recoveryPlan(reason, "other", "ember", "meta", "ember")
+        assertEquals(setOf(PausedReason.RecoveryAction.RESUME), switched.actions)
+    }
+
+    @Test fun `non policy plan is plain resume`() {
+        val plan = PausedReason.recoveryPlan("Stream stalled", "meta", "ember", "meta", "ember")
+        assertFalse(plan.policyBlocked)
+        assertEquals(setOf(PausedReason.RecoveryAction.RESUME), plan.actions)
+    }
 }

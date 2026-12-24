@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">在当前消息或工具调用后读取</string>
     <string name="steering_send_after">任务后发送</string>
     <string name="steering_send_after_desc">等到整个任务完成</string>
+    <string name="steering_queue_mixed_badge">混合时机</string>
+    <string name="steering_queue_mixed">下方每条消息都会显示何时被读取。</string>
+    <string name="steering_queue_idle">等待发送。“立即发送”会马上开始。</string>
+    <string name="steering_queue_remove_body">这条排队消息将不会发送。</string>
+    <string name="steering_queue_send_now_title">停止并立即发送？</string>
+    <string name="steering_queue_send_now_body">这会停止当前运行，然后将此消息作为新一轮发送。其他排队消息仍会保留。</string>
+    <string name="steering_queue_send_now_confirm">停止并发送</string>
+    <string name="steering_queue_expanded">已展开</string>
+    <string name="steering_queue_collapsed">已收起</string>
 </resources>

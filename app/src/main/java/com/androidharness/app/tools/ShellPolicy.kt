@@ -897,7 +897,15 @@ object ShellPolicy {
             if (backend != null && isGrantableCommand(command)) {
                 "$tool#access=$backend;cwd=${encodeCwd(normalizeCwd(cwd))};${normalizeCommand(command.orEmpty())}"
             } else {
-                "$tool#once:${command.orEmpty().hashCode().toUInt().toString(16)}"
+                // For-this-run reuse still binds backend + cwd + the exact
+                // command (SHA-256, not a 32-bit hashCode): approving
+                // `rm x` as the app UID in the workspace root must not
+                // pre-approve the same text as root or in another
+                // directory later in the run.
+                val digest = java.security.MessageDigest.getInstance("SHA-256").digest(
+                    "${backend ?: "invalid:${access.orEmpty()}"}\n${normalizeCwd(cwd)}\n${command.orEmpty()}"
+                        .toByteArray(Charsets.UTF_8))
+                "$tool#once:" + digest.joinToString("") { "%02x".format(it) }
             }
         } else {
             tool

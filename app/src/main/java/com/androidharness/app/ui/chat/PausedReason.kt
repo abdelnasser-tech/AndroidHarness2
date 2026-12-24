@@ -42,7 +42,8 @@ internal object PausedReason {
     /** True when the block escalated to a restricted API key (HTTP 403 `user_blocked`). */
     fun isUserBlocked(reason: String?): Boolean {
         val text = reason.orEmpty().lowercase()
-        return "user_blocked" in text || "api key has been restricted" in text
+        return "user_blocked" in text || "api key has been restricted" in text ||
+            "restricted this api key" in text
     }
 
     /**
@@ -111,6 +112,54 @@ internal object PausedReason {
         blockedModelId: String?,
     ): Boolean = policyResendBlocked(
         reason, targetProviderId, targetModelId, blockedProviderId, blockedModelId)
+
+    /** One recovery step a policy-block surface may offer. */
+    enum class RecoveryAction { RESUME, COMPACT, DROP_LAST_TOOL_RESULT, SWITCH_MODEL, SWITCH_PROVIDER }
+
+    /** What a recovery surface should offer, decided in one place. */
+    data class RecoveryPlan(
+        val policyBlocked: Boolean,
+        val userBlocked: Boolean,
+        val actions: Set<RecoveryAction>,
+    )
+
+    /**
+     * The recovery choices for [reason] given where a resend would go.
+     * A provable switch already made reopens Resume. While still
+     * blocked, a plain policy block offers the history-changing steps
+     * (compact, drop) plus switching; a restricted key
+     * (`user_blocked`) offers only switching provider, because
+     * compacting or drop-and-resume would contact the restricted
+     * provider again and can worsen the restriction. Surfaces must
+     * not re-derive this: card, chat recovery and the append gate
+     * previously disagreed, offering Compact after `user_blocked`
+     * and hiding Resume even after a successful switch.
+     */
+    fun recoveryPlan(
+        reason: String?,
+        targetProviderId: String?,
+        targetModelId: String?,
+        blockedProviderId: String?,
+        blockedModelId: String?,
+        compactAvailable: Boolean = true,
+        dropAvailable: Boolean = false,
+    ): RecoveryPlan {
+        if (!isPolicyBlock(reason)) {
+            return RecoveryPlan(false, false, setOf(RecoveryAction.RESUME))
+        }
+        val userBlocked = isUserBlocked(reason)
+        if (!policyResendBlocked(reason, targetProviderId, targetModelId,
+                blockedProviderId, blockedModelId)) {
+            return RecoveryPlan(true, userBlocked, setOf(RecoveryAction.RESUME))
+        }
+        if (userBlocked) {
+            return RecoveryPlan(true, true, setOf(RecoveryAction.SWITCH_PROVIDER))
+        }
+        val actions = mutableSetOf(RecoveryAction.SWITCH_MODEL)
+        if (compactAvailable) actions += RecoveryAction.COMPACT
+        if (dropAvailable) actions += RecoveryAction.DROP_LAST_TOOL_RESULT
+        return RecoveryPlan(true, false, actions)
+    }
 
     /** How a Compact tap reaches compaction in each mode. */
     enum class CompactRoute { CHAT, SLASH }

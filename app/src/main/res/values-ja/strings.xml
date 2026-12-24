@@ -1583,4 +1583,10 @@
     <string name="chat_policy_append_title">メッセージは送信されませんでした</string>
     <string name="chat_policy_append_blocked">このチャットの履歴はプロバイダーのコンテンツポリシーでフィルタされました。新しいメッセージや編集したメッセージを送ると、その履歴が同じモデルに再送信され、違反を繰り返すと API キーが制限される場合があります。下書きは保持されています。チャットを圧縮するかモデル/プロバイダーを切り替えてから、もう一度送信してください。</string>
     <string name="chat_policy_switch_model">モデルを切り替え</string>
+    <string name="chat_policy_blocked_title">プロバイダーのポリシーでブロック</string>
+    <string name="chat_policy_recovery_hint">再開すると同じフィルタ済み履歴が再送され、APIキーが制限される場合があります。チャットを圧縮、最後のツール結果を削除、またはモデル/プロバイダーを切り替えてください。</string>
+    <string name="chat_policy_user_blocked_title">APIキーが制限されています</string>
+    <string name="chat_policy_user_blocked_hint">このプロバイダーはポリシー違反の繰り返しによりAPIキーを制限しました。ここで圧縮や再開をすると再度連絡し、悪化する可能性があります。プロバイダーを切り替えるか、制限解除を待ってください。下書きは保持されています。</string>
+    <string name="chat_policy_switch_provider">プロバイダーを切り替え</string>
+    <string name="chat_policy_no_tool_result">削除できるツール結果がありません。チャットを圧縮するか、モデル/プロバイダーを切り替えてください。</string>
 </resources>

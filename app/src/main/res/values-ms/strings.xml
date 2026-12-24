@@ -1583,4 +1583,10 @@
     <string name="chat_policy_append_title">Mesej tidak dihantar</string>
     <string name="chat_policy_append_blocked">Sejarah sembang ini ditapis mengikut dasar kandungan penyedia. Menghantar mesej baharu atau yang disunting akan menghantar semula sejarah itu kepada model yang sama, dan pelanggaran berulang boleh menyekat kunci API. Draf anda disimpan. Padatkan sembang atau tukar model/penyedia, kemudian hantar semula.</string>
     <string name="chat_policy_switch_model">Tukar model</string>
+    <string name="chat_policy_blocked_title">Disekat oleh dasar penyedia</string>
+    <string name="chat_policy_recovery_hint">Menyambung semula akan menghantar semula sejarah tertapis yang sama dan boleh mengehadkan kunci API. Padatkan sembang, buang hasil alat terakhir, atau tukar model/penyedia.</string>
+    <string name="chat_policy_user_blocked_title">Kunci API dihadkan</string>
+    <string name="chat_policy_user_blocked_hint">Penyedia ini mengehadkan kunci API selepas pelanggaran dasar berulang. Memadatkan atau menyambung semula di sini akan menghubunginya lagi dan boleh memburukkan. Tukar penyedia, atau tunggu sekatan ditarik. Draf anda disimpan.</string>
+    <string name="chat_policy_switch_provider">Tukar penyedia</string>
+    <string name="chat_policy_no_tool_result">Tiada hasil alat untuk dibuang. Padatkan sembang atau tukar model/penyedia.</string>
 </resources>

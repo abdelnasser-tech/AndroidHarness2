@@ -32,6 +32,16 @@ class SubagentPrefixContext(
     val baseUrl: String,
     val model: String,
     val eligible: Boolean,
+    /**
+     * Hash of the parent's enabled custom headers (see
+     * [SubagentPrefix.headersFingerprint]); empty when the parent sent
+     * none. Custom headers can carry gateway tenant or upstream-routing
+     * identity, so the same provider id, endpoint and model under
+     * different headers may read a different account's cache: reuse
+     * there would send the full main head cold instead of the short
+     * legacy prompt, pinned to the parent's routing slot.
+     */
+    val headersFingerprint: String = "",
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<SubagentPrefixContext>
 
@@ -39,10 +49,51 @@ class SubagentPrefixContext(
     fun reusableFor(config: ProviderConfig): Boolean =
         eligible && systemPrompt.isNotBlank() && tools.isNotEmpty() &&
             config.id == providerId && config.type.name == providerType &&
-            config.baseUrl == baseUrl && config.model == model
+            config.baseUrl == baseUrl && config.model == model &&
+            SubagentPrefix.headersFingerprint(config.headers) == headersFingerprint
 }
 
 object SubagentPrefix {
+    /**
+     * Identity hash of the enabled custom headers a request carries:
+     * names normalized (trimmed, lowercased, sorted), values exact and
+     * length-prefixed so no name/value boundary can alias another set.
+     * Values may be credentials, so only the truncated hash ever leaves
+     * this function and it is held in memory only, never persisted or
+     * logged. No enabled headers fingerprints as empty, matching the
+     * context default for captures that predate the field.
+     */
+    fun headersFingerprint(
+        headers: List<com.androidharness.app.llm.ProviderHeader>,
+    ): String {
+        val enabled = headers.filter { it.enabled }
+            .map { it.name.trim().lowercase() to it.value }
+            .sortedBy { it.first }
+        if (enabled.isEmpty()) return ""
+        val joined = enabled.joinToString("\u0000") { (name, value) ->
+            name.length.toString() + ":" + name + value.length.toString() + ":" + value
+        }
+        return FrozenSystemCache.sha256("ah2-subagent-headers-v1\u0000" + joined).take(16)
+    }
+
+    /**
+     * Session-routing key for a legacy (non-main-prefix) spawn: the
+     * parent session key plus a per-spawn shard, bounded so the shard
+     * always survives. The wire key is capped at 64 chars downstream
+     * (PromptCachePolicy.effectiveSessionKey), so appending the shard
+     * to an already-long parent key silently truncated it away: every
+     * parallel spawn then shared one routing slot, and two distinct
+     * long parent keys sharing a 64-char prefix collided outright.
+     * Trimming the parent part instead keeps spawns sharded and keeps
+     * the key inside the cap. Null stays null: no session identity
+     * means the stable derived identity downstream, unsharded.
+     */
+    fun legacyCacheKey(parentKey: String?, parentCallId: String): String? {
+        val parent = parentKey?.takeIf { it.isNotBlank() } ?: return null
+        val suffix = ":subagent:" + FrozenSystemCache.sha256(parentCallId).take(8)
+        return parent.take(64 - suffix.length) + suffix
+    }
+
     /**
      * Tools a subagent must never execute, in either mode. Their schemas
      * stay attached when the main prefix is reused verbatim, so the gate

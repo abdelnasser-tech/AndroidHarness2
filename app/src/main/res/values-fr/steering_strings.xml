@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">"Lu après le message ou l\'appel d\'outil en cours"</string>
     <string name="steering_send_after">"Envoyer après la tâche"</string>
     <string name="steering_send_after_desc">"Attend la fin de toute la tâche"</string>
+    <string name="steering_queue_mixed_badge">Temps mixtes</string>
+    <string name="steering_queue_mixed">Chaque message ci-dessous indique quand il sera lu.</string>
+    <string name="steering_queue_idle">En attente d\'envoi. Envoyer maintenant le démarre tout de suite.</string>
+    <string name="steering_queue_remove_body">Ce message en file ne sera pas envoyé.</string>
+    <string name="steering_queue_send_now_title">Arrêter et envoyer maintenant ?</string>
+    <string name="steering_queue_send_now_body">Cela arrête l\'exécution en cours, puis envoie ce message comme un nouveau tour. Les autres messages en file y restent.</string>
+    <string name="steering_queue_send_now_confirm">Arrêter et envoyer</string>
+    <string name="steering_queue_expanded">Développé</string>
+    <string name="steering_queue_collapsed">Réduit</string>
 </resources>

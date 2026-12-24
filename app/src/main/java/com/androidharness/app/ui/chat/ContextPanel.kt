@@ -93,8 +93,11 @@ fun ContextUsageContent(state: ChatUiState) {
     val providerKey = state.activeProvider?.let { com.androidharness.app.llm.ModelsDev.providerKeyFor(it.baseUrl) }
     val usesChatGptPlan = com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(state.activeProvider?.id) ||
         state.sessionModelUsage.any { it.providerName.startsWith("ChatGPT · ") }
-    val estimatedCost: Double? = if (usesChatGptPlan) null else if (state.sessionModelUsage.isNotEmpty()) {
-        state.sessionModelUsage.sumOf { row ->
+    // Known-price subtotal; unpriced models are counted and disclosed,
+    // never folded in as $0 (see CostDialog).
+    val modelEstimates: List<Double?> = if (usesChatGptPlan) emptyList()
+    else if (state.sessionModelUsage.isNotEmpty()) {
+        state.sessionModelUsage.map { row ->
             val pKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(row.providerName)
             ModelPrices.estimateSplit(
                 model = row.model,
@@ -107,10 +110,10 @@ fun ContextUsageContent(state: ChatUiState) {
                 peakCachedTokens = row.peakCachedTokens,
                 peakCacheWriteTokens = row.peakCacheWriteTokens,
                 providerKey = pKey,
-            ) ?: 0.0
+            )
         }
     } else {
-        model?.let {
+        listOf(model?.let {
             ModelPrices.estimate(
                 it,
                 totalInputTokens = state.usage.totalInput,
@@ -119,8 +122,11 @@ fun ContextUsageContent(state: ChatUiState) {
                 cacheWriteTokens = state.usage.costCacheWriteTokens,
                 providerKey = providerKey,
             )
-        }
+        })
     }
+    val estimatedCost: Double? = modelEstimates.filterNotNull()
+        .takeIf { it.isNotEmpty() }?.sum()
+    val unpricedModels = modelEstimates.count { it == null }
     val dial = remember { Animatable(0f) }
     LaunchedEffect(fraction) { dial.animateTo(fraction, spring(dampingRatio = 0.75f, stiffness = 70f)) }
     val tight = fraction >= 0.85f
@@ -215,11 +221,17 @@ fun ContextUsageContent(state: ChatUiState) {
                 Text(uiContext.getString(R.string.ui_estimated_cost), style = MaterialTheme.typography.labelLarge, color = scheme.onPrimaryContainer)
                 val shown = remember { Animatable(0f) }
                 LaunchedEffect(estimatedCost) { shown.animateTo((estimatedCost ?: 0.0).toFloat(), spring(dampingRatio = 1f, stiffness = 60f)) }
-                Text(if (usesChatGptPlan) "ChatGPT plan" else "$%.4f".format(if (shown.isRunning) shown.value.toDouble() else estimatedCost ?: 0.0),
+                Text(when {
+                        usesChatGptPlan -> "ChatGPT plan"
+                        estimatedCost == null -> uiContext.getString(R.string.ui_price_unavailable)
+                        else -> "$%.4f".format(if (shown.isRunning) shown.value.toDouble() else estimatedCost ?: 0.0)
+                    },
                     style = MaterialTheme.typography.headlineMedium, fontFamily = HarnessMono, fontWeight = FontWeight.SemiBold,
                     color = scheme.onPrimaryContainer)
                 Text(when {
                     usesChatGptPlan -> uiContext.getString(R.string.ui_review_plan_usage_and_credits_in_chatgpt)
+                    estimatedCost == null -> uiContext.getString(R.string.ui_cost_estimate_unknown_for_this_model)
+                    unpricedModels > 0 -> uiContext.getString(R.string.ui_cost_includes_models_with_known_list_prices)
                     state.sessionModelUsage.size > 1 -> uiContext.getString(R.string.ui_sum_across_models_used_in_this_session, (state.sessionModelUsage.size).toString())
                     else -> uiContext.getString(R.string.ui_calculated_from_rates, (model ?: "current model").toString())
                 }, style = MaterialTheme.typography.labelSmall, color = scheme.onPrimaryContainer.copy(alpha = 0.75f))

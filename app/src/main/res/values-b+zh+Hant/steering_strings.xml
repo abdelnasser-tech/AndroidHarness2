@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">"在目前訊息或工具呼叫後讀取"</string>
     <string name="steering_send_after">"工作後傳送"</string>
     <string name="steering_send_after_desc">"等到整個工作完成"</string>
+    <string name="steering_queue_mixed_badge">混合時機</string>
+    <string name="steering_queue_mixed">下方每則訊息都會顯示何時被讀取。</string>
+    <string name="steering_queue_idle">等待傳送。「立即傳送」會馬上開始。</string>
+    <string name="steering_queue_remove_body">這則排隊訊息將不會傳送。</string>
+    <string name="steering_queue_send_now_title">停止並立即傳送？</string>
+    <string name="steering_queue_send_now_body">這會停止目前的執行，然後將此訊息作為新一輪傳送。其他排隊訊息仍會保留。</string>
+    <string name="steering_queue_send_now_confirm">停止並傳送</string>
+    <string name="steering_queue_expanded">已展開</string>
+    <string name="steering_queue_collapsed">已收合</string>
 </resources>

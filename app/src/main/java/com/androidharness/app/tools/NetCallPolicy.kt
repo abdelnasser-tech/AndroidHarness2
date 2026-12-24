@@ -1,7 +1,6 @@
 package com.androidharness.app.tools
 
 import java.net.InetAddress
-import java.security.MessageDigest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -94,24 +93,16 @@ internal object NetCallPolicy {
     fun urlReadIsReadOnly(args: JsonObject): Boolean = isAutoFetchableUrl(argString(args, "url"))
 
     /**
-     * Grant key for a network call. Bound to the exact request (method, URL,
-     * headers, body) and marked `once:` so it can never be saved as a standing
+     * Grant key for a network call. Bound to the exact arguments and
+     * marked `once:` so it can never be saved as a standing
      * approval: remembering "http_request" must not pre-approve the next,
      * different request. Repeating the identical call in the same run is the
      * only reuse.
      */
-    fun exactCallGrantKey(tool: String, args: JsonObject): String {
-        val canonical = buildString {
-            append(tool).append('\n')
-            append((argString(args, "method") ?: "GET").uppercase()).append('\n')
-            append(argString(args, "url").orEmpty()).append('\n')
-            val headers = runCatching { args["headers"]?.jsonObject }.getOrNull()
-            headers?.entries?.sortedBy { it.key.lowercase() }?.forEach { (k, v) ->
-                append(k.lowercase()).append(": ").append(runCatching { v.jsonPrimitive.contentOrNull }.getOrNull().orEmpty()).append('\n')
-            }
-            append(argString(args, "body").orEmpty())
-        }
-        val digest = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
-        return "$tool#once:" + digest.joinToString("") { "%02x".format(it) }
-    }
+    fun exactCallGrantKey(tool: String, args: JsonObject): String =
+        // Bind every argument, not a hand-picked subset: github_auth and
+        // content_type (http_request) and images/screenshot
+        // (browser_read) change what the call does, so an approval for
+        // the anonymous/plain variant must not cover them.
+        ExactArgumentGrants.grantKey(tool, args).replace("#args:", "#once:")
 }

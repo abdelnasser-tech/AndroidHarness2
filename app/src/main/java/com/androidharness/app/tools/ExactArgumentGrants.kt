@@ -31,6 +31,13 @@ internal object ExactArgumentGrants {
         "skill_manage", "app_settings_change", "app_plugins",
         "reminder_set", "reminder_cancel", "alarm_set", "timer_set",
         "create_artifact", "codegraph_sync", "subagent_stop",
+        // Publishing/installing/scheduling: GrantPolicy never saves these,
+        // but a for-this-run approval must still bind the exact call —
+        // approving one push/PR/install/automation must not pre-approve
+        // the next one with different arguments in the same run.
+        "git_push", "github_create_pull_request",
+        "automation_create", "automation_manage",
+        "pkg_install", "android_sdk_install",
         // Browser actions: clicking/typing/navigating/evaluating acts on
         // whatever page is loaded, so the target is part of the approval.
         "browser_navigate", "browser_click", "browser_type", "browser_scroll",
@@ -39,7 +46,9 @@ internal object ExactArgumentGrants {
     )
 
     fun requiresExactArguments(tool: String): Boolean =
-        tool in exactTools || tool.startsWith("mcp__")
+        // jadx_* are dynamic MCP-style tools (load_apk takes a path);
+        // name-only would be a standing grant for any arguments.
+        tool in exactTools || tool.startsWith("mcp__") || tool.startsWith("jadx_")
 
     fun grantKey(tool: String, args: JsonObject): String {
         val canonical = buildString {

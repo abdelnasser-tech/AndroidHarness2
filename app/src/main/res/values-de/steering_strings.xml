@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">"Wird nach der aktuellen Nachricht oder dem Werkzeugaufruf gelesen"</string>
     <string name="steering_send_after">"Nach der Aufgabe senden"</string>
     <string name="steering_send_after_desc">"Wartet, bis die ganze Aufgabe fertig ist"</string>
+    <string name="steering_queue_mixed_badge">Gemischte Zeiten</string>
+    <string name="steering_queue_mixed">Jede Nachricht unten zeigt, wann sie gelesen wird.</string>
+    <string name="steering_queue_idle">Wartet auf Versand. Jetzt senden startet sie sofort.</string>
+    <string name="steering_queue_remove_body">Diese wartende Nachricht wird nicht gesendet.</string>
+    <string name="steering_queue_send_now_title">Stoppen und jetzt senden?</string>
+    <string name="steering_queue_send_now_body">Dies stoppt den aktuellen Lauf und sendet diese Nachricht dann als neuen Zug. Andere wartende Nachrichten bleiben in der Warteschlange.</string>
+    <string name="steering_queue_send_now_confirm">Stoppen und senden</string>
+    <string name="steering_queue_expanded">Ausgeklappt</string>
+    <string name="steering_queue_collapsed">Eingeklappt</string>
 </resources>

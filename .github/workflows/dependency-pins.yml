@@ -55,16 +55,33 @@ jobs:
       # Lockfiles for both distributions. The init script activates
       # locking for generation only; normal builds stay unlocked until
       # the generated lockfiles are committed and reviewed.
+      # Tasks must be project-qualified: unqualified `dependencies`
+      # runs only on the root project (Gradle dependency-locking
+      # docs), so app/local_gpu lockfiles would never be written and
+      # the check step below could never pass. The root project has
+      # no project dependencies to lock (its buildscript classpath
+      # cannot be locked and is covered by verification metadata),
+      # so no root lockfile is generated or committed.
+      # Each distribution gets its own app lockfile (the init script
+      # and the root build gate both select gradle-play.lockfile for
+      # play): lock entries must match the resolved graph, and the
+      # play graph adds feature-delivery, so a single app lockfile
+      # generated from either distribution would fail the other.
+      # --dependency-verification off: after activation, regenerating
+      # with bumped versions must not fail against the old committed
+      # verification metadata before the steps below rewrite it.
       - name: Generate lockfiles (github distribution)
         run: >-
           ./gradlew -I .github/scripts/dependency-locking.init.gradle
-          dependencies --write-locks --no-daemon --stacktrace
+          :app:dependencies --write-locks
+          --dependency-verification off --no-daemon --stacktrace
 
       - name: Generate lockfiles (play distribution)
         run: >-
           ./gradlew -I .github/scripts/dependency-locking.init.gradle
-          -Pdistribution=play dependencies --write-locks
-          --no-daemon --stacktrace
+          -Pdistribution=play :app:dependencies
+          :local_gpu:dependencies --write-locks
+          --dependency-verification off --no-daemon --stacktrace
 
       # Verification metadata must cover every artifact a real build
       # resolves, so generate it from actual assemble/test runs.
@@ -96,10 +113,17 @@ jobs:
           :app:assembleDebugAndroidTest
           --no-daemon --stacktrace
 
+      # -PallowDebugSignedRelease: :local_gpu:assembleRelease puts the
+      # bare name assembleRelease in the task list, which trips the
+      # app module's missing-keystore signing gate at configuration
+      # time (run 51609617724) even though :app itself only runs
+      # assembleUnsignedRelease. The property only lets configuration
+      # proceed without the production keystore; this job's APKs are
+      # discarded, only the verification metadata is uploaded.
       - name: Generate verification metadata (play distribution)
         run: >-
           ./gradlew --write-verification-metadata sha256
-          -Pdistribution=play
+          -Pdistribution=play -PallowDebugSignedRelease
           -I .github/scripts/unsigned-release.init.gradle
           :app:assembleUnsignedRelease :local_gpu:assembleRelease
           --no-daemon --stacktrace
@@ -112,9 +136,30 @@ jobs:
           # Separate greps: one grep over both files would pass if
           # libsu appeared in only one of them, and the whole point
           # is that it is locked AND checksum-verified.
-          grep "com.github.topjohnwu.libsu" app/gradle.lockfile
-          grep "com.github.topjohnwu.libsu" \
+          grep "com.github.topjohnwu.libsu:core:" app/gradle.lockfile
+          grep "com.github.topjohnwu.libsu:service:" app/gradle.lockfile
+          grep "com.github.topjohnwu.libsu:core:" \
+            app/gradle-play.lockfile
+          grep "com.github.topjohnwu.libsu:service:" \
+            app/gradle-play.lockfile
+          grep 'com.github.topjohnwu.libsu" name="core"' \
             gradle/verification-metadata.xml
+          grep 'com.github.topjohnwu.libsu" name="service"' \
+            gradle/verification-metadata.xml
+          # Distribution split actually happened: feature-delivery is
+          # play-only, so it must be locked in the play lockfile and
+          # absent from the github one (its presence there would fail
+          # every github build's lock validation).
+          grep "com.google.android.play:feature-delivery:" \
+            app/gradle-play.lockfile
+          ! grep -q "com.google.android.play:feature-delivery:" \
+            app/gradle.lockfile
+          # Root has no project dependencies today; if a root
+          # lockfile with module entries ever appears, the gate's
+          # file list must grow before activation, not after.
+          if [ -f gradle.lockfile ]; then
+            ! grep -qvE '^(#|empty=|$)' gradle.lockfile
+          fi
           grep -q 'sha256 value="[0-9a-f]\{64\}"' \
             gradle/verification-metadata.xml
           # androidTest-only artifacts must be verified too, or
@@ -124,21 +169,24 @@ jobs:
           # All four files, non-empty: the root build file activates
           # locking only when the complete set is committed, and
           # fails configuration on a partial set.
-          for f in gradle.lockfile app/gradle.lockfile \
-              local_gpu/gradle.lockfile \
+          for f in app/gradle.lockfile app/gradle-play.lockfile \
+              local_gpu/gradle-play.lockfile \
               gradle/verification-metadata.xml; do
             test -s "$f"
           done
-          ls -l gradle.lockfile app/gradle.lockfile \
-            local_gpu/gradle.lockfile gradle/verification-metadata.xml
+          ls -l app/gradle.lockfile app/gradle-play.lockfile \
+            local_gpu/gradle-play.lockfile \
+            gradle/verification-metadata.xml
 
       - name: Upload generated pins for review
         uses: actions/upload-artifact@v7
         with:
-          name: dependency-pins
+          # Bound to the dispatched commit so a stale artifact from
+          # an older run cannot be committed by mistake.
+          name: dependency-pins-${{ github.sha }}
           if-no-files-found: error
           path: |
-            gradle.lockfile
             app/gradle.lockfile
-            local_gpu/gradle.lockfile
+            app/gradle-play.lockfile
+            local_gpu/gradle-play.lockfile
             gradle/verification-metadata.xml

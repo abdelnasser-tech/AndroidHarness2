@@ -21,6 +21,11 @@ class ExactArgumentGrantsTest {
             "git_pull", "memory_write", "todo_write", "skill_manage",
             "reminder_set", "alarm_set", "timer_set", "create_artifact",
             "mcp__docs__search", "mcp__mail__send_message",
+            // Publish/install/schedule tools and dynamic jadx tools:
+            // never saved, but a for-this-run grant binds exact args.
+            "git_push", "github_create_pull_request",
+            "automation_create", "automation_manage",
+            "pkg_install", "android_sdk_install", "jadx_load_apk",
         )) {
             assertTrue(tool, ExactArgumentGrants.requiresExactArguments(tool))
         }
@@ -72,6 +77,8 @@ class ExactArgumentGrantsTest {
         assertFalse(ShellPolicy.isGranted("write_file", null, setOf("write_file")))
         assertFalse(ShellPolicy.isGranted("mcp__mail__send", null, setOf("mcp__mail__send")))
         assertFalse(ShellPolicy.isGranted("browser_click", null, setOf("browser_click")))
+        assertFalse(ShellPolicy.isGranted("git_push", null, setOf("git_push")))
+        assertFalse(ShellPolicy.isGranted("jadx_load_apk", null, setOf("jadx_load_apk")))
         // Read-only tools keep name-only grants.
         assertTrue(ShellPolicy.isGranted("read_file", null, setOf("read_file")))
     }

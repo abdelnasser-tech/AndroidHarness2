@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">"Dibaca selepas mesej atau panggilan alat semasa"</string>
     <string name="steering_send_after">"Hantar selepas tugasan"</string>
     <string name="steering_send_after_desc">"Menunggu sehingga seluruh tugasan selesai"</string>
+    <string name="steering_queue_mixed_badge">Masa bercampur</string>
+    <string name="steering_queue_mixed">Setiap mesej di bawah menunjukkan bila ia akan dibaca.</string>
+    <string name="steering_queue_idle">Menunggu untuk dihantar. Hantar sekarang memulakannya serta-merta.</string>
+    <string name="steering_queue_remove_body">Mesej beratur ini tidak akan dihantar.</string>
+    <string name="steering_queue_send_now_title">Berhenti dan hantar sekarang?</string>
+    <string name="steering_queue_send_now_body">Ini menghentikan larian semasa, kemudian menghantar mesej ini sebagai giliran baharu. Mesej beratur lain kekal beratur.</string>
+    <string name="steering_queue_send_now_confirm">Berhenti dan hantar</string>
+    <string name="steering_queue_expanded">Dikembangkan</string>
+    <string name="steering_queue_collapsed">Diruntuhkan</string>
 </resources>

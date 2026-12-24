@@ -18,8 +18,11 @@ import com.androidharness.app.ui.common.TextButton
 @Composable
 internal fun RememberedPermissionsSection(container: AppContainer) {
     val grants by container.runManager.rememberedGrants.collectAsStateWithLifecycle()
-    val workspace by container.workspace.current.collectAsStateWithLifecycle(initialValue = null)
-    val selected = grants.filter { it.workspacePath == workspace?.displayPath }
+    // Every grant, not just the current project's: runs scope saved
+    // approvals to the chat's whole workspace selection, which the
+    // single current project never equals, so filtering hid exactly
+    // the grants this revocation surface exists for.
+    val selected = grants
     SecureScreenEffect(container, selected.isNotEmpty())
     SettingsPanel(Modifier.fillMaxWidth().settingsAnchor(R.string.settings_permissions_title)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -27,7 +30,9 @@ internal fun RememberedPermissionsSection(container: AppContainer) {
             Text(stringResource(R.string.settings_permissions_note),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (selected.isEmpty()) Text(stringResource(R.string.settings_permissions_empty), style = MaterialTheme.typography.bodyMedium)
-            else if (selected.size > 1) TextButton(onClick = { workspace?.displayPath?.let(container.runManager::revokeAllGrants) }) {
+            else if (selected.size > 1) TextButton(onClick = {
+                selected.map { it.workspacePath }.distinct().forEach(container.runManager::revokeAllGrants)
+            }) {
                 Text(stringResource(R.string.settings_permissions_revoke_all))
             }
             selected.forEach { grant ->
@@ -57,6 +62,8 @@ internal fun RememberedPermissionsSection(container: AppContainer) {
                             }, style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        Text(grant.workspacePath, style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(if (grant.saved) stringResource(R.string.settings_permissions_saved)
                             else stringResource(R.string.settings_permissions_run, grant.sessionId.take(8)), style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -182,27 +182,39 @@ internal object SubagentRunner {
         // warm aside, so it lands on the backend holding that prefix;
         // diagnostics still record the subagent class. The legacy prompt
         // is a different prefix, so it keeps its own routing class.
+        // A parent stall-retry pin or attempt number must not leak into
+        // the spawn: the pin names a saved key of the parent's provider
+        // (a configured subagent provider may not even have it, which
+        // fails the exact-retry check outright), and the attempt number
+        // would label this spawn's first request a retry in usage
+        // diagnostics. The subagent's own stall retry re-pins below.
         val subOptions = if (mainPrefix != null) requestOptions.copy(
             cacheClass = "subagent",
             cacheRoutingClass = requestOptions.cacheRoutingClass ?: requestOptions.cacheClass,
+            pinnedKeyId = null,
+            disableKeyFailover = false,
+            debugAttempt = 1,
         ) else requestOptions.copy(
-            cacheKey = requestOptions.cacheKey?.let {
-                // Shard parallel legacy subagents per spawn. This only
-                // reaches session-routing wires (OpenAI/OpenRouter
-                // prompt_cache_key + session_id, OpenCode session
-                // header); Meta ignores cacheKey and already shares one
-                // prefix-class key across spawns. OpenAI guidance is
-                // ~15 requests/min per prefix+key before excess spills
-                // to additional machines (a one-time miss each, not a
-                // 429), so unsharding trades that spill risk against
-                // shared-head hits. No device data yet separates the
-                // two: usage rows now record subagentRoute/Iter/Head/
-                // Shard/Burst60s so the decision can be made from
-                // first-iteration cached share vs burst rate.
-                "$it:subagent:" + FrozenSystemCache.sha256(parentCallId).take(8)
-            },
+            // Shard parallel legacy subagents per spawn. This only
+            // reaches session-routing wires (OpenAI/OpenRouter
+            // prompt_cache_key + session_id, OpenCode session
+            // header); Meta ignores cacheKey and already shares one
+            // prefix-class key across spawns. OpenAI guidance is
+            // ~15 requests/min per prefix+key before excess spills
+            // to additional machines (a one-time miss each, not a
+            // 429), so unsharding trades that spill risk against
+            // shared-head hits. No device data yet separates the
+            // two: usage rows now record subagentRoute/Iter/Head/
+            // Shard/Burst60s so the decision can be made from
+            // first-iteration cached share vs burst rate. The shard
+            // is bounded inside the 64-char wire cap so a long parent
+            // key cannot truncate it away (legacyCacheKey).
+            cacheKey = SubagentPrefix.legacyCacheKey(requestOptions.cacheKey, parentCallId),
             cacheClass = "subagent",
             cacheRoutingClass = null,
+            pinnedKeyId = null,
+            disableKeyFailover = false,
+            debugAttempt = 1,
         )
         // Sharding evidence for the usage row; see the legacy branch
         // above. Head hash identifies spawns that truly share a prefix,
@@ -260,10 +272,15 @@ internal object SubagentRunner {
             // Same transient-failure retry policy as the main loop. Unlike the
             // main loop, thinking output does not block a retry here: the
             // subagent streams no deltas to the UI, so nothing can duplicate.
+            // Burst window scoped to the provider actually serving the
+            // spawn: a configured subagent provider can carry the same
+            // model id as the parent on a different endpoint, and
+            // merging their windows would inflate both counts. The key
+            // is in-memory only; usage rows persist just the count.
             val subagentBurst60s = com.androidharness.app.llm.PromptCachePolicy
                 .recordBurst("subagent:" + (if (mainPrefix != null) "mainPrefix" else "legacyShard") +
                     ":" + FrozenSystemCache.sha256(sessionId).take(12) +
-                    ":" + config.model)
+                    ":" + config.id + ":" + config.model)
             val failure = StreamRetrier.run(
                 streamFor = {
                     provider.streamChat(config, apiKey, liveSystem, history, subTools, subAttemptOptions)
@@ -435,9 +452,14 @@ internal object SubagentRunner {
                     // results, so subagent history carried two volatile
                     // elapsed lines per result (and blocked/deduped
                     // refusals got one the main loop never adds).
+                    // Tools run under the subagent's own routing identity,
+                    // not the parent's: anything downstream that reads the
+                    // options (catalog lookup today, a nested spawn if the
+                    // gate ever loosens) must not inherit the main class
+                    // and unsharded session key.
                     host.executeWithFailureGuard(
                         call, subDeterministicFailures, subToolCallCache, permissionMode, sessionAllowedTools, workspace, sessionId, turnId,
-                        if (actionTools) AgentMode.ACT else AgentMode.PLAN, requestOptions, config, apiKey, registry, null,
+                        if (actionTools) AgentMode.ACT else AgentMode.PLAN, subOptions, config, apiKey, registry, null,
                         { event -> if (event !is AgentEvent.ToolMessageCommitted) emitEvent(event) },
                         "$sessionId:sub:$parentCallId",
                     )

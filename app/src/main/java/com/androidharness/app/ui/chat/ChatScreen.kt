@@ -566,6 +566,7 @@ private fun ChatScreenContent(
     var retryRequest by remember { mutableStateOf<((com.androidharness.app.data.ModelShortcut?) -> Unit)?>(null) }
     // False when the pending retry follows a policy block on the current model.
     var retrySameModelAllowed by remember { mutableStateOf(true) }
+    var retryExcludeProviderId by remember { mutableStateOf<String?>(null) }
     var confirmingEdit by remember { mutableStateOf<Pair<ChatMessage, String>?>(null) }
     var confirmingDelete by remember { mutableStateOf<ChatMessage?>(null) }
     var showUndoDialog by remember { mutableStateOf(false) }
@@ -1014,6 +1015,7 @@ private fun ChatScreenContent(
             onRetryWith = { choice -> retryRequest = null; runRetry(choice) },
             onDismiss = { retryRequest = null },
             allowSameModel = retrySameModelAllowed,
+            excludeProviderId = retryExcludeProviderId,
         )
     }
 
@@ -1022,18 +1024,29 @@ private fun ChatScreenContent(
     // same model. The draft/edit is kept; compacting or switching
     // model/provider is the way through.
     if (state.showPolicyAppendGate) {
+        // A restricted key changes the offer: compacting would contact
+        // that provider again, and switching model on it cannot help.
+        val userBlocked = PausedReason.isUserBlocked(state.taskControl.reason)
         AlertDialog(
             onDismissRequest = viewModel::dismissPolicyAppendGate,
-            title = { Text(uiContext.getString(R.string.chat_policy_append_title)) },
-            text = { Text(uiContext.getString(R.string.chat_policy_append_blocked)) },
+            title = { Text(uiContext.getString(if (userBlocked)
+                R.string.chat_policy_user_blocked_title
+            else R.string.chat_policy_append_title)) },
+            text = { Text(uiContext.getString(if (userBlocked)
+                R.string.chat_policy_user_blocked_hint
+            else R.string.chat_policy_append_blocked)) },
             confirmButton = {
-                Button(onClick = viewModel::compactFromPolicyGate) {
+                if (userBlocked) Button(onClick = {
+                    viewModel.dismissPolicyAppendGate()
+                    activeModelPickerTarget = state.modelSelectionTarget
+                }) { Text(uiContext.getString(R.string.chat_policy_switch_provider)) }
+                else Button(onClick = viewModel::compactFromPolicyGate) {
                     Text(uiContext.getString(R.string.chat_compact_chat))
                 }
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = {
+                    if (!userBlocked) TextButton(onClick = {
                         viewModel.dismissPolicyAppendGate()
                         activeModelPickerTarget = state.modelSelectionTarget
                     }) { Text(uiContext.getString(R.string.chat_policy_switch_model)) }
@@ -2360,7 +2373,7 @@ private fun ChatScreenContent(
                                                         onClick = { viewModel.container.tts.toggle(id, replyText) }) }
                                                     if (message.turnId != null && message.turnId == latestUserTurnId) {
                                                         IconButton(
-                                                            onClick = { retrySameModelAllowed = true; retryRequest = { model -> viewModel.regenerate(message, model) } },
+                                                            onClick = { retrySameModelAllowed = !PausedReason.policyResendBlocked(state.taskControl.reason, state.activeProviderId, state.activeModel, state.taskControl.provider?.id ?: state.activeProviderId, state.taskControl.provider?.model ?: state.activeModel); retryExcludeProviderId = if (PausedReason.isUserBlocked(state.taskControl.reason)) state.taskControl.provider?.id ?: state.activeProviderId else null; retryRequest = { model -> viewModel.regenerate(message, model) } },
                                                             enabled = !state.busy && !state.conversationSaving,
                                                         ) {
                                                             Icon(Icons.Outlined.Refresh, uiContext.getString(R.string.ui_regenerate),
@@ -2371,7 +2384,7 @@ private fun ChatScreenContent(
                                                         onFork = { viewModel.requestFork(message) { onNavigateToSession(it) } },
                                                         onUndo = null,
                                                         onRegenerate = if (!state.busy && com.androidharness.app.core.ChatTurnActions.userMessageFor(state.messages, message.turnId) != null)
-                                                            ({ retrySameModelAllowed = true; retryRequest = { model -> viewModel.regenerate(message, model) } }) else null,
+                                                            ({ retrySameModelAllowed = !PausedReason.policyResendBlocked(state.taskControl.reason, state.activeProviderId, state.activeModel, state.taskControl.provider?.id ?: state.activeProviderId, state.taskControl.provider?.model ?: state.activeModel); retryExcludeProviderId = if (PausedReason.isUserBlocked(state.taskControl.reason)) state.taskControl.provider?.id ?: state.activeProviderId else null; retryRequest = { model -> viewModel.regenerate(message, model) } }) else null,
                                                         onDelete = if (!state.busy) ({ confirmingDelete = message }) else null,
                                                         copyText = replyText,
                                                         turnMessages = conversationTurn,
@@ -2507,7 +2520,7 @@ private fun ChatScreenContent(
                                                         onFork = { viewModel.requestFork(message) { onNavigateToSession(it) } },
                                                         onUndo = if (canRewind) ({ message.turnId?.let { confirmRewindTurn = it } }) else null,
                                                         onRegenerate = if (!state.busy && com.androidharness.app.core.ChatTurnActions.userMessageFor(state.messages, message.turnId) != null)
-                                                            ({ retrySameModelAllowed = true; retryRequest = { model -> viewModel.regenerate(message, model) } }) else null,
+                                                            ({ retrySameModelAllowed = !PausedReason.policyResendBlocked(state.taskControl.reason, state.activeProviderId, state.activeModel, state.taskControl.provider?.id ?: state.activeProviderId, state.taskControl.provider?.model ?: state.activeModel); retryExcludeProviderId = if (PausedReason.isUserBlocked(state.taskControl.reason)) state.taskControl.provider?.id ?: state.activeProviderId else null; retryRequest = { model -> viewModel.regenerate(message, model) } }) else null,
                                                         onDelete = if (!state.busy) ({ confirmingDelete = message }) else null,
                                                         copyText = message.text,
                                                         turnMessages = state.messages.filter { it.turnId != null && it.turnId == message.turnId }.ifEmpty { listOf(message) },
@@ -2754,13 +2767,21 @@ private fun ChatScreenContent(
                                         state.activeProviderId, state.activeModel,
                                         state.taskControl.provider?.id ?: state.activeProviderId,
                                         state.taskControl.provider?.model ?: state.activeModel)
+                                    retryExcludeProviderId =
+                                        if (PausedReason.isUserBlocked(state.taskControl.reason))
+                                            state.taskControl.provider?.id ?: state.activeProviderId
+                                        else null
                                     retryRequest = { model -> viewModel.retryLatestResponse(model) }
                                 },
                                 provider = state.taskControl.provider,
                                 onEditPrompt = { showResumePrompt = true },
                                 onResetPrompt = state.taskControl.resumePrompt?.let { { viewModel.saveResumePrompt(null) } },
                                 customPrompt = state.taskControl.resumePrompt != null || state.resumePrompt.isNotBlank(),
-                                onCompact = viewModel::compactChat)
+                                onCompact = viewModel::compactChat,
+                                targetProviderId = state.activeProviderId,
+                                targetModelId = state.activeModel,
+                                blockedProviderId = state.taskControl.provider?.id,
+                                blockedModelId = state.taskControl.provider?.model)
                             state.sessionId?.let { sid ->
                                 com.androidharness.app.ui.chat.components.ChatAnswerVersions(
                                     sid, state.messages, viewModel.container.sessions, enabled = true,
@@ -2784,6 +2805,13 @@ private fun ChatScreenContent(
                                 onDropLastToolResult =
                                     if (com.androidharness.app.data.lastDroppableToolResult(state.messages) != null)
                                         viewModel::dropLastToolResultAndResume else null,
+                                onSwitchModel = {
+                                    activeModelPickerTarget = state.modelSelectionTarget
+                                },
+                                targetProviderId = state.activeProviderId,
+                                targetModelId = state.activeModel,
+                                blockedProviderId = state.taskControl.provider?.id,
+                                blockedModelId = state.taskControl.provider?.model,
                             )
                         }
                     }
@@ -3063,7 +3091,8 @@ private fun ChatScreenContent(
                     queue = state.taskControl.queue,
                     onEdit = viewModel::editQueued, onMove = viewModel::moveQueued,
                     onSendNow = viewModel::sendQueuedNow,
-                    readAtNextStep = state.busy && state.taskControl.queue.any { (it.steering ?: globalSettings.steeringMode) == SteeringMode.AH_AUTO },
+                    busy = state.busy,
+                    defaultSteering = globalSettings.steeringMode,
                 )
 
                 if (desktopLayout) {
@@ -3146,6 +3175,8 @@ private fun ChatScreenContent(
                     modifier = Modifier.onSizeChanged { glassComposerHeight = it.height },
                     chatOnly = state.conversation.isChat,
                     sendAllowed = viewModel.attachmentBlockReason() == null,
+                    sendBlockedReason = viewModel.attachmentBlockReason(),
+                    defaultSteering = if (state.conversation.isChat) null else globalSettings.steeringMode,
                     attachments = {
                         attachedResponse?.let { ref -> com.androidharness.app.ui.chat.rich.ResponseContextChip(ref.title) { attachedResponseJson = null } }
                         attachedConcept?.let { concept ->
@@ -3717,8 +3748,10 @@ private fun CostDialog(
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val model = state.effectiveModel
     val providerKey = state.activeProvider?.let { com.androidharness.app.llm.ModelsDev.providerKeyFor(it.baseUrl) }
-    val cost: Double? = if (state.sessionModelUsage.isNotEmpty()) {
-        state.sessionModelUsage.sumOf { row ->
+    // Known-price subtotal plus an unpriced-model count: an unknown
+    // model must not silently contribute $0 to an exact-looking total.
+    val modelEstimates: List<Double?> = if (state.sessionModelUsage.isNotEmpty()) {
+        state.sessionModelUsage.map { row ->
             val pKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(row.providerName)
             com.androidharness.app.llm.ModelPrices.estimateSplit(
                 model = row.model,
@@ -3731,10 +3764,10 @@ private fun CostDialog(
                 peakCachedTokens = row.peakCachedTokens,
                 peakCacheWriteTokens = row.peakCacheWriteTokens,
                 providerKey = pKey,
-            ) ?: 0.0
+            )
         }
     } else {
-        model?.let {
+        listOf(model?.let {
             com.androidharness.app.llm.ModelPrices.estimate(
                 it,
                 state.usage.totalInput,
@@ -3743,8 +3776,11 @@ private fun CostDialog(
                 state.usage.costCacheWriteTokens,
                 providerKey = providerKey,
             )
-        }
+        })
     }
+    val cost: Double? = modelEstimates.filterNotNull()
+        .takeIf { it.isNotEmpty() }?.sum()
+    val unpricedModels = modelEstimates.count { it == null }
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text(uiContext.getString(R.string.settings_action_close)) } },
@@ -3774,6 +3810,11 @@ private fun CostDialog(
                 }
                 if (cost != null) {
                     Text(uiContext.getString(R.string.ui_estimated_cost_extra72, ("%.4f".format(cost)).toString()))
+                    if (unpricedModels > 0) Text(
+                        uiContext.getString(R.string.ui_cost_includes_models_with_known_list_prices),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 } else {
                     Text(uiContext.getString(R.string.ui_cost_estimate_unknown_for_this_model), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

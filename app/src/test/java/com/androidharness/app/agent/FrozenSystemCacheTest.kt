@@ -1155,4 +1155,27 @@ class FrozenSystemCacheTest {
         assertTrue(rebuilt, rebuilt.startsWith(before))
         assertEquals(before + "\n# Worldbook\nw\n", rebuilt)
     }
+
+    @Test
+    fun `cold adoption after restart keeps append only ordering`() = runBlocking {
+        // Cold-point adoption is markFoldAdoption on the first
+        // request after a restart, when no pinned entry survives.
+        // The last-served disk bytes must still seed append-only
+        // ordering, or a newly prepended section diverges system[0]
+        // on the very request adoption was meant to make free.
+        val dir = Files.createTempDirectory("frozen-cold-adopt-order").toFile()
+        try {
+            val before = "preamble\n\n# Rules\nr\n\n# Memory\nm\n"
+            FrozenSystemCache(dir).getOrBuild("s1", inputs()) { before }
+            val restarted = FrozenSystemCache(dir)
+            restarted.markFoldAdoption("s1")
+            val built = "# Worldbook\nw\n\npreamble\n\n# Rules\nr\n\n# Memory\nm\n"
+            val rebuilt = restarted.getOrBuild(
+                "s1", inputs(bodiesHash = "h2")) { built }
+            assertTrue(rebuilt, rebuilt.startsWith(before))
+            assertEquals(before + "\n# Worldbook\nw\n", rebuilt)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

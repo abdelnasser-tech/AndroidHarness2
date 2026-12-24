@@ -1622,4 +1622,10 @@
     <string name="pm_revision">rev %1$s</string>
     <string name="pm_installed_on">installed %1$s</string>
     <string name="pm_update_pushed">pushed %1$s</string>
+    <string name="chat_policy_blocked_title">Blocked by provider policy</string>
+    <string name="chat_policy_recovery_hint">Resuming would resend the same filtered history and can restrict the API key. Compact the chat, drop the last tool result, or switch model/provider.</string>
+    <string name="chat_policy_user_blocked_title">API key restricted</string>
+    <string name="chat_policy_user_blocked_hint">This provider restricted the API key after repeated policy violations. Compacting or resuming here would contact it again and can make it worse. Switch provider, or wait for the restriction to lift. Your draft is kept.</string>
+    <string name="chat_policy_switch_provider">Switch provider</string>
+    <string name="chat_policy_no_tool_result">No tool result left to drop. Compact the chat or switch model/provider instead.</string>
 </resources>

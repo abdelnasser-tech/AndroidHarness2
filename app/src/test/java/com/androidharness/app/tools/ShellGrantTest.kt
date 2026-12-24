@@ -2,6 +2,7 @@ package com.androidharness.app.tools
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -90,6 +91,21 @@ class ShellGrantTest {
         assertFalse(ShellPolicy.isGranted("shell", "cat config.json", rootGrant))
         // Unknown backends are never grantable.
         assertTrue(ShellPolicy.grantKey("shell", "ls -la", access = "bogus").contains("#once:"))
+    }
+
+    @Test fun `once keys bind backend cwd and exact command`() {
+        // Non-grantable command approved for this run as the app UID:
+        // the same text as root, via Shizuku, or in another directory
+        // is a different key and re-asks.
+        val app = ShellPolicy.grantKey("shell", "rm build/out.bin")
+        assertTrue(app.contains("#once:"))
+        assertNotEquals(app, ShellPolicy.grantKey("shell", "rm build/out.bin", access = "root"))
+        assertNotEquals(app, ShellPolicy.grantKey("shell", "rm build/out.bin", access = "shizuku"))
+        assertNotEquals(app, ShellPolicy.grantKey("shell", "rm build/out.bin", cwd = "sub"))
+        assertNotEquals(app, ShellPolicy.grantKey("shell", "rm build/other.bin"))
+        assertEquals(app, ShellPolicy.grantKey("shell", "rm build/out.bin", access = "auto", cwd = "."))
+        // Full SHA-256 digest, not a collision-prone 32-bit hash.
+        assertEquals(64, app.substringAfter("#once:").length)
     }
 
     @Test fun `globs device tools and mutable absolute executables are never grantable`() {

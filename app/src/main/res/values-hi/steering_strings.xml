@@ -15,4 +15,13 @@
     <string name="steering_send_steer_desc">"मौजूदा संदेश या टूल कॉल के बाद पढ़ा जाएगा"</string>
     <string name="steering_send_after">"कार्य के बाद भेजें"</string>
     <string name="steering_send_after_desc">"पूरा कार्य पूरा होने तक प्रतीक्षा करता है"</string>
+    <string name="steering_queue_mixed_badge">मिश्रित समय</string>
+    <string name="steering_queue_mixed">नीचे हर संदेश दिखाता है कि वह कब पढ़ा जाएगा।</string>
+    <string name="steering_queue_idle">भेजने की प्रतीक्षा में। अभी भेजें इसे तुरंत शुरू करता है।</string>
+    <string name="steering_queue_remove_body">यह कतारबद्ध संदेश नहीं भेजा जाएगा।</string>
+    <string name="steering_queue_send_now_title">रोककर अभी भेजें?</string>
+    <string name="steering_queue_send_now_body">यह वर्तमान रन रोकता है, फिर इस संदेश को नए टर्न के रूप में भेजता है। अन्य कतारबद्ध संदेश कतार में रहते हैं।</string>
+    <string name="steering_queue_send_now_confirm">रोककर भेजें</string>
+    <string name="steering_queue_expanded">विस्तारित</string>
+    <string name="steering_queue_collapsed">संकुचित</string>
 </resources>

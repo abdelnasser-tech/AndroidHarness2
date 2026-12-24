@@ -61,7 +61,7 @@ class ModelPricesDeepSeekTest {
 
     @Test fun bothReportedModelIdsResolveToTheV41PeakTable() {
         listOf("deepseek-v4.1-flash", "deepseek-v4.1-flash-1017").forEach { model ->
-            val cost = ModelPrices.costFor(model)
+            val cost = ModelPrices.costFor(model)!!
             assertEquals(model, 0.30, cost.input, 0.0001)
             assertEquals(model, 1.20, cost.output, 0.0001)
         }

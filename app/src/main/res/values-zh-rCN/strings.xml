@@ -1616,4 +1616,10 @@
     <string name="chat_policy_append_title">消息未发送</string>
     <string name="chat_policy_append_blocked">此对话记录已按提供商的内容政策过滤。发送新的或已编辑的消息会将该记录重发给同一个模型，重复违规可能限制 API 密钥。你的草稿已保留。请先压缩对话或切换模型/提供商，然后再发送。</string>
     <string name="chat_policy_switch_model">切换模型</string>
+    <string name="chat_policy_blocked_title">已被提供商政策阻止</string>
+    <string name="chat_policy_recovery_hint">继续将重发相同的已过滤记录，可能限制 API 密钥。请压缩聊天、丢弃最后一个工具结果，或切换模型/提供商。</string>
+    <string name="chat_policy_user_blocked_title">API 密钥已受限</string>
+    <string name="chat_policy_user_blocked_hint">此提供商在多次违反政策后限制了 API 密钥。在此处压缩或继续会再次联系它，可能使情况更糟。请切换提供商，或等待限制解除。草稿已保留。</string>
+    <string name="chat_policy_switch_provider">切换提供商</string>
+    <string name="chat_policy_no_tool_result">没有可丢弃的工具结果。请改为压缩聊天或切换模型/提供商。</string>
 </resources>

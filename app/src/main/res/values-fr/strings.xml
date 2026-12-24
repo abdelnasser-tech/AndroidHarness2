@@ -1609,4 +1609,10 @@
     <string name="chat_policy_append_title">Message non envoyé</string>
     <string name="chat_policy_append_blocked">L\'historique de cette discussion a été filtré selon la politique de contenu du fournisseur. Envoyer un message nouveau ou modifié renverrait cet historique au même modèle, et des violations répétées peuvent restreindre la clé API. Votre brouillon est conservé. Compactez la discussion ou changez de modèle/fournisseur, puis renvoyez.</string>
     <string name="chat_policy_switch_model">Changer de modèle</string>
+    <string name="chat_policy_blocked_title">Bloqué par la politique du fournisseur</string>
+    <string name="chat_policy_recovery_hint">Reprendre renverrait le même historique filtré et peut restreindre la clé API. Compactez la discussion, supprimez le dernier résultat d’outil ou changez de modèle/fournisseur.</string>
+    <string name="chat_policy_user_blocked_title">Clé API restreinte</string>
+    <string name="chat_policy_user_blocked_hint">Ce fournisseur a restreint la clé API après des violations répétées de la politique. Compacter ou reprendre ici le contacterait à nouveau et peut aggraver la situation. Changez de fournisseur ou attendez la levée de la restriction. Votre brouillon est conservé.</string>
+    <string name="chat_policy_switch_provider">Changer de fournisseur</string>
+    <string name="chat_policy_no_tool_result">Aucun résultat d’outil à supprimer. Compactez la discussion ou changez de modèle/fournisseur.</string>
 </resources>

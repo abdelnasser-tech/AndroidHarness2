@@ -1596,4 +1596,10 @@
     <string name="chat_policy_append_title">বার্তা পাঠানো হয়নি</string>
     <string name="chat_policy_append_blocked">এই চ্যাটের ইতিহাস প্রদানকারীর বিষয়বস্তু নীতির অধীনে ফিল্টার করা হয়েছে। নতুন বা সম্পাদিত বার্তা পাঠালে সেই ইতিহাস একই মডেলে আবার পাঠানো হবে, এবং বারবার লঙ্ঘন API কী সীমাবদ্ধ করতে পারে। আপনার খসড়া রাখা হয়েছে। চ্যাট সংকুচিত করুন বা মডেল/প্রদানকারী বদলান, তারপর আবার পাঠান।</string>
     <string name="chat_policy_switch_model">মডেল বদলান</string>
+    <string name="chat_policy_blocked_title">প্রদানকারীর নীতিতে অবরুদ্ধ</string>
+    <string name="chat_policy_recovery_hint">আবার শুরু করলে একই ফিল্টার করা ইতিহাস আবার পাঠানো হবে এবং API কী সীমাবদ্ধ হতে পারে। চ্যাট কমপ্যাক্ট করুন, শেষ টুলের ফলাফল বাদ দিন, অথবা মডেল/প্রদানকারী বদলান।</string>
+    <string name="chat_policy_user_blocked_title">API কী সীমাবদ্ধ</string>
+    <string name="chat_policy_user_blocked_hint">বারবার নীতি লঙ্ঘনের পর এই প্রদানকারী API কী সীমাবদ্ধ করেছে। এখানে কমপ্যাক্ট বা আবার শুরু করলে আবার যোগাযোগ হবে এবং অবস্থা খারাপ হতে পারে। প্রদানকারী বদলান, অথবা সীমা উঠে যাওয়ার অপেক্ষা করুন। আপনার খসড়া রাখা আছে।</string>
+    <string name="chat_policy_switch_provider">প্রদানকারী বদলান</string>
+    <string name="chat_policy_no_tool_result">বাদ দেওয়ার মতো টুলের ফলাফল নেই। চ্যাট কমপ্যাক্ট করুন অথবা মডেল/প্রদানকারী বদলান।</string>
 </resources>

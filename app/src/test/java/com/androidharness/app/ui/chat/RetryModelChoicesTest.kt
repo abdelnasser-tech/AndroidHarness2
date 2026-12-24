@@ -24,4 +24,13 @@ class RetryModelChoicesTest {
         val withTwo = retryModelChoices(emptyList(), listOf(a, b, c), listOf(provider("one"), provider("two")), a) { _, model -> model != "beta" }
         assertEquals(listOf(c), withTwo)
     }
+
+    @Test fun restrictedProviderModelsAreLeftOut() {
+        // user_blocked restricts the key, not one model: offering a
+        // sibling model on that provider only earns another refusal.
+        val result = retryModelChoices(listOf(b, c), emptyList(),
+            listOf(provider("one"), provider("two")), a,
+            excludeProviderId = "one") { _, _ -> true }
+        assertEquals(listOf(c), result)
+    }
 }

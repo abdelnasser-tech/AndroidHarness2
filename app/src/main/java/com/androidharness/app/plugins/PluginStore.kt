@@ -102,7 +102,13 @@ class PluginStore(private val root: File, private val onChanged: () -> Unit = {}
         val record = InstalledPlugin(old?.id ?: UUID.randomUUID().toString(), checked.name, checked.version, checked.description,
             prepared.origin, prepared.revision, scope, scopeLabel, dirName, prepared.digest, old?.enabled ?: true, format = checked.format,
             projectOverrides = old?.projectOverrides.orEmpty(), autoUpdate = old?.autoUpdate ?: false,
-            autoUpdateOptInAt = old?.autoUpdateOptInAt ?: 0,
+            // The opt-in stamp is consent for one update source. Replacing
+            // the record from a different repository or moving ref (a
+            // catalog update, a pin escape) re-quarantines it: the toggle
+            // stays as the user left it, but automatic updates pause until
+            // they confirm the new source in Plugins.
+            autoUpdateOptInAt = if (old != null && PluginAutoUpdatePolicy.sameAutoUpdateSource(old.origin, prepared.origin))
+                old.autoUpdateOptInAt else 0,
             checkedAt = if (old != null) System.currentTimeMillis() else 0, tools = old?.tools.orEmpty(),
             remoteRevision = prepared.revision,
             lastUpdateAttemptAt = if (old != null) System.currentTimeMillis() else 0,

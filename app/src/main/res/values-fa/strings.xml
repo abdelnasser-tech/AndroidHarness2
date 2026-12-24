@@ -1596,4 +1596,10 @@
     <string name="chat_policy_append_title">پیام ارسال نشد</string>
     <string name="chat_policy_append_blocked">سابقه این گفتگو طبق سیاست محتوای ارائه‌دهنده فیلتر شده است. ارسال پیام جدید یا ویرایش‌شده آن سابقه را دوباره به همان مدل می‌فرستد و تخلف‌های مکرر می‌تواند کلید API را محدود کند. پیش‌نویس شما حفظ شده است. گفتگو را فشرده کنید یا مدل/ارائه‌دهنده را عوض کنید، سپس دوباره بفرستید.</string>
     <string name="chat_policy_switch_model">تعویض مدل</string>
+    <string name="chat_policy_blocked_title">مسدودشده توسط سیاست ارائه‌دهنده</string>
+    <string name="chat_policy_recovery_hint">ادامه دادن همان سابقهٔ فیلترشده را دوباره می‌فرستد و می‌تواند کلید API را محدود کند. گفتگو را فشرده کنید، آخرین نتیجهٔ ابزار را حذف کنید یا مدل/ارائه‌دهنده را عوض کنید.</string>
+    <string name="chat_policy_user_blocked_title">کلید API محدود شده است</string>
+    <string name="chat_policy_user_blocked_hint">این ارائه‌دهنده پس از تخلف‌های مکرر از سیاست، کلید API را محدود کرده است. فشرده‌سازی یا ادامه در اینجا دوباره با آن تماس می‌گیرد و می‌تواند بدتر شود. ارائه‌دهنده را عوض کنید یا منتظر رفع محدودیت بمانید. پیش‌نویس شما نگه داشته شده است.</string>
+    <string name="chat_policy_switch_provider">تعویض ارائه‌دهنده</string>
+    <string name="chat_policy_no_tool_result">نتیجهٔ ابزاری برای حذف باقی نمانده است. گفتگو را فشرده کنید یا مدل/ارائه‌دهنده را عوض کنید.</string>
 </resources>
