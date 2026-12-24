@@ -106,3 +106,10 @@ class SearchSourceBudget(
         out
     }
 }
+
+/** Model-facing page-read limit notice; empty when no budget bounds this turn. */
+internal fun SearchSourceBudget?.readLimitText(): String {
+    val budget = this ?: return ""
+    return "[Page read limit reached: ${budget.pagesRead}/${budget.maxReads} pages this turn. " +
+        "Answer from the pages already read.]"
+}

@@ -1,5 +1,7 @@
 package com.androidharness.app.ui.chat
 
+import com.androidharness.app.core.splitMarkdownTableRow
+
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
 import com.androidharness.app.core.WorkspaceFileReference
@@ -196,8 +198,8 @@ internal fun isTableStart(lines: List<String>, idx: Int): Boolean {
     val header = lines[idx].trim()
     val delimiter = lines[idx + 1].trim()
     if (!header.contains('|') || !delimiter.contains('|')) return false
-    val delimiterCells = splitTableRow(delimiter)
-    return delimiterCells.size == splitTableRow(header).size &&
+    val delimiterCells = splitMarkdownTableRow(delimiter)
+    return delimiterCells.size == splitMarkdownTableRow(header).size &&
         delimiterCells.all { it.matches(Regex(":?-+:?")) }
 }
 
@@ -205,8 +207,8 @@ private fun parseTableBlock(lines: List<String>, startIdx: Int): Pair<Block.Tabl
     val headerLine = lines[startIdx].trim()
     val delimiterLine = lines[startIdx + 1].trim()
 
-    val headers = splitTableRow(headerLine)
-    val alignments = splitTableRow(delimiterLine).map { cell ->
+    val headers = splitMarkdownTableRow(headerLine)
+    val alignments = splitMarkdownTableRow(delimiterLine).map { cell ->
         val trimmed = cell.trim()
         when {
             trimmed.startsWith(':') && trimmed.endsWith(':') -> TextAlign.Center
@@ -220,7 +222,7 @@ private fun parseTableBlock(lines: List<String>, startIdx: Int): Pair<Block.Tabl
     while (i < lines.size) {
         val line = lines[i].trim()
         if (line.isBlank() || !line.contains('|')) break
-        rows += splitTableRow(line)
+        rows += splitMarkdownTableRow(line)
         i++
     }
 

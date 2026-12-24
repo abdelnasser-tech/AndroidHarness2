@@ -67,17 +67,9 @@ internal object JadxProvision {
     fun pinnedRelease(): JadxRelease = JadxRelease(VERSION, ASSET, URL, SHA256)
 
     /** True when [candidate] is a later release than [installed]. */
-    fun isNewer(candidate: String, installed: String): Boolean {
-        fun parts(v: String) = v.substringBefore('-').substringBefore('+')
-            .split('.').map { it.trim().toIntOrNull() ?: 0 }
-        val a = parts(candidate)
-        val b = parts(installed)
-        for (i in 0 until maxOf(a.size, b.size)) {
-            val diff = (a.getOrNull(i) ?: 0) - (b.getOrNull(i) ?: 0)
-            if (diff != 0) return diff > 0
-        }
-        return false
-    }
+    /** True when [candidate] is a later release than [installed], ignoring any pre-release suffix. */
+    fun isNewer(candidate: String, installed: String): Boolean =
+        isNewerVersion(candidate, installed)
 
     /**
      * Parse GitHub's `releases/latest` payload into the one release Harness

@@ -6,9 +6,10 @@
 
 package com.androidharness.app.ui.settings
 
+import com.androidharness.app.ui.common.animationsOff
+
 import android.content.Intent
 import android.net.Uri
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -627,14 +628,6 @@ private fun androidx.compose.animation.AnimatedContentTransitionScope<Phase>.pha
     (fadeIn(tween(220, delayMillis = 60)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), initialScale = 0.94f))
         .togetherWith(fadeOut(tween(120)) + scaleOut(tween(160), targetScale = 0.98f))
 
-@Composable
-private fun animationsOff(): Boolean {
-    val context = LocalContext.current
-    return remember(context) {
-        runCatching { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-            .getOrDefault(false)
-    }
-}
 
 @Composable
 private fun SheetHeader(icon: ImageVector, title: String, subtitle: String?) {
