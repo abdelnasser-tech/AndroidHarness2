@@ -78,6 +78,36 @@ class StatsDataTest {
         assertEquals(110L, lifetime.byModel.single().totalTokens)
     }
 
+    @Test fun lifetimeLegacyTokensAreUnattributedNotCurrentModel() {
+        // Session totals with no dated rows are a legacy share with
+        // no recorded model/provider; dated rows reduce it per
+        // session, and another session whose rows exceed its totals
+        // cannot cancel it.
+        val legacy = SessionEntity("legacy", "Old chat", 1, 100,
+            totalInputTokens = 10000, totalOutputTokens = 1000, requestCount = 50)
+        val mixed = SessionEntity("mixed", "Mixed chat", 1, 100,
+            totalInputTokens = 5000, totalOutputTokens = 500, requestCount = 10)
+        val overRowed = SessionEntity("over", "Imported chat", 1, 100,
+            totalInputTokens = 100, totalOutputTokens = 10, requestCount = 1)
+        val rows = listOf(
+            StatsUsagePojo("mixed", "P", "model", 4000, 500, 0, 0, 8),
+            StatsUsagePojo("over", "P", "model", 9000, 900, 0, 0, 9),
+        )
+        val lifetime = statsSnapshot(rows, listOf(legacy, mixed, overRowed))
+        assertEquals(11000L + 1000L, lifetime.legacyUnattributedTokens)
+        // Legacy tokens never enter the by-model breakdown, so no
+        // cost subtotal can price them under a borrowed model.
+        assertEquals(13000L, lifetime.byModel.sumOf { it.inputTokens })
+        // Date-filtered ranges count dated rows only: no legacy share.
+        assertEquals(0L, statsSnapshot(rows).legacyUnattributedTokens)
+        // Fully row-backed lifetime totals have no legacy share.
+        val backed = SessionEntity("backed", "New chat", 1, 100,
+            totalInputTokens = 4000, totalOutputTokens = 500, requestCount = 8)
+        assertEquals(0L, statsSnapshot(
+            listOf(StatsUsagePojo("backed", "P", "model", 4000, 500, 0, 0, 8)),
+            listOf(backed)).legacyUnattributedTokens)
+    }
+
     @Test fun emptyWindowHasNoRequestsSessionsOrCacheScore() {
         assertEquals(StatsSnapshot(), statsSnapshot(emptyList()))
     }

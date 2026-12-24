@@ -96,10 +96,117 @@ object CopyText {
         .replace("\"", "&quot;")
 
     /**
+     * One export block. [at] is the stored message timestamp (epoch millis,
+     * 0 = unknown and omitted, never invented); [durationMs] is a stored or
+     * measured duration (thinking/model time, or a tool's "[took Xs]" note),
+     * null/0 = unknown and omitted; [durationLabel] names it in text formats
+     * ("thought", "model", "took").
+     */
+    private data class Block(
+        val kind: String,
+        val text: String,
+        val at: Long = 0,
+        val durationMs: Long? = null,
+        val durationLabel: String = "took",
+    )
+
+    private val timestampFormat = java.time.format.DateTimeFormatter
+        .ofPattern("yyyy-MM-dd HH:mm:ss XXX", java.util.Locale.ROOT)
+
+    private fun timestamp(at: Long, zone: java.time.ZoneId): String? =
+        if (at <= 0) null else java.time.OffsetDateTime
+            .ofInstant(java.time.Instant.ofEpochMilli(at), zone)
+            .truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+            .format(timestampFormat)
+
+    /** "850ms", "3.2s", "2m 13s", "1h 4m 5s". Locale-independent. */
+    private fun duration(ms: Long): String = when {
+        ms < 1_000 -> "${ms}ms"
+        ms < 60_000 -> String.format(java.util.Locale.ROOT, "%.1fs", ms / 1000.0)
+            .replace(".0s", "s")
+        else -> {
+            val totalSeconds = (ms + 500) / 1000
+            val parts = listOf(
+                totalSeconds / 3600 to "h",
+                totalSeconds % 3600 / 60 to "m",
+                totalSeconds % 60 to "s",
+            ).filter { it.first > 0 }
+            parts.joinToString(" ") { "${it.first}${it.second}" }
+        }
+    }
+
+    private val tookNote = Regex("""\[took ([0-9]+(?:[.,][0-9]+)?)s]\s*$""")
+    private val elapsedMsField = Regex("\"elapsed_ms\"\\s*:\\s*([0-9]+)")
+
+    /**
+     * Measured tool duration already stored in the result text: the guard's
+     * trailing "[took Xs]" note, or "elapsed_ms" in the image envelope JSON.
+     * Anchored to the end / envelope so tool output merely quoting a note is
+     * not mistaken for a measurement. Null when neither was recorded.
+     */
+    private fun toolDurationMs(resultText: String): Long? {
+        val trimmed = resultText.trim()
+        tookNote.find(trimmed)?.groupValues?.get(1)?.let { seconds ->
+            return (seconds.replace(',', '.').toDouble() * 1000).toLong()
+        }
+        if (trimmed.startsWith("{")) {
+            elapsedMsField.find(trimmed)?.groupValues?.get(1)?.toLongOrNull()?.let { return it }
+        }
+        return null
+    }
+
+    /** " · <timestamp> · thought 12s" suffix for a text-format block header. */
+    private fun metaSuffix(block: Block, zone: java.time.ZoneId): String = buildString {
+        timestamp(block.at, zone)?.let { append(" · ").append(it) }
+        block.durationMs?.takeIf { it > 0 }?.let {
+            append(" · ").append(block.durationLabel).append(' ').append(duration(it))
+        }
+    }
+
+    /** XML attributes for a block's timing, empty when unknown. */
+    private fun metaAttrs(block: Block, zone: java.time.ZoneId): String = buildString {
+        timestamp(block.at, zone)?.let { append(" timestamp=\"").append(esc(it)).append('"') }
+        block.durationMs?.takeIf { it > 0 }?.let { append(" duration_ms=\"").append(it).append('"') }
+    }
+
+    /**
+     * Turn start/end/total from stored timestamps only: every message in the
+     * turn plus the results of tool calls made in it (the results map may
+     * hold other turns' results, so it is filtered by call id). Null when
+     * fewer than two timestamps are known — a single known time cannot
+     * honestly be called the start, the end, or a total.
+     */
+    private fun turnSpan(
+        messages: List<ChatMessage>,
+        results: Map<String, ChatMessage?>,
+    ): Pair<Long, Long>? {
+        val callIds = messages.flatMap { it.toolCalls }.map { it.id }
+        val stamps = (messages.map { it.createdAt } +
+            callIds.mapNotNull { results[it]?.createdAt }).filter { it > 0 }
+        if (stamps.size < 2) return null
+        return stamps.min() to stamps.max()
+    }
+
+    private fun spanLine(span: Pair<Long, Long>, zone: java.time.ZoneId): String =
+        "Turn: ${timestamp(span.first, zone)} → ${timestamp(span.second, zone)}" +
+            " (took ${duration(span.second - span.first)})"
+
+    private fun spanAttrs(span: Pair<Long, Long>?, zone: java.time.ZoneId): String =
+        if (span == null) "" else " started_at=\"${esc(timestamp(span.first, zone).orEmpty())}\"" +
+            " ended_at=\"${esc(timestamp(span.second, zone).orEmpty())}\"" +
+            " duration_ms=\"${span.second - span.first}\""
+
+    /**
      * Full turn payload. [messages] is every message sharing the turn id in
      * chronological order, [results] maps tool call ids to full TOOL messages.
      * Nothing is truncated here, the clipboard helper applies its binder cap
      * and the preview shows that exact capped text.
+     *
+     * Timing is export-only decoration from stored values: each block carries
+     * its message timestamp and known duration (thinking/model/tool), and
+     * every scope except MESSAGE opens with the turn start, end, and total
+     * when at least two stored timestamps are known. Unknown times are
+     * omitted, never estimated. History bytes are untouched.
      */
     fun turn(
         messages: List<ChatMessage>,
@@ -107,46 +214,63 @@ object CopyText {
         scope: Scope = Scope.WHOLE_TURN,
         format: Format = Format.MARKDOWN,
         message: ChatMessage? = null,
+        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
         userText: (ChatMessage) -> String = { it.text },
     ): String {
-        if (scope == Scope.ONLY_FAILS) return fails(messages, results, format)
+        if (scope == Scope.ONLY_FAILS) return fails(messages, results, format, zone)
         val selected = when (scope) {
             Scope.MESSAGE -> listOfNotNull(message ?: messages.lastOrNull { it.role == Role.ASSISTANT })
             else -> messages
         }
-        val blocks = mutableListOf<Pair<String, String>>()
-        fun add(kind: String, text: String) { if (text.isNotBlank()) blocks += kind to text.trim() }
+        val blocks = mutableListOf<Block>()
+        fun add(kind: String, text: String, at: Long = 0, durationMs: Long? = null,
+                durationLabel: String = "took") {
+            if (text.isNotBlank()) blocks += Block(kind, text.trim(), at, durationMs, durationLabel)
+        }
         val callIds = selected.flatMap { it.toolCalls }.map { it.id }.toSet()
         selected.forEach { msg ->
             when (msg.role) {
                 Role.USER -> if (scope == Scope.WHOLE_TURN || scope == Scope.USER_ASSISTANT || scope == Scope.MESSAGE) {
-                    add("user", userText(msg))
+                    add("user", userText(msg), msg.createdAt)
                 }
                 Role.ASSISTANT -> {
                     if (scope == Scope.WHOLE_TURN || scope == Scope.THOUGHTS_ACTIVITY_TOOLS || scope == Scope.MESSAGE) {
-                        add("think", msg.thinking)
+                        add("think", msg.thinking, msg.createdAt,
+                            msg.thinkingMs.takeIf { it > 0 }, "thought")
                     }
-                    if (scope != Scope.THOUGHTS_ACTIVITY_TOOLS) add("assistant", msg.text)
-                    else if (msg.toolCalls.isNotEmpty()) add("activity", msg.text)
+                    if (scope != Scope.THOUGHTS_ACTIVITY_TOOLS) {
+                        add("assistant", msg.text, msg.createdAt,
+                            msg.generationMs.takeIf { it > 0 }, "model")
+                    } else if (msg.toolCalls.isNotEmpty()) {
+                        add("activity", msg.text, msg.createdAt,
+                            msg.generationMs.takeIf { it > 0 }, "model")
+                    }
                     if (scope == Scope.WHOLE_TURN || scope == Scope.THOUGHTS_ACTIVITY_TOOLS || scope == Scope.MESSAGE) {
                         msg.toolCalls.forEach { call ->
-                            add("tool_call:${call.name}", call.argumentsJson.ifBlank { "{}" })
+                            add("tool_call:${call.name}", call.argumentsJson.ifBlank { "{}" }, msg.createdAt)
                             val result = results[call.id]
-                            if (result != null) add("tool_result:${call.name}", result.text.ifBlank { "(empty)" })
+                            if (result != null) add("tool_result:${call.name}",
+                                result.text.ifBlank { "(empty)" }, result.createdAt,
+                                toolDurationMs(result.text))
                         }
                     }
                 }
                 Role.TOOL -> if (scope != Scope.ALL_ASSISTANT && scope != Scope.USER_ASSISTANT &&
                     (msg.toolCallId.isNullOrEmpty() || msg.toolCallId !in callIds)) {
                     // Orphan result whose call is not in this turn list, still part of everything.
-                    add("tool_result:${msg.toolName ?: "tool"}", msg.text.ifBlank { "(empty)" })
+                    add("tool_result:${msg.toolName ?: "tool"}", msg.text.ifBlank { "(empty)" },
+                        msg.createdAt, toolDurationMs(msg.text))
                 }
                 Role.SYSTEM -> Unit
             }
         }
         if (blocks.isEmpty()) return ""
-        return when (format) {
-            Format.PLAIN -> blocks.joinToString("\n\n") { (kind, text) ->
+        // MESSAGE is one message, so a turn total would mislabel its scope;
+        // every wider scope gets the turn span when it is honestly known.
+        val span = if (scope == Scope.MESSAGE) null else turnSpan(messages, results)
+        val body = when (format) {
+            Format.PLAIN -> blocks.joinToString("\n\n") { block ->
+                val (kind, text) = block.kind to block.text
                 val label = when {
                     kind == "user" -> "User"
                     kind == "assistant" -> "Assistant"
@@ -156,34 +280,40 @@ object CopyText {
                     kind.startsWith("tool_result:") -> "Tool result: ${kind.substringAfter(':')}"
                     else -> kind
                 }
-                "$label\n${if (kind == "assistant" || kind == "user" || kind == "activity") plainMarkdown(text) else text}"
+                "$label${metaSuffix(block, zone)}\n${if (kind == "assistant" || kind == "user" || kind == "activity") plainMarkdown(text) else text}"
             }
-            Format.MARKDOWN -> blocks.joinToString("\n\n") { (kind, text) ->
+            Format.MARKDOWN -> blocks.joinToString("\n\n") { block ->
+                val (kind, text) = block.kind to block.text
+                val meta = metaSuffix(block, zone)
                 when {
-                    kind == "user" -> "## User\n\n$text"
-                    kind == "assistant" -> "## Assistant\n\n$text"
-                    kind == "think" -> "## Thoughts\n\n$text"
-                    kind == "activity" -> "## Activity\n\n$text"
-                    kind.startsWith("tool_call:") -> "### Tool call: ${kind.substringAfter(':')}\n\n${codeMarkdown(text, "json")}"
-                    kind.startsWith("tool_result:") -> "### Tool result: ${kind.substringAfter(':')}\n\n$text"
+                    kind == "user" -> "## User$meta\n\n$text"
+                    kind == "assistant" -> "## Assistant$meta\n\n$text"
+                    kind == "think" -> "## Thoughts$meta\n\n$text"
+                    kind == "activity" -> "## Activity$meta\n\n$text"
+                    kind.startsWith("tool_call:") -> "### Tool call: ${kind.substringAfter(':')}$meta\n\n${codeMarkdown(text, "json")}"
+                    kind.startsWith("tool_result:") -> "### Tool result: ${kind.substringAfter(':')}$meta\n\n$text"
                     else -> text
                 }
             }
             Format.XML -> buildString {
-                append("<turn>\n")
-                blocks.forEach { (kind, text) ->
+                append("<turn").append(spanAttrs(span, zone)).append(">\n")
+                blocks.forEach { block ->
+                    val (kind, text) = block.kind to block.text
+                    val meta = metaAttrs(block, zone)
                     when {
-                        kind == "user" -> append("<message role=\"user\">\n${esc(text)}\n</message>\n")
-                        kind == "assistant" -> append("<message role=\"assistant\">\n${esc(text)}\n</message>\n")
-                        kind == "think" -> append("<think>\n${esc(text)}\n</think>\n")
-                        kind == "activity" -> append("<activity>\n${esc(text)}\n</activity>\n")
-                        kind.startsWith("tool_call:") -> append("<tool_call name=\"${esc(kind.substringAfter(':'))}\">\n${esc(text)}\n</tool_call>\n")
-                        kind.startsWith("tool_result:") -> append("<tool_result name=\"${esc(kind.substringAfter(':'))}\">\n${esc(text)}\n</tool_result>\n")
+                        kind == "user" -> append("<message role=\"user\"$meta>\n${esc(text)}\n</message>\n")
+                        kind == "assistant" -> append("<message role=\"assistant\"$meta>\n${esc(text)}\n</message>\n")
+                        kind == "think" -> append("<think$meta>\n${esc(text)}\n</think>\n")
+                        kind == "activity" -> append("<activity$meta>\n${esc(text)}\n</activity>\n")
+                        kind.startsWith("tool_call:") -> append("<tool_call name=\"${esc(kind.substringAfter(':'))}\"$meta>\n${esc(text)}\n</tool_call>\n")
+                        kind.startsWith("tool_result:") -> append("<tool_result name=\"${esc(kind.substringAfter(':'))}\"$meta>\n${esc(text)}\n</tool_result>\n")
                     }
                 }
                 append("</turn>")
             }
         }
+        return if (span == null || format == Format.XML) body
+            else spanLine(span, zone) + "\n\n" + body
     }
 
     /** Args in a fails payload are a summary, not a second copy of a huge write. */
@@ -222,6 +352,7 @@ object CopyText {
         messages: List<ChatMessage>,
         results: Map<String, ChatMessage?>,
         format: Format,
+        zone: java.time.ZoneId,
     ): String {
         fun redact(text: String) = com.androidharness.app.tools.SecretRedactor.redact(text)
         fun argsSummary(argumentsJson: String): String {
@@ -229,25 +360,32 @@ object CopyText {
             return if (args.length <= MAX_FAIL_ARGS_CHARS) args
             else args.take(MAX_FAIL_ARGS_CHARS) + "\n… [args truncated, ${args.length} chars total]"
         }
-        // kind to text, same block shape as turn(): fail_call:<name>,
-        // fail_result:<name>, error:<role>.
-        val blocks = mutableListOf<Pair<String, String>>()
+        // Same block shape as turn(): fail_call:<name>, fail_result:<name>,
+        // error:<role>, each with its stored timestamp/duration when known.
+        val blocks = mutableListOf<Block>()
         val seenCallIds = mutableSetOf<String>()
         messages.forEach { msg ->
             when (msg.role) {
                 Role.ASSISTANT -> {
                     if (msg.isError) {
-                        val text = msg.text.ifBlank { msg.thinking }
-                        if (text.isNotBlank()) blocks += "error:assistant" to redact(text.trim())
+                        val fromThinking = msg.text.isBlank()
+                        val text = if (fromThinking) msg.thinking else msg.text
+                        if (text.isNotBlank()) blocks += Block("error:assistant",
+                            redact(text.trim()), msg.createdAt,
+                            (if (fromThinking) msg.thinkingMs else msg.generationMs)
+                                .takeIf { it > 0 },
+                            if (fromThinking) "thought" else "model")
                     }
                     msg.toolCalls.forEach { call ->
                         seenCallIds += call.id
                         val result = results[call.id]
                             ?: messages.firstOrNull { it.role == Role.TOOL && it.toolCallId == call.id }
                         if (result != null && isFailedResult(call.name, result)) {
-                            blocks += "fail_call:${call.name}" to argsSummary(call.argumentsJson)
-                            blocks += "fail_result:${call.name}" to
-                                redact(result.text.ifBlank { "(empty)" }.trim())
+                            blocks += Block("fail_call:${call.name}",
+                                argsSummary(call.argumentsJson), msg.createdAt)
+                            blocks += Block("fail_result:${call.name}",
+                                redact(result.text.ifBlank { "(empty)" }.trim()),
+                                result.createdAt, toolDurationMs(result.text))
                         }
                     }
                 }
@@ -257,46 +395,59 @@ object CopyText {
                     if ((msg.toolCallId.isNullOrEmpty() || msg.toolCallId !in seenCallIds) &&
                         isFailedResult(name, msg)
                     ) {
-                        blocks += "fail_result:$name" to redact(msg.text.ifBlank { "(empty)" }.trim())
+                        blocks += Block("fail_result:$name",
+                            redact(msg.text.ifBlank { "(empty)" }.trim()),
+                            msg.createdAt, toolDurationMs(msg.text))
                     }
                 }
                 Role.SYSTEM -> if (msg.isError && msg.text.isNotBlank()) {
-                    blocks += "error:system" to redact(msg.text.trim())
+                    blocks += Block("error:system", redact(msg.text.trim()), msg.createdAt)
                 }
                 Role.USER -> Unit
             }
         }
         if (blocks.isEmpty()) return ""
-        return when (format) {
-            Format.PLAIN -> blocks.joinToString("\n\n") { (kind, text) ->
+        // The header is the whole turn's span, labelled as such, even though
+        // only its failures follow.
+        val span = turnSpan(messages, results)
+        val body = when (format) {
+            Format.PLAIN -> blocks.joinToString("\n\n") { block ->
+                val (kind, text) = block.kind to block.text
+                val meta = metaSuffix(block, zone)
                 when {
-                    kind.startsWith("fail_call:") -> "Failed tool call: ${kind.substringAfter(':')}\n$text"
-                    kind.startsWith("fail_result:") -> "Tool error: ${kind.substringAfter(':')}\n$text"
-                    else -> "Error\n$text"
+                    kind.startsWith("fail_call:") -> "Failed tool call: ${kind.substringAfter(':')}$meta\n$text"
+                    kind.startsWith("fail_result:") -> "Tool error: ${kind.substringAfter(':')}$meta\n$text"
+                    else -> "Error$meta\n$text"
                 }
             }
-            Format.MARKDOWN -> blocks.joinToString("\n\n") { (kind, text) ->
+            Format.MARKDOWN -> blocks.joinToString("\n\n") { block ->
+                val (kind, text) = block.kind to block.text
+                val meta = metaSuffix(block, zone)
                 when {
                     kind.startsWith("fail_call:") ->
-                        "### Failed tool call: ${kind.substringAfter(':')}\n\n${codeMarkdown(text, "json")}"
-                    kind.startsWith("fail_result:") -> "### Tool error: ${kind.substringAfter(':')}\n\n$text"
-                    else -> "## Error\n\n$text"
+                        "### Failed tool call: ${kind.substringAfter(':')}$meta\n\n${codeMarkdown(text, "json")}"
+                    kind.startsWith("fail_result:") -> "### Tool error: ${kind.substringAfter(':')}$meta\n\n$text"
+                    else -> "## Error$meta\n\n$text"
                 }
             }
             Format.XML -> buildString {
-                append("<turn scope=\"only_fails\">\n")
-                blocks.forEach { (kind, text) ->
+                append("<turn scope=\"only_fails\"").append(spanAttrs(span, zone)).append(">\n")
+                blocks.forEach { block ->
+                    val (kind, text) = block.kind to block.text
+                    val meta = metaAttrs(block, zone)
                     when {
                         kind.startsWith("fail_call:") -> append(
-                            "<tool_call name=\"${esc(kind.substringAfter(':'))}\" failed=\"true\">\n${esc(text)}\n</tool_call>\n")
+                            "<tool_call name=\"${esc(kind.substringAfter(':'))}\" failed=\"true\"$meta>\n${esc(text)}\n</tool_call>\n")
                         kind.startsWith("fail_result:") -> append(
-                            "<tool_result name=\"${esc(kind.substringAfter(':'))}\" is_error=\"true\">\n${esc(text)}\n</tool_result>\n")
+                            "<tool_result name=\"${esc(kind.substringAfter(':'))}\" is_error=\"true\"$meta>\n${esc(text)}\n</tool_result>\n")
                         else -> append(
-                            "<error role=\"${esc(kind.substringAfter(':'))}\">\n${esc(text)}\n</error>\n")
+                            "<error role=\"${esc(kind.substringAfter(':'))}\"$meta>\n${esc(text)}\n</error>\n")
                     }
                 }
                 append("</turn>")
             }
         }
+        return if (span == null || format == Format.XML) body
+            else spanLine(span, zone) + "\n\n" + body
     }
 }

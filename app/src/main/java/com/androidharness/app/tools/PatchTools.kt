@@ -75,7 +75,9 @@ class MultiEditTool : Tool {
             ToolResult(
                 true,
                 "Applied $applied edit(s) to $path" +
-                    if (fuzzy) " (some matched with whitespace tolerance)" else "",
+                    (if (fuzzy) " (some matched with whitespace tolerance)" else "") +
+                    (ShellScriptSyntaxGuard.scriptEditNote(
+                        path, text.lineSequence().firstOrNull()) ?: ""),
             )
         }
 }
@@ -208,10 +210,17 @@ class ApplyPatchTool : Tool {
                     else -> "patched ${p.path} (${p.hunksApplied} hunk(s) applied)"
                 }
             }
+            val scriptNotes = if (dryRun) "" else plans
+                .filter { it.op != "delete" }
+                .mapNotNull {
+                    ShellScriptSyntaxGuard.scriptEditNote(
+                        it.path, it.content?.lineSequence()?.firstOrNull())
+                }
+                .joinToString("")
             ToolResult(
                 true,
                 (if (dryRun) "[dry run: validated, nothing written] " else "") +
-                    results.joinToString("; "),
+                    results.joinToString("; ") + scriptNotes,
             )
         }
 

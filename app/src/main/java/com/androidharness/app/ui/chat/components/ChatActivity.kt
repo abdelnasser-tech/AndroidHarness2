@@ -13,6 +13,9 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import com.androidharness.app.ui.chat.ChatFollowDecision
+import com.androidharness.app.ui.chat.ChatFollowPin
+import com.androidharness.app.ui.chat.ChatFollowSnapshot
 import com.androidharness.app.ui.chat.UserScrollObserver
 import com.androidharness.app.ui.chat.containChatDetailScroll
 import com.androidharness.app.ui.chat.rememberChatListState
@@ -44,6 +47,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.R
@@ -501,38 +505,91 @@ private fun ChatActivityRow(
     var wasExpanded by rememberSaveable { mutableStateOf(false) }
     var userDragged by remember { mutableStateOf(false) }
     var towardBottom by remember { mutableStateOf(false) }
+    // Scrolled up inside the card on purpose: auto re-expansion and content
+    // shrinking to the bottom must not re-pin and yank the inner list down.
+    var userAwayInCard by remember { mutableStateOf(false) }
+    // A Latest tap or manual open has no scroll flight of its own; the
+    // follow effect consumes this to scroll once from wherever the reader is.
+    var explicitFollow by remember { mutableStateOf(false) }
     val userScroll = remember { UserScrollObserver { delta ->
         following = false
+        explicitFollow = false
         userDragged = true
         towardBottom = delta < 0f
+    }.apply {
+        onUserScrollApplied = {
+            if (!towardBottom && scroll.canScrollForward) userAwayInCard = true
+            else if (towardBottom && !scroll.canScrollForward) userAwayInCard = false
+        }
     } }
     // One layout-driven follower. Stream updates never restart/cancel an in-flight scroll.
     LaunchedEffect(expanded) {
-        if (expanded && (detailScroll == null || !wasExpanded)) { following = true; userDragged = false }
+        if (expanded && !userAwayInCard && (detailScroll == null || !wasExpanded)) {
+            following = true; userDragged = false; explicitFollow = true
+        }
         wasExpanded = expanded
     }
+    val followNearPx = with(LocalDensity.current) { 96.dp.roundToPx() }
     LaunchedEffect(expanded, followLatest, following) {
         if (!expanded || !followLatest || !following) return@LaunchedEffect
-        snapshotFlow {
+        fun snapshot(): ChatFollowSnapshot {
             val info = scroll.layoutInfo
             val last = info.visibleItemsInfo.lastOrNull()
-            Triple(info.totalItemsCount, last?.let { it.index to (it.offset + it.size) }, scroll.isScrollInProgress)
-        }.collect {
+            return ChatFollowSnapshot(
+                totalItems = info.totalItemsCount,
+                firstVisibleIndex = scroll.firstVisibleItemIndex,
+                firstVisibleScrollOffset = scroll.firstVisibleItemScrollOffset,
+                lastVisibleIndex = last?.index ?: -1,
+                lastVisibleOffset = last?.offset ?: 0,
+                lastVisibleSize = last?.size ?: 0,
+                afterContentPadding = info.afterContentPadding,
+                tail = 0,
+                viewportEndOffset = info.viewportEndOffset,
+                viewportHeight = info.viewportSize.height,
+                scrollInProgress = scroll.isScrollInProgress,
+            )
+        }
+        var previous = snapshot()
+        var wasNearBottom = previous.isNearBottom(followNearPx)
+        snapshotFlow { snapshot() }.collect {
             if (!following || scroll.isScrollInProgress) return@collect
             withFrameNanos { }
             if (!following || scroll.isScrollInProgress) return@collect
-            var info = scroll.layoutInfo
-            val lastIndex = info.totalItemsCount - 1
-            if (lastIndex < 0) return@collect
-            if (info.visibleItemsInfo.lastOrNull()?.index != lastIndex) {
-                scroll.scrollToItem(lastIndex)
-                if (!following || scroll.isScrollInProgress) return@collect
-                info = scroll.layoutInfo
-            }
-            val last = info.visibleItemsInfo.lastOrNull() ?: return@collect
-            if (last.index == info.totalItemsCount - 1) {
-                val overflow = last.offset + last.size + info.afterContentPadding - info.viewportEndOffset
-                if (overflow > 0) scroll.scrollBy(overflow.toFloat())
+            val current = snapshot()
+            if (current.totalItems <= 0) return@collect
+            val decision = ChatFollowPin.decision(
+                pinned = following,
+                userAway = userAwayInCard,
+                current = current,
+                previous = previous,
+                wasNearBottom = wasNearBottom,
+                nearThresholdPx = followNearPx,
+                explicitJump = explicitFollow,
+            )
+            if (decision == ChatFollowDecision.FOLLOW) explicitFollow = false
+            previous = current
+            wasNearBottom = decision == ChatFollowDecision.FOLLOW ||
+                current.isNearBottom(followNearPx)
+            when (decision) {
+                ChatFollowDecision.FOLLOW -> {
+                    var info = scroll.layoutInfo
+                    val lastIndex = info.totalItemsCount - 1
+                    if (info.visibleItemsInfo.lastOrNull()?.index != lastIndex) {
+                        scroll.scrollToItem(lastIndex)
+                        if (!following || userAwayInCard || scroll.isScrollInProgress) return@collect
+                        info = scroll.layoutInfo
+                    }
+                    val last = info.visibleItemsInfo.lastOrNull() ?: return@collect
+                    if (last.index == info.totalItemsCount - 1) {
+                        val overflow = last.offset + last.size + info.afterContentPadding - info.viewportEndOffset
+                        if (overflow > 0) scroll.scrollBy(overflow.toFloat())
+                    }
+                }
+                ChatFollowDecision.UNPIN_AND_HOLD -> {
+                    following = false
+                    userAwayInCard = true
+                }
+                ChatFollowDecision.HOLD -> Unit
             }
         }
     }
@@ -548,6 +605,7 @@ private fun ChatActivityRow(
         snapshotFlow { scroll.isScrollInProgress to scroll.canScrollForward }.collect { (moving, canScroll) ->
             if (userDragged && towardBottom && !moving && !canScroll) {
                 userDragged = false
+                userAwayInCard = false
                 following = true
             }
         }
@@ -599,6 +657,7 @@ private fun ChatActivityRow(
             if (expandable) TextButton(onClick = {
                 pauseParent(); detailScroll?.pause()
                 val next = expansionStore.toggle(resolvedStateKey, autoExpand, expandable)
+                if (next.expanded) { userAwayInCard = false; userDragged = false; explicitFollow = true }
                 revealOnOpen = next.expanded
             }, modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 4.dp)) { header() }
@@ -638,7 +697,7 @@ private fun ChatActivityRow(
                         if (scroll.canScrollForward || live && !following && followLatest) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (scroll.canScrollForward) Text(stringResource(R.string.chat_activity_more), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                             else Spacer(Modifier.weight(1f))
-                            if (live && followLatest && !following) TextButton(onClick = { following = true; userDragged = false }) { Text(stringResource(R.string.chat_activity_latest)) }
+                            if (live && followLatest && !following) TextButton(onClick = { following = true; userDragged = false; userAwayInCard = false; explicitFollow = true }) { Text(stringResource(R.string.chat_activity_latest)) }
                         }
                     }
                 }

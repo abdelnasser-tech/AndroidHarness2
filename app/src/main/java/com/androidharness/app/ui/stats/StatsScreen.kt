@@ -121,7 +121,12 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
                             cost?.let { dashMoney(it) } ?: "Unavailable", Modifier.weight(1f))
                         UsageMetric("Cache hit rate", bundle.hitRate?.let { "${"%.1f".format(it * 100)}%" } ?: "—", Modifier.weight(1f))
                     }
-                    if (knownPrices.size < models.size) Text(uiContext.getString(R.string.ui_cost_includes_models_with_known_list_prices), style = MaterialTheme.typography.labelSmall)
+                    // Legacy lifetime tokens have no model attribution:
+                    // the dated subtotal must not read as complete.
+                    if (knownPrices.size < models.size || view.stats.legacyUnattributedTokens > 0) Text(uiContext.getString(R.string.ui_cost_includes_models_with_known_list_prices), style = MaterialTheme.typography.labelSmall)
+                    if (view.stats.legacyUnattributedTokens > 0) Text(
+                        "Plus ${formatTokenCount(view.stats.legacyUnattributedTokens)} legacy tokens with no recorded model or provider; their cost is unknown, not priced at the current model.",
+                        style = MaterialTheme.typography.labelSmall, color = scheme.onPrimaryContainer)
                     if (models.any { com.androidharness.app.llm.ModelsDev.isExplicitFreeModel(it.first.model) })
                         Text("Free (:free) models are priced at $0. Other prices are list-price estimates, not provider invoices.",
                             style = MaterialTheme.typography.labelSmall, color = scheme.onPrimaryContainer)
@@ -130,7 +135,11 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
             UsageCard {
                 val dash = view.dashboard
                 Text("Cost and cache", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                if (range == StatsRange.LIFETIME) Text("Counts dated per-request records only; older undated session totals in the summary above are not included here.",
+                if (range == StatsRange.LIFETIME) Text(
+                    "Counts dated per-request records only; older undated session totals in the summary above are not included here." +
+                        if (view.stats.legacyUnattributedTokens > 0)
+                            " ${formatTokenCount(view.stats.legacyUnattributedTokens)} of those tokens have no recorded model or provider, so their cost is unknown."
+                        else "",
                     style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 if (dash.requests == 0) {
                     Text("No recorded requests in this period. Use one model and one key in a long chat, then check back: hit rate needs recorded usage, not a guess.",
@@ -227,7 +236,7 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
                     StatsSort.PRICE -> models.sortedByDescending { it.second ?: -1.0 }
                     StatsSort.REQUESTS -> models.sortedByDescending { it.first.requests }
                 }
-                if (sorted.isEmpty()) Text(uiContext.getString(R.string.ui_no_dated_model_activity_in_this_period), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                if (sorted.isEmpty() && view.stats.legacyUnattributedTokens == 0L) Text(uiContext.getString(R.string.ui_no_dated_model_activity_in_this_period), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 val max = sorted.maxOfOrNull { it.first.totalTokens }?.coerceAtLeast(1) ?: 1
                 sorted.forEachIndexed { index, (model, price) ->
                     if (index > 0) HorizontalDivider(color = scheme.outlineVariant.copy(alpha = .45f))
@@ -243,6 +252,18 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
                             }, style = MaterialTheme.typography.bodySmall)
                         }
                         LinearProgressIndicator(progress = { model.totalTokens.toFloat() / max }, modifier = Modifier.fillMaxWidth().height(4.dp))
+                    }
+                }
+                if (view.stats.legacyUnattributedTokens > 0) {
+                    if (sorted.isNotEmpty()) HorizontalDivider(color = scheme.outlineVariant.copy(alpha = .45f))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Legacy totals · model unknown", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text("No recorded model or provider; not attributed to the current model.",
+                            style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(uiContext.getString(R.string.settings_agent_context_value, formatTokenCount(view.stats.legacyUnattributedTokens)), fontFamily = HarnessMono, style = MaterialTheme.typography.bodySmall)
+                            Text(uiContext.getString(R.string.ui_price_unavailable), style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                 }
             }

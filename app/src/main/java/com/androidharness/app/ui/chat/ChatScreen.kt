@@ -660,6 +660,11 @@ private fun ChatScreenContent(
     }
     // A real drag pauses following until the reader returns to the bottom.
     var pinnedToBottom by remember(state.sessionId) { mutableStateOf(false) }
+    // The reader scrolled away on purpose. Only their own return near the
+    // bottom or an explicit jump clears this; layout reaching the bottom by
+    // itself (a card collapsing, a transient measure) must not re-pin them
+    // and then yank them down when content grows again.
+    var userAwayFromBottom by remember(state.sessionId) { mutableStateOf(false) }
     var returnToQuestion by remember(state.sessionId) { mutableStateOf(true) }
     var chatWasBusy by remember(state.sessionId) { mutableStateOf(false) }
     val gestureActive = remember { mutableStateOf(false) }
@@ -698,11 +703,24 @@ private fun ChatScreenContent(
             // the direction already observed on the first pointer movement.
             if (!mainListDragged || deltaY > 0f) userReachedBottom = false
             lastDragTowardBottom = deltaY < 0f
+            // Detach in the same input pass, before any layout-driven
+            // re-pin can race the drag and resurrect following.
+            if (deltaY > 0f && !isAtBottom(listState.layoutInfo, listState.canScrollForward,
+                    tolerance = hideJumpAt.toInt(), tail = liveTail())) {
+                userAwayFromBottom = true
+            }
         }.apply {
             onUserScrollApplied = {
-                if (!detailScroll.reading && lastDragTowardBottom &&
-                    isAtBottom(listState.layoutInfo, listState.canScrollForward, tolerance = 1, tail = liveTail())) {
-                    userReachedBottom = true
+                if (!detailScroll.reading) {
+                    if (lastDragTowardBottom &&
+                        isAtBottom(listState.layoutInfo, listState.canScrollForward, tolerance = 1, tail = liveTail())) {
+                        userReachedBottom = true
+                        userAwayFromBottom = false
+                    } else if (!lastDragTowardBottom &&
+                        !isAtBottom(listState.layoutInfo, listState.canScrollForward,
+                            tolerance = hideJumpAt.toInt(), tail = liveTail())) {
+                        userAwayFromBottom = true
+                    }
                 }
             }
         }
@@ -794,6 +812,7 @@ private fun ChatScreenContent(
         }
         val index = snapshotFlow { searchItemIndex.value }.filterNotNull().first()
         pinnedToBottom = false
+        userAwayFromBottom = true
         listState.scrollToItem(index)
         searchRevealDone = true
         // Keep the search result in place; a new message changes the turn id
@@ -820,7 +839,12 @@ private fun ChatScreenContent(
         if (state.isLoadingMessages) return@LaunchedEffect
         if (!viewModel.revealMessage(target)) return@LaunchedEffect
         val index = snapshotFlow { searchItemIndex.value }.filterNotNull().first()
-        if (index in 0 until listState.layoutInfo.totalItemsCount) listState.animateScrollToItem(index)
+        if (index in 0 until listState.layoutInfo.totalItemsCount) {
+            pinnedToBottom = false
+            returnToQuestion = false
+            userAwayFromBottom = true
+            listState.animateScrollToItem(index)
+        }
     }
 
     if (showContext) {
@@ -1457,6 +1481,7 @@ private fun ChatScreenContent(
         if (turnId == lastAnchoredTurnId) return@LaunchedEffect
         lastAnchoredTurnId = turnId
         returnToQuestion = true
+        userAwayFromBottom = false
         pinnedToBottom = !state.conversation.isChat
         withFrameNanos { }
         if (pinnedToBottom) listState.scrollToEnd(liveTail()) { pinnedToBottom && !gestureActive.value }
@@ -1518,20 +1543,33 @@ private fun ChatScreenContent(
                 mainListDragged = false
                 if (lastDragTowardBottom && (userReachedBottom || atBottom)) {
                     returnToQuestion = false
+                    userAwayFromBottom = false
                     pinnedToBottom = true
+                } else if (!lastDragTowardBottom && !atBottom) {
+                    userAwayFromBottom = true
                 }
                 userReachedBottom = false
             }
     }
 
-    // Resting at the true bottom means following. A tap on a working-log card or a
-    // trip to another app can pause following without moving the list, and Code's
-    // logs grow inside their cards, so nothing else would ever resume it.
+    // Resting at the true bottom means following, unless the reader scrolled
+    // away: a tap on a working-log card or a trip to another app can pause
+    // following without moving the list, and Code's logs grow inside their
+    // cards, so nothing else would ever resume it. But content shrinking
+    // until the bottom reaches a detached reader is not a return, and
+    // re-pinning there yanked them down on the next stream update.
     LaunchedEffect(listState) {
         snapshotFlow {
-            !pinnedToBottom && !returnToQuestion && !gestureActive.value && !detailScroll.reading &&
-                !listState.isScrollInProgress && listState.layoutInfo.totalItemsCount > 0 &&
-                isAtBottom(listState.layoutInfo, listState.canScrollForward, tolerance = 1, tail = liveTail())
+            ChatFollowPin.shouldRepinAtRest(
+                pinned = pinnedToBottom,
+                userAway = userAwayFromBottom,
+                returnToQuestion = returnToQuestion,
+                gestureActive = gestureActive.value,
+                detailReading = detailScroll.reading,
+                scrollInProgress = listState.isScrollInProgress,
+                totalItems = listState.layoutInfo.totalItemsCount,
+                atBottom = isAtBottom(listState.layoutInfo, listState.canScrollForward, tolerance = 1, tail = liveTail()),
+            )
         }.distinctUntilChanged().collect { resting -> if (resting) pinnedToBottom = true }
     }
     // A drag the system cut off while the app left the screen may never report its end.
@@ -1545,43 +1583,68 @@ private fun ChatScreenContent(
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_START) {
         gestureActive.value = false
         if (pinnedBeforeStop) {
+            userAwayFromBottom = false
             pinnedToBottom = true
             scope.launch { listState.scrollToEnd(liveTail()) { pinnedToBottom && !gestureActive.value } }
         }
     }
 
     // While pinned, keep the newest content in view with small exact deltas.
+    // Every scroll is gated by the pure pin decision: follow only from near
+    // the bottom, or when growth from near the bottom pushed the end away.
+    // A far position growth cannot explain is the reader having moved away,
+    // so following switches off instead of yanking them to the bottom.
     LaunchedEffect(pinnedToBottom, listState) {
         if (!pinnedToBottom) return@LaunchedEffect
         var lastFollowAt = 0L
-        snapshotFlow {
-            val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()
-            Triple(info.totalItemsCount, last?.let { it.index to (it.offset + it.size) }, listState.isScrollInProgress)
-        }.distinctUntilChanged().collect {
-            if (gestureActive.value || listState.isScrollInProgress) return@collect
-            val wait = lastFollowAt + FOLLOW_MIN_INTERVAL_MS - System.currentTimeMillis()
-            if (wait > 0) delay(wait)
-            lastFollowAt = System.currentTimeMillis()
-            if (!pinnedToBottom || gestureActive.value || listState.isScrollInProgress) return@collect
-            val info = listState.layoutInfo
-            val total = info.totalItemsCount
-            if (total == 0) return@collect
-            val last = info.visibleItemsInfo.lastOrNull()
-            if (last == null || last.index != total - 1) {
-                listState.scrollToEnd(liveTail()) { pinnedToBottom && !gestureActive.value && !listState.isScrollInProgress }
-            } else {
-                val delta = last.offset + last.size + info.afterContentPadding - liveTail() - info.viewportEndOffset
-                if (delta > 0) listState.scrollBy(delta.toFloat())
+        var previous = listState.followSnapshot(liveTail())
+        var wasNearBottom = previous.isNearBottom(hideJumpAt.toInt())
+        snapshotFlow { listState.followSnapshot(liveTail()) }
+            .distinctUntilChanged().collect { snapshot ->
+                if (gestureActive.value || snapshot.scrollInProgress) return@collect
+                val wait = lastFollowAt + FOLLOW_MIN_INTERVAL_MS - System.currentTimeMillis()
+                if (wait > 0) delay(wait)
+                lastFollowAt = System.currentTimeMillis()
+                if (!pinnedToBottom || gestureActive.value || listState.isScrollInProgress) return@collect
+                val current = listState.followSnapshot(liveTail())
+                if (current.totalItems == 0) return@collect
+                val decision = ChatFollowPin.decision(
+                    pinned = pinnedToBottom,
+                    userAway = userAwayFromBottom,
+                    current = current,
+                    previous = previous,
+                    wasNearBottom = wasNearBottom,
+                    nearThresholdPx = hideJumpAt.toInt(),
+                )
+                previous = current
+                wasNearBottom = decision == ChatFollowDecision.FOLLOW ||
+                    current.isNearBottom(hideJumpAt.toInt())
+                when (decision) {
+                    ChatFollowDecision.FOLLOW -> {
+                        if (current.lastVisibleIndex != current.totalItems - 1) {
+                            listState.scrollToEnd(liveTail()) {
+                                pinnedToBottom && !userAwayFromBottom &&
+                                    !gestureActive.value && !listState.isScrollInProgress
+                            }
+                        } else if (current.distanceToBottomPx > 0) {
+                            listState.scrollBy(current.distanceToBottomPx.toFloat())
+                        }
+                    }
+                    ChatFollowDecision.UNPIN_AND_HOLD -> {
+                        pinnedToBottom = false
+                        userAwayFromBottom = true
+                    }
+                    ChatFollowDecision.HOLD -> Unit
+                }
             }
-        }
     }
 
     // The down button always refers to the bottom, regardless of which bubble is visible.
     LaunchedEffect(listState) {
         snapshotFlow {
-            !pinnedToBottom && !isAtBottom(listState.layoutInfo, listState.canScrollForward,
-                tolerance = hideJumpAt.toInt(), tail = liveTail())
+            (userAwayFromBottom || !pinnedToBottom) &&
+                !isAtBottom(listState.layoutInfo, listState.canScrollForward,
+                    tolerance = hideJumpAt.toInt(), tail = liveTail())
         }.distinctUntilChanged().collect { away ->
             showJumpToLatest = away
             if (!away) unreadWhileAway = false
@@ -2327,6 +2390,8 @@ private fun ChatScreenContent(
                                             val replyText = remember(message.text) { com.androidharness.app.core.response.ChatRichResponse.normalize(message.text) }
                                             if (!isTurnRunning) com.androidharness.app.ui.chat.components.AnswerOutlineButton(headingAnchors) { y ->
                                                 pinnedToBottom = false
+                                                returnToQuestion = false
+                                                userAwayFromBottom = true
                                                 scope.launch { listState.animateScrollToItem(answerItemIndex, (y - 12 * density.density).toInt().coerceAtLeast(0)) }
                                             }
                                             com.androidharness.app.ui.chat.components.QuoteReplySelection(onQuote = { selected ->
@@ -3035,6 +3100,7 @@ private fun ChatScreenContent(
                         showJumpToLatest = false
                         unreadWhileAway = false
                         returnToQuestion = false
+                        userAwayFromBottom = false
                         pinnedToBottom = true
                         lastAnchoredTurnId = latestUserTurnId
                         scope.launch { listState.scrollToEnd(liveTail()) { pinnedToBottom && !gestureActive.value } }
@@ -3639,10 +3705,34 @@ private fun FileEditsCard(
  * does not count as content.
  */
 private fun isAtBottom(info: LazyListLayoutInfo, canScrollForward: Boolean, tolerance: Int = 64, tail: Int = 0): Boolean {
-    if (!canScrollForward) return true
-    val last = info.visibleItemsInfo.lastOrNull() ?: return false
-    if (last.index != info.totalItemsCount - 1) return false
-    return last.offset + last.size + info.afterContentPadding - tail <= info.viewportEndOffset + tolerance
+    val last = info.visibleItemsInfo.lastOrNull()
+    return ChatFollowPin.isAtBottomPx(
+        canScrollForward = canScrollForward,
+        totalItems = info.totalItemsCount,
+        lastVisibleIndex = last?.index ?: -1,
+        distanceToBottomPx = if (last == null) Int.MAX_VALUE
+            else last.offset + last.size + info.afterContentPadding - tail - info.viewportEndOffset,
+        tolerancePx = tolerance,
+    )
+}
+
+/** Reads the tail layout the pure follow decision consumes. */
+private fun LazyListState.followSnapshot(tail: Int): ChatFollowSnapshot {
+    val info = layoutInfo
+    val last = info.visibleItemsInfo.lastOrNull()
+    return ChatFollowSnapshot(
+        totalItems = info.totalItemsCount,
+        firstVisibleIndex = firstVisibleItemIndex,
+        firstVisibleScrollOffset = firstVisibleItemScrollOffset,
+        lastVisibleIndex = last?.index ?: -1,
+        lastVisibleOffset = last?.offset ?: 0,
+        lastVisibleSize = last?.size ?: 0,
+        afterContentPadding = info.afterContentPadding,
+        tail = tail,
+        viewportEndOffset = info.viewportEndOffset,
+        viewportHeight = info.viewportSize.height,
+        scrollInProgress = isScrollInProgress,
+    )
 }
 
 /**
@@ -3756,8 +3846,6 @@ private fun CostDialog(
     onDismiss: () -> Unit,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
-    val model = state.effectiveModel
-    val providerKey = state.activeProvider?.let { com.androidharness.app.llm.ModelsDev.providerKeyFor(it.baseUrl) }
     // Known-price subtotal plus an unpriced-model count: an unknown
     // model must not silently contribute $0 to an exact-looking total.
     val modelEstimates: List<Double?> = if (state.sessionModelUsage.isNotEmpty()) {
@@ -3783,23 +3871,33 @@ private fun CostDialog(
                 longContextCachedTokens = row.longContextCachedTokens,
                 longContextCacheWriteTokens = row.longContextCacheWriteTokens,
             )
-        }
+        } + if (com.androidharness.app.llm.ModelPrices.unattributedRemainderTokens(
+                state.usage.totalInput, state.usage.totalOutput,
+                state.sessionModelUsage.sumOf { it.inputTokens },
+                state.sessionModelUsage.sumOf { it.outputTokens }) > 0) {
+            // Legacy remainder: session-total tokens no usage row
+            // accounts for have no stored model/provider, so they are
+            // an unpriced share (null, disclosed below), never priced
+            // at the currently selected model.
+            listOf<Double?>(null)
+        } else emptyList()
     } else {
-        // Legacy session totals, no per-request rows: a tiered model
-        // prices only where the totals prove the tier, else unknown
-        // (counted in unpricedModels below), never standard by default.
-        listOf(model?.let {
-            com.androidharness.app.llm.ModelPrices.estimateLegacyAggregate(
-                it,
-                state.usage.totalInput,
-                state.usage.totalOutput,
-                state.usage.costCachedTokens,
-                state.usage.costCacheWriteTokens,
-                requests = state.usage.requests,
-                providerKey = providerKey,
-                unreportedInputTokens = state.usage.unreportedInputTokens,
-            )
-        })
+        // Legacy session totals, no per-request rows: the totals
+        // store no model/provider and the current selection proves
+        // nothing about who served them, so attribution is unknown
+        // (null, counted in unpricedModels below) instead of pricing
+        // at the currently selected model/provider. Zero tokens is
+        // the one provable case and costs exactly zero.
+        listOf(com.androidharness.app.llm.ModelPrices.estimateLegacySessionTotals(
+            attributedModel = null,
+            attributedProviderKey = null,
+            totalInputTokens = state.usage.totalInput,
+            outputTokens = state.usage.totalOutput,
+            cachedTokens = state.usage.costCachedTokens,
+            cacheWriteTokens = state.usage.costCacheWriteTokens,
+            requests = state.usage.requests,
+            unreportedInputTokens = state.usage.unreportedInputTokens,
+        ))
     }
     val cost: Double? = modelEstimates.filterNotNull()
         .takeIf { it.isNotEmpty() }?.sum()

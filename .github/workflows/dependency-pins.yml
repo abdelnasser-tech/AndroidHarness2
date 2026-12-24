@@ -30,11 +30,16 @@ jobs:
     runs-on: ubuntu-latest
     # Five Gradle invocations (two lockfile resolutions, then
     # debug+release+unit-test, androidTest, and play release
-    # verification builds) on a cold runner: 90 left no headroom
-    # over a single release assemble's 75 in the main workflow.
-    # Manual dispatch only, and per-step timeouts below bound any
-    # single hang well inside this cap.
-    timeout-minutes: 120
+    # verification builds) on a cold runner. Unlike the release
+    # assemble this job has no native-build-tree cache, so it pays
+    # arm64 debug + arm64 release + x86_64 androidTest + play
+    # release native compiles in one job; the three verification
+    # step caps alone sum to 120, so a 120 job cap could kill the
+    # play step (and the check/upload after it) on a merely slow
+    # cold run. 180 leaves room for setup + lockfiles + check
+    # while per-step timeouts still bound any single hang.
+    # Manual dispatch only.
+    timeout-minutes: 180
     steps:
       - name: Checkout
         timeout-minutes: 5
@@ -74,6 +79,12 @@ jobs:
         timeout-minutes: 10
         run: sudo apt-get update && sudo apt-get install -y glslc
 
+      # Every Gradle invocation below carries
+      # -Pah2.generatingDependencyPins=true: generation passes
+      # through partial pin states (lockfiles written before
+      # verification metadata exists), which the root build gate
+      # otherwise rejects at configuration time. See the gate in
+      # build.gradle.kts.
       # Lockfiles for both distributions. The init script activates
       # locking for generation only; normal builds stay unlocked until
       # the generated lockfiles are committed and reviewed.
@@ -95,14 +106,14 @@ jobs:
       - name: Generate lockfiles (github distribution)
         timeout-minutes: 20
         run: >-
-          ./gradlew -I .github/scripts/dependency-locking.init.gradle
+          ./gradlew -Pah2.generatingDependencyPins=true -I .github/scripts/dependency-locking.init.gradle
           :app:dependencies --write-locks
           --dependency-verification off --no-daemon --stacktrace
 
       - name: Generate lockfiles (play distribution)
         timeout-minutes: 20
         run: >-
-          ./gradlew -I .github/scripts/dependency-locking.init.gradle
+          ./gradlew -Pah2.generatingDependencyPins=true -I .github/scripts/dependency-locking.init.gradle
           -Pdistribution=play :app:dependencies
           :local_gpu:dependencies --write-locks
           --dependency-verification off --no-daemon --stacktrace
@@ -115,7 +126,7 @@ jobs:
       - name: Generate verification metadata (github distribution)
         timeout-minutes: 45
         run: >-
-          ./gradlew --write-verification-metadata sha256
+          ./gradlew -Pah2.generatingDependencyPins=true --write-verification-metadata sha256
           -I .github/scripts/unsigned-release.init.gradle
           :app:assembleDebug :app:assembleUnsignedRelease
           :app:testDebugUnitTest
@@ -134,7 +145,7 @@ jobs:
       - name: Generate verification metadata (androidTest, emulator ABI)
         timeout-minutes: 30
         run: >-
-          ./gradlew --write-verification-metadata sha256
+          ./gradlew -Pah2.generatingDependencyPins=true --write-verification-metadata sha256
           -Pah2.ciTestAbi=x86_64
           :app:assembleDebugAndroidTest
           --no-daemon --stacktrace
@@ -149,7 +160,7 @@ jobs:
       - name: Generate verification metadata (play distribution)
         timeout-minutes: 45
         run: >-
-          ./gradlew --write-verification-metadata sha256
+          ./gradlew -Pah2.generatingDependencyPins=true --write-verification-metadata sha256
           -Pdistribution=play -PallowDebugSignedRelease
           -I .github/scripts/unsigned-release.init.gradle
           :app:assembleUnsignedRelease :local_gpu:assembleRelease
@@ -231,6 +242,28 @@ jobs:
           # device-smoke breaks on activation while PR/release stay
           # green (the r5 coverage hole).
           grep "androidx.test" gradle/verification-metadata.xml
+          # Completeness floors: the greps above prove specific
+          # entries, not that generation resolved the whole graph.
+          # A lockfile/metadata file carrying only the grepped
+          # entries would pass them and then fail STRICT activation
+          # later; fail here instead, where the partial pins are
+          # still uploaded for diagnosis. The catalog alone names
+          # 54 libraries before transitives, so 50 is a floor a
+          # real resolution clears by a wide margin, not a target.
+          for f in app/gradle.lockfile app/gradle-play.lockfile; do
+            modules=$(grep -cE '^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[^=]+=' "$f" || true)
+            echo "$f: $modules locked modules"
+            if [ "$modules" -lt 50 ]; then
+              echo "::error::$f locks only $modules modules; generation did not resolve the full graph"
+              exit 1
+            fi
+          done
+          components=$(grep -c '<component ' gradle/verification-metadata.xml || true)
+          echo "verification-metadata.xml: $components components"
+          if [ "$components" -lt 50 ]; then
+            echo "::error::verification-metadata.xml covers only $components components; generation did not resolve the full graph"
+            exit 1
+          fi
           ls -l app/gradle.lockfile app/gradle-play.lockfile \
             local_gpu/gradle-play.lockfile \
             gradle/verification-metadata.xml

@@ -76,12 +76,19 @@ class ShellTool(
             val timeoutSec = (requestedTimeout ?: 120).coerceIn(1, 600)
 
             // Auto-append --no-bin-links for npm install on shared storage (symlinks unsupported).
-            val (command, notes) = if (remote != null) rawCommand to null else run {
+            val (command, notes) = if (remote != null) {
+                // Syntax-check guard runs on the remote host too; shebang
+                // lookup is local-only, so cwd is null there.
+                ShellScriptSyntaxGuard.prepare(rawCommand, null) to null
+            } else run {
                 val (afterNpm, npmNote) = NpmOnSharedStorage.prepare(rawCommand, cwd)
                 // Bug 4 fix: retarget workspace tar extractions to the
                 // exec-capable scratch dir so symlinks/exec bits survive.
                 val (afterTar, tarNote) = ExecScratchRouting.prepare(afterNpm, cwd)
-                afterTar to listOfNotNull(npmNote, tarNote).joinToString("\n").ifBlank { null }
+                // Block executing a shell script whose syntax is broken
+                // (e.g. inline # comment mid-case) instead of running it.
+                val guarded = ShellScriptSyntaxGuard.prepare(afterTar, cwd)
+                guarded to listOfNotNull(npmNote, tarNote).joinToString("\n").ifBlank { null }
             }
 
             val piped = ShellPipefail.wrap(command)

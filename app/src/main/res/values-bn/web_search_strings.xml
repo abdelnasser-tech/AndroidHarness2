@@ -16,6 +16,7 @@
     <string name="ws_switch_description">"ওয়েব অনুসন্ধানে %1$s ব্যবহার করুন"</string>
     <string name="ws_panel_keyless">"কিছু সেটআপ করতে হবে না। DuckDuckGo, Bing, Brave ও Google একসঙ্গে চেষ্টা করা হয়।"</string>
     <string name="ws_panel_shared_key">"ব্যস্ত শেয়ার করা কী দিয়ে এখনই কাজ করে। নিজের বিনামূল্যের কী হার সীমা এড়ায়।"</string>
+    <string name="ws_panel_keyless_fallback">"এখন কী ছাড়াই কাজ করে: %1$s তার বিনামূল্যের কী-ছাড়া ফলব্যাকের মাধ্যমে উত্তর দেয় (হার সীমিত), অনুসন্ধান ত্রয়ীতে তার স্লটসহ। উচ্চতর সীমা ও পূর্ণ গভীরতার জন্য কী যোগ করুন।"</string>
     <string name="ws_panel_no_key">"একটি কী যোগ করুন, এজেন্ট %1$s ব্যবহার শুরু করতে পারবে।"</string>
     <string name="ws_panel_off">"বন্ধ। আপনি আবার চালু না করা পর্যন্ত এজেন্ট %1$s ব্যবহার করবে না।"</string>
     <plurals name="ws_summary_keys">
@@ -54,8 +55,10 @@
     <string name="ws_desc_jina">"এক কলে খোঁজে ও পৃষ্ঠা পড়ে। প্রতিটি নতুন কী-তে 10 মিলিয়ন বিনামূল্যে টোকেন।"</string>
     <string name="ws_desc_firecrawl">"Firecrawl স্ক্র্যাপিং প্ল্যাটফর্ম থেকে অনুসন্ধান। বিনামূল্যের স্টার্টার ক্রেডিট।"</string>
     <string name="ws_trio_label">"অনুসন্ধান ত্রয়ী"</string>
-    <string name="ws_trio_ready">"প্রস্তুত"</string>
+    <string name="ws_trio_ready">"প্রস্তুত · কী"</string>
+    <string name="ws_trio_ready_keyless">"প্রস্তুত · কী ছাড়া"</string>
     <string name="ws_trio_complete">"তিনটিই প্রস্তুত। পূর্ণ অনুসন্ধানে প্রতিটির কাছে 10টি ফলাফল চাওয়া হয়, ব্যর্থ প্রদানকারীকে অন্যটিতে আবার চেষ্টা করা হয়, এবং যেকোনো ঘাটতি জানানো হয়।"</string>
+    <string name="ws_trio_complete_keyless">"তিনটি স্লটই পরিবেশন করা যায়। %1$s তার বিনামূল্যের কী-ছাড়া ফলব্যাকে চলে (হার সীমিত; সংরক্ষিত কী এটির জায়গা নেবে)। পূর্ণ অনুসন্ধানে প্রতিটির কাছে 10টি ফলাফল চাওয়া হয়, ব্যর্থ প্রদানকারীকে অন্যটিতে আবার চেষ্টা করা হয়, এবং যেকোনো ঘাটতি জানানো হয়।"</string>
     <string name="ws_trio_incomplete">"এখনো অনুপস্থিত: %1$s। ত্রয়ী সম্পূর্ণ না হওয়া পর্যন্ত সেই জায়গাটি অন্য প্রদানকারীতে আবার চেষ্টা করা হয় এবং ফলাফলে ঘাটতি জানানো হয়।"</string>
     <string name="ws_trio_get_langsearch">"বিনামূল্যে LangSearch কী পান"</string>
     <string name="ws_trio_add_langsearch">"LangSearch কী যোগ করুন"</string>

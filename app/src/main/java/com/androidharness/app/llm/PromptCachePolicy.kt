@@ -487,214 +487,300 @@ internal object PromptCachePolicy {
     }
 
     /**
-     * Hash of the JSON field-order shape this request sends:
-     * canonical top-level order for the fields present on this wire
-     * (head list, then alphabetical tail — see
-     * [CanonicalRequestOrder]), nested object templates in provider
-     * construction order (metadata, reasoning, thinking,
-     * generationConfig, message/content/tool wrappers), and
-     * deep-sorted tool-schema key paths. Built as a shape-only body
-     * (dummy values, real schema key structure) run through the same
-     * canonical ordering the providers apply, then signed by
-     * [CanonicalRequestOrder.orderSignature]. A serializer reorder,
-     * a field appearing/disappearing, or a nested template change
-     * diffs as fieldOrder=changed instead of reading all-same while
-     * every wire byte after the moved field shifted. Appending a
-     * message of an already-seen shape does not move it. A custom
-     * reasoning mapping can add fields this shape does not model;
-     * the params hash covers the mapping text itself.
+     * Hash of the field-ORDER template of the wire this request will
+     * actually serialize on: the canonical top-level order (head list,
+     * then alphabetical tail — see [CanonicalRequestOrder]) and the
+     * nested wrapper templates in provider construction order, signed
+     * by [CanonicalRequestOrder.orderSignature] over
+     * [fieldOrderTemplate].
+     *
+     * This signs ordering only, never request shape. The template is
+     * the superset of fields the wire's builder can emit, so a field
+     * appearing or disappearing (temperature, a strip level dropping
+     * the cache key, retention, a thinking dial, stream_options on a
+     * local host, cache_control breakpoints, metadata), a blank
+     * system prompt, and the tool set (count, names, schema
+     * properties) do not move it: those changes already diff under
+     * their own identity components (params, strip, routingKey,
+     * safety, metadataUserId, system, tools, model, endpoint, wire),
+     * and signing them here too made fieldOrder=changed fire on
+     * ordinary adoption/compaction tool-set changes while the
+     * serialized field order was byte-identical. It moves only when
+     * the ordering template itself moves: a different effective wire
+     * (including the GPT-6 Chat-to-Responses reroute, where tool
+     * presence really does change the serialized body), a canonical
+     * head/tail reorder, a nested wrapper reorder, or the tool-schema
+     * deep-sort rule changing.
+     *
+     * The 24-hex length is the format version: pre-alignment hashes
+     * were 16 hex and signed whole shape, so a persisted snapshot
+     * from an older build reads fieldOrder=unknown against this
+     * format instead of a false changed on the first request after
+     * the update (see CachePrefixLogger.identityDetail).
+     *
+     * A custom CEL reasoning mapping can add fields this template
+     * does not model; the params hash covers the mapping text, and
+     * merge() sorts patch keys, so a mapping edit still diffs.
+     * Opaque provider-state replay items (Responses reasoning,
+     * Anthropic native blocks, Gemini native parts, Compat reasoning
+     * continuation) keep server key order by design and are not
+     * modeled; history identity covers their bytes.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun fieldOrderHash(
         config: ProviderConfig,
         options: RequestOptions,
         systemPrompt: String,
         tools: List<ToolSchema> = emptyList(),
     ): String {
-        val strip = effectiveCacheStrip(config, options)
-        val meta = supportsMetaCacheFields(config.type, config.baseUrl)
-        val thinking = options.resolveThinking(config)
+        val wire = effectiveWireType(config, tools.isNotEmpty())
+        return diagnosticHash(
+            "fieldOrder2", wire.name,
+            CanonicalRequestOrder.orderSignature(fieldOrderTemplate(wire)),
+            hexChars = FIELD_ORDER_HASH_HEX_CHARS,
+        )
+    }
+
+    /** Hex length of [fieldOrderHash]; distinct from the legacy 16. */
+    const val FIELD_ORDER_HASH_HEX_CHARS: Int = 24
+
+    /**
+     * Wire the request actually serializes on, which is not always
+     * [ProviderConfig.type]: the harness pool routes by model, and
+     * GPT-6 with tools on the exact OpenAI host reroutes Chat
+     * Completions to Responses inside the provider. Resolved through
+     * the same functions the providers use, so the diagnostic cannot
+     * drift from the transport again.
+     */
+    private fun effectiveWireType(config: ProviderConfig, hasTools: Boolean): ProviderType {
+        val routed = com.androidharness.app.agent.ThinkingSpecs.routedConfig(config)
+        return OpenAiCompatProvider.requestConfig(routed, hasTools).type
+    }
+
+    /**
+     * Ordering template for one wire: every top-level field its
+     * builder can emit, in builder construction order, with nested
+     * wrappers carrying every subfield the builder can emit in
+     * construction order, then run through the same
+     * [CanonicalRequestOrder.apply] the providers apply. Mutually
+     * exclusive spellings (max_tokens / max_completion_tokens,
+     * prompt_cache_retention / prompt_cache_options, adaptive
+     * display / budget_tokens, plain and ChatGPT-namespace tool
+     * wrappers) all appear: the template is an ordering superset,
+     * and any real body is a subsequence of it at every level.
+     * Tool schemas are a deliberately unsorted two-key placeholder
+     * so the canonical deep-sort is part of the signature: if schema
+     * keys ever stop serializing deep-sorted, this hash moves.
+     * Internal for tests that pin the template against real bodies.
+     */
+    internal fun fieldOrderTemplate(wire: ProviderType): JsonObject {
         val dummy = JsonPrimitive(0)
         fun obj(vararg pairs: Pair<String, JsonElement>) =
             JsonObject(linkedMapOf(*pairs))
         fun arr(vararg items: JsonElement) = JsonArray(items.toList())
+        // Unsorted on purpose; CanonicalRequestOrder deep-sorts schema
+        // objects, so the signature records alpha before zeta.
+        fun schema() = obj("zeta" to dummy, "alpha" to dummy)
+        fun cacheControl() = obj("type" to dummy, "ttl" to dummy)
         val fields = linkedMapOf<String, JsonElement>()
         fun put(name: String, value: JsonElement = dummy) {
             fields[name] = value
         }
-        when (config.type) {
+        when (wire) {
             ProviderType.OPENAI_RESPONSES -> {
+                // OpenAiResponsesProvider construction order, plus the
+                // ChatGPT variant (no max_output_tokens/user, include
+                // always, namespace tool wrapper, namespace last on
+                // function_call items) as extra template shapes.
                 put("model"); put("stream"); put("store")
-                put("max_output_tokens")
-                if (options.temperature != null) put("temperature")
+                put("max_output_tokens"); put("temperature")
                 put("instructions")
-                if (strip < 2 && (meta || supportsKey(config.baseUrl))) {
-                    put("prompt_cache_key")
-                    if (!meta && supportsLegacyUserField(config.baseUrl)) put("user")
-                }
-                if (retentionSent(config, options)) {
-                    if (openAiCacheOptionsTtl(
-                            config.type, config.baseUrl, config.model) != null &&
-                        !meta) {
-                        put("prompt_cache_options", obj("ttl" to dummy))
-                    } else {
-                        put("prompt_cache_retention")
-                    }
-                }
-                if (meta && strip < 2) put("safety_identifier")
-                val metaSummary = meta && thinking.effort != "none"
-                val summaryStripped = meta && strip >= 3
-                if (thinking.effort != null || (metaSummary && !summaryStripped)) {
-                    put("reasoning", obj(
-                        *listOfNotNull(
-                            thinking.effort?.let { "effort" to dummy },
-                            if (thinking.effort != "none" && !summaryStripped) {
-                                "summary" to dummy
-                            } else null,
-                        ).toTypedArray(),
-                    ))
-                    if (thinking.effort != "none") put("include", arr(dummy))
-                }
-                put("input", arr(obj(
-                    "type" to dummy, "role" to dummy,
-                    "content" to arr(obj("type" to dummy, "text" to dummy)),
-                )))
-                if (tools.isNotEmpty()) put("tools", arr(*tools.map { tool ->
+                put("prompt_cache_key"); put("prompt_cache_retention")
+                put("prompt_cache_options", obj("ttl" to dummy))
+                put("safety_identifier"); put("user")
+                put("reasoning", obj("effort" to dummy, "summary" to dummy))
+                put("include", arr(dummy))
+                put("input", arr(
+                    obj("role" to dummy, "content" to arr(
+                        obj("type" to dummy, "text" to dummy),
+                        obj("type" to dummy, "image_url" to dummy),
+                    )),
+                    obj(
+                        "type" to dummy, "call_id" to dummy,
+                        "name" to dummy, "arguments" to dummy,
+                        "namespace" to dummy,
+                    ),
+                    obj(
+                        "type" to dummy, "call_id" to dummy,
+                        "output" to dummy,
+                    ),
+                ))
+                val functionTool = obj(
+                    "type" to dummy, "name" to dummy,
+                    "description" to dummy,
+                    "parameters" to schema(),
+                    "strict" to dummy,
+                )
+                put("tools", arr(
+                    functionTool,
                     obj(
                         "type" to dummy, "name" to dummy,
                         "description" to dummy,
-                        "parameters" to tool.parametersJson,
-                        "strict" to dummy,
-                    )
-                }.toTypedArray()))
+                        "tools" to arr(functionTool),
+                    ),
+                ))
             }
             ProviderType.OPENAI_COMPAT -> {
-                put("model"); put("stream")
-                if (options.temperature != null) put("temperature")
-                put("max_tokens")
-                if (thinking.effort != null || thinking.budget != null ||
-                    thinking.spec.toggleField != null) {
-                    put("reasoning", obj(
-                        "effort" to dummy, "enabled" to dummy,
-                        "max_tokens" to dummy,
-                    ))
-                }
-                if (options.forceThinkingOff) {
-                    put("chat_template_kwargs", obj("enable_thinking" to dummy))
-                }
-                if (strip < 2 && (meta || supportsKey(config.baseUrl))) {
-                    put("prompt_cache_key")
-                    if (isOpenRouter(config.baseUrl)) put("session_id")
-                    if (!meta && supportsLegacyUserField(config.baseUrl)) put("user")
-                }
-                if (retentionSent(config, options)) {
-                    if (openAiCacheOptionsTtl(
-                            config.type, config.baseUrl, config.model) != null &&
-                        !meta) {
-                        put("prompt_cache_options", obj("ttl" to dummy))
-                    } else {
-                        put("prompt_cache_retention")
-                    }
-                }
-                if (meta && strip < 2) put("safety_identifier")
+                // OpenAiCompatProvider construction order: both token
+                // spellings, router reasoning object, toggle thinking
+                // object plus reasoning_effort, local template kwargs,
+                // cache routing fields, stream_options (absent on
+                // local hosts), OpenRouter-Claude cache_control on
+                // the system part, rolling-breakpoint part, and the
+                // anchored tool.
+                put("model"); put("stream"); put("temperature")
+                put("max_completion_tokens"); put("max_tokens")
+                put("reasoning", obj(
+                    "effort" to dummy, "enabled" to dummy,
+                    "max_tokens" to dummy,
+                ))
+                put("thinking", obj(
+                    "type" to dummy, "clear_thinking" to dummy,
+                    "keep" to dummy,
+                ))
+                put("reasoning_effort")
+                put("chat_template_kwargs", obj("enable_thinking" to dummy))
+                put("prompt_cache_key"); put("session_id"); put("user")
+                put("prompt_cache_retention")
+                put("prompt_cache_options", obj("ttl" to dummy))
+                put("safety_identifier")
                 put("stream_options", obj("include_usage" to dummy))
-                put("messages", arr(obj(
-                    "role" to dummy, "content" to dummy,
-                    "tool_calls" to arr(obj(
-                        "id" to dummy, "type" to dummy,
-                        "function" to obj(
-                            "name" to dummy, "arguments" to dummy),
-                    )),
-                    "tool_call_id" to dummy,
-                )))
-                if (tools.isNotEmpty()) put("tools", arr(*tools.map { tool ->
-                    obj(
-                        "type" to dummy,
-                        "function" to obj(
-                            "name" to dummy, "description" to dummy,
-                            "parameters" to tool.parametersJson,
+                put("messages", arr(
+                    obj("role" to dummy, "content" to dummy),
+                    obj("role" to dummy, "content" to arr(
+                        obj(
+                            "type" to dummy, "text" to dummy,
+                            "cache_control" to cacheControl(),
                         ),
-                    )
-                }.toTypedArray()))
+                        obj(
+                            "type" to dummy,
+                            "image_url" to obj("url" to dummy),
+                        ),
+                    )),
+                    obj(
+                        "role" to dummy, "content" to dummy,
+                        "reasoning_details" to dummy,
+                        "reasoning_content" to dummy,
+                        "tool_calls" to arr(obj(
+                            "id" to dummy, "type" to dummy,
+                            "function" to obj(
+                                "name" to dummy, "arguments" to dummy),
+                        )),
+                    ),
+                    obj(
+                        "role" to dummy, "tool_call_id" to dummy,
+                        "content" to dummy,
+                    ),
+                ))
+                put("tools", arr(obj(
+                    "type" to dummy,
+                    "function" to obj(
+                        "name" to dummy, "description" to dummy,
+                        "parameters" to schema(),
+                    ),
+                    "cache_control" to cacheControl(),
+                )))
             }
             ProviderType.ANTHROPIC -> {
+                // AnthropicProvider construction order: adaptive
+                // thinking (type, display) and budget thinking
+                // (type, budget_tokens) as one superset object,
+                // output_config, system/tool/message cache_control
+                // breakpoints (presence is size/class dependent and
+                // must not move this hash), metadata last.
                 put("model"); put("max_tokens"); put("stream")
-                if (options.temperature != null) put("temperature")
-                if (thinking.effort != null || thinking.budget != null) {
-                    put("thinking", obj(
-                        "type" to dummy, "display" to dummy,
-                        "budget_tokens" to dummy,
-                    ))
-                    if (thinking.effort != null) {
-                        put("output_config", obj("effort" to dummy))
-                    }
-                }
-                if (systemPrompt.isNotBlank()) put("system", arr(obj(
+                put("temperature")
+                put("thinking", obj(
+                    "type" to dummy, "display" to dummy,
+                    "budget_tokens" to dummy,
+                ))
+                put("output_config", obj("effort" to dummy))
+                put("system", arr(obj(
                     "type" to dummy, "text" to dummy,
-                    "cache_control" to obj("type" to dummy, "ttl" to dummy),
+                    "cache_control" to cacheControl(),
                 )))
                 put("messages", arr(obj(
                     "role" to dummy,
-                    "content" to arr(obj(
-                        "type" to dummy, "text" to dummy,
-                        "source" to obj(
-                            "type" to dummy, "media_type" to dummy,
-                            "data" to dummy),
-                        "cache_control" to obj("type" to dummy, "ttl" to dummy),
-                    )),
+                    "content" to arr(
+                        obj(
+                            "type" to dummy, "text" to dummy,
+                            "cache_control" to cacheControl(),
+                        ),
+                        obj(
+                            "type" to dummy,
+                            "source" to obj(
+                                "type" to dummy, "media_type" to dummy,
+                                "data" to dummy),
+                        ),
+                        obj(
+                            "type" to dummy, "id" to dummy,
+                            "name" to dummy, "input" to dummy,
+                        ),
+                        obj(
+                            "type" to dummy, "tool_use_id" to dummy,
+                            "content" to dummy, "is_error" to dummy,
+                        ),
+                    ),
                 )))
-                if (tools.isNotEmpty()) put("tools", arr(*tools.map { tool ->
-                    obj(
-                        "name" to dummy, "description" to dummy,
-                        "input_schema" to tool.parametersJson,
-                    )
-                }.toTypedArray()))
-                if (sendsSafetyUserId(config.baseUrl)) {
-                    put("metadata", obj("user_id" to dummy))
-                }
+                put("tools", arr(obj(
+                    "name" to dummy, "description" to dummy,
+                    "input_schema" to schema(),
+                    "cache_control" to cacheControl(),
+                )))
+                put("metadata", obj("user_id" to dummy))
             }
             ProviderType.GEMINI -> {
-                if (systemPrompt.isNotBlank()) put("systemInstruction", obj(
+                // GeminiProvider construction order. thinkingConfig
+                // carries only the subfield its style resolves
+                // (thinkingLevel or thinkingBudget) plus
+                // includeThoughts; the superset keeps both in
+                // construction order.
+                put("systemInstruction", obj(
                     "parts" to arr(obj("text" to dummy)),
                 ))
                 put("contents", arr(obj(
                     "role" to dummy,
-                    "parts" to arr(obj(
-                        "text" to dummy,
-                        "inlineData" to obj("mimeType" to dummy, "data" to dummy),
-                        "functionCall" to obj("name" to dummy, "args" to dummy),
-                        "functionResponse" to obj(
-                            "name" to dummy, "response" to dummy),
+                    "parts" to arr(
+                        obj("text" to dummy),
+                        obj("inlineData" to obj(
+                            "mimeType" to dummy, "data" to dummy)),
+                        obj("functionCall" to obj(
+                            "name" to dummy, "args" to dummy)),
+                        obj("functionResponse" to obj(
+                            "id" to dummy, "name" to dummy,
+                            "response" to obj("output" to dummy))),
+                    ),
+                )))
+                put("tools", arr(obj(
+                    "functionDeclarations" to arr(obj(
+                        "name" to dummy, "description" to dummy,
+                        "parametersJsonSchema" to schema(),
                     )),
                 )))
-                if (tools.isNotEmpty()) put("tools", arr(obj(
-                    "functionDeclarations" to arr(*tools.map { tool ->
-                        obj(
-                            "name" to dummy, "description" to dummy,
-                            "parametersJsonSchema" to tool.parametersJson,
-                        )
-                    }.toTypedArray()),
-                )))
                 put("generationConfig", obj(
-                    *listOfNotNull(
-                        "maxOutputTokens" to dummy,
-                        options.temperature?.let { "temperature" to dummy },
-                        if (thinking.effort != null || thinking.budget != null) {
-                            "thinkingConfig" to obj(
-                                "thinkingLevel" to dummy,
-                                "thinkingBudget" to dummy,
-                                "includeThoughts" to dummy,
-                            )
-                        } else null,
-                    ).toTypedArray(),
+                    "maxOutputTokens" to dummy,
+                    "temperature" to dummy,
+                    "thinkingConfig" to obj(
+                        "thinkingLevel" to dummy,
+                        "thinkingBudget" to dummy,
+                        "includeThoughts" to dummy,
+                    ),
                 ))
             }
         }
-        val shape = CanonicalRequestOrder.apply(JsonObject(fields))
-        return diagnosticHash(
-            "fieldOrder", config.type.name,
-            CanonicalRequestOrder.orderSignature(shape),
-        )
+        return CanonicalRequestOrder.apply(JsonObject(fields))
     }
+
 
     fun diagnosticHashes(
         config: ProviderConfig,
@@ -810,8 +896,8 @@ internal object PromptCachePolicy {
         )
     }
 
-    /** Length-prefixed domain-separated diagnostic hash, 16 hex chars. */
-    private fun diagnosticHash(domain: String, vararg fields: String): String {
+    /** Length-prefixed domain-separated diagnostic hash, 16 hex chars unless [hexChars] says otherwise. */
+    private fun diagnosticHash(domain: String, vararg fields: String, hexChars: Int = 16): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         digest.update("ah2-diagnostic-$domain-v1".toByteArray(Charsets.UTF_8))
         for (field in fields) {
@@ -820,7 +906,7 @@ internal object PromptCachePolicy {
             digest.update(0)
             digest.update(field.toByteArray(Charsets.UTF_8))
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }.take(16)
+        return digest.digest().joinToString("") { "%02x".format(it) }.take(hexChars)
     }
 
     /**

@@ -15,6 +15,7 @@
     <string name="ws_switch_description">"Gunakan %1$s untuk pencarian web"</string>
     <string name="ws_panel_keyless">"Tidak ada yang perlu diatur. DuckDuckGo, Bing, Brave, dan Google dicoba bersama."</string>
     <string name="ws_panel_shared_key">"Sudah berfungsi dengan kunci bersama yang sibuk. Kunci gratis milik Anda sendiri menghindari batas kecepatan."</string>
+    <string name="ws_panel_keyless_fallback">"Kini berfungsi tanpa kunci: %1$s menjawab melalui fallback gratis tanpa kunci (terbatas laju), termasuk slotnya di trio pencarian. Tambahkan kunci untuk batas lebih tinggi dan kedalaman penuh."</string>
     <string name="ws_panel_no_key">"Tambahkan kunci dan agen dapat mulai memakai %1$s."</string>
     <string name="ws_panel_off">"Dimatikan. Agen tidak akan memakai %1$s sampai Anda menyalakannya lagi."</string>
     <plurals name="ws_summary_keys">
@@ -50,8 +51,10 @@
     <string name="ws_desc_jina">"Mencari dan membaca halaman dalam satu panggilan. 10 juta token gratis per kunci baru."</string>
     <string name="ws_desc_firecrawl">"Pencarian dari platform pengikisan Firecrawl. Kredit awal gratis."</string>
     <string name="ws_trio_label">"Trio pencarian"</string>
-    <string name="ws_trio_ready">"Siap"</string>
+    <string name="ws_trio_ready">"Siap · kunci"</string>
+    <string name="ws_trio_ready_keyless">"Siap · tanpa kunci"</string>
     <string name="ws_trio_complete">"Ketiganya siap. Pencarian penuh meminta 10 hasil dari masing-masing, mencoba ulang penyedia yang gagal ke penyedia lain, dan mengungkapkan kekurangan apa pun."</string>
+    <string name="ws_trio_complete_keyless">"Ketiga slot dapat dilayani. %1$s berjalan dengan fallback gratis tanpa kunci (terbatas laju; kunci tersimpan akan menggantikannya). Pencarian penuh meminta 10 hasil dari masing-masing, mencoba ulang penyedia yang gagal ke penyedia lain, dan mengungkapkan kekurangan apa pun."</string>
     <string name="ws_trio_incomplete">"Masih kurang: %1$s. Sampai trio lengkap, slot itu dicoba ulang di penyedia lain dan kekurangannya diungkapkan dalam hasil."</string>
     <string name="ws_trio_get_langsearch">"Dapatkan kunci LangSearch gratis"</string>
     <string name="ws_trio_add_langsearch">"Tambahkan kunci LangSearch"</string>

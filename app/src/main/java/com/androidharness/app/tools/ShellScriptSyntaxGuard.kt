@@ -1,0 +1,751 @@
+package com.androidharness.app.tools
+
+import java.io.File
+import java.util.Locale
+
+/**
+ * Syntax-check guard for shell-script execution (device incident: a patch
+ * inserted an inline `#` comment mid-`case` in /data/adb/study-guard-run.sh,
+ * which commented out the rest of that line including `;;`, and the broken
+ * script was then executed anyway, failing with a syntax error).
+ *
+ * Tool-layer enforcement, deliberately not prompt text: the cached prompt
+ * prefix and tool descriptions stay byte-identical. When a shell command
+ * executes a script file, a check is inserted immediately before that
+ * execution segment:
+ *
+ *   { sh -n 'path' || { echo '[note: blocked before execution: ...]' >&2; false; }; } && sh path
+ *
+ * Inserting at the segment (rather than pre-running a separate check) means
+ * the check runs in the same tier, cwd, and privilege as the execution, and
+ * after any edit earlier in the same command (`sed -i ... x.sh && sh x.sh`
+ * checks the edited file, and a fix-then-run command is never blocked by the
+ * pre-fix content). A failed check blocks only that execution; later `;`
+ * segments (recovery commands) still run. No `set -e` is added anywhere.
+ *
+ * Conservative by design: anything the scanner cannot parse confidently is
+ * left untouched. Skipped: executions after `||` (fallback semantics) or as
+ * a non-first pipeline stage (stdin would change), after `!`, inside
+ * `$(...)`/backticks/heredoc bodies/`sh -c '...'` strings, bare script
+ * names resolved through PATH (a `-n` check would look in cwd instead),
+ * and unknown wrapper/flag shapes.
+ */
+internal object ShellScriptSyntaxGuard {
+
+    private val SHELLS = setOf("sh", "bash", "dash", "ash", "mksh", "ksh", "zsh")
+
+    /** Extension to the interpreter that extension implies. */
+    private val EXT_INTERPRETER = mapOf(
+        ".bash" to "bash", ".zsh" to "zsh", ".ksh" to "ksh",
+        ".sh" to "sh", ".ash" to "sh", ".mksh" to "sh",
+    )
+
+    private const val MARKER = "[note: blocked before execution:"
+
+    /**
+     * Returns [command] with a syntax check inserted before each detected
+     * script execution, or the command unchanged. [cwd] is only used to read
+     * a local script's shebang; pass null for remote (SSH) commands.
+     */
+    fun prepare(command: String, cwd: File?): String {
+        if (command.isBlank() || command.contains(MARKER)) return command
+        val segments = splitSegments(command)
+        val insertions = mutableListOf<Pair<Int, String>>()
+        var prevTokens: List<Token> = emptyList()
+        for ((index, segment) in segments.withIndex()) {
+            val text = command.substring(segment.start, segment.end)
+            val tokens = tokenize(text, segment.start)
+            val nextOp = segments.getOrNull(index + 1)?.prevOp
+            val guard = analyze(segment, tokens, nextOp, command, cwd, prevTokens)
+            if (guard != null) insertions += guard
+            if (tokens.isNotEmpty()) prevTokens = tokens
+        }
+        if (insertions.isEmpty()) return command
+        val sb = StringBuilder(command)
+        for ((offset, text) in insertions.sortedByDescending { it.first }) {
+            sb.insert(offset, text)
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Steer note appended to write/edit results for shell scripts, or null
+     * for other files. Result-tail only; no prompt/description change.
+     */
+    fun scriptEditNote(path: String, firstLine: String?): String? {
+        val shebang = shebangInterpreter(firstLine)
+        if (shebang != null && shebang !in SHELLS) return null
+        val ext = EXT_INTERPRETER.entries.firstOrNull {
+            path.lowercase(Locale.ROOT).endsWith(it.key)
+        }?.value
+        val interp = shebang ?: ext ?: return null
+        val check = if (shebang == null && interp == "sh") {
+            "sh -n $path (or bash -n if it uses bash)"
+        } else {
+            "$interp -n $path"
+        }
+        return "\n[note: shell script edited; run $check before executing it. " +
+            "An inline # comment inside a case/if block comments out the rest of " +
+            "that line, including ;; or fi/done.]"
+    }
+
+    /**
+     * Interpreter named by a shebang line, as a basename ("/system/bin/sh"
+     * and "/usr/bin/env bash" both yield the shell name). Null when there is
+     * no shebang. A non-shell shebang yields its basename (e.g. "python3"),
+     * which callers treat as "not a shell script".
+     */
+    internal fun shebangInterpreter(firstLine: String?): String? {
+        val line = firstLine?.trim() ?: return null
+        if (!line.startsWith("#!")) return null
+        val parts = line.removePrefix("#!").trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return null
+        var interp = parts[0].substringAfterLast('/')
+        if (interp == "env") {
+            // env [flags] [VAR=val ...] interpreter
+            val rest = parts.drop(1).dropWhile { it.startsWith("-") || it.contains('=') }
+            interp = rest.firstOrNull()?.substringAfterLast('/') ?: return null
+        }
+        return interp.lowercase(Locale.ROOT)
+    }
+
+    // -- segment analysis ---------------------------------------------------
+
+    private data class Segment(val start: Int, val end: Int, val prevOp: String)
+
+    private data class Token(
+        val raw: String,
+        val value: String,
+        val start: Int,
+        val redirect: Boolean = false,
+        val redirectNeedsTarget: Boolean = false,
+        val hasSubstitution: Boolean = false,
+        val hasGlob: Boolean = false,
+    )
+
+    /** Returns (insertion offset, insertion text) or null to leave as-is. */
+    private fun analyze(
+        segment: Segment,
+        tokens: List<Token>,
+        nextOp: String?,
+        command: String,
+        cwd: File?,
+        prevTokens: List<Token>,
+    ): Pair<Int, String>? {
+        // Fallback / pipeline-stage / negation semantics must not change.
+        if (segment.prevOp in setOf("||", "|", "|&")) return null
+        var i = 0
+        // Leading keywords: the check goes after them, before the command.
+        while (i < tokens.size && tokens[i].value in
+            setOf("then", "do", "else", "elif", "if", "while", "until", "{", "}", "time")
+        ) i++
+        if (i >= tokens.size) return null
+        if (tokens[i].value in setOf("!", "coproc", "case", "for", "select", "function")) return null
+        val insertAt = tokens[i].start
+
+        // A lone token followed by `)` and then a command word is a case
+        // pattern, not an execution: `*.sh) echo hi;;`.
+        if (tokens.size - i == 1 && nextOp == ")") {
+            val after = command.substring(segmentsEndAfterParen(command, segment.end)).trimStart()
+            if (after.isNotEmpty() && (after[0].isLetterOrDigit() || after[0] in "_./\"'")) return null
+        }
+
+        // Prefix: assignments and known wrappers. The check reuses this
+        // prefix verbatim (minus `exec`, which would replace the shell with
+        // the check) so it runs with the same env/privilege as the script.
+        val prefix = mutableListOf<Token>()
+        var sawExec = false
+        while (i < tokens.size) {
+            val t = tokens[i]
+            when {
+                t.redirect -> return null // leading redirect could hide the marker
+                isAssignment(t) -> { prefix += t; i++ }
+                else -> {
+                    val consumed = consumeWrapper(tokens, i) ?: break
+                    if (consumed < 0) return null // unknown wrapper shape: bail
+                    if (basename(t.value) == "exec") {
+                        sawExec = true // exec and its flags never prefix the check
+                    } else {
+                        for (j in i until i + consumed) prefix += tokens[j]
+                    }
+                    i += consumed
+                }
+            }
+        }
+        if (i >= tokens.size) return null
+        val cmd = tokens[i]
+        if (cmd.redirect || cmd.hasSubstitution) return null
+        val prefixRaw = if (prefix.isEmpty()) "" else prefix.joinToString(" ") { it.raw } + " "
+        // `exec` with no other prefix: check runs plain, then exec proceeds.
+        val effectivePrefix = if (sawExec && prefix.isEmpty()) "" else prefixRaw
+
+        val check = when {
+            basename(cmd.value) in SHELLS || basename(cmd.value) == "busybox" ->
+                interpreterCheck(tokens, i, effectivePrefix)
+            cmd.value == "." || cmd.value == "source" ->
+                sourceCheck(tokens, i, effectivePrefix)
+            '/' in cmd.value ->
+                directCheck(cmd, effectivePrefix, cwd)
+            else -> null
+        } ?: return null
+
+        // Already checked by the immediately preceding `interp -n script &&`.
+        if (segment.prevOp == "&&" && isSyntaxCheckOf(prevTokens, check.scriptValue)) return null
+
+        val note = MARKER + " syntax check failed for ${check.scriptValue.take(120)} " +
+            "(${check.label}); the script did not run. Fix the syntax, run " +
+            "${check.label} on it until it passes, then retry. Common cause: an " +
+            "inline # comment inserted inside a case/if block comments out the " +
+            "rest of that line, including ;; or fi/done.]"
+        val insertion = "{ ${check.command} || { echo '${note.replace("'", "'\\''")}' >&2; false; }; } && "
+        return insertAt to insertion
+    }
+
+    private fun segmentsEndAfterParen(command: String, from: Int): Int {
+        var j = from
+        while (j < command.length && command[j] != ')') j++
+        return if (j < command.length) j + 1 else command.length
+    }
+
+    private class Check(val command: String, val label: String, val scriptValue: String)
+
+    /** `sh [flags] script ...` / `busybox sh script ...`. */
+    private fun interpreterCheck(tokens: List<Token>, cmdIndex: Int, prefix: String): Check? {
+        var i = cmdIndex
+        var interpRaw = tokens[i].raw
+        var interpName = basename(tokens[i].value)
+        i++
+        if (interpName == "busybox") {
+            val sub = nextWord(tokens, i) ?: return null
+            if (basename(sub.first.value) !in SHELLS) return null
+            interpRaw = "$interpRaw ${sub.first.raw}"
+            interpName = basename(sub.first.value)
+            i = sub.second
+        }
+        // Flags: bail on -c (inline), -n (already a check), -s (stdin),
+        // --help/--version, and anything unrecognized.
+        while (true) {
+            val next = nextWord(tokens, i) ?: return null
+            val (t, after) = next
+            val v = t.value
+            when {
+                v == "--" -> { i = after; break }
+                v == "-" || !v.startsWith("-") -> break
+                v.startsWith("--") -> when {
+                    v in setOf("--login", "--posix", "--norc", "--noprofile",
+                        "--restricted", "--verbose", "--debugger") -> i = after
+                    v in setOf("--rcfile", "--init-file") -> {
+                        val value = nextWord(tokens, after) ?: return null
+                        i = value.second
+                    }
+                    v.startsWith("--rcfile=") || v.startsWith("--init-file=") -> i = after
+                    else -> return null
+                }
+                else -> {
+                    val cluster = v.drop(1)
+                    if (cluster.any { it in "cns" }) return null
+                    if (cluster.endsWith("o") || cluster.endsWith("O")) {
+                        val value = nextWord(tokens, after) ?: return null
+                        i = value.second
+                    } else i = after
+                }
+            }
+        }
+        val script = nextWord(tokens, i)?.first ?: return null
+        if (!isScriptFileToken(script)) return null
+        return Check("$prefix$interpRaw -n ${script.raw}", "$interpName -n", script.value)
+    }
+
+    /** `. ./x.sh` / `source ./x.sh`: current shell is unknown, check both. */
+    private fun sourceCheck(tokens: List<Token>, cmdIndex: Int, prefix: String): Check? {
+        val script = nextWord(tokens, cmdIndex + 1)?.first ?: return null
+        if ('/' !in script.value || !isScriptFileToken(script)) return null
+        val extInterp = EXT_INTERPRETER.entries.firstOrNull {
+            script.value.lowercase(Locale.ROOT).endsWith(it.key)
+        }?.value
+        return if (extInterp != null && extInterp != "sh") {
+            Check("$prefix$extInterp -n ${script.raw}", "$extInterp -n", script.value)
+        } else {
+            fallbackCheck(prefix, script)
+        }
+    }
+
+    /** `./x.sh`, `/data/adb/study-guard-run.sh`, extensionless with shell shebang. */
+    private fun directCheck(cmd: Token, prefix: String, cwd: File?): Check? {
+        if (!isScriptFileToken(cmd) || cmd.value.endsWith("/")) return null
+        val extInterp = EXT_INTERPRETER.entries.firstOrNull {
+            cmd.value.lowercase(Locale.ROOT).endsWith(it.key)
+        }?.value
+        val firstLine = readFirstLine(cmd, cwd)
+        val shebang = shebangInterpreter(firstLine)
+        return when {
+            shebang != null && shebang !in SHELLS -> null // e.g. python script
+            shebang != null ->
+                Check("$prefix$shebang -n ${cmd.raw}", "$shebang -n", cmd.value)
+            firstLine != null -> // readable, no shebang: extension decides
+                extInterp?.let { Check("$prefix$it -n ${cmd.raw}", "$it -n", cmd.value) }
+            extInterp == null -> null // extensionless and unreadable: unknown
+            extInterp != "sh" ->
+                Check("$prefix$extInterp -n ${cmd.raw}", "$extInterp -n", cmd.value)
+            // .sh but shebang unknown (root-owned, remote, $-path): it may be
+            // a bash script, so accept either parser instead of false-blocking.
+            else -> fallbackCheck(prefix, cmd)
+        }
+    }
+
+    private fun fallbackCheck(prefix: String, script: Token): Check = Check(
+        "${prefix}bash -n ${script.raw} 2>/dev/null || ${prefix}sh -n ${script.raw}",
+        "bash -n/sh -n",
+        script.value,
+    )
+
+    private fun isScriptFileToken(t: Token): Boolean =
+        !t.redirect && !t.hasSubstitution && !t.hasGlob &&
+            t.value.isNotEmpty() && t.value != "-" &&
+            t.value != "/dev/stdin" && !t.value.startsWith("/dev/fd/") &&
+            !t.value.contains('\n')
+
+    private fun isSyntaxCheckOf(tokens: List<Token>, scriptValue: String): Boolean {
+        val words = tokens.filter { !it.redirect }.map { it.value }
+        return words.size >= 3 && basename(words[0]) in SHELLS &&
+            words[1] == "-n" && words[2] == scriptValue
+    }
+
+    private fun readFirstLine(cmd: Token, cwd: File?): String? {
+        if (cwd == null || '$' in cmd.value || '~' in cmd.value) return null
+        return runCatching {
+            val f = if (cmd.value.startsWith("/")) File(cmd.value) else File(cwd, cmd.value)
+            if (!f.isFile) return null
+            f.inputStream().use { input ->
+                val buf = ByteArray(256)
+                val n = input.read(buf)
+                if (n <= 0) "" else String(buf, 0, n, Charsets.UTF_8).lineSequence().firstOrNull() ?: ""
+            }
+        }.getOrNull()
+    }
+
+    // -- wrappers -------------------------------------------------------------
+
+    /**
+     * Tokens consumed by a known wrapper at [i], 0 if tokens[i] is not a
+     * wrapper, or -1 for a wrapper shape we do not understand (bail out).
+     */
+    private fun consumeWrapper(tokens: List<Token>, i: Int): Int? {
+        val name = basename(tokens[i].value)
+        fun word(j: Int): Token? = nextWord(tokens, j)?.first
+        fun after(j: Int): Int = nextWord(tokens, j)?.second ?: tokens.size
+        return when (name) {
+            "nohup", "setsid" -> {
+                var j = i + 1
+                while (word(j)?.value?.startsWith("-") == true) j = after(j)
+                j - i
+            }
+            "command" -> {
+                var j = i + 1
+                while (true) {
+                    val v = word(j)?.value ?: break
+                    if (v == "-p") j = after(j)
+                    else if (v.startsWith("-")) return -1 // -v/-V: lookup, not exec
+                    else break
+                }
+                j - i
+            }
+            "exec" -> {
+                var j = i + 1
+                while (true) {
+                    val v = word(j)?.value ?: break
+                    when {
+                        v == "-a" -> j = after(after(j))
+                        v in setOf("-c", "-l", "-cl", "-lc") -> j = after(j)
+                        v.startsWith("-") -> return -1
+                        else -> break
+                    }
+                }
+                j - i
+            }
+            "env" -> {
+                var j = i + 1
+                while (true) {
+                    val t = word(j) ?: break
+                    val v = t.value
+                    when {
+                        isAssignment(t) -> j = after(j)
+                        v == "--" -> { j = after(j); break }
+                        v in setOf("-i", "-0", "--ignore-environment", "--null", "-v") -> j = after(j)
+                        v in setOf("-u", "--unset", "-C", "--chdir") -> j = after(after(j))
+                        v.startsWith("--unset=") || v.startsWith("--chdir=") -> j = after(j)
+                        v.startsWith("-") -> return -1
+                        else -> break
+                    }
+                }
+                j - i
+            }
+            "timeout" -> {
+                var j = i + 1
+                while (true) {
+                    val v = word(j)?.value ?: return -1
+                    when {
+                        v in setOf("-k", "-s", "--kill-after", "--signal") -> j = after(after(j))
+                        v.startsWith("--kill-after=") || v.startsWith("--signal=") -> j = after(j)
+                        v in setOf("--foreground", "--preserve-status", "-v", "--verbose") -> j = after(j)
+                        v.startsWith("-") && v != "-" -> return -1
+                        else -> break
+                    }
+                }
+                if (word(j) == null) return -1
+                after(j) - i // also consume the duration
+            }
+            "nice" -> {
+                var j = i + 1
+                while (true) {
+                    val v = word(j)?.value ?: break
+                    when {
+                        v == "-n" || v == "--adjustment" -> j = after(after(j))
+                        v.startsWith("--adjustment=") || v.matches(Regex("-\\d+")) -> j = after(j)
+                        v.startsWith("-") -> return -1
+                        else -> break
+                    }
+                }
+                j - i
+            }
+            "stdbuf" -> {
+                var j = i + 1
+                while (true) {
+                    val v = word(j)?.value ?: break
+                    when {
+                        v in setOf("-i", "-o", "-e", "--input", "--output", "--error") ->
+                            j = after(after(j))
+                        v.matches(Regex("-[ioe].+")) ||
+                            v.startsWith("--input=") || v.startsWith("--output=") ||
+                            v.startsWith("--error=") -> j = after(j)
+                        v.startsWith("-") -> return -1
+                        else -> break
+                    }
+                }
+                j - i
+            }
+            "sudo" -> {
+                var j = i + 1
+                while (true) {
+                    val t = word(j) ?: break
+                    val v = t.value
+                    when {
+                        isAssignment(t) -> j = after(j)
+                        v == "--" -> { j = after(j); break }
+                        v in setOf("-u", "-g", "-h", "-p", "-C", "-T", "-U", "-D",
+                            "--user", "--group", "--host", "--prompt", "--chdir") ->
+                            j = after(after(j))
+                        v.startsWith("--user=") || v.startsWith("--group=") ||
+                            v.startsWith("--host=") || v.startsWith("--prompt=") ||
+                            v.startsWith("--chdir=") -> j = after(j)
+                        v in setOf("-E", "-H", "-n", "-b", "-i", "-s", "-S", "-A",
+                            "--preserve-env", "--set-home", "--non-interactive",
+                            "--background", "--login", "--shell", "--stdin", "--askpass") ->
+                            j = after(j)
+                        v.startsWith("-") -> return -1 // -l/-v/-k/-e: no command runs
+                        else -> break
+                    }
+                }
+                j - i
+            }
+            else -> null
+        }
+    }
+
+    private fun isAssignment(t: Token): Boolean =
+        t.raw.firstOrNull()?.let { it.isLetter() || it == '_' } == true &&
+            t.value.matches(Regex("[A-Za-z_][A-Za-z0-9_]*=.*", RegexOption.DOT_MATCHES_ALL))
+
+    private fun basename(path: String): String =
+        path.substringAfterLast('/').lowercase(Locale.ROOT)
+
+    /** Next non-redirect token at/after [from], with the index after it. */
+    private fun nextWord(tokens: List<Token>, from: Int): Pair<Token, Int>? {
+        var j = from
+        while (j < tokens.size) {
+            val t = tokens[j]
+            if (t.redirect) {
+                j++
+                if (t.redirectNeedsTarget && j < tokens.size) j++
+            } else return t to j + 1
+        }
+        return null
+    }
+
+    // -- segment splitting ------------------------------------------------------
+
+    /**
+     * Splits into top-level segments at `;`, `&&`, `||`, `|`, `&`, newline,
+     * `;;`, and standalone `(`/`)`. Quotes, `$(...)`, backticks, comments,
+     * and heredoc bodies are opaque. Each segment records the operator that
+     * preceded it.
+     */
+    private fun splitSegments(command: String): List<Segment> {
+        val segments = mutableListOf<Segment>()
+        val heredocs = ArrayDeque<Pair<String, Boolean>>() // delimiter, strip tabs
+        var start = 0
+        var prevOp = ""
+        var i = 0
+        val n = command.length
+
+        fun emit(end: Int, nextOp: String, nextStart: Int) {
+            if (command.substring(start, end).isNotBlank()) {
+                segments += Segment(start, end, prevOp)
+            }
+            prevOp = nextOp
+            start = nextStart
+        }
+
+        while (i < n) {
+            val c = command[i]
+            when {
+                c == '\'' -> i = skipQuoted(command, i, '\'')
+                c == '"' -> i = skipQuoted(command, i, '"')
+                c == '\\' -> i += 2
+                c == '`' -> i = skipBacktick(command, i)
+                c == '$' && i + 1 < n && command[i + 1] in "({" ->
+                    i = skipBalanced(command, i + 1)
+                c == '#' && (i == 0 || command[i - 1] in " \t\n;&|()") -> {
+                    while (i < n && command[i] != '\n') i++
+                }
+                c == '<' && command.startsWith("<<", i) && !command.startsWith("<<<", i) -> {
+                    val parsed = parseHeredoc(command, i)
+                    if (parsed != null) {
+                        heredocs.addLast(parsed.first)
+                        i = parsed.second
+                    } else i++
+                }
+                c == '\n' -> {
+                    emit(i, "\n", i + 1)
+                    i++
+                    while (heredocs.isNotEmpty() && i < n) {
+                        val (delim, stripTabs) = heredocs.removeFirst()
+                        i = skipHeredocBody(command, i, delim, stripTabs)
+                    }
+                    start = i
+                }
+                command.startsWith("&&", i) -> { emit(i, "&&", i + 2); i += 2 }
+                command.startsWith("||", i) -> { emit(i, "||", i + 2); i += 2 }
+                command.startsWith(";;&", i) -> { emit(i, ";;", i + 3); i += 3 }
+                command.startsWith(";;", i) || command.startsWith(";&", i) -> {
+                    emit(i, ";;", i + 2); i += 2
+                }
+                command.startsWith("|&", i) -> { emit(i, "|&", i + 2); i += 2 }
+                c == '|' -> { emit(i, "|", i + 1); i++ }
+                c == ';' -> { emit(i, ";", i + 1); i++ }
+                c == '&' && (i + 1 >= n || command[i + 1] != '>') &&
+                    (i == 0 || command[i - 1] !in "><") -> { emit(i, "&", i + 1); i++ }
+                c == '(' -> { emit(i, "(", i + 1); i++ }
+                c == ')' -> { emit(i, ")", i + 1); i++ }
+                else -> i++
+            }
+        }
+        emit(n, "", n)
+        return segments
+    }
+
+    /** Parses `<<[-]['"]DELIM['"]` at [i]; returns (delim, stripTabs) to end offset. */
+    private fun parseHeredoc(command: String, i: Int): Pair<Pair<String, Boolean>, Int>? {
+        var j = i + 2
+        var stripTabs = false
+        if (j < command.length && command[j] == '-') { stripTabs = true; j++ }
+        while (j < command.length && command[j] in " \t") j++
+        if (j >= command.length) return null
+        val quote = command[j].takeIf { it == '\'' || it == '"' }
+        if (quote != null) j++
+        val delimStart = j
+        while (j < command.length &&
+            (command[j].isLetterOrDigit() || command[j] in "_.-")
+        ) j++
+        if (j == delimStart) return null
+        val delim = command.substring(delimStart, j)
+        if (quote != null) {
+            if (j >= command.length || command[j] != quote) return null
+            j++
+        }
+        return (delim to stripTabs) to j
+    }
+
+    private fun skipHeredocBody(command: String, from: Int, delim: String, stripTabs: Boolean): Int {
+        var i = from
+        while (i < command.length) {
+            val lineEnd = command.indexOf('\n', i).let { if (it < 0) command.length else it }
+            val line = command.substring(i, lineEnd)
+            val candidate = if (stripTabs) line.trimStart('\t') else line
+            i = if (lineEnd < command.length) lineEnd + 1 else lineEnd
+            if (candidate == delim) return i
+        }
+        return i
+    }
+
+    private fun skipQuoted(s: String, i: Int, quote: Char): Int {
+        var j = i + 1
+        while (j < s.length) {
+            when {
+                quote == '"' && s[j] == '\\' -> j += 2
+                quote == '"' && s[j] == '$' && j + 1 < s.length && s[j + 1] in "({" ->
+                    j = skipBalanced(s, j + 1)
+                quote == '"' && s[j] == '`' -> j = skipBacktick(s, j)
+                s[j] == quote -> return j + 1
+                else -> j++
+            }
+        }
+        return j
+    }
+
+    private fun skipBacktick(s: String, i: Int): Int {
+        var j = i + 1
+        while (j < s.length) {
+            if (s[j] == '\\') j += 2
+            else if (s[j] == '`') return j + 1
+            else j++
+        }
+        return j
+    }
+
+    /** Skips a balanced `(...)` or `{...}` starting at the opening char. */
+    private fun skipBalanced(s: String, i: Int): Int {
+        val open = s[i]
+        val close = if (open == '(') ')' else '}'
+        var depth = 0
+        var j = i
+        while (j < s.length) {
+            when (s[j]) {
+                '\'' -> j = skipQuoted(s, j, '\'')
+                '"' -> j = skipQuoted(s, j, '"')
+                '`' -> j = skipBacktick(s, j)
+                '\\' -> j += 2
+                open -> { depth++; j++ }
+                close -> { depth--; j++; if (depth == 0) return j }
+                else -> j++
+            }
+        }
+        return j
+    }
+
+    // -- tokenizing -------------------------------------------------------------
+
+    /**
+     * Tokenizes one segment. [base] is the segment offset in the full
+     * command, so token starts are absolute. Redirect operators become their
+     * own tokens; quoted text is unquoted into [Token.value] while
+     * [Token.raw] keeps the exact source text for verbatim reuse in the
+     * inserted check.
+     */
+    private fun tokenize(text: String, base: Int): List<Token> {
+        val tokens = mutableListOf<Token>()
+        var i = 0
+        val n = text.length
+        while (i < n) {
+            val c = text[i]
+            if (c in " \t\r") { i++; continue }
+            if (c == '#' && (i == 0 || text[i - 1] in " \t")) break // comment to segment end
+            val start = i
+            // Redirect operator, optionally fd-prefixed (2>, >>, <, &>, 2>&1).
+            val redirectEnd = redirectOperatorEnd(text, i)
+            if (redirectEnd != null) {
+                val raw = text.substring(i, redirectEnd)
+                val needsTarget = !raw.matches(Regex(".*[<>]&[0-9-]+"))
+                tokens += Token(raw, raw, base + start, redirect = true,
+                    redirectNeedsTarget = needsTarget)
+                i = redirectEnd
+                continue
+            }
+            val value = StringBuilder()
+            var substitution = false
+            var glob = false
+            while (i < n) {
+                val ch = text[i]
+                when {
+                    ch in " \t\r" -> break
+                    ch == '\'' -> {
+                        val end = skipQuoted(text, i, '\'')
+                        val innerEnd = if (end > i + 1 && text[end - 1] == '\'') end - 1 else end
+                        value.append(text.substring(i + 1, innerEnd))
+                        i = end
+                    }
+                    ch == '"' -> {
+                        val end = skipQuoted(text, i, '"')
+                        val innerEnd = if (end > i + 1 && text[end - 1] == '"') end - 1 else end
+                        value.append(unquoteDouble(text.substring(i + 1, innerEnd)))
+                        if (text.substring(i, end).contains("$(") ||
+                            text.substring(i, end).contains('`')
+                        ) substitution = true
+                        i = end
+                    }
+                    ch == '\\' && i + 1 < n -> { value.append(text[i + 1]); i += 2 }
+                    ch == '$' && i + 1 < n && text[i + 1] in "({" -> {
+                        val end = skipBalanced(text, i + 1)
+                        value.append(text.substring(i, end))
+                        if (text[i + 1] == '(') substitution = true
+                        i = end
+                    }
+                    ch == '`' -> {
+                        val end = skipBacktick(text, i)
+                        value.append(text.substring(i, end))
+                        substitution = true
+                        i = end
+                    }
+                    ch == '<' || ch == '>' -> {
+                        // Process substitution <(...) / >(...) is one word.
+                        if (i + 1 < n && text[i + 1] == '(' && i == start) {
+                            val end = skipBalanced(text, i + 1)
+                            value.append(text.substring(i, end))
+                            substitution = true
+                            i = end
+                        } else break
+                    }
+                    else -> {
+                        if (ch in "*?[") glob = true
+                        value.append(ch)
+                        i++
+                    }
+                }
+            }
+            if (i > start) {
+                tokens += Token(text.substring(start, i), value.toString(), base + start,
+                    hasSubstitution = substitution, hasGlob = glob)
+            } else i++ // defensive: never spin
+        }
+        return tokens
+    }
+
+    /** End offset of a redirect operator at [i], or null if none starts there. */
+    private fun redirectOperatorEnd(text: String, i: Int): Int? {
+        var j = i
+        while (j < text.length && text[j].isDigit()) j++
+        if (j >= text.length || text[j] !in "<>&") return null
+        if (text[j] == '&' && (j + 1 >= text.length || text[j + 1] != '>')) return null
+        if (j > i && text[j] == '&') return null
+        // A bare number not followed by < or > is a word, handled above.
+        if (text[j] == '&') { // &> or &>>
+            j += 2
+            if (j < text.length && text[j] == '>') j++
+            return j
+        }
+        j++
+        if (j < text.length && text[j] == text[j - 1] && text[j] in "<>") j++
+        if (j < text.length && text[j - 1] == '<' && text[j] == '>') j++ // <>
+        if (j < text.length && text[j] == '-') j++ // <<- heredoc
+        if (j < text.length && text[j] == '&') {
+            j++
+            while (j < text.length && (text[j].isDigit() || text[j] == '-')) j++
+        } else if (j < text.length && text[j] == '|') j++ // >| clobber
+        return j
+    }
+
+    private fun unquoteDouble(inner: String): String {
+        val sb = StringBuilder()
+        var i = 0
+        while (i < inner.length) {
+            if (inner[i] == '\\' && i + 1 < inner.length && inner[i + 1] in "$`\"\\\n") {
+                if (inner[i + 1] != '\n') sb.append(inner[i + 1])
+                i += 2
+            } else {
+                sb.append(inner[i])
+                i++
+            }
+        }
+        return sb.toString()
+    }
+}

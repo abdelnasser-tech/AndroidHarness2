@@ -40,24 +40,29 @@ artifact, and review the diff before committing. The equivalent local
 commands (JDK 21, Android SDK, pinned NDK) are:
 
 ```bash
-./gradlew -I .github/scripts/dependency-locking.init.gradle \
+./gradlew -Pah2.generatingDependencyPins=true -I .github/scripts/dependency-locking.init.gradle \
     :app:dependencies --write-locks --dependency-verification off
-./gradlew -I .github/scripts/dependency-locking.init.gradle \
+./gradlew -Pah2.generatingDependencyPins=true -I .github/scripts/dependency-locking.init.gradle \
     -Pdistribution=play :app:dependencies :local_gpu:dependencies \
     --write-locks --dependency-verification off
-./gradlew --write-verification-metadata sha256 \
+./gradlew -Pah2.generatingDependencyPins=true --write-verification-metadata sha256 \
     -I .github/scripts/unsigned-release.init.gradle \
     :app:assembleDebug :app:assembleUnsignedRelease :app:testDebugUnitTest
-./gradlew --write-verification-metadata sha256 \
+./gradlew -Pah2.generatingDependencyPins=true --write-verification-metadata sha256 \
     -Pah2.ciTestAbi=x86_64 :app:assembleDebugAndroidTest
-./gradlew -Pdistribution=play -PallowDebugSignedRelease \
+./gradlew -Pah2.generatingDependencyPins=true -Pdistribution=play -PallowDebugSignedRelease \
     --write-verification-metadata sha256 \
     -I .github/scripts/unsigned-release.init.gradle \
     :app:assembleUnsignedRelease :local_gpu:assembleRelease
 ```
 
-(The lockfile tasks are project-qualified because unqualified
-`dependencies` runs only on the root project, which has no project
+(Every command carries `-Pah2.generatingDependencyPins=true`:
+generation passes through partial pin states — lockfiles written
+before the verification metadata exists — which the root build
+gate otherwise rejects at configuration time; the property also
+keeps regeneration from resolving against the old committed pins.
+Never pass it outside pin generation. The lockfile tasks are
+project-qualified because unqualified `dependencies` runs only on the root project, which has no project
 dependencies to lock; `--dependency-verification off` keeps
 regeneration after activation from failing against the old
 committed metadata before it is rewritten. Each distribution has

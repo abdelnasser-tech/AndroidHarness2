@@ -380,6 +380,12 @@ class LocalizationResourcesTest {
             val disclosure = translated.getValue("cache_keepalive_cost_disclosure")
             assertFalse("$locale disclosure still claims 7.9 hours", disclosure.contains("7.9"))
             assertTrue("$locale disclosure missing 30 hour cap", disclosure.contains("30"))
+            // Overnight extension tranche disclosed in every locale:
+            // 60 percent budget, about 20 pings, 45 minute spacing gate.
+            listOf("60", "20", "45").forEach { token ->
+                assertTrue("$locale disclosure missing extension $token",
+                    disclosure.contains(token))
+            }
         }
     }
 

@@ -15,6 +15,7 @@
     <string name="ws_switch_description">"ใช้ %1$s สำหรับการค้นหาเว็บ"</string>
     <string name="ws_panel_keyless">"ไม่มีอะไรต้องตั้งค่า จะลอง DuckDuckGo, Bing, Brave และ Google พร้อมกัน"</string>
     <string name="ws_panel_shared_key">"ใช้งานได้แล้วด้วยคีย์ที่แชร์ซึ่งมีคนใช้หนาแน่น คีย์ฟรีของคุณเองจะเลี่ยงการจำกัดอัตรา"</string>
+    <string name="ws_panel_keyless_fallback">"ทำงานได้แล้วโดยไม่ต้องใช้คีย์: %1$s ตอบผ่านทางสำรองฟรีแบบไม่มีคีย์ (จำกัดอัตรา) รวมถึงช่องของมันในชุดค้นหาสามราย เพิ่มคีย์เพื่อขีดจำกัดที่สูงขึ้นและความลึกเต็มรูปแบบ"</string>
     <string name="ws_panel_no_key">"เพิ่มคีย์แล้วเอเจนต์จะเริ่มใช้ %1$s ได้"</string>
     <string name="ws_panel_off">"ปิดอยู่ เอเจนต์จะไม่ใช้ %1$s จนกว่าคุณจะเปิดอีกครั้ง"</string>
     <plurals name="ws_summary_keys">
@@ -50,8 +51,10 @@
     <string name="ws_desc_jina">"ค้นหาและอ่านหน้าในครั้งเดียว ให้โทเค็นฟรี 10 ล้านต่อคีย์ใหม่"</string>
     <string name="ws_desc_firecrawl">"การค้นหาจากแพลตฟอร์มดึงข้อมูล Firecrawl มีเครดิตเริ่มต้นฟรี"</string>
     <string name="ws_trio_label">"สามผู้ให้บริการค้นหา"</string>
-    <string name="ws_trio_ready">"พร้อม"</string>
+    <string name="ws_trio_ready">"พร้อม · คีย์"</string>
+    <string name="ws_trio_ready_keyless">"พร้อม · ไม่มีคีย์"</string>
     <string name="ws_trio_complete">"ทั้งสามพร้อมแล้ว การค้นหาแบบเต็มจะขอผลลัพธ์ 10 รายการจากแต่ละราย ลองผู้ให้บริการที่ล้มเหลวกับรายอื่นอีกครั้ง และเปิดเผยส่วนที่ขาด"</string>
+    <string name="ws_trio_complete_keyless">"ให้บริการได้ทั้งสามช่อง %1$s ทำงานผ่านทางสำรองฟรีแบบไม่มีคีย์ (จำกัดอัตรา คีย์ที่บันทึกไว้จะแทนที่) การค้นหาแบบเต็มจะขอผลลัพธ์ 10 รายการจากแต่ละราย ลองผู้ให้บริการที่ล้มเหลวกับรายอื่นอีกครั้ง และเปิดเผยส่วนที่ขาด"</string>
     <string name="ws_trio_incomplete">"ยังขาด: %1$s จนกว่าทั้งสามจะครบ ช่องนั้นจะถูกลองใหม่กับผู้ให้บริการรายอื่น และส่วนที่ขาดจะถูกเปิดเผยในผลลัพธ์"</string>
     <string name="ws_trio_get_langsearch">"รับคีย์ LangSearch ฟรี"</string>
     <string name="ws_trio_add_langsearch">"เพิ่มคีย์ LangSearch"</string>

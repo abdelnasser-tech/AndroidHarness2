@@ -28,6 +28,86 @@ class BgProcessStoreTest {
         assertTrue(backgroundJobMatches(entry.copy(ownerSessionId = null), "all", ctx))
     }
 
+    @Test fun `bg wait is checkpoint capped with loud note`() {
+        assertEquals(90, bgEffectiveWaitSeconds(300))
+        assertEquals(60, bgEffectiveWaitSeconds(60))
+        assertEquals(0, bgEffectiveWaitSeconds(null))
+        assertEquals(0, bgEffectiveWaitSeconds(-5))
+        val note = bgWaitCapNote(300, 90)!!
+        assertTrue(note, note.contains("capped to a 90s checkpoint"))
+        assertTrue(note, note.contains("not a 300s blind wait"))
+        assertTrue(note, note.contains("re-wait 30-60s"))
+        assertNull(bgWaitCapNote(60, 60))
+        assertTrue(bgWaitCapNote(-5, 0)!!.contains("clamped to 0"))
+    }
+
+    @Test fun `bg wait heartbeat tracks growth rotation and stall`() {
+        val heartbeat = BgWaitHeartbeat(startedAtMs = 0L)
+        heartbeat.sample(listOf(BgLogSample(1, 100L, 1_000L, 0L)), nowMs = 0L)
+        assertEquals(0L, heartbeat.growthBytes)
+        assertFalse(heartbeat.stalled(44_000L))
+        assertTrue(heartbeat.stalled(45_000L))
+        // Growth is activity and resets the stall clock.
+        heartbeat.sample(listOf(BgLogSample(1, 350L, 10_000L, 0L)), nowMs = 10_000L)
+        assertEquals(250L, heartbeat.growthBytes)
+        assertFalse(heartbeat.stalled(54_000L))
+        // Rotation shrink plus dropped bytes is progress, not a stall.
+        heartbeat.sample(listOf(BgLogSample(1, 120L, 20_000L, 500L)), nowMs = 20_000L)
+        assertEquals(750L, heartbeat.growthBytes)
+        assertEquals(120L, heartbeat.totalLogBytes)
+        assertFalse(heartbeat.stalled(64_000L))
+        assertTrue(heartbeat.stalled(65_000L))
+        assertEquals(45L, heartbeat.silentSeconds(65_000L))
+    }
+
+    @Test fun `bg wait result note warns against racing a running job`() {
+        val heartbeat = BgWaitHeartbeat(startedAtMs = 0L)
+        heartbeat.sample(listOf(BgLogSample(1, 100L, 1_000L, 0L)), nowMs = 0L)
+        heartbeat.sample(listOf(BgLogSample(1, 600L, 90_000L, 0L)), nowMs = 90_000L)
+        val active = bgWaitResultNote(
+            waitedSeconds = 90, requestedWait = 300, effectiveWait = 90,
+            noMatchingJob = false, stillRunning = true, unknown = false,
+            stallSuspected = false, heartbeat = heartbeat, nowMs = 92_000L)
+        assertTrue(active, active.contains("waited 90s of requested 300s (checkpoint cap)"))
+        assertTrue(active, active.contains("log +500 bytes during wait"))
+        assertTrue(active, active.contains("(active)"))
+        assertTrue(active, active.contains("do not verify or mutate state"))
+        assertTrue(active, active.contains("wait again 30-60s"))
+        val stalled = bgWaitResultNote(
+            waitedSeconds = 46, requestedWait = 300, effectiveWait = 90,
+            noMatchingJob = false, stillRunning = true, unknown = false,
+            stallSuspected = true, heartbeat = heartbeat, nowMs = 136_000L)
+        assertTrue(stalled, stalled.contains("no log growth for 46s"))
+        assertTrue(stalled, stalled.contains("possible stall or silent phase"))
+        val finished = bgWaitResultNote(
+            waitedSeconds = 12, requestedWait = 60, effectiveWait = 60,
+            noMatchingJob = false, stillRunning = false, unknown = false,
+            stallSuspected = false, heartbeat = heartbeat, nowMs = 92_000L)
+        assertTrue(finished, finished.contains("finished, log +500 bytes"))
+        assertFalse(finished, finished.contains("do not verify"))
+        // SSH text warning: running/daemonized only, never unverified.
+        assertEquals(BG_STILL_RUNNING_WARNING,
+            bgRemoteStillRunningWarning("[7] running\nlog"))
+        assertEquals(BG_STILL_RUNNING_WARNING,
+            bgRemoteStillRunningWarning("[7] daemonized: launcher exited 0"))
+        assertNull(bgRemoteStillRunningWarning("[7] daemonized?: launcher exited 0"))
+        assertNull(bgRemoteStillRunningWarning("[7] exited 0"))
+    }
+
+    @Test fun `ssh bg wait returns early on no log growth with heartbeat`() {
+        val dir = sshJobDir(888).apply {
+            File(this, "pid").writeText(File("/proc/self").canonicalFile.name + "\n")
+            File(this, "output.log").writeText("started\n")
+        }
+        assertTrue(dir.exists())
+        val output = runSshList(com.androidharness.app.workspace.sshJobListScript(
+            id = 888, waitSeconds = 30, logTailChars = 4000, stallSeconds = 2))
+        assertTrue(output, output.contains("[waited 2s; log bytes 8 -> 8"))
+        assertTrue(output, output.contains("no log growth for 2s"))
+        assertTrue(output, output.contains("possible stall or silent phase"))
+        assertTrue(output, output.contains("[888] running"))
+    }
+
     @Test fun `background monitor records success explicit failure exec and syntax error`() {
         val cases = listOf("echo hello; echo error >&2; exit 3" to 3,
             "echo done" to 0, "exec /bin/sh -c 'exit 7'" to 7, "if then" to 2)

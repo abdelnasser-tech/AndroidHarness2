@@ -21,14 +21,27 @@ import org.junit.Test
  * generated files land.
  */
 class DependencyPinsTest {
-    private val appBuild = File("build.gradle.kts").readText()
-    private val settings = File("../settings.gradle.kts").readText()
-    private val catalog = File("../gradle/libs.versions.toml").readText()
-    private val workflow = File("../.github/workflows/dependency-pins.yml").readText()
+    // Comment lines are stripped before pinning code: a comment
+    // mentioning a required/forbidden thing is not the thing, and
+    // must neither satisfy a pin whose code was deleted nor trip
+    // a forbidden-string pin (both happened in earlier rounds).
+    // CONTRIBUTING stays raw: there the prose is the subject.
+    private fun codeOnly(path: String): String =
+        File(path).readLines()
+            .filterNot {
+                val line = it.trimStart()
+                line.startsWith("#") || line.startsWith("//")
+            }
+            .joinToString("\n")
+
+    private val appBuild = codeOnly("build.gradle.kts")
+    private val settings = codeOnly("../settings.gradle.kts")
+    private val catalog = codeOnly("../gradle/libs.versions.toml")
+    private val workflow = codeOnly("../.github/workflows/dependency-pins.yml")
     private val initScript =
-        File("../.github/scripts/dependency-locking.init.gradle").readText()
+        codeOnly("../.github/scripts/dependency-locking.init.gradle")
     private val contributing = File("../CONTRIBUTING.md").readText()
-    private val rootBuild = File("../build.gradle.kts").readText()
+    private val rootBuild = codeOnly("../build.gradle.kts")
 
     @Test
     fun jitpackStaysScopedToLibsuGroup() {
@@ -226,7 +239,7 @@ class DependencyPinsTest {
     fun firstRunTimeoutsFailureArtifactAndStrayLockfiles() {
         // Every step is time-bounded inside the job cap; a hung
         // Gradle invocation must not eat the whole dispatch.
-        assertTrue(workflow.contains("timeout-minutes: 120"))
+        assertTrue(workflow.contains("timeout-minutes: 180"))
         assertTrue(
             Regex("timeout-minutes:").findAll(workflow).count() >= 14,
         )
@@ -276,6 +289,59 @@ class DependencyPinsTest {
             workflow.contains(
                 "key: ndk-27.2.12479018-\${{ runner.os }}",
             ),
+        )
+    }
+
+    @Test
+    fun generationBypassesPartialPinGateOnlyInPinsWorkflow() {
+        // Generation writes the three lockfiles before the
+        // verification metadata exists, so without a bypass the
+        // verification steps would see a partial pin set (3 of 4)
+        // and the root gate would fail configuration before
+        // metadata generation could run -- the first-ever dispatch
+        // could never succeed. Every Gradle invocation in the
+        // pins workflow (and the CONTRIBUTING local commands)
+        // must carry the bypass, and no other workflow may: a
+        // normal build passing it would silently unpin itself.
+        assertTrue(rootBuild.contains("generatingDependencyPins"))
+        assertTrue(
+            rootBuild.contains(
+                "providers.gradleProperty(\"ah2.generatingDependencyPins\")",
+            ),
+        )
+        val gradleLines = workflow.lineSequence()
+            .filter { it.contains("./gradlew") }.toList()
+        assertEquals(5, gradleLines.size)
+        for (line in gradleLines) {
+            assertTrue(
+                line,
+                line.contains("-Pah2.generatingDependencyPins=true"),
+            )
+        }
+        assertEquals(
+            5,
+            contributing.lineSequence()
+                .count { it.startsWith("./gradlew -Pah2.generatingDependencyPins=true") },
+        )
+        for (other in listOf(
+            "androidharness2-build", "device-smoke",
+            "pr-build", "nightly", "gpu-runtime",
+        )) {
+            assertFalse(
+                other,
+                codeOnly("../.github/workflows/$other.yml")
+                    .contains("generatingDependencyPins"),
+            )
+        }
+        // Completeness floors in the check step: greps prove
+        // specific entries, the floors prove the whole graph
+        // resolved (catalog alone names 54 libraries).
+        assertTrue(workflow.contains("locked modules"))
+        assertTrue(workflow.contains("only \$modules modules"))
+        assertTrue(workflow.contains("only \$components components"))
+        assertEquals(
+            2,
+            Regex("-lt 50").findAll(workflow).count(),
         )
     }
 }

@@ -238,13 +238,14 @@ class CacheByteStabilityTest {
         )
     }
 
-    @Test fun `field order hash is shape sensitive while canonical order is not`() {
-        // Characterization of the audited report: fieldOrderHash signs
-        // the whole shape (each tool schema's key paths in tool
+    @Test fun `field order hash ignores shape while canonical order is unchanged`() {
+        // Regression for the audited report: fieldOrderHash used to
+        // sign the whole shape (each tool schema's key paths in tool
         // order), so a tool-set change during adoption/compaction
-        // flips fieldOrder=changed even though the canonical
-        // top-level field order on the wire is unchanged. Identical
-        // inputs hash identically across rebuilds.
+        // flipped fieldOrder=changed even though the canonical
+        // top-level field order on the wire was unchanged. It now
+        // signs the wire's ordering template only; shape changes
+        // diff under their own identity components.
         val config = ProviderConfig(
             "p", "P", ProviderType.OPENAI_RESPONSES, "https://api.meta.ai/v1", "muse-ember-1.1")
         val options = RequestOptions(cacheKey = "sess-1", temperature = 0.2)
@@ -257,14 +258,37 @@ class CacheByteStabilityTest {
         )
         val first = PromptCachePolicy.diagnosticHashes(config, options, system, oneTool)
         assertEquals(
-            first.fieldOrderHash,
-            PromptCachePolicy.diagnosticHashes(config, options, system, tools(schemaPermuted))
-                .fieldOrderHash,
+            PromptCachePolicy.FIELD_ORDER_HASH_HEX_CHARS, first.fieldOrderHash.length)
+        // Schema key permutation, tool-set growth, tool removal,
+        // temperature appearing, strip dropping cache fields, and a
+        // blank system are shape, not order: same hash across
+        // rebuild and simulated restart (fresh options each time).
+        for (hashes in listOf(
+            PromptCachePolicy.diagnosticHashes(
+                config, options, system, tools(schemaPermuted)),
+            PromptCachePolicy.diagnosticHashes(config, options, system, twoTools),
+            PromptCachePolicy.diagnosticHashes(config, options, system, emptyList()),
+            PromptCachePolicy.diagnosticHashes(
+                config, RequestOptions(cacheKey = "sess-1"), system, oneTool),
+            PromptCachePolicy.diagnosticHashes(
+                config, options.copy(cacheStrip = 2), system, oneTool),
+            PromptCachePolicy.diagnosticHashes(config, options, "", oneTool),
+        )) {
+            assertEquals(first.fieldOrderHash, hashes.fieldOrderHash)
+        }
+        // Identity stays honest: the shape changes above still move
+        // the components that own them.
+        assertNotEquals(
+            first.paramsHash,
+            PromptCachePolicy.diagnosticHashes(
+                config, RequestOptions(cacheKey = "sess-1"), system, oneTool)
+                .paramsHash,
         )
         assertNotEquals(
-            first.fieldOrderHash,
-            PromptCachePolicy.diagnosticHashes(config, options, system, twoTools)
-                .fieldOrderHash,
+            first.stripHash,
+            PromptCachePolicy.diagnosticHashes(
+                config, options.copy(cacheStrip = 2), system, oneTool)
+                .stripHash,
         )
         val provider = OpenAiResponsesProvider(client, json)
         assertEquals(

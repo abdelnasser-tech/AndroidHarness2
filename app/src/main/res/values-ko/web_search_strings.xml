@@ -15,6 +15,7 @@
     <string name="ws_switch_description">"%1$s을(를) 웹 검색에 사용"</string>
     <string name="ws_panel_keyless">"설정할 것이 없습니다. DuckDuckGo, Bing, Brave, Google을 함께 시도합니다."</string>
     <string name="ws_panel_shared_key">"혼잡한 공유 키로 지금 사용할 수 있습니다. 직접 발급받은 무료 키를 쓰면 속도 제한을 피할 수 있습니다."</string>
+    <string name="ws_panel_keyless_fallback">"이제 키 없이도 작동합니다: %1$s은(는) 무료 키 없는 대체 경로로 응답합니다(속도 제한 있음). 검색 트리오 슬롯도 포함됩니다. 더 높은 한도와 전체 깊이를 원하면 키를 추가하세요."</string>
     <string name="ws_panel_no_key">"키를 추가하면 에이전트가 %1$s을(를) 사용할 수 있습니다."</string>
     <string name="ws_panel_off">"꺼져 있습니다. 다시 켤 때까지 에이전트는 %1$s을(를) 사용하지 않습니다."</string>
     <plurals name="ws_summary_keys">
@@ -50,8 +51,10 @@
     <string name="ws_desc_jina">"한 번의 호출로 검색과 페이지 읽기를 합니다. 새 키마다 1,000만 토큰 무료."</string>
     <string name="ws_desc_firecrawl">"Firecrawl 스크래핑 플랫폼의 검색입니다. 무료 시작 크레딧 제공."</string>
     <string name="ws_trio_label">"검색 트리오"</string>
-    <string name="ws_trio_ready">"준비됨"</string>
+    <string name="ws_trio_ready">"준비됨 · 키"</string>
+    <string name="ws_trio_ready_keyless">"준비됨 · 키 없음"</string>
     <string name="ws_trio_complete">"세 곳 모두 준비됐습니다. 전체 검색은 각각에 결과 10개를 요청하고, 실패한 제공업체는 다른 곳에서 재시도하며, 부족한 부분을 알립니다."</string>
+    <string name="ws_trio_complete_keyless">"세 슬롯 모두 제공할 수 있습니다. %1$s은(는) 무료 키 없는 대체 경로로 실행됩니다(속도 제한 있음; 저장된 키가 있으면 교체됩니다). 전체 검색은 각각에 결과 10개를 요청하고, 실패한 제공업체는 다른 곳에서 재시도하며, 부족한 부분을 알립니다."</string>
     <string name="ws_trio_incomplete">"아직 부족합니다: %1$s. 트리오가 완성될 때까지 그 자리는 다른 제공업체에서 재시도되고 부족함이 결과에 표시됩니다."</string>
     <string name="ws_trio_get_langsearch">"무료 LangSearch 키 받기"</string>
     <string name="ws_trio_add_langsearch">"LangSearch 키 추가"</string>

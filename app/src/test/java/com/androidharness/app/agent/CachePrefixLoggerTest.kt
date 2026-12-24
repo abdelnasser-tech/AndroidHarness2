@@ -663,5 +663,28 @@ class CachePrefixLoggerTest {
         val legacyDetail = CachePrefixLogger.identityDetail(legacy, same, now = 2_000L)!!
         assertTrue(legacyDetail, legacyDetail.contains("fieldOrder=unknown"))
         assertTrue(legacyDetail, legacyDetail.contains("metadataUserId=unknown"))
+        // Pre-alignment snapshot: 16-hex whole-shape field-order hash
+        // against the current 24-hex ordering-only format reads
+        // unknown, never a false changed (or params divergence) on
+        // the first request after the update.
+        val upgraded = CachePrefixLogger.snapshot(
+            "system", emptyList(), appended, identity,
+            hashesWith("6".repeat(24), "2".repeat(16)), inputs(true),
+            sentAt = 2_000L)
+        assertTrue(detail(upgraded).contains("fieldOrder=unknown"))
+        assertTrue(detail(upgraded).contains("divergenceClass=appendOnly"))
+        // Same-format (24-hex) hashes still prove changed exactly.
+        val upgradedBase = CachePrefixLogger.snapshot(
+            "system", emptyList(), history(), identity,
+            hashesWith("6".repeat(24), "2".repeat(16)), inputs(true),
+            sentAt = 1_000L)
+        val reordered24 = CachePrefixLogger.snapshot(
+            "system", emptyList(), appended, identity,
+            hashesWith("7".repeat(24), "2".repeat(16)), inputs(true),
+            sentAt = 2_000L)
+        val detail24 = CachePrefixLogger.identityDetail(
+            upgradedBase, reordered24, now = 2_000L)!!
+        assertTrue(detail24.contains("fieldOrder=changed"))
+        assertTrue(detail24.contains("divergenceClass=paramsChanged"))
     }
 }

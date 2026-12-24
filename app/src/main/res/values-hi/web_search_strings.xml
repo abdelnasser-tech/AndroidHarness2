@@ -16,6 +16,7 @@
     <string name="ws_switch_description">"वेब खोज के लिए %1$s का उपयोग करें"</string>
     <string name="ws_panel_keyless">"कुछ सेट करने की ज़रूरत नहीं। DuckDuckGo, Bing, Brave और Google एक साथ आज़माए जाते हैं।"</string>
     <string name="ws_panel_shared_key">"व्यस्त साझा कुंजी के साथ अभी काम करता है। आपकी अपनी मुफ़्त कुंजी दर सीमा से बचाती है।"</string>
+    <string name="ws_panel_keyless_fallback">"अब बिना कुंजी काम करता है: %1$s अपने मुफ़्त बिना-कुंजी फ़ॉलबैक से जवाब देता है (दर सीमित), खोज तिकड़ी में अपने स्लॉट सहित। ऊँची सीमा और पूरी गहराई के लिए कुंजी जोड़ें।"</string>
     <string name="ws_panel_no_key">"कुंजी जोड़ें और एजेंट %1$s का उपयोग शुरू कर सकता है।"</string>
     <string name="ws_panel_off">"बंद है। जब तक आप इसे दोबारा चालू नहीं करते, एजेंट %1$s का उपयोग नहीं करेगा।"</string>
     <plurals name="ws_summary_keys">
@@ -54,8 +55,10 @@
     <string name="ws_desc_jina">"एक कॉल में खोजता और पेज पढ़ता है। हर नई कुंजी के लिए 1 करोड़ मुफ़्त टोकन।"</string>
     <string name="ws_desc_firecrawl">"Firecrawl स्क्रेपिंग प्लेटफ़ॉर्म से खोज। मुफ़्त शुरुआती क्रेडिट।"</string>
     <string name="ws_trio_label">"खोज त्रयी"</string>
-    <string name="ws_trio_ready">"तैयार"</string>
+    <string name="ws_trio_ready">"तैयार · कुंजी"</string>
+    <string name="ws_trio_ready_keyless">"तैयार · बिना कुंजी"</string>
     <string name="ws_trio_complete">"तीनों तैयार हैं। पूरी खोज हर एक से 10 परिणाम माँगती है, विफल प्रदाता को दूसरे पर फिर आज़माती है, और किसी भी कमी की जानकारी देती है।"</string>
+    <string name="ws_trio_complete_keyless">"तीनों स्लॉट पूरे किए जा सकते हैं। %1$s अपने मुफ़्त बिना-कुंजी फ़ॉलबैक पर चलता है (दर सीमित; सहेजी कुंजी उसकी जगह ले लेगी)। पूरी खोज हर एक से 10 परिणाम माँगती है, विफल प्रदाता को दूसरे पर फिर आज़माती है, और किसी भी कमी की जानकारी देती है।"</string>
     <string name="ws_trio_incomplete">"अभी भी गायब है: %1$s। जब तक त्रयी पूरी न हो, वह स्थान दूसरे प्रदाता पर फिर आज़माया जाता है और कमी परिणाम में बताई जाती है।"</string>
     <string name="ws_trio_get_langsearch">"मुफ़्त LangSearch कुंजी लें"</string>
     <string name="ws_trio_add_langsearch">"LangSearch कुंजी जोड़ें"</string>

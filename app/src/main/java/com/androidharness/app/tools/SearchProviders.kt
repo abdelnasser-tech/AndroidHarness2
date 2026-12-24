@@ -18,6 +18,13 @@ object SearchProviders {
         val strength: String,
         /** Used when the user has saved no key of their own; null means a key is required. */
         val sharedKey: String? = null,
+        /**
+         * Verified keyless mode that can serve this provider's own search-trio
+         * slot without a saved key while the public engines are on (Tavily,
+         * docs.tavily.com/documentation/keyless). LangSearch has none: every
+         * path needs a bearer key, so it stays keyed-only.
+         */
+        val keylessFallback: Boolean = false,
     )
 
     const val KEYLESS = "keyless"
@@ -33,7 +40,8 @@ object SearchProviders {
         Info("brave", "Brave Search", Kind.ENGINE, "https://brave.com/search/api/",
             "independent web index; solid general results, news and recency filters"),
         Info("tavily", "Tavily", Kind.AI, "https://app.tavily.com/home",
-            "agent-oriented results with clean page text; good for research and reading sources"),
+            "agent-oriented results with clean page text; good for research and reading sources",
+            keylessFallback = true),
         Info("serper", "Serper", Kind.ENGINE, "https://serper.dev/api-keys",
             "Google results; best for exact names, products, local and very popular queries"),
         Info("linkup", "Linkup", Kind.AI, "https://app.linkup.so/api-keys",
@@ -71,7 +79,12 @@ object SearchProviders {
  * Everything web_search may use on one call: the API providers that are on and
  * ready, in the order "auto" tries them, and whether the public engines are on.
  */
-data class SearchSetup(val apis: List<SearchApiConfig> = emptyList(), val keyless: Boolean = true) {
+data class SearchSetup(
+    val apis: List<SearchApiConfig> = emptyList(),
+    val keyless: Boolean = true,
+    /** Providers the user turned off, so a keyless fallback never overrides an explicit off. */
+    val disabled: Set<String> = emptySet(),
+) {
     fun config(provider: String): SearchApiConfig? = apis.firstOrNull { it.provider == provider }
 
     /** Ids the agent may name, in try order. */

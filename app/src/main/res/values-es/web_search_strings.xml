@@ -16,6 +16,7 @@
     <string name="ws_switch_description">"Usar %1$s para la búsqueda web"</string>
     <string name="ws_panel_keyless">"Nada que configurar. Se prueban DuckDuckGo, Bing, Brave y Google juntos."</string>
     <string name="ws_panel_shared_key">"Ya funciona con la clave compartida, que está muy solicitada. Tu propia clave gratuita evita sus límites de velocidad."</string>
+    <string name="ws_panel_keyless_fallback">"Ya funciona sin clave: %1$s responde con su alternativa gratuita sin clave (con límite de velocidad), incluido su espacio en el trío de búsqueda. Añade una clave para límites más altos y profundidad completa."</string>
     <string name="ws_panel_no_key">"Añade una clave y el agente podrá empezar a usar %1$s."</string>
     <string name="ws_panel_off">"Desactivado. El agente no usará %1$s hasta que lo vuelvas a activar."</string>
     <plurals name="ws_summary_keys">
@@ -54,8 +55,10 @@
     <string name="ws_desc_jina">"Busca y lee páginas en una sola llamada. 10 M de tokens gratis por clave nueva."</string>
     <string name="ws_desc_firecrawl">"Búsqueda de la plataforma de scraping Firecrawl. Crédito inicial gratis."</string>
     <string name="ws_trio_label">"Trío de búsqueda"</string>
-    <string name="ws_trio_ready">"Listo"</string>
+    <string name="ws_trio_ready">"Listo · clave"</string>
+    <string name="ws_trio_ready_keyless">"Listo · sin clave"</string>
     <string name="ws_trio_complete">"Los tres están listos. Una búsqueda completa pide 10 resultados a cada uno, reintenta un proveedor fallido en otro y declara cualquier carencia."</string>
+    <string name="ws_trio_complete_keyless">"Los tres espacios pueden atenderse. %1$s funciona con su alternativa gratuita sin clave (con límite de velocidad; una clave guardada la reemplaza). Una búsqueda completa pide 10 resultados a cada uno, reintenta un proveedor fallido en otro y declara cualquier carencia."</string>
     <string name="ws_trio_incomplete">"Aún falta: %1$s. Hasta que el trío esté completo, ese hueco se reintenta en otro proveedor y la carencia se declara en el resultado."</string>
     <string name="ws_trio_get_langsearch">"Obtener una clave gratuita de LangSearch"</string>
     <string name="ws_trio_add_langsearch">"Añadir clave de LangSearch"</string>

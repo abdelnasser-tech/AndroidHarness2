@@ -37,7 +37,11 @@ class SearchSetupResolver(
         val apis = com.androidharness.app.tools.SearchProviders.apis.filter { it.id !in disabled }.mapNotNull { info ->
             apiConfigFor(info.id, rotate).takeIf { it.keys.isNotEmpty() || info.sharedKey != null }
         }
-        return com.androidharness.app.tools.SearchSetup(apis, keyless = com.androidharness.app.tools.SearchProviders.KEYLESS !in disabled)
+        return com.androidharness.app.tools.SearchSetup(
+            apis,
+            keyless = com.androidharness.app.tools.SearchProviders.KEYLESS !in disabled,
+            disabled = disabled,
+        )
     }
 
     /**

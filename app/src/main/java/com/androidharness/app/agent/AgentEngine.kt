@@ -1851,7 +1851,7 @@ class AgentEngine(
             "identity" to (modelIdentity(config, options.modelCatalogs) +
                 "\n" + com.androidharness.app.llm.ModelCapabilities.of(config, options.modelCatalogs).promptLine() + "\n" +
                 (if (!settings.subagentsEnabled) "\nSubagents are turned off by the user: task and subagent tools cannot run. Explore and do the work yourself, and do not offer to delegate.\n" else "") +
-                (if (settings.autoContinueQuestions) "\nQuestions auto-continue: if nobody answers ask_user within 5 minutes the app continues with the recommended option.\n" else "") +
+                (if (settings.autoContinueQuestions) "\n${QuestionAutoContinue.PROMPT_LINE}\n" else "") +
                 searchConfiguration?.let { "\n## Current web research configuration\n$it\n" }.orEmpty()),
         )
         turnImages.update(working)

@@ -41,12 +41,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -126,7 +129,47 @@ internal fun accessLabel(access: LiveModeAccess): Int = when (access) {
 private fun LiveConversation(ui: LiveUi, modifier: Modifier) {
     val list = rememberLazyListState()
     val count = ui.exchanges.size + if (ui.asking != null) 1 else 0
-    LaunchedEffect(count, ui.streaming.length / 80) { if (count > 0) list.animateScrollToItem(count - 1) }
+    val followNearPx = with(LocalDensity.current) { 96.dp.roundToPx() }
+    var landedOnLatest by remember { mutableStateOf(false) }
+    var previousSnapshot by remember { mutableStateOf<ChatFollowSnapshot?>(null) }
+    var wasNearBottom by remember { mutableStateOf(false) }
+    // Open on the latest exchange, then follow only from near the bottom:
+    // streaming updates must not yank a reader who scrolled up. Returning
+    // near the bottom resumes following on the next update.
+    LaunchedEffect(count, ui.streaming.length / 80) {
+        if (count <= 0 || list.isScrollInProgress) return@LaunchedEffect
+        val info = list.layoutInfo
+        val last = info.visibleItemsInfo.lastOrNull()
+        val snapshot = ChatFollowSnapshot(
+            totalItems = info.totalItemsCount,
+            firstVisibleIndex = list.firstVisibleItemIndex,
+            firstVisibleScrollOffset = list.firstVisibleItemScrollOffset,
+            lastVisibleIndex = last?.index ?: -1,
+            lastVisibleOffset = last?.offset ?: 0,
+            lastVisibleSize = last?.size ?: 0,
+            afterContentPadding = info.afterContentPadding,
+            tail = 0,
+            viewportEndOffset = info.viewportEndOffset,
+            viewportHeight = info.viewportSize.height,
+            scrollInProgress = list.isScrollInProgress,
+        )
+        val decision = ChatFollowPin.decision(
+            pinned = true,
+            userAway = false,
+            current = snapshot,
+            previous = previousSnapshot,
+            wasNearBottom = wasNearBottom,
+            nearThresholdPx = followNearPx,
+            explicitJump = !landedOnLatest,
+        )
+        previousSnapshot = snapshot
+        wasNearBottom = decision == ChatFollowDecision.FOLLOW ||
+            snapshot.isNearBottom(followNearPx)
+        if (decision == ChatFollowDecision.FOLLOW) {
+            landedOnLatest = true
+            list.animateScrollToItem(count - 1)
+        }
+    }
     if (count == 0) {
         Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Text(stringResource(R.string.live_empty_hint), style = MaterialTheme.typography.bodyLarge,

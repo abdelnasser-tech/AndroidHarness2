@@ -16,6 +16,7 @@
     <string name="ws_switch_description">"استفاده از %1$s برای جستجوی وب"</string>
     <string name="ws_panel_keyless">"چیزی برای تنظیم نیست. DuckDuckGo، Bing، Brave و Google با هم امتحان می‌شوند."</string>
     <string name="ws_panel_shared_key">"اکنون با کلید مشترک پرمشغله کار می‌کند. کلید رایگان خودتان از محدودیت نرخ جلوگیری می‌کند."</string>
+    <string name="ws_panel_keyless_fallback">"اکنون بدون کلید کار می‌کند: %1$s از راه جایگزین رایگان بدون کلیدش پاسخ می‌دهد (محدودیت نرخ دارد)، از جمله جایگاهش در سه‌گانهٔ جستجو. برای سقف بالاتر و عمق کامل، کلید اضافه کنید."</string>
     <string name="ws_panel_no_key">"کلید اضافه کنید تا عامل بتواند از %1$s استفاده کند."</string>
     <string name="ws_panel_off">"خاموش است. عامل تا وقتی دوباره روشن نکنید از %1$s استفاده نمی‌کند."</string>
     <plurals name="ws_summary_keys">
@@ -54,8 +55,10 @@
     <string name="ws_desc_jina">"در یک فراخوان جستجو می‌کند و صفحه‌ها را می‌خواند. 10 میلیون توکن رایگان برای هر کلید جدید."</string>
     <string name="ws_desc_firecrawl">"جستجو از پلتفرم استخراج Firecrawl. اعتبار شروع رایگان."</string>
     <string name="ws_trio_label">"سه‌گانهٔ جستجو"</string>
-    <string name="ws_trio_ready">"آماده"</string>
+    <string name="ws_trio_ready">"آماده · کلید"</string>
+    <string name="ws_trio_ready_keyless">"آماده · بدون کلید"</string>
     <string name="ws_trio_complete">"هر سه آماده‌اند. جستجوی کامل از هر کدام 10 نتیجه می‌خواهد، ارائه‌دهندهٔ ناموفق را نزد دیگری دوباره تلاش می‌کند و هر کمبودی را اعلام می‌کند."</string>
+    <string name="ws_trio_complete_keyless">"هر سه جایگاه قابل ارائه‌اند. %1$s با جایگزین رایگان بدون کلیدش کار می‌کند (محدودیت نرخ دارد؛ کلید ذخیره‌شده جای آن را می‌گیرد). جستجوی کامل از هر کدام 10 نتیجه می‌خواهد، ارائه‌دهندهٔ ناموفق را نزد دیگری دوباره تلاش می‌کند و هر کمبودی را اعلام می‌کند."</string>
     <string name="ws_trio_incomplete">"هنوز کم است: %1$s. تا وقتی سه‌گانه کامل نشود، آن جایگاه نزد ارائه‌دهندهٔ دیگری دوباره تلاش می‌شود و کمبود در نتیجه اعلام می‌شود."</string>
     <string name="ws_trio_get_langsearch">"دریافت کلید رایگان LangSearch"</string>
     <string name="ws_trio_add_langsearch">"افزودن کلید LangSearch"</string>

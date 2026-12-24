@@ -20,6 +20,7 @@
     <string name="ws_switch_description">"استخدام %1$s للبحث في الويب"</string>
     <string name="ws_panel_keyless">"لا شيء لإعداده. تُجرَّب DuckDuckGo وBing وBrave وGoogle معًا."</string>
     <string name="ws_panel_shared_key">"يعمل الآن بالمفتاح المشترك المزدحم. مفتاحك المجاني الخاص يتجنب حدود معدل الاستخدام."</string>
+    <string name="ws_panel_keyless_fallback">"يعمل الآن بلا مفتاح: يجيب %1$s عبر بديله المجاني بلا مفتاح (محدود المعدل)، بما في ذلك موضعه في ثلاثي البحث. أضف مفتاحًا لحدود أعلى وعمق كامل."</string>
     <string name="ws_panel_no_key">"أضف مفتاحًا ليتمكن الوكيل من استخدام %1$s."</string>
     <string name="ws_panel_off">"متوقف. لن يستخدم الوكيل %1$s حتى تعيد تشغيله."</string>
     <plurals name="ws_summary_keys">
@@ -70,8 +71,10 @@
     <string name="ws_desc_jina">"يبحث ويقرأ الصفحات في استدعاء واحد. 10 ملايين رمز مجاني لكل مفتاح جديد."</string>
     <string name="ws_desc_firecrawl">"بحث من منصة الاستخراج Firecrawl. رصيد بداية مجاني."</string>
     <string name="ws_trio_label">"ثلاثي البحث"</string>
-    <string name="ws_trio_ready">"جاهز"</string>
+    <string name="ws_trio_ready">"جاهز · مفتاح"</string>
+    <string name="ws_trio_ready_keyless">"جاهز · بلا مفتاح"</string>
     <string name="ws_trio_complete">"الثلاثة جاهزون. البحث الكامل يطلب من كل واحد 10 نتائج، ويعيد المحاولة عند فشل مزوّد لدى آخر، ويُعلن أي نقص."</string>
+    <string name="ws_trio_complete_keyless">"يمكن خدمة المواضع الثلاثة كلها. يعمل %1$s عبر بديله المجاني بلا مفتاح (محدود المعدل؛ ويحلّ مفتاح محفوظ محلّه). البحث الكامل يطلب من كل واحد 10 نتائج، ويعيد المحاولة عند فشل مزوّد لدى آخر، ويُعلن أي نقص."</string>
     <string name="ws_trio_incomplete">"ما زال مفقودًا: %1$s. حتى يكتمل الثلاثي، تُعاد محاولة ذلك الموضع لدى مزوّد آخر ويُعلن النقص في النتيجة."</string>
     <string name="ws_trio_get_langsearch">"احصل على مفتاح LangSearch مجاني"</string>
     <string name="ws_trio_add_langsearch">"أضف مفتاح LangSearch"</string>

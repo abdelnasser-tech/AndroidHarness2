@@ -16,6 +16,7 @@
     <string name="ws_switch_description">"වෙබ් සෙවුම සඳහා %1$s භාවිත කරන්න"</string>
     <string name="ws_panel_keyless">"සැකසීමට කිසිවක් නැත. DuckDuckGo, Bing, Brave සහ Google එකට උත්සාහ කෙරේ."</string>
     <string name="ws_panel_shared_key">"කාර්යබහුල හවුල් යතුර සමඟ දැන් ක්‍රියා කරයි. ඔබේම නොමිලේ යතුරක් වේග සීමා මග හරියි."</string>
+    <string name="ws_panel_keyless_fallback">"දැන් යතුරක් නැතිව වැඩ කරයි: %1$s එහි නොමිලේ යතුරක් නැති උපස්ථය හරහා පිළිතුරු දෙයි (අනුපාත සීමා සහිතයි), සෙවුම් ත්‍රිත්වයේ එහි ස්ලොට් එකද ඇතුළුව. ඉහළ සීමා සහ සම්පූර්ණ ගැඹුර සඳහා යතුරක් එක් කරන්න."</string>
     <string name="ws_panel_no_key">"යතුරක් එක් කරන්න, එවිට නියෝජිතයාට %1$s භාවිත කළ හැක."</string>
     <string name="ws_panel_off">"ක්‍රියා විරහිතයි. ඔබ නැවත සක්‍රීය කරන තුරු නියෝජිතයා %1$s භාවිත නොකරයි."</string>
     <plurals name="ws_summary_keys">
@@ -54,8 +55,10 @@
     <string name="ws_desc_jina">"එක් ඇමතුමකින් සොයයි සහ පිටු කියවයි. සෑම නව යතුරකටම නොමිලේ ටෝකන් මිලියන 10."</string>
     <string name="ws_desc_firecrawl">"Firecrawl ස්ක්‍රැපින් වේදිකාවෙන් සෙවුම. නොමිලේ ආරම්භක ක්‍රෙඩිට්."</string>
     <string name="ws_trio_label">"සෙවුම් ත්‍රිත්වය"</string>
-    <string name="ws_trio_ready">"සූදානම්"</string>
+    <string name="ws_trio_ready">"සූදානම් · යතුර"</string>
+    <string name="ws_trio_ready_keyless">"සූදානම් · යතුරක් නැතිව"</string>
     <string name="ws_trio_complete">"තුනම සූදානම්. සම්පූර්ණ සෙවුමක් එකිනෙකාගෙන් ප්‍රතිඵල 10ක් ඉල්ලයි, අසාර්ථක සැපයුම්කරුවෙකු වෙනත් එකක නැවත උත්සාහ කරයි, ඕනෑම අඩුවක් හෙළි කරයි."</string>
+    <string name="ws_trio_complete_keyless">"ස්ලොට් තුනම සේවය කළ හැක. %1$s එහි නොමිලේ යතුරක් නැති උපස්ථයෙන් ධාවනය වේ (අනුපාත සීමා සහිතයි; සුරකින ලද යතුරක් එය ප්‍රතිස්ථාපනය කරයි). සම්පූර්ණ සෙවුමක් එකිනෙකාගෙන් ප්‍රතිඵල 10ක් ඉල්ලයි, අසාර්ථක සැපයුම්කරුවෙකු වෙනත් එකක නැවත උත්සාහ කරයි, ඕනෑම අඩුවක් හෙළි කරයි."</string>
     <string name="ws_trio_incomplete">"තවම අඩුයි: %1$s. ත්‍රිත්වය සම්පූර්ණ වන තුරු, එම තැන වෙනත් සැපයුම්කරුවෙකු මත නැවත උත්සාහ කර අඩුව ප්‍රතිඵලයේ හෙළි කරයි."</string>
     <string name="ws_trio_get_langsearch">"නොමිලේ LangSearch යතුරක් ලබාගන්න"</string>
     <string name="ws_trio_add_langsearch">"LangSearch යතුර එක් කරන්න"</string>

@@ -173,6 +173,10 @@ internal data class RuleOutcome(val slots: List<RuleSlotResult>) {
     fun disclosure(): String {
         val parts = slots.map { slot ->
             when {
+                // Own provider, but keyless (Tavily fallback): name the mode,
+                // so a keyless-served slot never reads as keyed.
+                slot.fulfilled && !slot.substituted && slot.servedBy?.contains("(keyless)") == true ->
+                    "${slot.servedBy} ${slot.results.size}"
                 slot.fulfilled && !slot.substituted -> "${slot.label} ${slot.results.size}"
                 slot.fulfilled -> "${slot.failures.joinToString("; ")}; retried on ${slot.servedBy}, ${slot.results.size} results"
                 else -> "${slot.failures.joinToString("; ")}; no results for the ${slot.label} slot"
@@ -205,14 +209,19 @@ internal suspend fun runSearchRetryRule(
             val query = formulations.queryFor(id)
             val failures = ArrayList<String>()
             val own = primary[id]
-            if (own == null) failures += if (id == "langsearch") {
-                // Verified 2026-12-24 against LangSearch docs/pricing: every
-                // path (REST, MCP, Skill) needs a bearer key; there is no
-                // keyless path. The key is free, no card, daily allowance.
-                "$label is not configured (no saved key or turned off; no keyless path — " +
-                    "a free LangSearch key, no card required, completes the trio)"
-            } else {
-                "$label is not configured (no saved key or turned off)"
+            if (own == null) failures += when (id) {
+                "langsearch" -> {
+                    // Verified 2026-12-24 against LangSearch docs/pricing: every
+                    // path (REST, MCP, Skill) needs a bearer key; there is no
+                    // keyless path. The key is free, no card, daily allowance.
+                    "$label is not configured (no saved key or turned off; no keyless path — " +
+                        "a free LangSearch key, no card required, completes the trio)"
+                }
+                // Reaching here means the keyless fallback could not serve the
+                // slot either: Tavily or the public engines are turned off.
+                "tavily" -> "$label is not configured (no saved key, and its keyless fallback " +
+                    "is unavailable because Tavily or the public engines are turned off)"
+                else -> "$label is not configured (no saved key or turned off)"
             }
             val retries = if (own == null) otherProviders + ruleProviders
             else ruleProviders + otherProviders

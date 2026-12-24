@@ -42,7 +42,18 @@ internal data class StatsBundle(
     val hitRate: Double? get() = if (reportedInput > 0) cached.toDouble() / reportedInput else null
 }
 
-internal data class StatsSnapshot(val bundle: StatsBundle = StatsBundle(), val byModel: List<ModelUsagePojo> = emptyList())
+internal data class StatsSnapshot(
+    val bundle: StatsBundle = StatsBundle(),
+    val byModel: List<ModelUsagePojo> = emptyList(),
+    /**
+     * Lifetime session-total tokens no dated usage row accounts for.
+     * They carry no stored model/provider, so they stay out of
+     * [byModel] and out of every cost subtotal as an explicitly
+     * unknown legacy share, never attributed to the current model.
+     * Zero outside Lifetime, where totals are the dated rows.
+     */
+    val legacyUnattributedTokens: Long = 0,
+)
 
 /** The hero, breakdown and cache metrics share one dated request snapshot. */
 internal fun statsSnapshot(rows: List<StatsUsagePojo>, lifetimeSessions: List<SessionEntity>? = null): StatsSnapshot {
@@ -87,5 +98,17 @@ internal fun statsSnapshot(rows: List<StatsUsagePojo>, lifetimeSessions: List<Se
             longContextCacheWriteTokens = modelRows.sumOf { it.longContextCacheWriteTokens },
             providerId = identity[1], providerKey = identity[2])
     }.sortedByDescending { it.totalTokens }
-    return StatsSnapshot(bundle, models)
+    // Per-session remainder, clamped per session so one session whose
+    // dated rows exceed its totals (imported/repaired data) cannot
+    // cancel another session's genuinely unattributed legacy tokens.
+    val legacyUnattributed = if (lifetimeSessions == null) 0L else {
+        val datedBySession = rows.groupBy { it.sessionId }
+        lifetimeSessions.sumOf { session ->
+            val dated = datedBySession[session.id].orEmpty()
+            com.androidharness.app.llm.ModelPrices.unattributedRemainderTokens(
+                session.totalInputTokens, session.totalOutputTokens,
+                dated.sumOf { it.inputTokens }, dated.sumOf { it.outputTokens })
+        }
+    }
+    return StatsSnapshot(bundle, models, legacyUnattributed)
 }

@@ -16,6 +16,7 @@
     <string name="ws_switch_description">Use %1$s for web search</string>
     <string name="ws_panel_keyless">Nothing to set up. DuckDuckGo, Bing, Brave and Google are tried together.</string>
     <string name="ws_panel_shared_key">Works now with the busy shared key. Your own free key avoids its rate limits.</string>
+    <string name="ws_panel_keyless_fallback">Works now without a key: %1$s answers through its free keyless fallback (rate-limited), including its search-trio slot. Add a key for higher limits and full depth.</string>
     <string name="ws_panel_no_key">Add a key and the agent can start using %1$s.</string>
     <string name="ws_panel_off">Turned off. The agent won\'t use %1$s until you turn it back on.</string>
     <plurals name="ws_summary_keys">
@@ -54,8 +55,10 @@
     <string name="ws_desc_jina">Searches and reads pages in one call. 10M free tokens per new key.</string>
     <string name="ws_desc_firecrawl">Search from the Firecrawl scraping platform. Free starter credits.</string>
     <string name="ws_trio_label">Search trio</string>
-    <string name="ws_trio_ready">Ready</string>
+    <string name="ws_trio_ready">Ready · key</string>
+    <string name="ws_trio_ready_keyless">Ready · keyless</string>
     <string name="ws_trio_complete">All three are ready. A full search asks each one for 10 results, retries a failed provider on another, and discloses any shortfall.</string>
+    <string name="ws_trio_complete_keyless">All three slots can be served. %1$s runs on its free keyless fallback (rate-limited; a saved key replaces it). A full search asks each one for 10 results, retries a failed provider on another, and discloses any shortfall.</string>
     <string name="ws_trio_incomplete">Still missing: %1$s. Until the trio is complete, that slot is retried on another provider and the shortfall is disclosed in the result.</string>
     <string name="ws_trio_get_langsearch">Get a free LangSearch key</string>
     <string name="ws_trio_add_langsearch">Add LangSearch key</string>

@@ -1047,6 +1047,133 @@ class CacheKeepaliveTest {
     }
 
     @Test
+    fun `overnight extension tranche buys bounded extra coverage at short spacing`() {
+        // 872,609-token device fixture. Cached ping 0.001745,
+        // cold-miss extra 0.059337 (ratio 34). Base budget 50
+        // percent buys 16 pings; at evidence-capped 45m spacing
+        // (first ping at the proven 45m) the last lands at 720m
+        // and the warm window ends at 765m, before the 848m
+        // overnight return. The gated extension to 60 percent
+        // buys 20 pings, last at 900m, window to 945m: the 848m
+        // return falls 38m after the 810m ping. Incremental
+        // spend is 4 pings, about 11.8 percent of one cold-miss
+        // saving, and total spend stays under 60 percent of it.
+        val economics = CacheKeepalivePolicy.economics(
+            "muse-ember-1.1", 872_609, finalTurnBoundTokens = 0)!!
+        val pingCost = economics.cachedPingCostUsd + economics.maxOutputCostUsd
+        assertEquals(720, CacheKeepalivePolicy.fixedSpacingCoverageMinutes(45, 45, 16))
+        assertEquals(900, CacheKeepalivePolicy.fixedSpacingCoverageMinutes(45, 45, 20))
+        assertEquals(480, CacheKeepalivePolicy.fixedSpacingCoverageMinutes(30, 30, 16))
+        assertEquals(600, CacheKeepalivePolicy.fixedSpacingCoverageMinutes(30, 30, 20))
+        assertEquals(960, CacheKeepalivePolicy.fixedSpacingCoverageMinutes(60, 60, 16))
+        // Why short spacing is not bought all the way overnight:
+        // covering 848m at 30m needs 28 pings (82 percent of the
+        // saving), at 25m 33 pings (97 percent). The tranche is
+        // bounded instead of chasing certainty at a loss.
+        assertEquals(840, CacheKeepalivePolicy.fixedSpacingCoverageMinutes(30, 30, 28))
+        assertTrue(28 * pingCost > economics.coldMissExtraUsd * 0.80)
+        assertTrue(33 * pingCost > economics.coldMissExtraUsd * 0.95)
+        // Gates: idle, spacing, and full-hit streak must all hold;
+        // unknown spacing (legacy record) never unlocks.
+        assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(419, 45, 16), 0.0)
+        assertEquals(0.60, CacheKeepalivePolicy.budgetFraction(420, 45, 8), 0.0)
+        assertEquals(0.60, CacheKeepalivePolicy.budgetFraction(720, 30, 16), 0.0)
+        assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(960, 60, 16), 0.0)
+        assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(720, 0, 16), 0.0)
+        assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(720, 45, 7), 0.0)
+        assertEquals(
+            economics.coldMissExtraUsd * 0.60,
+            CacheKeepalivePolicy.maxTotalCostUsd(economics, 720, 45, 16), 1e-12)
+        // Absolute cap still binds: at 2M tokens the 5 cent cap
+        // is below even the base fraction, so no extension.
+        val huge = CacheKeepalivePolicy.economics(
+            "muse-ember-1.1", 2_000_000, finalTurnBoundTokens = 0)!!
+        assertEquals(CacheKeepalivePolicy.MAX_TOTAL_COST_USD,
+            CacheKeepalivePolicy.maxTotalCostUsd(huge, 720, 45, 16), 0.0)
+        // Simulate all-full-hit idle periods; the budget for the
+        // next ping is evaluated at the post-ping decision point
+        // (idle = last ping time, streak = pings so far), which
+        // is stricter than the pre-ping recheck.
+        for ((spacing, expectedPings, expectedLast) in listOf(
+            Triple(45, 20, 900), Triple(30, 20, 600))) {
+            var spent = 0.0
+            var lastCost = 0.0
+            var pings = 0
+            var lastPingAt = 0
+            while (CacheKeepalivePolicy.shouldContinue(
+                    pings, 24, 0L,
+                    CacheKeepalivePolicy.fixedSpacingCoverageMinutes(
+                        spacing, spacing, pings + 1) * 60_000L,
+                    spent,
+                    CacheKeepalivePolicy.nextPingReserveUsd(economics, lastCost),
+                    CacheKeepalivePolicy.maxTotalCostUsd(
+                        economics, lastPingAt, spacing, pings))) {
+                lastCost = pingCost
+                spent += lastCost
+                pings++
+                lastPingAt = CacheKeepalivePolicy
+                    .fixedSpacingCoverageMinutes(spacing, spacing, pings)
+            }
+            assertEquals("$spacing spacing pings", expectedPings, pings)
+            assertEquals(expectedLast, lastPingAt)
+            assertTrue(spent < economics.coldMissExtraUsd * 0.60)
+            assertTrue(spent < economics.coldMissExtraUsd)
+            // Incremental over the 16-ping base is bounded well
+            // under one cold miss.
+            assertTrue(spent - 16 * pingCost <
+                economics.coldMissExtraUsd * 0.12)
+        }
+        // A partial hit resets the streak, so the extension
+        // cannot unlock on trimming evidence; an eviction still
+        // stops the period (threshold unchanged).
+        assertEquals(0, CacheKeepalivePolicy.nextFullHitStreak(16, 97_000, 100_000))
+        assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(720, 45, 0), 0.0)
+        assertEquals(95.0, CacheKeepalivePolicy.EVICTION_STOP_HIT_PERCENT, 0.0)
+        // First ping waits any proven gap from 30m up, not only
+        // 45m: pinging inside a proven gap is dominated spend.
+        val now = 1_000_000L
+        assertEquals(30, CacheKeepalivePolicy.adaptiveFirstIntervalMinutes(
+            25, CacheKeepalivePolicy.Evidence(
+                provenSurvivalMinutes = 30, evictionCeilingMinutes = 45,
+                updatedAt = now), now))
+        assertEquals(37, CacheKeepalivePolicy.adaptiveFirstIntervalMinutes(
+            25, CacheKeepalivePolicy.Evidence(
+                provenSurvivalMinutes = 37, evictionCeilingMinutes = 50,
+                updatedAt = now), now))
+        assertEquals(25, CacheKeepalivePolicy.adaptiveFirstIntervalMinutes(
+            25, CacheKeepalivePolicy.Evidence(
+                provenSurvivalMinutes = 30, evictionCeilingMinutes = 30,
+                updatedAt = now), now))
+        // Re-arm inside the extension: a transient global-cap
+        // stop at 12h idle, 16 pings, spend past the base budget
+        // but inside the extended one re-arms only with the
+        // full-hit streak; a 403 user_blocked stop never does,
+        // extension state notwithstanding.
+        val hour = 3_600_000L
+        val rearmNow = 100 * hour
+        val stopped = KeepaliveRecord(
+            sessionId = "chat", state = "stopped",
+            model = "muse-ember-1.1", exactOptions = true,
+            systemHash = "system", contextTokens = 872_609,
+            lastMainAt = rearmNow - 12 * hour,
+            startedAt = rearmNow - 12 * hour,
+            pingsSent = 16, totalCostUsd = 0.032,
+            consecutiveFullHits = 16, currentIntervalMinutes = 45,
+            detail = "global keepalive cost cap reached",
+        )
+        assertTrue(keepaliveShouldRearmTransient(
+            stopped, rearmNow, enabled = true, retentionOn = true, maxPings = 24))
+        assertFalse(keepaliveShouldRearmTransient(
+            stopped.copy(consecutiveFullHits = 7),
+            rearmNow, enabled = true, retentionOn = true, maxPings = 24))
+        assertFalse(keepaliveShouldRearmTransient(
+            stopped.copy(detail = "ping failed, not retried: HTTP 403 user_blocked"),
+            rearmNow, enabled = true, retentionOn = true, maxPings = 24))
+        assertFalse(keepaliveTransientStop(
+            "ping failed, not retried: HTTP 403 user_blocked"))
+    }
+
+    @Test
     fun `retention evidence proves gaps and caps after eviction`() {
         val now = 1_000_000L
         var evidence = CacheKeepalivePolicy.Evidence()
@@ -1218,6 +1345,11 @@ class CacheKeepaliveTest {
             now, enabled = true, retentionOn = true, maxPings = 24))
         assertFalse(keepaliveShouldRearmTransient(
             stopped.copy(systemHash = null),
+            now, enabled = true, retentionOn = true, maxPings = 24))
+        // 11h idle is inside the 30h duration cap (overnight
+        // re-arm); past 30h the stop is terminal.
+        assertTrue(keepaliveShouldRearmTransient(
+            stopped.copy(startedAt = now - 11 * hour),
             now, enabled = true, retentionOn = true, maxPings = 24))
         assertFalse(keepaliveShouldRearmTransient(
             stopped.copy(startedAt = now - 31 * hour),

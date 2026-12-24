@@ -15,6 +15,7 @@
     <string name="ws_switch_description">"%1$s をウェブ検索に使う"</string>
     <string name="ws_panel_keyless">"設定は不要です。DuckDuckGo、Bing、Brave、Google をまとめて試します。"</string>
     <string name="ws_panel_shared_key">"混雑している共有キーですぐに使えます。自分の無料キーならレート制限を避けられます。"</string>
+    <string name="ws_panel_keyless_fallback">"今すぐキーなしで動作します：%1$s は無料のキーレス代替で応答します（レート制限あり）。検索トリオのスロットも含まれます。より高い上限と完全な深度にはキーを追加してください。"</string>
     <string name="ws_panel_no_key">"キーを追加すると、エージェントが %1$s を使えるようになります。"</string>
     <string name="ws_panel_off">"オフです。オンに戻すまで、エージェントは %1$s を使いません。"</string>
     <plurals name="ws_summary_keys">
@@ -50,8 +51,10 @@
     <string name="ws_desc_jina">"1回の呼び出しで検索とページ読み取りを行います。新しいキーごとに1,000万トークン無料。"</string>
     <string name="ws_desc_firecrawl">"Firecrawl スクレイピングプラットフォームの検索。無料のスタータークレジット付き。"</string>
     <string name="ws_trio_label">"検索トリオ"</string>
-    <string name="ws_trio_ready">"準備完了"</string>
+    <string name="ws_trio_ready">"準備完了 · キー"</string>
+    <string name="ws_trio_ready_keyless">"準備完了 · キーなし"</string>
     <string name="ws_trio_complete">"3つすべて準備完了です。完全な検索では各社に10件の結果を求め、失敗したプロバイダーは他社で再試行し、不足があれば明示します。"</string>
+    <string name="ws_trio_complete_keyless">"3つのスロットすべてに対応できます。%1$s は無料のキーレス代替で動作します（レート制限あり。保存したキーがあればそちらに置き換わります）。完全な検索では各社に10件の結果を求め、失敗したプロバイダーは他社で再試行し、不足があれば明示します。"</string>
     <string name="ws_trio_incomplete">"まだ不足しています：%1$s。トリオが揃うまで、その枠は他のプロバイダーで再試行され、不足は結果に明示されます。"</string>
     <string name="ws_trio_get_langsearch">"無料のLangSearchキーを取得"</string>
     <string name="ws_trio_add_langsearch">"LangSearchキーを追加"</string>

@@ -236,4 +236,188 @@ class CopyTextTest {
         assertTrue(plain.contains("disk full"))
         assertTrue(plain.length < 3_000)
     }
+
+    // 2026-12-24 14:00:00 UTC; offsets below are seconds after it.
+    private fun timedTurn(): Pair<List<ChatMessage>, Map<String, ChatMessage?>> {
+        val base = 1_798_120_800_000L
+        val call = ToolCallData("1", "search", "{\"q\":\"x\"}")
+        val messages = listOf(
+            ChatMessage(Role.USER, text = "Question", createdAt = base),
+            ChatMessage(Role.ASSISTANT, text = "Working", thinking = "Plan",
+                toolCalls = listOf(call), thinkingMs = 12_000, generationMs = 20_000,
+                createdAt = base + 20_000),
+            ChatMessage(Role.TOOL, text = "Found\n[took 45.0s]", toolCallId = "1",
+                toolName = "search", createdAt = base + 65_000),
+            ChatMessage(Role.ASSISTANT, text = "Final answer", thinkingMs = 3_000,
+                generationMs = 8_000, createdAt = base + 133_000),
+        )
+        return messages to mapOf("1" to messages[2])
+    }
+
+    @Test fun wholeTurnShowsTimestampsDurationsAndTurnTotalAllFormats() {
+        val (messages, results) = timedTurn()
+        val utc = java.time.ZoneOffset.UTC
+        val md = CopyText.turn(messages, results, CopyText.Scope.WHOLE_TURN,
+            CopyText.Format.MARKDOWN, zone = utc)
+        assertTrue(md.startsWith(
+            "Turn: 2026-12-24 14:00:00Z → 2026-12-24 14:02:13Z (took 2m 13s)\n\n## User · 2026-12-24 14:00:00Z"))
+        assertTrue(md.contains("## Thoughts · 2026-12-24 14:00:20Z · thought 12s"))
+        assertTrue(md.contains("## Assistant · 2026-12-24 14:00:20Z · model 20s"))
+        assertTrue(md.contains("### Tool call: search · 2026-12-24 14:00:20Z"))
+        assertTrue(md.contains("### Tool result: search · 2026-12-24 14:01:05Z · took 45s"))
+        assertTrue(md.contains("## Assistant · 2026-12-24 14:02:13Z · model 8s"))
+
+        val plain = CopyText.turn(messages, results, CopyText.Scope.WHOLE_TURN,
+            CopyText.Format.PLAIN, zone = utc)
+        assertTrue(plain.startsWith("Turn: 2026-12-24 14:00:00Z → 2026-12-24 14:02:13Z (took 2m 13s)"))
+        assertTrue(plain.contains("User · 2026-12-24 14:00:00Z\nQuestion"))
+        assertTrue(plain.contains("Thoughts · 2026-12-24 14:00:20Z · thought 12s\nPlan"))
+        assertTrue(plain.contains("Tool result: search · 2026-12-24 14:01:05Z · took 45s"))
+
+        val xml = CopyText.turn(messages, results, CopyText.Scope.WHOLE_TURN,
+            CopyText.Format.XML, zone = utc)
+        assertTrue(xml.startsWith("<turn started_at=\"2026-12-24 14:00:00Z\"" +
+            " ended_at=\"2026-12-24 14:02:13Z\" duration_ms=\"133000\">"))
+        assertTrue(xml.contains("<message role=\"user\" timestamp=\"2026-12-24 14:00:00Z\">"))
+        assertTrue(xml.contains("<think timestamp=\"2026-12-24 14:00:20Z\" duration_ms=\"12000\">"))
+        assertTrue(xml.contains(
+            "<tool_result name=\"search\" timestamp=\"2026-12-24 14:01:05Z\" duration_ms=\"45000\">"))
+        // Well-formed even with markup in the payload.
+        val nasty = messages.map { if (it.role == Role.USER) it.copy(text = "a < b & \"c\"") else it }
+        val parsed = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+            .newDocumentBuilder()
+            .parse(CopyText.turn(nasty, results, CopyText.Scope.WHOLE_TURN,
+                CopyText.Format.XML, zone = utc).byteInputStream())
+        assertEquals("turn", parsed.documentElement.tagName)
+        assertEquals("133000", parsed.documentElement.getAttribute("duration_ms"))
+    }
+
+    @Test fun everyScopeCarriesItsTiming() {
+        val (messages, results) = timedTurn()
+        val utc = java.time.ZoneOffset.UTC
+        val header = "Turn: 2026-12-24 14:00:00Z → 2026-12-24 14:02:13Z (took 2m 13s)"
+
+        val all = CopyText.turn(messages, results, CopyText.Scope.ALL_ASSISTANT,
+            CopyText.Format.MARKDOWN, zone = utc)
+        assertTrue(all.startsWith(header))
+        assertTrue(all.contains("## Assistant · 2026-12-24 14:00:20Z · model 20s"))
+        assertTrue(all.contains("## Assistant · 2026-12-24 14:02:13Z · model 8s"))
+        assertTrue(!all.contains("Question")); assertTrue(!all.contains("thought 12s"))
+        assertTrue(!all.contains("took 45s"))
+
+        val activity = CopyText.turn(messages, results, CopyText.Scope.THOUGHTS_ACTIVITY_TOOLS,
+            CopyText.Format.PLAIN, zone = utc)
+        assertTrue(activity.startsWith(header))
+        assertTrue(activity.contains("Thoughts · 2026-12-24 14:00:20Z · thought 12s"))
+        assertTrue(activity.contains("Activity · 2026-12-24 14:00:20Z · model 20s"))
+        assertTrue(activity.contains("Tool result: search · 2026-12-24 14:01:05Z · took 45s"))
+        assertTrue(!activity.contains("Final answer"))
+
+        val pair = CopyText.turn(messages, results, CopyText.Scope.USER_ASSISTANT,
+            CopyText.Format.XML, zone = utc)
+        assertTrue(pair.contains("duration_ms=\"133000\""))
+        assertTrue(pair.contains("<message role=\"user\" timestamp=\"2026-12-24 14:00:00Z\">"))
+        assertTrue(pair.contains(
+            "<message role=\"assistant\" timestamp=\"2026-12-24 14:02:13Z\" duration_ms=\"8000\">"))
+        assertTrue(!pair.contains("<think")); assertTrue(!pair.contains("tool_result"))
+
+        // One message: its own times, but no turn total mislabelling the scope.
+        val one = CopyText.turn(messages, results, CopyText.Scope.MESSAGE,
+            CopyText.Format.MARKDOWN, messages[1], zone = utc)
+        assertTrue(!one.contains("Turn:"))
+        assertTrue(one.contains("## Thoughts · 2026-12-24 14:00:20Z · thought 12s"))
+        assertTrue(one.contains("### Tool result: search · 2026-12-24 14:01:05Z · took 45s"))
+        assertTrue(!one.contains("Final answer"))
+    }
+
+    @Test fun onlyFailsShowsTimingAndStillRedacts() {
+        val base = 1_798_120_800_000L
+        val secret = "sk-abcdefghij1234567890"
+        val call = ToolCallData("1", "shell", "{\"command\":\"curl -H 'key: " + secret + "'\"}")
+        val messages = listOf(
+            ChatMessage(Role.USER, text = "Question", createdAt = base),
+            ChatMessage(Role.ASSISTANT, text = "Working", toolCalls = listOf(call),
+                createdAt = base + 10_000),
+            ChatMessage(Role.TOOL, text = "auth failed for " + secret + "\n[took 3.2s]",
+                toolCallId = "1", toolName = "shell", isError = true,
+                createdAt = base + 13_200),
+        )
+        val results = mapOf("1" to messages[2])
+        val utc = java.time.ZoneOffset.UTC
+        CopyText.Format.entries.forEach { format ->
+            val text = CopyText.turn(messages, results, CopyText.Scope.ONLY_FAILS, format, zone = utc)
+            assertTrue(!text.contains(secret))
+            assertTrue(text.contains("[redacted]"))
+        }
+        val md = CopyText.turn(messages, results, CopyText.Scope.ONLY_FAILS,
+            CopyText.Format.MARKDOWN, zone = utc)
+        assertTrue(md.startsWith(
+            "Turn: 2026-12-24 14:00:00Z → 2026-12-24 14:00:13Z (took 13.2s)"))
+        assertTrue(md.contains("### Failed tool call: shell · 2026-12-24 14:00:10Z"))
+        assertTrue(md.contains("### Tool error: shell · 2026-12-24 14:00:13Z · took 3.2s"))
+        val xml = CopyText.turn(messages, results, CopyText.Scope.ONLY_FAILS,
+            CopyText.Format.XML, zone = utc)
+        assertTrue(xml.startsWith("<turn scope=\"only_fails\" started_at=\"2026-12-24 14:00:00Z\""))
+        assertTrue(xml.contains(
+            "<tool_result name=\"shell\" is_error=\"true\" timestamp=\"2026-12-24 14:00:13Z\" duration_ms=\"3200\">"))
+    }
+
+    @Test fun unknownTimesAreOmittedNeverInvented() {
+        val (messages, results) = failsTurn()
+        CopyText.Format.entries.forEach { format ->
+            val text = CopyText.turn(messages, results, CopyText.Scope.WHOLE_TURN, format,
+                zone = java.time.ZoneOffset.UTC)
+            assertTrue(!text.contains("Turn:"))
+            assertTrue(!text.contains("timestamp="))
+            assertTrue(!text.contains(" · "))
+        }
+        // A single known timestamp shows on its block but is not a turn span.
+        val one = listOf(
+            ChatMessage(Role.USER, text = "Question"),
+            ChatMessage(Role.ASSISTANT, text = "Final", createdAt = 1_798_120_800_000L),
+        )
+        val md = CopyText.turn(one, emptyMap(), CopyText.Scope.WHOLE_TURN,
+            CopyText.Format.MARKDOWN, zone = java.time.ZoneOffset.UTC)
+        assertTrue(!md.contains("Turn:"))
+        assertTrue(md.contains("## User\n\nQuestion"))
+        assertTrue(md.contains("## Assistant · 2026-12-24 14:00:00Z\n\nFinal"))
+    }
+
+    @Test fun toolDurationOnlyFromStoredMeasurement() {
+        val base = 1_798_120_800_000L
+        fun turnWith(resultText: String): String {
+            val call = ToolCallData("1", "search", "{}")
+            val messages = listOf(
+                ChatMessage(Role.USER, text = "Question", createdAt = base),
+                ChatMessage(Role.ASSISTANT, text = "Working", toolCalls = listOf(call),
+                    createdAt = base + 5_000),
+            )
+            val result = ChatMessage(Role.TOOL, text = resultText, toolCallId = "1",
+                createdAt = base + 65_000)
+            return CopyText.turn(messages, mapOf("1" to result), CopyText.Scope.WHOLE_TURN,
+                CopyText.Format.MARKDOWN, zone = java.time.ZoneOffset.UTC)
+        }
+        // The result's stored timestamp can be the turn end.
+        assertTrue(turnWith("Found").startsWith(
+            "Turn: 2026-12-24 14:00:00Z → 2026-12-24 14:01:05Z (took 1m 5s)"))
+        // No recorded measurement: no duration on the header, even though the
+        // timestamps differ — that gap is not claimed as the tool's runtime.
+        assertTrue(turnWith("Found").contains("### Tool result: search · 2026-12-24 14:01:05Z\n"))
+        // A quoted note mid-output is not a measurement.
+        assertTrue(turnWith("see [took 9.9s] here\nmore")
+            .contains("### Tool result: search · 2026-12-24 14:01:05Z\n"))
+        // Image envelope elapsed_ms is.
+        assertTrue(turnWith("{\"image_attached\":true,\"elapsed_ms\":850}")
+            .contains("### Tool result: search · 2026-12-24 14:01:05Z · took 850ms"))
+    }
+
+    @Test fun turnSpanIgnoresOtherTurnsResultsInMap() {
+        val (messages, results) = timedTurn()
+        val polluted = results + ("other" to ChatMessage(Role.TOOL, text = "elsewhere",
+            toolCallId = "other", createdAt = 1_798_120_800_000L + 86_400_000L))
+        val md = CopyText.turn(messages, polluted, CopyText.Scope.WHOLE_TURN,
+            CopyText.Format.MARKDOWN, zone = java.time.ZoneOffset.UTC)
+        assertTrue(md.startsWith(
+            "Turn: 2026-12-24 14:00:00Z → 2026-12-24 14:02:13Z (took 2m 13s)"))
+    }
 }

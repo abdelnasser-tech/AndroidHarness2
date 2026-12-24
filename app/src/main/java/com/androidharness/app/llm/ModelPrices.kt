@@ -195,6 +195,13 @@ object ModelPrices {
      * callers as an unpriced model), never an invented blend.
      * Flat-rate models, unknown models, unreported cache splits,
      * and unpublished cache rates behave exactly as [estimate].
+     *
+     * [model] and [providerKey] must be the attribution stored with
+     * the totals, never the currently selected model/provider: a
+     * session total records no model, so pricing it at whatever is
+     * selected now bills a switched model at the new model's rate.
+     * Callers without stored attribution use
+     * [estimateLegacySessionTotals] with a null model instead.
      */
     fun estimateLegacyAggregate(
         model: String,
@@ -219,6 +226,59 @@ object ModelPrices {
             perRequestInputTokens = input,
             unreportedInputTokens = unreportedInputTokens)
     }
+
+    /**
+     * Cost for legacy session totals (no per-request usage rows)
+     * whose serving model/provider may not be recorded anywhere.
+     * Session totals store token counts only, and the current model
+     * selection is mutable, so it proves nothing about who served
+     * those tokens: with no stored attribution the cost is null
+     * (unknown, disclosed by callers), even when the currently
+     * selected model is free, flat-rate, or tier-provable. The one
+     * provable case without attribution is no tokens at all, which
+     * costs exactly zero under every model. With stored attribution
+     * this delegates to [estimateLegacyAggregate], so tier honesty
+     * and exact list prices (Meta table included) are unchanged.
+     */
+    internal fun estimateLegacySessionTotals(
+        attributedModel: String?,
+        attributedProviderKey: String?,
+        totalInputTokens: Long,
+        outputTokens: Long,
+        cachedTokens: Long = 0,
+        cacheWriteTokens: Long = 0,
+        requests: Long = 0,
+        unreportedInputTokens: Long = 0,
+    ): Double? {
+        if (totalInputTokens <= 0 && outputTokens <= 0 &&
+            cachedTokens <= 0 && cacheWriteTokens <= 0) return 0.0
+        val model = attributedModel?.takeIf { it.isNotBlank() } ?: return null
+        return estimateLegacyAggregate(
+            model, totalInputTokens, outputTokens, cachedTokens,
+            cacheWriteTokens, requests = requests,
+            providerKey = attributedProviderKey,
+            unreportedInputTokens = unreportedInputTokens)
+    }
+
+    /**
+     * Session-total tokens no usage row accounts for: the legacy
+     * remainder when dated rows exist alongside older totals (or a
+     * fork copied full totals but only part of the rows). Those
+     * tokens have no stored model/provider, so surfaces count them
+     * as an unpriced legacy share instead of letting the dated-row
+     * subtotal read as the whole session cost, and never price the
+     * remainder at the currently selected model. Clamped per side:
+     * rows exceeding the totals (imported or repaired data) invent
+     * no negative legacy share.
+     */
+    internal fun unattributedRemainderTokens(
+        totalInputTokens: Long,
+        totalOutputTokens: Long,
+        attributedInputTokens: Long,
+        attributedOutputTokens: Long,
+    ): Long =
+        (totalInputTokens - attributedInputTokens).coerceAtLeast(0) +
+            (totalOutputTokens - attributedOutputTokens).coerceAtLeast(0)
 
     /** DeepSeek bills peak hours at double the off-peak rate. The window is UTC. */
     internal fun deepSeekOffPeak(atMillis: Long): Boolean {

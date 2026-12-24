@@ -6,6 +6,7 @@ import com.androidharness.app.core.ToolCallData
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -175,7 +176,7 @@ class CacheIdentityCoverageTest {
         )
     }
 
-    @Test fun `field order hash covers top level nested and schema order`() {
+    @Test fun `field order hash signs ordering template not request shape`() {
         val meta = ProviderConfig(
             "p", "P", ProviderType.OPENAI_RESPONSES,
             "https://api.meta.ai/v1", "muse-ember-1.1")
@@ -183,33 +184,31 @@ class CacheIdentityCoverageTest {
         val first = PromptCachePolicy.diagnosticHashes(
             meta, options, system, tools(schemaA))
         assertFalse(first.fieldOrderHash.isBlank())
-        // Schema key permutation is deep-sorted on the wire, so the
-        // field-order shape must not move either.
         assertEquals(
-            first.fieldOrderHash,
+            PromptCachePolicy.FIELD_ORDER_HASH_HEX_CHARS,
+            first.fieldOrderHash.length)
+        // Shape is not order: schema permutation or property change,
+        // tools appearing/disappearing, temperature appearing, and
+        // strip 2 dropping key/retention/safety all serialize in the
+        // same field order, so none of them move this hash. Params
+        // and strip identity still name those changes (asserted in
+        // CacheByteStabilityTest).
+        for (hashes in listOf(
             PromptCachePolicy.diagnosticHashes(
-                meta, options, system, tools(schemaPermuted)).fieldOrderHash,
-        )
-        // A field appearing (temperature) or disappearing (strip 2
-        // drops key/retention/safety) is a different order shape.
-        assertNotEquals(
-            first.fieldOrderHash,
+                meta, options, system, tools(schemaPermuted)),
             PromptCachePolicy.diagnosticHashes(
                 meta, options.copy(temperature = null), system,
-                tools(schemaA)).fieldOrderHash,
-        )
-        assertNotEquals(
-            first.fieldOrderHash,
+                tools(schemaA)),
             PromptCachePolicy.diagnosticHashes(
                 meta, options.copy(cacheStrip = 2), system,
-                tools(schemaA)).fieldOrderHash,
-        )
-        // Tools appearing changes the shape; wire type changes it.
-        assertNotEquals(
-            first.fieldOrderHash,
+                tools(schemaA)),
             PromptCachePolicy.diagnosticHashes(
-                meta, options, system, emptyList()).fieldOrderHash,
-        )
+                meta, options, system, emptyList()),
+            PromptCachePolicy.diagnosticHashes(meta, options, "", tools(schemaA)),
+        )) {
+            assertEquals(first.fieldOrderHash, hashes.fieldOrderHash)
+        }
+        // A different wire is a different ordering template.
         val anthropic = ProviderConfig(
             "p", "P", ProviderType.ANTHROPIC,
             "https://api.anthropic.com", "claude-sonnet-4-6")
@@ -218,6 +217,136 @@ class CacheIdentityCoverageTest {
             PromptCachePolicy.diagnosticHashes(
                 anthropic, options, system, tools(schemaA)).fieldOrderHash,
         )
+        // GPT-6 with tools reroutes Chat to Responses inside the
+        // provider, so its diagnostic must sign the Responses
+        // template; without tools it stays on the Chat template.
+        val gpt6Chat = ProviderConfig(
+            "p", "P", ProviderType.OPENAI_COMPAT,
+            "https://api.openai.com/v1", "gpt-6.1-sol")
+        val gpt6Responses = gpt6Chat.copy(type = ProviderType.OPENAI_RESPONSES)
+        assertEquals(
+            PromptCachePolicy.diagnosticHashes(
+                gpt6Responses, options, system, tools(schemaA)).fieldOrderHash,
+            PromptCachePolicy.diagnosticHashes(
+                gpt6Chat, options, system, tools(schemaA)).fieldOrderHash,
+        )
+        assertNotEquals(
+            PromptCachePolicy.diagnosticHashes(
+                gpt6Responses, options, system, emptyList()).fieldOrderHash,
+            PromptCachePolicy.diagnosticHashes(
+                gpt6Chat, options, system, emptyList()).fieldOrderHash,
+        )
+
+        // Template alignment: every real body's top-level keys are a
+        // subsequence of its wire template, across endpoint variants
+        // whose optional fields differ (Meta cache fields, OpenAI
+        // max_completion_tokens, local host without stream_options,
+        // OpenRouter-Claude cache_control, ChatGPT namespace
+        // wrapper, Anthropic metadata, Gemini thinkingConfig). A
+        // builder field the template does not model, or a reorder,
+        // fails here instead of silently diverging.
+        fun assertTemplateOrder(wire: ProviderType, body: JsonObject) {
+            val templateKeys =
+                PromptCachePolicy.fieldOrderTemplate(wire).keys.toList()
+            assertEquals(
+                body.keys.toList(),
+                templateKeys.filter { it in body.keys },
+            )
+        }
+        val high = options.copy(
+            thinking = com.androidharness.app.agent.ThinkingLevel.HIGH)
+        assertTemplateOrder(
+            ProviderType.OPENAI_RESPONSES,
+            OpenAiResponsesProvider(client, json).buildRequestBody(
+                meta, system, messages, tools(schemaA), high))
+        assertTemplateOrder(
+            ProviderType.OPENAI_RESPONSES,
+            com.androidharness.app.chatgpt.ChatGptProvider(
+                { _, _ -> "fixture" }, client).body(
+                ProviderConfig(
+                    "chatgpt:fixture", "ChatGPT",
+                    ProviderType.OPENAI_RESPONSES,
+                    "https://untrusted.invalid/v1", "account-model"),
+                system, messages, tools(schemaA), high))
+        val compat = OpenAiCompatProvider(client, json)
+        for (config in listOf(
+            ProviderConfig(
+                "p", "P", ProviderType.OPENAI_COMPAT,
+                "https://api.meta.ai/v1", "muse-ember-1.1"),
+            ProviderConfig(
+                "p", "P", ProviderType.OPENAI_COMPAT,
+                "https://api.openai.com/v1", "gpt-5.5"),
+            ProviderConfig(
+                "p", "P", ProviderType.OPENAI_COMPAT,
+                "http://127.0.0.1:8080/v1", "qwen3-32b"),
+            ProviderConfig(
+                "p", "P", ProviderType.OPENAI_COMPAT,
+                "https://openrouter.ai/api/v1",
+                "anthropic/claude-sonnet-4.6"),
+            ProviderConfig(
+                "p", "P", ProviderType.OPENAI_COMPAT,
+                "https://api.deepseek.com/v1", "deepseek-v4-flash"),
+        )) {
+            assertTemplateOrder(
+                ProviderType.OPENAI_COMPAT,
+                compat.buildRequestBody(
+                    config, system, messages, tools(schemaA),
+                    high.copy(forceThinkingOff = true)))
+        }
+        assertTemplateOrder(
+            ProviderType.ANTHROPIC,
+            AnthropicProvider(client, json).buildRequestBody(
+                anthropic, system, messages, tools(schemaA), high))
+        val gemini = ProviderConfig(
+            "p", "P", ProviderType.GEMINI,
+            "https://generativelanguage.googleapis.com/v1beta",
+            "gemini-3-pro")
+        assertTemplateOrder(
+            ProviderType.GEMINI,
+            GeminiProvider(client, json).buildRequestBody(
+                gemini, system, messages, tools(schemaA), high))
+
+        // Nested templates match construction order, and the schema
+        // placeholder proves the deep-sort rule is in the signature:
+        // written zeta,alpha, signed alpha,zeta on every wire.
+        val compatTemplate =
+            PromptCachePolicy.fieldOrderTemplate(ProviderType.OPENAI_COMPAT)
+        assertEquals(
+            listOf("alpha", "zeta"),
+            compatTemplate["tools"]!!.jsonArray[0].jsonObject["function"]!!
+                .jsonObject["parameters"]!!.jsonObject.keys.toList(),
+        )
+        assertEquals(
+            listOf("type", "function", "cache_control"),
+            compatTemplate["tools"]!!.jsonArray[0].jsonObject.keys.toList(),
+        )
+        assertEquals(
+            listOf("effort", "enabled", "max_tokens"),
+            compatTemplate["reasoning"]!!.jsonObject.keys.toList(),
+        )
+        val anthropicTemplate =
+            PromptCachePolicy.fieldOrderTemplate(ProviderType.ANTHROPIC)
+        assertEquals(
+            listOf("alpha", "zeta"),
+            anthropicTemplate["tools"]!!.jsonArray[0].jsonObject["input_schema"]!!
+                .jsonObject.keys.toList(),
+        )
+        assertEquals(
+            listOf("name", "description", "input_schema", "cache_control"),
+            anthropicTemplate["tools"]!!.jsonArray[0].jsonObject.keys.toList(),
+        )
+        val geminiTemplate =
+            PromptCachePolicy.fieldOrderTemplate(ProviderType.GEMINI)
+        assertEquals(
+            listOf("maxOutputTokens", "temperature", "thinkingConfig"),
+            geminiTemplate["generationConfig"]!!.jsonObject.keys.toList(),
+        )
+        assertEquals(
+            listOf("thinkingLevel", "thinkingBudget", "includeThoughts"),
+            geminiTemplate["generationConfig"]!!.jsonObject["thinkingConfig"]!!
+                .jsonObject.keys.toList(),
+        )
+
         // Actual-body signature: canonical ordering makes top-level
         // and schema permutations identical; a nested non-schema
         // reorder is a different signature.

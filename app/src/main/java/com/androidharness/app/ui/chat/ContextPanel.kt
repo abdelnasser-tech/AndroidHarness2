@@ -120,23 +120,33 @@ fun ContextUsageContent(state: ChatUiState) {
                 longContextCachedTokens = row.longContextCachedTokens,
                 longContextCacheWriteTokens = row.longContextCacheWriteTokens,
             )
-        }
+        } + if (ModelPrices.unattributedRemainderTokens(
+                state.usage.totalInput, state.usage.totalOutput,
+                state.sessionModelUsage.sumOf { it.inputTokens },
+                state.sessionModelUsage.sumOf { it.outputTokens }) > 0) {
+            // Legacy remainder: session-total tokens no usage row
+            // accounts for have no stored model/provider, so they are
+            // an unpriced share (null, disclosed below), never priced
+            // at the currently selected model.
+            listOf<Double?>(null)
+        } else emptyList()
     } else {
-        // Legacy session totals, no per-request rows: a tiered model
-        // prices only where the totals prove the tier, else unknown
-        // (counted in unpricedModels below), never standard by default.
-        listOf(model?.let {
-            ModelPrices.estimateLegacyAggregate(
-                it,
-                totalInputTokens = state.usage.totalInput,
-                outputTokens = state.usage.totalOutput,
-                cachedTokens = state.usage.costCachedTokens,
-                cacheWriteTokens = state.usage.costCacheWriteTokens,
-                requests = state.usage.requests,
-                providerKey = providerKey,
-                unreportedInputTokens = state.usage.unreportedInputTokens,
-            )
-        })
+        // Legacy session totals, no per-request rows: the totals
+        // store no model/provider and the current selection proves
+        // nothing about who served them, so attribution is unknown
+        // (null, counted in unpricedModels below) instead of pricing
+        // at the currently selected model/provider. Zero tokens is
+        // the one provable case and costs exactly zero.
+        listOf(ModelPrices.estimateLegacySessionTotals(
+            attributedModel = null,
+            attributedProviderKey = null,
+            totalInputTokens = state.usage.totalInput,
+            outputTokens = state.usage.totalOutput,
+            cachedTokens = state.usage.costCachedTokens,
+            cacheWriteTokens = state.usage.costCacheWriteTokens,
+            requests = state.usage.requests,
+            unreportedInputTokens = state.usage.unreportedInputTokens,
+        ))
     }
     val estimatedCost: Double? = modelEstimates.filterNotNull()
         .takeIf { it.isNotEmpty() }?.sum()
@@ -247,7 +257,13 @@ fun ContextUsageContent(state: ChatUiState) {
                     estimatedCost == null -> uiContext.getString(R.string.ui_cost_estimate_unknown_for_this_model)
                     unpricedModels > 0 -> uiContext.getString(R.string.ui_cost_includes_models_with_known_list_prices)
                     state.sessionModelUsage.size > 1 -> uiContext.getString(R.string.ui_sum_across_models_used_in_this_session, (state.sessionModelUsage.size).toString())
-                    else -> uiContext.getString(R.string.ui_calculated_from_rates, (model ?: "current model").toString())
+                    // Name the model the dated rows actually record,
+                    // not the current selection: after a model switch
+                    // the old caption attributed the whole cost to a
+                    // model that may have served none of it. No rows
+                    // (legacy totals) has no model to name at all.
+                    state.sessionModelUsage.size == 1 -> uiContext.getString(R.string.ui_calculated_from_rates, state.sessionModelUsage.single().model)
+                    else -> uiContext.getString(R.string.ui_unknown)
                 }, style = MaterialTheme.typography.labelSmall, color = scheme.onPrimaryContainer.copy(alpha = 0.75f))
             }
         }
