@@ -285,7 +285,12 @@ class FinalGuardsEventSequenceTest {
         )
         val question = events.filterIsInstance<AgentEvent.QuestionNeeded>().single().request
         assertEquals(
-            listOf("Full fix", "Backup only", "Questions only", "Cache only"),
+            listOf(
+                "Full fix — Backup, questions, and cache, all verified.",
+                "Backup only — Just the daily backup repair.",
+                "Questions only — Rich ask_user cards.",
+                "Cache only — Restart mutation and keepalive.",
+            ),
             question.options,
         )
         // The numbered draft is never committed; only the preamble rides

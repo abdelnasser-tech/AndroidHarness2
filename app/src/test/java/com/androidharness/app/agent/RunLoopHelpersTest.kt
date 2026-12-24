@@ -688,7 +688,7 @@ class RunLoopHelpersTest {
         g.fragments["c1"] = 2
         RunLoopHelpers.codeReady(g.host, ToolCallData("c1", "write_file", big))
         assertEquals(
-            listOf("models", "label:c1", "appendCall:c1:write_file@ws", "emit:CodeDraft"),
+            listOf("label:c1", "appendCall:c1:write_file@ws", "emit:CodeDraft"),
             g.order)
         // Already-known buffered model: no re-mark.
         val h = IntakeFixture(bufferedModels = setOf("provider|model"))

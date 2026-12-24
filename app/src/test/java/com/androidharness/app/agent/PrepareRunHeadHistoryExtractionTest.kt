@@ -187,7 +187,7 @@ class PrepareRunHeadHistoryExtractionTest {
         loadImage = { null },
         withImagesResolved = { it },
         stripImagesWithVisionFallback = { messages, _, _, _, _ ->
-            stripCalls += messages
+            stripCalls += messages.toList()
             listOf(ChatMessage(Role.USER, "stripped")) to true
         },
     )
