@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **ManagedComponents extracted from AppContainer (god-object slice 1)**: managed-component auto-update upkeep (CodeGraph/JADX/GPU, 6h throttles, metered/run gates, managed_updates prefs) and the env_status managed-component lines moved verbatim from HarnessApp.kt into ManagedComponents.kt; AppContainer keeps the same call sites and delegates. Managers are passed as providers because several are declared later in the container than the first update trigger. Behavior-preserving only: no prompt, tool, schema, wire, settings, or cache-prefix change.
+
 ## 4.1-79 (versionCode 119)
 
 ### Fixed
