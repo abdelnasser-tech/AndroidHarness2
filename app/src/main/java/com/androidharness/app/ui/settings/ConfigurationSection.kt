@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -404,7 +405,8 @@ private fun ConfigValueDialog(onDismiss: () -> Unit, onSave: suspend (String, St
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.config_name)) }, singleLine = true, enabled = !busy)
             OutlinedTextField(value, { value = it }, label = { Text(stringResource(R.string.config_value)) }, enabled = !busy, maxLines = 4,
-                visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None)
+                visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+                keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text, autoCorrectEnabled = !secret))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(secret, { secret = it }, enabled = !busy)
                 Text(stringResource(R.string.config_store_secret), style = MaterialTheme.typography.bodyMedium)

@@ -605,6 +605,8 @@ class AgentEngine(
                     searchLoaded = DeferredTools.loadedFromSearch(working),
                     deferEnabled = replySettings.deferTools,
                     catalogComplete = catalogComplete,
+                    // True cold point: tool set changes adopt here too.
+                    coldPoint = true,
                 )
                 tools = adopted.attached
                 blockedTools = RunLoopHelpers.foldBlockedTools(adopted.blockedTools, blockedTools)
@@ -2032,6 +2034,15 @@ class AgentEngine(
                 deferImageEviction = false,
                 contextTokens = contextTokens,
                 deferToolTruncation = false,
+                // Retained tail may reload full dumps from the DB
+                // (manual compact after restart); replay the sent
+                // truncation/eviction boundary before batch math so
+                // the fold does not resurrect or re-truncate a
+                // different set than the last request sent.
+                replayTruncatedKeys =
+                    CachePrefixLogger.lastTruncatedToolKeys(sessionId),
+                replayEvictedKeys =
+                    CachePrefixLogger.lastEvictedImageKeys(sessionId),
                 // Folded prefix is cold by design: policy and heap
                 // pressure batch here once, to a low watermark,
                 // instead of rewriting a warm turn boundary later.

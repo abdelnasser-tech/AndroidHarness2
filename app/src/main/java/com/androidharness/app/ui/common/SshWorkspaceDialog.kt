@@ -10,6 +10,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.AppContainer
 import com.androidharness.app.workspace.*
@@ -82,11 +84,14 @@ fun SshWorkspaceDialog(container: AppContainer, existing: SshFs? = null, onSelec
                     }
                     if (keyMode) {
                         OutlinedTextField(config.privateKey, { edit(config.copy(privateKey = it)) }, label = { Text(uiContext.getString(R.string.ui_paste_private_key)) },
-                            visualTransformation = PasswordVisualTransformation(), enabled = !busy, minLines = 3, maxLines = 4)
+                            visualTransformation = PasswordVisualTransformation(), enabled = !busy, minLines = 3, maxLines = 4,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, autoCorrectEnabled = false))
                         OutlinedTextField(config.passphrase, { edit(config.copy(passphrase = it)) }, label = { Text(uiContext.getString(R.string.ui_key_passphrase_optional)) },
-                            visualTransformation = PasswordVisualTransformation(), enabled = !busy, singleLine = true)
+                            visualTransformation = PasswordVisualTransformation(), enabled = !busy, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
                     } else OutlinedTextField(config.password, { edit(config.copy(password = it)) }, label = { Text(uiContext.getString(R.string.settings_backup_password)) },
-                        visualTransformation = PasswordVisualTransformation(), enabled = !busy, singleLine = true)
+                        visualTransformation = PasswordVisualTransformation(), enabled = !busy, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
                     observed?.let { pin ->
                         Text(if (initial.fingerprint.isNotBlank() && pin != initial.fingerprint) uiContext.getString(R.string.ui_host_key_changed_verify_the_new_fingerprint) else uiContext.getString(R.string.ui_verify_this_fingerprint_matches_your_server_before))
                         SelectionContainer { Text(pin) }

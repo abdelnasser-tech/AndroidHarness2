@@ -1068,10 +1068,25 @@ class RunManager(
                         pendingPlan = pendingPlan,
                     )
                 }
-                if (completed && !cancelled && lastMainInputTokens > 0) {
+                // Arm whenever a main request warmed the prefix,
+                // not only on clean completion: an errored, paused,
+                // or cancelled turn still leaves the just-used chat
+                // warm and most likely to be reopened. A policy
+                // block never arms — a ping would resend the blocked
+                // history unchanged. Synchronous inside the
+                // NonCancellable finally, not fire-and-forget: an
+                // async launch lost the arming entirely when the
+                // process died right after the turn, leaving no
+                // record for the most recent chat while older chats
+                // stayed armed.
+                val policyBlocked =
+                    com.androidharness.app.llm.PolicyBlock.isPolicyText(live.value.error) ||
+                        com.androidharness.app.llm.PolicyBlock.isPolicyText(
+                            controls.flow(sid).value.reason)
+                if (keepaliveShouldArmAfterTurn(lastMainInputTokens, policyBlocked)) {
                     val schedule = cacheKeepaliveSchedule
                     val actualConfig = sideContext(sid)?.config ?: runConfig
-                    if (schedule != null) appScope.launch {
+                    if (schedule != null) {
                         runCatching { schedule(sid, actualConfig, lastMainInputTokens) }
                     }
                 }

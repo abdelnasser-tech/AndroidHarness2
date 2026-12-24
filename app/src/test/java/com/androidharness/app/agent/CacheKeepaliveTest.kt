@@ -449,6 +449,39 @@ class CacheKeepaliveTest {
     }
 
     @Test
+    fun `arming follows the warmed prefix not clean completion`() {
+        // A main request warmed the prefix: arm whatever the turn
+        // outcome was (error/pause/cancel are not inputs here).
+        assertTrue(keepaliveShouldArmAfterTurn(586_182, policyBlocked = false))
+        assertTrue(keepaliveShouldArmAfterTurn(1, policyBlocked = false))
+        // Policy block: a ping would resend blocked history.
+        assertFalse(keepaliveShouldArmAfterTurn(586_182, policyBlocked = true))
+        // No main usage: nothing warmed, nothing to hold.
+        assertFalse(keepaliveShouldArmAfterTurn(0, policyBlocked = false))
+        assertFalse(keepaliveShouldArmAfterTurn(-1, policyBlocked = false))
+    }
+
+    @Test
+    fun `run manager arms synchronously after any warmed turn`() {
+        // Source pin: arming must not be gated on clean completion
+        // or fire-and-forget, both of which left the most recent
+        // chat with no keepalive record at all.
+        val source = java.io.File(
+            "src/main/java/com/androidharness/app/agent/RunManager.kt",
+        ).takeIf { it.isFile }?.readText()
+            ?: java.io.File(
+                "app/src/main/java/com/androidharness/app/agent/RunManager.kt",
+            ).readText()
+        assertTrue(source.contains("keepaliveShouldArmAfterTurn("))
+        assertFalse(source.contains(
+            "if (completed && !cancelled && lastMainInputTokens > 0)"))
+        val arm = source.indexOf("keepaliveShouldArmAfterTurn(")
+        val block = source.substring(arm, (arm + 600).coerceAtMost(source.length))
+        assertFalse(block.contains("appScope.launch"))
+        assertTrue(block.contains("schedule(sid, actualConfig, lastMainInputTokens)"))
+    }
+
+    @Test
     fun `global cap reserves expected ping cost not cold worst case`() {
         val economics = CacheKeepalivePolicy.economics("muse-ember-1.1", 443_820, 128)!!
         // Expected-cost reserve: cached price, or last ping actual.

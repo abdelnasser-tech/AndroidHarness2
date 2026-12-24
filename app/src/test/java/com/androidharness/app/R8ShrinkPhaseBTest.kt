@@ -95,6 +95,47 @@ class R8ShrinkPhaseBTest {
     }
 
     @Test
+    fun loopBreakerAndCardClassesAreKept() {
+        // Loop-breaker card state, its action enum, the loop guard,
+        // and the deterministic-failure policy: enum names and
+        // error-class strings surface in diagnostics/steering text,
+        // so shrinking must not drop them.
+        for (cls in listOf(
+            "com.androidharness.app.agent.LoopBreakerInfo",
+            "com.androidharness.app.agent.LoopBreakerAction",
+            "com.androidharness.app.agent.LoopGuard",
+            "com.androidharness.app.agent.LoopGuardStage",
+            "com.androidharness.app.agent.LoopGuardReason",
+            "com.androidharness.app.agent.LoopGuardVerdict",
+            "com.androidharness.app.agent.DeterministicToolFailureLoop",
+        )) {
+            assertTrue(cls, rules.contains("-keep class $cls { *; }"))
+        }
+    }
+
+    @Test
+    fun releaseWorkflowVerifiesR8MappingSanity() {
+        val workflow = File("../.github/workflows/androidharness2-build.yml").readText()
+        // Sanity step runs before the mapping upload and fails the
+        // build if a loop-breaker class vanished or any app class
+        // was renamed (shrink-only violation).
+        val sanity = workflow.indexOf("Verify R8 mapping sanity")
+        val upload = workflow.indexOf("Upload R8 mapping file")
+        assertTrue(sanity in 0 until upload)
+        assertTrue(workflow.contains("test -s \"\$MAPPING\""))
+        assertTrue(workflow.contains("missing or renamed in R8 mapping"))
+        assertTrue(workflow.contains("shrink-only violated"))
+        for (cls in listOf(
+            "com.androidharness.app.agent.LoopBreakerInfo",
+            "com.androidharness.app.agent.LoopBreakerAction",
+            "com.androidharness.app.agent.LoopGuard",
+            "com.androidharness.app.agent.DeterministicToolFailureLoop",
+        )) {
+            assertTrue(cls, workflow.contains(cls))
+        }
+    }
+
+    @Test
     fun releaseWorkflowUploadsR8MappingArtifact() {
         val workflow = File("../.github/workflows/androidharness2-build.yml").readText()
         assertTrue(workflow.contains("name: androidharness2-r8-mapping"))

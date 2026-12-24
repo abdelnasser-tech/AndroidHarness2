@@ -1170,6 +1170,22 @@ internal fun cacheProblemKinds(
             kinds.remove("restart")
         }
     }
+    // One adoption event, one label: system+tools+history+routing
+    // changing together is a single frozen-snapshot adoption (the
+    // new snapshot carries its own system sections, tool set,
+    // history head, and routing key), not four independent
+    // problems plus the restart that revealed it and the cold
+    // result. On device this headlined six labels for one event.
+    // Independent kinds beside it (strip, retry, eviction,
+    // compaction, unknown, drop) are not part of the adoption and
+    // keep their own labels; the row detail still names every
+    // component. Partial combinations stay itemized: three of the
+    // four can still be genuinely separate changes.
+    val adoptionKinds = setOf("system", "tools", "history", "routing")
+    if (kinds.containsAll(adoptionKinds)) {
+        val subsumed = adoptionKinds + setOf("restart", "cold")
+        return listOf("adoption") + kinds.filter { it !in subsumed }
+    }
     return kinds.toList()
 }
 
@@ -1185,6 +1201,7 @@ private val CACHE_PROBLEM_LABELS = mapOf(
     "restart" to "restart/provider switch",
     "coldAfterIdle" to "cold after idle",
     "upgradeReturn" to "cold after update + long idle (expected once)",
+    "adoption" to "prefix adoption (system+tools+history+routing)",
     "history" to "history change",
     "cold" to "cold cache",
     "shortfall" to "stable-prefix shortfall",

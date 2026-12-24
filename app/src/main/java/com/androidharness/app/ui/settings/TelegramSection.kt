@@ -42,6 +42,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.Role
@@ -279,7 +281,7 @@ import com.androidharness.app.ui.common.TextButton
         SecureDialogEffect()
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.settings_telegram_token_hint), style = MaterialTheme.typography.bodySmall)
-            OutlinedTextField(token, { token = it }, singleLine = true, label = { Text(stringResource(R.string.settings_telegram_bot_token)) }, visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(), trailingIcon = {
+            OutlinedTextField(token, { token = it }, singleLine = true, label = { Text(stringResource(R.string.settings_telegram_bot_token)) }, visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false), trailingIcon = {
                 IconButton(onClick = { visible = !visible }) { Icon(if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, if (visible) uiContext.getString(R.string.ui_hide_bot_token) else uiContext.getString(R.string.ui_show_bot_token)) }
             }, modifier = Modifier.fillMaxWidth())
             if (busy) AppLinearProgressIndicator(Modifier.fillMaxWidth())

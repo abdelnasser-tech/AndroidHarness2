@@ -64,7 +64,8 @@ internal fun rememberContextMeter(state: ChatUiState): ContextMeter {
     val color = when {
         !known -> scheme.onSurfaceVariant
         fraction >= .9f -> scheme.error
-        fraction >= .75f -> scheme.tertiary
+        fraction >= .75f ||
+            com.androidharness.app.agent.AutoCompaction.isHugeContext(used) -> scheme.tertiary
         else -> scheme.primary
     }
     val summary = if (known) stringResource(R.string.context_window_used, formatTokenCount(used), formatTokenCount(limit))
@@ -149,6 +150,10 @@ internal fun ContextWindowPopover(
                 ThinLinearProgress(progress = { fraction }, modifier = Modifier.fillMaxWidth())
                 Text(remaining,
                     style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                if (com.androidharness.app.agent.AutoCompaction.isHugeContext(used))
+                    Text(stringResource(R.string.ui_huge_context_cold_warning,
+                        formatTokenCount(used)),
+                        style = MaterialTheme.typography.bodySmall, color = scheme.tertiary)
             }
             Text(when {
                 !known -> pending

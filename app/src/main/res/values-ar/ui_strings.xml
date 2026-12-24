@@ -1880,4 +1880,12 @@
     <string name="ui_loop_breaker_fix_image">"استخدم الصورة الموجودة في السياق، أو اقرأها كصورة."</string>
     <string name="ui_loop_breaker_fix_binary">"استخدم معلومات الملف أو أداة خاصة بالتنسيق بدلاً من ذلك."</string>
     <string name="ui_loop_breaker_fix_generic">"غيّر الأداة أو الوسائط أو الحالة قبل إعادة المحاولة."</string>
+    <string name="ui_huge_context_cold_warning">"سياق ضخم (%1$s رمز): إخفاق ذاكرة تخزين مؤقت بارد واحد يعيد فوترته كله دون تخزين. الضغط يحد الطلب التالي قرب 160K؛ يستحق قبل إعادة التشغيل أو خمول طويل."</string>
+    <string name="ui_cost_guard_title">قد تُرسل هذه الجولة بدون ذاكرة مؤقتة</string>
+    <string name="ui_cost_guard_body">نحو %1$s رمز إدخال ستُحسب دون ذاكرة مؤقتة: تقدير %2$s باردًا مقابل %3$s لو كانت الذاكرة دافئة. الضغط أولًا يقلّص البادئة قبل دفع سعرها الكامل.</string>
+    <string name="ui_cost_guard_reason_first">لم يُدفئ أي طلب ذاكرة هذه المحادثة بعد.</string>
+    <string name="ui_cost_guard_reason_model">تغيّر النموذج منذ الطلب الأخير، فالذاكرة الدافئة تخص النموذج السابق.</string>
+    <string name="ui_cost_guard_reason_idle">لم يُدفئ شيء الذاكرة منذ %1$s دقيقة، فغالبًا انتهت صلاحيتها.</string>
+    <string name="ui_cost_guard_compact_first">الضغط أولًا</string>
+    <string name="ui_cost_guard_send_anyway">الإرسال على أي حال</string>
 </resources>

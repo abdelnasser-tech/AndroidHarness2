@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-89 (versionCode 129)
+
+- Round 6 (10 builders, from 586k cold device row): system sections append-only on rebuild/restart/fold (new section no longer busts whole prefix); frozen-snapshot attribution names exact changed inputs incl. volatile origin; keepalive arms after any turn that warmed prefix (not only completed) synchronously; tool set/order preserved at plain fold, full adoption only at cold points; truncated tool-result replay key occurrence-free (no dump resurrection after compaction slicing); huge-context (>=400k) cold-miss cost warning; adoption problem-line collapse; R8 mapping sanity verification; secret fields use password keyboard/autocorrect-off so IME/Samsung Pass don't learn keys; turn cost guard warns before likely-cold send >$0.02 with Compact first.
+- SIGPIPE/exit-141 shell-output handling: pending investigation.
+
 ## 4.1-88 (versionCode 128)
 
 - Loop breaker overhaul from device turn: first-failure recovery hints naming concrete next calls (file_history/file_restore for deleted files), escalation counting ignored breakers (3rd pauses run), missing-path errors with closest matches + parent listing, plain tool errors, subagent LoopGuard parity, useless-repeat detection, loop-breaker card with retry-with-change/skip.

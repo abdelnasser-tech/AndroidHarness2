@@ -13,6 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.androidharness.app.R
@@ -90,6 +92,7 @@ internal fun GitHubIntegrationSection(container: AppContainer) {
                     modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.settings_github_create_token)) }
                 OutlinedTextField(token, onValueChange = { token = it }, label = { Text(stringResource(R.string.settings_github_pat)) },
                     visualTransformation = PasswordVisualTransformation(), singleLine = true, enabled = !working,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                     modifier = Modifier.fillMaxWidth())
                 Button(onClick = {
                     working = true

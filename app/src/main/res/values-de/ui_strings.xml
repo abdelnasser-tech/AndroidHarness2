@@ -1872,4 +1872,12 @@
     <string name="ui_loop_breaker_fix_image">"Verwenden Sie das Bild aus dem Kontext oder lesen Sie es als Bild."</string>
     <string name="ui_loop_breaker_fix_binary">"Verwenden Sie stattdessen Dateiinfo oder ein formatspezifisches Tool."</string>
     <string name="ui_loop_breaker_fix_generic">"Ändern Sie vor dem erneuten Versuch Tool, Argumente oder Zustand."</string>
+    <string name="ui_huge_context_cold_warning">"Riesiger Kontext (%1$s Tokens): Ein kalter Cache-Miss berechnet alles uncached neu. Kompaktieren begrenzt die nächste Anfrage auf ca. 160K; vor Neustart oder langer Pause sinnvoll."</string>
+    <string name="ui_cost_guard_title">Diese Runde könnte kalt rausgehen</string>
+    <string name="ui_cost_guard_body">Etwa %1$s Eingabe-Token würden ungecacht abgerechnet: geschätzt %2$s kalt gegenüber %3$s bei warmem Cache. Vorheriges Komprimieren verkleinert das Präfix, bevor du den vollen Preis zahlst.</string>
+    <string name="ui_cost_guard_reason_first">Noch keine Anfrage hat den Cache dieses Chats aufgewärmt.</string>
+    <string name="ui_cost_guard_reason_model">Das Modell hat sich seit der letzten Anfrage geändert, der warme Cache gehört zum vorherigen Modell.</string>
+    <string name="ui_cost_guard_reason_idle">Seit %1$s Minuten hat nichts den Cache aufgewärmt, er ist wohl abgelaufen.</string>
+    <string name="ui_cost_guard_compact_first">Zuerst komprimieren</string>
+    <string name="ui_cost_guard_send_anyway">Trotzdem senden</string>
 </resources>

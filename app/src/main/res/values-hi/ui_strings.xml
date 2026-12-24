@@ -1872,4 +1872,12 @@
     <string name="ui_loop_breaker_fix_image">"संदर्भ में मौजूद छवि का उपयोग करें, या उसे छवि के रूप में पढ़ें।"</string>
     <string name="ui_loop_breaker_fix_binary">"इसके बजाय फ़ाइल जानकारी या प्रारूप-विशिष्ट टूल का उपयोग करें।"</string>
     <string name="ui_loop_breaker_fix_generic">"फिर प्रयास से पहले टूल, तर्क या स्थिति बदलें।"</string>
+    <string name="ui_huge_context_cold_warning">"विशाल संदर्भ (%1$s टोकन): एक कोल्ड कैश मिस सब कुछ अनकैश्ड फिर से बिल करता है। कॉम्पैक्ट अगला अनुरोध ~160K तक सीमित करता है; रीस्टार्ट या लंबे निष्क्रिय अंतराल से पहले सार्थक।"</string>
+    <string name="ui_cost_guard_title">यह टर्न कोल्ड जा सकता है</string>
+    <string name="ui_cost_guard_body">लगभग %1$s इनपुट टोकन बिना कैश बिल होंगे: कोल्ड अनुमान %2$s, कैश गर्म होने पर %3$s। पहले कॉम्पैक्ट करने से पूरी कीमत देने से पहले प्रीफ़िक्स छोटा हो जाता है।</string>
+    <string name="ui_cost_guard_reason_first">इस चैट के कैश को अभी किसी अनुरोध ने गर्म नहीं किया।</string>
+    <string name="ui_cost_guard_reason_model">पिछले अनुरोध के बाद मॉडल बदल गया, गर्म कैश पिछले मॉडल का है।</string>
+    <string name="ui_cost_guard_reason_idle">%1$s मिनट से कुछ भी कैश गर्म नहीं कर रहा, संभवतः समाप्त हो गया।</string>
+    <string name="ui_cost_guard_compact_first">पहले कॉम्पैक्ट करें</string>
+    <string name="ui_cost_guard_send_anyway">फिर भी भेजें</string>
 </resources>

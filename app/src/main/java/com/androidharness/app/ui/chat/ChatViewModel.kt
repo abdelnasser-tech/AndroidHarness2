@@ -161,6 +161,8 @@ data class ChatUiState(
     val editDraft: MessageEditDraft? = null,
     /** True while the policy-append recovery choice (compact / switch model) is up. */
     val showPolicyAppendGate: Boolean = false,
+    /** Projected-cold cost warning awaiting compact / send-anyway / cancel. */
+    val costGuardWarning: TurnCostGuard.Warning? = null,
     val maxContextTokens: Int = 1_000_000,
     /** "providerId|model" to the window its server named when it rejected a request as too long. */
     val learnedContextLimits: Map<String, Int> = emptyMap(),
@@ -390,6 +392,42 @@ class ChatViewModel(
     private var pendingMcpWorkspace: com.androidharness.app.workspace.WorkspaceFs? = null
     private var pendingConfigFingerprint: String? = null
     private var startingRun = false
+    /** Run held by the turn cost guard until the user chooses. */
+    private var pendingCostRun: PendingCostRun? = null
+    /** Cold episodes the user already answered; never warn twice. */
+    private val ackedCostGuardKeys = mutableSetOf<String>()
+
+    private data class PendingCostRun(
+        val text: String,
+        val workspaceMcpGate: Boolean,
+        val replacement: ChatMessage?,
+        val retryModel: com.androidharness.app.data.ModelShortcut?,
+        val searchDepth: com.androidharness.app.data.SearchDepth?,
+    )
+
+    /** Send anyway: ack this cold episode so the resend does not re-warn. */
+    fun confirmCostGuardSend() {
+        val pending = pendingCostRun ?: return
+        pendingCostRun = null
+        _state.value.costGuardWarning?.let { ackedCostGuardKeys += it.ackKey }
+        _state.update { it.copy(costGuardWarning = null) }
+        startRun(pending.text, pending.workspaceMcpGate, replacement = pending.replacement,
+            retryModel = pending.retryModel, searchDepth = pending.searchDepth)
+    }
+
+    /** Compact first: ack, compact, and let the user resend the kept draft. */
+    fun compactFromCostGuard() {
+        pendingCostRun = null
+        _state.value.costGuardWarning?.let { ackedCostGuardKeys += it.ackKey }
+        _state.update { it.copy(costGuardWarning = null) }
+        compactForFoldAdoption()
+    }
+
+    /** Cancel: send nothing and ack nothing; the next attempt warns again. */
+    fun dismissCostGuard() {
+        pendingCostRun = null
+        _state.update { it.copy(costGuardWarning = null) }
+    }
 
     /**
      * User answered the workspace tools dialog: ticked items are allowed, the rest
@@ -717,6 +755,10 @@ class ChatViewModel(
                         com.androidharness.app.agent.ContextHygiene.forModel(
                             with(c.sessions) { historyFor(initialSessionId).second.withoutSubagentTurns() },
                             contextTokens = _state.value.maxContextTokens,
+                            replayTruncatedKeys = com.androidharness.app.agent
+                                .CachePrefixLogger.lastTruncatedToolKeys(initialSessionId),
+                            replayEvictedKeys = com.androidharness.app.agent
+                                .CachePrefixLogger.lastEvictedImageKeys(initialSessionId),
                         ),
                         chatWorkspace(),
                         _state.value.mode,
@@ -2124,6 +2166,28 @@ class ChatViewModel(
             _state.update { it.copy(showPolicyAppendGate = true) }
             return false
         }
+        // Turn cost guard: a projected-cold request whose input bill
+        // alone clears the threshold warns before the draft or
+        // attachments are consumed, offering compact first. Queued
+        // sends were already approved by the user and never warn.
+        if (queuedPromptId == null) {
+            val warning = TurnCostGuard.evaluate(
+                sessionId = targetSession,
+                rows = s0.turnCacheUsage.values.flatten(),
+                estimateTokens = s0.estimate?.total,
+                model = roleModel,
+                providerKey = com.androidharness.app.llm.ModelsDev
+                    .providerKeyFor(provider.baseUrl),
+                nowMillis = System.currentTimeMillis(),
+                ackedKeys = ackedCostGuardKeys,
+            )
+            if (warning != null) {
+                pendingCostRun = PendingCostRun(
+                    text, workspaceMcpGate, replacement, retryModel, searchDepth)
+                _state.update { it.copy(costGuardWarning = warning) }
+                return false
+            }
+        }
         // Reject a removed pinned Harness model before consuming the draft or attachments.
         if (!s0.sameModelAcrossChats && provider.id == com.androidharness.app.llm.HarnessProvider.ID &&
             com.androidharness.app.llm.HarnessProvider.sanitize(roleModel,
@@ -3192,7 +3256,11 @@ class ChatViewModel(
                     it.copy(summaryOverride = summary, contextAfter = before, reason = reason)
                 }
                 val fresh = c.engine.estimateFor(com.androidharness.app.agent.ContextHygiene.forModel(
-                    c.sessions.historyFor(sid).second, contextTokens = current.maxContextTokens), chatWorkspace(), current.mode,
+                    c.sessions.historyFor(sid).second, contextTokens = current.maxContextTokens,
+                    replayTruncatedKeys = com.androidharness.app.agent
+                        .CachePrefixLogger.lastTruncatedToolKeys(sid),
+                    replayEvictedKeys = com.androidharness.app.agent
+                        .CachePrefixLogger.lastEvictedImageKeys(sid)), chatWorkspace(), current.mode,
                     current.permissionMode == PermissionMode.FULL_ACCESS, conversation = current.conversation,
                     sessionId = sid, searchDepth = current.searchDepth,
                     chatInstructions = c.settings.settings.first().chatInstructions)

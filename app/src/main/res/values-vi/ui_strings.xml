@@ -1870,4 +1870,12 @@
     <string name="ui_loop_breaker_fix_image">"Dùng hình ảnh đã có trong ngữ cảnh hoặc đọc dưới dạng hình ảnh."</string>
     <string name="ui_loop_breaker_fix_binary">"Dùng thông tin tệp hoặc công cụ chuyên biệt cho định dạng."</string>
     <string name="ui_loop_breaker_fix_generic">"Thay đổi công cụ, đối số hoặc trạng thái trước khi thử lại."</string>
+    <string name="ui_huge_context_cold_warning">"Ngữ cảnh khổng lồ (%1$s token): một lần trượt cache lạnh sẽ tính lại tất cả không cache. Nén giới hạn yêu cầu tiếp theo ~160K; đáng làm trước khi khởi động lại hoặc nghỉ dài."</string>
+    <string name="ui_cost_guard_title">Lượt này có thể gửi lạnh</string>
+    <string name="ui_cost_guard_body">Khoảng %1$s token đầu vào sẽ bị tính phí không cache: ước tính lạnh %2$s, so với %3$s nếu cache ấm. Nén trước giúp thu nhỏ tiền tố trước khi trả giá đầy đủ.</string>
+    <string name="ui_cost_guard_reason_first">Chưa có yêu cầu nào làm ấm cache của cuộc trò chuyện này.</string>
+    <string name="ui_cost_guard_reason_model">Mô hình đã thay đổi kể từ yêu cầu cuối, cache ấm thuộc về mô hình trước.</string>
+    <string name="ui_cost_guard_reason_idle">Không gì làm ấm cache trong %1$s phút, có lẽ đã hết hạn.</string>
+    <string name="ui_cost_guard_compact_first">Nén trước</string>
+    <string name="ui_cost_guard_send_anyway">Vẫn gửi</string>
 </resources>

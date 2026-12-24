@@ -1866,4 +1866,12 @@
     <string name="ui_loop_breaker_fix_image">"Gunakan gambar yang sudah ada dalam konteks, atau baca sebagai gambar."</string>
     <string name="ui_loop_breaker_fix_binary">"Gunakan info file atau alat khusus format."</string>
     <string name="ui_loop_breaker_fix_generic">"Ubah alat, argumen, atau status sebelum mencoba lagi."</string>
+    <string name="ui_huge_context_cold_warning">"Konteks besar (%1$s token): satu cache miss dingin menagih ulang semuanya tanpa cache. Compact membatasi permintaan berikutnya ~160K; layak sebelum restart atau jeda lama."</string>
+    <string name="ui_cost_guard_title">Giliran ini mungkin terkirim dingin</string>
+    <string name="ui_cost_guard_body">Sekitar %1$s token masukan akan ditagih tanpa cache: perkiraan %2$s dingin, dibanding %3$s jika cache hangat. Memadatkan dulu mengecilkan awalan sebelum membayar harga penuh.</string>
+    <string name="ui_cost_guard_reason_first">Belum ada permintaan yang menghangatkan cache obrolan ini.</string>
+    <string name="ui_cost_guard_reason_model">Model berubah sejak permintaan terakhir, cache hangat milik model sebelumnya.</string>
+    <string name="ui_cost_guard_reason_idle">Tidak ada yang menghangatkan cache selama %1$s menit, kemungkinan kedaluwarsa.</string>
+    <string name="ui_cost_guard_compact_first">Padatkan dulu</string>
+    <string name="ui_cost_guard_send_anyway">Tetap kirim</string>
 </resources>

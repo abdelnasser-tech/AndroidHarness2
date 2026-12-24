@@ -230,6 +230,17 @@ class CacheDiagnosticsTest {
             "systemKeyChanged=be terse please"))
         assertNull(CacheDiagnostics.sanitizeIdentityDetail(
             "systemKeyChanged=settingsHash,/home/user/secret"))
+        // Volatile fold-adoption fields and rebuild tokens survive.
+        assertEquals(
+            "systemKeyChanged=bodiesHash,templateVersion,worldBookSystemHash",
+            CacheDiagnostics.sanitizeIdentityDetail(
+                "systemKeyChanged=bodiesHash,templateVersion,worldBookSystemHash"))
+        assertEquals(
+            "systemKeyChanged=foldAdoption",
+            CacheDiagnostics.sanitizeIdentityDetail("systemKeyChanged=foldAdoption"))
+        assertEquals(
+            "systemKeyChanged=entryMissing",
+            CacheDiagnostics.sanitizeIdentityDetail("systemKeyChanged=entryMissing"))
     }
 
     @Test

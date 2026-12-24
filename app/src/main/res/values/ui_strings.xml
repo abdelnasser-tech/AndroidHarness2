@@ -1866,4 +1866,12 @@
     <string name="ui_loop_breaker_fix_image">"Use the image already in context, or read it as an image."</string>
     <string name="ui_loop_breaker_fix_binary">"Use file info or a format-specific tool instead."</string>
     <string name="ui_loop_breaker_fix_generic">"Change the tool, arguments, or state before retrying."</string>
+    <string name="ui_huge_context_cold_warning">"Huge context (%1$s tokens): one cold cache miss re-bills it all uncached. Compacting caps the next request near 160K; worth it before a restart or long idle gap."</string>
+    <string name="ui_cost_guard_title">This turn may go out cold</string>
+    <string name="ui_cost_guard_body">About %1$s input tokens would bill uncached: est. %2$s cold, versus est. %3$s if the cache were warm. Compacting first shrinks the prefix before you pay full price for it.</string>
+    <string name="ui_cost_guard_reason_first">No request has warmed this chat\'s cache yet.</string>
+    <string name="ui_cost_guard_reason_model">The model changed since the last request, so the warm cache belongs to the previous model.</string>
+    <string name="ui_cost_guard_reason_idle">Nothing has warmed the cache for %1$s minutes, so it has likely expired.</string>
+    <string name="ui_cost_guard_compact_first">Compact first</string>
+    <string name="ui_cost_guard_send_anyway">Send anyway</string>
 </resources>

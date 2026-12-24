@@ -123,7 +123,8 @@ class ContextHygieneTest {
                 policyEvictionAllowed = true, compactionFoldAvailable = true))
         assertEquals(5, folded.count { it.text.contains("[truncated") })
         val keys = ContextHygiene.truncatedToolKeys(folded)
-        assertEquals(5, keys.size)
+        // Legacy occurrence key plus occurrence-free content key each.
+        assertEquals(10, keys.size)
         // Next turn / restart: history reloads full from the DB and
         // the fold-only gate rewrites nothing, so without replay the
         // dumps resurrect at their old indices (device msg[8] TOOL).
@@ -143,6 +144,40 @@ class ContextHygieneTest {
             recycled, replayTruncatedKeys = keys)
         assertFalse(notReplayed[0].text.contains("[truncated"))
         assertEquals(4, notReplayed.count { it.text.contains("[truncated") })
+    }
+
+    @Test
+    fun `truncation replay survives compaction slicing renumbering`() {
+        // Null call ids: occurrence is the only legacy disambiguator,
+        // and compaction slicing renumbers it. The retained tail must
+        // still replay exactly the truncated set last sent, or the
+        // full dump resurrects at its tail index (device msg[399]).
+        val recent = (1..ContextHygiene.RECENT_FULL_TOOLS).map { i ->
+            ChatMessage(role = Role.TOOL, text = "keep-$i", toolName = "grep")
+        }
+        val history = (1..8).map { i ->
+            ChatMessage(role = Role.TOOL, text = "dump-$i-" + "x".repeat(20_000),
+                toolName = "shell")
+        } + recent + ChatMessage(Role.USER, "next")
+        val folded = ContextHygiene.shrinkToolResults(history,
+            imagePressure = ContextHygiene.ImagePressure(
+                policyEvictionAllowed = true, compactionFoldAvailable = true))
+        assertEquals(5, folded.count { it.text.contains("[truncated") })
+        val keys = ContextHygiene.truncatedToolKeys(folded)
+        // Slice away the first three (summarized) results: occurrences
+        // of the retained truncated pair shift from 3,4 to 0,1.
+        val sliced = history.drop(3)
+        val replayed = ContextHygiene.shrinkToolResults(
+            sliced, replayTruncatedKeys = keys)
+        assertEquals(folded.drop(3).map { it.text }, replayed.map { it.text })
+        // Content key still refuses a different result of same length.
+        val swapped = sliced.mapIndexed { index, message ->
+            if (index == 0) message.copy(text = "dump-9-" + "y".repeat(20_000))
+            else message
+        }
+        val notReplayed = ContextHygiene.shrinkToolResults(
+            swapped, replayTruncatedKeys = keys)
+        assertFalse(notReplayed[0].text.contains("[truncated"))
     }
 
     @Test

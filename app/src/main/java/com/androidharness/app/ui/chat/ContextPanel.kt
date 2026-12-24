@@ -126,7 +126,8 @@ fun ContextUsageContent(state: ChatUiState) {
     val tight = fraction >= 0.85f
     val dialColor = when {
         tight -> scheme.error
-        fraction >= 0.6f -> scheme.tertiary
+        fraction >= 0.6f || com.androidharness.app.agent.AutoCompaction
+            .isHugeContext(used.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) -> scheme.tertiary
         else -> scheme.primary
     }
 
@@ -157,6 +158,13 @@ fun ContextUsageContent(state: ChatUiState) {
                 }
             }
         }
+
+        if (com.androidharness.app.agent.AutoCompaction
+                .isHugeContext(used.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()))
+            Text(uiContext.getString(R.string.ui_huge_context_cold_warning,
+                formatTokenCount(used)),
+                style = MaterialTheme.typography.bodySmall, color = scheme.tertiary,
+                modifier = Modifier.padding(horizontal = 4.dp))
 
         Surface(color = scheme.surfaceContainerLow, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth()) {
             Box(Modifier.padding(16.dp)) {
