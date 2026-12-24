@@ -160,15 +160,25 @@ internal object HistoryCompactor {
      * prompt_cache_key matches the main turn exactly. Unlike a side
      * question, retention is preserved as the main turn set it, because
      * "compaction" is not a retention-excluded class and the folded
-     * prefix is exactly what later rounds may still reuse. Every other
-     * captured generation option (thinking, temperature, max output,
-     * reasoning summary, custom reasoning, cache key) is replayed
-     * faithfully; changing them would spend the cache hit for nothing.
+     * prefix is exactly what later rounds may still reuse. Temperature,
+     * max output, reasoning summary, custom reasoning, and cache key
+     * are replayed faithfully. Thinking is the one exception: forced
+     * off, aligning the warm summary with the transcript path, which
+     * has always summarized thinking-off. The same mechanical task
+     * should not pay main-turn reasoning (billed at the output rate)
+     * just because the prefix replayed warm, and reasoning tokens
+     * also eat the summary's fitted output budget, which can cut the
+     * summary and force a cold transcript fallback. Generation params
+     * are not prefix bytes — keepalive pings already replay the exact
+     * prefix thinking-off with a 1-token output cap at 100% cache hit
+     * on device — so this spends no cache hit. A functional-model
+     * thinking override still wins in summarize().
      */
     fun warmOptions(captured: RequestOptions): RequestOptions = captured.copy(
         cacheClass = "compaction",
         cacheRoutingClass = captured.cacheRoutingClass ?: captured.cacheClass,
-        forceThinkingOff = false,
+        thinking = ThinkingLevel.OFF,
+        forceThinkingOff = true,
         debugGroup = null,
         debugAttempt = 1,
     )
@@ -607,11 +617,15 @@ internal object HistoryCompactor {
                         // request. They used to disqualify warm replay
                         // entirely, which billed the whole history cold
                         // for a temperature or output-cap preference.
-                        thinking = thinkingOverride ?: warm.options.thinking,
+                        // Without an override the warm summary stays
+                        // thinking-off like the transcript path (see
+                        // warmOptions); only an explicit override pays
+                        // for reasoning on a summary.
+                        thinking = thinkingOverride ?: ThinkingLevel.OFF,
                         temperature = temperature ?: warm.options.temperature,
                         maxOutputTokens = fittedOutput,
                         forceThinkingOff = thinkingOverride?.let { it == ThinkingLevel.OFF }
-                            ?: warm.options.forceThinkingOff,
+                            ?: true,
                     ),
                     warm = true,
                 )

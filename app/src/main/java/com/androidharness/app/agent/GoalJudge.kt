@@ -292,8 +292,25 @@ object GoalJudge {
      * the main turn, and no 24h retention request ("aside" is an excluded
      * class and retention is forced off). A cold check already runs on the
      * cold aside context, which carries cacheClass "aside".
+     *
+     * One deliberate difference from a side question: thinking is capped
+     * at Low. A goal check is a routine structured verdict over evidence
+     * the app already collected (strict JSON parse, deterministic todo/
+     * final gates after it), not user-facing reasoning, so it should not
+     * pay the main turn's thinking level — reasoning bills at the output
+     * rate. Generation params are not prefix bytes (keepalive pings
+     * replay the exact prefix thinking-off at 100% hit on device), so
+     * the cap spends no cache hit. A captured level below Low, including
+     * Off, is kept as-is.
      */
-    fun warmOptions(captured: RequestOptions): RequestOptions = SideQuestion.warmOptions(captured)
+    fun warmOptions(captured: RequestOptions): RequestOptions =
+        SideQuestion.warmOptions(captured).let { warm ->
+            if (warm.thinking.rank > ThinkingLevel.LOW.rank) {
+                warm.copy(thinking = ThinkingLevel.LOW)
+            } else {
+                warm
+            }
+        }
 
     /** [context] with [warmOptions] applied when it is the warm captured main request. */
     fun warmContext(context: SideContext): SideContext =

@@ -171,6 +171,11 @@ class CacheWireCanonicalTest {
         assertEquals("compaction", warmOptions.cacheClass)
         assertEquals("main", warmOptions.cacheRoutingClass)
         assertTrue(warmOptions.metaCacheRetention24h)
+        // Routine summary: thinking forced off like the transcript path.
+        // Params are not prefix bytes, so the key/retention/safety
+        // assertions below must still match the main turn exactly.
+        assertEquals(com.androidharness.app.agent.ThinkingLevel.OFF, warmOptions.thinking)
+        assertTrue(warmOptions.forceThinkingOff)
 
         val chatConfig = ProviderConfig(
             "p", "P", ProviderType.OPENAI_COMPAT, "https://api.meta.ai/v1", "muse-ember-1.1",
