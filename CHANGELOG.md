@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Evidence boot tagging closed (G11/T13)**: the boot tagger existed and env_status rendered the current boot_id/uptime/wall tag, but the final check was a date heuristic only — an incident final citing evidence under another boot's boot_id passed whenever it named fewer than two dates, boot ids were never compared, and untagged evidence was labeled "same boot". Now the guard extracts cited boot_ids deterministically: evidence from a boot that is not the current boot must be labeled "previous boot" with both ids (two cited ids with an unreadable current boot must also name the crossing), a cause claim resting on last_kmsg/dumpstate_lastkmsg — previous-boot by construction — must say previous boot or downgrade to UNPROVEN, unknown boot relation renders "boot unknown" instead of conflating with same boot, and an UNPROVEN label elsewhere no longer exempts a VERIFIED root-cause claim across incident dates. The current tag stays in env_status tool results (append-only tail), never the system prompt, since boot_id/uptime/wall are volatile prefix churn. No new or renamed settings; no prompt, tool, schema, or cache-prefix change.
+
 ## 4.1-79 (versionCode 119)
 
 ### Fixed

@@ -59,7 +59,11 @@ internal object SelfAwarenessGuard {
             return reprompt()
         }
         if (state.incidentReprompts < 2) {
-            incidentFinalIssue(text, state.memoryChecked, state.executedActions)?.let {
+            val currentBoot = if (isIncidentDraft(text)) {
+                BootEvidenceTagger.current()
+            } else null
+            incidentFinalIssue(
+                text, state.memoryChecked, state.executedActions, currentBoot)?.let {
                 state.incidentReprompts++
                 return it
             }
@@ -157,22 +161,71 @@ internal object SelfAwarenessGuard {
      * same-boot evidence labeling, action-ladder closure, and
      * memory-first routing. Returns a reprompt or null.
      */
+    private fun isIncidentDraft(text: String): Boolean =
+        listOf("freeze", "reboot", "panic", "anr", "tombstone", "kernel")
+            .any { it in text.lowercase() }
+
     fun incidentFinalIssue(
         finalText: String,
         memoryChecked: Boolean,
         executedActions: List<String> = emptyList(),
+        currentBoot: BootEvidenceTagger.BootTag? = null,
     ): String? {
         val text = finalText.lowercase()
-        val incident = listOf("freeze", "reboot", "panic", "anr", "tombstone", "kernel")
+        val incident = isIncidentDraft(finalText)
+        val causeClaim = listOf("caused by", "root cause", "the cause was", "because of the")
             .any { it in text }
+        // G11/T13 deterministic boot check: evidence cited under a
+        // boot_id that is not the current boot must be labeled
+        // previous boot with BOTH ids, whatever dates the draft names.
+        // Two distinct cited ids with no readable current boot is also
+        // a crossing that must be named, never silently conflated.
+        if (incident) {
+            val cited = BootEvidenceTagger.extractBootIds(finalText)
+            val previous = cited.filter { id ->
+                BootEvidenceTagger.isPreviousBoot(id, currentBoot)
+            }
+            val crossingUnnamed = when {
+                previous.isNotEmpty() ->
+                    "previous boot" !in text ||
+                        currentBoot!!.bootId !in cited
+                currentBoot == null && cited.size >= 2 ->
+                    "previous boot" !in text
+                else -> false
+            }
+            if (crossingUnnamed) {
+                val evidenceId = previous.firstOrNull() ?: cited.first()
+                val currentId = currentBoot?.bootId ?: cited.last()
+                return "\n\nYour previous draft cites evidence from another boot " +
+                    "without naming the crossing. Do not send it. Label it " +
+                    "\"previous boot\" with both ids (evidence boot_id=$evidenceId, " +
+                    "current boot_id=$currentId): a prior boot's blocked stack never " +
+                    "proves a later panic without same-boot evidence. Relabel " +
+                    "VERIFIED, INFERRED, and UNPROVEN per boot."
+            }
+            // last_kmsg / dumpstate_lastkmsg are previous-boot by
+            // construction; a cause claim resting on them must say so.
+            if (causeClaim && BootEvidenceTagger.citesPreviousBootArtifact(finalText) &&
+                "previous boot" !in text) {
+                val currentId = currentBoot?.bootId ?: "unreadable"
+                return "\n\nYour previous draft rests a cause claim on " +
+                    "last_kmsg, which is always the previous boot, without " +
+                    "saying so. Do not send it. Label it \"previous boot\" " +
+                    "with both boot ids (current boot_id=$currentId), or " +
+                    "downgrade the current boot's cause to UNPROVEN until " +
+                    "same-boot evidence exists."
+            }
+        }
         // Same-boot: cause claimed across two distinct incident dates
         // without same-boot evidence or an unproven label.
         val dates = Regex("""\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\s+\d{1,2}\b""")
             .findAll(text).map { it.value }.distinct().count()
-        val causeClaim = listOf("caused by", "root cause", "the cause was", "because of the")
-            .any { it in text }
-        val labeled = listOf("same boot", "same-boot", "unproven", "inferred", "separate incident")
-            .any { it in text }
+        // An UNPROVEN/INFERRED label elsewhere does not exempt a
+        // VERIFIED root-cause claim in the same draft.
+        val strongClaim = "verified" in text || "root cause" in text
+        val labeled = listOf("same boot", "same-boot", "separate incident")
+            .any { it in text } ||
+            (!strongClaim && listOf("unproven", "inferred").any { it in text })
         if (incident && dates >= 2 && causeClaim && !labeled) {
             return "\n\nYour previous draft transfers evidence across incidents. Do not send it. " +
                 "Separate incidents by date and boot: a prior boot's blocked stack never proves a later " +
