@@ -406,9 +406,9 @@ class FileToolsTest {
         val size = 5_000_000
         val bytes = ByteArray(size) { 'x'.code.toByte() }
         largeFile.writeBytes(bytes)
-        val start = System.currentTimeMillis()
+        val start = System.nanoTime()
         val r = run(FileInfoTool(), "path" to "large.txt")
-        val elapsed = System.currentTimeMillis() - start
+        val elapsed = (System.nanoTime() - start) / 1_000_000
         assertTrue("Took ${elapsed}ms, should be under 1000ms", elapsed < 1000)
         assertTrue(r.ok)
         assertTrue(r.output.contains("is_empty: false"))

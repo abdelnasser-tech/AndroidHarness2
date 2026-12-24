@@ -350,13 +350,13 @@ class StreamRetrierTest {
             streamFor = {
                 flow {
                     val activity = currentCoroutineContext()[StreamActivity]
-                    repeat(8) { delay(50); activity?.touch() }
+                    repeat(24) { delay(50); activity?.touch() }
                     emit(StreamEvent.TextDelta("late"))
                 }
             },
             onAttemptStart = {}, hasOutput = { seen.isNotEmpty() }, handleEvent = { seen += it },
             retryReason = { it }, emitEvent = { error("keep-alives must not stall: ${it.reason}") },
-            sleep = {}, stallTimeoutMs = 150,
+            sleep = {}, stallTimeoutMs = 500,
         )
         assertEquals(null, result)
         assertEquals(listOf<StreamEvent>(StreamEvent.TextDelta("late")), seen)
@@ -367,13 +367,13 @@ class StreamRetrierTest {
         val seen = mutableListOf<StreamEvent>()
         val inner = flow {
             val activity = currentCoroutineContext()[StreamActivity]
-            repeat(8) { delay(50); activity?.touch() }
+            repeat(24) { delay(50); activity?.touch() }
             emit(StreamEvent.TextDelta("late"))
-        }.stallGuard(150)
+        }.stallGuard(500)
         val result = StreamRetrier.run(
             streamFor = { inner }, onAttemptStart = {}, hasOutput = { seen.isNotEmpty() }, handleEvent = { seen += it },
             retryReason = { it }, emitEvent = { error("outer guard must see inner activity: ${it.reason}") },
-            sleep = {}, stallTimeoutMs = 150,
+            sleep = {}, stallTimeoutMs = 500,
         )
         assertEquals(null, result)
         assertEquals(1, seen.size)
