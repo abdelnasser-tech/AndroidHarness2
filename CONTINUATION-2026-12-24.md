@@ -46,3 +46,7 @@ Read this file + ~/MEMORY.md + ~/memory/topics/androidharness2.md first. You inh
 - PR #28 4.1-96 CI running (watcher proc_5572d5c96c38). PR #29 this summary CI running.
 - Round14 DONE exactly10, patches r14-1..10 ready integrate 4.1-97 after 96 merges: auto-scroll pin, copy timestamps, sh-n guard, bg wait cap90s, QuestionCard vanilla, Tavily keyless trio, fieldOrder, keepalive extension tranche, legacy attribution null, pins first-dispatch fix.
 - Then: merge 96, integrate97 PR CI merge, launch r15 exactly10, release latest signed APK in chat, dispatch dependency-pins + device-smoke.
+
+## Standing instruction (2026-12-24 14:51 CST)
+Update this summary after each update (merge, PR, round, release, user request) and push to GitHub main CONTINUATION-2026-12-24.md.
+Latest: 4.1-96 merged c793163a, summary merged 1710f5a1, PR#30 4.1-97 CI running, round15 exactly10 launched.
