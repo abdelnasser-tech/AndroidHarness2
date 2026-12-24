@@ -390,35 +390,11 @@ class AppContainer(val appContext: Context) {
     fun routedProvider(): com.androidharness.app.llm.LlmProvider = buildRoutedProvider()
 
     val engine: AgentEngine = buildEngine()
-    val runManager = com.androidharness.app.agent.RunManager(
-        context = appContext,
-        engine = engine,
-        sessions = sessions,
-        checkpoints = checkpoints,
-        workspace = workspace,
-        linuxEnv = linuxEnv,
-        settings = settings,
-        todoStore = todoStore,
-        providers = providers,
-        mcp = mcp,
-        repoMap = repoMap,
-        chatModels = chatModels,
-        canRun = runtimePolicy::canRun,
-    )
-    val cacheKeepalive = com.androidharness.app.agent.CacheKeepaliveManager(appContext, this)
-    init {
-        sessions.onSessionsDeleted = { ids -> ids.forEach { engine.invalidateFrozenSystem(it) } }
-        sessions.onSessionForked = { from, to -> engine.copyPrefixSnapshots(from, to) }
-        chatBackup.onChatCopied = { from, to -> engine.copyPrefixSnapshots(from, to) }
-        runManager.cacheKeepaliveCancel = { reason, sessionId -> cacheKeepalive.cancel(reason, sessionId) }
-        engine.cacheKeepaliveDiagnostic = cacheKeepalive::diagnosticDetail
-        engine.activityEventSink = runManager::handleActivityEvent
-        runCatching { cacheKeepalive.recoverOnForeground() }
-        runCatching { dailyBackup.migrateOnForeground() }
-        runManager.cacheKeepaliveSchedule = { sessionId, config, inputTokens ->
-            cacheKeepalive.scheduleAfterMainTurn(sessionId, config, inputTokens)
-        }
-    }
+    /** Delegates to [buildRunManager] in EngineRunWiring.kt. */
+    val runManager = buildRunManager()
+    /** Delegates to [buildCacheKeepalive] in EngineRunWiring.kt. */
+    val cacheKeepalive = buildCacheKeepalive()
+    init { wireEngineRunCallbacks() }
     val githubRepositories = com.androidharness.app.github.GitHubWorkspaces(this)
     val automation = com.androidharness.app.automation.AutomationManager(this)
     val reminders = com.androidharness.app.reminders.ReminderManager(appContext)
