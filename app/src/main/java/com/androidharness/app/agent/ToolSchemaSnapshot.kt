@@ -95,6 +95,17 @@ class ToolSchemaSnapshotStore(
         val deferralActive: Boolean,
         /** Live schema changes held for the next compaction fold. */
         val pendingSchemaChanges: List<String> = emptyList(),
+        /**
+         * Where the attached list came from, for cache diagnostics:
+         * disk/memory (frozen bytes replayed), rebuiltMissing /
+         * rebuiltCorrupt / rebuiltOversizedFile / rebuiltUnknownVersion
+         * / rebuiltEmpty (no frozen bytes survived; the list rebuilt
+         * from live candidates and may differ from last sent),
+         * deferOff (explicit setting appends), fold. A persist
+         * suffix (PersistFailed/PersistOversized/MemoryOnly) names a
+         * snapshot that will not survive process death.
+         */
+        val freezeSource: String = "memory",
     )
 
     private val lock = Any()
@@ -126,7 +137,9 @@ class ToolSchemaSnapshotStore(
     ): Result = withContext(Dispatchers.IO) {
         synchronized(lock) {
             val key = memoryKey(sessionId, chat)
-            val fromDisk = if (key in memory) null else loadDisk(sessionId, chat)
+            val load = if (key in memory) LoadOutcome(null, "memory")
+                else loadDiskOutcome(sessionId, chat)
+            val fromDisk = load.state
             val existing = memory[key] ?: fromDisk?.also { memory[key] = it }
             // Only a state actually read from disk counts as persisted.
             // A memory state whose persist failed must stay dirty so an
@@ -134,23 +147,22 @@ class ToolSchemaSnapshotStore(
             if (fromDisk != null && fromDisk.persistable && key !in lastPersisted) {
                 lastPersisted[key] = checksum(fromDisk)
             }
+            val freezeBase = when {
+                !deferEnabled && existing != null -> "deferOff"
+                existing == null ->
+                    "rebuilt" + load.source.replaceFirstChar { it.uppercase() }
+                !existing.persistable -> "rebuiltUnknownVersion"
+                existing.attached.isEmpty() && existing.knownDeferred.isEmpty() &&
+                    !existing.deferralActive -> "rebuiltEmpty"
+                load.source == "disk" -> "disk"
+                else -> "memory"
+            }
             val merged = merge(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools, catalogComplete)
             memory[key] = merged
             resolvedKeys += key
-            if (merged.persistable && dir != null) {
-                val sum = checksum(merged)
-                if (sum != lastPersisted[key] && sum !in oversizedKnown) {
-                    when (persist(sessionId, merged)) {
-                        PersistOutcome.PERSISTED -> lastPersisted[key] = sum
-                        PersistOutcome.OVERSIZED -> oversizedKnown += sum
-                        PersistOutcome.FAILED -> onPersistFailure(
-                            "tool snapshot persist failed session=" +
-                                FrozenSystemCache.sha256(sessionId).take(8) +
-                                " chat=" + chat)
-                    }
-                }
-            }
-            result(merged, candidates, deferEnabled, searchLoaded, catalogComplete)
+            val suffix = persistMerged(sessionId, chat, key, merged)
+            result(merged, candidates, deferEnabled, searchLoaded, catalogComplete,
+                freezeSource = freezeBase + suffix)
         }
     }
 
@@ -185,24 +197,39 @@ class ToolSchemaSnapshotStore(
             }
             memory[key] = merged
             resolvedKeys += key
-            if (merged.persistable && dir != null) {
-                val sum = checksum(merged)
-                if (sum != lastPersisted[key] && sum !in oversizedKnown) {
-                    when (persist(sessionId, merged)) {
-                        PersistOutcome.PERSISTED -> lastPersisted[key] = sum
-                        PersistOutcome.OVERSIZED -> oversizedKnown += sum
-                        PersistOutcome.FAILED -> onPersistFailure(
-                            "tool snapshot persist failed session=" +
-                                FrozenSystemCache.sha256(sessionId).take(8) +
-                                " chat=" + chat)
-                    }
-                }
-            }
-            result(merged, candidates, deferEnabled, searchLoaded, catalogComplete)
+            val suffix = persistMerged(sessionId, chat, key, merged)
+            result(merged, candidates, deferEnabled, searchLoaded, catalogComplete,
+                freezeSource = (if (catalogComplete) "fold" else "foldIncompleteCatalog") + suffix)
         }
     }
 
     internal enum class PersistOutcome { PERSISTED, OVERSIZED, FAILED }
+
+    private data class LoadOutcome(val state: State?, val source: String)
+
+    /**
+     * Persist [merged] if dirty; returns the diagnostics suffix naming
+     * a snapshot that will not survive process death, or empty.
+     * Caller holds [lock].
+     */
+    private fun persistMerged(sessionId: String, chat: Boolean, key: String, merged: State): String {
+        if (!merged.persistable) return "MemoryOnly"
+        if (dir == null) return "MemoryOnly"
+        val sum = checksum(merged)
+        if (sum in oversizedKnown) return "PersistOversized"
+        if (sum == lastPersisted[key]) return ""
+        return when (persist(sessionId, merged)) {
+            PersistOutcome.PERSISTED -> { lastPersisted[key] = sum; "" }
+            PersistOutcome.OVERSIZED -> { oversizedKnown += sum; "PersistOversized" }
+            PersistOutcome.FAILED -> {
+                onPersistFailure(
+                    "tool snapshot persist failed session=" +
+                        FrozenSystemCache.sha256(sessionId).take(8) +
+                        " chat=" + chat)
+                "PersistFailed"
+            }
+        }
+    }
 
     /**
      * Exact attached schemas persisted for [sessionId], or null when no
@@ -279,6 +306,7 @@ class ToolSchemaSnapshotStore(
         deferEnabled: Boolean,
         searchLoaded: List<String> = emptyList(),
         catalogComplete: Boolean = true,
+        freezeSource: String = "memory",
     ): Result {
         val candidateNames = candidates.mapTo(HashSet()) { it.name }
         val attachedNames = state.attached.mapTo(HashSet()) { it.name }
@@ -324,6 +352,7 @@ class ToolSchemaSnapshotStore(
             blockedTools = blocked,
             deferralActive = state.deferralActive,
             pendingSchemaChanges = pendingSchemaChanges(state, candidates, catalogComplete),
+            freezeSource = freezeSource,
         )
     }
 
@@ -370,23 +399,32 @@ class ToolSchemaSnapshotStore(
 
     // -- Persistence -------------------------------------------------------
 
-    private fun loadDisk(sessionId: String, chat: Boolean): State? {
-        val root = dir ?: return null
+    private fun loadDisk(sessionId: String, chat: Boolean): State? =
+        loadDiskOutcome(sessionId, chat).state
+
+    /**
+     * Disk load with the exact failure named: a missing, corrupt, or
+     * oversized snapshot rebuilds the attached list from live
+     * candidates, which can differ from the last-sent list and bust
+     * the cached prefix — diagnostics must say which, not guess.
+     */
+    private fun loadDiskOutcome(sessionId: String, chat: Boolean): LoadOutcome {
+        val root = dir ?: return LoadOutcome(null, "noDir")
         val file = fileFor(root, sessionId, chat)
-        if (!file.isFile) return null
+        if (!file.isFile) return LoadOutcome(null, "missing")
         if (file.length() > maxFileBytes) {
             file.delete()
-            return null
+            return LoadOutcome(null, "oversizedFile")
         }
         val decoded = runCatching { decode(file.readText(Charsets.UTF_8), chat) }.getOrNull()
         if (decoded == null) {
             // Corrupt or torn beyond the atomic rename: rebuild from the
             // live candidates and history instead of failing the turn.
             file.delete()
-            return null
+            return LoadOutcome(null, "corrupt")
         }
         file.setLastModified(System.currentTimeMillis())
-        return decoded
+        return LoadOutcome(decoded, "disk")
     }
 
     private fun persist(sessionId: String, state: State): PersistOutcome {

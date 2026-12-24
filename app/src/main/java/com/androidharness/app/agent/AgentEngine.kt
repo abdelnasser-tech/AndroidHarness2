@@ -446,6 +446,7 @@ class AgentEngine(
                 "toolSchemaPendingFold=" + pending.size +
                     ";toolSchemaPendingFoldNames=" + pending.take(8).joinToString(",")
             },
+            toolFreezeSources[sessionId]?.let { "toolFreeze=$it" },
         ).joinToString(";").takeIf { it.isNotBlank() },
     )
 
@@ -464,6 +465,10 @@ class AgentEngine(
     /** Live tool-schema changes held for a fold, by session, for cache diagnostics. */
     private val pendingToolSchemaChanges =
         java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+
+    /** Where each session's attached tool list came from, for cache diagnostics. */
+    private val toolFreezeSources =
+        java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** Frozen stable system prompt per session; see [FrozenSystemCache]. */
     private val frozenSystemCache = FrozenSystemCache(
@@ -947,6 +952,7 @@ class AgentEngine(
                 } else {
                     pendingToolSchemaChanges[sessionId] = adopted.pendingSchemaChanges
                 }
+                toolFreezeSources[sessionId] = adopted.freezeSource
             }
             if (compactionStep.compacted) {
                 pendingPrefix = CachePrefixLogger.prepare(sessionId, requestSystemPrompt, tools,
@@ -2417,6 +2423,7 @@ class AgentEngine(
         val pending = snapshot?.pendingSchemaChanges.orEmpty()
         if (pending.isEmpty()) pendingToolSchemaChanges.remove(sessionId)
         else pendingToolSchemaChanges[sessionId] = pending
+        snapshot?.let { toolFreezeSources[sessionId] = it.freezeSource }
         return RoundRequest(requestRegistry, tools, requestSystemPrompt, stableSections, tailText,
             blockedTools, bufferKey, textWrites, pending)
     }

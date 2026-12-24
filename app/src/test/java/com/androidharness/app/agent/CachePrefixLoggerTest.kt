@@ -452,6 +452,70 @@ class CachePrefixLoggerTest {
         assertTrue(legacyDetail, legacyDetail.contains("safety=unknown"))
     }
 
+    @Test fun `legacy 113 hash format proves same tools and history at 118`() {
+        // Device row 113->118: 0/456,460 cached, tools changed at
+        // tools[0], append(+3), pending fold 9. Root cause was the
+        // 4.1-74 diagnostic hash canonicalization (deep-sorted schema
+        // and reasoning keys) compared against hashes a 4.1-73 build
+        // recorded in stored key order. The wire deep-sorted all
+        // along, so the same frozen tools must prove same.
+        fun unsortedTool(name: String) = ToolSchema(
+            name, "desc $name", Json.parseToJsonElement(
+                """{"type":"object","properties":{"zeta":{},"alpha":{}},"required":["zeta"]}"""
+            ).jsonObject)
+        val tools = listOf(unsortedTool("shell"), unsortedTool("bg_kill"))
+        val opaque = ChatMessage(
+            Role.ASSISTANT, "working",
+            generation = GenerationMetadata(state = ProviderMessageState(
+                "meta", "endpoint-hash", "muse-ember-1.1", "responses",
+                listOf(Json.parseToJsonElement(
+                    """{"type":"reasoning","id":"one","summary":[]}""").jsonObject))))
+        val history113 = listOf(ChatMessage(Role.USER, "goal"), opaque)
+        val current = CachePrefixLogger.snapshot(
+            "sys", tools, history113, identity = "id1",
+            sentAt = 1_000L, appVersionCode = 118)
+        // The formats really differ for unsorted keys; otherwise this
+        // fixture proves nothing.
+        assertFalse(current.toolsHash == current.legacyToolsHash)
+        assertFalse(current.wireMessageHashes == current.legacyWireMessageHashes)
+        // What 4.1-73 persisted: legacy-format hashes, no legacy fields.
+        val legacy113 = current.copy(
+            toolsHash = current.legacyToolsHash,
+            toolHashes = current.legacyToolHashes,
+            wireMessageHashes = current.legacyWireMessageHashes,
+            legacyToolHashes = emptyList(), legacyToolsHash = "",
+            legacyWireMessageHashes = emptyList(),
+            appVersionCode = 113)
+        val appended = CachePrefixLogger.snapshot(
+            "sys", tools,
+            history113 + ChatMessage(Role.USER, "next") +
+                ChatMessage(Role.ASSISTANT, "ok") +
+                ChatMessage(Role.USER, "again"),
+            identity = "id1", sentAt = 2_000L, appVersionCode = 118)
+        val detail = CachePrefixLogger.identityDetail(legacy113, appended, now = 2_000L)!!
+        assertTrue(detail, detail.contains("tools=same"))
+        assertTrue(detail, detail.contains("history=append(+3)"))
+        assertTrue(detail, detail.contains("divergenceClass=appendOnly"))
+        assertTrue(detail, detail.contains("appVersion=113->118"))
+        val diff = CachePrefixLogger.firstDiff(legacy113, appended,
+            history113 + ChatMessage(Role.USER, "next"))
+        assertFalse(diff, diff.contains("tools"))
+        // A real schema change still reads changed across the boundary.
+        val changed = CachePrefixLogger.snapshot(
+            "sys", listOf(tools[0].copy(description = "changed"), tools[1]),
+            history113, identity = "id1", sentAt = 2_000L, appVersionCode = 118)
+        val changedDetail = CachePrefixLogger.identityDetail(legacy113, changed, now = 2_000L)!!
+        assertTrue(changedDetail, changedDetail.contains("tools=changed"))
+        assertTrue(CachePrefixLogger.firstDiff(legacy113, changed, history113)
+            .contains("tools[0]"))
+        // Legacy hashes survive the persisted round-trip in column 13.
+        val decoded = CachePrefixLogger.decodePersisted(
+            CachePrefixLogger.encodePersisted("0123456789abcdef", current))!!.second
+        assertEquals(current.legacyToolsHash, decoded.legacyToolsHash)
+        assertEquals(current.legacyToolHashes, decoded.legacyToolHashes)
+        assertEquals(current.legacyWireMessageHashes, decoded.legacyWireMessageHashes)
+    }
+
     @Test fun `safety routing does not mask simultaneous params change`() {
         val identity = "OPENAI_RESPONSES|https://api.meta.ai/v1|muse-ember-1.1"
         fun inputs(safety: String) = CachePrefixLogger.RequestIdentity(

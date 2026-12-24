@@ -128,6 +128,20 @@ object CachePrefixLogger {
         val prefixFloorChars: Int = 0,
         /** Hash of sent header order; empty = legacy unknown. */
         val headersOrderHash: String = "",
+        /**
+         * Pre-4.1-74 hash format: tool parameters and reasoning state
+         * hashed in stored key order instead of deep-sorted. The wire
+         * deep-sorted since 4.1-28, so a legacy hash and the current
+         * hash of the same tools/messages are the same wire bytes.
+         * Carried so a snapshot or keepalive record written by an older
+         * build still proves same instead of reading tools=changed and
+         * forfeiting keepalive across the update (device row
+         * 113->118: tools[0] changed, keepalive stopped tools
+         * diverged, 456,460-token prefix cold after 187 idle minutes).
+         */
+        val legacyToolHashes: List<String> = emptyList(),
+        val legacyToolsHash: String = "",
+        val legacyWireMessageHashes: List<String> = emptyList(),
         /** 1 metadata.user_id sent, 0 not sent, -1 legacy unknown. */
         val metadataUserIdSent: Int = -1,
     ) {
@@ -254,8 +268,15 @@ object CachePrefixLogger {
             snap.wireMessageHashes.take(2000).joinToString(","),
             snap.messageMeta.take(2000).joinToString(","),
             snap.prefixFloorChars.toString(),
+            // Legacy-format hashes ride column 13 after the existing
+            // fields: an older build reading this row ignores them,
+            // a current build proves same across the hash-format
+            // boundary instead of inventing a tools change.
             listOf(snap.headersOrderHash, snap.safetyHash,
-                snap.metadataUserIdSent.toString()).joinToString(","),
+                snap.metadataUserIdSent.toString(), snap.legacyToolsHash,
+                snap.legacyToolHashes.take(2000).joinToString("."),
+                snap.legacyWireMessageHashes.take(2000).joinToString("."),
+            ).joinToString(","),
         ).joinToString("\t")
 
     /**
@@ -338,6 +359,18 @@ object CachePrefixLogger {
                 parts[12].split(",").getOrNull(2)?.toIntOrNull()
                     ?.takeIf { it in -1..1 } ?: -1
             } else -1,
+            legacyToolsHash = if (parts.size >= 13) {
+                parts[12].split(",").getOrNull(3)
+                    ?.takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty()
+            } else "",
+            legacyToolHashes = if (parts.size >= 13) {
+                parts[12].split(",").getOrNull(4).orEmpty().split(".")
+                    .filter { it.matches(Regex("[0-9a-f]{16,64}")) }.take(2000)
+            } else emptyList(),
+            legacyWireMessageHashes = if (parts.size >= 13) {
+                parts[12].split(",").getOrNull(5).orEmpty().split(".")
+                    .filter { it.matches(Regex("[0-9a-f]{16,64}")) }.take(2000)
+            } else emptyList(),
         )
     }
 
@@ -944,6 +977,14 @@ object CachePrefixLogger {
                 )
             })
         }
+        // Same tools hashed the pre-4.1-74 way (stored key order), so
+        // a legacy snapshot/record proves same across the boundary.
+        val legacyToolHashes = tools.map { tool ->
+            hash(buildString {
+                field(tool.name); field(tool.description)
+                field(tool.parametersJson.toString())
+            })
+        }
         val tail = messages.withIndex().filter { it.value.ephemeral }
         val identityParts = canonicalIdentity(identity).split("|", limit = 3)
         return Snapshot(
@@ -991,6 +1032,10 @@ object CachePrefixLogger {
             endpointHash = identityParts.getOrNull(1)?.takeIf { it.isNotBlank() }?.let(::hash).orEmpty(),
             modelHash = identityParts.getOrNull(2)?.takeIf { it.isNotBlank() }?.let(::hash).orEmpty(),
             wireMessageHashes = messages.filterNot { it.ephemeral }.map { wireMessageHash(it) },
+            legacyToolHashes = legacyToolHashes,
+            legacyToolsHash = hash(legacyToolHashes.joinToString(",")),
+            legacyWireMessageHashes = messages.filterNot { it.ephemeral }
+                .map { wireMessageHash(it, legacy = true) },
             messageMeta = messages.filterNot { it.ephemeral }.map {
                 "${it.role.name}:${it.text.length}:${it.images.size}:${it.imageData.size}:${it.toolCalls.size}"
             },
@@ -1056,7 +1101,7 @@ object CachePrefixLogger {
      * provider message state and per-tool response reasoning. Hashes only;
      * the state itself never enters the snapshot.
      */
-    internal fun wireMessageHash(m: ChatMessage): String {
+    internal fun wireMessageHash(m: ChatMessage, legacy: Boolean = false): String {
         val state = m.generation.state
         return hash(buildString {
             field(messageHash(m))
@@ -1071,13 +1116,15 @@ object CachePrefixLogger {
             // DB may permute object keys without changing semantics;
             // hash the canonical form the wire comparison cares about.
             state?.items?.forEach {
-                field(hash(com.androidharness.app.llm.CanonicalRequestOrder.deepSort(it).toString()))
+                field(hash(if (legacy) it.toString() else
+                    com.androidharness.app.llm.CanonicalRequestOrder.deepSort(it).toString()))
             }
             for (call in m.toolCalls) {
                 field(call.responseProviderId)
                 field(call.responseReasoning.size.toString())
                 call.responseReasoning.forEach {
-                    field(hash(com.androidharness.app.llm.CanonicalRequestOrder.deepSort(it).toString()))
+                    field(hash(if (legacy) it.toString() else
+                        com.androidharness.app.llm.CanonicalRequestOrder.deepSort(it).toString()))
                 }
             }
         })
@@ -1098,6 +1145,37 @@ object CachePrefixLogger {
             update(value.substring(start, end).toByteArray(Charsets.UTF_8))
             start = end
         }
+    }
+
+    /**
+     * Same tool list across the pre/post-4.1-74 hash-format boundary:
+     * either side's current hash matching the other's legacy hash is
+     * the same wire bytes (the wire deep-sorted all along).
+     */
+    internal fun toolsEquivalent(previous: Snapshot, current: Snapshot): Boolean =
+        previous.toolsHash.isNotBlank() && current.toolsHash.isNotBlank() &&
+            (previous.toolsHash == current.toolsHash ||
+                previous.toolsHash == current.legacyToolsHash ||
+                previous.legacyToolsHash == current.toolsHash)
+
+    /** Recorded tools hash (either format) matches this candidate. */
+    internal fun toolsHashMatches(recorded: String, candidate: Snapshot): Boolean =
+        recorded.isNotBlank() &&
+            (recorded == candidate.toolsHash || recorded == candidate.legacyToolsHash)
+
+    /**
+     * First [count] history hashes equivalent across hash formats:
+     * each recorded hash matches the candidate's current or legacy
+     * hash at the same index.
+     */
+    internal fun historyPrefixEquivalent(
+        recorded: List<String>,
+        candidate: List<String>,
+        candidateLegacy: List<String>,
+        count: Int = recorded.size,
+    ): Boolean = candidate.size >= count && (0 until count).all { i ->
+        recorded[i] == candidate[i] ||
+            (i < candidateLegacy.size && recorded[i] == candidateLegacy[i])
     }
 
     /**
@@ -1123,18 +1201,26 @@ object CachePrefixLogger {
         val previousHistory = if (useWire) previous!!.wireMessageHashes
             else previous?.messageHashes.orEmpty()
         val currentHistory = if (useWire) current.wireMessageHashes else current.messageHashes
+        val currentLegacyHistory = if (useWire) current.legacyWireMessageHashes
+            else current.legacyWireMessageHashes
         val history = when {
             previous == null || previousHistory.isEmpty() || currentHistory.isEmpty() -> "unknown"
-            previousHistory == currentHistory -> "same"
+            previousHistory.size == currentHistory.size &&
+                historyPrefixEquivalent(previousHistory, currentHistory, currentLegacyHistory) ->
+                "same"
             currentHistory.size > previousHistory.size &&
-                currentHistory.subList(0, previousHistory.size) == previousHistory ->
+                historyPrefixEquivalent(previousHistory, currentHistory, currentLegacyHistory) ->
                 "append(+${currentHistory.size - previousHistory.size})"
             else -> "changed"
         }
         val mutation = run {
             if (previous == null) return@run null
             val overlap = minOf(previousHistory.size, currentHistory.size)
-            val index = (0 until overlap).firstOrNull { previousHistory[it] != currentHistory[it] }
+            val index = (0 until overlap).firstOrNull {
+                previousHistory[it] != currentHistory[it] &&
+                    !(it < currentLegacyHistory.size &&
+                        previousHistory[it] == currentLegacyHistory[it])
+            }
                 ?: return@run null
             val before = previous.messageMeta.getOrNull(index)?.split(":")
             val after = current.messageMeta.getOrNull(index)?.split(":")
@@ -1184,7 +1270,8 @@ object CachePrefixLogger {
         }
         val fields = mutableListOf(
             "system=${state(previous?.systemHash.orEmpty(), current.systemHash)}",
-            "tools=${state(previous?.toolsHash.orEmpty(), current.toolsHash)}",
+            "tools=${if (previous != null && toolsEquivalent(previous, current)) "same"
+                else state(previous?.toolsHash.orEmpty(), current.toolsHash)}",
             "history=$history",
             "tail=${state(previous?.tailHash.orEmpty(), current.tailHash)}",
             "images=$images",
@@ -1235,7 +1322,8 @@ object CachePrefixLogger {
         // tools proven same; a legacy snapshot that cannot prove them
         // reads legacyUnknown instead of inventing an append-only
         // prefix (and with it, provider blame).
-        val toolsState = state(previous?.toolsHash.orEmpty(), current.toolsHash)
+        val toolsState = if (previous != null && toolsEquivalent(previous, current)) "same"
+            else state(previous?.toolsHash.orEmpty(), current.toolsHash)
         val systemState = state(previous?.systemHash.orEmpty(), current.systemHash)
         val tailState = state(previous?.tailHash.orEmpty(), current.tailHash)
         // Safety identity is routing only: it used to also count as
@@ -1395,7 +1483,7 @@ object CachePrefixLogger {
      * Legacy snapshots without per-tool hashes fall back to "tools".
      */
     private fun toolsDiff(prev: Snapshot, current: Snapshot): String? {
-        if (prev.toolsHash == current.toolsHash) return null
+        if (toolsEquivalent(prev, current)) return null
         // An empty per-tool list with a non-empty tools hash is a legacy
         // unknown; an empty list whose hash is the empty-list hash is a
         // genuine zero-tool request and diffs by index and count below.
@@ -1406,7 +1494,12 @@ object CachePrefixLogger {
         }
         val overlap = minOf(prev.toolHashes.size, current.toolHashes.size)
         for (i in 0 until overlap) {
-            if (prev.toolHashes[i] != current.toolHashes[i]) return "tools[$i]"
+            val equivalent = prev.toolHashes[i] == current.toolHashes[i] ||
+                (i < current.legacyToolHashes.size &&
+                    prev.toolHashes[i] == current.legacyToolHashes[i]) ||
+                (i < prev.legacyToolHashes.size &&
+                    prev.legacyToolHashes[i] == current.toolHashes[i])
+            if (!equivalent) return "tools[$i]"
         }
         return when {
             current.toolHashes.size > prev.toolHashes.size ->

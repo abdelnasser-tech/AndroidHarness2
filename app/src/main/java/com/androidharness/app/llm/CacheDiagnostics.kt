@@ -349,7 +349,7 @@ data class CacheDiagnostics(
             "responsesDedupe", "msgMutation", "msgTailDistance",
             "tailAdjacentCandidate", "requestClass",
             "prefixFloorChars", "divergenceClass", "keySlot",
-            "toolSchemaPendingFold", "toolSchemaPendingFoldNames",
+            "toolSchemaPendingFold", "toolSchemaPendingFoldNames", "toolFreeze",
         )
         private val IDENTITY_VALUE = Regex(
             "same|changed|unknown|append\\(\\+\\d{1,6}\\)|sent|notSent|" +

@@ -511,14 +511,19 @@ internal fun keepalivePrefixMatches(
     identity: String,
 ): Boolean {
     val candidate = CachePrefixLogger.snapshot(systemPrompt, tools, messages, identity)
+    // Hash-format boundary (4.1-74 deep-sorted tool/reasoning hashes):
+    // a record written by an older build carries legacy-format hashes
+    // of the same wire bytes. Accepting only the current format
+    // stopped keepalive as "(tools diverged)" across the update and
+    // let the prefix evict during the idle gap (device 113->118).
     return candidate.systemHash == record.systemHash &&
-        candidate.toolsHash == record.toolsHash &&
+        CachePrefixLogger.toolsHashMatches(record.toolsHash, candidate) &&
         candidate.messageHashes.size >= record.messageHashes.size &&
         candidate.messageHashes.subList(0, record.messageHashes.size) == record.messageHashes &&
         (record.wireMessageHashes.isEmpty() ||
-            (candidate.wireMessageHashes.size >= record.wireMessageHashes.size &&
-                candidate.wireMessageHashes.subList(0, record.wireMessageHashes.size) ==
-                    record.wireMessageHashes))
+            CachePrefixLogger.historyPrefixEquivalent(
+                record.wireMessageHashes, candidate.wireMessageHashes,
+                candidate.legacyWireMessageHashes))
 }
 
 /**
@@ -537,7 +542,7 @@ internal fun keepalivePrefixMismatch(
     val candidate = CachePrefixLogger.snapshot(systemPrompt, tools, messages, identity)
     return when {
         candidate.systemHash != record.systemHash -> "system"
-        candidate.toolsHash != record.toolsHash -> "tools"
+        !CachePrefixLogger.toolsHashMatches(record.toolsHash, candidate) -> "tools"
         candidate.messageHashes.size < record.messageHashes.size -> "msgCount"
         else -> {
             val index = record.messageHashes.indices.firstOrNull {
@@ -545,13 +550,14 @@ internal fun keepalivePrefixMismatch(
             }
             if (index != null) "msg[$index]"
             else if (record.wireMessageHashes.isNotEmpty() &&
-                (candidate.wireMessageHashes.size < record.wireMessageHashes.size ||
-                    record.wireMessageHashes.indices.any {
-                        candidate.wireMessageHashes[it] != record.wireMessageHashes[it]
-                    })) {
+                !CachePrefixLogger.historyPrefixEquivalent(
+                    record.wireMessageHashes, candidate.wireMessageHashes,
+                    candidate.legacyWireMessageHashes)) {
                 val wireIndex = record.wireMessageHashes.indices.firstOrNull {
                     candidate.wireMessageHashes.getOrNull(it) !=
-                        record.wireMessageHashes[it]
+                        record.wireMessageHashes[it] &&
+                        candidate.legacyWireMessageHashes.getOrNull(it) !=
+                            record.wireMessageHashes[it]
                 }
                 "wireMsg[${wireIndex ?: -1}]"
             } else "none"

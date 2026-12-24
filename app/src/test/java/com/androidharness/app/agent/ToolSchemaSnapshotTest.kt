@@ -457,6 +457,46 @@ class ToolSchemaSnapshotTest {
     }
 
     @Test
+    fun `113 to 118 pending nine core schemas freeze byte identical`() {
+        // Device row: toolSchemaPendingFold=9 (bg_kill, bg_list,
+        // env_status, recall, recent_chats, remember, search_chats,
+        // shell, +1) across appVersion 113->118. Pending is correct;
+        // the attached list must not move until fold.
+        val pendingNames = listOf(
+            "bg_kill", "bg_list", "env_status", "recall", "recent_chats",
+            "remember", "search_chats", "shell", "ask_user")
+        val huge = schema("plugin_huge", "Huge. " + "x".repeat(50_000))
+        val before = pendingNames.map { schema(it) } + huge
+        val dir = tempDir()
+        val first = resolve(ToolSchemaSnapshotStore(dir), candidates = before)
+        assertEquals("rebuiltMissing", first.freezeSource)
+        val afterUpdate = pendingNames.map {
+            schema(it, "Changed $it schema after update.")
+        } + huge
+        // Restart + update: new store over the same dir.
+        val restarted = resolve(
+            ToolSchemaSnapshotStore(dir), candidates = afterUpdate.reversed())
+        assertEquals(first.attached, restarted.attached)
+        assertEquals(
+            first.attached.map { it.parametersJson.toString() },
+            restarted.attached.map { it.parametersJson.toString() })
+        assertEquals(pendingNames.toSet(), restarted.pendingSchemaChanges.toSet())
+        assertEquals(9, restarted.pendingSchemaChanges.size)
+        assertEquals("disk", restarted.freezeSource)
+    }
+
+    @Test
+    fun `corrupt snapshot rebuild names freeze source`() {
+        val dir = tempDir()
+        resolve(ToolSchemaSnapshotStore(dir))
+        val file = dir.listFiles()!!.single { it.name.endsWith("-code.json") }
+        file.writeText("{not json")
+        val rebuilt = resolve(ToolSchemaSnapshotStore(dir))
+        assertEquals("rebuiltCorrupt", rebuilt.freezeSource)
+        assertTrue(rebuilt.attached.isNotEmpty())
+    }
+
+    @Test
     fun `chat already promoted by older build keeps promoted list`() {
         val dir = tempDir()
         val promoted = base + schema("ask_user", "Rich ask_user schema.")
