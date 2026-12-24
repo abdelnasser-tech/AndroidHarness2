@@ -215,3 +215,20 @@ Remaining, in order: codeReady/codeDelta/blockPreviews/answerText
 behind a host seam (fileBlocks/codeTracker/argumentFragments state,
 buffered-model marking), then the Usage branch only with
 cache-diagnostic order pins, then the handler shell itself.
+
+## prepareRun head + capability/history extraction (ah2-pool-preparerun3)
+
+Extracted verbatim behind Host seams: `PrepareRunHead` (settings
+snapshot, config/skill freeze, run context, session-start/message
+hooks, emitter, blocked-prompt exit, prefix settings, budget and
+anchored-estimation state) and `PrepareRunHistory` (model-capability
+gate, history resolve, image strip, turn-image inventory). The head
+still runs its hook/emitter body inside `withContext(runContext)`;
+prepareRun re-enters that same context element for the remaining
+setup (worldbook, system prompt, scoped tools, registry/provider,
+PreparedRun holder). The gate exit is `return null` in the extracted
+function for the original `return@withContext null`.
+
+Remaining prepareRun: worldbook/system-prompt/scoped-tools delegates,
+memory query, registry/provider construction and the PreparedRun
+holder itself, which moves only with what is left of prepareRun.

@@ -26,8 +26,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.contentOrNull
@@ -1308,112 +1306,37 @@ class AgentEngine(
         pluginsApproved: Boolean,
         sendEvent: suspend (AgentEvent) -> Unit,
     ): PreparedRun? {
-        // One settings snapshot per run, read before skill freeze: the
-        // read also refreshes the caveman/disabled atomics the store
-        // consults, so catalog, style block, and frozen key agree even
-        // on the first run after process start or a just-made toggle.
-        val runSettings = cavemanSettings()
-        val loadedConfig = (if (conversation.isChat) com.androidharness.app.config.HarnessConfig()
-            else projectConfiguration ?: configuration(workspace))
-            // Settings-disabled skills leave the plugin summary too, not
-            // just the catalog: the loader cannot see Settings toggles.
-            .hidingDisabledSkills(runSettings.disabledSkills)
-        val projectConfig = if (pluginsApproved) loadedConfig
-            else loadedConfig.copy(plugins = emptyList(), languageServers = emptyList(), pluginBins = emptyList(),
-                // The summary must not promise components this run stripped.
-                pluginSummaries = loadedConfig.pluginSummaries.map {
-                    it.copy(commands = emptyList(), hooks = 0, languageServers = emptyList())
-                })
-        val selectedSkillStore = withContext(kotlinx.coroutines.Dispatchers.IO) {
-            skills.forWorkspace(workspace).configured(projectConfig).freeze()
-        }
-        val runContext = com.androidharness.app.config.ConfigRunContext(projectConfig, selectedSkillStore, pluginHooks,
-            hookRun = hookContext(sessionId, workspace, permissionMode(), mode, projectConfig, config, apiKey, options))
-        return withContext(runContext) {
-        // Hook messages raised before the event emitter exists are shown once it does.
-        val earlyNotices = mutableListOf<String>()
-        suspend fun hook(name: String, event: kotlinx.serialization.json.JsonObject = kotlinx.serialization.json.JsonObject(emptyMap())) =
-            runContext.fire(name, event).also { earlyNotices += it.messages }
-        val hooksActive = projectConfig.plugins.isNotEmpty() && pluginHooks != null
-        val sessionStartKey = com.androidharness.app.config.SessionStartHookCache.key(
-            sessionId = sessionId,
-            workspacePath = workspace.displayPath,
-            pluginFingerprint = projectConfig.plugins.joinToString(",") { plugin ->
-                plugin.name + ":" + plugin.commands.size + ":" + plugin.hooks.sorted().joinToString("+")
-            },
-            permissionMode = permissionMode().name,
-        )
-        val cachedSessionStart = if (hooksActive) {
-            com.androidharness.app.config.SessionStartHookCache.instructions(sessionStartKey)
-        } else null
-        val started = when {
-            !hooksActive -> com.androidharness.app.config.HookResult()
-            cachedSessionStart != null -> {
-                android.util.Log.i("HarnessDispatch", "hook event=session.start cached, skipped")
-                com.androidharness.app.config.HookResult(instructions = cachedSessionStart)
-            }
-            else -> hook(com.androidharness.app.config.HookEvents.SESSION_START, kotlinx.serialization.json.buildJsonObject {
-                put("source", if (history.any { it.role == Role.ASSISTANT }) "resume" else "startup")
-            }).also { result ->
-                com.androidharness.app.config.SessionStartHookCache.store(sessionStartKey, result.instructions)
-            }
-        }
-        val received = if (!hooksActive) com.androidharness.app.config.HookResult() else hook(com.androidharness.app.config.HookEvents.MESSAGE, kotlinx.serialization.json.buildJsonObject {
-            put("message", runContext.redact(history.lastOrNull { it.role == Role.USER }?.text.orEmpty()))
-        })
-        val startNotes = listOf(started.instructions, received.instructions).filter(String::isNotBlank).joinToString("\n").let { if (it.isBlank()) "" else "\n\n$it" }
-        var config = config
-        // Parallel subagents emit from async children, plain flow{} forbids
-        // cross-coroutine emission even when serialized, channelFlow exists
-        // for exactly this. The local shim keeps every emit(...) call site.
-        val eventMutex = Mutex()
-        suspend fun emit(event: AgentEvent) {
-            eventMutex.withLock {
-                if (durableEvent != null) durableEvent(event) else sendEvent(event)
-            }
-        }
-        earlyNotices.forEach { emit(AgentEvent.Notice(it)) }
-        earlyNotices.clear()
-        val blockedPrompt = received.denied ?: runContext.stopRequested.get()
-        if (blockedPrompt != null) {
-            emit(AgentEvent.Notice("Prompt blocked by a plugin hook: $blockedPrompt"))
-            emit(AgentEvent.Finished())
-            return@withContext null
-        }
-        // Rebuilt when Full access toggles, because the path rules the model
-        // is told about change with it.
-        var replySettings = runSettings
-        // Prefix-relevant settings freeze for this run; unrelated mid-run
-        // settings writes must not rebuild the system prompt or tool set
-        // between rounds. Non-prefix fields stay live. See PrefixSettings.
-        val prefixSettings = PrefixSettings.from(replySettings)
-        val localChat = com.androidharness.app.local.LocalModelCatalog.isLocal(config.id)
-        // RunManager already folded in a self-hosted server's real context; never raise past it.
-        // Lowered mid-run when the server rejects a request as too long and names its real window.
-        // One holder for the limit and the recovery state: a new local here would be saved at
-        // every suspension point of this method, which is already near the JVM size limit.
-        val budget = ContextBudget(ChatContextPolicy.runLimit(conversation.isChat, maxContextTokens,
-            options.modelCatalogs[config.id]?.firstOrNull { it.id == config.model }?.contextTokens,
-            replySettings.learnedContextLimits[TextFileWrites.modelKey(config.id, config.model)], localChat))
-        val agentContextEnabled = !localChat || replySettings.localModelAgentContext
-        // Anchored estimation and compaction hysteresis state for this run.
-        // The anchor is the provider's last counted input for the exact
-        // serialized size sent; ratios are learned per provider and model.
-        var learnedRatios: Map<String, Double> =
-            runCatching { learnedCharsPerToken() }.getOrDefault(emptyMap())
-        var estimateAnchor: ContextEstimator.Anchor? =
-            CachePrefixLogger.storedAnchor(sessionId,
-                TextFileWrites.modelKey(config.id, config.model))?.let {
-                ContextEstimator.Anchor(it.modelKey, it.inputTokens, it.chars, it.imageTokens)
-            }
-        var pendingRequestChars = 0L
-        var pendingImageTokens = 0
-        var roundsSinceCompaction = Int.MAX_VALUE / 2
-        var compactionsThisRun = 0
-        // Saved-key identity that actually served a main request this run,
-        // reported on usage after rotation failover; keepalive reuses it.
-        var successfulKeyId: String? = null
-        var successfulKeySlot: Int? = null
+        // Settings snapshot, config/skill freeze, session-start/message
+        // hooks, emit + blocked-prompt exit, and budget/anchor state:
+        // see PrepareRunHead (extracted verbatim; prefix bytes identical).
+        val head = PrepareRunHead.prepare(
+            PrepareRunHead.Host(cavemanSettings, ::configuration, skills, pluginHooks,
+                { s, w, p, m, pc, c, k, o -> hookContext(s, w, p, m, pc, c, k, o) },
+                learnedCharsPerToken),
+            sessionId, config, apiKey, history, permissionMode, workspace, options,
+            maxContextTokens, mode, conversation, projectConfiguration, pluginsApproved,
+            durableEvent, sendEvent) ?: return null
+        val projectConfig = head.projectConfig
+        val selectedSkillStore = head.selectedSkillStore
+        val runContext = head.runContext
+        val earlyNotices = head.earlyNotices
+        val hooksActive = head.hooksActive
+        val startNotes = head.startNotes
+        var config = head.config
+        var replySettings = head.replySettings
+        val prefixSettings = head.prefixSettings
+        val localChat = head.localChat
+        val budget = head.budget
+        val agentContextEnabled = head.agentContextEnabled
+        var learnedRatios = head.learnedRatios
+        var estimateAnchor = head.estimateAnchor
+        var pendingRequestChars = head.pendingRequestChars
+        var pendingImageTokens = head.pendingImageTokens
+        var roundsSinceCompaction = head.roundsSinceCompaction
+        var compactionsThisRun = head.compactionsThisRun
+        var successfulKeyId = head.successfulKeyId
+        var successfulKeySlot = head.successfulKeySlot
+        return withContext(head.runContext) {
         // Native worldbook match, volatile tail and stable ephemeral
         // pin: see RunWorldbook (extracted verbatim; prefix bytes
         // identical).
@@ -1449,36 +1372,18 @@ class AgentEngine(
             ScopedRunTools.Host(registry, chatOnlyTools),
             conversation, searchDepth, chatImageFrequency)
         val scopedSearch = scopedTools.search
-        // The provider's catalog knows best in both modes; the name heuristic only fills in when it is silent.
-        val capabilities = com.androidharness.app.llm.ModelCapabilities.of(config, options.modelCatalogs)
-        if (!localChat && !capabilities.modelType.chatLike &&
-            capabilities.modelType != com.androidharness.app.llm.ModelCapabilities.ModelType.UNKNOWN) {
-            emit(AgentEvent.Notice(
-                "${config.model} is a ${capabilities.modelType.label.lowercase()} model, not a normal chat model. " +
-                    "AH2 did not send this chat, tools, or images to it. Switch to a chat model, or use the " +
-                    "matching media or voice tool if one is configured."))
-            emit(AgentEvent.Finished())
-            return@withContext null
-        }
-        val imageCapable = capabilities.nativeImages
-        val chatHistory = if (agentContextEnabled) history else com.androidharness.app.local.LocalChatCodec.plainChatMessages(history)
-        // Resolve first; delivery status is reconciled with the actual request bytes below.
-        val resolvedHistory = chatHistory.map { it.withImagesResolved() }
-            .let { if (conversation.isChat) it else ImageWorkspaceNotes.clampThenAnnotate(it, modelSeesImages = imageCapable) }
-        val working = (if (conversation.isChat && imageCapable)
-            ChatImageContext.attach(resolvedHistory, resolve = imageStore::resolve, load = imageStore::remoteImage) else resolvedHistory).toMutableList()
-        // If active model is known to be text-only, strip image data upfront.
-        // A configured functional Vision model describes the images first
-        // (issue #157); unset or failed falls back to OCR/omission exactly
-        // as before.
-        if (!localChat && !imageCapable) {
-            val (sanitized, _) = stripImagesWithVisionFallback(
-                working, config, apiKey, projectConfig.functionalModels) { emit(it) }
-            working.clear()
-            working.addAll(sanitized)
-        }
-        val turnImages = com.androidharness.app.tools.ChatImageTurnInventory(working)
-        var visionAvailable = imageCapable
+        // Model-capability gate and history resolve/image strip:
+        // see PrepareRunHistory (extracted verbatim; history bytes
+        // identical).
+        val resolved = PrepareRunHistory.prepare(
+            PrepareRunHistory.Host(imageStore::resolve, imageStore::remoteImage,
+                { it.withImagesResolved() }, ::stripImagesWithVisionFallback),
+            config, apiKey, options, conversation, history, localChat,
+            agentContextEnabled, projectConfig, head.emit) ?: return@withContext null
+        val imageCapable = resolved.imageCapable
+        val working = resolved.working
+        val turnImages = resolved.turnImages
+        var visionAvailable = resolved.visionAvailable
         // The browser tool reads vision availability live; it must see
         // the holder var the loop updates, not this setup local.
         lateinit var preparedRef: PreparedRun
@@ -1488,8 +1393,8 @@ class AgentEngine(
         // Stable per-session cache routing for providers that support it.
         val requestOptions = options.copy(cacheKey = sessionId)
         PreparedRun(
-            projectConfig, selectedSkillStore, runContext, earlyNotices, ::hook,
-            hooksActive, startNotes, ::emit, config, replySettings, prefixSettings,
+            projectConfig, selectedSkillStore, runContext, earlyNotices, head.hook,
+            hooksActive, startNotes, head.emit, config, replySettings, prefixSettings,
             localChat, budget, agentContextEnabled, learnedRatios, estimateAnchor,
             pendingRequestChars, pendingImageTokens, roundsSinceCompaction,
             compactionsThisRun, successfulKeyId, successfulKeySlot, worldBookPlanStable,
