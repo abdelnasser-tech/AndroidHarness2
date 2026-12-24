@@ -1617,4 +1617,6 @@
     <string name="pm_revision">ревизия %1$s</string>
     <string name="pm_installed_on">установлено %1$s</string>
     <string name="pm_update_pushed">отправлено %1$s</string>
+    <string name="chat_compact_chat">Сжать чат</string>
+    <string name="chat_policy_resend_blocked">Эта история была отфильтрована по политике контента провайдера, поэтому не была отправлена повторно без изменений: повторные нарушения могут ограничить API-ключ. Сначала сожмите чат или смените модель/провайдера.</string>
 </resources>

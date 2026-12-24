@@ -1578,4 +1578,6 @@
     <string name="pm_revision">semakan %1$s</string>
     <string name="pm_installed_on">dipasang pada %1$s</string>
     <string name="pm_update_pushed">dihantar pada %1$s</string>
+    <string name="chat_compact_chat">Padatkan sembang</string>
+    <string name="chat_policy_resend_blocked">Sejarah ini ditapis mengikut dasar kandungan penyedia, jadi ia tidak dihantar semula tanpa perubahan: pelanggaran berulang boleh menyekat kunci API. Padatkan sembang atau tukar model/penyedia dahulu.</string>
 </resources>

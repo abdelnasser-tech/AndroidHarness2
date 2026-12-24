@@ -1578,4 +1578,6 @@
     <string name="pm_revision">bản sửa đổi %1$s</string>
     <string name="pm_installed_on">đã cài đặt %1$s</string>
     <string name="pm_update_pushed">đã đẩy lên %1$s</string>
+    <string name="chat_compact_chat">Nén cuộc trò chuyện</string>
+    <string name="chat_policy_resend_blocked">Lịch sử này đã bị lọc theo chính sách nội dung của nhà cung cấp nên không được gửi lại nguyên trạng: vi phạm lặp lại có thể hạn chế khóa API. Hãy nén cuộc trò chuyện hoặc đổi mô hình/nhà cung cấp trước.</string>
 </resources>

@@ -1591,4 +1591,6 @@
     <string name="pm_revision">rebisyon %1$s</string>
     <string name="pm_installed_on">naikabit noong %1$s</string>
     <string name="pm_update_pushed">itinulak noong %1$s</string>
+    <string name="chat_compact_chat">I-compact ang chat</string>
+    <string name="chat_policy_resend_blocked">Na-filter ang history na ito ayon sa content policy ng provider, kaya hindi ito muling ipinadala nang hindi binabago: ang paulit-ulit na paglabag ay maaaring maghigpit sa API key. I-compact muna ang chat o magpalit ng model/provider.</string>
 </resources>

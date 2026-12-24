@@ -1578,4 +1578,6 @@
     <string name="pm_revision">修訂版 %1$s</string>
     <string name="pm_installed_on">已於 %1$s 安裝</string>
     <string name="pm_update_pushed">已於 %1$s 推送</string>
+    <string name="chat_compact_chat">壓縮對話</string>
+    <string name="chat_policy_resend_blocked">此記錄已依供應商的內容政策過濾，因此未原樣重送：重複違規可能限制 API 金鑰。請先壓縮對話或切換模型/供應商。</string>
 </resources>

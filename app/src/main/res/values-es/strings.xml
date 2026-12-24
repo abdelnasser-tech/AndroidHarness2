@@ -1591,4 +1591,6 @@
     <string name="pm_revision">rev. %1$s</string>
     <string name="pm_installed_on">instalado %1$s</string>
     <string name="pm_update_pushed">publicado %1$s</string>
+    <string name="chat_compact_chat">Compactar chat</string>
+    <string name="chat_policy_resend_blocked">Este historial fue filtrado según la política de contenido del proveedor, por lo que no se reenvió sin cambios: las infracciones repetidas pueden restringir la clave API. Compacta primero el chat o cambia de modelo/proveedor.</string>
 </resources>

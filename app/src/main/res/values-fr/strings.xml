@@ -1604,4 +1604,6 @@
     <string name="pm_revision">rév. %1$s</string>
     <string name="pm_installed_on">installé %1$s</string>
     <string name="pm_update_pushed">publié %1$s</string>
+    <string name="chat_compact_chat">Compacter la discussion</string>
+    <string name="chat_policy_resend_blocked">Cet historique a été filtré selon la politique de contenu du fournisseur, il n\'a donc pas été renvoyé tel quel : des violations répétées peuvent restreindre la clé API. Compactez d\'abord la discussion ou changez de modèle/fournisseur.</string>
 </resources>

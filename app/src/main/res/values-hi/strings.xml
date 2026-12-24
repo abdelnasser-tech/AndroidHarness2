@@ -1591,4 +1591,6 @@
     <string name="pm_revision">संशोधन %1$s</string>
     <string name="pm_installed_on">%1$s को स्थापित</string>
     <string name="pm_update_pushed">%1$s को पुश किया गया</string>
+    <string name="chat_compact_chat">चैट कॉम्पैक्ट करें</string>
+    <string name="chat_policy_resend_blocked">यह इतिहास प्रदाता की सामग्री नीति के तहत फ़िल्टर किया गया था, इसलिए इसे बिना बदले दोबारा नहीं भेजा गया: बार-बार उल्लंघन से API कुंजी प्रतिबंधित हो सकती है। पहले चैट कॉम्पैक्ट करें या मॉडल/प्रदाता बदलें।</string>
 </resources>

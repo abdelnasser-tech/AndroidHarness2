@@ -1591,4 +1591,6 @@
     <string name="pm_revision">সংশোধন %1$s</string>
     <string name="pm_installed_on">ইনস্টল হয়েছে %1$s</string>
     <string name="pm_update_pushed">পুশ হয়েছে %1$s</string>
+    <string name="chat_compact_chat">চ্যাট সংকুচিত করুন</string>
+    <string name="chat_policy_resend_blocked">প্রদানকারীর বিষয়বস্তু নীতির অধীনে এই ইতিহাস ফিল্টার করা হয়েছে, তাই এটি অপরিবর্তিতভাবে পুনরায় পাঠানো হয়নি: বারবার লঙ্ঘন API কী সীমাবদ্ধ করতে পারে। আগে চ্যাট সংকুচিত করুন বা মডেল/প্রদানকারী বদলান।</string>
 </resources>

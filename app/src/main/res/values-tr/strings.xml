@@ -1591,4 +1591,6 @@
     <string name="pm_revision">sürüm %1$s</string>
     <string name="pm_installed_on">%1$s tarihinde kuruldu</string>
     <string name="pm_update_pushed">%1$s tarihinde gönderildi</string>
+    <string name="chat_compact_chat">Sohbeti sıkıştır</string>
+    <string name="chat_policy_resend_blocked">Bu geçmiş, sağlayıcının içerik politikası kapsamında filtrelendiği için değiştirilmeden yeniden gönderilmedi: tekrarlanan ihlaller API anahtarını kısıtlayabilir. Önce sohbeti sıkıştırın veya model/sağlayıcı değiştirin.</string>
 </resources>

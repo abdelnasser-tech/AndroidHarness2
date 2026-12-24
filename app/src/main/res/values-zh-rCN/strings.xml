@@ -1611,4 +1611,6 @@
     <string name="pm_revision">修订版 %1$s</string>
     <string name="pm_installed_on">已安装 %1$s</string>
     <string name="pm_update_pushed">已推送 %1$s</string>
+    <string name="chat_compact_chat">压缩对话</string>
+    <string name="chat_policy_resend_blocked">此记录已按提供商的内容政策过滤，因此未原样重发：重复违规可能限制 API 密钥。请先压缩对话或切换模型/提供商。</string>
 </resources>

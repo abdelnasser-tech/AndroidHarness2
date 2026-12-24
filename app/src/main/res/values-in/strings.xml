@@ -1578,4 +1578,6 @@
     <string name="pm_revision">revisi %1$s</string>
     <string name="pm_installed_on">terpasang pada %1$s</string>
     <string name="pm_update_pushed">dikirim pada %1$s</string>
+    <string name="chat_compact_chat">Padatkan chat</string>
+    <string name="chat_policy_resend_blocked">Riwayat ini difilter berdasarkan kebijakan konten penyedia, jadi tidak dikirim ulang apa adanya: pelanggaran berulang dapat membatasi kunci API. Padatkan chat atau ganti model/penyedia terlebih dahulu.</string>
 </resources>

@@ -1591,4 +1591,6 @@
     <string name="pm_revision">بازبینی %1$s</string>
     <string name="pm_installed_on">نصب شد %1$s</string>
     <string name="pm_update_pushed">فرستاده شد %1$s</string>
+    <string name="chat_compact_chat">فشرده‌سازی گفتگو</string>
+    <string name="chat_policy_resend_blocked">این سابقه طبق سیاست محتوای ارائه‌دهنده فیلتر شد، بنابراین بدون تغییر دوباره ارسال نشد: تخلف‌های مکرر می‌تواند کلید API را محدود کند. ابتدا گفتگو را فشرده کنید یا مدل/ارائه‌دهنده را عوض کنید.</string>
 </resources>

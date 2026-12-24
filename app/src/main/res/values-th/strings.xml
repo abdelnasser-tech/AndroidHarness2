@@ -1578,4 +1578,6 @@
     <string name="pm_revision">รุ่นแก้ไข %1$s</string>
     <string name="pm_installed_on">ติดตั้งเมื่อ %1$s</string>
     <string name="pm_update_pushed">พุชเมื่อ %1$s</string>
+    <string name="chat_compact_chat">บีบอัดแชท</string>
+    <string name="chat_policy_resend_blocked">ประวัติถูกกรองตามนโยบายเนื้อหาของผู้ให้บริการ จึงไม่ได้ส่งซ้ำโดยไม่เปลี่ยนแปลง: การละเมิดซ้ำอาจจำกัดคีย์ API โปรดบีบอัดแชทหรือเปลี่ยนโมเดล/ผู้ให้บริการก่อน</string>
 </resources>
