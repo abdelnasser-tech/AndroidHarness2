@@ -51,6 +51,21 @@ class StatsDataTest {
         assertEquals(3L, stats.byModel.first().requests)
     }
 
+    @Test fun longContextSubsetSumsAcrossSessionsForTierPricing() {
+        val rows = listOf(
+            StatsUsagePojo("chat-a", "Meta", "muse-ember-1.0", 300000, 10000, 200000, 0, 1,
+                longContextInputTokens = 300000, longContextOutputTokens = 10000,
+                longContextCachedTokens = 200000),
+            StatsUsagePojo("chat-b", "Meta", "muse-ember-1.0", 100000, 5000, 0, 0, 1),
+        )
+        val row = statsSnapshot(rows).byModel.single()
+        assertEquals(400000L, row.inputTokens)
+        assertEquals(300000L, row.longContextInputTokens)
+        assertEquals(10000L, row.longContextOutputTokens)
+        assertEquals(200000L, row.longContextCachedTokens)
+        assertEquals(0L, row.longContextCacheWriteTokens)
+    }
+
     @Test fun lifetimePreservesUndatedTotalsWithoutAddingThemToDateFilteredUsage() {
         val session = SessionEntity("same-chat", "Five-day chat", 1, 100, totalInputTokens = 10000,
             totalOutputTokens = 1000, totalCachedTokens = 4000, totalCacheWriteTokens = 100, requestCount = 50)

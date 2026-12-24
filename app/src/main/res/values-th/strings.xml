@@ -878,6 +878,10 @@
     <string name="settings_memory_clear_all">"ลบความทรงจำทั้งหมด"</string>
     <string name="settings_memory_clear_confirm">"ลบความทรงจำทั้งหมดใช่ไหม"</string>
     <string name="settings_memory_clear_body">"ทุกความทรงจำที่บันทึกไว้จะถูกลบออก สิ่งนี้ไม่สามารถยกเลิกได้"</string>
+    <string name="memory_discard_title">ละทิ้งการเปลี่ยนแปลง?</string>
+    <string name="memory_discard_desc">การเปลี่ยนแปลงหน่วยความจำที่ยังไม่ได้บันทึกจะสูญหาย</string>
+    <string name="memory_discard_action">ละทิ้ง</string>
+    <string name="memory_keep_editing">แก้ไขต่อ</string>
     <string name="settings_memory_category_profile">"โปรไฟล์"</string>
     <string name="settings_memory_category_preference">"การตั้งค่า"</string>
     <string name="settings_memory_category_project">"โครงการ"</string>

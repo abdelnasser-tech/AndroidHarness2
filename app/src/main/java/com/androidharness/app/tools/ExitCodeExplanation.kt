@@ -131,6 +131,120 @@ internal fun shellExitNoMatchInformational(
         (stage.command == "git" && stage.gitSubcommand == "grep")
 }
 
+private val strongChainFailure = Regex(
+    """Traceback \(most recent call last\)|\b[A-Z][A-Za-z0-9_]*(?:Error|Exception)\b|""" +
+        """No such file or directory|command not found|cannot open|Permission denied|""" +
+        """Segmentation fault|core dumped|\bFATAL\b|\bpanic:""")
+private val weakChainFailure = Regex(
+    """\berror\b|\bfailed\b|\bfailure\b|not found|No such|invalid|denied""",
+    RegexOption.IGNORE_CASE)
+
+/**
+ * Annotation for unconditional multi-stage commands (`;`, newline,
+ * heredoc + follow-ups) where a stage failed and later stages ran
+ * anyway. Device incident: a python heredoc crashed with ValueError,
+ * then chained `ls`/`head` ran on the file it never wrote, turning
+ * one failure into three confusing ones. The shell reports only the
+ * final stage's exit code, so an early crash is either masked by a
+ * later success (exit 0 on stale/missing output) or compounded by
+ * later missing-file errors that look like separate failures.
+ *
+ * Execution semantics are deliberately unchanged: a blanket `set -e`
+ * would break intentional patterns (`cmd; echo $?`, `grep x; echo
+ * done`, diagnostics after a failure) and its own rules skip
+ * conditions/pipelines, so instead the result names the likely
+ * failed stage, marks later output suspect, and points at `&&` /
+ * a `set -e` subshell for dependent stages. `&&`/`||` chains need
+ * no note (already fail-fast / intentional fallback), nor do
+ * commands that already set -e or capture `$?` themselves.
+ * Returns null for single stages and lean cases: a silent two-stage
+ * failure is plausibly just the final stage failing.
+ */
+internal fun shellChainFailureNote(
+    command: String,
+    exitCode: Int,
+    stderr: String,
+): String? {
+    val (rawParts, separators) =
+        splitShellTopLevelWithSeparators(stripHeredocs(command), pipeline = false)
+    // Keep only non-blank stages, remembering the separator that
+    // joined each stage to its predecessor.
+    val stages = mutableListOf<String>()
+    val joinedBy = mutableListOf<String?>()
+    var previousIndex = -1
+    rawParts.forEachIndexed { index, part ->
+        if (part.isNotBlank()) {
+            stages += part.trim()
+            // Separators in the gap since the previous stage: an
+            // && / || anywhere there (e.g. `a &&\n b`) keeps the
+            // join conditional despite the newline.
+            val gap = if (previousIndex < 0) emptyList()
+                else separators.subList(previousIndex, index)
+            joinedBy += when {
+                previousIndex < 0 -> null
+                gap.any { it == "&&" || it == "||" } -> "&&"
+                else -> gap.lastOrNull()
+            }
+            previousIndex = index
+        }
+    }
+    if (stages.size < 2) return null
+    if (joinedBy.none { it == ";" || it == "\n" || it == "&" }) return null
+    // Already fail-fast, or the caller captures the status itself.
+    if (Regex("""\bset\s+-[A-Za-z]*e""").containsMatchIn(stages.first())) return null
+    if (stages.drop(1).any { Regex("""\$\?""").containsMatchIn(it) }) return null
+    val strong = strongChainFailure.containsMatchIn(stderr)
+    val masked = exitCode == 0
+    if (masked) {
+        // Exit 0 hides an early failure only when stderr proves one,
+        // and not when it was explicitly handled with `|| true`.
+        if (!strong) return null
+        if (Regex("""\|\|\s*(?:true|:)\b""").containsMatchIn(command)) return null
+    } else if (!strong && !weakChainFailure.containsMatchIn(stderr) &&
+        stages.size < 3 && !command.contains("<<")) {
+        return null
+    }
+    val likely = likelyFailedStage(stages, stderr)
+    val stageText = if (likely != null) {
+        val preview = stages[likely].replace(Regex("""\s+"""), " ").take(60)
+        " Likely failed stage: ${likely + 1} of ${stages.size} (`$preview`)."
+    } else {
+        " One of the ${stages.size} stages failed; stderr above says which."
+    }
+    return if (masked) {
+        "[chain note: exit code 0 is only the final stage's — stages joined by " +
+            ";/newline run unconditionally, and stderr shows an earlier stage " +
+            "failed and was masked.$stageText Output after it may be about " +
+            "missing or stale files, not the intended result. Re-run the " +
+            "producer alone, or join dependent stages with && (or set -e in a " +
+            "subshell) so the chain stops at the first failure]"
+    } else {
+        "[chain note: stages joined by ;/newline run unconditionally, so later " +
+            "stages ran even if an earlier one failed, and the exit code is " +
+            "only the final stage's.$stageText Later output/errors (e.g. " +
+            "missing-file from ls/head) may just compound that first failure " +
+            "rather than being separate problems — fix the first failure, " +
+            "then re-run; join dependent stages with && (or set -e in a " +
+            "subshell) so the chain stops at the first failure]"
+    }
+}
+
+/** Index of the stage stderr most plausibly blames, or null. */
+private fun likelyFailedStage(stages: List<String>, stderr: String): Int? {
+    val words = stages.map { finalShellStage(it)?.command }
+    if (stderr.contains("Traceback (most recent call last)")) {
+        val interpreter = words.indexOfFirst {
+            it in setOf("python", "python3", "node", "ruby", "perl", "php")
+        }
+        if (interpreter >= 0) return interpreter
+    }
+    // `ls: ...`, `head: ...` style prefixes name their stage.
+    val named = Regex("""(?m)^([A-Za-z][A-Za-z0-9_.-]*):""")
+        .findAll(stderr).map { it.groupValues[1].substringAfterLast('/') }.toSet()
+    val match = words.indexOfFirst { it != null && it in named }
+    return match.takeIf { it >= 0 }
+}
+
 private class FinalStage(
     val command: String,
     val gitSubcommand: String?,
@@ -265,8 +379,16 @@ private fun insideQuotes(text: String, index: Int): Boolean {
  * the separators are `;`, newline, `&&`, `||` and background `&`;
  * with true they are single `|` / `|&` pipe operators.
  */
-private fun splitShellTopLevel(text: String, pipeline: Boolean): List<String> {
+private fun splitShellTopLevel(text: String, pipeline: Boolean): List<String> =
+    splitShellTopLevelWithSeparators(text, pipeline).first
+
+/** Segments plus the separator between each pair (size = parts - 1). */
+private fun splitShellTopLevelWithSeparators(
+    text: String,
+    pipeline: Boolean,
+): Pair<List<String>, List<String>> {
     val parts = mutableListOf<String>()
+    val separators = mutableListOf<String>()
     val current = StringBuilder()
     var i = 0
     var singleQuote = false
@@ -300,23 +422,27 @@ private fun splitShellTopLevel(text: String, pipeline: Boolean): List<String> {
             }
             pipeline && c == '|' && next != '|' -> {
                 parts += current.toString(); current.clear()
+                separators += if (next == '&') "|&" else "|"
                 i += if (next == '&') 2 else 1
             }
             !pipeline && (c == ';' || c == '\n') -> {
-                parts += current.toString(); current.clear(); i++
+                parts += current.toString(); current.clear()
+                separators += c.toString(); i++
             }
             !pipeline && ((c == '&' && next == '&') || (c == '|' && next == '|')) -> {
-                parts += current.toString(); current.clear(); i += 2
+                parts += current.toString(); current.clear()
+                separators += if (c == '&') "&&" else "||"; i += 2
             }
             !pipeline && c == '&' && next != '>' &&
                 (current.isEmpty() || current.last() !in "><&") -> {
-                parts += current.toString(); current.clear(); i++
+                parts += current.toString(); current.clear()
+                separators += "&"; i++
             }
             else -> { current.append(c); i++ }
         }
     }
     parts += current.toString()
-    return parts
+    return parts to separators
 }
 
 /** Whitespace tokens of one stage, keeping quoted spans together. */

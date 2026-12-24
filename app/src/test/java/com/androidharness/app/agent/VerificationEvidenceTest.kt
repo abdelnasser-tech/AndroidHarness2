@@ -31,4 +31,37 @@ class VerificationEvidenceTest {
         assertEquals(CheckStatus.STALE, VerificationEvidence.collect(exchange("npm test") + edit).single().status)
         assertEquals(CheckStatus.PASSED, VerificationEvidence.collect(exchange("npm test") + edit + exchange("npm test", id = "c")).single().status)
     }
+
+    private fun toolExchange(name: String, output: String, error: Boolean, id: String) = listOf(
+        ChatMessage(Role.ASSISTANT, "", toolCalls = listOf(ToolCallData(id, name, "{}"))),
+        ChatMessage(Role.TOOL, output, toolCallId = id, isError = error),
+    )
+    @Test fun `failed tool without a later check is flagged not silent`() {
+        val checks = VerificationEvidence.collect(
+            exchange("python3 gen.py; ls out.txt", "exit code: 1", true))
+        assertEquals(1, checks.size)
+        assertEquals(CheckStatus.NOT_RUN, checks.single().status)
+        assertTrue(checks.single().command.contains("failed shell"))
+        // A check that runs afterwards clears the owed flag.
+        val cleared = VerificationEvidence.collect(
+            exchange("python3 gen.py", "exit code: 1", true) +
+                exchange("npm test", id = "c"))
+        assertEquals(listOf(CheckStatus.PASSED), cleared.map { it.status })
+        // A failing check is itself the verification result: no
+        // extra synthetic row on top of it.
+        val failedCheck = VerificationEvidence.collect(
+            exchange("./gradlew test", "exit code: 1", true))
+        assertEquals(listOf(CheckStatus.FAILED), failedCheck.map { it.status })
+    }
+    @Test fun `failure after a pass stales it and owes a recheck`() {
+        val checks = VerificationEvidence.collect(
+            exchange("npm test") +
+                toolExchange("edit_file", "edit failed", true, "b"))
+        assertEquals(CheckStatus.STALE, checks[0].status)
+        assertEquals(CheckStatus.NOT_RUN, checks[1].status)
+        assertTrue(checks[1].command.contains("failed edit_file"))
+        // Read-only tool failures do not owe verification.
+        assertTrue(VerificationEvidence.collect(
+            toolExchange("read_file", "missing", true, "b")).isEmpty())
+    }
 }

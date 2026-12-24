@@ -302,21 +302,52 @@ class KeyStoreManager(context: Context) {
      * credential.
      */
     @Synchronized fun putMcpOAuthState(server: String, stateJson: String) {
-        check(prefs.edit().putString(mcpOAuthSlot(server), stateJson).commit()) {
+        // Writing the exact-name slot also retires any legacy sanitized
+        // slot, so a stale record cannot resurface for a colliding name.
+        check(
+            prefs.edit()
+                .putString(mcpOAuthSlot(server), stateJson)
+                .remove(legacyMcpOAuthSlot(server))
+                .commit(),
+        ) {
             "Could not securely save the MCP connection."
         }
     }
 
     fun mcpOAuthState(server: String): String? =
         prefs.getString(mcpOAuthSlot(server), null)?.trim()?.ifBlank { null }
+            // Legacy fallback, read-only: records written before exact-name
+            // slots. The caller binds them to the exact config digest and
+            // fails closed (purge + re-auth) on any mismatch, so a legacy
+            // record shared by sanitizer-colliding names is never adopted
+            // by the wrong server.
+            ?: prefs.getString(legacyMcpOAuthSlot(server), null)?.trim()?.ifBlank { null }
 
     @Synchronized fun removeMcpOAuthState(server: String) {
-        check(prefs.edit().remove(mcpOAuthSlot(server)).commit()) {
+        check(
+            prefs.edit()
+                .remove(mcpOAuthSlot(server))
+                .remove(legacyMcpOAuthSlot(server))
+                .commit(),
+        ) {
             "Could not securely remove the MCP connection."
         }
     }
 
-    private fun mcpOAuthSlot(server: String) =
+    /**
+     * Exact-name slot: the sanitizer alone collided distinct names
+     * ("mail!" / "mail?", "a b" / "a_b") into one token record, so the
+     * slot also carries a digest of the exact name.
+     */
+    private fun mcpOAuthSlot(server: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(server.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+            .take(16)
+        return "${KEY_MCP_OAUTH}_${McpServerNameSanitizer.sanitize(server)}_$digest"
+    }
+
+    private fun legacyMcpOAuthSlot(server: String) =
         "${KEY_MCP_OAUTH}_${McpServerNameSanitizer.sanitize(server)}"
 
     /**

@@ -879,6 +879,10 @@
     <string name="settings_memory_clear_all">"सभी यादें हटा दें"</string>
     <string name="settings_memory_clear_confirm">"सभी यादें हटाएं?"</string>
     <string name="settings_memory_clear_body">"प्रत्येक सहेजी गई मेमोरी हटा दी जाएगी. इसे असंपादित नहीं किया जा सकता है।"</string>
+    <string name="memory_discard_title">बदलाव छोड़ें?</string>
+    <string name="memory_discard_desc">आपकी सहेजी न गई मेमोरी के बदलाव खो जाएँगे।</string>
+    <string name="memory_discard_action">छोड़ें</string>
+    <string name="memory_keep_editing">संपादन जारी रखें</string>
     <string name="settings_memory_category_profile">"प्रोफाइल"</string>
     <string name="settings_memory_category_preference">"प्राथमिकता"</string>
     <string name="settings_memory_category_project">"प्रोजेक्ट"</string>

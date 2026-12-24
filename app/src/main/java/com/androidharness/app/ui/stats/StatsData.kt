@@ -64,8 +64,14 @@ internal fun statsSnapshot(rows: List<StatsUsagePojo>, lifetimeSessions: List<Se
             val input = session.sumOf { it.reportedInputTokens }
             if (input > 0) session.sumOf { it.reportedCachedTokens }.toDouble() / input else null
         }.maxOrNull(), totals.sumOf { it.reportedInputTokens })
-    val models = rows.groupBy { it.providerName to it.model }.map { (identity, modelRows) ->
-        ModelUsagePojo(identity.first, identity.second, modelRows.sumOf { it.inputTokens },
+    // Group by stable attribution too: merging a legacy unknown row
+    // into an attributed group (or two same-named providers into one)
+    // would price tokens under a provider that may not have served
+    // them. Same name + same attribution still merges as before.
+    val models = rows.groupBy {
+        listOf(it.providerName, it.providerId, it.providerKey, it.model)
+    }.map { (identity, modelRows) ->
+        ModelUsagePojo(identity[0]!!, identity[3]!!, modelRows.sumOf { it.inputTokens },
             modelRows.sumOf { it.outputTokens }, modelRows.sumOf { it.cachedTokens },
             modelRows.sumOf { it.cacheWriteTokens }, modelRows.sumOf { it.requests },
             peakInputTokens = modelRows.sumOf { it.peakInputTokens },
@@ -74,7 +80,12 @@ internal fun statsSnapshot(rows: List<StatsUsagePojo>, lifetimeSessions: List<Se
             peakCacheWriteTokens = modelRows.sumOf { it.peakCacheWriteTokens },
             reportedInputTokens = modelRows.sumOf { it.reportedInputTokens },
             reportedCachedTokens = modelRows.sumOf { it.reportedCachedTokens },
-            reportedCacheWriteTokens = modelRows.sumOf { it.reportedCacheWriteTokens })
+            reportedCacheWriteTokens = modelRows.sumOf { it.reportedCacheWriteTokens },
+            longContextInputTokens = modelRows.sumOf { it.longContextInputTokens },
+            longContextOutputTokens = modelRows.sumOf { it.longContextOutputTokens },
+            longContextCachedTokens = modelRows.sumOf { it.longContextCachedTokens },
+            longContextCacheWriteTokens = modelRows.sumOf { it.longContextCacheWriteTokens },
+            providerId = identity[1], providerKey = identity[2])
     }.sortedByDescending { it.totalTokens }
     return StatsSnapshot(bundle, models)
 }

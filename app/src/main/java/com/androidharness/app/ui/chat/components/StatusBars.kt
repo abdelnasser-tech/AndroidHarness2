@@ -438,7 +438,8 @@ internal fun MentionSuggestions(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onPick(path) }
+                        .clickable(role = androidx.compose.ui.semantics.Role.Button) { onPick(path) }
+                        .heightIn(min = 48.dp)
                         .padding(horizontal = 14.dp, vertical = 9.dp),
                 ) {
                     Text(

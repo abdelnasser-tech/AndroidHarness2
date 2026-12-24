@@ -7,7 +7,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-internal enum class CheckStatus { PASSED, FAILED, UNKNOWN, STALE }
+// NOT_RUN: a shell/mutation tool failed and no verification check
+// ran after it. Explicit flag instead of a silent "checks not run".
+internal enum class CheckStatus { PASSED, FAILED, UNKNOWN, STALE, NOT_RUN }
 internal data class VerificationCheck(val command: String, val status: CheckStatus)
 
 internal object VerificationEvidence {
@@ -21,10 +23,18 @@ internal object VerificationEvidence {
             .flatMap { it.toolCalls }.associateBy { it.id }
         val checks = linkedMapOf<String, VerificationCheck>()
         fun invalidate() { checks.replaceAll { _, check -> if (check.status == CheckStatus.PASSED) check.copy(status = CheckStatus.STALE) else check } }
+        // A failed shell/mutation tool leaves verification owed
+        // until a check actually runs after it; a failed edit or
+        // script may also have partially applied, so earlier passes
+        // go stale either way (previously failures left them green).
+        var pendingFailure: String? = null
         for (message in messages) {
             if (message.role != Role.TOOL) continue
             val call = calls[message.toolCallId] ?: continue
-            if (call.name in edits && !message.isError) invalidate()
+            if (call.name in edits) {
+                invalidate()
+                if (message.isError) pendingFailure = call.name
+            }
             if (call.name != "shell") continue
             val command = runCatching {
                 Json.parseToJsonElement(call.argumentsJson).jsonObject["command"]?.jsonPrimitive?.contentOrNull
@@ -33,7 +43,14 @@ internal object VerificationEvidence {
             val isCheck = !command.contains(Regex("[|;`\\n\\r]|\\$\\(")) &&
                 !command.contains(Regex("(?:^|\\s)(?:echo|printf)(?:\\s|$)")) &&
                 checkCommand.containsMatchIn(simple) && checkTask.containsMatchIn(simple)
-            if (!isCheck) { if (!message.isError) invalidate(); continue }
+            if (!isCheck) {
+                invalidate()
+                if (message.isError) pendingFailure = call.name
+                continue
+            }
+            // A check ran after the failure (pass, fail or unclear):
+            // verification is no longer silently owed.
+            pendingFailure = null
             val code = exit.find(message.text)?.groupValues?.get(1)?.toIntOrNull()
             val status = when {
                 message.isError || (code != null && code != 0) -> CheckStatus.FAILED
@@ -42,6 +59,11 @@ internal object VerificationEvidence {
             }
             checks[command] = VerificationCheck(command, status)
         }
-        return checks.values.toList()
+        val result = checks.values.toMutableList()
+        pendingFailure?.let {
+            result += VerificationCheck(
+                "No verification check ran after failed $it", CheckStatus.NOT_RUN)
+        }
+        return result
     }
 }

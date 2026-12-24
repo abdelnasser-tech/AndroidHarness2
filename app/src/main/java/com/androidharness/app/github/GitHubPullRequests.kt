@@ -155,12 +155,14 @@ internal fun buildPullRequestBody(summary: String?, branch: PullRequestBranch, c
                 CheckStatus.FAILED -> "- ❌ `"
                 CheckStatus.UNKNOWN -> "- ⚠️ `"
                 CheckStatus.STALE -> "- 🔁 `"
+                CheckStatus.NOT_RUN -> "- ⚠️ `"
             }).append(check.command.replace("`", "'").take(200)).append("` ")
             append(when (check.status) {
                 CheckStatus.PASSED -> "passed"
                 CheckStatus.FAILED -> "failed"
                 CheckStatus.UNKNOWN -> "result unconfirmed"
                 CheckStatus.STALE -> "passed before later edits; needs a recheck"
+                CheckStatus.NOT_RUN -> "not run after a tool failure; needs a check"
             }).append('\n')
         }
     }

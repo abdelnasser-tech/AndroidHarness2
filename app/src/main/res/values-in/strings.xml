@@ -867,6 +867,10 @@
     <string name="settings_memory_clear_all">"Hapus semua memori"</string>
     <string name="settings_memory_clear_confirm">"Hapus semua memori?"</string>
     <string name="settings_memory_clear_body">"Semua memori tersimpan akan dihapus. Tindakan ini tidak dapat diurungkan."</string>
+    <string name="memory_discard_title">Buang perubahan?</string>
+    <string name="memory_discard_desc">Perubahan memori yang belum disimpan akan hilang.</string>
+    <string name="memory_discard_action">Buang</string>
+    <string name="memory_keep_editing">Lanjut mengedit</string>
     <string name="settings_memory_category_profile">"Profil"</string>
     <string name="settings_memory_category_preference">"Preferensi"</string>
     <string name="settings_memory_category_project">"Proyek"</string>

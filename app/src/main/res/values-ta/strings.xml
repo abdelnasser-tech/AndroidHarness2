@@ -879,6 +879,10 @@
     <string name="settings_memory_clear_all">"எல்லா நினைவுகளையும் நீக்கு"</string>
     <string name="settings_memory_clear_confirm">"எல்லா நினைவுகளையும் நீக்கவா?"</string>
     <string name="settings_memory_clear_body">"சேமிக்கப்பட்ட ஒவ்வொரு நினைவகமும் அகற்றப்படும். இதை செயல்தவிர்க்க முடியாது."</string>
+    <string name="memory_discard_title">மாற்றங்களை நிராகரிக்கவா?</string>
+    <string name="memory_discard_desc">சேமிக்கப்படாத நினைவக மாற்றங்கள் இழக்கப்படும்.</string>
+    <string name="memory_discard_action">நிராகரி</string>
+    <string name="memory_keep_editing">தொடர்ந்து திருத்து</string>
     <string name="settings_memory_category_profile">"சுயவிவரம்"</string>
     <string name="settings_memory_category_preference">"விருப்பம்"</string>
     <string name="settings_memory_category_project">"திட்டம்"</string>

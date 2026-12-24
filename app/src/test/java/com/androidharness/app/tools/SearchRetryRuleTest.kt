@@ -149,6 +149,10 @@ class SearchRetryRuleTest {
         ) { p, _ -> relevant(p.id, 4) }
         assertEquals("Exa", outcome.slots[1].servedBy)
         assertTrue(outcome.disclosure(), outcome.disclosure().contains("LangSearch is not configured"))
+        assertTrue(outcome.disclosure(), outcome.disclosure().contains("no keyless path"))
+        assertTrue(outcome.disclosure(), outcome.disclosure().contains("free LangSearch key, no card required"))
+        assertTrue(outcome.disclosure(), outcome.disclosure().contains("completes the trio"))
+        assertFalse(outcome.disclosure().contains("\n"))
         assertTrue(outcome.disclosure(), outcome.disclosure().contains("retried on Exa, 4 results"))
     }
 

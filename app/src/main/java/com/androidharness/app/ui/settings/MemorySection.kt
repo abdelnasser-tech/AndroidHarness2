@@ -4,6 +4,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -18,6 +19,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.onDismiss
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -473,6 +477,7 @@ internal fun MemoryManagerSection(container: AppContainer) {
             initial = editing,
             onDismiss = { if (!saving) { adding = false; editing = null; error = null } },
             enabled = !saving,
+            dismissEnabled = !saving,
             error = error,
             settings = agentSettings,
             folders = folderNames,
@@ -697,34 +702,75 @@ internal fun MemoryEditDialog(
     onSave: (MemoryDraft) -> Unit,
     onDelete: () -> Unit,
     enabled: Boolean = true,
+    // False while a save is in flight: every exit (outside tap, back, Cancel,
+    // TalkBack dismiss) is ignored instead of racing the save. Separate from
+    // [enabled], which also turns off while the caller is merely busy.
+    dismissEnabled: Boolean = true,
     error: String? = null,
     settings: AppSettings = AppSettings(),
     folders: List<String> = emptyList(),
     initialFolder: MemoryFolderTarget? = null,
 ) {
     val maxChars = MemoryText.maxChars(settings, summary = initial?.isSummary == true)
-    var text by remember(initial?.id) { mutableStateOf(initial?.text.orEmpty()) }
-    var folder by remember(initial?.id) { mutableStateOf(initial?.let { MemoryFolderTarget.of(it) } ?: initialFolder ?: MemoryFolderTarget(MemoryCategory.FACT, null)) }
-    var keywords by remember(initial?.id) { mutableStateOf(initial?.keywords.orEmpty()) }
-    var triggerOnly by remember(initial?.id) { mutableStateOf(initial?.triggerOnly == true) }
-    val hasTriggers = keywords.split(',', '\n', ';').any { it.isNotBlank() }
+    // The values the editor opened with, kept so a close can tell an untouched
+    // editor (dismiss straight away) from edited work (ask before discarding),
+    // the same guard the agent and configuration editors use.
+    val opened = remember(initial?.id) {
+        MemoryEditSnapshot(
+            text = initial?.text.orEmpty(),
+            folder = initial?.let { MemoryFolderTarget.of(it) } ?: initialFolder ?: MemoryFolderTarget(MemoryCategory.FACT, null),
+            keywords = initial?.keywords.orEmpty(),
+            triggerOnly = initial?.triggerOnly == true,
+        )
+    }
+    var text by remember(initial?.id) { mutableStateOf(opened.text) }
+    var folder by remember(initial?.id) { mutableStateOf(opened.folder) }
+    var keywords by remember(initial?.id) { mutableStateOf(opened.keywords) }
+    var triggerOnly by remember(initial?.id) { mutableStateOf(opened.triggerOnly) }
+    val hasTriggers = memoryHasTriggers(keywords)
+    var confirmingDiscard by remember(initial?.id) { mutableStateOf(false) }
+    // One exit path for outside tap, back press, Cancel and the TalkBack
+    // dismiss action, so none of them can drop unsaved edits silently.
+    fun requestDismiss() {
+        when (memoryEditDismissAction(
+            dirty = memoryEditIsDirty(opened, MemoryEditSnapshot(text, folder, keywords, triggerOnly)),
+            dismissEnabled = dismissEnabled,
+        )) {
+            MemoryEditDismiss.DISMISS -> onDismiss()
+            MemoryEditDismiss.CONFIRM_DISCARD -> confirmingDiscard = true
+            MemoryEditDismiss.IGNORE -> Unit
+        }
+    }
+    // The scrim tap detector is installed once, so it reads the latest close
+    // request (current edits, current saving state) through this instead of
+    // capturing the first composition's values.
+    val dismissRequest by rememberUpdatedState { requestDismiss() }
     // Near full-screen instead of a stock AlertDialog: memories are long, so
     // the editor takes almost the whole window and the text box gets real
     // height. Save/Cancel stay pinned below the scroll area, and imePadding
-    // keeps them reachable above the keyboard.
+    // keeps them reachable above the keyboard. Because the container fills
+    // the window there is no platform "outside" left to tap, so the scrim
+    // area around the card handles the tap itself; the card absorbs taps on
+    // its own surface so only taps truly outside it dismiss. Back press and
+    // Escape still arrive through onDismissRequest, and the card carries a
+    // semantics dismiss action for TalkBack; all of them funnel into
+    // requestDismiss and its unsaved-changes guard.
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::requestDismiss,
         properties = hostedDialog(DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)),
     ) {
         Box(
-            Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 12.dp, vertical = 16.dp),
+            Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(horizontal = 12.dp, vertical = 16.dp)
+                .pointerInput(Unit) { detectTapGestures { dismissRequest() } },
             contentAlignment = Alignment.Center,
         ) {
             Surface(
                 shape = MaterialTheme.shapes.extraLarge,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 tonalElevation = 6.dp,
-                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight(),
+                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight()
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .semantics { onDismiss { dismissRequest(); true } },
             ) {
                 Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 16.dp)) {
                     Text(
@@ -803,7 +849,7 @@ internal fun MemoryEditDialog(
                             }
                         }
                         Spacer(Modifier.weight(1f))
-                        TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_action_cancel)) }
+                        TextButton(enabled = dismissEnabled, onClick = ::requestDismiss) { Text(stringResource(R.string.settings_action_cancel)) }
                         TextButton(
                             enabled = enabled && text.isNotBlank() && (maxChars == null || text.length <= maxChars),
                             onClick = { onSave(MemoryDraft(text, folder, MemoryScope.GLOBAL, null, MemorySection.SHARED, keywords, triggerOnly && hasTriggers)) },
@@ -813,6 +859,51 @@ internal fun MemoryEditDialog(
             }
         }
     }
+    if (confirmingDiscard) AlertDialog(
+        onDismissRequest = { confirmingDiscard = false },
+        title = { Text(stringResource(R.string.memory_discard_title)) },
+        text = { Text(stringResource(R.string.memory_discard_desc)) },
+        confirmButton = {
+            TextButton(onClick = { confirmingDiscard = false; onDismiss() }) {
+                Text(stringResource(R.string.memory_discard_action))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { confirmingDiscard = false }) { Text(stringResource(R.string.memory_keep_editing)) }
+        },
+    )
+}
+
+/** The editable fields of the memory editor, as opened or as currently edited. */
+internal data class MemoryEditSnapshot(
+    val text: String,
+    val folder: MemoryFolderTarget,
+    val keywords: String,
+    val triggerOnly: Boolean,
+)
+
+/** Whether the trigger field names at least one trigger word. */
+internal fun memoryHasTriggers(keywords: String): Boolean =
+    keywords.split(',', '\n', ';').any { it.isNotBlank() }
+
+/**
+ * Whether closing would lose work. Trigger-only only counts while trigger
+ * words exist, matching what Save stores, so an editor opened on a memory
+ * whose trigger-only flag has no triggers behind it is not born dirty.
+ */
+internal fun memoryEditIsDirty(opened: MemoryEditSnapshot, current: MemoryEditSnapshot): Boolean {
+    fun effective(snapshot: MemoryEditSnapshot) =
+        snapshot.copy(triggerOnly = snapshot.triggerOnly && memoryHasTriggers(snapshot.keywords))
+    return effective(opened) != effective(current)
+}
+
+/** What a close request (outside tap, back, Cancel, TalkBack dismiss) should do. */
+internal enum class MemoryEditDismiss { DISMISS, CONFIRM_DISCARD, IGNORE }
+
+internal fun memoryEditDismissAction(dirty: Boolean, dismissEnabled: Boolean): MemoryEditDismiss = when {
+    !dismissEnabled -> MemoryEditDismiss.IGNORE
+    dirty -> MemoryEditDismiss.CONFIRM_DISCARD
+    else -> MemoryEditDismiss.DISMISS
 }
 
 /** What the memory edit dialog hands back. */

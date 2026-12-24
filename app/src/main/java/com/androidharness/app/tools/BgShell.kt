@@ -20,7 +20,7 @@ class ShellBackgroundTool(
         "foreground service. App-workspace development uses the app UID by default; access=\"shizuku\" explicitly selects the privileged shell. In Both mode other background commands use the privileged shell and " +
         "access=\"root\" uses the direct root service, which lasts only while that connection " +
         "survives. Output goes to a log file. " +
-        "Returns immediately. If you need the result, call bg_list once with id and wait_seconds to block until it finishes; do not poll bg_list or sleep. bg_kill stops it. pipefail is on where the shell supports it."
+        "Output logs are capped at 1 MiB per job (rotated to head+tail with a dropped-bytes marker). Returns immediately. If you need the result, call bg_list once with id and wait_seconds to block until it finishes; do not poll bg_list or sleep. bg_kill stops it. pipefail is on where the shell supports it."
     override val parametersSchema = Schema.obj(
         mapOf("command" to Schema.string("The shell command to run in the background."),
             "access" to Schema.string("auto (default), shizuku, or root. App-workspace development uses the app UID by default. Choose shizuku for Android system commands; this explicitly pins the privileged shell (Shizuku, Shevery or the app's built-in Wireless ADB) and never falls back to root or the app UID. In Both mode auto uses the privileged shell and root uses the direct root service. Root requires a verified backend and project permission.")),
@@ -92,7 +92,7 @@ class BgListTool(
     override val description =
         "List background jobs owned by this chat by default. Use scope=workspace or scope=all to inspect earlier or other chats before starting another server. " +
         "Pass id to inspect one job regardless of scope or owner. Pass wait_seconds (up to 300) to block until the job (or every in-scope running job) finishes or the wait expires, then return its final status and log tail in this one call; use that instead of polling or sleeping. " +
-        "Jobs whose backend is disconnected (status unknown) are not waited on. Includes working directories, ownership and previous-app-session labels."
+        "Jobs whose backend is disconnected (status unknown) are not waited on. Includes working directories, ownership and previous-app-session labels. Log rotation (1 MiB cap, head+tail kept) and pruning of finished/stale job records are reported in the output, never silent."
     override val parametersSchema = Schema.obj(mapOf(
         "scope" to Schema.string("chat (default), workspace, or all. Older jobs without chat ownership are shown only in workspace/all."),
         "id" to Schema.integer("Only this background process id."),
@@ -150,6 +150,9 @@ class BgListTool(
             }
             val hidden = if (id != null) 0 else all.size - inScope.size
             val sb = StringBuilder(clampNotes)
+            // Prune/rotation events since the last listing: deletions are
+            // reported here, not done silently behind the model's back.
+            store.drainMaintenanceNotes().forEach { sb.append(it).append('\n') }
             if (waitSeconds > 0) {
                 val waited = (System.currentTimeMillis() - startedWait) / 1000
                 val stillRunning = entries.any { (e, alive) -> bgWaitable(e, alive) }
@@ -194,6 +197,7 @@ class BgListTool(
                 // An unbounded dev-server log fills storage silently; surface
                 // its size once it is large enough to matter.
                 val logBytes = runCatching { store.logFileFor(e).length() }.getOrDefault(0L)
+                store.logRotationNotice(e)?.let { sb.append("  ").append(it).append('\n') }
                 if (logBytes > 1_000_000L) {
                     sb.append("  log: ${e.logPath} (${logBytes / 1_000_000} MB${if (alive) ", growing while it runs" else ""})\n")
                 }

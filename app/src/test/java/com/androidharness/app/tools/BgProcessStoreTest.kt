@@ -146,9 +146,176 @@ class BgProcessStoreTest {
             id = 99, waitSeconds = 300, logTailChars = 4000)
         // Guard comes before the wait loop: a missing job fails fast.
         assertTrue(list.indexOf("No remote job with id 99") < list.indexOf("while"))
-        assertTrue(list.contains("tail -c 4000"))
+        assertTrue(list.contains("tail -c \$alloc"))
+        assertTrue(list.contains("budget=24000"))
         val statusOnly = com.androidharness.app.workspace.sshJobListScript(
             id = null, waitSeconds = 0, logTailChars = 0)
         assertFalse(statusOnly.contains("tail -c"))
+    }
+
+    @Test fun `log rotation keeps marker head and tail and accumulates dropped bytes`() {
+        val log = File(tmp.root, "1-test.log")
+        val head = "FIRST-LINE\n" + "h".repeat(2000) + "\n"
+        val tail = "t".repeat(2000) + "\nLAST-LINE\n"
+        log.writeText(head + "m".repeat(6000) + "\n" + tail)
+        val rotation = com.androidharness.app.data.rotateBgLogIfNeeded(
+            log, capBytes = 4096, keepBytes = 2048, headBytes = 512)!!
+        val text = log.readText()
+        assertTrue(text.lineSequence().first().startsWith("[log rotated: dropped "))
+        assertEquals(rotation.droppedTotalBytes,
+            com.androidharness.app.data.bgLogDroppedBytes(text.lineSequence().first()))
+        assertTrue(text.contains("FIRST-LINE"))
+        assertTrue(text.contains("LAST-LINE"))
+        assertTrue(text.contains("[log rotated: middle dropped]"))
+        assertTrue(log.length() <= 2048 + 256)
+        // Under the cap now: no second rotation, file untouched.
+        assertNull(com.androidharness.app.data.rotateBgLogIfNeeded(
+            log, capBytes = 4096, keepBytes = 2048, headBytes = 512))
+        // Grow past the cap again: dropped total accumulates.
+        log.appendText("x".repeat(6000) + "\nNEW-LAST\n")
+        val second = com.androidharness.app.data.rotateBgLogIfNeeded(
+            log, capBytes = 4096, keepBytes = 2048, headBytes = 512)!!
+        assertTrue(second.droppedTotalBytes > rotation.droppedTotalBytes)
+        assertTrue(log.readText().contains("NEW-LAST"))
+        assertNull(com.androidharness.app.data.bgLogRotationNotice("ordinary first line"))
+    }
+
+    @Test fun `quarantine and orphan pruning respect retention and referenced logs`() {
+        val now = System.currentTimeMillis()
+        val day = 24L * 60 * 60 * 1000
+        val oldQuarantine = File(tmp.root, "bg-processes.json.corrupt-1").apply {
+            writeText("x"); setLastModified(now - 31 * day) }
+        val newQuarantine = File(tmp.root, "bg-processes.json.corrupt-2").apply {
+            writeText("x"); setLastModified(now - day) }
+        val notes = com.androidharness.app.data.pruneQuarantinedBgRegistries(tmp.root, now)
+        assertEquals(1, notes.size)
+        assertFalse(oldQuarantine.exists()); assertTrue(newQuarantine.exists())
+
+        val dir = tmp.newFolder("bg")
+        val referenced = File(dir, "1-abc.log").apply {
+            writeText("x"); setLastModified(now - 30 * day) }
+        val orphan = File(dir, "2-def.log").apply {
+            writeText("x"); setLastModified(now - 8 * day) }
+        val recentOrphan = File(dir, "3-ghi.log").apply {
+            writeText("x"); setLastModified(now - day) }
+        val userFile = File(dir, "notes.log").apply {
+            writeText("x"); setLastModified(now - 30 * day) }
+        val orphanNotes = com.androidharness.app.data.pruneOrphanedBgLogs(
+            dir, setOf(referenced.canonicalPath), now)
+        assertEquals(1, orphanNotes.size)
+        assertTrue(referenced.exists()); assertFalse(orphan.exists())
+        assertTrue(recentOrphan.exists()); assertTrue(userFile.exists())
+    }
+
+    @Test fun `in-shell monitor caps a running job log and appends still land`() {
+        val log = File(tmp.root, "9-test.log").apply { createNewFile() }
+        val status = File(tmp.root, "9-test.log.exit")
+        val command = "printf '%s\\n' 'FIRST-LINE'; i=0; " +
+            "while [ \$i -lt 300 ]; do printf 'filler-%s-xxxxxxxxxxxxxxxxxxxxxxxx\\n' \$i; " +
+            "i=\$((i+1)); done; sleep 3; echo LAST-LINE"
+        val process = ProcessBuilder("/bin/sh", "-c",
+            com.androidharness.app.data.backgroundCommand(command, status.path,
+                logPath = log.path, logCapBytes = 4096, logKeepBytes = 2048,
+                logHeadBytes = 512, rotatePollSeconds = 1))
+            .redirectOutput(ProcessBuilder.Redirect.appendTo(log))
+            .redirectErrorStream(true).start()
+        assertTrue(process.waitFor(15, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(0, process.exitValue())
+        assertEquals("0", status.readText().trim())
+        val text = log.readText()
+        assertTrue(text, text.lineSequence().first().startsWith("[log rotated: dropped "))
+        assertTrue(text.contains("FIRST-LINE"))
+        // Written after rotation through the O_APPEND fd: must be at EOF,
+        // not lost and not behind a sparse hole.
+        assertTrue(text.trimEnd().endsWith("LAST-LINE"))
+        assertTrue("log size ${log.length()}", log.length() <= 2048 + 512)
+    }
+
+    private fun sshJobDir(id: Int): File =
+        File(tmp.root, ".harness/ssh-jobs/$id").apply { mkdirs() }
+
+    private fun runSshList(script: String): String {
+        val process = ProcessBuilder("/bin/sh", "-c", script)
+            .directory(tmp.root).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        assertTrue(process.waitFor(15, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(output, 0, process.exitValue())
+        return output
+    }
+
+    @Test fun `ssh list prunes stale jobs rotates finished logs and keeps running`() {
+        val now = System.currentTimeMillis()
+        val day = 24L * 60 * 60 * 1000
+        val oldExited = sshJobDir(111).apply {
+            File(this, "exit").apply { writeText("0\n"); setLastModified(now - 8 * day) }
+            File(this, "output.log").writeText("old\n") }
+        val recentExited = sshJobDir(222).apply {
+            File(this, "exit").writeText("3\n")
+            File(this, "output.log").writeText("recent output\n") }
+        val dead = sshJobDir(333).apply {
+            File(this, "pid").apply { writeText("4194303\n"); setLastModified(now - 2 * day) }
+            File(this, "output.log").writeText("dead\n") }
+        val orphan = sshJobDir(444).apply {
+            File(this, "run.sh").writeText("echo hi\n")
+            setLastModified(now - 2 * day) }
+        val running = sshJobDir(555).apply {
+            File(this, "pid").apply {
+                writeText("${ProcessHandle.current().pid()}\n")
+                setLastModified(now - 2 * day) }
+            File(this, "output.log").writeText("running output\n") }
+        val bigLog = sshJobDir(666).apply {
+            File(this, "exit").writeText("0\n")
+            File(this, "output.log").writeText(
+                "BIG-FIRST\n" + "y".repeat(1_100_000) + "\nBIG-LAST\n") }
+        val notOurs = File(tmp.root, ".harness/ssh-jobs/keepme").apply {
+            mkdirs(); setLastModified(now - 30 * day) }
+
+        val output = runSshList(com.androidharness.app.workspace.sshJobListScript(
+            id = null, waitSeconds = 0, logTailChars = 4000))
+        assertTrue(output, output.contains("[pruned remote job 111: exited over 7 days ago]"))
+        assertTrue(output, output.contains("pruned remote job 333: dead pid 4194303"))
+        assertTrue(output, output.contains("[pruned remote job 444: orphaned job dir"))
+        assertFalse(oldExited.exists()); assertFalse(dead.exists()); assertFalse(orphan.exists())
+        assertTrue(recentExited.exists()); assertTrue(running.exists()); assertTrue(notOurs.exists())
+        assertTrue(output, output.contains("[222] exited 3"))
+        assertTrue(output, output.contains("[555] running"))
+        // Finished oversized log rotated in place with disclosure.
+        val rotated = File(bigLog, "output.log")
+        assertTrue(rotated.readLines().first().startsWith("[log rotated: dropped "))
+        assertTrue(rotated.length() <= 524_288 + 512)
+        assertTrue(output, output.contains("[log rotated: dropped "))
+    }
+
+    @Test fun `ssh list prunes exited beyond retained count and never the requested id`() {
+        val now = System.currentTimeMillis()
+        val dirs = listOf(11, 22, 33).mapIndexed { index, id ->
+            sshJobDir(id).apply {
+                File(this, "exit").writeText("0\n")
+                File(this, "output.log").writeText("job $id\n")
+                setLastModified(now - (index + 1) * 60_000L) } }
+        val output = runSshList(com.androidharness.app.workspace.sshJobListScript(
+            id = null, waitSeconds = 0, logTailChars = 0, retainedExited = 1))
+        assertTrue(output, output.contains("beyond newest 1 retained"))
+        assertTrue(dirs[0].exists()); assertFalse(dirs[1].exists()); assertFalse(dirs[2].exists())
+        // A named listing never prunes the job it was asked about.
+        val old = sshJobDir(44).apply {
+            File(this, "exit").apply {
+                writeText("0\n")
+                setLastModified(now - 30L * 24 * 60 * 60 * 1000) }
+            File(this, "output.log").writeText("ancient\n") }
+        val named = runSshList(com.androidharness.app.workspace.sshJobListScript(
+            id = 44, waitSeconds = 0, logTailChars = 4000))
+        assertTrue(named, named.contains("[44] exited 0"))
+        assertTrue(old.exists())
+    }
+
+    @Test fun `ssh start appends log and list shares aggregate budget`() {
+        val start = com.androidharness.app.workspace.sshJobStartScript(
+            42, ".harness/ssh-jobs/42", "echo hi")
+        assertTrue(start.contains(">> '.harness/ssh-jobs/42/output.log'"))
+        val list = com.androidharness.app.workspace.sshJobListScript(
+            id = null, waitSeconds = 0, logTailChars = 20_000)
+        assertTrue(list.contains("remaining=\$budget"))
+        assertTrue(list.contains("log tails trimmed to a 24000-char total"))
     }
 }

@@ -889,6 +889,10 @@
     <string name="settings_memory_clear_all">"Excluir todas as memórias"</string>
     <string name="settings_memory_clear_confirm">"Excluir todas as memórias?"</string>
     <string name="settings_memory_clear_body">"Todas as memórias salvas serão removidas. Isso não pode ser desfeito."</string>
+    <string name="memory_discard_title">Descartar alterações?</string>
+    <string name="memory_discard_desc">Suas alterações de memória não salvas serão perdidas.</string>
+    <string name="memory_discard_action">Descartar</string>
+    <string name="memory_keep_editing">Continuar editando</string>
     <string name="settings_memory_category_profile">"Perfil"</string>
     <string name="settings_memory_category_preference">"Preferência"</string>
     <string name="settings_memory_category_project">"Projeto"</string>

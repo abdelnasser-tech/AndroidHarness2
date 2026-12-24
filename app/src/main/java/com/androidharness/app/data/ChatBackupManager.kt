@@ -577,7 +577,8 @@ private fun SessionEntity.toBackup(
     usage = usage.map {
         BackupUsage(it.providerName, it.model, it.inputTokens, it.outputTokens, it.cachedTokens, it.cacheWriteTokens,
             it.createdAt, it.turnId, it.cacheReported, it.inputPrice, it.cacheReadPrice, it.cacheWritePrice,
-            it.protocol, it.cacheClass, it.firstDiff, it.outputPrice, it.downgradeLevel, it.attemptKind, it.cacheIdentity)
+            it.protocol, it.cacheClass, it.firstDiff, it.outputPrice, it.downgradeLevel, it.attemptKind, it.cacheIdentity,
+            it.providerId, it.providerKey)
     },
     answerVersions = versions.map { BackupAnswerVersion(it.id, it.groupKey, it.messagesJson, it.createdAt) },
     savedAnswers = saved.map { BackupSavedAnswer(it.messageId, it.text, it.answeredAt, it.savedAt) },
@@ -651,5 +652,11 @@ private fun BackupUsage.toEntity(sessionId: String): UsageEventEntity {
     downgradeLevel = diag.downgradeLevel,
     attemptKind = diag.attemptKind,
     cacheIdentity = diag.identityDetail,
+    // Sanitized like recordUsage: a hand-edited archive cannot smuggle
+    // a display name or URL in as stable attribution.
+    providerId = com.androidharness.app.llm.ModelsDev
+        .attributionForWrite(providerId, providerKey).providerId,
+    providerKey = com.androidharness.app.llm.ModelsDev
+        .attributionForWrite(providerId, providerKey).providerKey,
 )
 }

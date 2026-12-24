@@ -946,6 +946,7 @@ fun NameDialog(
                     value = value,
                     onValueChange = { value = it },
                     singleLine = true,
+                    keyboardOptions = CodeKeyboardOptions,
                     isError = isDuplicate || illegal,
                 )
                 if (isDuplicate) {

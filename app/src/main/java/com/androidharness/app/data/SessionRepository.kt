@@ -671,11 +671,15 @@ class SessionRepository(
         cacheReported: Boolean = false,
         cachePrices: com.androidharness.app.llm.ModelsDev.CachePrices? = null,
         diagnostics: com.androidharness.app.llm.CacheDiagnostics? = null,
+        providerId: String? = null,
+        providerKey: String? = null,
     ) {
         if (model.isBlank()) return
         // Re-sanitize at the storage boundary: only allowlisted labels and
         // bounded numbers may persist, whatever the caller handed over.
         val diag = diagnostics?.sanitized()
+        val attribution = com.androidharness.app.llm.ModelsDev
+            .attributionForWrite(providerId, providerKey)
         db.dao().insertUsageEvent(
             com.androidharness.app.data.db.UsageEventEntity(
                 sessionId = sessionId,
@@ -697,9 +701,41 @@ class SessionRepository(
                 downgradeLevel = diag?.downgradeLevel ?: 0,
                 attemptKind = diag?.attemptKind,
                 cacheIdentity = diag?.identityDetail,
+                // Stable attribution (v33), sanitized at the storage
+                // boundary like diagnostics: junk becomes unknown.
+                providerId = attribution.providerId,
+                providerKey = attribution.providerKey,
                 createdAt = System.currentTimeMillis(),
             )
         )
+    }
+
+    /**
+     * One-time-per-name legacy attribution backfill (v33): freeze the
+     * stable provider id/key onto rows that stored only a display
+     * name, where that name resolves unambiguously against the
+     * currently configured providers. Ambiguous, renamed, or deleted
+     * names are left NULL (unknown) and re-checked on the next start,
+     * so re-adding a provider can still attribute its old rows.
+     * Idempotent and attribution-only: the DAO update touches rows
+     * missing both fields and sets nothing else, so token counts,
+     * prices, and message history bytes never change. Returns rows
+     * updated.
+     */
+    suspend fun backfillProviderAttribution(
+        providers: List<com.androidharness.app.llm.ProviderConfig>,
+    ): Int {
+        if (providers.isEmpty()) return 0
+        var updated = 0
+        for (name in db.dao().unattributedProviderNames()) {
+            val attribution = com.androidharness.app.llm.ModelsDev
+                .attributionForDisplayName(name, providers)
+            if (attribution.isUnknown) continue
+            updated += db.dao().backfillProviderAttribution(
+                name, attribution.providerId, attribution.providerKey,
+            )
+        }
+        return updated
     }
 
     fun usageEventsFor(sessionId: String) = db.dao().usageEventsForSession(sessionId)

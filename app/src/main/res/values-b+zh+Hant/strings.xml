@@ -867,6 +867,10 @@
     <string name="settings_memory_clear_all">"刪除所有記憶"</string>
     <string name="settings_memory_clear_confirm">"刪除所有記憶？"</string>
     <string name="settings_memory_clear_body">"所有已儲存的記憶都會被刪除，且無法撤銷。"</string>
+    <string name="memory_discard_title">放棄變更？</string>
+    <string name="memory_discard_desc">未儲存的記憶變更將會遺失。</string>
+    <string name="memory_discard_action">放棄</string>
+    <string name="memory_keep_editing">繼續編輯</string>
     <string name="settings_memory_category_profile">"個人資料"</string>
     <string name="settings_memory_category_preference">"偏好"</string>
     <string name="settings_memory_category_project">"專案"</string>

@@ -5,6 +5,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,11 +16,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,6 +44,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -130,21 +136,32 @@ internal fun ComposerAttachmentTray(
             modifier = Modifier.fillMaxWidth().height(TileHeight + 8.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            items(items, key = { it.key }) { item ->
+            itemsIndexed(items, key = { _, it -> it.key }) { position, item ->
+                // Every badge otherwise speaks the same "Remove"; a
+                // numerals-only position suffix tells them apart without
+                // new strings, as on the queue card.
+                val removeLabel = attachmentRemoveLabel(
+                    stringResource(R.string.settings_action_remove),
+                    index = position, count = items.size,
+                )
                 Box(Modifier.animateItem()) {
                     when (item) {
                         is TrayItem.Photo -> PhotoTile(
                             file = File(imageDir, item.name),
                             blocked = photoBlocked,
+                            removeLabel = removeLabel,
                             onOpen = { onOpenImage(refs, item.index) },
                             onRemove = { onRemoveImage(item.index) },
                         )
                         is TrayItem.Doc -> DocTile(
                             name = item.file.name,
                             detail = item.file.sizeLabel,
+                            removeLabel = removeLabel,
                             onRemove = { onRemoveFile(item.index) },
                         )
-                        is TrayItem.Pending -> PendingTile(item.import) { onRemoveImport(item.import.id) }
+                        is TrayItem.Pending -> PendingTile(item.import, removeLabel) {
+                            onRemoveImport(item.import.id)
+                        }
                     }
                 }
             }
@@ -162,33 +179,91 @@ internal fun ComposerAttachmentTray(
     }
 }
 
+/**
+ * Remove-badge hit geometry, in dp relative to the pinned 28dp badge box.
+ * The painted 20dp badge keeps its corner position; the 48dp hit box grows
+ * up and to the end from it with only 2dp of slop toward the tile, so it
+ * covers as little of the tile (photo open target) as a full-size target
+ * on a corner badge can. Overflow past the tray top/end is the trade-off,
+ * as with the queue chevron badge.
+ */
+internal data class RemoveBadgeHitGeometry(
+    val hitSizeDp: Int,
+    val offsetXDp: Int,
+    val offsetYDp: Int,
+    val visualInsetDp: Int,
+)
+
+internal fun removeBadgeHitGeometry(
+    pinnedSizeDp: Int = 28,
+    visualSizeDp: Int = 20,
+    slopDp: Int = 2,
+): RemoveBadgeHitGeometry {
+    val hitSizeDp = 48
+    val visualLeftDp = (pinnedSizeDp - visualSizeDp) / 2
+    val visualBottomDp = visualLeftDp + visualSizeDp
+    val hitLeftDp = visualLeftDp - slopDp
+    val hitTopDp = visualBottomDp + slopDp - hitSizeDp
+    return RemoveBadgeHitGeometry(
+        hitSizeDp = hitSizeDp,
+        // align(BottomStart) parks the hit box at (0, pinned - hit).
+        offsetXDp = hitLeftDp,
+        offsetYDp = hitTopDp - (pinnedSizeDp - hitSizeDp),
+        visualInsetDp = slopDp,
+    )
+}
+
+/** "Remove" alone for a lone attachment, "Remove, 2 / 3" among several. */
+internal fun attachmentRemoveLabel(base: String, index: Int, count: Int): String =
+    if (count <= 1) base else "$base, ${index + 1} / $count"
+
 /** The small round remove badge that sits on the corner of every tile. */
 @Composable
-private fun RemoveBadge(onRemove: () -> Unit, modifier: Modifier = Modifier) {
-    val label = stringResource(R.string.settings_action_remove)
-    // A 28dp hit area around a 20dp visual keeps the badge easy to tap.
-    Box(
-        modifier
-            .size(28.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onRemove)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
+private fun RemoveBadge(onRemove: () -> Unit, label: String, modifier: Modifier = Modifier) {
+    val badge = removeBadgeHitGeometry()
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    // Pinned to the old 28dp box so the 48dp hit box cannot grow the tray;
+    // requiredSize lets it overflow, and no clip keeps the hit corners
+    // live. Press feedback paints on the badge, not a 48dp ripple.
+    Box(modifier.size(28.dp)) {
         Box(
-            Modifier.size(20.dp).clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.62f))
-                .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
-            contentAlignment = Alignment.Center,
+            Modifier.align(Alignment.BottomStart)
+                .offset(x = badge.offsetXDp.dp, y = badge.offsetYDp.dp)
+                .requiredSize(badge.hitSizeDp.dp)
+                .clickable(
+                    interactionSource = interactions,
+                    indication = null,
+                    onClickLabel = label,
+                    role = androidx.compose.ui.semantics.Role.Button,
+                    onClick = onRemove,
+                )
+                .semantics { contentDescription = label }
+                .testTag("composer-attachment-remove"),
+            contentAlignment = Alignment.BottomStart,
         ) {
-            Icon(Icons.Filled.Close, null, tint = Color.White, modifier = Modifier.size(12.dp))
+            Box(
+                Modifier.padding(start = badge.visualInsetDp.dp, bottom = badge.visualInsetDp.dp)
+                    .size(20.dp)
+                    .graphicsLayer {
+                        val badgeScale = if (pressed) .9f else 1f
+                        scaleX = badgeScale; scaleY = badgeScale
+                    }
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = if (pressed) 0.85f else 0.62f))
+                    .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.Close, null, tint = Color.White, modifier = Modifier.size(12.dp))
+            }
         }
     }
 }
 
 @Composable
-private fun PhotoTile(file: File, blocked: Boolean, onOpen: () -> Unit, onRemove: () -> Unit) {
+private fun PhotoTile(file: File, blocked: Boolean, removeLabel: String, onOpen: () -> Unit, onRemove: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
+    val openLabel = stringResource(R.string.ui_open_image)
     val bitmap by produceState<ImageBitmap?>(null, file) {
         value = withContext(Dispatchers.IO) { loadSampledImage(file, 256) }
     }
@@ -202,14 +277,19 @@ private fun PhotoTile(file: File, blocked: Boolean, onOpen: () -> Unit, onRemove
                     if (blocked) scheme.error else scheme.outlineVariant.copy(alpha = 0.5f),
                     TileShape,
                 )
-                .clickable(onClick = onOpen),
+                .clickable(
+                    onClickLabel = openLabel,
+                    role = androidx.compose.ui.semantics.Role.Button,
+                    onClick = onOpen,
+                )
+                .semantics { contentDescription = openLabel },
             contentAlignment = Alignment.Center,
         ) {
             val image = bitmap
             if (image != null) {
                 Image(
                     image,
-                    contentDescription = stringResource(R.string.ui_open_image),
+                    contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -217,16 +297,17 @@ private fun PhotoTile(file: File, blocked: Boolean, onOpen: () -> Unit, onRemove
                 Icon(Icons.Outlined.Image, null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
             }
         }
-        RemoveBadge(onRemove, Modifier.align(Alignment.TopEnd))
+        RemoveBadge(onRemove, removeLabel, Modifier.align(Alignment.TopEnd))
     }
 }
 
 @Composable
-private fun DocTile(name: String, detail: String, onRemove: () -> Unit) {
+private fun DocTile(name: String, detail: String, removeLabel: String, onRemove: () -> Unit) {
     WideTile(
         name = name,
         detail = detail,
         error = false,
+        removeLabel = removeLabel,
         leading = {
             Icon(Icons.Outlined.Description, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
         },
@@ -235,7 +316,7 @@ private fun DocTile(name: String, detail: String, onRemove: () -> Unit) {
 }
 
 @Composable
-private fun PendingTile(pending: AttachmentImport, onRemove: () -> Unit) {
+private fun PendingTile(pending: AttachmentImport, removeLabel: String, onRemove: () -> Unit) {
     val reading = pending.status == AttachmentImportStatus.READING
     val status = stringResource(when (pending.status) {
         AttachmentImportStatus.READING -> R.string.chat_attachment_reading
@@ -247,6 +328,7 @@ private fun PendingTile(pending: AttachmentImport, onRemove: () -> Unit) {
         name = pending.name.ifBlank { stringResource(R.string.ui_attachment) },
         detail = if (reading) status else listOfNotNull(status, pending.detail).joinToString(" · "),
         error = !reading,
+        removeLabel = removeLabel,
         leading = {
             if (reading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             else Icon(Icons.Outlined.ErrorOutline, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
@@ -260,6 +342,7 @@ private fun WideTile(
     name: String,
     detail: String,
     error: Boolean,
+    removeLabel: String,
     leading: @Composable () -> Unit,
     onRemove: () -> Unit,
 ) {
@@ -299,6 +382,6 @@ private fun WideTile(
                 }
             }
         }
-        RemoveBadge(onRemove, Modifier.align(Alignment.TopEnd))
+        RemoveBadge(onRemove, removeLabel, Modifier.align(Alignment.TopEnd))
     }
 }

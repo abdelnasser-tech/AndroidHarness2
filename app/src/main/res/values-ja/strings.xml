@@ -878,6 +878,10 @@
     <string name="settings_memory_clear_all">"すべてのメモリを削除"</string>
     <string name="settings_memory_clear_confirm">"すべてのメモリを削除しますか？"</string>
     <string name="settings_memory_clear_body">"保存済みのすべてのメモリが削除されます。この操作は元に戻せません。"</string>
+    <string name="memory_discard_title">変更を破棄しますか？</string>
+    <string name="memory_discard_desc">未保存のメモリの変更は失われます。</string>
+    <string name="memory_discard_action">破棄</string>
+    <string name="memory_keep_editing">編集を続ける</string>
     <string name="settings_memory_category_profile">"プロフィール"</string>
     <string name="settings_memory_category_preference">"好み"</string>
     <string name="settings_memory_category_project">"プロジェクト"</string>

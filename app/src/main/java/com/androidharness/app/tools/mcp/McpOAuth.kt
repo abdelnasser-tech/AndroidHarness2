@@ -37,6 +37,15 @@ data class McpOAuthState(
     val refreshToken: String? = null,
     /** Epoch ms when the access token expires; null when the server says nothing. */
     val expiresAtMs: Long? = null,
+    /**
+     * SHA-256 config digest ([McpServerConfig.grantBinding]) of the exact
+     * server configuration these tokens were minted for: transport, full
+     * endpoint URL (path included, not just origin), and static headers.
+     * Null on records written before config binding existed; those fail
+     * closed and require one re-authentication rather than being adopted
+     * by whatever same-named, same-origin config is current now.
+     */
+    val configBinding: String? = null,
 ) {
     fun accessTokenValid(nowMs: Long = System.currentTimeMillis()): Boolean =
         accessToken.isNotBlank() && (expiresAtMs == null || nowMs < expiresAtMs - 30_000)
@@ -171,6 +180,35 @@ object McpOAuth {
     /** Origin a stored context is bound to; legacy state derives it from the resource. */
     internal fun boundServerOrigin(ctx: McpOAuthContext): String? =
         ctx.serverOrigin ?: serverOrigin(ctx.resource)
+
+    /**
+     * Whole-state gate before any token is emitted or refreshed: the state
+     * must carry the config digest of the *current* configuration (legacy
+     * unbound records and any endpoint/path/transport/header change fail),
+     * its origin must be the configured origin, and its discovered context
+     * must still pass [validateContext]. Origin alone was not enough: a
+     * same-host path swap (another tenant/resource on one origin) used to
+     * inherit the previous endpoint's bearer and refresh tokens.
+     */
+    internal fun stateUsableFor(state: McpOAuthState, config: McpServerConfig): Boolean {
+        val url = config.url ?: return false
+        if (!config.isRemote) return false
+        val binding = state.configBinding ?: return false
+        if (!MessageDigest.isEqual(
+                binding.toByteArray(Charsets.UTF_8),
+                config.grantBinding().toByteArray(Charsets.UTF_8),
+            )
+        ) return false
+        val bound = boundServerOrigin(state.context) ?: return false
+        if (bound != serverOrigin(url)) return false
+        return validateContext(state.context, url)
+    }
+
+    /** True when [candidate] is an http(s) URL on exactly [base]'s origin. */
+    internal fun sameOrigin(base: String, candidate: String): Boolean {
+        val origin = serverOrigin(base) ?: return false
+        return serverOrigin(candidate) == origin
+    }
 
     internal fun validateOAuthUrl(url: String, serverUrl: String): Boolean {
         val server = parseHttpUrl(serverUrl) ?: return false
@@ -504,8 +542,10 @@ object McpOAuth {
                         )
                     }
                     if (!resp.isSuccessful) {
-                        val text = readBodyCapped(resp, 64 * 1024).take(200)
-                            .filter { !it.isISOControl() }
+                        val text = com.androidharness.app.tools.SecretRedactor.redact(
+                            readBodyCapped(resp, 64 * 1024).take(200)
+                                .filter { !it.isISOControl() },
+                        )
                         throw McpOAuthException(
                             "The provider refused app registration (HTTP ${resp.code}). " +
                                 text.ifBlank { "Try again, or ask the provider for a client id." },
@@ -698,6 +738,7 @@ object McpOAuth {
                     val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
                     val detail = (obj?.string("error_description") ?: obj?.string("error"))
                         ?.filter { !it.isISOControl() }?.take(200)
+                        ?.let { com.androidharness.app.tools.SecretRedactor.redact(it) }
                     throw McpOAuthException(
                         "Token exchange failed (HTTP ${resp.code})" +
                             (detail?.let { ": $it" } ?: "") + ". Try authenticating again.",

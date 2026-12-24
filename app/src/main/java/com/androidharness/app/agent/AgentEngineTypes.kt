@@ -284,6 +284,8 @@ sealed interface AgentEvent {
         val cachePrices: com.androidharness.app.llm.ModelsDev.CachePrices? = null,
         val parentCallId: String? = null,
         val providerKey: String? = null,
+        /** Stable configured-provider id (v33 attribution); name above is display only. */
+        val providerId: String? = null,
         val reasoningTokens: Int? = null,
         /** Cache diagnostics persisted on the usage row; labels/numbers only. */
         val diagnostics: com.androidharness.app.llm.CacheDiagnostics? = null,

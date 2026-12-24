@@ -71,6 +71,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.requiredSizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -166,6 +167,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.input.ImeAction
@@ -184,6 +186,7 @@ import com.androidharness.app.ui.chat.GroqRecordState
 import com.androidharness.app.ui.theme.defaultEffectsSpec
 import com.androidharness.app.ui.theme.fastSpatialSpec
 import com.androidharness.app.ui.common.ExpressiveIconButton
+import com.androidharness.app.ui.common.composerHitSizeDp
 import com.androidharness.app.ui.theme.expressiveEffectsSpec
 import com.androidharness.app.ui.theme.expressiveSpatialSpec
 import kotlin.math.abs
@@ -539,29 +542,54 @@ internal fun MessageComposer(
                         .padding(horizontal = if (!desktop || desktopInput) 8.dp else 16.dp),
                 ) {
                     if (!attachedSkill.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            onClick = onClearSkill,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        // Painted chip keeps its size; a centred overlay
+                        // gives it a 48dp hit box overflowing the field row
+                        // instead of growing it. The overlay speaks the
+                        // skill name with a remove click label, as the
+                        // clickable chip merged both before.
+                        val skillInteractions = remember { MutableInteractionSource() }
+                        val skillPressed by skillInteractions.collectIsPressedAsState()
+                        Box(Modifier.graphicsLayer {
+                            val chipScale = if (skillPressed) .94f else 1f
+                            scaleX = chipScale; scaleY = chipScale
+                        }) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             ) {
-                                Text(
-                                    attachedSkill,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 110.dp),
-                                )
-                                Icon(
-                                    Icons.Filled.Close,
-                                    contentDescription = uiContext.getString(R.string.ui_remove_skill),
-                                    modifier = Modifier.size(14.dp),
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                ) {
+                                    Text(
+                                        attachedSkill,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 110.dp),
+                                    )
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
                             }
+                            Box(
+                                Modifier.align(Alignment.Center)
+                                    .matchParentSize()
+                                    .requiredSizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .clickable(
+                                        interactionSource = skillInteractions,
+                                        indication = null,
+                                        onClickLabel = uiContext.getString(R.string.ui_remove_skill),
+                                        role = androidx.compose.ui.semantics.Role.Button,
+                                        onClick = onClearSkill,
+                                    )
+                                    .semantics { contentDescription = attachedSkill }
+                                    .testTag("composer-skill-chip"),
+                            )
                         }
                         Spacer(Modifier.width(6.dp))
                     }
@@ -714,7 +742,8 @@ internal fun MessageComposer(
                 ExpressiveIconButton(
                     onClick = onToggleInbuiltVoice,
                     glassDecoration = false,
-                    modifier = Modifier.size(actionSize)
+                    visualSize = actionSize,
+                    modifier = Modifier
                         .semantics { contentDescription = if (isInbuiltListening) uiContext.getString(R.string.ui_stop_voice_input) else uiContext.getString(R.string.settings_page_voice_title) },
                     shape = RoundedCornerShape(corner),
                     colors = IconButtonDefaults.iconButtonColors(
@@ -739,7 +768,8 @@ internal fun MessageComposer(
                         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                         onStopAndTranscribeGroq()
                     },
-                    modifier = Modifier.size(actionSize)
+                    visualSize = actionSize,
+                    modifier = Modifier
                         .semantics { contentDescription = uiContext.getString(R.string.ui_transcribe_voice_message) },
                     shape = CircleShape,
                     colors = IconButtonDefaults.iconButtonColors(
@@ -766,7 +796,8 @@ internal fun MessageComposer(
                 ExpressiveIconButton(preserveFill = true,
                     onClick = { if (sendAllowed) { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onSend() } },
                     enabled = sendAllowed,
-                    modifier = Modifier.size(actionSize)
+                    visualSize = actionSize,
+                    modifier = Modifier
                         .semantics {
                             contentDescription = uiContext.getString(R.string.ui_queue_message)
                             if (!sendAllowed && sendBlockedReason != null) stateDescription = sendBlockedReason
@@ -785,7 +816,8 @@ internal fun MessageComposer(
             showStopOnly -> {
                 ExpressiveIconButton(preserveFill = true,
                     onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onStop() },
-                    modifier = Modifier.size(actionSize)
+                    visualSize = actionSize,
+                    modifier = Modifier
                         .semantics { contentDescription = uiContext.getString(R.string.settings_action_stop) },
                     shape = RoundedCornerShape(corner),
                     colors = IconButtonDefaults.iconButtonColors(containerColor = buttonColor, contentColor = iconColor),
@@ -798,8 +830,12 @@ internal fun MessageComposer(
                 ExpressiveIconButton(preserveFill = true,
                     onClick = { if (sendAllowed) { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onSend() } },
                     enabled = sendAllowed,
-                    modifier = Modifier.size(actionSize)
-                        .semantics { contentDescription = uiContext.getString(R.string.ui_send_message) },
+                    visualSize = actionSize,
+                    modifier = Modifier
+                        .semantics {
+                            contentDescription = uiContext.getString(R.string.ui_send_message)
+                            if (!sendAllowed && sendBlockedReason != null) stateDescription = sendBlockedReason
+                        },
                     shape = RoundedCornerShape(corner),
                     colors = IconButtonDefaults.iconButtonColors(containerColor = buttonColor, contentColor = iconColor),
                 ) {
@@ -839,7 +875,8 @@ internal fun MessageComposer(
                     Box(Modifier.layoutId(ComposerSlot.EXPAND).size(48.dp, actionSize), contentAlignment = Alignment.Center) {
                         ExpressiveIconButton(preserveFill = true,
                             onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onStop() },
-                            modifier = Modifier.size(40.dp).testTag("composer-stop-while-queueing")
+                            visualSize = 40.dp,
+                            modifier = Modifier.testTag("composer-stop-while-queueing")
                                 .semantics { contentDescription = uiContext.getString(R.string.settings_action_stop) },
                             shape = CircleShape,
                             colors = IconButtonDefaults.iconButtonColors(
@@ -855,7 +892,8 @@ internal fun MessageComposer(
                         ExpressiveIconButton(
                             onClick = { editorExpanded = true },
                             glassDecoration = false,
-                            modifier = Modifier.size(36.dp).testTag("composer-expand")
+                            visualSize = 36.dp,
+                            modifier = Modifier.testTag("composer-expand")
                                 .semantics { contentDescription = uiContext.getString(R.string.ui_expand) },
                             shape = CircleShape,
                             colors = IconButtonDefaults.iconButtonColors(
@@ -895,7 +933,8 @@ internal fun MessageComposer(
                         canSend || showStopOnly -> trailing()
                         onLiveMode != null -> ExpressiveIconButton(preserveFill = true,
                             onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onLiveMode() },
-                            modifier = Modifier.size(actionSize).semantics { contentDescription = uiContext.getString(R.string.live_start) },
+                            visualSize = actionSize,
+                            modifier = Modifier.semantics { contentDescription = uiContext.getString(R.string.live_start) },
                             shape = CircleShape,
                             colors = IconButtonDefaults.iconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
@@ -903,7 +942,8 @@ internal fun MessageComposer(
                             LiveGlyph(color = MaterialTheme.colorScheme.onPrimary)
                         }
                         else -> ExpressiveIconButton(preserveFill = true, onClick = {}, enabled = false,
-                            modifier = Modifier.size(actionSize).semantics { contentDescription = uiContext.getString(R.string.ui_send_message) },
+                            visualSize = actionSize,
+                            modifier = Modifier.semantics { contentDescription = uiContext.getString(R.string.ui_send_message) },
                             shape = CircleShape,
                             colors = IconButtonDefaults.iconButtonColors(
                                 disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = .38f),
@@ -1105,7 +1145,8 @@ private fun ExpandedComposerEditor(
                     )
                     if (busy) ExpressiveIconButton(preserveFill = true,
                         onClick = onStop,
-                        modifier = Modifier.size(48.dp).testTag("composer-expanded-stop")
+                        visualSize = 48.dp,
+                        modifier = Modifier.testTag("composer-expanded-stop")
                             .semantics { contentDescription = uiContext.getString(R.string.settings_action_stop) },
                         shape = CircleShape,
                         colors = IconButtonDefaults.iconButtonColors(
@@ -1118,7 +1159,8 @@ private fun ExpandedComposerEditor(
                     ExpressiveIconButton(preserveFill = true,
                         onClick = { if (canSend && sendAllowed) onSend() },
                         enabled = canSend && sendAllowed,
-                        modifier = Modifier.size(48.dp).testTag("composer-expanded-send")
+                        visualSize = 48.dp,
+                        modifier = Modifier.testTag("composer-expanded-send")
                             .semantics {
                                 // Name the timing like the main queue button,
                                 // not only "Queue message" for both timings.
@@ -1201,21 +1243,50 @@ private fun ExpandedComposerEditor(
 private fun ImprovePromptButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val haptics = LocalHapticFeedback.current
+    val interactions = remember { MutableInteractionSource() }
+    val pressed by interactions.collectIsPressedAsState()
+    // Pinned to the painted 36dp face (plus its 2dp start padding) so the
+    // 48dp hit box overflows without growing the row. The hit box is offset
+    // 1dp to the start so it tiles its 48dp slot instead of overlapping the
+    // voice slot; the face stays exactly where it painted before.
     Box(
         modifier = modifier
             .padding(start = 2.dp)
-            .size(36.dp)
-            .clip(CircleShape)
-            .clickable {
-                haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-                onClick()
-            }
-            .semantics { contentDescription = uiContext.getString(R.string.prompt_improve_action) }
-            .testTag("composer-improve-prompt"),
+            .size(36.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Outlined.AutoAwesome, contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+        Box(
+            Modifier.align(Alignment.Center)
+                .offset(x = (-1).dp)
+                .requiredSize(48.dp)
+                .clickable(
+                    interactionSource = interactions,
+                    indication = null,
+                    onClickLabel = uiContext.getString(R.string.prompt_improve_action),
+                    role = androidx.compose.ui.semantics.Role.Button,
+                ) {
+                    haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+                    onClick()
+                }
+                .semantics { contentDescription = uiContext.getString(R.string.prompt_improve_action) }
+                .testTag("composer-improve-prompt"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.offset(x = 1.dp)
+                    .size(36.dp)
+                    .graphicsLayer {
+                        val faceScale = if (pressed) .9f else 1f
+                        scaleX = faceScale; scaleY = faceScale
+                    }
+                    .clip(CircleShape)
+                    .indication(interactions, ripple(color = MaterialTheme.colorScheme.primary)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Outlined.AutoAwesome, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+            }
+        }
     }
 }
 
@@ -1226,7 +1297,8 @@ private fun AskAsideButton(size: Dp, onClick: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     ExpressiveIconButton(preserveFill = true,
         onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); onClick() },
-        modifier = Modifier.size(size).testTag("composer-ask-aside")
+        visualSize = size,
+        modifier = Modifier.testTag("composer-ask-aside")
             .semantics { contentDescription = uiContext.getString(R.string.btw_composer_action) },
         shape = RoundedCornerShape(size / 2),
         colors = IconButtonDefaults.iconButtonColors(
@@ -1370,11 +1442,14 @@ private fun HuliaMicButton(
     val cancelDistancePx = with(density) { CancelDistance.toPx() }
     val lockDistancePx = with(density) { LockDistance.toPx() }
 
-    Box(contentAlignment = Alignment.Center) {
+    // Pinned to the painted size; the gesture/semantics box below is a
+    // centred 48dp hit target overflowing it, face and drag maths unchanged.
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
 
         Box(
             modifier = Modifier
-                .size(size)
+                .align(Alignment.Center)
+                .requiredSize(composerHitSizeDp(size.value.toInt()).dp)
                 // Track window coordinates because opening the recording panel
                 // changes the input height while this gesture is still in progress.
                 .onGloballyPositioned { windowPosition = it.positionInWindow() }
@@ -1441,6 +1516,7 @@ private fun HuliaMicButton(
                     }
                 }
                 .semantics {
+                    role = androidx.compose.ui.semantics.Role.Button
                     onClick {
                         if (available && !recording) onTapLock()
                         available && !recording
@@ -1508,8 +1584,13 @@ private fun ComposerLeadingButton(
         ) else ExpressiveIconButton(
             onClick = { haptics.performHapticFeedback(HapticFeedbackType.Confirm); expanded = true },
             glassDecoration = false,
-            modifier = Modifier.size(size)
-                .semantics { contentDescription = uiContext.getString(R.string.ui_message_actions) },
+            visualSize = size,
+            modifier = Modifier
+                .semantics {
+                    contentDescription = uiContext.getString(R.string.ui_message_actions)
+                    stateDescription = uiContext.getString(
+                        if (expanded) R.string.ui_expanded else R.string.ui_collapsed)
+                },
             shape = if (LocalHarnessGlass.current.mode != HarnessGlassMode.OFF) CircleShape else RoundedCornerShape(17.dp),
             colors = IconButtonDefaults.iconButtonColors(
                 containerColor = if (expanded) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
@@ -1627,8 +1708,10 @@ private fun ContextRingPlusButton(
     val ringSize = (size - 6.dp).coerceIn(30.dp, 40.dp)
     val actions = uiContext.getString(R.string.ui_message_actions)
     val contextLabel = uiContext.getString(R.string.ui_context_and_usage)
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
     Box(
-        Modifier.size(size)
+        Modifier.align(Alignment.Center)
+            .requiredSize(composerHitSizeDp(size.value.toInt()).dp)
             .combinedClickable(
                 interactionSource = interactions,
                 indication = null,
@@ -1640,7 +1723,8 @@ private fun ContextRingPlusButton(
             )
             .semantics {
                 contentDescription = actions
-                stateDescription = "$contextLabel: ${meter.summary}"
+                stateDescription = "$contextLabel: ${meter.summary}" +
+                    if (active) ", " + uiContext.getString(R.string.ui_expanded) else ""
             }
             .testTag("composer-plus"),
         contentAlignment = Alignment.Center,
@@ -1659,6 +1743,7 @@ private fun ContextRingPlusButton(
         ) {
             Icon(painterResource(R.drawable.ic_chat_plus), null, Modifier.size(18.dp), tint = glyph)
         }
+    }
     }
 }
 
@@ -1747,7 +1832,8 @@ private fun QueueSendButton(
     // letting it measure into the parent would grow the composer row.
     Box(Modifier.size(size)) {
         Box(
-            Modifier.size(size)
+            Modifier.align(Alignment.Center)
+                .requiredSize(composerHitSizeDp(size.value.toInt()).dp)
                 .combinedClickable(
                     interactionSource = interactions,
                     indication = null,
@@ -1886,7 +1972,8 @@ private fun DiscardRecordingButton(onClick: () -> Unit, size: Dp = 52.dp, transc
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     ExpressiveIconButton(
         onClick = onClick,
-        modifier = Modifier.size(size)
+        visualSize = size,
+        modifier = Modifier
             .semantics { contentDescription = uiContext.getString(if (transcribing) R.string.settings_action_cancel else R.string.ui_discard_recording) },
         shape = CircleShape,
         colors = IconButtonDefaults.iconButtonColors(

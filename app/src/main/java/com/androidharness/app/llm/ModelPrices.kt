@@ -212,7 +212,15 @@ object ModelPrices {
     /**
      * Cost for tokens aggregated over time. [peakInputTokens] and friends are
      * the subsets that fell inside the peak window; the rest are billed at half.
-     * Non-DeepSeek models ignore the split and use list prices for everything.
+     * [longContextInputTokens] and friends are the subsets from single
+     * requests over the long-context tier threshold
+     * ([ModelsDev.LONG_CONTEXT_TIER_TOKENS]); for a tiered model (Ember
+     * 1.0) that subset bills at the tier rate and the remainder at the
+     * standard rate. Without the split the whole aggregate priced at
+     * the standard tier, silently underpricing every long-context
+     * request in session/stats totals. A model with no tier (tier and
+     * standard rates equal) ignores the subset, as does DeepSeek's
+     * peak split for non-DeepSeek models.
      */
     fun estimateSplit(
         model: String,
@@ -226,10 +234,34 @@ object ModelPrices {
         peakCacheWriteTokens: Long = 0,
         providerKey: String? = null,
         unreportedInputTokens: Long = 0,
+        longContextInputTokens: Long = 0,
+        longContextOutputTokens: Long = 0,
+        longContextCachedTokens: Long = 0,
+        longContextCacheWriteTokens: Long = 0,
     ): Double? {
         val base = estimate(model, totalInputTokens, outputTokens, cachedTokens, cacheWriteTokens, providerKey,
             unreportedInputTokens = unreportedInputTokens)
             ?: return null
+        // Long-context tier split. Only when the tier rate actually
+        // differs: flat models keep the base estimate (and DeepSeek
+        // keeps its peak handling below; no model is both today).
+        // Unreported input already returned null above for any
+        // nonzero rate, so the subsets price with a known split; an
+        // unpriceable subset (e.g. cache writes at an unpublished
+        // rate) makes the whole aggregate unknown, never partial.
+        val longInput = longContextInputTokens.coerceIn(0, totalInputTokens.coerceAtLeast(0))
+        if (longInput > 0 &&
+            costFor(model, providerKey, ModelsDev.LONG_CONTEXT_TIER_TOKENS + 1) !=
+            costFor(model, providerKey, 0)) {
+            val longOutput = longContextOutputTokens.coerceIn(0, outputTokens.coerceAtLeast(0))
+            val longCached = longContextCachedTokens.coerceIn(0, cachedTokens.coerceAtLeast(0))
+            val longWrites = longContextCacheWriteTokens.coerceIn(0, cacheWriteTokens.coerceAtLeast(0))
+            val standard = estimate(model, totalInputTokens - longInput, outputTokens - longOutput,
+                cachedTokens - longCached, cacheWriteTokens - longWrites, providerKey) ?: return null
+            val tiered = estimate(model, longInput, longOutput, longCached, longWrites, providerKey,
+                perRequestInputTokens = ModelsDev.LONG_CONTEXT_TIER_TOKENS + 1) ?: return null
+            return standard + tiered
+        }
         if (!isDeepSeek(model)) return base
         val offInput = (totalInputTokens - peakInputTokens).coerceAtLeast(0)
         val offOutput = (outputTokens - peakOutputTokens).coerceAtLeast(0)

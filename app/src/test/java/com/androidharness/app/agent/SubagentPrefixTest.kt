@@ -57,23 +57,35 @@ class SubagentPrefixTest {
         assertEquals("", SubagentPrefix.headersFingerprint(emptyList()))
     }
 
-    @Test fun legacyCacheKeyShardSurvivesWireCap() {
+    @Test fun legacyCacheKeySharesSlotPerHeadWithinWireCap() {
         val session = "123e4567-e89b-12d3-a456-426614174000"
-        val key = SubagentPrefix.legacyCacheKey(session, "call-1")!!
-        assertTrue(key.startsWith("$session:subagent:"))
+        val head = "0123abcdef456789"
+        val key = SubagentPrefix.legacyCacheKey(session, head)!!
+        // Identical head shares one slot across spawns (the round-12
+        // hybrid unshard); the suffix keeps legacy traffic off the
+        // parent's own slot, and only the first 12 hex chars ride.
+        assertEquals("$session:subagent:0123abcdef45", key)
+        assertTrue(key != session)
         assertTrue(key.length <= 64)
-        // A parent key at or past the cap used to truncate the shard
-        // away, unsharding every parallel spawn onto one slot.
+        // A different head (action vs read-only prefix) is a different
+        // slot; a blank or non-hex head still shares the plain slot
+        // instead of minting per-spawn keys.
+        assertTrue(SubagentPrefix.legacyCacheKey(session, "fedcba9876543210") != key)
+        assertEquals("$session:subagent", SubagentPrefix.legacyCacheKey(session, ""))
+        assertEquals("$session:subagent", SubagentPrefix.legacyCacheKey(session, "zzzz!"))
+        // A parent key at or past the cap must not truncate the suffix
+        // away into the parent slot or collide distinct heads.
         val longParent = "s".repeat(80)
-        val a = SubagentPrefix.legacyCacheKey(longParent, "call-1")!!
-        val b = SubagentPrefix.legacyCacheKey(longParent, "call-2")!!
+        val a = SubagentPrefix.legacyCacheKey(longParent, head)!!
+        val b = SubagentPrefix.legacyCacheKey(longParent, "fedcba9876543210")!!
         assertEquals(64, a.length)
         assertTrue(a != b)
-        assertTrue(a.contains(":subagent:"))
-        // Same spawn, same key across iterations; no parent, no key.
-        assertEquals(a, SubagentPrefix.legacyCacheKey(longParent, "call-1"))
-        assertNull(SubagentPrefix.legacyCacheKey(null, "call-1"))
-        assertNull(SubagentPrefix.legacyCacheKey("  ", "call-1"))
+        assertTrue(a.endsWith(":subagent:0123abcdef45"))
+        // Deterministic across iterations; no parent, no key (the
+        // derived identity downstream is already shared per head).
+        assertEquals(a, SubagentPrefix.legacyCacheKey(longParent, head))
+        assertNull(SubagentPrefix.legacyCacheKey(null, head))
+        assertNull(SubagentPrefix.legacyCacheKey("  ", head))
     }
 
     @Test fun firstUserMessageCarriesRoleGateEnvironmentThenTask() {

@@ -150,6 +150,7 @@ internal object CompactionRunner {
                         is StreamEvent.Usage -> emit(AgentEvent.Usage(event.inputTokens, event.outputTokens, event.cachedInputTokens,
                             event.cacheWriteTokens, cfg.model, cfg.name, event.cacheReported, com.androidharness.app.llm.ModelsDev.exactCachePrices(cfg.baseUrl, cfg.model),
                             providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(cfg.baseUrl),
+                            providerId = cfg.id,
                             diagnostics = cacheDiagnosticsFor(cfg,
                                 RequestOptions(cacheClass = "compaction",
                                     cacheRoutingClass = if (summaryPath == HistoryCompactor.Path.WARM)

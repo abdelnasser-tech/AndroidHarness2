@@ -3762,8 +3762,11 @@ private fun CostDialog(
     // model must not silently contribute $0 to an exact-looking total.
     val modelEstimates: List<Double?> = if (state.sessionModelUsage.isNotEmpty()) {
         state.sessionModelUsage.map { row ->
-            val pKey = com.androidharness.app.llm.ModelsDev.providerKeyForDisplayName(row.providerName, state.providers)
-            com.androidharness.app.llm.ModelPrices.estimateSplit(
+            val pKey = com.androidharness.app.llm.ModelsDev.resolveAttribution(
+                row.providerId, row.providerKey, row.providerName, state.providers).providerKey
+            // Plan usage is subscription, not API billing: unpriced.
+            if (com.androidharness.app.llm.ModelsDev.isPlanUsage(row.providerId, row.providerName)) null
+            else com.androidharness.app.llm.ModelPrices.estimateSplit(
                 model = row.model,
                 totalInputTokens = row.inputTokens,
                 outputTokens = row.outputTokens,
@@ -3775,6 +3778,10 @@ private fun CostDialog(
                 peakCacheWriteTokens = row.peakCacheWriteTokens,
                 providerKey = pKey,
                 unreportedInputTokens = (row.inputTokens - row.reportedInputTokens).coerceAtLeast(0),
+                longContextInputTokens = row.longContextInputTokens,
+                longContextOutputTokens = row.longContextOutputTokens,
+                longContextCachedTokens = row.longContextCachedTokens,
+                longContextCacheWriteTokens = row.longContextCacheWriteTokens,
             )
         }
     } else {

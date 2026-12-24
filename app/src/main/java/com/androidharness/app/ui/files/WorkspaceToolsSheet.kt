@@ -262,9 +262,9 @@ internal fun WorkspaceToolsSheet(
                                         FilterChip(replaceOpen, { replaceOpen = !replaceOpen }, label = { Text(uiContext.getString(R.string.ui_replace)) })
                                     }
                                     if (filtersOpen) {
-                                        OutlinedTextField(include, { include = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(uiContext.getString(R.string.ui_include_files)) }, placeholder = { Text("**/*.kt, **/*.js") }, shape = RoundedCornerShape(16.dp))
+                                        OutlinedTextField(include, { include = it }, Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = CodeKeyboardOptions, label = { Text(uiContext.getString(R.string.ui_include_files)) }, placeholder = { Text("**/*.kt, **/*.js") }, shape = RoundedCornerShape(16.dp))
                                         Spacer(Modifier.height(6.dp))
-                                        OutlinedTextField(exclude, { exclude = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(uiContext.getString(R.string.ui_exclude_files)) }, placeholder = { Text("**/generated/**") }, shape = RoundedCornerShape(16.dp))
+                                        OutlinedTextField(exclude, { exclude = it }, Modifier.fillMaxWidth(), singleLine = true, keyboardOptions = CodeKeyboardOptions, label = { Text(uiContext.getString(R.string.ui_exclude_files)) }, placeholder = { Text("**/generated/**") }, shape = RoundedCornerShape(16.dp))
                                     }
                                     if (replaceOpen) {
                                         Spacer(Modifier.height(6.dp))

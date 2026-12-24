@@ -872,6 +872,10 @@
     <string name="settings_memory_clear_all">"حذف كل الذكريات"</string>
     <string name="settings_memory_clear_confirm">"حذف كل الذكريات؟"</string>
     <string name="settings_memory_clear_body">"ستُزال كل الذكريات المحفوظة. لا يمكن التراجع عن ذلك."</string>
+    <string name="memory_discard_title">تجاهل التغييرات؟</string>
+    <string name="memory_discard_desc">ستفقد تغييرات الذاكرة غير المحفوظة.</string>
+    <string name="memory_discard_action">تجاهل</string>
+    <string name="memory_keep_editing">متابعة التحرير</string>
     <string name="settings_memory_category_profile">"الملف الشخصي"</string>
     <string name="settings_memory_category_preference">"تفضيل"</string>
     <string name="settings_memory_category_project">"المشروع"</string>

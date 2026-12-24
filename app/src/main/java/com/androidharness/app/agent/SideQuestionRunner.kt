@@ -133,6 +133,7 @@ internal object SideQuestionRunner {
                                 config.model, config.name, cacheReported = event.cacheReported,
                                 reasoningTokens = event.reasoningTokens,
                                 providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(config.baseUrl),
+                                providerId = config.id,
                                 cachePrices = if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(config.id)) null
                                     else com.androidharness.app.llm.ModelsDev.exactCachePrices(config.baseUrl, config.model),
                                 diagnostics = cacheDiagnosticsFor(config, context.options, event.inputTokens),

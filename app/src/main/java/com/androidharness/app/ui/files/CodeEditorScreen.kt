@@ -583,7 +583,7 @@ internal fun CodeEditorScreen(
                                         .imePadding()
                                         .background(scheme.surface),
                                     factory = { ctx ->
-                                        CodeEditor(ctx).apply {
+                                        CodeInputEditor(ctx).apply {
                                             textDirection = android.view.View.TEXT_DIRECTION_LTR
                                             setOnKeyListener { _, keyCode, event ->
                                                 val smartKeyAction = when {
@@ -943,6 +943,7 @@ private fun FindBar(
                     onValueChange = { query = it },
                     placeholder = { Text(uiContext.getString(R.string.ui_find_861), style = MaterialTheme.typography.bodySmall) },
                     singleLine = true,
+                    keyboardOptions = CodeKeyboardOptions,
                     isError = patternError,
                     textStyle = MaterialTheme.typography.bodySmall,
                     shape = MaterialTheme.shapes.medium,
@@ -978,6 +979,7 @@ private fun FindBar(
                         onValueChange = { replaceWith = it },
                         placeholder = { Text(uiContext.getString(R.string.ui_replace_with), style = MaterialTheme.typography.bodySmall) },
                         singleLine = true,
+                        keyboardOptions = CodeKeyboardOptions,
                         textStyle = MaterialTheme.typography.bodySmall,
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier.weight(1f).heightIn(min = 54.dp),
@@ -1052,6 +1054,9 @@ private fun GoToLineDialog(editor: CodeEditor?, onDismiss: () -> Unit) {
                 value = value,
                 onValueChange = { v -> value = v.filter(Char::isDigit) },
                 singleLine = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                    autoCorrectEnabled = false),
                 placeholder = { Text(uiContext.getString(R.string.ui_line_number)) },
             )
         },

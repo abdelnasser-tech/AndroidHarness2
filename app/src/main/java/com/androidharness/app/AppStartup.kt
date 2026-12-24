@@ -45,6 +45,18 @@ internal fun HarnessApp.runStartup(memoryScope: CoroutineScope, publish: (AppCon
         }
     }
     memoryScope.launch { container.settings.ensureRumbleCombo() }
+    // v33 provider-attribution backfill: freeze stable id/key onto
+    // legacy usage rows whose display name still resolves
+    // unambiguously. Attribution-only, idempotent, and off the first
+    // screen's path; failure leaves rows unknown and retries next
+    // start, never blocks startup or touches history.
+    memoryScope.launch {
+        runCatching {
+            container.sessions.backfillProviderAttribution(
+                container.providers.providers.first(),
+            )
+        }
+    }
     // A force stop clears every alarm without telling the app, so set them again on each start.
     memoryScope.launch { runCatching { container.reminders.rescheduleAll() } }
     // WorkManager survives reboot; re-anchor after force-stop or time changes.

@@ -390,6 +390,7 @@ internal object RunLoopHelpers {
                 host.config().model, host.config().name, cacheReported = event.cacheReported,
                 reasoningTokens = event.reasoningTokens,
                 providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(host.config().baseUrl),
+                providerId = host.config().id,
                 cachePrices = if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(host.config().id)) null else com.androidharness.app.llm.ModelsDev.exactCachePrices(host.config().baseUrl, host.config().model),
                 diagnostics = host.diagnostics(host.config(), host.requestOptions, event.inputTokens,
                     host.pendingLabel(),

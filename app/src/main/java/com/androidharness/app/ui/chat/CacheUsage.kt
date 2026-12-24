@@ -1573,6 +1573,10 @@ internal fun metaCachePrices(model: String, inputTokens: Long): ModelsDev.CacheP
  * nothing at all when the catalog does not know the model. Local models are free.
  */
 internal fun cachePricesFor(row: UsageEventEntity): ModelsDev.CachePrices? {
+    // ChatGPT-plan usage is subscription, not API billing: unknown
+    // price, never OpenAI API rates. Stored id (v33) is authoritative;
+    // the legacy display-name prefix covers pre-v33 rows.
+    if (ModelsDev.isPlanUsage(row.providerId, row.providerName)) return null
     row.inputPrice?.let { return ModelsDev.CachePrices(it, row.cacheReadPrice, row.cacheWritePrice, row.outputPrice) }
     metaCachePrices(row.model, row.inputTokens)?.let { return it }
     // Explicit ":free" variants price at zero; findCost must not borrow the
@@ -1585,8 +1589,11 @@ internal fun cachePricesFor(row: UsageEventEntity): ModelsDev.CachePrices? {
     // with no catalog loaded) that session cost priced fine.
     // Multipliers become absolute rates; an unpublished cache rate
     // stays null, never a fraction of input.
+    // Stored catalog key (v33) pins pricing to the serving provider;
+    // legacy rows without one keep the previous model-only lookup.
     val cost = com.androidharness.app.llm.ModelPrices.costFor(
-        row.model, perRequestInputTokens = row.inputTokens) ?: return null
+        row.model, providerKey = row.providerKey,
+        perRequestInputTokens = row.inputTokens) ?: return null
     return ModelsDev.CachePrices(
         input = cost.input,
         read = if (cost.cacheReadKnown) cost.input * cost.cacheRead else null,

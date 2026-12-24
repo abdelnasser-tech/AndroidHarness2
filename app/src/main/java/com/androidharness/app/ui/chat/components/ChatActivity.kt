@@ -51,6 +51,7 @@ import com.androidharness.app.core.ChatActivityPresentation
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
 import com.androidharness.app.core.ToolCallData
+import com.androidharness.app.core.ToolOutputText
 import com.androidharness.app.ui.common.IconButton
 import com.androidharness.app.data.RumbleCue
 import com.androidharness.app.ui.common.TextButton
@@ -267,9 +268,13 @@ internal fun ChatToolActivity(call: ToolCallData, result: ChatMessage?, running:
         if (call.name != "web_fetch" && call.name != "browser_read") emptyList()
         else result?.let { com.androidharness.app.tools.PageImageText.parse(it.text) }.orEmpty()
     }
-    val recall = remember(call, result) {
+    // Display-only unescape before the preview cut; copy keeps stored bytes.
+    val resultDisplay = remember(call.name, result?.text) {
+        result?.text?.let { ToolOutputText.displayText(call.name, it) }
+    }
+    val recall = remember(call, resultDisplay) {
         if (call.name == "search_chats" || call.name == "recent_chats" || call.name == "read_chat_snippet")
-            result?.text?.take(6_000)
+            resultDisplay?.take(6_000)
         else null
     }
     val imagePreview = result?.images?.isNotEmpty() == true && call.name in setOf("view_chat_image", "zoom_chat_image", "browser_read")
@@ -277,7 +282,7 @@ internal fun ChatToolActivity(call: ToolCallData, result: ChatMessage?, running:
     val body: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(if ((result?.text?.length ?: 0) > 6_000) R.string.chat_activity_output_preview else R.string.chat_activity_output), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+            Text(stringResource(if ((resultDisplay?.length ?: 0) > 6_000) R.string.chat_activity_output_preview else R.string.chat_activity_output), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(onClick = { readerOpen = true }) {
                 Icon(Icons.Outlined.OpenInFull, stringResource(R.string.chat_activity_tool_details), Modifier.size(16.dp))
@@ -314,7 +319,7 @@ internal fun ChatToolActivity(call: ToolCallData, result: ChatMessage?, running:
                 ChatSources(listOfNotNull(ChatMessage(Role.ASSISTANT, toolCalls = listOf(call)), result), onOpenUrl)
             } else if (images.isEmpty() && !result?.text.isNullOrBlank()) {
                 androidx.compose.foundation.text.selection.SelectionContainer {
-                    Text(result!!.text.take(6_000), style = MaterialTheme.typography.bodySmall,
+                    Text((resultDisplay ?: result!!.text).take(6_000), style = MaterialTheme.typography.bodySmall,
                         fontFamily = com.androidharness.app.ui.theme.HarnessMono, color = MaterialTheme.colorScheme.onSurface)
                 }
             } else if (images.isEmpty()) Text(stringResource(when {

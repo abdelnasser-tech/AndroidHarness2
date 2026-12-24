@@ -77,7 +77,7 @@ internal fun ChatMemoryReceipt(messages: List<ChatMessage>, container: AppContai
 
     editing?.let { memory ->
         if (saved.none { it.id == memory.id }) { LaunchedEffect(memory.id) { editing = null }; return@let }
-        MemoryEditDialog(memory, enabled = !busy && !saving, error = error, settings = settings,
+        MemoryEditDialog(memory, enabled = !busy && !saving, dismissEnabled = !saving, error = error, settings = settings,
             folders = com.androidharness.app.ui.settings.rememberMemoryFolderNames(container),
             onDismiss = { if (!saving) { editing = null; error = null } },
             onSave = { draft ->

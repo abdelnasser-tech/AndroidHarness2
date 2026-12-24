@@ -878,6 +878,10 @@
     <string name="settings_memory_clear_all">"Xóa tất cả ký ức"</string>
     <string name="settings_memory_clear_confirm">"Xóa tất cả ký ức?"</string>
     <string name="settings_memory_clear_body">"Mọi bộ nhớ đã lưu sẽ bị xóa. Điều này không thể hoàn tác được."</string>
+    <string name="memory_discard_title">Hủy bỏ các thay đổi?</string>
+    <string name="memory_discard_desc">Các thay đổi bộ nhớ chưa lưu của bạn sẽ bị mất.</string>
+    <string name="memory_discard_action">Hủy bỏ</string>
+    <string name="memory_keep_editing">Tiếp tục chỉnh sửa</string>
     <string name="settings_memory_category_profile">"Hồ sơ"</string>
     <string name="settings_memory_category_preference">"Ưu tiên"</string>
     <string name="settings_memory_category_project">"Dự án"</string>

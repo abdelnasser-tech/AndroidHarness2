@@ -205,7 +205,15 @@ internal suspend fun runSearchRetryRule(
             val query = formulations.queryFor(id)
             val failures = ArrayList<String>()
             val own = primary[id]
-            if (own == null) failures += "$label is not configured (no saved key or turned off)"
+            if (own == null) failures += if (id == "langsearch") {
+                // Verified 2026-12-24 against LangSearch docs/pricing: every
+                // path (REST, MCP, Skill) needs a bearer key; there is no
+                // keyless path. The key is free, no card, daily allowance.
+                "$label is not configured (no saved key or turned off; no keyless path — " +
+                    "a free LangSearch key, no card required, completes the trio)"
+            } else {
+                "$label is not configured (no saved key or turned off)"
+            }
             val retries = if (own == null) otherProviders + ruleProviders
             else ruleProviders + otherProviders
             val attempts = (listOfNotNull(own) + retries)

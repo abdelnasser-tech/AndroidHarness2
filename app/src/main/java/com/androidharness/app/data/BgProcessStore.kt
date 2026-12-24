@@ -33,6 +33,9 @@ data class BgProcessEntry(
     val finishedAt: Long? = null,
     val termination: String? = null,
     val ownerSessionId: String? = null,
+    /** Cumulative bytes dropped by app-side log rotation (monitor rotations are in the log marker). */
+    val logDroppedBytes: Long = 0L,
+    val logRotations: Int = 0,
 )
 
 /**
@@ -62,6 +65,16 @@ class BgProcessStore(
     private val nextId = AtomicInteger(1)
     private val ioLock = Mutex()
     private val storageLock = Mutex()
+    /** Prune/rotation events since the last bg_list; drained there so nothing is deleted silently. */
+    private val maintenanceNotes = mutableListOf<String>()
+
+    fun drainMaintenanceNotes(): List<String> = synchronized(maintenanceNotes) {
+        val out = maintenanceNotes.toList(); maintenanceNotes.clear(); out
+    }
+
+    private fun noteMaintenance(line: String) = synchronized(maintenanceNotes) {
+        if (maintenanceNotes.size < 50) maintenanceNotes += line
+    }
 
     suspend fun <T> withIdleStorage(action: suspend () -> T): T = storageLock.withLock {
         check(listLocked().none { it.second }) { "Stop background processes and refresh their list before cleaning storage." }
@@ -128,7 +141,7 @@ class BgProcessStore(
             runCatching { createNewFile() }
         }.let { if (it.exists() || it.canWrite()) it else File(detachedLogDir, logName).apply { createNewFile() } }
         val exitFile = File(logFile.path + ".exit")
-        val monitoredCommand = backgroundCommand(command, exitFile.absolutePath)
+        val monitoredCommand = backgroundCommand(command, exitFile.absolutePath, logFile.absolutePath)
 
         deviceAccess?.let { access ->
             return startWithAccess(access, id, command, monitoredCommand, cwd, logFile, exitFile, sessionId)
@@ -281,24 +294,72 @@ class BgProcessStore(
                 changed = true
             }
         }
-        val expired = out.filter { !it.second }.sortedByDescending { it.first.finishedAt }.drop(100).map { it.first.id }.toSet()
+        // Retention: newest 100 terminal records and nothing finished
+        // over 30 days ago. Unverified/running rows are never pruned:
+        // their liveness is unknown, so deleting the row could orphan
+        // a live process holding a port.
+        val now = System.currentTimeMillis()
+        val terminal = out.filter { !it.second && it.first.finishedAt != null }
+            .sortedByDescending { it.first.finishedAt }
+        val expired = (terminal.drop(BG_TERMINAL_RETAINED).map { it.first.id } +
+            terminal.filter { (it.first.finishedAt ?: now) < now - BG_TERMINAL_RETENTION_MS }
+                .map { it.first.id }).toSet()
         if (expired.isNotEmpty()) {
             // Pruning only the registry row leaked the log and exit files
             // forever. Only files this store created under .harness/bg go.
+            var logsDeleted = 0
             out.filter { it.first.id in expired }.forEach { (entry, _) ->
                 val log = logFileFor(entry)
                 if (log.path.contains("/.harness/bg/")) {
-                    runCatching { log.delete() }
+                    if (runCatching { log.delete() }.getOrDefault(false)) logsDeleted++
                     runCatching { File(log.path + ".exit").delete() }
+                    runCatching { File(log.path + ".rot").delete() }
+                    runCatching { File(log.path + ".rot.2").delete() }
                 }
                 entry.exitCodePath?.takeIf { it.contains("/.harness/bg/") }
                     ?.let { runCatching { File(it).delete() } }
             }
             expired.forEach(entries::remove)
             changed = true
+            noteMaintenance("[pruned ${expired.size} finished background job record(s) " +
+                "(ids ${expired.sorted().joinToString(",")}; newest $BG_TERMINAL_RETAINED and " +
+                "30 days retained), deleted $logsDeleted log file(s)]")
+        }
+        // Rotate retained finished logs over the cap (legacy jobs with no
+        // in-shell monitor, or monitor overshoot). Running jobs rotate via
+        // their monitor; rotating here too would race it. A log written in
+        // the last 5s may still have a writer/monitor mid-rotation.
+        out.filter { !it.second && it.first.id !in expired }.forEach { (entry, _) ->
+            val log = logFileFor(entry)
+            if (log.path.contains("/.harness/bg/") && log.length() > BG_LOG_CAP_BYTES &&
+                now - log.lastModified() > 5_000L) {
+                val rotation = runCatching { rotateBgLogIfNeeded(log) }.getOrNull()
+                if (rotation != null) {
+                    entries[entry.id] = entry.copy(
+                        logDroppedBytes = rotation.droppedTotalBytes,
+                        logRotations = entry.logRotations + 1)
+                    changed = true
+                    noteMaintenance("[rotated log of finished job ${entry.id}: dropped " +
+                        "${rotation.droppedThisTimeBytes} bytes from the middle, " +
+                        "${rotation.droppedTotalBytes} total; head+tail kept in ${log.path}]")
+                } else {
+                    noteMaintenance("[log of finished job ${entry.id} is ${log.length()} bytes, " +
+                        "over the $BG_LOG_CAP_BYTES-byte cap, and rotation failed; left as-is]")
+                }
+            }
+        }
+        // Quarantined corrupt registries and orphaned logs past retention.
+        pruneQuarantinedBgRegistries(storeFile.parentFile, now).forEach { noteMaintenance(it) }
+        val referenced = entries.values.map { runCatching { logFileFor(it).canonicalPath }
+            .getOrDefault(logFileFor(it).absolutePath) }.toSet()
+        val orphanDirs = (listOf(detachedLogDir) + entries.values.mapNotNull {
+            logFileFor(it).parentFile }).distinctBy { it.absolutePath }
+        orphanDirs.forEach { dir ->
+            pruneOrphanedBgLogs(dir, referenced, now).forEach { noteMaintenance(it) }
         }
         if (changed) persist()
         return out.filterNot { it.first.id in expired }
+            .map { (entry, alive) -> (entries[entry.id] ?: entry) to alive }
     }
 
     fun get(id: Int): BgProcessEntry? = entries[id]
@@ -417,6 +478,16 @@ class BgProcessStore(
         return bgLogTailText(text, chars, headTruncated = seek > 0)
     }
 
+    /** Rotation marker from the log's first line, if it was ever rotated. */
+    fun logRotationNotice(entry: BgProcessEntry): String? = runCatching {
+        val f = logFileFor(entry)
+        if (!f.exists()) null else java.io.RandomAccessFile(f, "r").use { raf ->
+            val buf = ByteArray(minOf(512L, raf.length()).toInt())
+            raf.readFully(buf)
+            bgLogRotationNotice(String(buf, Charsets.UTF_8).lineSequence().firstOrNull().orEmpty())
+        }
+    }.getOrNull()
+
     /** Pids holding [logFile] open (same-uid visible only). */
     private fun pidsWithFd(logFile: File): List<Int> {
         if (!logFile.exists()) return emptyList()
@@ -450,10 +521,196 @@ class BgProcessStore(
     }
 }
 
+internal fun bgShellQuote(value: String): String =
+    "'" + value.replace("'", "'\\''") + "'"
+
+/**
+ * Per-job log cap. bg_list shows at most 20000 chars of one log and a
+ * 24000-char aggregate, so the file only needs enough for grep/file
+ * inspection: 1 MiB trigger, rotated down to 512 KiB (128 KiB head for
+ * the startup banner/port, the rest tail for recent output), which
+ * also bounds 100 retained terminal logs to ~100 MiB worst case.
+ */
+internal const val BG_LOG_CAP_BYTES = 1_048_576L
+internal const val BG_LOG_KEEP_BYTES = 524_288L
+internal const val BG_LOG_HEAD_BYTES = 131_072L
+internal const val BG_LOG_ROTATE_POLL_SECONDS = 15
+internal const val BG_TERMINAL_RETAINED = 100
+internal const val BG_TERMINAL_RETENTION_MS = 30L * 24 * 60 * 60 * 1000
+internal const val BG_QUARANTINE_RETENTION_MS = 30L * 24 * 60 * 60 * 1000
+internal const val BG_ORPHAN_LOG_RETENTION_MS = 7L * 24 * 60 * 60 * 1000
+
+internal fun bgLogRotationMarker(droppedTotalBytes: Long, capBytes: Long): String =
+    "[log rotated: dropped $droppedTotalBytes bytes from the middle; kept head+tail, " +
+        "cap $capBytes bytes - do not claim anything is absent from this log]"
+
+private val BG_LOG_ROTATION_MARKER =
+    Regex("""^\[log rotated: dropped (\d+) bytes from the middle;.*]$""")
+
+/** The marker line itself when [firstLine] is one, else null. */
+internal fun bgLogRotationNotice(firstLine: String): String? =
+    firstLine.trim().takeIf { BG_LOG_ROTATION_MARKER.matches(it) }
+
+internal fun bgLogDroppedBytes(firstLine: String): Long =
+    BG_LOG_ROTATION_MARKER.matchEntire(firstLine.trim())?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+
+data class BgLogRotation(
+    val droppedThisTimeBytes: Long,
+    val droppedTotalBytes: Long,
+    val newSizeBytes: Long,
+)
+
+/**
+ * Rotate [file] in place to marker + head + tail when over [capBytes].
+ * In place (same inode) because writers hold the log open O_APPEND and
+ * keep appending at the new EOF; renaming would strand them on the old
+ * inode and the visible log would falsely look empty. Bytes written
+ * during the rewrite window can be lost; the marker's absence warning
+ * covers that. Returns null when under the cap.
+ */
+internal fun rotateBgLogIfNeeded(
+    file: File,
+    capBytes: Long = BG_LOG_CAP_BYTES,
+    keepBytes: Long = BG_LOG_KEEP_BYTES,
+    headBytes: Long = BG_LOG_HEAD_BYTES,
+): BgLogRotation? {
+    require(keepBytes in 1 until capBytes && headBytes in 1 until keepBytes)
+    val size = file.length()
+    if (size <= capBytes) return null
+    val tailBytes = keepBytes - headBytes
+    var head: ByteArray
+    var tail: ByteArray
+    java.io.RandomAccessFile(file, "r").use { raf ->
+        head = ByteArray(headBytes.toInt()).also { raf.readFully(it) }
+        raf.seek(size - tailBytes)
+        tail = ByteArray(tailBytes.toInt()).also { raf.readFully(it) }
+    }
+    // Prefer whole lines at both cuts when a newline is nearby.
+    val headCut = head.lastIndexOf('\n'.code.toByte())
+    if (headCut > head.size / 2) head = head.copyOf(headCut + 1)
+    val tailCut = tail.indexOf('\n'.code.toByte())
+    if (tailCut in 0 until tail.size / 2) tail = tail.copyOfRange(tailCut + 1, tail.size)
+    val middle = "\n[log rotated: middle dropped]\n".toByteArray(Charsets.UTF_8)
+    val prevDropped = bgLogDroppedBytes(
+        String(head, Charsets.UTF_8).lineSequence().firstOrNull().orEmpty())
+    val droppedThisTime = size - (head.size + middle.size + tail.size)
+    val marker = (bgLogRotationMarker(prevDropped + droppedThisTime, capBytes) + "\n")
+        .toByteArray(Charsets.UTF_8)
+    java.io.RandomAccessFile(file, "rw").use { raf ->
+        raf.seek(0)
+        raf.write(marker); raf.write(head); raf.write(middle); raf.write(tail)
+        raf.setLength((marker.size + head.size + middle.size + tail.size).toLong())
+    }
+    return BgLogRotation(droppedThisTime, prevDropped + droppedThisTime, file.length())
+}
+
+/**
+ * POSIX sh function rotating "$1" in place; shared by the in-shell
+ * monitor and the SSH list script so both tiers cap identically.
+ * Requires an O_APPEND writer (local appendTo, SSH >>) for the same
+ * inode reason as [rotateBgLogIfNeeded].
+ */
+internal fun bgLogRotateShellFunction(
+    capBytes: Long = BG_LOG_CAP_BYTES,
+    keepBytes: Long = BG_LOG_KEEP_BYTES,
+    headBytes: Long = BG_LOG_HEAD_BYTES,
+): String {
+    val tailBytes = keepBytes - headBytes
+    return "harness_bg_rotate() { _log=\"\$1\"; " +
+        "_sz=\$(wc -c < \"\$_log\" 2>/dev/null | tr -d ' \\t'); " +
+        "case \"\$_sz\" in ''|*[!0-9]*) return 1;; esac; " +
+        "[ \"\$_sz\" -gt $capBytes ] || return 0; " +
+        "_prev=\$(sed -n '1s/^\\[log rotated: dropped \\([0-9][0-9]*\\) bytes.*/\\1/p' \"\$_log\" 2>/dev/null); " +
+        "case \"\$_prev\" in ''|*[!0-9]*) _prev=0;; esac; " +
+        "_tmp=\"\$_log.rot\"; " +
+        "{ head -c $headBytes \"\$_log\"; printf '\\n[log rotated: middle dropped]\\n'; " +
+        "tail -c $tailBytes \"\$_log\"; } > \"\$_tmp\" 2>/dev/null || { rm -f \"\$_tmp\"; return 1; }; " +
+        "_new=\$(wc -c < \"\$_tmp\" 2>/dev/null | tr -d ' \\t'); " +
+        "case \"\$_new\" in ''|*[!0-9]*) rm -f \"\$_tmp\"; return 1;; esac; " +
+        "_dropped=\$((_prev + _sz - _new)); " +
+        "{ printf '[log rotated: dropped %s bytes from the middle; kept head+tail, cap %s bytes - do not claim anything is absent from this log]\\n' \"\$_dropped\" $capBytes; cat \"\$_tmp\"; } > \"\$_tmp.2\" 2>/dev/null && " +
+        "cat \"\$_tmp.2\" > \"\$_log\" 2>/dev/null; _rc=\$?; rm -f \"\$_tmp\" \"\$_tmp.2\"; return \$_rc; }"
+}
+
+/**
+ * Background monitor keeping the log capped while the job runs, so a
+ * dev server nobody lists for days still cannot fill storage. Watches
+ * the wrapper shell ($$ in the launching shell) and the exit file;
+ * holds no log fd except during a rotation, so fd-holder liveness and
+ * kill escalation see only the job itself. Overshoot between polls is
+ * bounded by write rate x poll interval.
+ */
+internal fun bgLogRotateMonitorScript(
+    logPath: String,
+    exitPath: String,
+    capBytes: Long = BG_LOG_CAP_BYTES,
+    keepBytes: Long = BG_LOG_KEEP_BYTES,
+    headBytes: Long = BG_LOG_HEAD_BYTES,
+    pollSeconds: Int = BG_LOG_ROTATE_POLL_SECONDS,
+): String = bgLogRotateShellFunction(capBytes, keepBytes, headBytes) + "\n" +
+    "( while [ ! -f ${bgShellQuote(exitPath)} ] && kill -0 \$\$ 2>/dev/null; do " +
+    "sleep $pollSeconds; [ -f ${bgShellQuote(exitPath)} ] && break; " +
+    "harness_bg_rotate ${bgShellQuote(logPath)}; done ) >/dev/null 2>&1 </dev/null &"
+
+/** Delete quarantined corrupt registries past retention; one note per file. */
+internal fun pruneQuarantinedBgRegistries(
+    dir: File?,
+    now: Long,
+    retentionMs: Long = BG_QUARANTINE_RETENTION_MS,
+): List<String> {
+    if (dir == null) return emptyList()
+    val files = dir.listFiles { f ->
+        f.isFile && f.name.startsWith("bg-processes.json.corrupt-")
+    } ?: return emptyList()
+    return files.filter { now - it.lastModified() > retentionMs }.map { f ->
+        if (runCatching { f.delete() }.getOrDefault(false))
+            "[pruned quarantined corrupt bg registry ${f.name} (older than 30 days)]"
+        else "[could not prune quarantined corrupt bg registry ${f.name}; left as-is]"
+    }
+}
+
+private val BG_LOG_FILE_NAME =
+    Regex("""^\d+(-[0-9a-z]+)?\.log(\.exit|\.rot(\.2)?)?$""")
+
+/**
+ * Delete our own log/exit/rotation files in [dir] that no registry row
+ * references and that are past retention. Anything not matching our
+ * naming scheme is user data and is never touched.
+ */
+internal fun pruneOrphanedBgLogs(
+    dir: File,
+    referencedLogPaths: Set<String>,
+    now: Long,
+    retentionMs: Long = BG_ORPHAN_LOG_RETENTION_MS,
+): List<String> {
+    val files = dir.listFiles { f -> f.isFile && BG_LOG_FILE_NAME.matches(f.name) }
+        ?: return emptyList()
+    return files.filter { f ->
+        val base = File(dir, f.name.removeSuffix(".exit").removeSuffix(".rot.2")
+            .removeSuffix(".rot"))
+        val basePath = runCatching { base.canonicalPath }.getOrDefault(base.absolutePath)
+        basePath !in referencedLogPaths && now - f.lastModified() > retentionMs
+    }.map { f ->
+        if (runCatching { f.delete() }.getOrDefault(false))
+            "[pruned orphaned bg log file ${f.path} (no registry row, older than 7 days)]"
+        else "[could not prune orphaned bg log file ${f.path}; left as-is]"
+    }
+}
+
 /** Run in a subshell so `exit`, exec and parse failures still produce a terminal record. */
-internal fun backgroundCommand(command: String, exitPath: String): String {
-    fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
-    return "(\neval ${quote(command)}\n)\nharness_bg_exit=\$?\nprintf '%s\\n' \"\$harness_bg_exit\" > ${quote(exitPath)}\nexit \"\$harness_bg_exit\""
+internal fun backgroundCommand(
+    command: String,
+    exitPath: String,
+    logPath: String? = null,
+    logCapBytes: Long = BG_LOG_CAP_BYTES,
+    logKeepBytes: Long = BG_LOG_KEEP_BYTES,
+    logHeadBytes: Long = BG_LOG_HEAD_BYTES,
+    rotatePollSeconds: Int = BG_LOG_ROTATE_POLL_SECONDS,
+): String {
+    val monitor = if (logPath == null) "" else
+        bgLogRotateMonitorScript(logPath, exitPath, logCapBytes, logKeepBytes,
+            logHeadBytes, rotatePollSeconds) + "\n"
+    return monitor + "(\neval ${bgShellQuote(command)}\n)\nharness_bg_exit=\$?\nprintf '%s\\n' \"\$harness_bg_exit\" > ${bgShellQuote(exitPath)}\nexit \"\$harness_bg_exit\""
 }
 
 /** Write [text] to [file] via a sibling temp file; false when nothing landed. */

@@ -1085,6 +1085,10 @@
     <string name="settings_memory_clear_all">Delete all memories</string>
     <string name="settings_memory_clear_confirm">Delete all memories?</string>
     <string name="settings_memory_clear_body">Every saved memory will be removed. This cannot be undone.</string>
+    <string name="memory_discard_title">Discard changes?</string>
+    <string name="memory_discard_desc">Your unsaved memory changes will be lost.</string>
+    <string name="memory_discard_action">Discard</string>
+    <string name="memory_keep_editing">Keep editing</string>
     <string name="settings_memory_category_profile">Profile</string>
     <string name="settings_memory_category_preference">Preference</string>
     <string name="settings_memory_category_project">Project</string>

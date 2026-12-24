@@ -140,4 +140,58 @@ class ExitCodeExplanationTest {
         assertTrue(exitCodeExplanation(124, "timeout 5 sleep 60", "")!!
             .contains("timeout"))
     }
+
+    @Test fun chainFailureAfterHeredocCrashIsNamed() {
+        // Device incident: python heredoc crashed, chained ls/head
+        // then ran on the file it never wrote (1 failure -> 3).
+        val command = "python3 <<'PY'\nraise ValueError('x')\nPY\nls -l out.txt\nhead out.txt"
+        val stderr = "Traceback (most recent call last):\nValueError: x\n" +
+            "ls: out.txt: No such file or directory\n" +
+            "head: cannot open 'out.txt' for reading: No such file or directory"
+        val note = shellChainFailureNote(command, 1, stderr)!!
+        assertTrue(note.contains("run unconditionally"))
+        assertTrue(note.contains("Likely failed stage: 1 of 3"))
+        assertTrue(note.contains("python3"))
+        assertTrue(note.contains("compound that first failure"))
+        assertTrue(note.contains("join dependent stages with &&"))
+    }
+
+    @Test fun maskedChainFailureWithExitZeroIsNamed() {
+        // Later stage succeeds on a stale file: exit 0 masks crash.
+        val note = shellChainFailureNote(
+            "python3 gen.py; ls -l out.txt", 0,
+            "Traceback (most recent call last):\nValueError: bad input")!!
+        assertTrue(note.contains("masked"))
+        assertTrue(note.contains("missing or stale"))
+        assertTrue(note.contains("Likely failed stage: 1 of 2"))
+        // Semicolon chain whose final stage reports the missing file.
+        val missing = shellChainFailureNote(
+            "python3 gen.py\nhead out.txt", 1,
+            "head: cannot open 'out.txt': No such file or directory")!!
+        assertTrue(missing.contains("Likely failed stage: 2 of 2"))
+    }
+
+    @Test fun intentionalChainsStayLean() {
+        // && is already fail-fast, || is intentional fallback.
+        assertNull(shellChainFailureNote(
+            "python3 gen.py && ls out.txt", 1, "ValueError: x"))
+        assertNull(shellChainFailureNote(
+            "python3 gen.py || echo failed", 0, "ValueError: x"))
+        assertNull(shellChainFailureNote(
+            "python3 gen.py || true; ls out.txt", 0, "ValueError: x"))
+        // Already fail-fast, or status captured by the caller.
+        assertNull(shellChainFailureNote(
+            "set -e; python3 gen.py; ls out.txt", 1, "ValueError: x"))
+        assertNull(shellChainFailureNote(
+            "python3 gen.py; echo exit:\$?", 0, "ValueError: x"))
+        // Single stage, clean chain, silent two-stage failure.
+        assertNull(shellChainFailureNote("python3 gen.py", 1, "ValueError: x"))
+        assertNull(shellChainFailureNote("ls; pwd", 0, ""))
+        assertNull(shellChainFailureNote("make; ls out", 1, ""))
+        // Separators inside quotes/heredoc bodies are not stages.
+        assertNull(shellChainFailureNote(
+            "python3 <<'PY'\nprint('a; b')\nPY", 1, "ValueError: x"))
+        assertNull(shellChainFailureNote(
+            "echo 'a; b'", 0, "ValueError: not a real crash"))
+    }
 }

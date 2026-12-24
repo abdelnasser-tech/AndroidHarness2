@@ -879,6 +879,10 @@
     <string name="settings_memory_clear_all">"সব স্মৃতি মুছে দিন"</string>
     <string name="settings_memory_clear_confirm">"সব স্মৃতি মুছে ফেলবেন?"</string>
     <string name="settings_memory_clear_body">"প্রতিটি সংরক্ষিত স্মৃতি মুছে ফেলা হবে। এটি পূর্বাবস্থায় ফেরানো যাবে না।"</string>
+    <string name="memory_discard_title">পরিবর্তন বাতিল করবেন?</string>
+    <string name="memory_discard_desc">আপনার অসংরক্ষিত মেমোরি পরিবর্তন হারিয়ে যাবে।</string>
+    <string name="memory_discard_action">বাতিল করুন</string>
+    <string name="memory_keep_editing">সম্পাদনা চালিয়ে যান</string>
     <string name="settings_memory_category_profile">"প্রোফাইল"</string>
     <string name="settings_memory_category_preference">"পছন্দ"</string>
     <string name="settings_memory_category_project">"প্রকল্প"</string>
