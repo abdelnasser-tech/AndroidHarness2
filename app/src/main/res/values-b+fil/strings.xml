@@ -1025,7 +1025,7 @@
     <string name="auto_compact_invalid">"Maglagay ng ratio mula 0.1 hanggang 0.95, o porsiyento gaya ng 75%."</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of the effective limit. On large flat-priced windows with cheap cache reads (like Ember 1.1 at 1M), a ratio of 0.75 or higher defers the fold to 0.90 to save money; a lower ratio is never raised. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
     <string name="summary_settings_token_threshold_desc">Fraction of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>

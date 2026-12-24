@@ -780,7 +780,7 @@ class AgentService : Service() {
         }
 
         fun acquireKeepalive(context: Context) {
-            if ((context.applicationContext as? HarnessApp)?.container?.runtimePolicy?.state?.value?.runInBackground != true) return
+            if ((context.applicationContext as? HarnessApp)?.container?.runtimePolicy?.state?.value?.canHoldWakeLock != true) return
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, AgentService::class.java).setAction(ACTION_ACQUIRE_WAKELOCK),
