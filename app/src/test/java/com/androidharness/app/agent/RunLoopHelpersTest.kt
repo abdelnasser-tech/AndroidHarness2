@@ -139,9 +139,9 @@ class RunLoopHelpersTest {
         )) {
             assertEquals(call, 1, engine.split(call).size - 1)
         }
-        // Four pending-prefix records per round path: initial, post-fold,
-        // image-count retry, vision fallback.
-        assertEquals(4, engine.split("RunLoopHelpers.pendingPrefix(").size - 1)
+        // Five pending-prefix records per round path: initial, post-fold,
+        // image-count retry, vision fallback, cold-head schema adoption.
+        assertEquals(5, engine.split("RunLoopHelpers.pendingPrefix(").size - 1)
         assertFalse(engine.contains("CachePrefixLogger.prepare("))
         // Identity formula and evaluation order moved verbatim.
         assertTrue(helpers.contains(
@@ -267,10 +267,12 @@ class RunLoopHelpersTest {
         assertTrue(engine.contains("invalidateDeterministicFailures = { deterministicFailures.invalidate() }"))
         assertTrue(engine.contains("invalidateToolCallCache = { toolCallCache.invalidate() }"))
         // Round-preparation pieces delegate once each.
+        // Fold blocked-tools merge runs on both fold paths (auto + manual).
+        assertEquals(2, engine.split(
+            "RunLoopHelpers.foldBlockedTools(adopted.blockedTools, blockedTools)").size - 1)
         for (call in listOf(
             "RunLoopHelpers.deferHygiene(iterations)",
             "RunLoopHelpers.sandboxOff(conversation.isChat, effectiveMode)",
-            "RunLoopHelpers.foldBlockedTools(adopted.blockedTools, blockedTools)",
             "RunLoopHelpers.compactionChangeLabel(compactionStep.imageEvictionLabel)",
         )) {
             assertEquals(call, 1, engine.split(call).size - 1)

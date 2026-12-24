@@ -671,7 +671,7 @@ class FrozenSystemCacheTest {
         val corruptDir = Files.createTempDirectory("frozen-system-test").toFile()
         val writer = FrozenSystemCache(corruptDir)
         writer.getOrBuild("s1", inputs()) { "good bytes" }
-        val file = corruptDir.walkTopDown().first { it.isFile }
+        val file = corruptDir.walkTopDown().first { it.isFile && it.name.endsWith(".frozen") }
         file.writeText("AH2F1 999 deadbeef\ntampered")
         val restarted = FrozenSystemCache(corruptDir)
         assertEquals("rebuilt", restarted.getOrBuild("s1", inputs()) { "rebuilt" })
@@ -916,9 +916,11 @@ class FrozenSystemCacheTest {
             FrozenSystemCache(dir).getOrBuild("s1", inputs()) { "v1" }
             // Process death: fresh cache, one non-volatile field moved.
             val restarted = FrozenSystemCache(dir)
+            // settingsHash is non-volatile for code; conversationHash
+            // is kind-irrelevant there and must not rebuild.
             assertEquals("v2", restarted.getOrBuild(
-                "s1", inputs(conversationHash = "z")) { "v2" })
-            assertEquals(listOf("conversationHash"), restarted.lastRebuildFields("s1"))
+                "s1", inputs(settingsHash = "z")) { "v2" })
+            assertEquals(listOf("settingsHash"), restarted.lastRebuildFields("s1"))
             // The persisted record carries hashes, never raw values.
             val record = dir.walkTopDown()
                 .first { it.name == "last-used-code.txt" }.readText()

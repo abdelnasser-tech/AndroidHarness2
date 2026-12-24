@@ -113,7 +113,11 @@ class FrozenSystemCache(
     // content still reaches the model through tail/harness-context
     // appends or the next process/session. Intentional inputs (settings,
     // conversation, pinned instructions, enabled skills) still rebuild.
-    private data class Pinned(val inputs: SystemKeyInputs, val text: String, val key: String)
+    private data class Pinned(val inputs: SystemKeyInputs, val text: String, val key: String,
+        // Inputs the served bytes were built from; null when restored
+        // from disk/memory, where the volatile origin is unknown and a
+        // fold mark must adopt rather than assume nothing is pending.
+        val originInputs: SystemKeyInputs? = inputs)
     private val pinned = object : LinkedHashMap<String, Pinned>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pinned>) =
             size > maxSessions
@@ -305,10 +309,10 @@ class FrozenSystemCache(
         // to adopt, so the mark clears and pinned bytes serve.
         val adopting = synchronized(lock) {
             val pending = sessionId in foldAdoptionPending
-            val pinnedInputs = pinned[sessionId]?.inputs
+            val pinnedOrigin = pinned[sessionId]?.originInputs
             when {
                 !pending -> false
-                pinnedInputs == inputs -> {
+                pinnedOrigin == inputs -> {
                     foldAdoptionPending -= sessionId
                     false
                 }
@@ -347,7 +351,8 @@ class FrozenSystemCache(
                 byKey.remove(legacyKey)
                 byKey[key] = it
             })?.also {
-                pinned[sessionId] = Pinned(inputs, it, key)
+                val origin = pinned[sessionId]?.takeIf { p -> p.key == key }?.originInputs
+                pinned[sessionId] = Pinned(inputs, it, key, origin)
             }
         }
         if (memoryHit != null) {
@@ -451,7 +456,7 @@ class FrozenSystemCache(
                     byKey[key]?.let { return it }
                     byKey[key] = fromDisk
                     trimToSessionCap(byKey)
-                    pinned[sessionId] = Pinned(inputs, fromDisk, key)
+                    pinned[sessionId] = Pinned(inputs, fromDisk, key, originInputs = null)
                 }
                 return fromDisk
             }
@@ -990,6 +995,11 @@ class FrozenSystemCache(
             val victim = when {
                 entryVictim != null && protectionRank(entryVictim) == 0 -> entryVictim
                 pinVictim != null -> pinVictim
+                // The just-written pin is keep, but a pin re-pins
+                // current text on eviction: it yields before a
+                // protected last-used entry does.
+                keep.name.startsWith("pin-") &&
+                    (entryVictim == null || protectionRank(entryVictim) > 0) -> keep
                 else -> entryVictim
             } ?: break
             victim.delete()
