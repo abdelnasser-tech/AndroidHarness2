@@ -138,12 +138,16 @@ internal object ResearchHttp {
         client: OkHttpClient,
         request: Request,
         retryTransient: Boolean = true,
+        identity: String? = null,
         consume: (Response) -> T,
     ): T = withContext(Dispatchers.IO) {
         // Key replacement must not reuse another key's cooldown. No raw key enters logs or caches.
+        // Keyless endpoints pass a fixed identity: with none, their 429 cooldown would sit on
+        // the registrable domain and block the same provider's keyed calls (Exa MCP vs api.exa.ai,
+        // Tavily keyless vs a saved Tavily key).
         val credential = request.header("Authorization") ?: request.header("X-Subscription-Token")
             ?: request.header("X-API-KEY") ?: request.header("API-Key") ?: request.url.queryParameter("api_key")
-        val identity = credential?.let(::credentialIdentity).orEmpty()
+        val identity = identity ?: credential?.let(::credentialIdentity).orEmpty()
         for (attempt in 0..1) {
             currentCoroutineContext().ensureActive()
             try {

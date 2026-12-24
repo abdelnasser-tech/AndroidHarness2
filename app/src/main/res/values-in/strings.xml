@@ -1589,4 +1589,5 @@
     <string name="chat_policy_user_blocked_hint">Penyedia ini membatasi kunci API setelah pelanggaran kebijakan berulang. Memadatkan atau melanjutkan di sini akan menghubunginya lagi dan dapat memperburuk. Ganti penyedia, atau tunggu batasan dicabut. Draf Anda disimpan.</string>
     <string name="chat_policy_switch_provider">Ganti penyedia</string>
     <string name="chat_policy_no_tool_result">Tidak ada hasil alat yang tersisa untuk dibuang. Padatkan chat atau ganti model/penyedia.</string>
+    <string name="chat_policy_picker_restricted_hidden">%1$s disembunyikan di sini: kunci API-nya dibatasi setelah pelanggaran kebijakan berulang, jadi modelnya tidak dapat digunakan dalam obrolan ini. Pilih model dari penyedia lain.</string>
 </resources>

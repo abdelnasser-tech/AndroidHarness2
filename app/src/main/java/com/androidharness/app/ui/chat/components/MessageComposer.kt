@@ -113,6 +113,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AltRoute
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.automirrored.outlined.Send
@@ -133,6 +134,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -1651,7 +1653,9 @@ private fun ContextRingPlusButton(
 
 /**
  * Send while the agent works. Tap queues with the Settings steering mode;
- * holding opens a menu to steer at the next step or wait for the task to end.
+ * holding — or tapping the chevron badge, so the menu is discoverable
+ * without knowing the long-press — opens a menu to steer at the next step
+ * or wait for the task to end.
  */
 @Composable
 private fun QueueSendButton(
@@ -1665,7 +1669,7 @@ private fun QueueSendButton(
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val haptics = LocalHapticFeedback.current
     val scheme = MaterialTheme.colorScheme
-    var menuOpen by remember { mutableStateOf(false) }
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val held = pressed || menuOpen
@@ -1683,6 +1687,7 @@ private fun QueueSendButton(
         null -> R.string.ui_queue_message
     })
     val chooseLabel = uiContext.getString(R.string.steering_send_menu_label)
+    val menuHint = uiContext.getString(R.string.steering_send_menu_hint)
     Box {
         Box(
             Modifier.size(size)
@@ -1698,7 +1703,9 @@ private fun QueueSendButton(
                 )
                 .semantics {
                     contentDescription = sendLabel
-                    if (!enabled && sendBlockedReason != null) stateDescription = sendBlockedReason
+                    // Blocked reason wins; otherwise TalkBack hears that a
+                    // timing menu exists instead of only the long-press label.
+                    if (enabled) stateDescription = menuHint else sendBlockedReason?.let { stateDescription = it }
                 }
                 .testTag("composer-queue-send"),
             contentAlignment = Alignment.Center,
@@ -1713,6 +1720,37 @@ private fun QueueSendButton(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(painterResource(R.drawable.ic_chat_arrow_up), null, Modifier.size(20.dp), tint = scheme.onPrimary)
+            }
+        }
+        // Visible affordance for the timing menu: long-press alone was
+        // undiscoverable. The badge is its own button (same label as the
+        // long-press), disabled with the send so it cannot queue past a
+        // blocked attachment.
+        val badgeSize = if (size < 40.dp) 18.dp else 22.dp
+        // Hit area is larger than the painted badge.
+        Box(
+            Modifier.align(Alignment.TopEnd)
+                .offset(x = 6.dp, y = (-6).dp)
+                .size(badgeSize + 6.dp)
+                .clip(CircleShape)
+                .clickable(
+                    enabled = enabled,
+                    role = androidx.compose.ui.semantics.Role.Button,
+                    onClickLabel = chooseLabel,
+                ) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); menuOpen = true }
+                .semantics { contentDescription = chooseLabel }
+                .testTag("composer-queue-send-menu"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.size(badgeSize)
+                    .clip(CircleShape)
+                    .background(scheme.surface.copy(alpha = if (enabled) 1f else .38f))
+                    .border(1.dp, scheme.outlineVariant, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.ExpandLess, null, Modifier.size(badgeSize * .7f),
+                    tint = if (enabled) scheme.primary else scheme.onSurfaceVariant)
             }
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {

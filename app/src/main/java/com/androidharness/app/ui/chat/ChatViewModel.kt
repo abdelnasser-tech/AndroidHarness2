@@ -3078,18 +3078,34 @@ class ChatViewModel(
         var keepalive = false
         var committed = false
         try {
+            // Functional MEMORY override (issue #157); unset keeps chat model.
+            // Resolve the summarizing provider first: manual compaction
+            // sends the whole history, so after `user_blocked` it must
+            // not contact the restricted provider again — every entry
+            // point (typed /compact, cache-panel adopt, context ring,
+            // cost-guard and recovery compact) funnels through here.
+            // A MEMORY override on another provider stays open:
+            // summarizing there is the switch recovery.
+            val functionalSettings = c.settings.settings.first()
+            val resolvedMemory = if (functionalSettings.functionalModels.isEmpty) null else
+                com.androidharness.app.data.FunctionalModelResolver.resolve(
+                    com.androidharness.app.data.FunctionalFunction.MEMORY,
+                    functionalSettings.functionalModels, current.providers, provider,
+                    com.androidharness.app.agent.ThinkingLevel.OFF,
+                    com.androidharness.app.agent.HistoryCompactor.MAX_SUMMARY_TOKENS)
+            val memoryProvider = resolvedMemory?.config ?: provider
+            val restrictedId = PausedReason.restrictedProviderId(
+                current.taskControl.reason,
+                current.taskControl.provider?.id, current.activeProviderId)
+            if (PausedReason.compactionBlocked(
+                    current.taskControl.reason, memoryProvider.id, restrictedId)) {
+                _state.update { it.copy(error =
+                    c.appContext.getString(R.string.chat_policy_user_blocked_hint)) }
+                return
+            }
             c.runManager.acquireKeepalive()
             keepalive = true
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                // Functional MEMORY override (issue #157); unset keeps chat model.
-                val functionalSettings = c.settings.settings.first()
-                val resolvedMemory = if (functionalSettings.functionalModels.isEmpty) null else
-                    com.androidharness.app.data.FunctionalModelResolver.resolve(
-                        com.androidharness.app.data.FunctionalFunction.MEMORY,
-                        functionalSettings.functionalModels, current.providers, provider,
-                        com.androidharness.app.agent.ThinkingLevel.OFF,
-                        com.androidharness.app.agent.HistoryCompactor.MAX_SUMMARY_TOKENS)
-                val memoryProvider = resolvedMemory?.config ?: provider
                 val key = if (memoryProvider.id == com.androidharness.app.llm.HarnessProvider.ID) c.providers.harnessApiKey()
                     else memoryProvider.effectiveApiKey(c.providers.apiKey(memoryProvider.id))
                 check(key.isNotBlank()) { "Add this provider's API key before compacting." }
@@ -3098,7 +3114,11 @@ class ChatViewModel(
                 val routing = com.androidharness.app.llm.FallbackRun(memoryProvider,
                     confirmExpensive = { assessment -> c.runManager.confirmExpensiveFallback(sid, assessment) }) {
                     val record = c.runManager.controls.flow(sid).value
-                    com.androidharness.app.llm.effectiveFallback(c.settings.settings.first().fallbackPolicy, record.fallbackMode, record.fallbackOverride)
+                    val policy = com.androidharness.app.llm.effectiveFallback(c.settings.settings.first().fallbackPolicy, record.fallbackMode, record.fallbackOverride)
+                    // A summary that starts on another provider must not
+                    // fall back onto the restricted one either.
+                    if (restrictedId == null) policy
+                    else policy?.copy(targets = policy.targets.filter { it.providerId != restrictedId })
                 }
                 var compactionProvider = memoryProvider
                 // Chunk and output sizing follow the actual summary model:

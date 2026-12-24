@@ -230,7 +230,7 @@ private fun UpdateHeader(
         if (!isBusy) {
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(48.dp),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
@@ -315,6 +315,7 @@ private fun ReleaseAvailableContent(release: UpdateManager.LatestRelease) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
                             runCatching {
@@ -346,6 +347,16 @@ private fun ReleaseAvailableContent(release: UpdateManager.LatestRelease) {
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
+            Text(
+                text = uiContext.getString(
+                    R.string.ui_update_version_line,
+                    com.androidharness.app.BuildConfig.VERSION_NAME,
+                    release.tag,
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = HarnessMono,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 
@@ -383,17 +394,21 @@ private fun ReleaseAvailableContent(release: UpdateManager.LatestRelease) {
                     text = body,
                     media = false,
                     onOpenUrl = { url ->
-                        val finalUrl = if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                            "https://github.com/Sanuu7/AndroidHarness/blob/main/$url"
-                        } else url
-                        runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(finalUrl)))
+                        resolveReleaseNoteUrl(url)?.let { finalUrl ->
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(finalUrl)))
+                            }
                         }
                     },
                 )
             }
         }
     }
+    Text(
+        text = uiContext.getString(R.string.ui_update_snooze_hint),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 @Composable
@@ -683,6 +698,7 @@ internal fun LinkLine(url: String, label: String) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable {
                 runCatching {
@@ -705,6 +721,23 @@ internal fun LinkLine(url: String, label: String) {
             modifier = Modifier.size(13.dp),
         )
     }
+}
+
+/**
+ * Resolves a link from the published release notes. Absolute web/mail
+ * links pass through; relative paths (e.g. `CHANGELOG.md`) resolve
+ * against THIS repo, not the upstream fork parent; in-page anchors
+ * have nowhere to go in a dialog and return null.
+ */
+internal fun resolveReleaseNoteUrl(url: String): String? {
+    val trimmed = url.trim()
+    if (trimmed.isEmpty() || trimmed.startsWith("#")) return null
+    if (trimmed.startsWith("http://") || trimmed.startsWith("https://") ||
+        trimmed.startsWith("mailto:")
+    ) return trimmed
+    val path = trimmed.removePrefix("./").removePrefix("/")
+    if (path.isEmpty()) return null
+    return "https://github.com/abdelnasser-tech/AndroidHarness2/blob/main/" + path
 }
 
 data class LinkSpan(val text: String, val url: String?)

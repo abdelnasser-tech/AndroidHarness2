@@ -1328,6 +1328,8 @@
     <string name="ui_open_release_on_github">"Buksan ang release sa GitHub →"</string>
     <string name="ui_later">"Mamaya"</string>
     <string name="ui_update_to">"Update sa %1$s"</string>
+    <string name="ui_update_version_line">"Naka-install %1$s · Bago %2$s"</string>
+    <string name="ui_update_snooze_hint">"Itatago ng Mamaya ang bersyong ito nang 24 na oras; lalabas pa rin ang mas bagong release."</string>
     <string name="ui_installing_update">"Ini-install ang update…"</string>
     <string name="ui_automation">"Automation"</string>
     <string name="ui_run_agent_tasks_on_your_schedule">"Magpatakbo ng mga gawain ng ahente sa iyong iskedyul"</string>

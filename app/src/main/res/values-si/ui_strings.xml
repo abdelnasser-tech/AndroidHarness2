@@ -1328,6 +1328,8 @@
     <string name="ui_open_release_on_github">"විවෘත නිකුත් කිරීම GitHub →"</string>
     <string name="ui_later">"ඊළඟට"</string>
     <string name="ui_update_to">"යාවත්කාලීන %1$s"</string>
+    <string name="ui_update_version_line">"ස්ථාපිත %1$s · අලුත් %2$s"</string>
+    <string name="ui_update_snooze_hint">"පසුව මෙම අනුවාදය පැය 24ක් සඟවයි; අලුත් නිකුතුවක් තවමත් පෙන්වයි."</string>
     <string name="ui_installing_update">"යාවත්කාලීන කිරීම..."</string>
     <string name="ui_automation">"ස්වයංක්‍රීය"</string>
     <string name="ui_run_agent_tasks_on_your_schedule">"ඔබගේ වැඩසටහන මත නියෝජිත කාර්යයන් ක්‍රියා කරන්න"</string>

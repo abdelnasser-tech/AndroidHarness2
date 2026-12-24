@@ -21,6 +21,8 @@ class McpToolAdapter(
     private val serverName: String,
     private val info: McpToolInfo,
     private val connection: McpConnection,
+    /** Execution host beyond the config (e.g. SSH-forwarded stdio); empty = on-device. */
+    private val executionBinding: String = "",
     private val onDead: () -> Unit = {},
 ) : Tool {
 
@@ -41,9 +43,16 @@ class McpToolAdapter(
         )
     }
 
-    /** Exact arguments only: one approved MCP call never pre-approves another. */
+    /**
+     * Exact arguments bound to the endpoint/config this connection actually
+     * reaches (plus SSH execution host when forwarded): one approved MCP
+     * call never pre-approves another call, and reconfiguring a same-named
+     * server to a different endpoint inherits no saved approvals.
+     */
     override fun grantKeyFor(args: JsonObject): String =
-        com.androidharness.app.tools.ExactArgumentGrants.grantKey(name, args)
+        com.androidharness.app.tools.ExactArgumentGrants.grantKey(
+            name, args, connection.config.grantBinding() + "|" + executionBinding,
+        )
 
     override fun isAvailable(ctx: ToolContext): Boolean = connection.isAlive
 

@@ -54,7 +54,15 @@ internal abstract class KeyedSearchBackend(private val apiKeys: List<String>) : 
                 ResearchHttp.read(client, request, retryTransient) { ResearchHttp.bodyText(it) }
             } catch (e: ResearchHttpFailure) {
                 val mapped = keyStatus(e.status)
-                throw if (mapped == e.status) e else ResearchHttpFailure(mapped, e.retryAfterMs, e.host)
+                if (mapped == e.status) throw e
+                // A provider-specific rate-limit signal (Marginalia's shared-key 503) only
+                // earned the generic 1s cooldown in ResearchHttp; give the mapped 429 the
+                // real one, scoped to this key, so later searches fail fast instead of
+                // re-hammering a drained shared budget.
+                val wait = if (mapped == 429)
+                    ResearchHttp.policy.cooldown(request.url, 429, identity = ResearchHttp.credentialIdentity(key))
+                else e.retryAfterMs
+                throw ResearchHttpFailure(mapped, wait, e.host)
             }
             bodyStatus(text)?.let { throw ResearchHttpFailure(it, 0, request.url.host) }
             text
@@ -283,14 +291,21 @@ internal class ExaKeylessMcpBackend : SearchBackend {
         count: Int,
         options: SearchOptions,
     ): SearchOutcome = withContext(Dispatchers.IO) {
-        val (sessionId, initBody) = ResearchHttp.read(client, initializeRequest(), retryTransient = false) { resp ->
+        val (sessionId, initBody) = ResearchHttp.read(client, initializeRequest(), retryTransient = false, identity = IDENTITY) { resp ->
             resp.header("Mcp-Session-Id") to ResearchHttp.bodyText(resp)
         }
         if (ExaMcpSearchParser.isError(initBody)) {
             throw ToolFailure("Exa keyless search refused the MCP handshake.")
         }
-        val body = ResearchHttp.read(client, searchRequest(query, count, sessionId), retryTransient = false) {
+        val body = ResearchHttp.read(client, searchRequest(query, count, sessionId), retryTransient = false, identity = IDENTITY) {
             ResearchHttp.bodyText(it)
+        }
+        // Exhaustion also arrives as HTTP 200 (isError text, or _meta rateLimited with no
+        // results): without a cooldown every later search would spend two more requests
+        // rediscovering it. Record the 429 under the keyless identity and move on.
+        if (ExaMcpSearchParser.isRateLimited(body)) {
+            val wait = ResearchHttp.policy.cooldown(ENDPOINT.toHttpUrl(), 429, identity = IDENTITY)
+            throw ResearchHttpFailure(429, wait, "mcp.exa.ai")
         }
         val results = ExaMcpSearchParser.parse(body).filter { it.url.startsWith("http") }.take(count)
         if (results.isEmpty() && ExaMcpSearchParser.isError(body)) {
@@ -299,7 +314,7 @@ internal class ExaKeylessMcpBackend : SearchBackend {
         SearchOutcome(results, via = label)
     }
 
-    companion object { const val ENDPOINT = "https://mcp.exa.ai/mcp" }
+    companion object { const val ENDPOINT = "https://mcp.exa.ai/mcp"; const val IDENTITY = "exa-keyless" }
 }
 
 internal object ExaMcpSearchParser {
@@ -311,6 +326,16 @@ internal object ExaMcpSearchParser {
             .filter { it.startsWith("data:") }
             .mapNotNull { parseObject(it.removePrefix("data:").trim()) }
             .lastOrNull { it["result"] != null || it["error"] != null }
+    }
+
+    /** Free-tier exhaustion reported inside a 200: _meta flag, or isError rate-limit text. */
+    fun isRateLimited(body: String): Boolean {
+        val root = envelope(body) ?: return false
+        val result = root["result"].obj()
+        if ((result?.get("_meta").obj()?.get("ai.exa/rateLimited") as? JsonPrimitive)?.booleanOrNull == true) return true
+        if ((result?.get("isError") as? JsonPrimitive)?.booleanOrNull != true) return false
+        val text = result["content"].arr()?.mapNotNull { it.obj()?.text("text") }?.joinToString(" ").orEmpty()
+        return Regex("(?i)rate.?limit|quota|too many requests|\\b429\\b").containsMatchIn(text)
     }
 
     fun isError(body: String): Boolean {
@@ -472,6 +497,12 @@ internal class MarginaliaApiBackend(private val savedKeys: List<String>) :
     }
 
     override fun parse(body: String) = MarginaliaSearchParser.parse(body)
+
+    // The shared "public" key reports its drained global budget as 503 (Marginalia API
+    // docs), not 429. Map it so the caller treats it as a rate limit with a real
+    // cooldown; a personal key's 503 stays a plain server error.
+    override fun keyStatus(status: Int) =
+        if (status == 503 && savedKeys.none { it.isNotBlank() }) 429 else status
 
     companion object { const val SHARED_KEY = "public" }
 }

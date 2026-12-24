@@ -44,7 +44,8 @@ enum class ConnectionState { CONNECTING, READY, DEAD }
  */
 class McpConnection(
     val serverName: String,
-    private val config: McpServerConfig,
+    /** The config this connection actually dials/launches; grants bind to it. */
+    val config: McpServerConfig,
     private val processFactory: ((File) -> Process)? = null,
     /** Supplies the OAuth bearer token (or null) for remote transports. */
     private val authHeader: suspend () -> String? = { null },

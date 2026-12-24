@@ -83,13 +83,18 @@ class BgProcessStore(
     private val detachedLogDir: File = File(workspaceRoot, ".harness/bg").apply { mkdirs() }
 
     init {
-        runCatching {
-            if (storeFile.exists()) {
+        if (storeFile.exists()) {
+            try {
                 val loaded = json.decodeFromString<List<BgProcessEntry>>(storeFile.readText())
                 // Detached processes survive app death and may run for more than a day.
                 // Only a verified exit (or successful stop) can remove their reference.
                 loaded.forEach { entries[it.id] = it }
                 nextId.set((entries.keys.maxOrNull() ?: 0) + 1)
+            } catch (e: Exception) {
+                // A corrupt registry must not be silently overwritten by the
+                // next persist(): quarantine it so the detached jobs it named
+                // stay recoverable by hand.
+                quarantineCorruptBgRegistry(storeFile, System.currentTimeMillis())
             }
         }
     }
@@ -97,11 +102,11 @@ class BgProcessStore(
     private suspend fun persist() {
         ioLock.withLock {
             withContext(Dispatchers.IO) {
-                runCatching {
-                    val tmp = File(storeFile.parentFile, storeFile.name + ".tmp")
-                    tmp.writeText(json.encodeToString(entries.values.sortedBy { it.id }))
-                    tmp.renameTo(storeFile)
-                }
+                // Checked write: an ignored renameTo failure used to lose
+                // the whole registry (and every detached job it tracked)
+                // on the next app restart, with no signal anywhere.
+                writeBgRegistryAtomically(
+                    storeFile, json.encodeToString(entries.values.sortedBy { it.id }))
             }
         }
     }
@@ -157,6 +162,9 @@ class BgProcessStore(
 
         val process = linuxEnv.shellProcessBuilder(monitoredCommand)
             .directory(cwd)
+            // No stdin channel exists for a background job; an open pipe
+            // would hang any command that reads stdin forever.
+            .redirectInput(File("/dev/null"))
             .redirectOutput(ProcessBuilder.Redirect.appendTo(logFile))
             .redirectErrorStream(true)
             .start()
@@ -181,6 +189,7 @@ class BgProcessStore(
             command = command,
             normal = {
                 val process = linuxEnv.shellProcessBuilder(monitored).directory(cwd)
+                    .redirectInput(File("/dev/null"))
                     .redirectOutput(ProcessBuilder.Redirect.appendTo(log)).redirectErrorStream(true).start()
                 appProcesses[id] = process
                 com.androidharness.app.data.env.ShellRunResult(0, false, "APP", "", com.androidharness.app.data.env.ExecutionTier.APP_LINUX, null)
@@ -242,7 +251,21 @@ class BgProcessStore(
             val observed = when (e.source) {
                 "ROOT" -> if (recordedExit != null) false else rootLiveness(e.pid)
                 "SHIZUKU" -> if (recordedExit != null) false else privilegedLiveness(e.pid)
-                else -> appProcesses[e.id]?.isAlive == true
+                else -> {
+                    val handle = appProcesses[e.id]
+                    when {
+                        handle != null -> handle.isAlive
+                        recordedExit != null -> false
+                        // Previous app session: no Process handle survives,
+                        // but an app-uid child can outlive the app as an
+                        // orphan still holding its log (and its port).
+                        // Reporting it "exited" here also made bg_kill
+                        // refuse to stop it. Same-uid fd holders are the
+                        // reachable truth.
+                        e.startedAt < bootAt -> pidsWithFd(logFileFor(e)).isNotEmpty()
+                        else -> false
+                    }
+                }
             }
             if (observed == null) {
                 check(allowUnverified) { "Cannot verify a ${e.source.lowercase()} background process. Reconnect it before cleaning storage." }
@@ -260,6 +283,17 @@ class BgProcessStore(
         }
         val expired = out.filter { !it.second }.sortedByDescending { it.first.finishedAt }.drop(100).map { it.first.id }.toSet()
         if (expired.isNotEmpty()) {
+            // Pruning only the registry row leaked the log and exit files
+            // forever. Only files this store created under .harness/bg go.
+            out.filter { it.first.id in expired }.forEach { (entry, _) ->
+                val log = logFileFor(entry)
+                if (log.path.contains("/.harness/bg/")) {
+                    runCatching { log.delete() }
+                    runCatching { File(log.path + ".exit").delete() }
+                }
+                entry.exitCodePath?.takeIf { it.contains("/.harness/bg/") }
+                    ?.let { runCatching { File(it).delete() } }
+            }
             expired.forEach(entries::remove)
             changed = true
         }
@@ -286,8 +320,7 @@ class BgProcessStore(
         if (e.finishedAt != null) return false
         if (e.source == "SHIZUKU" && privilegedLiveness(e.pid) == null) return false
         if (e.source == "ROOT" && rootLiveness(e.pid) == null) return false
-        val logFile = File(e.cwd, e.logPath).takeIf { it.exists() }
-            ?: File(e.logPath).let { if (it.isAbsolute) it else File(detachedLogDir.parentFile, e.logPath) }
+        val logFile = logFileFor(e)
         val ok = when (e.source) {
             "ROOT" -> {
                 runCatching { deviceAccess?.root?.service?.killTrackedProcess(e.pid, logFile.absolutePath) }
@@ -339,7 +372,9 @@ class BgProcessStore(
                         signalAll = { signal -> signalPidsWithFd(logFile, signal) },
                         alive = { pidsWithFd(logFile).isNotEmpty() },
                     )
-                    true
+                    // Report what is actually left, not assumed success:
+                    // a survivor still holds its port.
+                    pidsWithFd(logFile).isEmpty()
                 }
             }
         }
@@ -356,31 +391,30 @@ class BgProcessStore(
         return ok
     }
 
-    fun tail(entry: BgProcessEntry, chars: Int = 2_000): String {
-        val f = File(entry.cwd, entry.logPath).takeIf { it.exists() }
+    /** Resolves an entry's log file across the layouts older builds wrote. */
+    fun logFileFor(entry: BgProcessEntry): File =
+        File(entry.cwd, entry.logPath).takeIf { it.exists() }
             ?: File(entry.logPath).let { if (it.isAbsolute) it else File(detachedLogDir.parentFile, entry.logPath) }
-        return if (f.exists()) {
-            // Seek the last bytes instead of reading a multi-MB log whole
-            // on every poll. 4 bytes per char covers UTF-8 worst case;
-            // heartbeat filtering may shrink it further, never grow it.
-            val want = (chars.toLong() * 4 + 4096).coerceAtMost(f.length())
-            val text = java.io.RandomAccessFile(f, "r").use { raf ->
-                raf.seek(f.length() - want)
-                val buf = ByteArray(want.toInt())
-                raf.readFully(buf)
-                String(buf, Charsets.UTF_8)
-            }
-            val filtered = text.lines()
-                .filterNot { isHeartbeatLine(it) }
-                .joinToString("\n")
-            if (filtered.length <= chars && want >= f.length()) filtered
-            else "…\n" + filtered.takeLast(chars)
-        } else ""
-    }
 
-    private fun isHeartbeatLine(line: String): Boolean {
-        val trimmed = line.trim()
-        return trimmed.contains("heartbeat", ignoreCase = true)
+    fun tail(entry: BgProcessEntry, chars: Int = 2_000): String {
+        if (chars <= 0) return ""
+        val f = logFileFor(entry)
+        if (!f.exists()) return ""
+        // Seek the last bytes instead of reading a multi-MB log whole
+        // on every poll. 4 bytes per char covers UTF-8 worst case;
+        // heartbeat filtering may shrink it further, never grow it.
+        val want = (chars.toLong() * 4 + 4096).coerceAtMost(f.length())
+        val seek = f.length() - want
+        val raw = java.io.RandomAccessFile(f, "r").use { raf ->
+            raf.seek(seek)
+            val buf = ByteArray(want.toInt())
+            raf.readFully(buf)
+            String(buf, Charsets.UTF_8)
+        }
+        // Seeking can land mid-character: drop the replacement chars that
+        // decoding the partial sequence produced at the head.
+        val text = if (seek > 0) raw.dropWhile { it == '\uFFFD' } else raw
+        return bgLogTailText(text, chars, headTruncated = seek > 0)
     }
 
     /** Pids holding [logFile] open (same-uid visible only). */
@@ -392,7 +426,10 @@ class BgProcessStore(
         val out = mutableListOf<Int>()
         for (dir in pidDirs) {
             val pid = dir.name.toIntOrNull() ?: continue
-            if (pid <= 1) continue
+            // Never signal ourselves: the app can momentarily hold the log
+            // open (a concurrent bg_list tail), and signalPidsWithFd kills
+            // the holder's whole process group.
+            if (pid <= 1 || pid == android.os.Process.myPid()) continue
             val fds = runCatching { File(dir, "fd").listFiles() }.getOrNull() ?: continue
             for (fd in fds) {
                 val link = runCatching { android.system.Os.readlink(fd.absolutePath) }.getOrNull()
@@ -417,4 +454,57 @@ class BgProcessStore(
 internal fun backgroundCommand(command: String, exitPath: String): String {
     fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
     return "(\neval ${quote(command)}\n)\nharness_bg_exit=\$?\nprintf '%s\\n' \"\$harness_bg_exit\" > ${quote(exitPath)}\nexit \"\$harness_bg_exit\""
+}
+
+/** Write [text] to [file] via a sibling temp file; false when nothing landed. */
+internal fun writeBgRegistryAtomically(file: File, text: String): Boolean {
+    val tmp = File(file.parentFile, file.name + ".tmp")
+    return runCatching {
+        tmp.writeText(text)
+        if (tmp.renameTo(file)) true
+        else {
+            // renameTo can refuse over an existing destination on some
+            // filesystems; a direct write still beats losing the registry.
+            file.writeText(text)
+            tmp.delete()
+            true
+        }
+    }.getOrDefault(false)
+}
+
+/** Move a corrupt registry aside instead of letting the next persist erase it. */
+internal fun quarantineCorruptBgRegistry(file: File, stamp: Long): File? = runCatching {
+    if (!file.exists()) null
+    else {
+        val dest = File(file.parentFile, file.name + ".corrupt-" + stamp)
+        if (file.renameTo(dest)) dest
+        else {
+            file.copyTo(dest, overwrite = false)
+            file.delete()
+            dest
+        }
+    }
+}.getOrNull()
+
+private val BG_HEARTBEAT_LINE =
+    Regex("""(?i)^\[?(?:bg\s+)?heartbeat(?:\s+\d+(?:/\d+)?)?\]?$""")
+
+/**
+ * Only the bare tick lines a background script prints as a heartbeat are
+ * noise. A sentence merely mentioning heartbeat ("ERROR heartbeat failed:
+ * connection refused") is real output and must survive the tail.
+ */
+internal fun isBgHeartbeatLine(line: String): Boolean =
+    BG_HEARTBEAT_LINE.matches(line.trim())
+
+/** Heartbeat-filtered, surrogate-safe log tail of at most [chars] chars. */
+internal fun bgLogTailText(text: String, chars: Int, headTruncated: Boolean): String {
+    if (chars <= 0) return ""
+    val filtered = text.lines()
+        .filterNot { isBgHeartbeatLine(it) }
+        .joinToString("\n")
+    if (filtered.length <= chars && !headTruncated) return filtered
+    val start = com.androidharness.app.core.ToolOutputText
+        .safeTailStart(filtered, filtered.length - chars)
+    return "…\n" + filtered.substring(start)
 }

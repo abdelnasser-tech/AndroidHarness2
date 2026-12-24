@@ -608,6 +608,76 @@ internal fun keepaliveShouldRearmTransient(
     ) == null
 }
 
+/**
+ * How long a ping may stay in flight before foreground recovery
+ * treats it as dead (process killed mid-ping). Measured from the
+ * ping's own start stamp, never from last main/ping activity:
+ * the idle gap before a ping is one full interval (25m+), so
+ * ageing a live ping from lastMainAt/lastPingAt read every
+ * in-flight ping as stale and any activity resume during it
+ * flipped it back to scheduled and REPLACE-enqueued a second
+ * worker, cancelling the running ping (possibly after it billed,
+ * with no usage recorded) and billing a replacement ping.
+ */
+internal const val KEEPALIVE_PING_STALE_MS = 15 * 60_000L
+
+internal fun keepalivePingingStale(record: KeepaliveRecord, now: Long): Boolean =
+    record.state == "pinging" &&
+        // No stamp: a record written by a build predating the
+        // stamp, so the process that was pinging is gone by
+        // construction (this code only runs in a newer process).
+        (record.pingStartedAt <= 0L ||
+            now - record.pingStartedAt > KEEPALIVE_PING_STALE_MS)
+
+/**
+ * Next ping time when foreground re-arms a stopped record. The
+ * interval runs from the last activity that warmed the prefix —
+ * the last ping when there is one, not only the last main turn.
+ * Anchoring to lastMainAt alone fired an immediate extra ping
+ * minutes after a successful one whenever the stop landed right
+ * after a ping (global-cap stop, toggle off/on), spending a ping
+ * and budget for no extra coverage. A failure stop at its due
+ * time still retries immediately: its anchor is the previous
+ * ping plus one interval, already past.
+ */
+internal fun keepaliveRearmNextPingAt(record: KeepaliveRecord, now: Long): Long {
+    val interval = record.currentIntervalMinutes.takeIf { it > 0 }
+        ?: CacheKeepalivePolicy.START_INTERVAL_MINUTES
+    val lastWarmAt = maxOf(record.lastMainAt, record.lastPingAt)
+    return maxOf(now, lastWarmAt + interval * 60_000L)
+}
+
+/**
+ * Foreground recovery runs on every activity resume — rotation,
+ * activity transitions, returning from a system screen — and
+ * each pass re-enqueues every scheduled chat with REPLACE,
+ * rewrites overdue details, and launches orphan/transient
+ * sweeps. Unthrottled, resume churn could repeatedly cancel an
+ * overdue worker before it ran and hammered prefs/WorkManager
+ * on the main thread. One pass a minute is far inside the 25m+
+ * ping interval; the process-start pass (lastRecoverAt = 0) and
+ * the first return after a long background gap always run, and
+ * a backwards clock never blocks recovery.
+ */
+internal const val KEEPALIVE_FOREGROUND_RECOVER_MIN_INTERVAL_MS = 60_000L
+
+internal fun keepaliveForegroundRecoverDue(lastRecoverAt: Long, now: Long): Boolean =
+    lastRecoverAt <= 0L || now < lastRecoverAt ||
+        now - lastRecoverAt >= KEEPALIVE_FOREGROUND_RECOVER_MIN_INTERVAL_MS
+
+/**
+ * Whether an overdue scheduled record's detail should be
+ * replaced by the generic recovered-on-foreground note. Not
+ * when it already says that (the rewrite saved records on every
+ * resume), and not over a specific re-arm or global-cap reason,
+ * which the generic force-stopped claim would erase and may
+ * misstate (Doze or a metered connection also delay work).
+ */
+internal fun keepaliveShouldMarkRecoveredOnForeground(detail: String): Boolean =
+    detail != "recovered on foreground; background work cannot run while force-stopped" &&
+        !detail.startsWith("rearmed") &&
+        !detail.startsWith("global keepalive cost cap reached")
+
 /** Selection candidate: recency is last main turn, not last ping. */
 internal fun keepaliveCandidate(
     record: KeepaliveRecord,
@@ -1098,6 +1168,13 @@ internal data class KeepaliveRecord(
      * and on any non-turn stop.
      */
     val coveredBeforeTurn: Boolean = false,
+    /**
+     * When the in-flight ping started; 0 unless state is
+     * "pinging". Foreground stale-ping recovery ages from this,
+     * not from last main/ping activity (see
+     * [keepalivePingingStale]).
+     */
+    val pingStartedAt: Long = 0L,
 ) {
     fun status(): CacheKeepaliveStatus = CacheKeepaliveStatus(
         state = state, sessionId = sessionId, model = model, pingsSent = pingsSent,
@@ -1133,6 +1210,7 @@ internal data class KeepaliveRecord(
         put("stoppedAt", stoppedAt)
         put("appVersionCode", appVersionCode)
         put("coveredBeforeTurn", coveredBeforeTurn)
+        put("pingStartedAt", pingStartedAt)
     }
     companion object {
         fun fromJson(o: org.json.JSONObject): KeepaliveRecord? {
@@ -1174,6 +1252,7 @@ internal data class KeepaliveRecord(
                 stoppedAt = o.optLong("stoppedAt"),
                 appVersionCode = o.optInt("appVersionCode").coerceAtLeast(0),
                 coveredBeforeTurn = o.optBoolean("coveredBeforeTurn"),
+                pingStartedAt = o.optLong("pingStartedAt").coerceAtLeast(0L),
             )
         }
     }
@@ -1212,7 +1291,7 @@ internal fun keepaliveAfterCancel(
     reason: String,
     now: Long,
 ): KeepaliveRecord = record.copy(
-    state = "stopped", nextPingAt = 0L, detail = reason,
+    state = "stopped", nextPingAt = 0L, detail = reason, pingStartedAt = 0L,
     priorDetail = keepalivePriorDetail(record, reason, now),
     stoppedAt = if (record.state == "stopped" && record.stoppedAt > 0) {
         record.stoppedAt
@@ -1261,6 +1340,13 @@ class CacheKeepaliveManager(
     // existence is a suspend DB read, so it cannot run under
     // recordsLock or on the caller's thread.
     private val sweepScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Last foreground-recovery pass, guarded by recordsLock:
+    // recoverOnForeground is called on every activity resume.
+    private var lastForegroundRecoverAt = 0L
+    // One transient re-arm sweep at a time; resume churn used to
+    // pile up settings reads behind the records lock.
+    private val transientSweepInFlight =
+        java.util.concurrent.atomic.AtomicBoolean(false)
     private var cachedRecordsRaw: String? = null
     private var cachedRecords: Map<String, KeepaliveRecord>? = null
     private val mutableStatus = MutableStateFlow(loadStatus())
@@ -1524,6 +1610,7 @@ class CacheKeepaliveManager(
                     logStopTelemetry(record, reason, now)
                     record.copy(
                         state = "stopped", nextPingAt = 0L, detail = reason,
+                        pingStartedAt = 0L,
                         priorDetail = keepalivePriorDetail(record, reason, now),
                         stoppedAt = now,
                     )
@@ -1608,9 +1695,17 @@ class CacheKeepaliveManager(
      * next ping stays anchored to last main/ping activity; an overdue
      * eligible ping runs immediately on foreground within existing caps.
      */
-    fun recoverOnForeground() = synchronized(recordsLock) {
-        val records = loadRecords()
+    fun recoverOnForeground() {
+        synchronized(recordsLock) {
         val now = System.currentTimeMillis()
+        // Every activity resume lands here; one pass a minute
+        // is plenty against a 25m+ ping interval and stops
+        // resume churn REPLACE-cancelling overdue workers.
+        if (!keepaliveForegroundRecoverDue(lastForegroundRecoverAt, now)) {
+            return
+        }
+        lastForegroundRecoverAt = now
+        val records = loadRecords()
         var changed = false
         val recovered = records.mapValues { (_, record) ->
             when {
@@ -1634,25 +1729,28 @@ class CacheKeepaliveManager(
                         appVersionCode = CachePrefixLogger.currentAppVersionCode(),
                     )
                 }
-                record.state == "pinging" && now - maxOf(record.lastPingAt, record.lastMainAt) > 15 * 60_000L -> {
+                keepalivePingingStale(record, now) -> {
                     changed = true
-                    record.copy(state = "scheduled", detail = "recovered after process stop")
+                    record.copy(
+                        state = "scheduled", nextPingAt = now,
+                        pingStartedAt = 0L,
+                        detail = "recovered after process stop")
                 }
-                record.state == "scheduled" && record.nextPingAt in 1 until now -> {
+                record.state == "scheduled" && record.nextPingAt in 1 until now &&
+                    keepaliveShouldMarkRecoveredOnForeground(record.detail) -> {
                     changed = true
                     record.copy(detail = "recovered on foreground; background work cannot run while force-stopped")
                 }
                 record.state == "stopped" && isRecoverableStaleStop(record.detail) -> {
                     // Pre-dedupe builds stopped forever on duplicate-item
-                    // 400. Rearm from the last main activity; the ping
+                    // 400. Rearm from the last warm activity; the ping
                     // dedupes and verifies the exact prefix before sending.
                     changed = true
                     if (record.exactOptions && !record.systemHash.isNullOrBlank()) {
                         record.copy(
                             state = "scheduled",
-                            nextPingAt = maxOf(now, record.lastMainAt +
-                                (record.currentIntervalMinutes.takeIf { it > 0 }
-                                    ?: CacheKeepalivePolicy.START_INTERVAL_MINUTES) * 60_000L),
+                            nextPingAt = keepaliveRearmNextPingAt(record, now),
+                            pingStartedAt = 0L,
                             detail = "rearmed after duplicate-item fix",
                         )
                     } else {
@@ -1674,11 +1772,13 @@ class CacheKeepaliveManager(
         // gate and verifies the exact prefix before billing.
         if (recovered.values.any {
                 it.state == "stopped" && keepaliveTransientStop(it.detail)
-            }) sweepScope.launch {
+            } && transientSweepInFlight.compareAndSet(false, true)) {
+            sweepScope.launch {
+            try {
             val settings = runCatching {
                 container.settings.settings.first()
-            }.getOrNull() ?: return@launch
-            if (!settings.cacheKeepaliveEnabled ||
+            }.getOrNull()
+            if (settings == null || !settings.cacheKeepaliveEnabled ||
                 !settings.metaCacheRetention24h) return@launch
             synchronized(recordsLock) {
                 val rearmedAt = System.currentTimeMillis()
@@ -1691,14 +1791,10 @@ class CacheKeepaliveManager(
                             maxPings = settings.cacheKeepaliveMaxPings)) {
                         continue
                     }
-                    val interval = record.currentIntervalMinutes
-                        .takeIf { it > 0 }
-                        ?: CacheKeepalivePolicy.START_INTERVAL_MINUTES
                     current[sessionId] = record.copy(
                         state = "scheduled",
-                        nextPingAt = maxOf(
-                            rearmedAt,
-                            record.lastMainAt + interval * 60_000L),
+                        nextPingAt = keepaliveRearmNextPingAt(record, rearmedAt),
+                        pingStartedAt = 0L,
                         detail = "rearmed after transient stop: " +
                             record.detail.take(80),
                         coveredBeforeTurn = false,
@@ -1710,8 +1806,13 @@ class CacheKeepaliveManager(
                     promoteQueued()
                 }
             }
+            } finally {
+                transientSweepInFlight.set(false)
+            }
+            }
         }
         }
+    }
 
     /**
      * Defense in depth for records orphaned by older builds (or a
@@ -1806,6 +1907,7 @@ class CacheKeepaliveManager(
             lastMainAt = now,
             contextTokens = inputTokens,
             nextPingAt = 0L,
+            pingStartedAt = 0L,
             detail = reason,
             priorDetail = prior?.let { keepalivePriorDetail(it, reason, now) }
                 ?: "",
@@ -1840,7 +1942,7 @@ class CacheKeepaliveManager(
         val now = System.currentTimeMillis()
         val reason = "keepalive worker failed before pinging: $failure"
         records[record.sessionId] = record.copy(
-            state = "stopped", nextPingAt = 0L,
+            state = "stopped", nextPingAt = 0L, pingStartedAt = 0L,
             detail = reason,
             stoppedAt = now,
         )
@@ -2311,7 +2413,10 @@ class CacheKeepaliveManager(
 
         val lastActivityAt = maxOf(status.lastPingAt, if (record.lastMainAt > 0) record.lastMainAt else startedAt)
         val idleGapMinutes = ((System.currentTimeMillis() - lastActivityAt).coerceAtLeast(0L) / 60_000L).toInt()
-        record = record.copy(state = "pinging", nextPingAt = 0L, detail = "sending one exact-prefix ping")
+        record = record.copy(
+            state = "pinging", nextPingAt = 0L,
+            pingStartedAt = System.currentTimeMillis(),
+            detail = "sending one exact-prefix ping")
         if (!updateRecord(record, onlyIfGeneration = true)) return
         // Record under the keepalive kind only: it diffs against the main
         // prefix without overwriting the main session snapshot, its
@@ -2428,6 +2533,7 @@ class CacheKeepaliveManager(
                 )
                 recordGlobalSpend(cost)
                 updateRecord(record.copy(
+                    pingStartedAt = 0L,
                     pingsSent = status.pingsSent + 1,
                     lastPingAt = System.currentTimeMillis(),
                     lastInputTokens = observed.inputTokens,
@@ -2568,6 +2674,7 @@ class CacheKeepaliveManager(
             } else stopDetail ?: pingDetail,
         )
         record = record.copy(
+            pingStartedAt = 0L,
             state = updatedStatus.state, pingsSent = updatedStatus.pingsSent,
             lastPingAt = updatedStatus.lastPingAt, lastInputTokens = updatedStatus.lastInputTokens,
             lastCachedTokens = updatedStatus.lastCachedTokens, lastCostUsd = updatedStatus.lastCostUsd,
@@ -2644,6 +2751,7 @@ class CacheKeepaliveManager(
             val now = System.currentTimeMillis()
             records[sessionId] = record.copy(
                 state = "stopped", nextPingAt = 0L, detail = reason,
+                pingStartedAt = 0L,
                 priorDetail = keepalivePriorDetail(record, reason, now),
                 stoppedAt = if (record.state == "stopped" && record.stoppedAt > 0) {
                     record.stoppedAt

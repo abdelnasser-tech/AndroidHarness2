@@ -1326,6 +1326,8 @@
     <string name="ui_open_release_on_github">"Buka rilis di GitHub →"</string>
     <string name="ui_later">"Nanti"</string>
     <string name="ui_update_to">"Perbarui ke %1$s"</string>
+    <string name="ui_update_version_line">"Terpasang %1$s · Baru %2$s"</string>
+    <string name="ui_update_snooze_hint">"Nanti menyembunyikan versi ini selama 24 jam; rilis yang lebih baru tetap muncul."</string>
     <string name="ui_installing_update">"Menginstal pembaruan…"</string>
     <string name="ui_automation">"Otomatisasi"</string>
     <string name="ui_run_agent_tasks_on_your_schedule">"Jalankan tugas agen sesuai jadwal Anda"</string>

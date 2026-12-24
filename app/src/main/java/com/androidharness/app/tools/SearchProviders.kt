@@ -23,7 +23,7 @@ object SearchProviders {
     const val KEYLESS = "keyless"
 
     /** What the agent is told the public engines are for. */
-    const val KEYLESS_STRENGTH = "scrapes DuckDuckGo, Bing, Brave and Google result pages, falling back to keyless Exa and Marginalia when they are blocked; free but slower and sometimes rate limited"
+    const val KEYLESS_STRENGTH = "scrapes DuckDuckGo, Bing, Brave and Google result pages, falling back to keyless Tavily, Exa and Marginalia when they are blocked; free but slower and sometimes rate limited"
 
     /**
      * In the order "auto" tries them: general quality and reliability first, the busy shared

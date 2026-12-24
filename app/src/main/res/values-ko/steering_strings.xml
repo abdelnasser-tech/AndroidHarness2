@@ -11,6 +11,7 @@
     <string name="steering_queue_next_step">"에이전트는 현재 단계 후에 이를 읽습니다."</string>
     <string name="steering_queue_badge">"다음 단계에서 읽어보세요"</string>
     <string name="steering_send_menu_label">"보낼 시점 선택"</string>
+    <string name="steering_send_menu_hint">길게 누르거나 셰브런을 탭하여 보낼 시점 선택</string>
     <string name="steering_send_steer">"이 단계 후에 지시"</string>
     <string name="steering_send_steer_desc">"현재 메시지나 도구 호출 후에 읽힘"</string>
     <string name="steering_send_after">"작업 후 보내기"</string>

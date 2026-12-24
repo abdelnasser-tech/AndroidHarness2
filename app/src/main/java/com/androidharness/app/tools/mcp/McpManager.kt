@@ -323,6 +323,13 @@ class McpManager(
             keys.removeMcpOAuthState(config.name)
             authChallenges.keys.removeIf { it.startsWith(config.name + "\n") }
         }
+        // A live connection still dials the OLD config; replacing the
+        // endpoint (or disabling) must drop it, or tools would keep
+        // executing against the previous server under the new name.
+        val previous = _servers.value.firstOrNull { it.name == config.name }
+        if (previous != null && (previous.grantBinding() != config.grantBinding() || !config.enabled)) {
+            disconnect(config.name)
+        }
         persist(_servers.value.filterNot { it.name == config.name } + config)
         lastFailedAt.remove(config.name)
         clearUnsupported(config.name)
@@ -399,6 +406,10 @@ class McpManager(
     private fun displayName(config: McpServerConfig, snapshot: com.androidharness.app.config.HarnessConfig? = null): String =
         snapshot?.serverSources?.get(config.name)?.name?.takeIf(String::isNotBlank)
             ?: McpProvisioning.displayName(config.name)
+
+    /** Grant-binding fragment for SSH-forwarded stdio: same config on another host is another endpoint. */
+    private fun sshBinding(remote: com.androidharness.app.workspace.SshFs?): String =
+        remote?.let { "ssh:${it.location.connectionId}:${it.location.root}" }.orEmpty()
 
     fun workspaceConnectionName(workspace: WorkspaceFs, config: McpServerConfig): String =
         config.name + "_ws_" + sha256(workspace.displayPath + config.deviceLocal + json.encodeToString(McpServerConfig.serializer(), config)).take(12)
@@ -621,7 +632,7 @@ class McpManager(
                 val existing = liveConnection(config.name)
                 if (existing != null) {
                     tools += existing.tools.map { info ->
-                        McpToolAdapter(original.name, info, existing) { disconnect(config.name) }
+                        McpToolAdapter(original.name, info, existing, sshBinding(remote)) { disconnect(config.name) }
                     }
                 } else if (unsupportedReason(config.name) != null) {
                     // Terminal failure: never retried automatically, however
@@ -666,7 +677,7 @@ class McpManager(
                 val conn = liveConnection(target.config.name)
                 if (conn != null) {
                     tools += conn.tools.map { info ->
-                        McpToolAdapter(target.original.name, info, conn) { disconnect(target.config.name) }
+                        McpToolAdapter(target.original.name, info, conn, sshBinding(target.remote)) { disconnect(target.config.name) }
                     }
                 } else if (!job.isCompleted) {
                     catalogComplete = false

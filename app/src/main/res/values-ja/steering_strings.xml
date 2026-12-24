@@ -11,6 +11,7 @@
     <string name="steering_queue_next_step">エージェントは現在のステップの後にこれらを読みます。</string>
     <string name="steering_queue_badge">次のステップで読まれます</string>
     <string name="steering_send_menu_label">送信タイミングを選ぶ</string>
+    <string name="steering_send_menu_hint">長押し、またはシェブロンをタップして送信タイミングを選ぶ</string>
     <string name="steering_send_steer">このステップの後に指示</string>
     <string name="steering_send_steer_desc">現在のメッセージまたはツール呼び出しの後に読まれます</string>
     <string name="steering_send_after">タスクの後に送信</string>

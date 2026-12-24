@@ -71,6 +71,19 @@ import com.androidharness.app.ui.common.OutlinedButton
 import com.androidharness.app.ui.common.RadioButton
 import com.androidharness.app.ui.common.TextButton
 
+/**
+ * Providers the picker may offer. After `user_blocked` the restricted
+ * provider is removed entirely — rows, provider chooser, shortcuts
+ * and custom-model adds — because picking any model on it only
+ * re-enters the append/resume gate loop. Null/blank excludes nothing.
+ */
+internal fun pickerVisibleProviders(
+    providers: List<ProviderConfig>,
+    excludeProviderId: String?,
+): List<ProviderConfig> =
+    if (excludeProviderId.isNullOrBlank()) providers
+    else providers.filter { it.id != excludeProviderId }
+
 /** Unified discovery with a separate provider chooser; browsing never changes the active model. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -99,6 +112,8 @@ fun ModelPickerSheet(
     modelVisibility: ModelVisibility? = null,
     manageModelsInitially: Boolean = false,
     onAddProvider: (() -> Unit)? = null,
+    /** Provider whose key is restricted (`user_blocked`): hidden entirely, so no model on it can be picked back into the blocked chat. */
+    excludeProviderId: String? = null,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val scheme = MaterialTheme.colorScheme
@@ -114,7 +129,8 @@ fun ModelPickerSheet(
     var query by rememberSaveable { mutableStateOf("") }
     var providerQuery by rememberSaveable { mutableStateOf("") }
     var listedId by rememberSaveable {
-        mutableStateOf(browseProviderId ?: activeProviderId.takeUnless { searchAllProvidersInitially })
+        mutableStateOf((browseProviderId ?: activeProviderId.takeUnless { searchAllProvidersInitially })
+            .takeUnless { it == excludeProviderId })
     }
     var showAll by rememberSaveable { mutableStateOf(searchAllProvidersInitially) }
     var collection by rememberSaveable { mutableStateOf("All") }
@@ -131,15 +147,17 @@ fun ModelPickerSheet(
     var isRefreshing by remember { mutableStateOf(false) }
     var refreshError by remember { mutableStateOf<String?>(null) }
     val initialShared = remember { sameModelAcrossChats }
-    val activeProvider = providers.firstOrNull { it.id == activeProviderId }
+    val pickerProviders = pickerVisibleProviders(providers, excludeProviderId)
+    val excludedProvider = providers.firstOrNull { it.id == excludeProviderId }
+    val activeProvider = pickerProviders.firstOrNull { it.id == activeProviderId }
     val effective = activeModel?.takeIf(String::isNotBlank) ?: activeProvider?.model
-    val listedProvider = providers.firstOrNull { it.id == listedId }
+    val listedProvider = pickerProviders.firstOrNull { it.id == listedId }
     val chosenProviderId = pendingProvider ?: activeProviderId
-    val chosenModelId = pendingModel ?: effective
-    val chosenProvider = providers.firstOrNull { it.id == chosenProviderId }
+    val chosenModelId = pendingModel ?: effective.takeUnless { chosenProviderId == excludeProviderId }
+    val chosenProvider = pickerProviders.firstOrNull { it.id == chosenProviderId }
     val chosenEntry = chosenProvider?.let { p -> ProviderModelSearch.models(p, catalogs[p.id].orEmpty()).firstOrNull { it.id == chosenModelId } }
     val searching = query.isNotBlank()
-    val scopedProviders = if (listedId == null) providers else providers.filter { it.id == listedId }
+    val scopedProviders = if (listedId == null) pickerProviders else pickerProviders.filter { it.id == listedId }
     val shortcutProviderIds = scopedProviders.mapTo(mutableSetOf()) { it.id }
     fun hasShortcuts(keys: List<ModelShortcut>) = keys.any {
         it.providerId in shortcutProviderIds && (showAll || visible.includes(it.providerId, it.modelId))
@@ -160,11 +178,17 @@ fun ModelPickerSheet(
         if (ChatGptProtocol.isProvider(listedId) && (searching || activeCollection == "All")) results.sortedWith { a, b -> newestChatGptFirst.compare(a.model, b.model) }
         else results
     }
-    LaunchedEffect(providers.map { it.id }, listedId) {
-        if (listedId != null && providers.none { it.id == listedId }) listedId = null
+    LaunchedEffect(pickerProviders.map { it.id }, listedId) {
+        if (listedId != null && pickerProviders.none { it.id == listedId }) listedId = null
+    }
+    // The restriction can land while the sheet is open: a pending pick
+    // on the newly restricted provider must not stay committable.
+    LaunchedEffect(excludeProviderId) {
+        if (listedId == excludeProviderId) listedId = null
+        if (pendingProvider == excludeProviderId) { pendingProvider = null; pendingModel = null }
     }
     fun commit(providerId: String, model: String) {
-        if (!modelScopeEnabled) return
+        if (!modelScopeEnabled || providerId == excludeProviderId) return
         onSelect(providerId, model)
         shortcuts.selected(ModelShortcut(providerId, model))
         onDismiss()
@@ -179,18 +203,18 @@ fun ModelPickerSheet(
                     val error = try { onRefreshCatalog(id) }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { uiContext.getString(R.string.ui_could_not_refresh) }
-                    error?.let { "${providers.firstOrNull { it.id == id }?.name ?: "Provider"}: $it" }
+                    error?.let { "${pickerProviders.firstOrNull { it.id == id }?.name ?: "Provider"}: $it" }
                 } } }.awaitAll().filterNotNull()
             }
             refreshError = failures.firstOrNull()?.let { if (failures.size > 1) uiContext.getString(R.string.ui_providers_could_not_refresh, (failures.size).toString(), (it).toString()) else it }
         } finally { isRefreshing = false }
     }
-    LaunchedEffect(listedId, providers.map { it.id }, managing) {
+    LaunchedEffect(listedId, pickerProviders.map { it.id }, managing) {
         if (!managing) refresh(scopedProviders.filter { it.enabled && (catalogs[it.id].isNullOrEmpty() ||
             ChatGptProtocol.isProvider(it.id) || it.id == HarnessProvider.ID) }.map { it.id })
     }
     if (managing) {
-        ModelVisibilitySheet(providers, catalogs, listedId,
+        ModelVisibilitySheet(pickerProviders, catalogs, listedId,
             onDismiss = { if (manageModelsInitially) onDismiss() else managing = false },
             visibility = visibility, onRefreshCatalog = onRefreshCatalog, onAutoRefreshCatalog = onAutoRefreshCatalog)
         return
@@ -230,12 +254,17 @@ fun ModelPickerSheet(
                 if (compactHeight && !choosingProvider) IconButton(onClick = { details = true }, enabled = chosenEntry != null) { Icon(Icons.Outlined.Info, uiContext.getString(R.string.ui_selected_model_details), Modifier.size(19.dp)) }
                 IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, uiContext.getString(R.string.settings_action_close), Modifier.size(20.dp)) }
             }
+            excludedProvider?.let { excluded ->
+                Text(uiContext.getString(R.string.chat_policy_picker_restricted_hidden, excluded.name),
+                    Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall, color = scheme.error)
+            }
             if (choosingProvider) {
                 LazyColumn(Modifier.weight(1f)) {
                     item { SearchField() }
                     item { ProviderChoiceRow(uiContext.getString(R.string.settings_provider_all_providers), uiContext.getString(R.string.ui_search_across_your_providers), listedId == null,
                         onClick = { focusManager.clearFocus(); listedId = null; query = ""; collection = "All"; choosingProvider = false }) }
-                    val matches = providers.filter { ProviderModelSearch.providerMatches(it, catalogs[it.id].orEmpty(), providerQuery) }
+                    val matches = pickerProviders.filter { ProviderModelSearch.providerMatches(it, catalogs[it.id].orEmpty(), providerQuery) }
                     items(matches, key = { it.id }) { provider ->
                         val count = ProviderModelSearch.models(provider, catalogs[provider.id].orEmpty()).size
                         ProviderChoiceRow(provider.name, uiContext.resources.getQuantityString(R.plurals.ui_model_count, count, count) + " · " + if (provider.enabled) uiContext.getString(R.string.settings_headers_enabled) else uiContext.getString(R.string.settings_provider_disabled),
@@ -306,13 +335,14 @@ fun ModelPickerSheet(
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(when {
                                 isRefreshing -> uiContext.getString(R.string.ui_loading_provider_catalogs)
-                                providers.isEmpty() -> uiContext.getString(R.string.ui_add_a_provider_to_choose_a_model)
+                                pickerProviders.isEmpty() -> uiContext.getString(R.string.ui_add_a_provider_to_choose_a_model)
                                 collection == "Favourites" -> uiContext.getString(R.string.ui_star_a_model_to_keep_it_here)
                                 collection == "Recent" -> uiContext.getString(R.string.ui_models_you_use_will_appear_here)
                                 else -> uiContext.getString(R.string.ui_no_models_match_try_another_search_or)
                             }, color = scheme.onSurfaceVariant)
-                            TextButton(onClick = { collection = "All"; query = ""; showAll = true }) { Text(uiContext.getString(R.string.ui_show_all_models)) }
-                            if (providers.isEmpty()) TextButton(onClick = { onDismiss(); (onAddProvider ?: onManageProviders)() }) { Text(uiContext.getString(R.string.settings_providers_add)) }
+                            // Show-all cannot unhide a restricted provider.
+                            if (pickerProviders.isNotEmpty()) TextButton(onClick = { collection = "All"; query = ""; showAll = true }) { Text(uiContext.getString(R.string.ui_show_all_models)) }
+                            if (pickerProviders.isEmpty()) TextButton(onClick = { onDismiss(); (onAddProvider ?: onManageProviders)() }) { Text(uiContext.getString(R.string.settings_providers_add)) }
                         }
                     }
                     items(rows, key = { "${it.provider.id.length}:${it.provider.id}:${it.model.id}" }) { result ->
@@ -341,7 +371,7 @@ fun ModelPickerSheet(
                             if (listedProvider != null && !ChatGptProtocol.isProvider(listedId) && !com.androidharness.app.local.LocalModelCatalog.isLocal(listedProvider.id))
                                 DropdownMenuItem(text = { Text(uiContext.getString(R.string.ui_custom_model)) }, onClick = { more = false; showAddCustom = true })
                             if (collection == "Recent") DropdownMenuItem(text = { Text(uiContext.getString(R.string.ui_clear_recent)) }, onClick = {
-                                if (listedId != null) shortcuts.clearRecent(listedId!!) else providers.forEach { shortcuts.clearRecent(it.id) }; more = false
+                                if (listedId != null) shortcuts.clearRecent(listedId!!) else pickerProviders.forEach { shortcuts.clearRecent(it.id) }; more = false
                             })
                             fallbackSummary?.let { summary -> DropdownMenuItem(text = { Column { Text(uiContext.getString(R.string.settings_search_fallbacks_title)); Text(summary, style = MaterialTheme.typography.bodySmall) } },
                                 enabled = modelScopeEnabled && fallbackEditEnabled, onClick = { more = false; onEditFallbacks() }) }
@@ -376,7 +406,7 @@ fun ModelPickerSheet(
         }
     }
     enableChoice?.let { choice ->
-        val provider = providers.firstOrNull { it.id == choice.providerId }
+        val provider = pickerProviders.firstOrNull { it.id == choice.providerId }
         AlertDialog(onDismissRequest = { enableChoice = null }, title = { Text(uiContext.getString(R.string.ui_enable, (provider?.name ?: "provider").toString())) },
             text = { Text(uiContext.getString(R.string.ui_enable_this_provider_and_use, (choice.modelId).toString(), (if (sameModelAcrossChats == true) " in all chats" else " for this selection").toString())) },
             confirmButton = { TextButton(enabled = provider != null && modelScopeEnabled, onClick = { onEnableProvider(choice.providerId); commit(choice.providerId, choice.modelId) }) { Text(uiContext.getString(R.string.ui_enable_and_use)) } },

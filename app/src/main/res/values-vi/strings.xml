@@ -1589,4 +1589,5 @@
     <string name="chat_policy_user_blocked_hint">Nhà cung cấp này đã hạn chế khóa API sau các vi phạm chính sách lặp lại. Nén hoặc tiếp tục ở đây sẽ liên hệ lại và có thể làm tệ hơn. Đổi nhà cung cấp, hoặc chờ hạn chế được gỡ. Bản nháp của bạn được giữ.</string>
     <string name="chat_policy_switch_provider">Đổi nhà cung cấp</string>
     <string name="chat_policy_no_tool_result">Không còn kết quả công cụ để bỏ. Nén cuộc trò chuyện hoặc đổi mô hình/nhà cung cấp.</string>
+    <string name="chat_policy_picker_restricted_hidden">%1$s bị ẩn tại đây: khóa API của nhà cung cấp này bị hạn chế sau nhiều lần vi phạm chính sách, nên không thể dùng các mô hình của họ trong cuộc trò chuyện này. Hãy chọn mô hình từ nhà cung cấp khác.</string>
 </resources>

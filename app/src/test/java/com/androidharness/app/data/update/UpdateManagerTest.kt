@@ -150,4 +150,17 @@ class UpdateManagerTest {
             hex + "  app.apk\n" + hex + "  app.apk\n", "app.apk"))
         assertNull(UpdateManager.parseChecksumSidecar(hex + "  app.apk", null))
     }
+
+    @Test fun `later snooze hides only the same tag until its deadline`() {
+        val until = 1_000_000L + UpdateManager.SNOOZE_MS
+        // Same tag inside the window: automatic prompt suppressed.
+        assertTrue(UpdateManager.snoozeSuppresses("4.1-93", until, "4.1-93", 1_000_000L))
+        assertTrue(UpdateManager.snoozeSuppresses("4.1-93", until, "4.1-93", until - 1))
+        // Deadline reached: prompt again.
+        assertFalse(UpdateManager.snoozeSuppresses("4.1-93", until, "4.1-93", until))
+        // A newer release breaks the snooze immediately.
+        assertFalse(UpdateManager.snoozeSuppresses("4.1-93", until, "4.1-94", 1_000_000L))
+        // Nothing snoozed yet.
+        assertFalse(UpdateManager.snoozeSuppresses(null, 0L, "4.1-93", 1_000_000L))
+    }
 }

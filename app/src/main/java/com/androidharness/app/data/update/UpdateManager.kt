@@ -124,7 +124,18 @@ class UpdateManager(
                 val release = fetchLatest()
                 _step.value = when {
                     release == null -> if (manual) Step.Error("No published release with a compatible APK found.") else Step.Idle
-                    isNewer(releaseVersion(release.tag, release.name), current) -> Step.Available(release)
+                    isNewer(releaseVersion(release.tag, release.name), current) ->
+                        // "Later" snoozes that exact tag for 24h: automatic
+                        // foreground checks must not re-prompt minutes later.
+                        // A newer tag, an expired snooze, or a manual check
+                        // in Settings always shows the prompt again.
+                        if (!manual && snoozeSuppresses(
+                                preferences.getString("snoozed-tag", null),
+                                preferences.getLong("snoozed-until", 0L),
+                                release.tag,
+                                System.currentTimeMillis(),
+                            )
+                        ) Step.Idle else Step.Available(release)
                     manual -> Step.UpToDate(current)
                     else -> Step.Idle
                 }
@@ -146,6 +157,15 @@ class UpdateManager(
 
     fun dismiss() {
         if (_step.value is Step.Installing) return
+        // Dismissing the available-update prompt ("Later", close, back)
+        // snoozes that tag; cancelling a download or closing an error
+        // does not, so a failed attempt can still be retried promptly.
+        (_step.value as? Step.Available)?.let { available ->
+            preferences.edit()
+                .putString("snoozed-tag", available.release.tag)
+                .putLong("snoozed-until", System.currentTimeMillis() + SNOOZE_MS)
+                .apply()
+        }
         cancelled.set(true); activeCall?.cancel(); _step.value = Step.Idle
     }
 
@@ -295,6 +315,17 @@ class UpdateManager(
 
     companion object {
         const val RELEASES_API = "https://api.github.com/repos/abdelnasser-tech/AndroidHarness2/releases"
+        /** How long "Later" hides the same release tag from automatic checks. */
+        const val SNOOZE_MS = 24L * 60 * 60 * 1000
+
+        /** Only the exact snoozed tag, and only until the deadline, is hidden. */
+        internal fun snoozeSuppresses(
+            snoozedTag: String?,
+            snoozedUntilMs: Long,
+            releaseTag: String,
+            nowMs: Long,
+        ): Boolean = snoozedTag != null && snoozedTag == releaseTag && nowMs < snoozedUntilMs
+
         const val NEED_INSTALL_PERMISSION =
             "Allow installs from this source to continue. Grant it, then tap Update again."
 

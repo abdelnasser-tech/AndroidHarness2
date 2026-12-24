@@ -54,6 +54,26 @@ class CacheUsageTest {
         assertEquals(0.001, cacheMissCost(row(100, 0), price)!!, 0.00001)
     }
 
+    @Test fun `catalog entry without cache rates gives footer unknown not invented`() {
+        val catalog = """
+        {"acme": {"id": "acme", "name": "Acme", "models": {
+          "acme-nocache-1": {"id": "acme-nocache-1", "cost": {"input": 2.0, "output": 4.0}}
+        }}}
+        """.trimIndent()
+        ModelsDev.replaceForTesting(ModelsDev.parse(catalog).entries)
+        try {
+            val price = cachePricesFor(row(1000000, 500000, model = "acme-nocache-1"))!!
+            assertEquals(2.0, price.input, 0.0)
+            assertNull(price.read)
+            assertNull(price.write)
+            // Cached row cannot be priced; uncached row still can.
+            assertNull(totalInputCost(row(1000000, 500000, model = "acme-nocache-1"), price))
+            assertEquals(2.0, totalInputCost(row(1000000, 0, model = "acme-nocache-1"), price)!!, 1e-9)
+        } finally {
+            ModelsDev.replaceForTesting(emptyMap())
+        }
+    }
+
     @Test fun `live indicator follows hit then miss while completion combines both`() {
         val hit = listOf(row(100, 80))
         assertEquals("Cache partial · 80%", cacheIndicatorSummary(hit, running = true).label)

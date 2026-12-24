@@ -92,8 +92,8 @@ android {
         applicationId = "com.androidharness.app2"
         minSdk = 26
         targetSdk = 36
-        versionCode = 132
-        versionName = "4.1-92"
+        versionCode = 133
+        versionName = "4.1-93"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         buildConfigField("boolean", "PLAY_DISTRIBUTION", (distributionChannel == "play").toString())
         // arm64-v8a only per user decision Dec 19, 2026 (Galaxy S25
@@ -283,10 +283,36 @@ android {
         // Delivered separately by Play or the pinned GitHub runtime package.
         jniLibs.excludes += "**/libggml-vulkan.so"
         jniLibs.excludes += "**/libharness_gpu_unavailable.so"
+        // Compress native libraries in the APK and extract them at
+        // install instead of storing them page-aligned for direct
+        // mmap. The arm64 stack (llama/ggml/mtmd, ML Kit OCR,
+        // Conscrypt) is ~28 MB stored and ~11 MB deflated, so the
+        // delivered APK shrinks by roughly 17 MB (4.1-90 measured:
+        // 69.9 MB total, 28.5 MB of it stored .so files). The cost
+        // is one extraction at install and the extracted copy on
+        // disk beside the APK; every loader here uses
+        // System.loadLibrary or the linker search path, both of
+        // which resolve the extracted directory, and the downloaded
+        // Vulkan backend already loads from filesDir either way.
+        // Reverting this one line restores stored/mmap packaging.
+        jniLibs.useLegacyPackaging = true
         resources {
             excludes += setOf(
                 "META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt",
                 "META-INF/LICENSE.md", "META-INF/LICENSE-notice.md", "META-INF/NOTICE.md",
+                // Bouncy Castle ships ~1.2 MB of incompressible Picnic
+                // PQC parameter matrices as jar resources. The app
+                // uses BC only to build the ADB pairing certificate
+                // (AdbKey), never Picnic signatures, and R8 resource
+                // shrinking does not reach inside dependency jars.
+                "org/bouncycastle/pqc/legacy/picnic/**",
+                // Coroutine debug probes and Kotlin tooling metadata
+                // are build-time aids, never read at runtime.
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+                // Protobuf descriptor sources; the runtime uses the
+                // generated classes, not the .proto text.
+                "google/protobuf/*.proto",
             )
         }
     }

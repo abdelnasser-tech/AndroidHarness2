@@ -1328,6 +1328,8 @@
     <string name="ui_open_release_on_github">"انتشار را در GitHub → باز کنید"</string>
     <string name="ui_later">"بعدا"</string>
     <string name="ui_update_to">"به روز رسانی به %1$s"</string>
+    <string name="ui_update_version_line">"نصب‌شده %1$s · جدید %2$s"</string>
+    <string name="ui_update_snooze_hint">"«بعداً» این نسخه را ۲۴ ساعت پنهان می‌کند؛ نسخه جدیدتر همچنان نمایش داده می‌شود."</string>
     <string name="ui_installing_update">"در حال نصب به‌روزرسانی…"</string>
     <string name="ui_automation">"اتوماسیون"</string>
     <string name="ui_run_agent_tasks_on_your_schedule">"وظایف نماینده را در برنامه خود اجرا کنید"</string>

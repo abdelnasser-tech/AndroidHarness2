@@ -105,4 +105,37 @@ class WorkspaceFileHistoryTest {
         assertTrue(error?.message.orEmpty(), error?.message.orEmpty().contains("size limit"))
         assertEquals("saved", fs.resolve("site.js").readText())
     }
+
+    @Test fun `latest skips deletion records and unique prefix restores without full id`() = runBlocking {
+        val fs = FileFs(temp.newFolder("workspace"))
+        val history = WorkspaceFileHistory(temp.newFolder("history"))
+        fs.resolve("a.txt").writeText("v1")
+        val first = history.record("chat", fs, "a.txt", "write")!!
+        fs.resolve("a.txt").writeText("v2")
+        history.record("chat", fs, "a.txt", "write")
+        fs.resolve("a.txt").delete()
+        history.record("chat", fs, "a.txt", "after delete", recordMissing = true)
+        // One call, no UUID copying, deletion record skipped.
+        history.restore("chat", fs, "a.txt", "latest")
+        assertEquals("v2", fs.resolve("a.txt").readText())
+        // Unique 8+ prefix selects the older version; blank expected
+        // hash means missing, so overwriting still refuses.
+        assertTrue(runCatching { history.restore("chat", fs, "a.txt", first.id.take(12), "") }.isFailure)
+        history.restore("chat", fs, "a.txt", first.id.take(12),
+            WorkspaceFileHistory.hash("v2".toByteArray()))
+        assertEquals("v1", fs.resolve("a.txt").readText())
+    }
+
+    @Test fun `latest with nothing saved and unknown prefix fail with next step`() = runBlocking {
+        val fs = FileFs(temp.newFolder("workspace"))
+        val history = WorkspaceFileHistory(temp.newFolder("history"))
+        val none = runCatching { history.restore("chat", fs, "nope.txt", "latest") }.exceptionOrNull()
+        assertTrue(none?.message.orEmpty(), none?.message.orEmpty().contains("nothing to restore"))
+        fs.resolve("a.txt").writeText("v1")
+        history.record("chat", fs, "a.txt", "write")
+        val unknown = runCatching { history.restore("chat", fs, "a.txt", "deadbeef") }.exceptionOrNull()
+        assertTrue(unknown?.message.orEmpty(), unknown?.message.orEmpty().contains("version=\"latest\""))
+        val invalid = runCatching { history.restore("chat", fs, "a.txt", "../etc") }.exceptionOrNull()
+        assertTrue(invalid?.message.orEmpty(), invalid?.message.orEmpty().contains("Invalid version id"))
+    }
 }

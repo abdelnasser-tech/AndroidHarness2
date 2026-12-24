@@ -66,7 +66,7 @@ class ModelsDevTest {
             assertEquals(listOf("none", "low", "medium", "high", "xhigh", "max"), effortValues)
             assertEquals(1.25, cost!!.input, 0.001)
             assertEquals(10.0, cost!!.output, 0.001)
-            assertEquals(0.3125, cost!!.cacheRead, 0.001)
+            assertEquals(0.3125, cost!!.cacheRead!!, 0.001)
         }
         with(parsed["anthropic"]!!.getValue("claude-sonnet-4-5")) {
             assertTrue(budgetTokens)
@@ -80,6 +80,30 @@ class ModelsDevTest {
             assertNull(cost)
         }
         assertEquals(false, parsed["openrouter"]!!.getValue("meta-llama/llama-3.3-70b-instruct").reasoning)
+    }
+
+    @Test
+    fun `missing or invalid cache rates parse as unknown never invented`() {
+        val parsed = ModelsDev.parse(sample).entries
+        // deepseek-v4-flash publishes cache_read only: write stays null,
+        // not the old invented 1.0x input.
+        val deepseek = parsed["openrouter"]!!.getValue("deepseek/deepseek-v4-flash").cost!!
+        assertEquals(0.028, deepseek.cacheRead!!, 1e-9)
+        assertNull(deepseek.cacheWrite)
+        val odd = ModelsDev.parse("""
+        {"p": {"id": "p", "name": "P", "models": {
+          "none": {"id": "none", "cost": {"input": 2.0, "output": 4.0}},
+          "zero": {"id": "zero", "cost": {"input": 2.0, "output": 4.0, "cache_read": 0, "cache_write": 0}},
+          "bad": {"id": "bad", "cost": {"input": 2.0, "output": 4.0, "cache_read": -1, "cache_write": "x"}}
+        }}}
+        """.trimIndent()).entries.getValue("p")
+        assertNull(odd.getValue("none").cost!!.cacheRead)
+        assertNull(odd.getValue("none").cost!!.cacheWrite)
+        // Explicit zero is a published rate, distinct from absent.
+        assertEquals(0.0, odd.getValue("zero").cost!!.cacheRead!!, 0.0)
+        assertEquals(0.0, odd.getValue("zero").cost!!.cacheWrite!!, 0.0)
+        assertNull(odd.getValue("bad").cost!!.cacheRead)
+        assertNull(odd.getValue("bad").cost!!.cacheWrite)
     }
 
     @Test

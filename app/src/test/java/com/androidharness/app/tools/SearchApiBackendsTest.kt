@@ -310,6 +310,64 @@ class SearchApiBackendsTest {
         assertEquals("https://m.example", outcome.results.single().url)
     }
 
+    @Test fun `tavily keyless request carries the access-mode header and no key`() {
+        val request = TavilyKeylessBackend().request("kotlin", 50, SearchOptions(freshness = "week", deep = true))
+        assertEquals("https://api.tavily.com/search", request.url.toString())
+        assertEquals("keyless", request.header("X-Tavily-Access-Mode"))
+        assertNull(request.header("Authorization"))
+        val body = bodyOf(request)
+        assertEquals("20", body["max_results"]!!.jsonPrimitive.content)
+        // Deep still reads pages, but never spends advanced depth from the shared budget.
+        assertEquals("basic", body["search_depth"]!!.jsonPrimitive.content)
+        assertEquals("true", body["include_raw_content"]!!.jsonPrimitive.content)
+        assertEquals("week", body["time_range"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `tavily keyless fetch parses the keyed schema and tags its source`() = kotlinx.coroutines.runBlocking {
+        var mode: String? = null
+        val outcome = TavilyKeylessBackend().fetch(fakeClient { request ->
+            mode = request.header("X-Tavily-Access-Mode")
+            200 to """{"results":[{"title":"T","url":"https://t.example","content":"S","published_date":"2026-01-02"}]}"""
+        }, "q ${System.nanoTime()}", 5)
+        assertEquals("keyless", mode)
+        assertEquals("Tavily (keyless)", outcome.via)
+        assertEquals("https://t.example", outcome.results.single().url)
+    }
+
+    @Test fun `default keyless chain is tavily then exa then marginalia`() {
+        assertEquals(
+            listOf("Tavily (keyless)", "Exa (keyless)", "Marginalia"),
+            KeylessSearchBackend().fallbacks.map { it.label },
+        )
+        assertTrue(SearchProviders.KEYLESS_STRENGTH.contains("keyless Tavily, Exa and Marginalia"))
+    }
+
+    @Test fun `exa in-body rate limit is detected in both shapes`() {
+        assertTrue(ExaMcpSearchParser.isRateLimited(
+            """{"result":{"content":[],"_meta":{"ai.exa/rateLimited":true}}}"""))
+        assertTrue(ExaMcpSearchParser.isRateLimited(
+            """{"result":{"isError":true,"content":[{"type":"text","text":"You have hit the free rate limit"}]}}"""))
+        assertEquals(false, ExaMcpSearchParser.isRateLimited(
+            """{"result":{"content":[{"type":"text","text":"Title: T"}]}}"""))
+        assertEquals(false, ExaMcpSearchParser.isRateLimited("not json"))
+    }
+
+    @Test fun `marginalia shared-key 503 maps to a rate limit, personal 503 does not`() {
+        assertEquals(429, MarginaliaApiBackend(emptyList()).keyStatus(503))
+        assertEquals(429, MarginaliaApiBackend(listOf(" ")).keyStatus(503))
+        assertEquals(503, MarginaliaApiBackend(listOf("mine")).keyStatus(503))
+        assertEquals(429, MarginaliaApiBackend(emptyList()).keyStatus(429))
+    }
+
+    @Test fun `a keyless cooldown does not block the same provider keyed identity`() = kotlinx.coroutines.runBlocking {
+        val policy = ResearchRequestPolicy(spacingMs = 0)
+        val url = okhttp3.HttpUrl.Companion.run { "https://api.tavily.com/search".toHttpUrl() }
+        policy.cooldown(url, 429, identity = TavilyKeylessBackend.IDENTITY)
+        val blocked = runCatching { policy.access(url, TavilyKeylessBackend.IDENTITY) { "ran" } }.exceptionOrNull()
+        assertTrue(blocked is ResearchHttpFailure)
+        assertEquals("ran", policy.access(url, ResearchHttp.credentialIdentity("Bearer saved-key")) { "ran" })
+    }
+
     /** Answers every request locally: [respond] picks status and body from the request. */
     private fun fakeClient(respond: (okhttp3.Request) -> Pair<Int, String>) = okhttp3.OkHttpClient.Builder()
         .addInterceptor { chain ->

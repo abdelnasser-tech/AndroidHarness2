@@ -1622,4 +1622,5 @@
     <string name="chat_policy_user_blocked_hint">此提供商在多次违反政策后限制了 API 密钥。在此处压缩或继续会再次联系它，可能使情况更糟。请切换提供商，或等待限制解除。草稿已保留。</string>
     <string name="chat_policy_switch_provider">切换提供商</string>
     <string name="chat_policy_no_tool_result">没有可丢弃的工具结果。请改为压缩聊天或切换模型/提供商。</string>
+    <string name="chat_policy_picker_restricted_hidden">此处已隐藏 %1$s：其 API 密钥因多次违反政策而受限，因此无法在此聊天中使用其模型。请选择其他提供商的模型。</string>
 </resources>
