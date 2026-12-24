@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **env_status no longer claims plugins are "active here" in Chat or an unknown workspace**: the Chat section runs with no plugin configuration loaded, but env_status derived plugin lines from the workspace scope alone and told the model globally/project-enabled plugins were "active here, use unprompted when relevant" in Chat, with the capability text adding that enabled plugin skills/tools are used automatically. Chat now renders one "not active in Chat (plugins apply in Code chats; do not use here)" line and the automatic-use guidance is Code-only. The unknown-workspace fallback had the same shape: a null scope treated every project-scoped plugin as applicable and named other projects' plugins active here; only global plugins are proven applicable then, project-scoped ones are counted as "workspace unknown here, not active here" (app_plugins list likewise says "project-scoped, workspace unknown" instead of "on here"). env_status output stays deterministic and byte-identical for the same state; it rides the tool result at history end, never the frozen prefix. No new or renamed settings; no prompt, tool, schema, or cache-prefix change.
+
 ## 4.1-79 (versionCode 119)
 
 ### Fixed

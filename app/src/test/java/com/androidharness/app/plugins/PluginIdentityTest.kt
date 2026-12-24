@@ -171,9 +171,32 @@ class PluginIdentityTest {
         assertEquals("1 installed only for other projects, not active here", lines[2])
         assertFalse(lines.joinToString().contains("foreign"))
 
-        // No workspace known: global state, nothing hidden as foreign.
-        val global = PluginIdentity.envStatusLines(listOf(active, otherProject), null)
-        assertTrue(global.joinToString().contains("foreign"))
+        // No workspace known: only global plugins are proven applicable;
+        // a project-scoped one is counted, never named active here.
+        val unknown = PluginIdentity.envStatusLines(listOf(active, otherProject), null)
+        assertTrue(unknown[0].startsWith("active here, use unprompted when relevant:"))
+        assertTrue(unknown[0].contains("active 1.0"))
+        assertFalse(unknown.joinToString().contains("foreign"))
+        assertEquals(
+            "1 installed for specific projects; workspace unknown here, not active here",
+            unknown[1])
+
+        // Chat section loads no plugin configuration: even a globally
+        // enabled plugin and one enabled for the workspace scope must
+        // never read as active here.
+        val chat = PluginIdentity.envStatusLines(
+            listOf(active, onHere, otherProject), "project:x", chatSection = true)
+        assertEquals(1, chat.size)
+        assertTrue(chat[0].startsWith(
+            "not active in Chat (plugins apply in Code chats; do not use here):"))
+        assertFalse(chat[0].contains("active here, use unprompted"))
+        assertTrue(chat[0].contains("active 1.0"))
+        assertTrue(chat[0].contains("foreign 1.0"))
+
+        // Same state renders byte-identical lines (cache-stable tail).
+        assertEquals(
+            PluginIdentity.envStatusLines(listOf(active, offHere, otherProject), "project:x"),
+            PluginIdentity.envStatusLines(listOf(active, offHere, otherProject), "project:x"))
         assertTrue(PluginIdentity.envStatusLines(emptyList(), "project:x").isEmpty())
     }
 }
