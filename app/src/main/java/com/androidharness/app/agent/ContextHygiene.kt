@@ -291,6 +291,14 @@ object ContextHygiene {
         val clamped = if (replayTruncatedKeys.isEmpty() || maxChars != STALE_TOOL_CHARS) {
             clampedRaw
         } else {
+            // Content keys ("c" + 16 hex) supersede legacy occurrence
+            // keys when present: after slicing renumbers occurrences,
+            // a retained full result can alias a summarized result's
+            // legacy key (same base, same length) and over-truncate.
+            // Legacy-only sets from older builds still replay as before.
+            val hasContentKeys = replayTruncatedKeys.any {
+                it.length == 17 && it.startsWith("c")
+            }
             val occurrences = HashMap<String, Int>()
             clampedRaw.map { message ->
                 if (message.role != Role.TOOL || message.ephemeral) return@map message
@@ -307,8 +315,9 @@ object ContextHygiene {
                     // retained-tail results replay exists to protect
                     // (device history changed at msg[399](TOOL) on the
                     // restart request) and the full dump resurrects.
-                    if (truncationKey(message, occurrence, message.text.length) in
-                            replayTruncatedKeys ||
+                    if ((!hasContentKeys &&
+                            truncationKey(message, occurrence, message.text.length) in
+                            replayTruncatedKeys) ||
                         truncationContentKey(message, truncated, message.text.length) in
                             replayTruncatedKeys
                     ) message.copy(text = truncated) else message

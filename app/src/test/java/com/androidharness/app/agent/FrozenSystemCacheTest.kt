@@ -1132,7 +1132,7 @@ class FrozenSystemCacheTest {
         val cache = FrozenSystemCache()
         assertEquals(before, cache.getOrBuild("s1", inputs()) { before })
         val rebuilt = cache.getOrBuild("s1", inputs(pinned = "x")) { built }
-        assertEquals(before + "# Catalog\nc\n", rebuilt)
+        assertEquals(before + "\n# Catalog\nc\n", rebuilt)
         assertTrue(rebuilt.startsWith(before))
         // Pure function: same order is byte-exact, removal drops out,
         // builder reordering existing sections is undone.
@@ -1153,6 +1153,6 @@ class FrozenSystemCacheTest {
         val rebuilt = FrozenSystemCache(dir)
             .getOrBuild("s1", inputs(pinned = "x")) { built }
         assertTrue(rebuilt, rebuilt.startsWith(before))
-        assertEquals(before + "# Worldbook\nw\n\n", rebuilt)
+        assertEquals(before + "\n# Worldbook\nw\n", rebuilt)
     }
 }

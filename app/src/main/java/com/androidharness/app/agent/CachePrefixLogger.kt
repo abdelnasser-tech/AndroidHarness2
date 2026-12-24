@@ -418,7 +418,10 @@ object CachePrefixLogger {
         }.getOrDefault(emptyList())
         val truncated = runCatching {
             truncatedFile(sessionHash)?.takeIf { it.exists() }?.readLines()
-                .orEmpty().filter { it.matches(Regex("[0-9a-f]{16}")) }
+                // Legacy occurrence keys are 16 hex; occurrence-free
+                // content keys are "c" + 16 hex. Filtering to 16
+                // dropped every content key across restart.
+                .orEmpty().filter { it.matches(Regex("[0-9a-f]{16}|c[0-9a-f]{16}")) }
                 .take(2000)
         }.getOrDefault(emptyList())
         val withEvicted = snapshot.copy(

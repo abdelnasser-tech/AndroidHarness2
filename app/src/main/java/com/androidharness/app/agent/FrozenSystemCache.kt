@@ -1325,10 +1325,20 @@ class FrozenSystemCache(
                 if (index >= 0) ordered += unmatched.removeAt(index)
             }
             if (ordered == builtSections) return built
+            // Section bodies carry the blank-line separator of the
+            // position they were built in; moving a section verbatim
+            // loses the separator before the next section and leaves
+            // a stray one at the end. Normalize separators on reorder
+            // (same-order above stays byte-exact): previous bytes
+            // remain a prefix when only a section was appended.
+            val sections = ordered + unmatched
             return buildString {
                 append(preamble)
-                ordered.forEach { append(it.second) }
-                unmatched.forEach { append(it.second) }
+                sections.forEachIndexed { index, section ->
+                    if (index > 0) append("\n\n")
+                    append(section.second.trimEnd())
+                }
+                if (built.endsWith("\n")) append("\n")
             }
         }
 
