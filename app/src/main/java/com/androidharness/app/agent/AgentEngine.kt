@@ -1313,17 +1313,35 @@ class AgentEngine(
             // of stripping every image from early history and paying
             // a vision-model description pass. Hygiene hard-cap
             // eviction normally prevents this; it is the backstop for
-            // caps the policy table does not know.
-            if (!localChat && !responseStarted && failure != null &&
-                isImageCountError(failure) && working.any { it.imageData.isNotEmpty() }) {
+            // caps the policy table does not know. The batch boundary
+            // is the oldest image either way, so the suffix re-bill is
+            // paid once on the first accepted retry; halving again
+            // after another rejection moves no earlier boundary and
+            // is far cheaper than strip-all. Bounded at four batches
+            // (50 -> 25 -> 12 -> 6 -> 3) before vision fallback.
+            var imageCountBatches = 0
+            while (!localChat && !responseStarted && failure != null &&
+                isImageCountError(failure) && imageCountBatches < 4 &&
+                working.any { it.imageData.isNotEmpty() }) {
                 val present = working.sumOf { it.imageData.size }
+                // A cap stated in the error is authoritative: half of
+                // it leaves headroom for appends. Without one, a cap
+                // one below the present count lands near half present.
+                val statedCap = imageCountCap(failure)
+                val hardMax = minOf(present - 1, statedCap ?: (present - 1))
+                    .coerceAtLeast(1)
                 val shrunk = ContextHygiene.shrinkToolResults(working,
                     maxChars = Int.MAX_VALUE,
                     contextTokens = maxContextTokens,
-                    // Hygiene evicts to half the stated cap, so a cap
-                    // one below the present count lands near half.
                     imagePressure = ContextHygiene.ImagePressure(
-                        hardMaxImages = (present - 1).coerceAtLeast(1)))
+                        hardMaxImages = hardMax,
+                        // The provider already rejected these bytes;
+                        // a single exempt message/batch over the cap
+                        // must evict its oldest or the retry is
+                        // identical and strip-all follows.
+                        evictExemptImages = true))
+                if (shrunk.sumOf { it.imageData.size } >= present) break
+                imageCountBatches++
                 working.clear()
                 working.addAll(shrunk)
                 workingForProvider = providerMessages()
@@ -5180,6 +5198,18 @@ Rules:
         /** Provider image-count cap rejection, distinct from vision loss. */
         fun isImageCountError(error: String): Boolean =
             IMAGE_COUNT_ERROR_REGEX.containsMatchIn(error)
+
+        private val IMAGE_COUNT_CAP_REGEX = Regex(
+            "maximum (?:of )?(\\d+) images|(\\d+) images per request|" +
+                "limit of (\\d+) images|at most (\\d+) images",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** Cap named in a count-rejection error, when it states one. */
+        fun imageCountCap(error: String): Int? =
+            IMAGE_COUNT_CAP_REGEX.find(error)?.groupValues
+                ?.drop(1)?.firstOrNull { it.isNotEmpty() }
+                ?.toIntOrNull()?.takeIf { it > 0 }
     }
 }
 
