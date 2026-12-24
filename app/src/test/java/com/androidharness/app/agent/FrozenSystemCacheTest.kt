@@ -979,6 +979,63 @@ class FrozenSystemCacheTest {
         }
     }
 
+    @Test
+    fun `fold adoption attribution names adopted volatile fields`() = runBlocking {
+        // Device shape: section count 5->6 at a fold, reported as
+        // systemKeyChanged=unknownLegacy because attribution hashed
+        // only non-volatile fields and compared latest-served
+        // inputs (already advanced past the volatile diff).
+        val cache = FrozenSystemCache()
+        cache.getOrBuild("s1", inputs(bodiesHash = "h1", templateVersion = "3")) { "old" }
+        val updated = inputs(bodiesHash = "h2", templateVersion = "4",
+            worldBookSystemHash = "wb2")
+        assertEquals("old", cache.getOrBuild("s1", updated) { "new" })
+        cache.markFoldAdoption("s1")
+        assertEquals("new", cache.getOrBuild("s1", updated) { "new" })
+        assertEquals(
+            listOf("worldBookSystemHash", "bodiesHash", "templateVersion"),
+            cache.lastRebuildFields("s1"))
+    }
+
+    @Test
+    fun `fold adoption after restart names volatile fields via origin record`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-attr-fold").toFile()
+        try {
+            FrozenSystemCache(dir).getOrBuild(
+                "s1", inputs(bodiesHash = "h1", templateVersion = "3")) { "old" }
+            val updated = inputs(bodiesHash = "h2", templateVersion = "4")
+            // Restart deferral serves old bytes; origin hashes in the
+            // record must survive that serve for later attribution.
+            val restarted = FrozenSystemCache(dir)
+            assertEquals("old", restarted.getOrBuild("s1", updated) { "new" })
+            val restartedAgain = FrozenSystemCache(dir)
+            restartedAgain.markFoldAdoption("s1")
+            assertEquals("new", restartedAgain.getOrBuild("s1", updated) { "new" })
+            assertEquals(
+                listOf("bodiesHash", "templateVersion"),
+                restartedAgain.lastRebuildFields("s1"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `rebuild with identical inputs names missing entry not unknownLegacy`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-attr-missing").toFile()
+        try {
+            FrozenSystemCache(dir).getOrBuild("s1", inputs()) { "v1" }
+            // Entry evicted/corrupt while the record survives:
+            // identical inputs rebuild, attribution says so.
+            dir.walkTopDown().filter { it.name.endsWith(".frozen") }
+                .forEach { it.delete() }
+            val restarted = FrozenSystemCache(dir)
+            assertEquals("v2", restarted.getOrBuild("s1", inputs()) { "v2" })
+            assertEquals(listOf("entryMissing"), restarted.lastRebuildFields("s1"))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     // Legacy on-disk state: entry under a pre-canonical full-input key
     // (unknown filename), optionally with last-used records rewritten
     // to name it. Returns the session dir.
@@ -1063,5 +1120,39 @@ class FrozenSystemCacheTest {
             .copyTo(File(s1, "c".repeat(64) + ".frozen"))
         assertEquals("rebuilt", FrozenSystemCache(dir)
             .getOrBuild("s1", inputs(bodiesHash = "h2")) { "rebuilt" })
+    }
+
+    @Test
+    fun `new section appends at end instead of shifting existing order`() = runBlocking {
+        // Device: sections 5->6 diverged at system[0], 586k cold.
+        // A section appearing mid-prompt must not move existing
+        // sections; previous bytes stay a prefix of the rebuild.
+        val before = "preamble\n\n# Rules\nr\n\n# Memory\nm\n"
+        val built = "preamble\n\n# Rules\nr\n\n# Catalog\nc\n\n# Memory\nm\n"
+        val cache = FrozenSystemCache()
+        assertEquals(before, cache.getOrBuild("s1", inputs()) { before })
+        val rebuilt = cache.getOrBuild("s1", inputs(pinned = "x")) { built }
+        assertEquals(before + "# Catalog\nc\n", rebuilt)
+        assertTrue(rebuilt.startsWith(before))
+        // Pure function: same order is byte-exact, removal drops out,
+        // builder reordering existing sections is undone.
+        assertEquals(built, FrozenSystemCache.appendOnlySections(built, built))
+        assertEquals(before, FrozenSystemCache.appendOnlySections(built, before))
+        assertEquals(before, FrozenSystemCache.appendOnlySections(before,
+            "preamble\n\n# Memory\nm\n\n# Rules\nr\n"))
+    }
+
+    @Test
+    fun `append only ordering survives restart adoption`() = runBlocking {
+        val dir = Files.createTempDirectory("frozen-append-only").toFile()
+        val before = "preamble\n\n# Rules\nr\n\n# Memory\nm\n"
+        FrozenSystemCache(dir).getOrBuild("s1", inputs()) { before }
+        // New process, non-volatile change forces rebuild; builder
+        // inserts a prepended section that would diverge system[0].
+        val built = "# Worldbook\nw\n\npreamble\n\n# Rules\nr\n\n# Memory\nm\n"
+        val rebuilt = FrozenSystemCache(dir)
+            .getOrBuild("s1", inputs(pinned = "x")) { built }
+        assertTrue(rebuilt, rebuilt.startsWith(before))
+        assertEquals(before + "# Worldbook\nw\n\n", rebuilt)
     }
 }

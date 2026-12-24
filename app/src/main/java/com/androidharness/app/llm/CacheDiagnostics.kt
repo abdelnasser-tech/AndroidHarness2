@@ -371,17 +371,19 @@ data class CacheDiagnostics(
         private val TOOL_NAMES_VALUE = Regex(
             "[a-z][a-zA-Z0-9_-]{0,63}(,[a-z][a-zA-Z0-9_-]{0,63}){0,7}")
         // Rebuild attribution: comma list of known SystemKeyInputs
-        // non-volatile field names only (plus initial/unknownLegacy),
-        // never values. Explicit alternation so no free text survives.
+        // field names only (volatile included: fold adoption of a
+        // deferred bodies/worldbook/template change must name it),
+        // plus initial/unknownLegacy/foldAdoption/entryMissing.
+        // Never values; explicit alternation, no free text survives.
+        private const val SYSTEM_KEY_FIELD =
+            "isChat|cavemanInstalled|cavemanIntensity|cavemanWenyan|pinnedInstructions|" +
+                "repoMapEnabled|memoryAllowed|workspaceDisplayPath|searchDepth|" +
+                "imageFrequency|conversationHash|settingsHash|agentContextEnabled|" +
+                "enabledSkillNames|skillCatalogHash|projectConfigHash|" +
+                "worldBookSystemHash|bodiesHash|templateVersion|" +
+                "initial|unknownLegacy|foldAdoption|entryMissing"
         private val SYSTEM_KEY_FIELDS_VALUE = Regex(
-            "(isChat|cavemanInstalled|cavemanIntensity|cavemanWenyan|pinnedInstructions|" +
-                "repoMapEnabled|memoryAllowed|workspaceDisplayPath|searchDepth|" +
-                "imageFrequency|conversationHash|settingsHash|agentContextEnabled|" +
-                "initial|unknownLegacy)" +
-                "(,(isChat|cavemanInstalled|cavemanIntensity|cavemanWenyan|pinnedInstructions|" +
-                "repoMapEnabled|memoryAllowed|workspaceDisplayPath|searchDepth|" +
-                "imageFrequency|conversationHash|settingsHash|agentContextEnabled|" +
-                "initial|unknownLegacy)){0,12}")
+            "($SYSTEM_KEY_FIELD)(,($SYSTEM_KEY_FIELD)){0,20}")
 
         /**
          * Identity detail is diagnostic proof, not free text. Only named

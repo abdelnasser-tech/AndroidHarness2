@@ -151,6 +151,28 @@ internal object AutoCompaction {
         return maxOf(base, deferred).coerceAtLeast(1)
     }
 
+    /**
+     * Absolute size where a chat is "huge" regardless of window
+     * fraction: 586k of a 1M window reads 56 percent calm, yet one
+     * cold miss (restart, upgrade, routing change, long idle)
+     * re-bills all 586k uncached — about $0.041 at Ember 1.1 input
+     * rates, more than a fold's cold rebuild capped near
+     * [POST_COMPACTION_TARGET_CAP_TOKENS]. Fraction-only warnings
+     * hide that; warn on absolute tokens too. The fold trigger
+     * itself stays economics-deferred while warm (cached carry is
+     * ~35x cheaper); this only surfaces the cold-risk tradeoff so
+     * compacting before a restart/idle gap is an informed choice.
+     */
+    const val HUGE_CONTEXT_WARN_TOKENS = 400_000
+
+    fun isHugeContext(usedTokens: Int): Boolean =
+        usedTokens >= HUGE_CONTEXT_WARN_TOKENS
+
+    /** USD one fully cold request at [usedTokens] re-bills uncached. */
+    fun coldMissCostUsd(usedTokens: Int, economics: CacheEconomics?): Double? =
+        economics?.takeIf { it.inputPerMillion > 0.0 }
+            ?.let { usedTokens.coerceAtLeast(0) * it.inputPerMillion / 1_000_000.0 }
+
     /** Economics deferral only on windows where fold frequency dominates. */
     const val ECONOMICS_MIN_CONTEXT_TOKENS = 512_000
 

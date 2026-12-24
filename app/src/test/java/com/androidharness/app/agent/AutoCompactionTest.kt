@@ -284,4 +284,20 @@ class AutoCompactionTest {
         assertFalse(AutoCompaction.keepSummaryOnTruncate(1_000, 999))
         assertFalse(AutoCompaction.keepSummaryOnTruncate(0, 2_000))
     }
+
+    @Test fun `huge context warns on absolute size not fraction`() {
+        // Device: 586,182 tokens cold after restart, 56% of 1M window.
+        assertTrue(AutoCompaction.isHugeContext(586_182))
+        assertTrue(AutoCompaction.isHugeContext(400_000))
+        assertFalse(AutoCompaction.isHugeContext(399_999))
+        val ember11 = AutoCompaction.CacheEconomics(0.07, 0.002, false)
+        // 586,182 * $0.07/1M = $0.0410 cold re-bill.
+        assertEquals(0.04103274,
+            AutoCompaction.coldMissCostUsd(586_182, ember11)!!, 1e-9)
+        assertEquals(null, AutoCompaction.coldMissCostUsd(586_182, null))
+        // Warm deferral unchanged: warning never lowers the trigger.
+        val d = AutoCompaction.decide(SummarySettings(), 586_182, 1_048_576,
+            32_768, 0, false, { it }, ember11)
+        assertFalse(d.needsCompaction)
+    }
 }

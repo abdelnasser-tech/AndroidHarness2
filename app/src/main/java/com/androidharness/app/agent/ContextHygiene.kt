@@ -297,11 +297,22 @@ object ContextHygiene {
                 val base = truncationKeyBase(message)
                 val occurrence = occurrences.getOrDefault(base, 0)
                 occurrences[base] = occurrence + 1
-                if (message.text.length > maxChars &&
-                    truncationKey(message, occurrence, message.text.length) in replayTruncatedKeys
-                ) {
-                    message.copy(text = truncate(message.text, maxChars, message.toolCallId))
-                } else message
+                if (message.text.length <= maxChars) message
+                else {
+                    val truncated = truncate(message.text, maxChars, message.toolCallId)
+                    // Legacy occurrence key, or the occurrence-free
+                    // content key: a folded/sliced history renumbers
+                    // occurrences of a recycled or null call id, so
+                    // the occurrence key alone misses exactly the
+                    // retained-tail results replay exists to protect
+                    // (device history changed at msg[399](TOOL) on the
+                    // restart request) and the full dump resurrects.
+                    if (truncationKey(message, occurrence, message.text.length) in
+                            replayTruncatedKeys ||
+                        truncationContentKey(message, truncated, message.text.length) in
+                            replayTruncatedKeys
+                    ) message.copy(text = truncated) else message
+                }
             }
         }
         // Replay the persisted eviction boundary before any cap math:
@@ -670,6 +681,27 @@ object ContextHygiene {
     }
 
     /**
+     * Occurrence-free identity of one truncated tool result: hash of
+     * the call identity, original length, and the exact truncated
+     * bytes sent. The DB reload recomputes the same truncated bytes
+     * deterministically from the full text, so replay matches even
+     * when compaction slicing renumbered occurrences. A different
+     * result under a recycled call id produces different truncated
+     * bytes and never matches. Hash only, like [truncationKey].
+     */
+    internal fun truncationContentKey(
+        message: ChatMessage,
+        truncatedText: String,
+        originalChars: Int,
+    ): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest((truncationKeyBase(message) + "\u0000content\u0000" +
+                originalChars + "\u0000" + truncatedText)
+                .toByteArray(Charsets.UTF_8))
+        return "c" + digest.joinToString("") { "%02x".format(it) }.take(16)
+    }
+
+    /**
      * Keys of every tool result in [messages] already carrying this
      * object's truncation marker, in stable order. The marker names
      * the removed char count, so the original length (removed plus
@@ -692,6 +724,8 @@ object ContextHygiene {
                     "tool_call_id=${kotlinx.serialization.json.JsonPrimitive(callId)}")) continue
             val removed = marker.groupValues[1].toIntOrNull() ?: continue
             keys += truncationKey(message, occurrence, removed + STALE_TOOL_CHARS)
+            keys += truncationContentKey(
+                message, message.text, removed + STALE_TOOL_CHARS)
         }
         return keys
     }
@@ -814,6 +848,8 @@ object ContextHygiene {
         deferImageEviction: Boolean = false,
         deferToolTruncation: Boolean = false,
         imagePressure: ImagePressure = ImagePressure.NONE,
+        replayTruncatedKeys: Set<String> = emptySet(),
+        replayEvictedKeys: Set<String> = emptySet(),
     ): List<ChatMessage> {
         val lastSummary = history.indexOfLast {
             it.role == Role.SYSTEM && it.text.startsWith(AgentEngine.COMPACTION_PREFIX)
@@ -825,6 +861,8 @@ object ContextHygiene {
             contextTokens = contextTokens,
             deferToolTruncation = deferToolTruncation,
             imagePressure = imagePressure,
+            replayTruncatedKeys = replayTruncatedKeys,
+            replayEvictedKeys = replayEvictedKeys,
         ).map(Steering::forModel)
     }
 

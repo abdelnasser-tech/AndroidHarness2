@@ -527,7 +527,7 @@ class ToolSchemaSnapshotTest {
     }
 
     @Test
-    fun `new chat gets rich ask_user core and fold adopts pending schema`() {
+    fun `new chat gets rich ask_user core and cold point adopts pending set change`() {
         val dir = tempDir()
         val rich = schema("ask_user", "Rich ask_user schema.")
         val fresh = resolve(
@@ -540,7 +540,10 @@ class ToolSchemaSnapshotTest {
 
         val existing = resolve(ToolSchemaSnapshotStore(dir), session = "old", chat = true)
         assertFalse("ask_user" in names(existing.attached))
-        val adopted = runBlocking {
+        // A plain fold is not a cold point: the system+tools head
+        // can still hit, so the set change (new core tool) defers,
+        // stays pending, and loads through the deferred index.
+        val folded = runBlocking {
             ToolSchemaSnapshotStore(dir).adoptAtFold(
                 sessionId = "old", chat = true,
                 candidates = base + rich,
@@ -548,8 +551,87 @@ class ToolSchemaSnapshotTest {
                 deferEnabled = true, catalogComplete = true,
             )
         }
+        assertEquals(existing.attached, folded.attached)
+        assertTrue("ask_user" in folded.pendingSchemaChanges)
+        assertTrue("ask_user" in names(folded.deferred))
+        // At a true cold point the set change adopts for free.
+        val adopted = runBlocking {
+            ToolSchemaSnapshotStore(dir).adoptAtFold(
+                sessionId = "old", chat = true,
+                candidates = base + rich,
+                loaded = emptyList(), searchLoaded = emptyList(),
+                deferEnabled = true, catalogComplete = true,
+                coldPoint = true,
+            )
+        }
         assertTrue("ask_user" in names(adopted.attached))
         assertFalse("ask_user" in adopted.pendingSchemaChanges)
+    }
+
+
+    @Test
+    fun `fold adopts schema content in place but defers set changes to cold point`() {
+        // Device shape: fold rebuild changed tools[10] because the
+        // split rebuilt sorted, dropping a gone tool and attaching a
+        // new core tool mid-list. Content may adopt at the fold;
+        // the set and order must not move until a cold point.
+        val existing = ToolSchemaSnapshotStore.State(
+            chat = false, deferralActive = true,
+            attached = listOf(
+                schema("shell", "Old shell."),
+                schema("gone_tool", "Gone form."),
+                schema("read_file"),
+                schema("tool_search"),
+            ),
+            knownDeferred = listOf(schema("git_diff", "x".repeat(50_000))))
+        val candidates = listOf(
+            schema("read_file"), schema("shell", "New shell."),
+            schema("ask_user", "Rich ask_user schema."),
+            schema("git_diff", "x".repeat(50_000)),
+            schema("git_log", "x".repeat(50_000)),
+        )
+        val folded = ToolSchemaSnapshotStore.mergeFold(
+            existing, chat = false, candidatesRaw = candidates,
+            loadedRaw = emptyList(), searchLoadedRaw = emptyList(),
+            deferEnabled = true)
+        // Same set, same order, content updated at its frozen index.
+        assertEquals(names(existing.attached), names(folded.attached))
+        assertEquals("New shell.", folded.attached[0].description)
+        assertEquals("Gone form.", folded.attached[1].description)
+        // New core tool is deferred/loadable, not attached.
+        assertTrue("ask_user" in names(folded.knownDeferred))
+        val store = ToolSchemaSnapshotStore()
+        val pending = store.pendingSchemaChanges(folded, candidates)
+        assertTrue("ask_user" in pending)
+        assertTrue("gone_tool" in pending)
+        assertFalse("shell" in pending)
+        // Cold point: set rebuilds, gone drops, new core attaches.
+        val cold = ToolSchemaSnapshotStore.mergeFold(
+            existing, chat = false, candidatesRaw = candidates,
+            loadedRaw = emptyList(), searchLoadedRaw = emptyList(),
+            deferEnabled = true, coldPoint = true)
+        assertFalse("gone_tool" in names(cold.attached))
+        assertTrue("ask_user" in names(cold.attached))
+        assertTrue(store.pendingSchemaChanges(cold, candidates).isEmpty())
+    }
+
+    @Test
+    fun `fold does not drop preloaded tools when catalog crosses preload ceiling`() {
+        // Preloaded while the catalog was small; huge schemas later
+        // flip the split to core-only. Dropping attached tools at
+        // the fold rewrites the head; they stay until a cold point.
+        val existing = ToolSchemaSnapshotStore.State(
+            chat = false, deferralActive = true,
+            attached = listOf(schema("git_diff"), schema("read_file"),
+                schema("shell"), schema("tool_search")),
+            knownDeferred = emptyList())
+        val folded = ToolSchemaSnapshotStore.mergeFold(
+            existing, chat = false, candidatesRaw = base,
+            loadedRaw = emptyList(), searchLoadedRaw = emptyList(),
+            deferEnabled = true)
+        assertEquals(names(existing.attached), names(folded.attached))
+        // Content still adopts in place (huge live git_diff schema).
+        assertTrue(folded.attached[0].description.length > 50_000)
     }
 
     @Test

@@ -19,6 +19,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.R
@@ -82,6 +84,7 @@ internal fun ProviderHeadersEditor(rows: List<ProviderHeaderDraft>, onChange: (L
                         OutlinedTextField(value = row.header.value, onValueChange = { update(row.header.copy(value = it)) },
                             label = { Text(stringResource(R.string.settings_headers_value)) }, singleLine = true,
                             visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                             trailingIcon = { IconButton(onClick = { visible = !visible }) {
                                 Icon(if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                     contentDescription = if (visible) hideValueCd else showValueCd)

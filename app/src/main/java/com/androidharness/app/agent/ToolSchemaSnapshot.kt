@@ -291,6 +291,7 @@ class ToolSchemaSnapshotStore(
         searchLoaded: List<String>,
         deferEnabled: Boolean,
         catalogComplete: Boolean = true,
+        coldPoint: Boolean = false,
     ): Result = withContext(Dispatchers.IO) {
         var persistFailure: String? = null
         val outcome = synchronized(lock) {
@@ -308,7 +309,7 @@ class ToolSchemaSnapshotStore(
             val merged = if (!catalogComplete) {
                 merge(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools, catalogComplete)
             } else {
-                mergeFold(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools)
+                mergeFold(existing, chat, candidates, loaded, searchLoaded, deferEnabled, maxTools, coldPoint)
             }
             putMemory(key, merged)
             resolvedKeys += key
@@ -992,9 +993,24 @@ class ToolSchemaSnapshotStore(
 
 
         /**
-         * Fold-time adoption: rebuild the split from live candidates.
-         * Unavailable loaded tools keep gated stubs in the deferred set;
-         * changed schemas adopt their live form only here.
+         * Fold-time adoption. A compaction fold rewrites history, but
+         * the system+tools head ahead of it can still hit the cache,
+         * so a fold is NOT a free adoption point for the tool SET:
+         * adding, removing, or reordering attached schemas (a new
+         * core tool, a gone tool, a preload-threshold flip) changes
+         * bytes at tools[i] and re-bills everything behind it.
+         * On device a fold rebuild changed tools[10] on a 586k-token
+         * request. Set changes therefore defer to a true cold point
+         * ([coldPoint]: system divergence, provider/routing change,
+         * uncovered long idle — prefix already lost) exactly like
+         * pending schemas defer to the fold. At a plain fold only
+         * schema CONTENT adopts, in place at its frozen index; set
+         * changes stay pending (new tools load through the deferred
+         * index, gone tools stay execution-gated stubs) until the
+         * cold point rebuilds the split. Explicit exceptions keep
+         * the full rebuild: deferral switched off by the user, an
+         * unknown-format snapshot the user folds to adopt, and a
+         * first/empty snapshot with no frozen set to protect.
          */
         internal fun mergeFold(
             existing: State?,
@@ -1004,6 +1020,7 @@ class ToolSchemaSnapshotStore(
             searchLoadedRaw: List<String>,
             deferEnabled: Boolean,
             maxTools: Int = MAX_TOOLS,
+            coldPoint: Boolean = false,
         ): State {
             val candidates = candidatesRaw
                 .filter { it.name != ToolSearchTool.NAME }
@@ -1018,6 +1035,11 @@ class ToolSchemaSnapshotStore(
                 deferEnabled, maxTools, catalogComplete = true,
             )
             if (existing == null) return rebuilt
+            if (!coldPoint && deferEnabled && existing.unknownVersion == null &&
+                existing.attached.isNotEmpty()) {
+                return mergeFoldPreservingSet(
+                    existing, rebuilt, candidateByName, maxTools)
+            }
             val attachedNames = rebuilt.attached.mapTo(HashSet()) { it.name }
             val known = rebuilt.knownDeferred.toMutableList()
             val knownNames = known.mapTo(HashSet()) { it.name }
@@ -1050,6 +1072,52 @@ class ToolSchemaSnapshotStore(
             // state (persistable stays false: the newer-format file is
             // still never overwritten by this build).
             return rebuilt.copy(knownDeferred = known, unknownVersion = null)
+        }
+
+        /**
+         * Plain-fold adoption preserving the attached set and order:
+         * live schema content replaces in place at the frozen index,
+         * gone tools keep their attached schema as gated stubs, and
+         * tools the rebuilt split would newly attach (new core,
+         * preload flip) join/stay in the deferred set instead, so
+         * they remain loadable through tool_search while the set
+         * change stays pending for a cold point. Known-deferred
+         * order is likewise preserved (first-seen) so the deferred
+         * index bytes do not churn at the fold either.
+         */
+        private fun mergeFoldPreservingSet(
+            existing: State,
+            rebuilt: State,
+            candidateByName: Map<String, ToolSchema>,
+            maxTools: Int,
+        ): State {
+            val attached = existing.attached.map { schema ->
+                candidateByName[schema.name] ?: schema
+            }
+            val attachedNames = attached.mapTo(HashSet()) { it.name }
+            val attachedByName = attached.associateBy { it.name }
+            val known = existing.knownDeferred.map { schema ->
+                // Attached form wins for a name in both lists: it is
+                // the schema that sat in the prefix head.
+                attachedByName[schema.name] ?: candidateByName[schema.name] ?: schema
+            }.toMutableList()
+            val knownNames = known.mapTo(HashSet()) { it.name }
+            var distinctCount = (attachedNames + knownNames).size
+            // Newly appearing tools and would-be new attachments enter
+            // the deferred set in rebuilt order; nothing is dropped
+            // for crossing the preload threshold in either direction.
+            for (schema in rebuilt.attached + rebuilt.knownDeferred) {
+                if (schema.name in attachedNames || schema.name in knownNames) continue
+                if (distinctCount >= maxTools) break
+                known += schema
+                knownNames += schema.name
+                distinctCount++
+            }
+            return existing.copy(
+                deferralActive = rebuilt.deferralActive || existing.deferralActive,
+                attached = attached,
+                knownDeferred = known,
+            )
         }
 
         private fun initial(

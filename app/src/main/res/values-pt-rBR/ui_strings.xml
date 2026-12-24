@@ -1872,4 +1872,12 @@
     <string name="ui_loop_breaker_fix_image">"Use a imagem já no contexto ou leia-a como imagem."</string>
     <string name="ui_loop_breaker_fix_binary">"Use as informações do arquivo ou uma ferramenta específica do formato."</string>
     <string name="ui_loop_breaker_fix_generic">"Altere a ferramenta, os argumentos ou o estado antes de tentar novamente."</string>
+    <string name="ui_huge_context_cold_warning">"Contexto enorme (%1$s tokens): uma falha de cache frio recobra tudo sem cache. Compactar limita a próxima solicitação a ~160K; vale antes de reiniciar ou pausa longa."</string>
+    <string name="ui_cost_guard_title">Este turno pode sair frio</string>
+    <string name="ui_cost_guard_body">Cerca de %1$s tokens de entrada seriam cobrados sem cache: est. %2$s frio, contra %3$s com o cache quente. Compactar primeiro reduz o prefixo antes de pagar o preço cheio.</string>
+    <string name="ui_cost_guard_reason_first">Nenhuma solicitação aqueceu o cache deste chat ainda.</string>
+    <string name="ui_cost_guard_reason_model">O modelo mudou desde a última solicitação, o cache quente é do modelo anterior.</string>
+    <string name="ui_cost_guard_reason_idle">Nada aqueceu o cache por %1$s minutos, provavelmente expirou.</string>
+    <string name="ui_cost_guard_compact_first">Compactar primeiro</string>
+    <string name="ui_cost_guard_send_anyway">Enviar mesmo assim</string>
 </resources>

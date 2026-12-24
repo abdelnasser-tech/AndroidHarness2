@@ -495,6 +495,24 @@ internal fun selectKeepaliveSessions(
     return (listOf(mostRecent) + rest).take(cap).map { it.first }
 }
 
+/**
+ * Whether a finished turn should arm keepalive for its chat. A main
+ * request that reached the provider warmed the prefix whatever the
+ * turn outcome — error, pause, loop-guard stop, or user cancel
+ * after the request all leave a warm prefix worth holding, and the
+ * chat just used is the one most likely reopened. Arming only on
+ * clean completion left exactly that chat with no record at all
+ * (2026-12-24: keepaliveState=none, keepaliveChats=2,
+ * coveredNow=0 on a 586k return, while two other chats were armed).
+ * The one exclusion is a policy block: a ping would resend the
+ * blocked history unchanged, which risks the API key, so a blocked
+ * turn never arms. No main usage means nothing was warmed.
+ */
+internal fun keepaliveShouldArmAfterTurn(
+    lastMainInputTokens: Int,
+    policyBlocked: Boolean,
+): Boolean = lastMainInputTokens > 0 && !policyBlocked
+
 /** Selection candidate: recency is last main turn, not last ping. */
 internal fun keepaliveCandidate(
     record: KeepaliveRecord,

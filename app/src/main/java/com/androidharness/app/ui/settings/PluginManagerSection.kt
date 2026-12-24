@@ -1091,6 +1091,10 @@ private fun PluginSettingsDialog(name: String, settings: List<PluginSetting>, va
                     singleLine = true,
                     visualTransformation = if (setting.sensitive) androidx.compose.ui.text.input.PasswordVisualTransformation()
                         else androidx.compose.ui.text.input.VisualTransformation.None,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = if (setting.sensitive) androidx.compose.ui.text.input.KeyboardType.Password
+                        else androidx.compose.ui.text.input.KeyboardType.Text,
+                        autoCorrectEnabled = !setting.sensitive),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

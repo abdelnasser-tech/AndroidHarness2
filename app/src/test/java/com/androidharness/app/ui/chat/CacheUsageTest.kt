@@ -686,6 +686,40 @@ class CacheUsageTest {
             paramsReason.contains("parameters or headers changed"))
     }
 
+    @Test fun `simultaneous system tools history routing is one adoption event`() {
+        // Device row 2026-12-24: 0 of 586,182 cached, system[0] +
+        // systemCount(5->6) + tools[10] + msg[399](TOOL) + key after
+        // restart. It headlined six labels (restart, system, tools,
+        // history, routing, cold) for one frozen-snapshot adoption.
+        val device = row(586182, 0, model = "muse-ember-1.1").copy(
+            firstDiff = "firstRequestRestart+system[0]+systemCount(5->6)" +
+                "+tools[10]+msg[399](TOOL)+key",
+            cacheClass = "main",
+            cacheIdentity = "system=changed;tools=changed;" +
+                "history=changed;params=same;routingKey=changed;" +
+                "divergenceClass=systemChanged;requestClass=main")
+        assertEquals(listOf("adoption"), cacheProblemKinds(device))
+        val text = problemCacheCopyText(listOf(device))!!
+        assertTrue(text, text.contains(
+            "Problems: prefix adoption (system+tools+history+routing)"))
+        assertFalse(text, text.contains("restart/provider switch"))
+        assertFalse(text, text.contains(", cold cache"))
+        // Provider-switch label beside it is the same event too.
+        val switched = device.copy(
+            firstDiff = "firstRequestProviderSwitch+system[0]" +
+                "+tools[10]+msg[399](TOOL)+params")
+        assertEquals(listOf("adoption"), cacheProblemKinds(switched))
+        // Independent kinds keep their own labels beside adoption.
+        val stripped = device.copy(downgradeLevel = 1)
+        assertEquals(listOf("adoption", "strip"), cacheProblemKinds(stripped))
+        // Partial combinations stay itemized: three of four can be
+        // genuinely separate changes.
+        val partial = device.copy(
+            firstDiff = "system[0]+tools[10]+msg[399](TOOL)")
+        assertEquals(
+            listOf("system", "tools", "history"), cacheProblemKinds(partial))
+    }
+
     @Test fun `every cache explanation ends with a period`() {
         // On device a problem explanation ended "...rounding at the
         // tail" with no period. Every explanation sentence in the

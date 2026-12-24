@@ -273,14 +273,17 @@ class FrozenSystemCache(
         buildKey(blankVolatile(inputs))
 
     /**
-     * Per-field hashes of the non-volatile inputs (volatile and
-     * kind-irrelevant fields blanked first, exactly as the entry key
-     * sees them). Persisted in the last-used record so a rebuild after
-     * process death can name the fields that moved. Hashes only: raw
-     * values (pinned instructions, workspace path) never reach disk
-     * in this record.
+     * Per-field hashes of every input (non-volatile fields blanked
+     * for kind-irrelevance exactly as the entry key sees them,
+     * volatile fields raw). Persisted in the last-used record so a
+     * rebuild after process death can name the fields that moved,
+     * including volatile ones adopted at a fold: hashing only
+     * non-volatile fields made a fold adoption that added a whole
+     * system section (5->6 on device) diff to empty and report
+     * systemKeyChanged=unknownLegacy. Hashes only: raw values
+     * (pinned instructions, workspace path) never reach disk.
      */
-    private fun nonVolatileFieldHashes(inputs: SystemKeyInputs): Map<String, String> {
+    private fun fieldHashes(inputs: SystemKeyInputs): Map<String, String> {
         val b = blankVolatile(inputs)
         val fields = linkedMapOf(
             "isChat" to b.isChat.toString(),
@@ -300,6 +303,16 @@ class FrozenSystemCache(
             // transition, which defers, from a style toggle while
             // installed, which rebuilds.
             "cavemanInstalled" to inputs.cavemanInstalled.toString(),
+            // Volatile fields, raw: deferred while pinned, adopted
+            // at a fold or an intentional rebuild. Attribution must
+            // name them or that adoption reads as unknownLegacy.
+            "enabledSkillNames" to inputs.enabledSkillNames.sorted()
+                .joinToString("\u0000"),
+            "skillCatalogHash" to inputs.skillCatalogHash,
+            "projectConfigHash" to inputs.projectConfigHash,
+            "worldBookSystemHash" to inputs.worldBookSystemHash,
+            "bodiesHash" to inputs.bodiesHash,
+            "templateVersion" to inputs.templateVersion,
         )
         return fields.mapValues { (name, value) ->
             sha256("$name=${value.length}:$value").take(16)
@@ -309,15 +322,24 @@ class FrozenSystemCache(
     private fun changedFields(
         previous: Map<String, String>?,
         inputs: SystemKeyInputs,
+        emptyFallback: String = "entryMissing",
     ): List<String> {
         if (previous == null) return listOf("unknownLegacy")
-        val current = nonVolatileFieldHashes(inputs)
+        val current = fieldHashes(inputs)
         return current.keys.filter {
-            previous[it] != current[it] &&
-                // Records written before cavemanInstalled was hashed
-                // have no value to compare; absence is not a change.
-                !(it == "cavemanInstalled" && it !in previous)
-        }.ifEmpty { listOf("unknownLegacy") }
+            // Absence in an older record is not a change: fields
+            // hashed by later builds (cavemanInstalled, then the
+            // volatile set) have no stored value to compare.
+            it in previous && previous[it] != current[it]
+        }.ifEmpty {
+            // Identical inputs yet rebuilding: the snapshot entry
+            // itself was missing (evicted, corrupt, oversized
+            // memory-only), or a fold adopted bytes whose origin
+            // predates origin tracking. Name that, never
+            // unknownLegacy, which is reserved for records with
+            // no field hashes at all.
+            listOf(emptyFallback)
+        }
     }
 
     /**
@@ -339,8 +361,12 @@ class FrozenSystemCache(
         inputs: SystemKeyInputs,
     ): Boolean {
         val previousHashes = previous.fieldHashes ?: return false
-        val current = nonVolatileFieldHashes(inputs)
-        val changed = current.keys.filter { previousHashes[it] != current[it] }.toSet()
+        val current = fieldHashes(inputs)
+        // Volatile moves ride along with any transition and must
+        // not veto the deferral; only non-volatile names decide.
+        val changed = current.keys.filter {
+            it !in VOLATILE_FIELDS && previousHashes[it] != current[it]
+        }.toSet()
         if (changed.isEmpty()) return false
         if (!changed.all { it in CAVEMAN_TRANSITION_FIELDS }) return false
         return "cavemanInstalled" in changed || "cavemanInstalled" !in previousHashes
@@ -408,7 +434,8 @@ class FrozenSystemCache(
                 // Refresh last-used on every serve path so a deferral
                 // hit migrates the record and prune protection follows
                 // the bytes actually served.
-                writeLastUsed(sessionId, pinnedHit.key, inputs)
+                writeLastUsed(sessionId, pinnedHit.key, inputs,
+                    originInputs = pinnedHit.originInputs)
             }
             return pinnedHit.text
         }
@@ -420,10 +447,20 @@ class FrozenSystemCache(
         // that were already frozen. Entries persisted under the old full
         // key are still read once and migrated to the canonical key.
         val previousPinned = synchronized(lock) { pinned[sessionId]?.inputs }
+        // Bytes last served, for append-only section ordering on
+        // rebuild (see appendOnlySections). Disk fills this in after
+        // a restart when no pinned entry survived.
+        var previousText = synchronized(lock) { pinned[sessionId]?.text }
+        // Attribution compares against the inputs the served bytes
+        // were built from, not the latest served inputs: pinnedHit
+        // advances inputs on every deferral, so comparing there
+        // erased exactly the volatile diff a fold then adopted.
+        val previousOrigin = synchronized(lock) { pinned[sessionId]?.originInputs }
         val key = nonVolatileKey(inputs)
         val legacyKey = buildKey(inputs)
         val expectedGeneration = generation(sessionId)
         var legacyMemoryHit = false
+        var memoryOrigin: SystemKeyInputs? = null
         val memoryHit = if (adopting) null else synchronized(lock) {
             val byKey = entries[sessionId]
             (byKey?.get(key) ?: byKey?.get(legacyKey)?.also {
@@ -432,6 +469,7 @@ class FrozenSystemCache(
                 byKey[key] = it
             })?.also {
                 val origin = pinned[sessionId]?.takeIf { p -> p.key == key }?.originInputs
+                memoryOrigin = origin
                 pinned[sessionId] = Pinned(inputs, it, key, origin)
             }
         }
@@ -441,21 +479,38 @@ class FrozenSystemCache(
                 if (legacyMemoryHit) {
                     writeDisk(sessionId, key, memoryHit, expectedGeneration)
                 }
-                writeLastUsed(sessionId, key, inputs)
+                writeLastUsed(sessionId, key, inputs, originInputs = memoryOrigin)
             }
             return memoryHit
         }
 
         val root = dir
+        // Fold adoption after restart: pinned origin is memory-only,
+        // so read the persisted origin hashes for attribution even
+        // though adoption must not serve the disk bytes.
+        var adoptingOriginHashes: Map<String, String>? = null
+        if (root != null && adopting) {
+            adoptingOriginHashes = withContext(Dispatchers.IO) {
+                readLastUsed(sessionDir(root, sessionId), inputs.isChat)
+                    ?.let { it.originFieldHashes ?: it.fieldHashes }
+            }
+        }
         var previousFieldHashes: Map<String, String>? = null
+        var previousOriginHashes: Map<String, String>? = null
         var hadPreviousRecord = false
+        var hadDiskEntry = false
         if (root != null && !adopting) {
             val fromDisk = withContext(Dispatchers.IO) {
                 val previousRecord = readLastUsed(sessionDir(root, sessionId), inputs.isChat)
                 previousRecord?.let { prev ->
                     hadPreviousRecord = true
                     previousFieldHashes = prev.fieldHashes
+                    if (prev.kind == inputs.isChat && previousText == null) {
+                        previousText = readDisk(sessionId, prev.key)
+                    }
+                    previousOriginHashes = prev.originFieldHashes
                 }
+                hadDiskEntry = entryFiles(sessionDir(root, sessionId)).isNotEmpty()
                 // Caveman install/uninstall while away defers to the
                 // last-used bytes even when an exact entry for the
                 // new key survives from before the transition (e.g.
@@ -569,14 +624,25 @@ class FrozenSystemCache(
             }
         }
 
+        val originHashes = previousOrigin?.let { fieldHashes(it) }
+            ?: adoptingOriginHashes
+            ?: previousOriginHashes ?: previousFieldHashes
         val rebuildReason = when {
+            adopting && originHashes == null -> listOf("foldAdoption")
+            originHashes != null -> changedFields(
+                originHashes, inputs,
+                emptyFallback = if (adopting) "foldAdoption" else "entryMissing")
+            hadPreviousRecord -> listOf("unknownLegacy")
+            // A snapshot entry existed but no record named it and
+            // none matched: not an initial build.
+            hadDiskEntry -> listOf("entryMissing")
             previousPinned != null ->
-                changedFields(nonVolatileFieldHashes(previousPinned), inputs)
-            hadPreviousRecord -> changedFields(previousFieldHashes, inputs)
+                changedFields(fieldHashes(previousPinned), inputs)
             else -> listOf("initial")
         }
         synchronized(lock) { rebuildFields[sessionId] = rebuildReason }
-        val text = build()
+        val built = build()
+        val text = previousText?.let { appendOnlySections(it, built) } ?: built
         // A concurrent build for the same inputs may have landed while
         // this one ran. First text wins, so every caller in the session
         // sends byte-identical system bytes instead of flip-flopping
@@ -597,7 +663,7 @@ class FrozenSystemCache(
             withContext(Dispatchers.IO) {
                 writeDisk(sessionId, key, text, expectedGeneration)
                 if (generationCurrent(sessionId, expectedGeneration)) {
-                    writeLastUsed(sessionId, key, inputs)
+                    writeLastUsed(sessionId, key, inputs, originInputs = inputs)
                 }
             }
         }
@@ -879,6 +945,11 @@ class FrozenSystemCache(
         val kind: Boolean,
         val nonVolatileKey: String?,
         val fieldHashes: Map<String, String>? = null,
+        // Hashes of the inputs the named bytes were built from.
+        // fieldHashes tracks latest served inputs (caveman
+        // transition detection); origin survives deferral serves
+        // so a later fold adoption can name what it adopted.
+        val originFieldHashes: Map<String, String>? = null,
     )
 
     private fun lastUsedName(isChat: Boolean): String =
@@ -895,7 +966,7 @@ class FrozenSystemCache(
         for (file in candidates) {
             val parsed = runCatching {
                 val parts = file.readText(Charsets.US_ASCII).trim().split(' ')
-                if (parts.size !in 2..4 || !parts[0].matches(Regex("[0-9a-f]{64}"))) {
+                if (parts.size !in 2..5 || !parts[0].matches(Regex("[0-9a-f]{64}"))) {
                     return@runCatching null
                 }
                 val kind = when (parts[1]) {
@@ -906,9 +977,9 @@ class FrozenSystemCache(
                 val nonVolatile = parts.getOrNull(2)
                     ?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }
                 if (parts.size >= 3 && nonVolatile == null) return@runCatching null
-                val fieldHashes = parts.getOrNull(3)?.let { token ->
-                    if (!token.startsWith("fields:")) return@runCatching null
-                    val parsedFields = token.removePrefix("fields:").split(',')
+                fun parseFields(token: String, prefix: String): Map<String, String>? {
+                    if (!token.startsWith(prefix)) return null
+                    val parsed = token.removePrefix(prefix).split(',')
                         .mapNotNull { pair ->
                             val name = pair.substringBefore('=', "")
                             val hash = pair.substringAfter('=', "")
@@ -916,16 +987,30 @@ class FrozenSystemCache(
                                 hash.matches(Regex("[0-9a-f]{16}"))
                             ) name to hash else null
                         }.toMap()
-                    parsedFields.takeIf { it.isNotEmpty() } ?: return@runCatching null
+                    return parsed.takeIf { it.isNotEmpty() }
                 }
-                LastUsed(parts[0], kind, nonVolatile, fieldHashes)
+                val fieldHashes = parts.getOrNull(3)?.let { token ->
+                    parseFields(token, "fields:") ?: return@runCatching null
+                }
+                val originHashes = parts.getOrNull(4)?.let { token ->
+                    parseFields(token, "origin:") ?: return@runCatching null
+                }
+                LastUsed(parts[0], kind, nonVolatile, fieldHashes, originHashes)
             }.getOrNull()
             if (parsed != null) return parsed
         }
         return null
     }
 
-    private fun writeLastUsed(sessionId: String, key: String, inputs: SystemKeyInputs) {
+    private fun writeLastUsed(
+        sessionId: String,
+        key: String,
+        inputs: SystemKeyInputs,
+        // Inputs the served bytes were built from; null preserves
+        // the existing record's origin (disk/memory serves whose
+        // origin this process never knew).
+        originInputs: SystemKeyInputs? = null,
+    ) {
         val root = dir ?: return
         runCatching {
             val session = sessionDir(root, sessionId)
@@ -942,11 +1027,17 @@ class FrozenSystemCache(
             val target = File(session, lastUsedName(inputs.isChat))
             val tmp = File(session, "${target.name}.tmp-${System.nanoTime()}")
             try {
-                val fields = nonVolatileFieldHashes(inputs).entries
+                val fields = fieldHashes(inputs).entries
+                    .joinToString(",") { "${it.key}=${it.value}" }
+                val origin = originInputs?.let { fieldHashes(it) }
+                    ?: readLastUsed(session, inputs.isChat)
+                        ?.let { it.originFieldHashes ?: it.fieldHashes }
+                    ?: fieldHashes(inputs)
+                val originToken = origin.entries
                     .joinToString(",") { "${it.key}=${it.value}" }
                 tmp.writeText(
                     "$key ${if (inputs.isChat) "chat" else "code"} " +
-                        "${nonVolatileKey(inputs)} fields:$fields\n",
+                        "${nonVolatileKey(inputs)} fields:$fields origin:$originToken\n",
                     Charsets.US_ASCII)
                 if (!tmp.renameTo(target)) {
                     target.delete()
@@ -1149,6 +1240,9 @@ class FrozenSystemCache(
         // 4: project prompt gains the enabled-plugin inventory section.
         const val TEMPLATE_VERSION = "4"
 
+        private val VOLATILE_FIELDS = setOf(
+            "enabledSkillNames", "skillCatalogHash", "projectConfigHash",
+            "worldBookSystemHash", "bodiesHash", "templateVersion")
         private val CAVEMAN_TRANSITION_FIELDS = setOf(
             "cavemanInstalled", "cavemanIntensity", "cavemanWenyan", "settingsHash")
         private const val FORMAT = "AH2F1"
@@ -1175,6 +1269,67 @@ class FrozenSystemCache(
                 inputs.bodiesHash, inputs.templateVersion,
             )
             return sha256(fields.joinToString("") { "${it.length}:${it};" })
+        }
+
+        /**
+         * Append-only section ordering across a rebuild/restart
+         * adoption. Conditional sections (skill catalog, AGENTS.md,
+         * project config, memory, repo map, worldbook) insert at
+         * fixed mid-prompt positions in the builder, so a section
+         * appearing (5->6 on device, 586k tokens cold) shifted every
+         * later section and diverged the prefix at the insertion
+         * point — at system[0] for a prepended section. Reorder the
+         * rebuilt text so sections that existed before keep their
+         * previous relative order and genuinely new sections append
+         * at the end: when only a section was added, the previous
+         * bytes remain a prefix of the new system text and the warm
+         * history behind it stays cached. Removed sections simply
+         * drop out. Same order in, exact bytes out.
+         */
+        internal fun appendOnlySections(previous: String, built: String): String {
+            fun split(text: String): Pair<String, List<Pair<String, String>>> {
+                val matches = Regex("^# .+", RegexOption.MULTILINE).findAll(text).toList()
+                if (matches.isEmpty()) return text to emptyList()
+                val sections = matches.mapIndexed { i, match ->
+                    val end = if (i + 1 < matches.size) matches[i + 1].range.first
+                        else text.length
+                    match.value.trim() to text.substring(match.range.first, end)
+                }
+                return text.substring(0, matches.first().range.first) to sections
+            }
+            var (preamble, builtSections) = split(built)
+            val (previousPreamble, previousSections) = split(previous)
+            // A prepended section swallows the old preamble into its
+            // body; lift the exact previous preamble back to the head
+            // so core identity text never migrates to the end.
+            if (preamble.isBlank() && previousPreamble.isNotBlank()) {
+                val host = builtSections.indexOfFirst {
+                    previousPreamble.trim() in it.second
+                }
+                if (host >= 0) {
+                    val (heading, body) = builtSections[host]
+                    preamble = previousPreamble
+                    builtSections = builtSections.toMutableList().also {
+                        it[host] = heading to body.replace(previousPreamble, "")
+                            .replace(previousPreamble.trim(), "")
+                    }
+                }
+            }
+            if (builtSections.isEmpty() || previousSections.isEmpty()) return built
+            // Match built sections to previous occurrences by heading,
+            // in order, so duplicate headings keep their identity.
+            val unmatched = builtSections.toMutableList()
+            val ordered = mutableListOf<Pair<String, String>>()
+            for ((heading, _) in previousSections) {
+                val index = unmatched.indexOfFirst { it.first == heading }
+                if (index >= 0) ordered += unmatched.removeAt(index)
+            }
+            if (ordered == builtSections) return built
+            return buildString {
+                append(preamble)
+                ordered.forEach { append(it.second) }
+                unmatched.forEach { append(it.second) }
+            }
         }
 
         fun sha256(text: String): String = sha256(text.toByteArray(Charsets.UTF_8))

@@ -121,3 +121,15 @@
 
 # ServiceLoader provider names in META-INF/services must stay valid.
 -adaptresourcefilecontents META-INF/services/*
+
+# Loop-breaker / loop-guard state: enum names and error-class strings
+# surface in run-activity diagnostics, steering text, and copied
+# reports; shrinking must not drop the card state classes or the
+# policy that produces them even if a call site is refactored away.
+-keep class com.androidharness.app.agent.LoopBreakerInfo { *; }
+-keep class com.androidharness.app.agent.LoopBreakerAction { *; }
+-keep class com.androidharness.app.agent.LoopGuard { *; }
+-keep class com.androidharness.app.agent.LoopGuardStage { *; }
+-keep class com.androidharness.app.agent.LoopGuardReason { *; }
+-keep class com.androidharness.app.agent.LoopGuardVerdict { *; }
+-keep class com.androidharness.app.agent.DeterministicToolFailureLoop { *; }
