@@ -352,35 +352,34 @@ class AppContainer(val appContext: Context) {
     /** Delegates to [buildCacheKeepalive] in EngineRunWiring.kt. */
     val cacheKeepalive = buildCacheKeepalive()
     init { wireEngineRunCallbacks() }
-    val githubRepositories = com.androidharness.app.github.GitHubWorkspaces(this)
-    val automation = com.androidharness.app.automation.AutomationManager(this)
-    val reminders = com.androidharness.app.reminders.ReminderManager(appContext)
-    val clockAlarms = com.androidharness.app.reminders.ClockAlarms(appContext)
-    val projectDeletion = com.androidharness.app.workspace.ProjectDeletion(this)
-    internal var telegram = com.androidharness.app.telegram.TelegramManager(this)
-    val interactiveTerminal = com.androidharness.app.terminal.InteractiveTerminalManager(linuxEnv, runManager)
-    val terminal = com.androidharness.app.data.TerminalManager(appContext, linuxEnv, shizuku, runManager, shellRouter, interactiveTerminal)
-    val storage = com.androidharness.app.data.storage.StorageManager(this)
-    val projectChecks = com.androidharness.app.data.ProjectCheckStore(appContext, terminal)
+    /** Delegates to [buildGithubRepositories] in LateManagers.kt. */
+    val githubRepositories = buildGithubRepositories()
+    /** Delegates to [buildAutomation] in LateManagers.kt. */
+    val automation = buildAutomation()
+    /** Delegates to [buildReminders] in LateManagers.kt. */
+    val reminders = buildReminders()
+    /** Delegates to [buildClockAlarms] in LateManagers.kt. */
+    val clockAlarms = buildClockAlarms()
+    /** Delegates to [buildProjectDeletion] in LateManagers.kt. */
+    val projectDeletion = buildProjectDeletion()
+    /** Delegates to [buildTelegram] in LateManagers.kt. */
+    internal var telegram = buildTelegram()
+    /** Delegates to [buildInteractiveTerminal] in LateManagers.kt. */
+    val interactiveTerminal = buildInteractiveTerminal()
+    /** Delegates to [buildTerminal] in LateManagers.kt. */
+    val terminal = buildTerminal()
+    /** Delegates to [buildStorage] in LateManagers.kt. */
+    val storage = buildStorage()
+    /** Delegates to [buildProjectChecks] in LateManagers.kt. */
+    val projectChecks = buildProjectChecks()
+    /** Delegates to [buildNineRouter] in LateManagers.kt; still lazy. */
+    val nineRouter by lazy { buildNineRouter() }
 
     /**
      * Applies a GitHub token change end-to-end: re-materialize the prefix
      * copies (token file + gitconfig rewrite), then redeploy the shell-tier
      * toolchain so the new auth is live without an app restart.
      */
-    val nineRouter by lazy { com.androidharness.app.router.NineRouterManager(appContext, linuxEnv,
-        runManager::acquireBackgroundKeepalive, runManager::releaseBackgroundKeepalive, providers, settings,
-        routerInUse = {
-            val routerIds = providers.providers.first()
-                .filter { com.androidharness.app.router.NineRouterManager.isRouterProvider(it) }
-                .map { it.id }.toSet()
-            runManager.runningSessionIds.value.any { sid ->
-                val record = runManager.controls.flow(sid).value
-                record.provider?.let { com.androidharness.app.router.NineRouterManager.isRouterProvider(it) } == true ||
-                    record.usedProviderIds.any { it in routerIds }
-            } || runManager.subagents.runs.value.any { it.status.active && it.providerId in routerIds }
-        }) }
-
     suspend fun refreshGitHubAuth() = linuxEnv.refreshGitHub(shizuku, strict = true)
 
     init { startInitCollectors() }
