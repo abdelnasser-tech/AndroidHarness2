@@ -598,6 +598,7 @@ class AgentEngine(
                 // The anchor counted the pre-compaction prefix; it would
                 // overstate every later estimate until the next usage.
                 estimateAnchor = null
+            }
             if (compactionStep.breakRun) break
             if (compactionStep.compacted && agentContextEnabled && pendingSchemas.isNotEmpty()) {
                 // Fold adoption: history just rewrote, so pending live

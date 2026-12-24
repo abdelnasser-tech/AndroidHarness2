@@ -29,7 +29,7 @@ class ChatThinkingMetricsTest {
             ChatMessage(Role.TOOL, toolCallId = "c", createdAt = 30_000),
             ChatMessage(Role.ASSISTANT, thinkingMs = 1_000, createdAt = 45_000),
         )
-        assertEquals(44_000L, chatThinkingTotals(messages, "", null, null, 0).milliseconds)
+        assertEquals(39_000L, chatThinkingTotals(messages, "", null, null, 0).milliseconds)
         // Without a second timestamp the summed reasoning spans remain the answer.
         assertEquals(2_000L, chatThinkingTotals(listOf(messages[1]), "", null, null, 0).milliseconds)
     }
@@ -44,6 +44,13 @@ class ChatThinkingMetricsTest {
         assertEquals(3500L, total.milliseconds)
         assertEquals(37L, total.tokens)
         assertTrue(total.estimated)
+    }
+    @Test fun idleBeforeTurnDoesNotInflateThoughtsDuration() {
+        val messages = listOf(
+            ChatMessage(Role.USER, text = "q", createdAt = 1_000),
+            ChatMessage(Role.ASSISTANT, thinkingMs = 74_000, createdAt = 15_274_000),
+        )
+        assertEquals(74_000L, chatThinkingTotals(messages, "", null, null, 0).milliseconds)
     }
     @Test fun tokenCountsUseCompactUnitsWithoutUnnecessaryDecimals() {
         assertEquals("999", compactThinkingTokenCount(999))

@@ -28,7 +28,7 @@ internal fun chatThinkingTotals(messages: List<ChatMessage>, streamingThinking: 
 
     // With committed timestamps the turn shows its wall-clock span, thinking
     // plus tool time; without them it falls back to summed reasoning spans.
-    val timestamps = messages.mapNotNull { m -> m.createdAt.takeIf { it > 0 } }
+    val timestamps = messages.filter { it.role != Role.USER }.mapNotNull { m -> m.createdAt.takeIf { it > 0 } }
     val spanMs = if (timestamps.size >= 2) timestamps.max() - timestamps.min() else null
     return ChatThinkingTotals(
         (spanMs ?: parents.sumOf { it.thinkingMs.coerceAtLeast(0) }) + (timing?.durationMs(now) ?: 0),

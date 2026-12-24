@@ -156,9 +156,11 @@ internal fun ToolCallCard(
     val resultDisplay = remember(call.name, result?.text) {
         result?.text?.let { ToolOutputText.displayText(call.name, it) }
     }
+    val guardInfo = result?.text?.startsWith("UI automation is the last resort") == true
     val state = when {
         awaitingApproval -> WorkState.Waiting
         active -> WorkState.Running
+        guardInfo -> WorkState.Done
         result?.isError == false -> WorkState.Done
         result?.isError == true -> WorkState.Failed
         else -> WorkState.Idle
@@ -212,8 +214,8 @@ internal fun ToolCallCard(
             } else {
                 CodePanel(
                     (resultDisplay ?: it.text).take(4000).ifBlank { "∅" },
-                    label = uiContext.getString(if (it.isError) R.string.ui_failed_64 else R.string.ui_output_1407),
-                    tone = if (it.isError) WorkState.Failed else null,
+                    label = uiContext.getString(if (it.isError && !guardInfo) R.string.ui_failed_64 else R.string.ui_output_1407),
+                    tone = if (it.isError && !guardInfo) WorkState.Failed else null,
                     // Display truncates at 4000 chars; copy is the full result.
                     copyText = it.text,
                     copyContentDescription = uiContext.getString(R.string.copy_tool_output),
