@@ -556,9 +556,14 @@ class AgentEngine(
                 agentContextEnabled, hooksActive, ::hook, earlyNotices, conversation, sessionId,
                 memoryQuery, ::memoryChars, ::countMemoryUse, working, worldBookTail, startNotes,
                 runContext, iterations, suppliedMemories) { emit(it) }
-            var volatileTailText = harnessTail.text
+            var volatileTailText = harnessTail.text +
+                "\nPlanner/verifier: state expected observation before tool calls, " +
+                "compare actual result, replan on mismatch, verify hard tasks with " +
+                "an independent check or self-consistency before concluding.\n"
             suppliedMemories = harnessTail.suppliedMemories
-            var volatileTailMessage: ChatMessage? = harnessTail.message
+            var volatileTailMessage: ChatMessage? = ChatMessage(role = Role.USER,
+                text = "<harness-context>\n${volatileTailText.trimStart()}\n</harness-context>",
+                ephemeral = true)
             // Assistant and at-depth worldbook entries insert ephemerally,
             // anchored to a fixed message in the history this run started
             // with, so appends never move the insertion point.
