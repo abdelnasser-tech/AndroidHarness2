@@ -114,10 +114,13 @@ internal object SearchRetryRule {
         if (results.isEmpty()) return false
         val wanted = significantTokens(query)
         if (wanted.isEmpty()) return false
-        return results.none { result ->
+        val relevant = results.count { result ->
             val have = significantTokens("${result.title} ${result.snippet} ${result.url}")
             wanted.any { tokenMatches(it, have) }
         }
+        // Relevance gate: a set that is mostly off-topic is retried
+        // on a stronger provider, not shown (LangSearch/Marginalia).
+        return relevant * 3 < results.size
     }
 }
 
