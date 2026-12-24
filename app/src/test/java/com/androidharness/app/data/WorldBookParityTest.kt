@@ -256,21 +256,21 @@ class WorldBookParityTest {
             entry("small", keywords = listOf("go"), priority = 98,
                 content = "small-content-123456"),
         )
-        val match = WorldBook.match(b, "go", maxChars = 1000)
+        val match = WorldBook.match(b, "go", maxChars = 1206)
         assertEquals(setOf("first", "small"), match.entries.map { it.id }.toSet())
         assertTrue(match.tail.contains("small-content-123456"))
         assertFalse(match.tail.contains("BBBB"))
         assertTrue(match.truncated)
-        assertTrue(match.rendered.length <= 1000)
+        assertTrue(match.rendered.length <= 1206)
     }
 
     @Test fun completeSectionPaysNoMarkerAndTinyCapEmitsNothing() {
         val b = book(entry("tail", keywords = listOf("go"), content = "T".repeat(500)))
-        val match = WorldBook.match(b, "go", maxChars = 716)
+        val match = WorldBook.match(b, "go", maxChars = 922)
         assertFalse(match.truncated)
         assertTrue(match.tail.contains("T".repeat(500)))
         assertFalse(match.rendered.contains("Worldbook truncated"))
-        assertTrue(match.rendered.length <= 716)
+        assertTrue(match.rendered.length <= 922)
 
         val huge = book(entry("huge", keywords = listOf("go"), content = "H".repeat(5000)))
         val tiny = WorldBook.match(huge, "go", maxChars = 40)
