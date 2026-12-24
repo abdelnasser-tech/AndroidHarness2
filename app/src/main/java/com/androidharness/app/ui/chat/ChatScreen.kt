@@ -2249,7 +2249,7 @@ private fun ChatScreenContent(
                                                             attachedConceptJson = null
                                                             attachedResponseJson = ResponseAttachment(action.title, action.context).encode()
                                                             setComposerText(listOf(composerText.trim(), action.prompt).filter(String::isNotBlank).joinToString("\n\n"))
-                                                        }, onOpenUrl = { url -> webPreviewUrl = url; showWebPreview = true },
+                                                        }, onOpenUrl = { url -> webPreviewUrl = url; showWebPreview = true })
                                                 }
                                             }
                                             if (isTurnFinal && message.toolCalls.isEmpty() && !isTurnRunning) {
