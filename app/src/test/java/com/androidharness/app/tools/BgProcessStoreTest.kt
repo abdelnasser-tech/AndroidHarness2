@@ -150,7 +150,7 @@ class BgProcessStoreTest {
         assertTrue(list.contains("budget=24000"))
         val statusOnly = com.androidharness.app.workspace.sshJobListScript(
             id = null, waitSeconds = 0, logTailChars = 0)
-        assertFalse(statusOnly.contains("tail -c \\$alloc"))
+        assertFalse(statusOnly.contains("tail -c \$alloc"))
     }
 
     @Test fun `log rotation keeps marker head and tail and accumulates dropped bytes`() {
