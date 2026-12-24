@@ -260,7 +260,13 @@ class BgProcessStoreTest {
             setLastModified(now - 2 * day) }
         val running = sshJobDir(555).apply {
             File(this, "pid").apply {
-                writeText("${ProcessHandle.current().pid()}\n")
+                // java.lang.ProcessHandle is not in the Android API surface
+                // these tests compile against; /proc/self resolves to
+                // /proc/<pid> of this test JVM (the test already assumes a
+                // Linux host: it runs the script via /bin/sh).
+                val selfPid = File("/proc/self").canonicalFile.name
+                assertTrue("self pid $selfPid", selfPid.toIntOrNull() != null)
+                writeText("$selfPid\n")
                 setLastModified(now - 2 * day) }
             File(this, "output.log").writeText("running output\n") }
         val bigLog = sshJobDir(666).apply {
