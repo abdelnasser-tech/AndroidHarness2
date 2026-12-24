@@ -502,8 +502,8 @@ class AgentService : Service() {
             NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.ui_agent_runs),
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply { description = getString(R.string.ui_live_progress_while_the_coding_agent_is) },
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply { description = getString(R.string.ui_live_progress_while_the_coding_agent_is); setShowBadge(false) },
         )
         RunResultNotifications.createChannels(this, nm)
         nm.createNotificationChannel(
@@ -541,6 +541,8 @@ class AgentService : Service() {
             .setOngoing(true)
             .setAutoCancel(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setShowWhen(false)
             .addAction(
                 NotificationCompat.Action.Builder(
@@ -737,7 +739,7 @@ class AgentService : Service() {
     }
 
     companion object {
-        const val CHANNEL_ID = "agent_runs"
+        const val CHANNEL_ID = "agent_runs_v2"
         const val RESULTS_CHANNEL_ID = "run_results"
         const val ERRORS_CHANNEL_ID = "run_errors"
         const val ALERT_CHANNEL_ID = "action_needed"
