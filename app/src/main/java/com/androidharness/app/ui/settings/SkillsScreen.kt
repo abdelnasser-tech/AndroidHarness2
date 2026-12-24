@@ -190,6 +190,7 @@ fun SkillsScreen(
                     icon = { Icon(Icons.Rounded.Add, null) },
                     onClick = { editor = SkillEditRequest(context.getString(R.string.settings_skills_add), skillTemplate()) },
                     expanded = !listState.canScrollBackward,
+                    modifier = Modifier.settingsAnchor(R.string.settings_skills_add),
                 )
             }
         },

@@ -257,6 +257,231 @@ class LocalizationResourcesTest {
         }
     }
 
+    @Test fun retranslationDebtStringsAreTranslatedInEveryLocale() {
+        // These shipped English in all 22 locales (keepalive Option C disclosure,
+        // Delete-message dialog, assistant-message dialog, btw side-thread actions,
+        // plugin update diagnostics, skills group/delete/move hints). The skills
+        // group-action strings below shipped English in 9 locales; pinning them in
+        // every locale keeps the already-translated ones from regressing too.
+        // voice/provider settings, and copy options). copy_format_markdown and
+        // copy_format_xml stay identical: Markdown/XML are format proper names.
+        // and the strings.xml group below).
+        val keys = listOf(
+            "cache_keepalive_title", "cache_keepalive_on", "cache_keepalive_off",
+            "cache_keepalive_interval", "cache_keepalive_max_pings", "cache_keepalive_status",
+            "cache_keepalive_cost_disclosure", "ui_assistant_message",
+            "ui_delete_this_message", "ui_delete_message_body",
+            "btw_clear", "btw_hide", "btw_expand", "btw_collapse",
+            "pm_copy_update_diagnostics",
+            "sk_delete_hint", "sk_groups_hint", "sk_group_empty", "sk_delete_group_hint",
+            "sk_group_name_hint", "sk_group_failed", "sk_move_hint", "sk_move_readonly",
+            "sk_bundled_readonly", "sk_delete_result", "sk_delete_refused",
+            "sk_new_group", "sk_ungrouped", "sk_rename_group", "sk_delete_group",
+            "sk_delete_group_title", "sk_group_name", "sk_group_created",
+            "sk_group_renamed", "sk_move", "sk_group_actions", "sk_expand_group",
+            "sk_collapse_group",
+            "provider_test_key", "provider_test_key_description", "provider_testing_key", "provider_key_works",
+            "provider_key_works_model", "provider_key_failed", "provider_test_key_hint", "settings_voice_status_ready",
+            "settings_voice_status_ready_body", "settings_voice_status_attention", "settings_voice_status_attention_body", "settings_voice_status_missing_body",
+            "settings_voice_status_add_key", "settings_voice_hear_title", "settings_voice_hear_desc", "settings_voice_speak_title",
+            "settings_voice_speak_desc", "settings_voice_engine_phone", "settings_voice_engine_phone_lower", "settings_voice_engine_phone_hear",
+            "settings_voice_engine_phone_speak", "settings_voice_chip_add", "settings_voice_pill_ready", "settings_voice_pill_free",
+            "settings_voice_pill_missing", "settings_voice_pill_phone", "settings_voice_key_title_add", "settings_voice_key_body",
+            "settings_voice_key_saved_for", "settings_voice_key_saved_body", "settings_voice_free_title", "settings_voice_free_body",
+            "settings_voice_provider_details", "settings_voice_provider_details_desc", "settings_voice_providers_title", "settings_voice_providers_desc",
+            "settings_voice_add_provider_desc", "settings_voice_cap_listen", "settings_voice_cap_speak", "settings_voice_use_listening",
+            "settings_voice_use_speaking", "settings_voice_in_use", "settings_voice_switch_to", "settings_voice_edit_details",
+            "settings_voice_remove_provider", "settings_voice_remove_title", "settings_voice_remove_body", "settings_voice_editor_new_help",
+            "settings_voice_editor_edit_title", "settings_voice_can_do", "settings_voice_can_listen", "settings_voice_can_listen_desc",
+            "settings_voice_can_speak", "settings_voice_can_speak_desc", "settings_voice_requires_key_desc", "settings_voice_defaults",
+            "settings_voice_defaults_desc", "settings_voice_url_invalid", "settings_voice_protocol_locked", "settings_voice_name_hint",
+            "settings_voice_test_preparing", "settings_voice_test_stop", "settings_voice_test_desc", "settings_voice_choice_loading",
+            "settings_voice_choice_search", "settings_voice_choice_custom", "settings_voice_choice_use", "settings_voice_show_key",
+            "settings_voice_hide_key", "settings_voice_key_cancel", "settings_voice_preview_play", "settings_voice_preview_stop",
+            "settings_voice_preview_hint", "copy_plain_text", "copy_markdown", "copy_share",
+            "copy_code", "copy_code_markdown", "copy_share_code", "copy_table_markdown",
+            "copy_share_table", "copy_thoughts", "copy_activity", "copy_share_activity",
+            "copy_tool_input", "copy_tool_output", "copy_tool_both", "copy_share_tool",
+            "copy_options", "copy_xml_source", "copy_message", "copy_whole_turn",
+            "copy_all_assistant", "copy_thoughts_activity_tools", "copy_user_assistant", "copy_this_message",
+            "copy_format_plain", "copy_nothing", "copy_char_count", "copy_share_file",
+            "copy_too_large_shared_file", "copy_share_whole_turn",
+            // strings.xml group: backup, summary, mass transfer, worldbook editor,
+            // memory bulk actions, model auto-refresh (112 strings).
+            "daily_backup_desc", "daily_backup_notify_permission", "daily_backup_notify_desc", "chat_activity_label",
+            "chat_no_summary", "chat_no_summary_tokens", "chat_thoughts_not_returned", "chat_thoughts_not_returned_tokens",
+            "chat_thoughts_not_returned_responses", "chat_thoughts_not_returned_responses_tokens", "summary_settings_title", "summary_settings_enable",
+            "summary_settings_enable_desc", "summary_settings_token_threshold", "summary_settings_by_message_count", "summary_settings_message_count_threshold",
+            "summary_settings_message_count_invalid", "mass_transfer_title", "mass_export_all", "mass_export_selected",
+            "mass_import_file", "mass_import_paste", "mass_share", "mass_preview_title",
+            "mass_preview_counts", "mass_mode_merge", "mass_mode_replace", "mass_mode_skip",
+            "mass_apply", "mass_done", "mass_backup_note", "mass_exported",
+            "mass_paste_hint", "daily_backup_keep_error", "restore_everything_settings", "restore_everything_skills",
+            "restore_everything_worldbook", "restore_everything_plugins", "restore_everything_workspace_files", "restore_everything_includes_keys",
+            "restore_everything_mode_label", "restore_everything_merge", "restore_everything_replace", "meta_reasoning_summary_title",
+            "meta_reasoning_summary_desc", "meta_reasoning_summary_auto", "meta_reasoning_summary_concise", "meta_reasoning_summary_detailed",
+            "model_auto_refresh_title", "model_auto_refresh_on", "model_auto_refresh_off", "model_auto_refresh_every_hours",
+            "model_auto_refresh_all", "model_auto_refresh_now", "model_auto_refresh_last", "model_auto_refresh_failed",
+            "model_auto_refresh_never", "ui_model_new", "ui_model_unavailable", "worldbook_basic_info",
+            "worldbook_basic_info_desc", "worldbook_insert_template", "worldbook_insert_template_hint", "worldbook_character_card",
+            "worldbook_no_character_card", "worldbook_no_character_card_desc", "worldbook_character_card_hint", "worldbook_matching_enablement",
+            "worldbook_enable_entry", "worldbook_enable_entry_desc", "worldbook_always_active", "worldbook_always_active_desc",
+            "worldbook_regex", "worldbook_regex_desc", "worldbook_case_sensitive", "worldbook_case_sensitive_desc",
+            "worldbook_injection_strategy", "worldbook_injection_strategy_desc", "worldbook_priority", "worldbook_scan_depth",
+            "worldbook_scan_depth_hint", "worldbook_injection_target", "worldbook_target_system", "worldbook_target_user",
+            "worldbook_target_assistant", "worldbook_injection_target_hint", "worldbook_injection_position", "worldbook_position_prepend",
+            "worldbook_position_append", "worldbook_position_at_depth", "worldbook_injection_position_hint", "worldbook_insertion_depth",
+            "worldbook_insertion_depth_hint", "worldbook_disabled_entry", "memory_status_all", "memory_status_enabled",
+            "memory_status_disabled", "memory_disabled_badge", "memory_bulk_enable", "memory_bulk_disable",
+            "memory_move_scope", "memory_move_scope_title", "memory_move_scope_destination", "memory_move_scope_preview",
+            "memory_move_all_filtered", "memory_move_scope_done", "memory_move_scope_undo", "pm_update_failed_next",
+            "pm_update_next_attempt", "pm_revision", "pm_installed_on", "pm_update_pushed",
+        )
+        val locales = listOf(
+            "values-ar", "values-b+fil", "values-b+zh+Hant", "values-bn", "values-de",
+            "values-es", "values-fa", "values-fr", "values-hi", "values-in", "values-ja",
+            "values-ko", "values-ms", "values-pt-rBR", "values-ru", "values-si",
+            "values-ta", "values-th", "values-tr", "values-vi", "values-zh-rCN",
+        )
+        val english = strings("values")
+        val argument = Regex("%(\\d+)\\$([-+ #0,(]*\\d*(?:\\.\\d+)?[sdf])|%%")
+        locales.forEach { locale ->
+            val translated = strings(locale)
+            keys.forEach { key ->
+                val value = translated.getValue(key)
+                assertNotEquals("$locale/$key is still English", english.getValue(key), value)
+                assertEquals(
+                    "Format arguments in $locale/$key",
+                    argument.findAll(english.getValue(key)).map { it.value }.sorted().toList(),
+                    argument.findAll(value).map { it.value }.sorted().toList(),
+                )
+            }
+        }
+    }
+
+    @Test fun providerDebugStringsAreTranslatedInEveryLocale() {
+        // The whole provider request log (provider_debug_strings.xml, 96 strings)
+        // shipped English in all 22 locales. Only the HTTP status template and
+        // the seconds unit are legitimately identical across locales.
+        val legitimatelyIdentical = setOf("debug_console_cause_http", "debug_console_seconds")
+        val locales = listOf(
+            "values-ar", "values-b+fil", "values-b+zh+Hant", "values-bn", "values-de",
+            "values-es", "values-fa", "values-fr", "values-hi", "values-in", "values-ja",
+            "values-ko", "values-ms", "values-pt-rBR", "values-ru", "values-si",
+            "values-ta", "values-th", "values-tr", "values-vi", "values-zh-rCN",
+        )
+        val english = strings("values")
+        val keys = english.keys.filter { it.startsWith("debug_console_") }
+        assertEquals(96, keys.size)
+        val argument = Regex("%(\\d+)\\$([-+ #0,(]*\\d*(?:\\.\\d+)?[sdf])|%%")
+        locales.forEach { locale ->
+            val translated = strings(locale)
+            keys.forEach { key ->
+                val value = translated.getValue(key)
+                if (key !in legitimatelyIdentical) {
+                    assertNotEquals("$locale/$key is still English", english.getValue(key), value)
+                }
+                assertEquals(
+                    "Format arguments in $locale/$key",
+                    argument.findAll(english.getValue(key)).map { it.value }.sorted().toList(),
+                    argument.findAll(value).map { it.value }.sorted().toList(),
+                )
+            }
+        }
+    }
+
+    @Test fun workspaceProjectStringsAreTranslatedInEveryLocale() {
+        // The whole workspace/project group shipped English in all 22 locales
+        // (105 of 109 strings; only the shared-folder strings were translated).
+        fun groupNames(locale: String): List<String> {
+            val nodes = DocumentBuilderFactory.newInstance().newDocumentBuilder()
+                .parse(File("src/main/res/$locale/workspace_project_strings.xml"))
+                .getElementsByTagName("string")
+            return (0 until nodes.length).map { (nodes.item(it) as Element).getAttribute("name") }
+        }
+        val keys = groupNames("values")
+        // Legitimately identical: loanwords/cognates the locale already uses
+        // elsewhere (de Chats/Tools, es/fr/pt chats, fil workspace/chat/folder).
+        val identicalOk = mapOf(
+            "values-b+fil" to setOf("wp_workspace_count_one", "wp_chat_count_one",
+                "wp_add_picker", "wp_picker_parent", "wp_workspace_page"),
+            "values-de" to setOf("wp_project_chats", "wp_workspace_tools"),
+            "values-es" to setOf("wp_chat_count_one", "wp_chat_count", "wp_project_chats"),
+            "values-fr" to setOf("wp_chat_count_one", "wp_chat_count", "wp_project_chats"),
+            "values-in" to setOf("wp_chat_count_one"),
+            "values-pt-rBR" to setOf("wp_chat_count_one", "wp_chat_count", "wp_project_chats"),
+        )
+        val locales = listOf(
+            "values-ar", "values-b+fil", "values-b+zh+Hant", "values-bn", "values-de",
+            "values-es", "values-fa", "values-fr", "values-hi", "values-in", "values-ja",
+            "values-ko", "values-ms", "values-pt-rBR", "values-ru", "values-si",
+            "values-ta", "values-th", "values-tr", "values-vi", "values-zh-rCN",
+        )
+        val english = strings("values")
+        val argument = Regex("%(\\d+)\\$([-+ #0,(]*\\d*(?:\\.\\d+)?[sdf])|%%")
+        locales.forEach { locale ->
+            assertEquals("$locale workspace_project_strings keys", keys.toSet(), groupNames(locale).toSet())
+            val translated = strings(locale)
+            keys.forEach { key ->
+                val value = translated.getValue(key)
+                if (key !in identicalOk[locale].orEmpty()) {
+                    assertNotEquals("$locale/$key is still English",
+                        english.getValue(key), value.removeSurrounding("\""))
+                }
+                assertEquals(
+                    "Format arguments in $locale/$key",
+                    argument.findAll(english.getValue(key)).map { it.value }.sorted().toList(),
+                    argument.findAll(value).map { it.value }.sorted().toList(),
+                )
+            }
+        }
+    }
+
+    @Test fun partialLocaleDebtStringsAreTranslatedAndWorkspaceTermsAligned() {
+        // Final audit: per-locale partial English-identical debt beyond the
+        // all-locale groups. Most partial-identical strings are legitimate
+        // cognates/loanwords/proper nouns (terminal keys, language names,
+        // de/es/fr/pt/fil tech loans); these were the genuine phrases.
+        val english = strings("values")
+        val filipino = strings("values-b+fil")
+        listOf(
+            "resume_prompt_value_builtin", "resume_prompt_value_app",
+            "storage_role_plugin_registry", "storage_role_skill_bundled_note",
+            "storage_role_linux_package_note", "storage_role_npm_note",
+            "storage_role_codegraph", "storage_role_linux_home", "storage_role_gpu",
+            "settings_voice_auto_send", "settings_search_auto_send_title",
+            "settings_anchor_auto_send", "ui_access", "ui_chat_workspace",
+            "ui_forked_session", "ui_command_palette", "ui_workspace_root",
+            "ui_history_forward", "ui_fullscreen", "ui_hands_free",
+            "ui_native_on_off_control", "ui_fork_chat", "ui_collapse_hunk",
+            "ui_workspace_root_732", "ui_code_outline", "ui_github_sign_in_code",
+            "ui_inbuilt", "ui_github_push_preset", "ui_access_mode",
+            "ui_androidharness_icon",
+        ).forEach { key ->
+            assertNotEquals("values-b+fil/$key is still English",
+                english.getValue(key), filipino.getValue(key))
+        }
+        assertNotEquals(english.getValue("ui_workspace_mcp_servers_aren_t_available_in"),
+            strings("values-es").getValue("ui_workspace_mcp_servers_aren_t_available_in"))
+        assertNotEquals(english.getValue("ui_is_missing_from_the_installed_linux_environment"),
+            strings("values-pt-rBR").getValue("ui_is_missing_from_the_installed_linux_environment"))
+        assertNotEquals(english.getValue("pr_commits_header"),
+            strings("values-si").getValue("pr_commits_header"))
+        // Workspace term alignment: pt-BR uses "área de trabalho" everywhere
+        // (was mixed with "espaço de trabalho"); si uses වැඩබිම everywhere
+        // (was mixed with වැඩපිළිවෙළ = workflow and වැඩ අවකාශ), except the
+        // GitHub Actions workflows string where workflow is the right sense.
+        assertTrue(strings("values-pt-rBR").values.none {
+            it.contains("espaço de trabalho") || it.contains("Espaço de trabalho")
+        })
+        strings("values-si").forEach { (key, value) ->
+            if (key != "settings_github_allow_workflows") {
+                assertFalse("values-si/$key still uses workflow term for workspace",
+                    value.contains("වැඩපිළිවෙළ") || value.contains("වැඩ අවකාශ"))
+            }
+        }
+    }
+
     @Test fun androidLanguageListDeclaresAllSupportedLanguages() {
         val locales = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(File("src/main/res/xml/locales_config.xml")).getElementsByTagName("locale")

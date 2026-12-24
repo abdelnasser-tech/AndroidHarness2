@@ -66,7 +66,7 @@ class SkillsListTool(
 ) : Tool {
     override val name = "skills_list"
     override val description =
-        "List installed skills (name, description, category, source, enabled). " +
+        "List enabled installed skills (name, description, category, source). " +
             "Use when the catalog is not enough or you need to find a skill by theme."
     override val parametersSchema = Schema.obj(
         mapOf("category" to Schema.string("Optional category filter, e.g. design or android.")),
@@ -75,7 +75,10 @@ class SkillsListTool(
 
     override suspend fun execute(args: JsonObject, ctx: ToolContext): ToolResult {
         val category = args["category"]?.jsonPrimitive?.content?.trim()?.ifBlank { null }
-        val skills = (ctx.skills ?: store.forWorkspace(ctx.workspace)).list().filter { category == null || it.category == category }
+        // Disabled skills are unnamed, as in the catalog: naming one
+        // here invites a skill_view that can only fail as disabled.
+        val skills = (ctx.skills ?: store.forWorkspace(ctx.workspace)).list()
+            .filter { it.enabled && (category == null || it.category == category) }
         if (skills.isEmpty()) {
             return ToolResult(true, "No skills found" + if (category != null) " in '$category'." else ".")
         }
@@ -92,8 +95,7 @@ class SkillsListTool(
                     SkillSource.USER -> "user"
                     SkillSource.PROJECT -> "workspace"
                 }
-                val flag = if (s.enabled) "" else " [disabled]"
-                append("- ").append(s.name).append(" (").append(src).append(flag).append("): ")
+                append("- ").append(s.name).append(" (").append(src).append("): ")
                     .append(s.description).append('\n')
             }
             append("\nUse skill_view(name) to load one.")

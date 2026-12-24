@@ -377,9 +377,16 @@ class HistoryCompactorTest {
         }, history = listOf(ChatMessage(role = Role.USER, text = "small history")))
         assertEquals("short summary", result)
         assertEquals(2, calls)
-        // Collection stopped at the stream guard (plus the short prompt).
-        assertTrue(compressionInput.length <=
-            HistoryCompactor.acceptedSummaryChars(32_000) * 3 + 300)
+        // Collection stopped exactly at the stream guard; the only extra
+        // chars are the compression prompt itself, whose PRESERVE_DETAIL
+        // list lengthened past the old fixed 300-char allowance. The cap
+        // is unchanged, so derive the overhead from the prompt template
+        // instead of pinning a stale constant.
+        assertEquals(
+            HistoryCompactor.acceptedSummaryChars(32_000) * 3 +
+                HistoryCompactor.compressionPrompt(
+                    HistoryCompactor.summaryPromptChars(32_000), "").length,
+            compressionInput.length)
     }
 
     @Test fun `oversized compression stream is accepted capped, never failed for size`() = runBlocking {
@@ -447,15 +454,18 @@ class HistoryCompactorTest {
         assertTrue(instruction.contains("Do not call any tools"))
         assertTrue(instruction.contains("latest retained question"))
         // Routing pinned to the main class, diagnostics class compaction,
-        // retention and generation parameters faithful to the main turn.
+        // retention faithful to the main turn. Thinking is the one
+        // deliberate exception: forced off like the transcript path, so
+        // the routine summary does not pay main-level reasoning (params
+        // are not prefix bytes; keepalive proves the hit survives).
         assertEquals("compaction", seenOptions?.cacheClass)
         assertEquals("code", seenOptions?.cacheRoutingClass)
         assertEquals(true, seenOptions?.metaCacheRetention24h)
-        assertEquals(ThinkingLevel.HIGH, seenOptions?.thinking)
+        assertEquals(ThinkingLevel.OFF, seenOptions?.thinking)
         assertEquals(32_768, seenOptions?.maxOutputTokens)
         assertEquals(0.7, seenOptions?.temperature)
         assertEquals("sid", seenOptions?.cacheKey)
-        assertEquals(false, seenOptions?.forceThinkingOff)
+        assertEquals(true, seenOptions?.forceThinkingOff)
         assertEquals(listOf(HistoryCompactor.Path.WARM to null), paths)
     }
 
@@ -603,6 +613,35 @@ class HistoryCompactorTest {
         assertEquals("compactionColdWarmFailed", compactionCacheLabel(
             HistoryCompactor.Path.TRANSCRIPT,
             HistoryCompactor.ColdReason.WARM_FAILED, null))
+    }
+
+    @Test fun `every summary prompt preserves decision-grade detail verbatim`() {
+        // At the 0.90 fold on a 1M window roughly 840k tokens of history
+        // become a ~12k-char summary (210:1), so the preserve list is
+        // the detail policy. All four prompt shapes (warm, transcript,
+        // merge via transcript, compression) must carry the same list:
+        // exact values character-for-character, rejected options with
+        // why, and open threads beyond unresolved errors.
+        val prompts = listOf(
+            HistoryCompactor.warmInstruction(12_000, null),
+            HistoryCompactor.warmInstruction(12_000, "a user message beginning \"ship it\""),
+            HistoryCompactor.transcriptPrompt(12_000),
+            HistoryCompactor.compressionPrompt(12_000, "prior summary"),
+        )
+        for (prompt in prompts) {
+            assertTrue(prompt.contains(HistoryCompactor.PRESERVE_DETAIL))
+            assertTrue(prompt.contains("character-for-character"))
+            assertTrue(prompt.contains("never round or paraphrase an identifier"))
+            assertTrue(prompt.contains("options rejected with why"))
+            assertTrue(prompt.contains("pending questions"))
+            assertTrue(prompt.contains("owed verification"))
+            assertTrue(prompt.contains("standing instructions"))
+        }
+        // The summary budget itself is unchanged: detail is preserved by
+        // reallocating the same ask, not by inflating fold cost.
+        assertEquals(12_000, HistoryCompactor.summaryPromptChars(1_000_000))
+        assertEquals(32_000, HistoryCompactor.acceptedSummaryChars(1_000_000))
+        assertEquals(32_000, HistoryCompactor.compressionTriggerChars(1_000_000))
     }
 
     @Test fun `capped summary keeps head and tail`() {

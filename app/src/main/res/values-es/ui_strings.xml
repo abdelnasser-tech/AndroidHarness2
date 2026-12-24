@@ -315,7 +315,7 @@
     <string name="ui_primary">"Principal"</string>
     <string name="ui_remove_unavailable_workspace">"Quitar espacio de trabajo no disponible"</string>
     <string name="ui_commands_and_integrations_require_edit_access_to">"Los comandos y las integraciones necesitan permiso de edición en todos los espacios de trabajo seleccionados."</string>
-    <string name="ui_workspace_mcp_servers_aren_t_available_in">"Workspace MCP servers aren\'t available in multi-workspace chats yet."</string>
+    <string name="ui_workspace_mcp_servers_aren_t_available_in">"Los servidores MCP del espacio de trabajo aún no están disponibles en chats con varios espacios de trabajo."</string>
     <string name="ui_could_not_save_workspace_access">"No se pudo guardar el acceso al espacio de trabajo."</string>
     <string name="ui_saving">"Guardando…"</string>
     <string name="ui_use_workspace">"Usar espacios de trabajo: %1$s"</string>
@@ -517,13 +517,13 @@
     <string name="ui_use_default_models">"Usar por defecto · %1$s modelos"</string>
     <string name="ui_use_default_no_chain">"Usar por defecto · Sin cadena"</string>
     <string name="ui_your_message">"Tu mensaje"</string>
-    <string name="ui_assistant_message">"Assistant message"</string>
+    <string name="ui_assistant_message">"Mensaje del asistente"</string>
     <string name="ui_copy">"Copiar"</string>
     <string name="ui_edit_message">"Editar mensaje"</string>
     <string name="ui_retry_this_message">"¿Reintentar este mensaje?"</string>
     <string name="ui_edit_this_message">"¿Editar este mensaje?"</string>
-    <string name="ui_delete_this_message">"Delete this message?"</string>
-    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
+    <string name="ui_delete_this_message">"¿Eliminar este mensaje?"</string>
+    <string name="ui_delete_message_body">"Este mensaje y todo lo posterior se eliminará. Los cambios en archivos no se deshacen. El prefijo en caché anterior a este mensaje se mantiene caliente, así que la siguiente solicitud no vuelve a pagar por el historial anterior. Esto no se puede deshacer."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"Todo lo que sigue a este mensaje será eliminado, y cualquier cambio de archivo hecho "</string>
     <string name="ui_after_it_will_be_undone_files_are">"después se revertirá: los archivos se restauran a cómo estaban en ese "</string>
     <string name="ui_point_the_message_is_then_resent_once">"punto. El mensaje se reenvía una vez. Esto no se puede deshacer."</string>

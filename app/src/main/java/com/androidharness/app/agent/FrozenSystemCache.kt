@@ -65,9 +65,10 @@ data class SystemKeyInputs(
  * behind it at uncached rates (measured 2.52% hit on request 1 of a turn
  * before this, 9,844 of 390,684 tokens).
  *
- * Multi-entry per session keyed by input hash: toggling a setting back and
- * forth reuses the earlier snapshot instead of rebuilding (and
- * re-snapshotting AGENTS.md, memory and the repo map) each time. When [dir]
+ * Multi-entry per session keyed by non-volatile input hash: toggling a
+ * setting back and forth reuses the earlier snapshot instead of rebuilding
+ * (and re-snapshotting AGENTS.md, memory and the repo map) each time, even
+ * when volatile inputs moved while the other setting was active. When [dir]
  * is set, entries also persist on disk under a hash of the session id, so
  * the exact bytes survive process death and are reused whenever the key
  * inputs are unchanged. A real input change builds a new entry and keeps
@@ -208,23 +209,57 @@ class FrozenSystemCache(
             }
             return pinnedHit.text
         }
-        val key = buildKey(inputs)
+        // Canonical entry key excludes volatile inputs: they are deferred
+        // while pinned, so an entry differing only in volatile inputs is
+        // the same snapshot. Keying entries by the full input hash made
+        // toggle-back miss whenever bodies/worldbook/etc. had moved while
+        // the other setting was active, rebuilding (and re-billing) bytes
+        // that were already frozen. Entries persisted under the old full
+        // key are still read once and migrated to the canonical key.
+        val key = nonVolatileKey(inputs)
+        val legacyKey = buildKey(inputs)
         val expectedGeneration = generation(sessionId)
+        var legacyMemoryHit = false
         val memoryHit = synchronized(lock) {
-            entries[sessionId]?.get(key)?.also {
+            val byKey = entries[sessionId]
+            (byKey?.get(key) ?: byKey?.get(legacyKey)?.also {
+                legacyMemoryHit = true
+                byKey.remove(legacyKey)
+                byKey[key] = it
+            })?.also {
                 pinned[sessionId] = Pinned(inputs, it, key)
             }
         }
         if (memoryHit != null) {
             if (dir != null) withContext(Dispatchers.IO) {
+                if (legacyMemoryHit) {
+                    writeDisk(sessionId, key, memoryHit, expectedGeneration)
+                }
                 writeLastUsed(sessionId, key, inputs)
             }
             return memoryHit
         }
 
-        if (dir != null) {
+        val root = dir
+        if (root != null) {
             val fromDisk = withContext(Dispatchers.IO) {
-                readDisk(sessionId, key)?.also { writeLastUsed(sessionId, key, inputs) }
+                val exact = readDisk(sessionId, key)
+                val legacy = if (exact == null && legacyKey != key) {
+                    readDisk(sessionId, legacyKey)
+                } else {
+                    null
+                }
+                val direct = exact ?: legacy
+                if (direct != null) {
+                    if (legacy != null) {
+                        writeDisk(sessionId, key, direct, expectedGeneration)
+                        if (entryFile(root, sessionId, key).isFile) {
+                            entryFile(root, sessionId, legacyKey).delete()
+                        }
+                    }
+                    writeLastUsed(sessionId, key, inputs)
+                    direct
+                } else {
                     // Restart deferral: the pinned map is memory-only, so
                     // without this a volatile-only change while away
                     // (repo map transiently empty, guide skill not yet
@@ -234,23 +269,33 @@ class FrozenSystemCache(
                     // 350k-token prefix. When the last-used entry's
                     // non-volatile key matches, serve its exact bytes;
                     // intentional changes still rebuild.
-                    ?: readLastUsed(sessionDir(dir, sessionId), inputs.isChat)
+                    readLastUsed(sessionDir(root, sessionId), inputs.isChat)
                         ?.takeIf { it.kind == inputs.isChat &&
                             (it.nonVolatileKey == null ||
-                                it.nonVolatileKey == nonVolatileKey(inputs) ||
+                                it.nonVolatileKey == key ||
                                 it.nonVolatileKey == legacyNonVolatileKey(inputs)) }
                         ?.let { lastUsed ->
-                            readDisk(sessionId, lastUsed.key)?.also {
-                                writeLastUsed(sessionId, lastUsed.key, inputs)
+                            readDisk(sessionId, lastUsed.key)?.also { text ->
+                                // Migrate the deferral hit to the canonical
+                                // key so a later toggle-back finds it even
+                                // after last-used moves to another setting.
+                                if (lastUsed.key != key) {
+                                    writeDisk(sessionId, key, text, expectedGeneration)
+                                    if (entryFile(root, sessionId, key).isFile) {
+                                        entryFile(root, sessionId, lastUsed.key).delete()
+                                    }
+                                }
+                                writeLastUsed(sessionId, key, inputs)
                             }
                         }
+                }
             }
             if (fromDisk != null && generationCurrent(sessionId, expectedGeneration)) {
                 synchronized(lock) {
                     val byKey = entries.getOrPut(sessionId) { LinkedHashMap() }
                     byKey[key]?.let { return it }
                     byKey[key] = fromDisk
-                    trimMemory(byKey)
+                    trimToSessionCap(byKey)
                     pinned[sessionId] = Pinned(inputs, fromDisk, key)
                 }
                 return fromDisk
@@ -267,7 +312,7 @@ class FrozenSystemCache(
             val byKey = entries.getOrPut(sessionId) { LinkedHashMap() }
             byKey[key]?.let { return@synchronized it }
             byKey[key] = text
-            trimMemory(byKey)
+            trimToSessionCap(byKey)
             text
         } ?: return text.also { synchronized(lock) { pinned[sessionId] = Pinned(inputs, it, key) } }
         if (winner === text && dir != null) {
@@ -396,7 +441,7 @@ class FrozenSystemCache(
                     val byKey = pins.getOrPut(sessionId) { LinkedHashMap() }
                     byKey[key]?.let { return it }
                     byKey[key] = fromDisk
-                    trimPins(byKey)
+                    trimToSessionCap(byKey)
                 }
                 return fromDisk
             }
@@ -405,7 +450,7 @@ class FrozenSystemCache(
             val byKey = pins.getOrPut(sessionId) { LinkedHashMap() }
             byKey[key]?.let { return@synchronized it }
             byKey[key] = text
-            trimPins(byKey)
+            trimToSessionCap(byKey)
             text
         }
         if (winner === text && root != null &&
@@ -439,13 +484,7 @@ class FrozenSystemCache(
         return winner
     }
 
-    private fun trimPins(byKey: LinkedHashMap<String, String>) {
-        while (byKey.size > maxEntriesPerSession) {
-            byKey.remove(byKey.keys.first())
-        }
-    }
-
-    private fun trimMemory(byKey: LinkedHashMap<String, String>) {
+    private fun trimToSessionCap(byKey: LinkedHashMap<String, String>) {
         while (byKey.size > maxEntriesPerSession) {
             byKey.remove(byKey.keys.first())
         }

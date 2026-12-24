@@ -34,7 +34,7 @@
     <string name="sk_saved">"%1$s kaydedildi"</string>
     <string name="sk_fix_frontmatter">"frontmatter\'ı düzelt"</string>
     <string name="sk_chars">"%1$d / %2$d karakter"</string>
-    <string name="sk_delete_hint">Your and workspace skills move to a timestamped .trash backup in their own layer. Bundled and plugin skills cannot be deleted here.</string>
+    <string name="sk_delete_hint">Becerileriniz ve çalışma alanı becerileri, kendi katmanlarında zaman damgalı bir .trash yedeğine taşınır. Yerleşik ve eklenti becerileri burada silinemez.</string>
     <string name="sk_discard_title">"Değişiklikleriniz atılsın mı?"</string>
     <string name="sk_discard">"At"</string>
     <string name="sk_keep_editing">"Düzenlemeye devam et"</string>
@@ -59,21 +59,21 @@
         <item quantity="other">"%1$d beceri silinsin mi?"</item>
     </plurals>
     <string name="sk_new_group">Yeni grup</string>
-    <string name="sk_groups_hint">Group your and workspace skills into folders. Grouping never changes a skill name or how it loads.</string>
+    <string name="sk_groups_hint">Becerilerinizi ve çalışma alanı becerilerini klasörlerde gruplayın. Gruplama, beceri adını veya yüklenme biçimini asla değiştirmez.</string>
     <string name="sk_ungrouped">Grupsuz</string>
-    <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
+    <string name="sk_group_empty">Bu grupta henüz beceri yok. Becerileri seçip Taşıya dokunun.</string>
     <string name="sk_rename_group">Grubu yeniden adlandır</string>
     <string name="sk_delete_group">Grubu sil</string>
     <string name="sk_delete_group_title">%1$s grubu silinsin mi?</string>
-    <string name="sk_delete_group_hint">The group folder is removed. Its skills move to Ungrouped and are never deleted.</string>
+    <string name="sk_delete_group_hint">Grup klasörü kaldırılır. Becerileri Grupsuz bölümüne taşınır ve asla silinmez.</string>
     <string name="sk_group_name">Grup adı</string>
-    <string name="sk_group_name_hint">Letters, numbers, spaces, - or _. Use / for a subgroup, such as medical/usmle.</string>
+    <string name="sk_group_name_hint">Harfler, sayılar, boşluklar, - veya _. Alt grup için / kullanın, örneğin medical/usmle.</string>
     <string name="sk_group_created">%1$s grubu oluşturuldu</string>
     <string name="sk_group_renamed">Grup adı %1$s olarak değiştirildi</string>
-    <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
+    <string name="sk_group_failed">Grup değişikliği başarısız oldu. Hiçbir şey taşınmadı.</string>
     <string name="sk_move">Taşı</string>
-    <string name="sk_move_hint">Your and workspace skills move inside their own layer. The whole skill folder moves, including its files.</string>
-    <string name="sk_move_readonly">Bundled and plugin skills cannot be moved or deleted here. Disable a bundled skill or edit a copy instead.</string>
+    <string name="sk_move_hint">Becerileriniz ve çalışma alanı becerileri kendi katmanları içinde taşınır. Dosyaları dahil tüm beceri klasörü taşınır.</string>
+    <string name="sk_move_readonly">Yerleşik ve eklenti becerileri burada taşınamaz veya silinemez. Yerleşik bir beceriyi devre dışı bırakın ya da bir kopyayı düzenleyin.</string>
     <string name="sk_group_actions">Grup eylemleri</string>
     <string name="sk_expand_group">Grubu genişlet</string>
     <string name="sk_collapse_group">Grubu daralt</string>
@@ -97,7 +97,7 @@
         <item quantity="one">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
         <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
     </plurals>
-    <string name="sk_bundled_readonly">Bundled skills cannot be deleted or moved. Disable it or edit a copy instead.</string>
-    <string name="sk_delete_result">Deleted %1$d skills. Backup saved in .trash.</string>
-    <string name="sk_delete_refused">Could not delete: %1$s. Bundled and plugin skills stay installed.</string>
+    <string name="sk_bundled_readonly">Yerleşik beceriler silinemez veya taşınamaz. Devre dışı bırakın ya da bir kopyayı düzenleyin.</string>
+    <string name="sk_delete_result">%1$d beceri silindi. Yedek .trash içine kaydedildi.</string>
+    <string name="sk_delete_refused">Silinemedi: %1$s. Yerleşik ve eklenti becerileri yüklü kalır.</string>
 </resources>

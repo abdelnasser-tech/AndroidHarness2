@@ -169,6 +169,78 @@ class HangGuardTest {
         assertFalse(watchdog.hung())
     }
 
+    @Test fun advancingProgressHeartbeatSurvives() {
+        // The exact pattern the shell description told the model to print:
+        // ~20-char novel heartbeat every 30s, CPU flat (network wait).
+        // 120 chars per 180s window never clears the 512-char bar, so the
+        // advancing fraction itself must reset the idle window.
+        var now = 0L
+        val watchdog = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L }, nowMs = { now })
+        watchdog.hung()
+        for (step in 1..19) {
+            now = step * 30_000L
+            watchdog.onOutputText("progress: ${step * 5}/100\n")
+            assertFalse("step=$step", watchdog.hung())
+        }
+        // Percent form, same semantics.
+        var pctNow = 0L
+        val pct = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L }, nowMs = { pctNow })
+        pct.hung()
+        for (step in 1..19) {
+            pctNow = step * 30_000L
+            pct.onOutputText("${step * 5}% fetched\n")
+            assertFalse("pct step=$step", pct.hung())
+        }
+    }
+
+    @Test fun identicalProgressLineDoesNotResetWatchdog() {
+        var now = 0L
+        val watchdog = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L }, nowMs = { now })
+        watchdog.hung()
+        // First sighting counts once; the identical repeat never advances.
+        for (t in 30_000L..180_000L step 30_000L) {
+            now = t
+            watchdog.onOutputText("progress: 10/100\n")
+            assertFalse("t=$t", watchdog.hung())
+        }
+        now = 210_000L
+        watchdog.onOutputText("progress: 10/100\n")
+        assertTrue(watchdog.hung())
+    }
+
+    @Test fun elapsedFractionTrickleStillDies() {
+        // Sleep/poll trickle with a varying elapsed fraction but no
+        // progress semantics: novel 42-char lines, CPU flat. Must die at
+        // the 3m idle window like the device case.
+        var now = 0L
+        val watchdog = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L }, nowMs = { now })
+        watchdog.hung()
+        for (t in 30_000L..150_000L step 30_000L) {
+            now = t
+            watchdog.onOutputText("waiting for lock: elapsed ${t / 1000}/600s....\n")
+            assertFalse("t=$t", watchdog.hung())
+        }
+        now = 180_000L
+        watchdog.onOutputText("waiting for lock: elapsed 180/600s....\n")
+        assertTrue(watchdog.hung())
+    }
+
+    @Test fun shortNovelHeartbeatWithoutProgressStillDies() {
+        // Novel but content-free heartbeat: documents that the shell
+        // description's "short heartbeat alone" warning is accurate.
+        var now = 0L
+        val watchdog = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L }, nowMs = { now })
+        watchdog.hung()
+        for (step in 1..5) {
+            now = step * 30_000L
+            watchdog.onOutputText("heartbeat $step\n")
+            assertFalse("step=$step", watchdog.hung())
+        }
+        now = 180_000L
+        watchdog.onOutputText("heartbeat 6\n")
+        assertTrue(watchdog.hung())
+    }
+
     @Test fun groupHasLiveSkipsZombies() {
         val root = Files.createTempDirectory("proc").toFile()
         try {

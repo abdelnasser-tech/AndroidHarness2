@@ -61,6 +61,17 @@ class CapabilityModelTest {
         assertTrue(off.contains("enables personalization"))
     }
 
+    @Test fun chatSectionNeverClaimsPluginsActiveHere() {
+        val plugins = listOf(
+            "not active in Chat (plugins apply in Code chats; do not use here): demo 1.0")
+        val chat = snapshot().copy(plugins = plugins, chatSection = true).render()
+        assertTrue(chat.contains("not active in Chat"))
+        assertTrue(chat.contains("none is active in this Chat"))
+        assertFalse(chat.contains("used automatically when relevant"))
+        val code = snapshot().copy(plugins = plugins).render()
+        assertTrue(code.contains("used automatically when relevant"))
+    }
+
     @Test fun renderDerivesFromSnapshotSoStaleStateCannotPersist() {
         val before = snapshot(rootReady = false).render()
         val after = snapshot(rootReady = true).render()

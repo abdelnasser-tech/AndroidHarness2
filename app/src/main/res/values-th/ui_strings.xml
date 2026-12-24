@@ -517,13 +517,13 @@
     <string name="ui_use_default_models">"ใช้ค่าเริ่มต้น · รุ่น %1$s"</string>
     <string name="ui_use_default_no_chain">"ใช้ค่าเริ่มต้น · ไม่มีลูกโซ่"</string>
     <string name="ui_your_message">"ข้อความของคุณ"</string>
-    <string name="ui_assistant_message">"Assistant message"</string>
+    <string name="ui_assistant_message">"ข้อความผู้ช่วย"</string>
     <string name="ui_copy">"คัดลอก"</string>
     <string name="ui_edit_message">"แก้ไขข้อความ"</string>
     <string name="ui_retry_this_message">"ลองข้อความนี้อีกครั้งหรือไม่"</string>
     <string name="ui_edit_this_message">"แก้ไขข้อความนี้?"</string>
-    <string name="ui_delete_this_message">"Delete this message?"</string>
-    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
+    <string name="ui_delete_this_message">"ลบข้อความนี้?"</string>
+    <string name="ui_delete_message_body">"ข้อความนี้และทุกอย่างหลังจากนั้นจะถูกลบ การเปลี่ยนแปลงไฟล์จะไม่ถูกยกเลิก คำนำหน้าที่แคชไว้ก่อนข้อความนี้ยังคงอบอุ่น ดังนั้นคำขอถัดไปจะไม่จ่ายซ้ำสำหรับประวัติก่อนหน้า ไม่สามารถยกเลิกสิ่งนี้ได้"</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"ทุกอย่างหลังจากข้อความนี้จะถูกลบ และการเปลี่ยนแปลงไฟล์ใดๆ ก็ตามที่เกิดขึ้น "</string>
     <string name="ui_after_it_will_be_undone_files_are">"หลังจากนั้นจะเลิกทำ: ไฟล์ต่างๆ จะได้รับการกู้คืนกลับคืนสู่สภาพเดิม "</string>
     <string name="ui_point_the_message_is_then_resent_once">"จุด ข้อความจะถูกส่งอีกครั้งหนึ่งครั้ง สิ่งนี้ไม่สามารถยกเลิกได้"</string>

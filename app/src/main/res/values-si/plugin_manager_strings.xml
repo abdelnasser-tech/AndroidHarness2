@@ -17,7 +17,7 @@
     <string name="pm_empty_hint">වෙළඳපොළ පිරික්සන්න, නැතහොත් එක් කිරීම තුළ npx විධානයක්, GitHub සබැඳියක් හෝ Claude ප්ලගින විධානයක් අලවන්න.</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
-    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
+    <string name="pm_copy_update_diagnostics">යාවත්කාලීන රෝග විනිශ්චය පිටපත් කරන්න</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">%1$s අස්ථාපනය කරන්න</string>
     <string name="pm_next_run">වෙනස්කම් ඊළඟ Code ධාවනයට බලපායි. දැනට පවතින ධාවන ඒවායේ සුරැකි සැකසුම් තබාගනී.</string>

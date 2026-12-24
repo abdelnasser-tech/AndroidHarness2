@@ -30,7 +30,9 @@ import org.junit.Test
  * (c) settings toggles, (d) tool-schema pending-fold queue,
  * (e) restart reload from persisted snapshot, (f) image attach mid-run,
  * (g) steering injection, (h) subagent aside, (i) keepalive ping
- * construction, and (j) compaction fold then append (separate test:
+ * construction, (k) synthetic ask_user vanilla strings plus the
+ * continuation-marker tool result, (l) template-version bump across
+ * an app update, and (j) compaction fold then append (separate test:
  * the fold is the one intentional rewrite, after which stability
  * must hold again with pending schemas adopted).
  */
@@ -54,6 +56,7 @@ class PrefixStressTest {
         skills: List<String>,
         cavemanInstalled: Boolean,
         settingsHash: String,
+        templateVersion: String = "stress-1",
     ) = SystemKeyInputs(
         isChat = false,
         cavemanInstalled = cavemanInstalled, cavemanIntensity = "OFF",
@@ -64,7 +67,7 @@ class PrefixStressTest {
         searchDepth = "AUTO", imageFrequency = "DEFAULT",
         conversationHash = "conv", settingsHash = settingsHash,
         agentContextEnabled = true, worldBookSystemHash = worldBookHash,
-        bodiesHash = bodiesHash, templateVersion = "stress-1",
+        bodiesHash = bodiesHash, templateVersion = templateVersion,
     )
 
     private var pluginMarker = 0
@@ -80,9 +83,16 @@ class PrefixStressTest {
 
     private fun historyBytes(history: List<ChatMessage>): ByteArray =
         buildString {
-            history.filterNot { it.ephemeral }.forEach {
-                append(it.role.name).append('|').append(it.text).append('|')
-                    .append(it.images.joinToString(",") { img -> img.name }).append('\n')
+            history.filterNot { it.ephemeral }.forEach { msg ->
+                append(msg.role.name).append('|').append(msg.text).append('|')
+                    .append(msg.images.joinToString(",") { img -> img.name })
+                // Tool-call argument bytes are sent history too; a
+                // synthetic call changing shape rewrites from its
+                // anchor on, so they belong in the prefix assertion.
+                msg.toolCalls.forEach {
+                    append('|').append(it.name).append(':').append(it.argumentsJson)
+                }
+                append('\n')
             }
         }.toByteArray(Charsets.UTF_8)
 
@@ -103,6 +113,7 @@ class PrefixStressTest {
         var pluginOn = false
         var shellDescription = "Run a shell command."
         var settings = AppSettings()
+        var templateVersion = "stress-1"
         val history = mutableListOf(
             ChatMessage(Role.USER, "Fix the parser.", id = "m1"),
             ChatMessage(Role.ASSISTANT, "Reading it now.", id = "m2"),
@@ -118,6 +129,7 @@ class PrefixStressTest {
                 inputs(
                     worldBookHash, bodiesHash, skills, cavemanInstalled,
                     FrozenSystemCache.sha256(prefixSettings.hashInput()),
+                    templateVersion,
                 ),
             ) { builds++; "STRESS SYSTEM v$builds\nstable instructions" }
             val resolved = toolStore.resolve(
@@ -135,8 +147,8 @@ class PrefixStressTest {
 
         repeat(300) {
             step++
-            // First nine steps force each surface once; the rest fuzz.
-            when (if (step <= 9) step - 1 else random.nextInt(10)) {
+            // First twelve steps force each surface once; the rest fuzz.
+            when (if (step <= 12) step - 1 else random.nextInt(13)) {
                 0 -> { // (a) worldbook rename/edit + ephemeral pin rename
                     surfacesHit += 'a'
                     worldBookHash = "wb-$step"
@@ -244,6 +256,7 @@ class PrefixStressTest {
                             FrozenSystemCache.sha256(
                                 PrefixSettings.from(settings).hashInput(),
                             ),
+                            templateVersion,
                         ),
                     ) { builds++; "REBUILT - must not serve" }
                     val context = SubagentPrefixContext(
@@ -271,6 +284,65 @@ class PrefixStressTest {
                     assertEquals(history.filterNot { it.ephemeral }, ping.dropLast(1))
                     assertTrue(ping.last().ephemeral)
                 }
+                9 -> { // (k) synthetic ask_user: vanilla strings, marker appends
+                    surfacesHit += 'k'
+                    val parsed = BoundedChoiceGuard.parse(
+                        "Which scope should I take at step $step?\n" +
+                            "1. Apply the narrow fix only, regenerate, and re-apply. " +
+                            "Everything else stays untouched. Reversible: yes. (recommended)\n" +
+                            "2. Apply the narrow fix and also suspend the related packages " +
+                            "while locked so they unsuspend on unlock.\n" +
+                            "3. Leave everything unchanged.\n" +
+                            "Reply with a number, the option text, or your own answer.",
+                    )
+                    assertTrue("synthetic choice did not parse at step $step", parsed != null)
+                    val call = BoundedChoiceGuard.syntheticCall(parsed!!, "ask-user-$step")
+                    // History must teach vanilla strings, never rich
+                    // {label, description, recommended} objects.
+                    assertTrue(
+                        "synthetic call emitted rich objects at step $step",
+                        !call.argumentsJson.contains("\"label\"") &&
+                            !call.argumentsJson.contains("\"description\""),
+                    )
+                    assertTrue(call.argumentsJson.contains("Reversible: yes"))
+                    history += ChatMessage(
+                        Role.ASSISTANT, "", id = "ask-call-$step",
+                        toolCalls = listOf(call),
+                    )
+                    val result = if (step % 2 == 0) {
+                        QuestionAutoContinue.answeredToolResult("Leave everything unchanged.")
+                    } else {
+                        QuestionAutoContinue.toolResult("Leave everything unchanged.")
+                    }
+                    assertTrue(result.endsWith(QuestionAutoContinue.CONTINUATION_MARKER))
+                    history += ChatMessage(
+                        Role.TOOL, result, toolName = "ask_user", id = "ask-result-$step",
+                    )
+                }
+                10 -> { // (l) app update: template bump defers, bytes exact
+                    surfacesHit += 'l'
+                    templateVersion = "stress-${1 + step}"
+                }
+                11 -> { // candidate permutation/duplication never reorders
+                    surfacesHit += 'l'
+                    val normal = toolStore.resolve(
+                        session, chat = false,
+                        candidates = candidates(pluginOn, shellDescription),
+                        loaded = emptyList(), searchLoaded = emptyList(),
+                        deferEnabled = true,
+                    )
+                    val permuted = toolStore.resolve(
+                        session, chat = false,
+                        candidates = candidates(pluginOn, shellDescription)
+                            .reversed().let { it + it },
+                        loaded = emptyList(), searchLoaded = emptyList(),
+                        deferEnabled = true,
+                    )
+                    assertEquals(
+                        "candidate order mutated attached schemas at step $step",
+                        normal.attached, permuted.attached,
+                    )
+                }
                 else -> { // ordinary append: turn growth extends the tail
                     history += ChatMessage(
                         if (step % 2 == 0) Role.USER else Role.ASSISTANT,
@@ -286,7 +358,7 @@ class PrefixStressTest {
             )
             previous = current
         }
-        assertEquals("every surface must be exercised", "abcdefghi".toSet(), surfacesHit)
+        assertEquals("every surface must be exercised", "abcdefghikl".toSet(), surfacesHit)
         assertEquals("frozen system rebuilt mid-session", 1, builds)
     }
 

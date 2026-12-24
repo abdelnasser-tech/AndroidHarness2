@@ -360,6 +360,62 @@ class ContextHygieneTest {
     }
 
     @Test
+    fun `rejection eviction reaches exempt images only when asked`() {
+        // One newest photo message over the cap: proactive hygiene
+        // keeps every photo (frozen exemption) and the provider
+        // rejects; the rejection backstop must evict the oldest
+        // half of that same message or its retry is identical and
+        // the turn falls through to stripping every image.
+        val photos = (1..60).map { ImageData("image/png", "p$it") }
+        val refs = (1..60).map { ImageRef("p$it.png", "image/png") }
+        val history = listOf(ChatMessage(Role.USER, "describe these",
+            imageData = photos, images = refs))
+        val proactive = ContextHygiene.shrinkToolResults(history,
+            imagePressure = ContextHygiene.ImagePressure(hardMaxImages = 50))
+        assertEquals(60, proactive.single().imageData.size)
+        val backstop = ContextHygiene.shrinkToolResults(history,
+            imagePressure = ContextHygiene.ImagePressure(
+                hardMaxImages = 50, evictExemptImages = true)).single()
+        assertEquals(25, backstop.imageData.size)
+        // Newest survive; evicted refs are stamped, text untouched.
+        assertEquals(photos.takeLast(25), backstop.imageData)
+        assertEquals(35, backstop.images.count { it.evictedBase64Chars != null })
+        assertEquals("describe these", backstop.text)
+        // Idempotent: the same pressure on the shrunk copy is a no-op.
+        assertEquals(backstop, ContextHygiene.shrinkToolResults(
+            listOf(backstop),
+            imagePressure = ContextHygiene.ImagePressure(
+                hardMaxImages = 50, evictExemptImages = true)).single())
+    }
+
+    @Test
+    fun `rejection eviction keeps kept envelopes byte frozen`() {
+        // Fresh tool batch over the cap: evicted envelopes flip to
+        // omitted, kept envelopes stay byte-identical (envelope
+        // freeze), so the only rewritten bytes are the state
+        // changes themselves.
+        val calls = (1..60).map {
+            com.androidharness.app.core.ToolCallData("image-$it", "view_chat_image", "{}")
+        }
+        val history = listOf(ChatMessage(Role.ASSISTANT, toolCalls = calls)) +
+            calls.map {
+                ChatMessage(Role.TOOL,
+                    "{\"ok\":true,\"image_attached\":true,\"image_id\":\"${it.id}\"}",
+                    toolCallId = it.id, toolName = it.name,
+                    imageData = listOf(ImageData("image/png", it.id)),
+                    images = listOf(ImageRef("${it.id}.png", "image/png")))
+            }
+        val out = ContextHygiene.shrinkToolResults(history,
+            imagePressure = ContextHygiene.ImagePressure(
+                hardMaxImages = 50, evictExemptImages = true))
+        assertEquals(25, out.sumOf { it.imageData.size })
+        assertEquals(history.drop(36).map { it.text }, out.drop(36).map { it.text })
+        assertTrue(out.drop(1).take(35).all {
+            it.imageData.isEmpty() && it.text.contains("\"image_attached\":false")
+        })
+    }
+
+    @Test
     fun `hard byte cap and relief evict oldest deterministically`() {
         val history = (1..16).map { imgTool(it, base64Chars = 300_000) }
         // 4.8M chars against a 2M hard cap: batch to half,

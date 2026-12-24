@@ -43,6 +43,8 @@ data class CapabilitySnapshot(
     val appUid: Int? = null,
     /** Conversation recall (search_chats trio) offered in this session. */
     val chatRecallEnabled: Boolean = true,
+    /** Chat section: no plugin configuration is loaded, so plugins are never active here. */
+    val chatSection: Boolean = false,
     val appVersion: String? = null,
     val linuxPackageCount: Int? = null,
     val linuxPrefix: String? = null,
@@ -144,10 +146,14 @@ data class CapabilitySnapshot(
             }
         }
         append("- Plugins: ").append(if (plugins.isEmpty()) "none installed" else plugins.joinToString(". ")).append(". ")
-            .append("Enabled plugin skills, tools, and MCP servers are used automatically when relevant, without the user naming them: ")
-            .append("scan the skill catalog and deferred tool index each task, load a matching skill with skill_view, load a deferred plugin or MCP tool with tool_search at history end, then call it. ")
-            .append("Disabled, pending-approval, or failed plugins are not used; their state and reason are named above or in app_plugins. ")
-            .append("Approval is only for installing, updating, managing, or building plugin tools, never for using an already enabled one.\n")
+        if (chatSection) {
+            append("Plugins apply in Code chats only; none is active in this Chat, so do not use plugin skills, tools, or MCP servers here.\n")
+        } else {
+            append("Enabled plugin skills, tools, and MCP servers are used automatically when relevant, without the user naming them: ")
+                .append("scan the skill catalog and deferred tool index each task, load a matching skill with skill_view, load a deferred plugin or MCP tool with tool_search at history end, then call it. ")
+                .append("Disabled, pending-approval, or failed plugins are not used; their state and reason are named above or in app_plugins. ")
+                .append("Approval is only for installing, updating, managing, or building plugin tools, never for using an already enabled one.\n")
+        }
         append("- JADX APK analysis: ").append(when {
             jadxVersion == null -> "not installed"
             !jadxEnabled -> "installed $jadxVersion but the Enable APK Analysis toggle is off"

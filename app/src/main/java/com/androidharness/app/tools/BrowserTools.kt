@@ -282,7 +282,7 @@ class BrowserReadTool(
         val includeImages = args["images"]?.jsonPrimitive?.booleanOrNull == true
         val screenshot = args["screenshot"]?.jsonPrimitive?.contentOrNull ?: "none"
         if (screenshot !in setOf("none", "viewport", "full_page")) return ToolResult(false, "Use screenshot=none, viewport, or full_page.")
-        if (readBudget != null && !readBudget.canRead(url)) return ToolResult(true, readLimitText(), research = readBudget.receipt())
+        if (readBudget != null && !readBudget.canRead(url)) return ToolResult(true, readBudget.readLimitText(), research = readBudget.receipt())
         return try {
             renderedReads.withLock {
             ResearchHttp.page(url) { ResearchHttp.policy.access(requireNotNull(url.toHttpUrlOrNull()), "rendered-browser") {
@@ -321,7 +321,7 @@ class BrowserReadTool(
                 }
                 return@access ToolResult(false, problem)
             }
-            if (readBudget != null && !readBudget.claimRead(url)) return@access ToolResult(true, readLimitText(), research = readBudget.receipt())
+            if (readBudget != null && !readBudget.claimRead(url)) return@access ToolResult(true, readBudget.readLimitText(), research = readBudget.receipt())
             val images = if (includeImages) scanImages(state) else emptyList()
             WebResultCache.putPage(url, text, "browser_read")
             if (includeImages) WebResultCache.putPageImages(url, images)
@@ -381,11 +381,6 @@ class BrowserReadTool(
         }.getOrDefault(emptyList()).distinctBy { it.imageUrl }.take(8)
     }
 
-    private fun readLimitText(): String {
-        val budget = readBudget ?: return ""
-        return "[Page read limit reached: ${budget.pagesRead}/${budget.maxReads} pages this turn. " +
-            "Answer from the pages already read.]"
-    }
 
     private fun readSourceNote(): String? {
         val budget = readBudget ?: return null

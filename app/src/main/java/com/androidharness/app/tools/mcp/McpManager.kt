@@ -1,6 +1,7 @@
 package com.androidharness.app.tools.mcp
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import com.androidharness.app.data.KeyStoreManager
 import com.androidharness.app.data.env.EnvState
@@ -1091,6 +1092,24 @@ class McpManager(
                     "get credentials from their env config.",
             ))
         runCatching {
+            // Hijack pre-flight: the custom redirect scheme is unverified,
+            // so any app can claim it and take the code+state redirect
+            // (PKCE stops exchange, not disclosure/denial). If another
+            // package resolves the exact redirect intent, refuse before
+            // discovery/registration mints anything into the contested
+            // flow, and name the claimant. Package visibility for this
+            // query is declared in the manifest <queries> element; a
+            // failed query must not block sign-in on its own.
+            val redirectIntent = Intent(Intent.ACTION_VIEW, Uri.parse(McpOAuth.REDIRECT_URI))
+                .addCategory(Intent.CATEGORY_DEFAULT)
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+            val handlers = runCatching {
+                context.packageManager.queryIntentActivities(redirectIntent, 0)
+                    .map { it.activityInfo.packageName }
+            }.getOrDefault(emptyList())
+            McpOAuth.redirectHijackRefusal(
+                McpOAuth.competingRedirectHandlers(handlers, context.packageName),
+            )?.let { throw McpOAuthException(it) }
             val challenge = authChallenges[name]
             val ctx = McpOAuth.discover(httpClient, challenge, url)
                 ?: throw McpOAuthException(

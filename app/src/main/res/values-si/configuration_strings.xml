@@ -6,9 +6,9 @@
     <string name="config_global">පොදු</string>
     <string name="config_project_title">ව්‍යාපෘති වින්‍යාසය</string>
     <string name="config_global_title">පොදු පෙරනිමි</string>
-    <string name="config_project_hint">මෙම Code වැඩ අවකාශයට උපදෙස්, කුසලතා සහ මෙවලම් බෙදාගන්න.</string>
-    <string name="config_global_hint">Code වැඩ අවකාශවල පෙරනිමි අගයන්. ව්‍යාපෘති ගොනුවලින් ඒවා වෙනස් කළ හැක.</string>
-    <string name="config_no_workspace">ඉදිරියට යාමට වැඩ අවකාශයක් තෝරන්න.</string>
+    <string name="config_project_hint">මෙම Code වැඩබිමට උපදෙස්, කුසලතා සහ මෙවලම් බෙදාගන්න.</string>
+    <string name="config_global_hint">Code වැඩබිම්වල පෙරනිමි අගයන්. ව්‍යාපෘති ගොනුවලින් ඒවා වෙනස් කළ හැක.</string>
+    <string name="config_no_workspace">ඉදිරියට යාමට වැඩබිමක් තෝරන්න.</string>
     <string name="config_not_created">තවම ගොනුවක් නැත. පවතින ව්‍යාපෘති උපදෙස් සහ සැකසුම් දිගටම ක්‍රියා කරයි.</string>
     <string name="config_file_ready">සෑම ධාවනයක් ආරම්භයේදී කියවයි. වෙනස්කම් ඊළඟ ධාවනයට අදාළ වේ.</string>
     <string name="config_create">ගොනුවක් සාදන්න</string>

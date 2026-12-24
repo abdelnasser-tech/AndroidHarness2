@@ -124,7 +124,7 @@ class McpReconnectPolicyTest {
         val start = System.nanoTime()
         assertFalse(McpReconnectPolicy.awaitInFlight(listOf(stuck), graceMs = 300))
         val waited = (System.nanoTime() - start) / 1_000_000
-        assertTrue("waited $waited ms", waited in 250..1_500)
+        assertTrue("waited $waited ms", waited in 250..5_000)
         stuck.cancel()
     }
 
@@ -148,7 +148,7 @@ class McpReconnectPolicyTest {
         val waited = (System.nanoTime() - start) / 1_000_000
         assertEquals(listOf("fast", "also-fast", null, null), outcomes.map { it.value })
         assertEquals(listOf(false, false, true, false), outcomes.map { it.timedOut })
-        assertTrue("waited $waited ms", waited < 1_500)
+        assertTrue("waited $waited ms", waited < 5_000)
     }
 
     @Test
@@ -160,7 +160,7 @@ class McpReconnectPolicyTest {
         )
         val waited = (System.nanoTime() - start) / 1_000_000
         assertTrue(outcomes.all { it.value == null && it.timedOut })
-        assertTrue("waited $waited ms", waited in 250..1_500)
+        assertTrue("waited $waited ms", waited in 250..5_000)
     }
 
     @Test

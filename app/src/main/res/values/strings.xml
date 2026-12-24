@@ -1265,9 +1265,9 @@
     <string name="auto_compact_invalid">Enter a ratio from 0.1 to 0.95, or a percent like 75%.</string>
     <string name="summary_settings_title">Summary Settings</string>
     <string name="summary_settings_enable">Enable Conversation Summary</string>
-    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of that limit. Per-chat /autocompact sets the ratio.</string>
+    <string name="summary_settings_enable_desc">Chat and Code. Compacts at the summary ratio, or by message count once context use reaches 90 percent of the effective limit. On large flat-priced windows with cheap cache reads (like Ember 1.1 at 1M), a ratio of 0.75 or higher defers the fold to 0.90 to save money; a lower ratio is never raised. Per-chat /autocompact sets the ratio.</string>
     <string name="summary_settings_token_threshold">Summary Ratio</string>
-    <string name="summary_settings_token_threshold_desc">Share of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved.</string>
+    <string name="summary_settings_token_threshold_desc">Share of the available context that triggers a summary (0.1 to 0.95, default 0.75). Reply headroom is reserved. At 0.75 or higher on a large cheap-cache window the fold defers to 0.90.</string>
     <string name="summary_settings_token_threshold_value">%1$.2f</string>
     <string name="summary_settings_by_message_count">Trigger summary by message count</string>
     <string name="summary_settings_by_message_count_desc">Also trigger summary by messages since the last compaction summary, but only once context use reaches 90 percent of the summary ratio limit. Compacting at low token use destroys the prompt cache and costs more than it saves, so the message count alone never triggers it.</string>
@@ -1533,7 +1533,7 @@
     <string name="restore_everything_merge">Merge</string>
     <string name="restore_everything_replace">Replace</string>
     <string name="cache_keepalive_title">Meta cache keepalive</string>
-    <string name="cache_keepalive_on">On: after large Ember 1.1 chats go idle, replay exact cached prefixes for up to 3 largest eligible chats, first ping at 25 idle minutes then every 30 minutes after a full hit (a longer selected interval is kept). Eviction and routing are probabilistic, so this improves odds and does not guarantee a hit. Ember only, caps apply.</string>
+    <string name="cache_keepalive_on">On: after large Ember 1.1 chats go idle, replay exact cached prefixes for up to 3 largest eligible chats, first ping at 25 idle minutes then every 30 minutes after a full hit (a longer selected interval is kept). Requires Meta 24h cache retention above to be on; with retention off, no pings are sent. Eviction and routing are probabilistic, so this improves odds and does not guarantee a hit. Ember only, caps apply.</string>
     <string name="cache_keepalive_off">Off: no background cache pings are sent. Idle Meta cache may evict and bill the next turn uncached.</string>
     <string name="cache_keepalive_interval">Idle interval</string>
     <string name="cache_keepalive_max_pings">Maximum pings per idle period</string>

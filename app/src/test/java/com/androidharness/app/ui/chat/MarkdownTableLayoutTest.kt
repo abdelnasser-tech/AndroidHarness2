@@ -1,5 +1,7 @@
 package com.androidharness.app.ui.chat
 
+import com.androidharness.app.core.splitMarkdownTableRow
+
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -33,11 +35,11 @@ class MarkdownTableLayoutTest {
 
     @Test
     fun `escaped pipes cannot shift later columns`() {
-        assertEquals(listOf("Pattern", "Meaning"), splitTableRow("| Pattern | Meaning |"))
-        assertEquals(listOf("a|b", "either"), splitTableRow("| a\\|b | either |"))
-        assertEquals(listOf("`a|b`", "either"), splitTableRow("| `a\\|b` | either |"))
-        assertEquals(listOf("one", "", "three"), splitTableRow("one | | three"))
-        assertEquals(listOf("one", "two|"), splitTableRow("one | two\\|"))
+        assertEquals(listOf("Pattern", "Meaning"), splitMarkdownTableRow("| Pattern | Meaning |"))
+        assertEquals(listOf("a|b", "either"), splitMarkdownTableRow("| a\\|b | either |"))
+        assertEquals(listOf("`a|b`", "either"), splitMarkdownTableRow("| `a\\|b` | either |"))
+        assertEquals(listOf("one", "", "three"), splitMarkdownTableRow("one | | three"))
+        assertEquals(listOf("one", "two|"), splitMarkdownTableRow("one | two\\|"))
     }
 
     @Test

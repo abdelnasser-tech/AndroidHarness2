@@ -17,7 +17,7 @@
     <string name="pm_empty_hint">"เรียกดูตลาดหรือวางคำสั่ง npx, ลิงก์ GitHub หรือคำสั่งปลั๊กอิน Claude ใน Add"</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
-    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
+    <string name="pm_copy_update_diagnostics">คัดลอกข้อมูลวินิจฉัยการอัปเดต</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">"ถอนการติดตั้ง %1$s"</string>
     <string name="pm_next_run">"การเปลี่ยนแปลงมีผลกับการรัน Code ครั้งถัดไป การรันที่มีอยู่จะคงการกำหนดค่าที่บันทึกไว้ไว้"</string>

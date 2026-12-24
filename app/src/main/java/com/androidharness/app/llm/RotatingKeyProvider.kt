@@ -120,8 +120,7 @@ class RotatingKeyProvider(
             try {
                 delegate.streamChat(config, key.value, systemPrompt, messages, tools, attemptOptions)
                     .takeWhile { event ->
-                        fun flatten(value: StreamEvent): List<StreamEvent> = if (value is StreamEvent.Batch) value.events.flatMap(::flatten) else listOf(value)
-                        val batch = if (event is StreamEvent.Batch) flatten(event) else listOf(event)
+                        val batch = event.flattened()
                         val failedAt = batch.indexOfFirst { it is StreamEvent.Failure }
                         if (failedAt >= 0) {
                             val before = batch.take(failedAt)

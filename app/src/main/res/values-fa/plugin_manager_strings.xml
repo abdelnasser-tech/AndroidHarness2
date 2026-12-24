@@ -17,7 +17,7 @@
     <string name="pm_empty_hint">بازار را ببینید، یا در افزودن، یک فرمان npx، پیوند GitHub یا فرمان افزونهٔ Claude بچسبانید.</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
-    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
+    <string name="pm_copy_update_diagnostics">کپی‌کردن عیب‌یابی به‌روزرسانی</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">حذف %1$s</string>
     <string name="pm_next_run">تغییرات در اجرای بعدی Code اعمال می‌شوند. اجراهای جاری پیکربندی ذخیره‌شدهٔ خود را حفظ می‌کنند.</string>

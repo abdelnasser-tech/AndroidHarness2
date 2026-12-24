@@ -34,7 +34,7 @@
     <string name="sk_saved">"已儲存 %1$s"</string>
     <string name="sk_fix_frontmatter">"修正 frontmatter"</string>
     <string name="sk_chars">"%1$d / %2$d 個字元"</string>
-    <string name="sk_delete_hint">Your and workspace skills move to a timestamped .trash backup in their own layer. Bundled and plugin skills cannot be deleted here.</string>
+    <string name="sk_delete_hint">你的技能與工作區技能會移至各自層級中帶時間戳記的 .trash 備份。內建與外掛技能無法在此刪除。</string>
     <string name="sk_discard_title">"放棄變更？"</string>
     <string name="sk_discard">"放棄"</string>
     <string name="sk_keep_editing">"繼續編輯"</string>
@@ -54,21 +54,21 @@
         <item quantity="other">"刪除 %1$d 個技能？"</item>
     </plurals>
     <string name="sk_new_group">新增群組</string>
-    <string name="sk_groups_hint">Group your and workspace skills into folders. Grouping never changes a skill name or how it loads.</string>
+    <string name="sk_groups_hint">將你的技能與工作區技能分組到資料夾中。分組絕不會變更技能名稱或其載入方式。</string>
     <string name="sk_ungrouped">未分組</string>
-    <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
+    <string name="sk_group_empty">此群組尚無技能。選取技能後點按移動。</string>
     <string name="sk_rename_group">重新命名群組</string>
     <string name="sk_delete_group">刪除群組</string>
     <string name="sk_delete_group_title">刪除群組 %1$s？</string>
-    <string name="sk_delete_group_hint">The group folder is removed. Its skills move to Ungrouped and are never deleted.</string>
+    <string name="sk_delete_group_hint">群組資料夾會被移除，其技能會移至未分組，絕不會被刪除。</string>
     <string name="sk_group_name">群組名稱</string>
-    <string name="sk_group_name_hint">Letters, numbers, spaces, - or _. Use / for a subgroup, such as medical/usmle.</string>
+    <string name="sk_group_name_hint">字母、數字、空格、- 或 _。使用 / 建立子群組，例如 medical/usmle。</string>
     <string name="sk_group_created">已建立群組 %1$s</string>
     <string name="sk_group_renamed">群組已重新命名為 %1$s</string>
-    <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
+    <string name="sk_group_failed">群組變更失敗，未移動任何項目。</string>
     <string name="sk_move">移動</string>
-    <string name="sk_move_hint">Your and workspace skills move inside their own layer. The whole skill folder moves, including its files.</string>
-    <string name="sk_move_readonly">Bundled and plugin skills cannot be moved or deleted here. Disable a bundled skill or edit a copy instead.</string>
+    <string name="sk_move_hint">你的技能與工作區技能會在各自層級內移動。整個技能資料夾都會移動，包括其檔案。</string>
+    <string name="sk_move_readonly">內建與外掛技能無法在此移動或刪除。請改為停用內建技能或編輯副本。</string>
     <string name="sk_group_actions">群組操作</string>
     <string name="sk_expand_group">展開群組</string>
     <string name="sk_collapse_group">摺疊群組</string>
@@ -87,7 +87,7 @@
     <plurals name="sk_duplicate_detail">
         <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
     </plurals>
-    <string name="sk_bundled_readonly">Bundled skills cannot be deleted or moved. Disable it or edit a copy instead.</string>
-    <string name="sk_delete_result">Deleted %1$d skills. Backup saved in .trash.</string>
-    <string name="sk_delete_refused">Could not delete: %1$s. Bundled and plugin skills stay installed.</string>
+    <string name="sk_bundled_readonly">內建技能無法刪除或移動。請改為停用或編輯副本。</string>
+    <string name="sk_delete_result">已刪除 %1$d 個技能。備份已儲存至 .trash。</string>
+    <string name="sk_delete_refused">無法刪除：%1$s。內建與外掛技能仍保持安裝。</string>
 </resources>

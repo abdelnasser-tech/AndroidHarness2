@@ -7,7 +7,7 @@
     <string name="ui_thinking_estimated_tokens">"~%1$d token (tinatantya)"</string>
     <string name="ui_collapse">"I-collapse"</string>
     <string name="ui_expand">"Palawakin"</string>
-    <string name="ui_chat_workspace">"Chat workspace"</string>
+    <string name="ui_chat_workspace">"Workspace ng chat"</string>
     <string name="ui_workspace">"Workspace"</string>
     <string name="ui_assigned_to_this_chat">"Nakatalaga sa chat na ito"</string>
     <string name="ui_default_for_new_chats">"Default para sa mga bagong chat"</string>
@@ -100,7 +100,7 @@
     <string name="ui_donate">"Mag-donate"</string>
     <string name="ui_help_us_keep_building">"Tulungan kaming magpatuloy sa pagbuo"</string>
     <string name="ui_open_navigation">"Buksan ang nabigasyon"</string>
-    <string name="ui_forked_session">"Forked session"</string>
+    <string name="ui_forked_session">"Na-fork na session"</string>
     <string name="ui_workspace_files">"Mga file ng workspace"</string>
     <string name="ui_more_options">"Higit pang mga pagpipilian"</string>
     <string name="ui_search_depth">"Ang lalim ng paghahanap"</string>
@@ -148,7 +148,7 @@
     <string name="ui_switch_model_174">"Lumipat ng modelo…"</string>
     <string name="ui_quick_open">"Mabilis na Buksan"</string>
     <string name="ui_search_project">"Paghahanap ng proyekto"</string>
-    <string name="ui_command_palette">"Command palette"</string>
+    <string name="ui_command_palette">"Palette ng command"</string>
     <string name="ui_all_models">"Lahat ng mga modelo"</string>
     <string name="ui_recent">"Kamakailan"</string>
     <string name="ui_favourites">"Mga paborito"</string>
@@ -219,7 +219,7 @@
     <string name="ui_scanning_workspace_live_ports">"Ini-scan ang workspace at mga live port…"</string>
     <string name="ui_select_a_source_to_inspect">"Pumili ng source na susuriin"</string>
     <string name="ui_workspace_files_260">"Mga Workspace File"</string>
-    <string name="ui_workspace_root">"workspace root"</string>
+    <string name="ui_workspace_root">"root ng workspace"</string>
     <string name="ui_links_in_chat">"Mga link sa Chat"</string>
     <string name="ui_local_server">"Lokal na server"</string>
     <string name="ui_web_url">"Web URL"</string>
@@ -237,7 +237,7 @@
     <string name="ui_send_to_agent">"Ipadala sa ahente"</string>
     <string name="ui_all_sources">"Lahat ng Pinagmumulan"</string>
     <string name="ui_history_back">"Bumalik ang Kasaysayan"</string>
-    <string name="ui_history_forward">"History Forward"</string>
+    <string name="ui_history_forward">"Pasulong sa history"</string>
     <string name="ui_reload">"I-reload"</string>
     <string name="ui_console">"Console"</string>
     <string name="ui_more_browser_actions">"Higit pang mga pagkilos sa browser"</string>
@@ -246,7 +246,7 @@
     <string name="ui_devtools">"DevTools"</string>
     <string name="ui_open_in_external_browser">"Buksan sa panlabas na browser"</string>
     <string name="ui_exit_fullscreen">"Lumabas sa fullscreen"</string>
-    <string name="ui_fullscreen">"Fullscreen"</string>
+    <string name="ui_fullscreen">"Buong screen"</string>
     <string name="ui_tap_the_element_you_want_to_change">"I-tap ang elementong gusto mong baguhin"</string>
     <string name="ui_waiting">"Naghihintay"</string>
     <string name="ui_agent_is_controlling_the_browser">"Kinokontrol ng ahente ang browser"</string>
@@ -282,7 +282,7 @@
     <string name="ui_release_to_cancel">"Palayain para kanselahin"</string>
     <string name="ui_voice_gesture_hint">"I-slide pakaliwa para kanselahin · I-slide pataas para i-lock"</string>
     <string name="ui_voice_finish_hint">"I-tap ang stop para i-transcribe ang iyong recording"</string>
-    <string name="ui_hands_free">"Hands free"</string>
+    <string name="ui_hands_free">"Walang kamay"</string>
     <string name="ui_recording_release_to_send_slide_left_to">"Pagre-record. I-release para mag-transcribe, i-slide pakaliwa para kanselahin, i-slide pataas para i-lock"</string>
     <string name="ui_tap_to_lock_recording_hold_to_record">"I-tap para i-lock ang pag-record, pindutin nang matagal para mag-record ng voice message"</string>
     <string name="ui_message_actions">"Mga aksyon ng mensahe"</string>
@@ -380,7 +380,7 @@
     <string name="ui_leave_blank_to_inherit_this_model_provider">"Iwanang blangko upang makuha ang default na pagmamapa ng modelo/provider na ito. Maglagay ng CEL expression para i-override ito. Ang JSON object na ibinalik nito ay pinagsama sa papalabas na request body."</string>
     <string name="ui_reasoninglevel_is_lowercase_for_example_disabled_low">"Ang reasoningLevel ay lowercase (halimbawa: disabled, low, high, max, xhigh). Pinagsasama ang mga nested object; null ay nag-aalis ng isang field."</string>
     <string name="ui_cel_expression_optional">"CEL expression (opsyonal)"</string>
-    <string name="ui_native_on_off_control">"Native on/off control"</string>
+    <string name="ui_native_on_off_control">"Native na on/off control"</string>
     <string name="ui_no_inherited_mapping_enter_a_cel_expression">"Walang minanang pagmamapa. Maglagay ng CEL expression."</string>
     <string name="ui_uses_native_on_off_control_on_this">"Gumagamit ng native on/off control sa device na ito."</string>
     <string name="ui_using_custom_cel_mapping">"Gamit ang custom na CEL mapping"</string>
@@ -505,7 +505,7 @@
     <string name="ui_fork_conversation_from_here">"Pag-uusap mula rito"</string>
     <string name="ui_forking_branches_this_chat_into_a_new">"Isinasanga ang chat na ito sa isang bagong session simula sa prompt at tugon na ito. "</string>
     <string name="ui_the_active_agent_still_retains_all_background">"Pinapanatili pa rin ng aktibong ahente ang lahat ng konteksto sa background at mga detalye ng proyekto upang malinis mong mapababa ang isang bagong direksyon."</string>
-    <string name="ui_fork_chat">"Fork chat"</string>
+    <string name="ui_fork_chat">"I-fork ang chat"</string>
     <string name="ui_voice_speech_input">"Input ng boses at pagsasalita"</string>
     <string name="ui_you_can_transcribe_speech_with_groq_whisper">"Maaari kang mag-transcribe ng pananalita gamit ang Groq Whisper (ultra mabilis at tumpak na cloud transcription na may hold/swipe gestures) o gamitin ang inbuilt speech recognise ng Android.\n\n"</string>
     <string name="ui_configure_groq_whisper_in_settings_with_your">"I-configure ang Groq Whisper sa Mga Setting gamit ang iyong libreng Groq API key, o simulan kaagad ang paggamit ng inbuilt na speech."</string>
@@ -517,13 +517,13 @@
     <string name="ui_use_default_models">"Gamitin ang default · mga modelong %1$s"</string>
     <string name="ui_use_default_no_chain">"Gamitin ang default · Walang chain"</string>
     <string name="ui_your_message">"Ang iyong mensahe"</string>
-    <string name="ui_assistant_message">"Assistant message"</string>
+    <string name="ui_assistant_message">"Mensahe ng assistant"</string>
     <string name="ui_copy">"Kopyahin"</string>
     <string name="ui_edit_message">"I-edit ang mensahe"</string>
     <string name="ui_retry_this_message">"Subukang muli ang mensaheng ito?"</string>
     <string name="ui_edit_this_message">"I-edit ang mensaheng ito?"</string>
-    <string name="ui_delete_this_message">"Delete this message?"</string>
-    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
+    <string name="ui_delete_this_message">"Burahin ang mensaheng ito?"</string>
+    <string name="ui_delete_message_body">"Buburahin ang mensaheng ito at lahat ng kasunod nito. Hindi binabawi ang mga pagbabago sa file. Nananatiling mainit ang naka-cache na prefix bago ang mensaheng ito, kaya hindi muling nagbabayad ang susunod na request para sa naunang kasaysayan. Hindi ito maaaring bawiin."</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"Lahat pagkatapos ng mensaheng ito ay tatanggalin, at anumang mga pagbabago sa file ay gagawin "</string>
     <string name="ui_after_it_will_be_undone_files_are">"pagkatapos na ito ay bawiin: ang mga file ay naibalik sa kung paano sila noon "</string>
     <string name="ui_point_the_message_is_then_resent_once">"punto. Ang mensahe ay muling ipinadala nang isang beses. Hindi na ito maaaring bawiin."</string>
@@ -600,7 +600,7 @@
     <string name="ui_empty_diff">"(walang laman na pagkakaiba)"</string>
     <string name="ui_diff_truncated_for_display_performance">"Naputol ang diff para sa performance ng display"</string>
     <string name="ui_copy_diff">"Kopyahin ang Diff"</string>
-    <string name="ui_collapse_hunk">"Collapse hunk"</string>
+    <string name="ui_collapse_hunk">"I-collapse ang hunk"</string>
     <string name="ui_expand_hunk">"Palawakin ang hunk"</string>
     <string name="ui_choose_a_directory">"Pumili ng isang direktoryo"</string>
     <string name="ui_connection_settings">"Mga setting ng koneksyon"</string>
@@ -649,7 +649,7 @@
     <string name="ui_you_marked_this_custom_model_as_a">"Minarkahan mo ang custom na modelong ito bilang isang modelo ng pangangatwiran. Hindi kinumpirma ng provider nito ang setting na ito."</string>
     <string name="ui_this_model_family_may_support_reasoning_but">"Maaaring suportahan ng modelong pamilya na ito ang pangangatwiran, ngunit hindi ito nakumpirma ng koneksyon na ito. Ang mga kontrol sa pag-iisip at nakikitang pag-iisip ay nakasalalay sa provider."</string>
     <string name="ui_refreshing_models">"Nagre-refresh ng mga modelo"</string>
-    <string name="ui_workspace_root_732">"Workspace root"</string>
+    <string name="ui_workspace_root_732">"Root ng workspace"</string>
     <string name="ui_no_subfolders_here">"Walang mga subfolder dito."</string>
     <string name="ui_could_not_list">"Hindi mailista ang %1$s"</string>
     <string name="ui_refresh_files">"I-refresh ang mga file"</string>
@@ -732,7 +732,7 @@
     <string name="ui_saved">"Nai-save"</string>
     <string name="ui_save_failed">"Nabigo ang pag-save: %1$s"</string>
     <string name="ui_redo">"Gawin muli"</string>
-    <string name="ui_code_outline">"Code outline"</string>
+    <string name="ui_code_outline">"Outline ng code"</string>
     <string name="ui_done_editing">"Tapos na mag-edit"</string>
     <string name="ui_format_document">"I-format ang Dokumento"</string>
     <string name="ui_go_to_definition">"Pumunta sa Definition"</string>
@@ -894,7 +894,7 @@
     <string name="ui_github_sign_in_credentials_stored_securely_on">"GitHub sign-in · mga kredensyal na secure na nakaimbak sa device na ito"</string>
     <string name="ui_personal_access_token_credentials_stored_securely_on">"Personal na access token · mga kredensyal na secure na nakaimbak sa device na ito"</string>
     <string name="ui_sign_in_to_import_private_repositories_and">"Mag-sign in para mag-import ng mga pribadong repository at i-publish ang iyong gawa."</string>
-    <string name="ui_github_sign_in_code">"GitHub sign-in code"</string>
+    <string name="ui_github_sign_in_code">"Code sa pag-sign in sa GitHub"</string>
     <string name="ui_sign_in_with_github">"Mag-sign in gamit ang GitHub"</string>
     <string name="ui_sign_in_with_another_account">"Mag-sign in gamit ang isa pang account"</string>
     <string name="ui_current_workspace_1002">"Kasalukuyang workspace: %1$s"</string>
@@ -1081,7 +1081,7 @@
     <string name="ui_inbuilt_android_recognizer">"Inbuilt na Android na kinikilala"</string>
     <string name="ui_groq_whisper_key_saved">"Groq Whisper (%1$s) · na-save ang key"</string>
     <string name="ui_groq_whisper_no_key_yet">"Groq Whisper · wala pang susi"</string>
-    <string name="ui_inbuilt">"Inbuilt"</string>
+    <string name="ui_inbuilt">"Built-in"</string>
     <string name="ui_uses_the_on_device_or_system_speech">"Ginagamit ang on-device o system speech recognizer nang hindi nagpapadala ng audio sa mga external na API."</string>
     <string name="ui_get_a_free_api_key_at_console">"Kumuha ng libreng API key sa console.groq.com/keys. Sinusuri ang susi gamit ang "</string>
     <string name="ui_groq_before_it_is_saved_and_it">"Groq bago ito i-save, at nabubuhay lang ito sa naka-encrypt na storage ng app."</string>
@@ -1323,7 +1323,7 @@
     <string name="ui_project_unavailable">"Hindi available ang proyekto"</string>
     <string name="ui_tasks">"Mga gawain"</string>
     <string name="ui_history">"Kasaysayan"</string>
-    <string name="ui_github_push_preset">"GitHub push preset"</string>
+    <string name="ui_github_push_preset">"Preset ng GitHub push"</string>
     <string name="ui_no_workspace_selected">"Walang napiling workspace"</string>
     <string name="ui_choose_a_workspace_to_create_automations">"Pumili ng workspace para gumawa ng mga automation"</string>
     <string name="ui_automations_run_inside_this_workspace">"Ang mga automation ay tumatakbo sa loob ng workspace na ito"</string>
@@ -1585,10 +1585,10 @@
     <string name="ui_toggle_sidebar">"I-toggle ang sidebar"</string>
     <string name="ui_workspace_unavailable">"Hindi available ang workspace"</string>
     <string name="ui_could_not_open_chat_choose_an_available">"Hindi mabuksan ang chat. Pumili ng available na workspace at subukang muli."</string>
-    <string name="ui_access_mode">"Access mode: %1$s"</string>
+    <string name="ui_access_mode">"Mode ng access: %1$s"</string>
     <string name="ui_scheduled_tasks">"Mga naka-iskedyul na gawain"</string>
     <string name="ui_project_and_chat_sidebar">"Project at chat sidebar"</string>
-    <string name="ui_androidharness_icon">"AndroidHarness icon"</string>
+    <string name="ui_androidharness_icon">"Icon ng AndroidHarness"</string>
     <string name="ui_collapse_sidebar">"I-collapse ang sidebar"</string>
     <string name="ui_search_chats_and_messages">"Maghanap ng mga chat at mensahe"</string>
     <string name="ui_search_chats">"Maghanap ng mga chat"</string>

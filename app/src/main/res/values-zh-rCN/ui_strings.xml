@@ -515,13 +515,13 @@
     <string name="ui_use_default_models">"使用默认值 · %1$s 个模型"</string>
     <string name="ui_use_default_no_chain">"使用默认值 · 无备用链"</string>
     <string name="ui_your_message">"你的消息"</string>
-    <string name="ui_assistant_message">"Assistant message"</string>
+    <string name="ui_assistant_message">"助手消息"</string>
     <string name="ui_copy">"复制"</string>
     <string name="ui_edit_message">"编辑消息"</string>
     <string name="ui_retry_this_message">"重试此消息？"</string>
     <string name="ui_edit_this_message">"编辑此消息？"</string>
-    <string name="ui_delete_this_message">"Delete this message?"</string>
-    <string name="ui_delete_message_body">"This message and everything after it will be deleted. File changes are not undone. The cached prefix before this message stays warm, so the next request does not re-pay for earlier history. This cannot be undone."</string>
+    <string name="ui_delete_this_message">"删除此消息？"</string>
+    <string name="ui_delete_message_body">"此消息及其之后的所有内容都将被删除。文件更改不会被撤销。此消息之前的缓存前缀保持温暖，因此下一个请求不会为先前历史再次付费。此操作无法撤销。"</string>
     <string name="ui_everything_after_this_message_will_be_deleted">"此消息之后的所有内容将被删除，其后的文件更改也会撤销："</string>
     <string name="ui_after_it_will_be_undone_files_are">"文件将恢复到当时的状态。"</string>
     <string name="ui_point_the_message_is_then_resent_once">"随后该消息会重新发送一次。此操作无法撤销。"</string>

@@ -17,7 +17,7 @@
     <string name="pm_empty_hint">マーケットプレイスを探すか、追加タブに npx コマンド、GitHub リンク、Claude プラグインのコマンドを貼り付けてください。</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
-    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
+    <string name="pm_copy_update_diagnostics">更新診断をコピー</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">%1$s をアンインストール</string>
     <string name="pm_next_run">変更は次回の Code 実行から適用されます。実行中の処理は開始時の構成を保持します。</string>

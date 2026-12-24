@@ -119,9 +119,13 @@ class GitHubAuthTest {
         val connection = auth { entered.complete(Unit); release.await() }
         connection.startSignIn()
         withTimeout(5000) { entered.await() }
+        // Capture the sign-in job before disconnect nulls it, then join it
+        // instead of a fixed sleep: under load 30ms could pass before the
+        // late token landed, making the assertions below vacuous.
+        val joined = async(Dispatchers.Unconfined) { connection.awaitSignIn() }
         connection.disconnect()
         release.complete(Unit)
-        delay(30)
+        withTimeout(5000) { joined.await() }
         assertNull(saved)
         assertNull(connection.state.value.login)
         assertNull(connection.state.value.code)

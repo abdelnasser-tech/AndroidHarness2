@@ -74,6 +74,9 @@ object CachePrefixLogger {
     @Volatile private var processStartedAt: Long = System.currentTimeMillis()
     @Volatile private var currentVersionCode: Int = 0
 
+    /** Running build's versionCode; 0 before init or when unreadable. */
+    internal fun currentAppVersionCode(): Int = currentVersionCode
+
     /** Per-session snapshot files kept on disk, newest first. */
     internal const val MAX_PERSISTED_SESSIONS = 256
 

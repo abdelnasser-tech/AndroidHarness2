@@ -14,7 +14,7 @@ No PC needed. No root needed.
 </p>
 
 [![Debug build](https://github.com/abdelnasser-tech/AndroidHarness2/actions/workflows/nightly.yml/badge.svg)](https://github.com/abdelnasser-tech/AndroidHarness2/actions/workflows/nightly.yml)
-[![Version](https://img.shields.io/badge/version-4.1--70-blue)](https://github.com/abdelnasser-tech/AndroidHarness2/releases/latest)
+[![Version](https://img.shields.io/badge/version-4.1--79-blue)](https://github.com/abdelnasser-tech/AndroidHarness2/releases/latest)
 [![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3ddc84)](https://developer.android.com/about/versions/oreo)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -63,7 +63,10 @@ You can start for free with the built-in provider, which needs no account, or ru
 - **Plugins, skills and MCP.** Install plugins from npm, GitHub, Claude marketplaces, archives or a folder on the phone, and the agent can manage them when you ask. Plugin commands, binaries and language servers run like Claude Code, and MCP servers connect over stdio or HTTP.
 - **Built for long runs.** A foreground service, resume cards, a saved message queue and optional auto-continue keep work safe when the screen turns off or the connection drops.
 - **Safe by default.** The agent stays inside the workspace, sensitive actions ask for approval, phone control is approved once per chat while destructive changes ask every time, and every change can be reviewed as a diff and undone.
-- **21 languages.** Switch the app language at any time without a restart.
+- **22 languages.** Switch the app language at any time without a restart.
+- **Prompt cache treated as money.** For Meta `muse-ember-1.1` (cached input $0.002/1M tokens vs $0.07/1M uncached in the app's price table), the frozen system/tool prefix is kept byte-stable across restarts and updates, new guidance adopts in new chats or at compaction fold instead of mid-chat, and keepalive (on by default, with 24h Meta cache retention) replays the exact prefix with one-token, thinking-off pings — first after 25 idle minutes, then every 30 after a full hit, budgeted at half the cold-miss extra cost, capped at 10 idle hours, and stopped if a ping hits below 95%. Cache diagnostics name why a request missed instead of just reporting a percentage.
+- **Questions as cards.** When a decision is genuinely yours, the agent asks with a simple card: 2–4 short options (up to 8 for multi-select), a recommended pick, a free-form answer field, and a 5-minute auto-continue on the recommended option if you walk away — the original AndroidHarness behavior, kept deliberately simple.
+- **Managed components that update themselves.** CodeGraph and JADX MCP auto-update by default (toggleable, checked at most every 6 hours, never during a run or on a metered network), with checksum-verified downloads (CodeGraph requires a matching published checksum; JADX is digest-verified when upstream publishes one) and rollback to the previous working version on failure. Auto-update never first-installs a component.
 
 ## What's new in 4.1
 

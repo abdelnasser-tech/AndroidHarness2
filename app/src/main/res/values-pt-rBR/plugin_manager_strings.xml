@@ -17,7 +17,7 @@
     <string name="pm_empty_hint">Navegue pelo marketplace ou cole um comando npx, um link do GitHub ou um comando de plugin do Claude em Adicionar.</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
-    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
+    <string name="pm_copy_update_diagnostics">Copiar diagnósticos de atualização</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">Desinstalar %1$s</string>
     <string name="pm_next_run">Alterações valem na próxima execução de Code. Execuções em andamento mantêm sua configuração inicial.</string>
@@ -87,11 +87,11 @@
     <string name="pm_discover_loading_hint">Carregando mercados e fontes da comunidade.</string>
     <string name="pm_mcp_from_plugins">Servidores MCP de plugins</string>
     <string name="pm_mcp_direct">Adicionado diretamente</string>
-    <string name="pm_mcp_approval_pending">Instalado · aprovação do espaço de trabalho necessária</string>
+    <string name="pm_mcp_approval_pending">Instalado · aprovação da área de trabalho necessária</string>
     <string name="pm_mcp_ready">Disponível para a próxima execução do Code</string>
-    <string name="pm_mcp_managed_hint">Estes servidores vêm de plugins ativados. Gerencie-os em Plugins; as ferramentas usam as permissões do espaço de trabalho.</string>
+    <string name="pm_mcp_managed_hint">Estes servidores vêm de plugins ativados. Gerencie-os em Plugins; as ferramentas usam as permissões da área de trabalho.</string>
     <string name="pm_manage_plugins">Gerenciar plugins</string>
-    <string name="pm_mcp_permissions">Permissões do espaço de trabalho</string>
+    <string name="pm_mcp_permissions">Permissões da área de trabalho</string>
     <string name="pm_sort">Ordenar</string>
     <string name="pm_sort_hint">As estrelas vêm do GitHub e os downloads do npm. Itens sem esses dados aparecem por último.</string>
     <string name="pm_sort_relevance">Melhor correspondência</string>
@@ -155,8 +155,8 @@
     <string name="pm_auto_updated">%1$s atualizado.</string>
     <string name="pm_load_more">@string/local_hub_load_more</string>
     <string name="pm_global_scope_hint">Disponível em todos os espaços de trabalho Code. Ideal para a maioria dos plugins.</string>
-    <string name="pm_workspace_scope_hint">Só carrega neste espaço de trabalho</string>
-    <string name="pm_no_workspace_scope_hint">Abra um espaço de trabalho Code para instalá-lo lá</string>
+    <string name="pm_workspace_scope_hint">Só carrega nesta área de trabalho</string>
+    <string name="pm_no_workspace_scope_hint">Abra uma área de trabalho Code para instalá-lo lá</string>
     <string name="pm_scope_locked_hint">As atualizações ficam onde o plugin já está instalado</string>
     <string name="pm_source">Origem</string>
     <string name="pm_included">O que está incluído</string>

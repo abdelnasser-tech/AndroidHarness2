@@ -269,7 +269,8 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
         PrimaryScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp, containerColor = MaterialTheme.colorScheme.surface) {
             listOf(Triple(R.string.pm_installed, Icons.Rounded.Inventory2, installed.size), Triple(R.string.pm_discover, Icons.Rounded.Explore, 0),
                 Triple(R.string.pm_add, Icons.Rounded.AddCircleOutline, 0)).forEachIndexed { index, (title, icon, count) ->
-                Tab(selected = tab == index, onClick = { tab = index }, text = {
+                Tab(selected = tab == index, onClick = { tab = index },
+                    modifier = if (title == R.string.pm_add) Modifier.settingsAnchor(R.string.pm_add) else Modifier, text = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(icon, null, Modifier.size(20.dp))
                         Text(stringResource(title))

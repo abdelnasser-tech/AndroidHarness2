@@ -17,7 +17,7 @@
     <string name="pm_empty_hint">Jelajahi marketplace, atau tempel perintah npx, tautan GitHub, atau perintah plugin Claude di Tambah.</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
-    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
+    <string name="pm_copy_update_diagnostics">Salin diagnostik pembaruan</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">Copot %1$s</string>
     <string name="pm_next_run">Perubahan berlaku pada proses Code berikutnya. Proses yang sedang berjalan menyimpan konfigurasi awalnya.</string>

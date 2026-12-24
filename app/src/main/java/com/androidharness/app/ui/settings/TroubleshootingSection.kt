@@ -136,7 +136,7 @@ internal fun TroubleshootingSection(container: AppContainer, onOpen: (SettingsPa
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = ::refresh) { Icon(Icons.Rounded.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.settings_env_refresh_status)) }
-        OutlinedButton(onClick = {
+        OutlinedButton(modifier = Modifier.settingsAnchor(R.string.settings_root_copy_report), onClick = {
             (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(uiContext.getString(R.string.settings_page_troubleshooting_title), report))
             copied = true
         }) { Text(if (copied) uiContext.getString(R.string.settings_shizuku_copied) else uiContext.getString(R.string.settings_root_copy_report)) }

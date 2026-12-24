@@ -87,6 +87,13 @@ data class DailyBackupSettings(
     val enqueueState: String? = null,
     val lastErrorClass: String? = null,
     val lastFailurePhase: String? = null,
+    /**
+     * versionCode of the build that produced the current error banner
+     * (G9). 0 = legacy banner written before keying existed. A banner
+     * whose versionCode differs from the running build is dropped on
+     * start, so an update never inherits the previous build's error.
+     */
+    val bannerVersionCode: Int = 0,
 )
 
 object DailyBackupSchedule {
@@ -216,6 +223,32 @@ object DailyBackupMigration {
     fun isStaleFailure(s: DailyBackupSettings): Boolean =
         s.lastFailureAt > 0 && s.lastFailureAt > s.lastSuccessAt
 
+    /** An error banner is on screen: repair text, a failed state, or a failure status. */
+    fun hasErrorBanner(s: DailyBackupSettings): Boolean =
+        s.repairNeeded || s.runState in setOf("failed", "interrupted") ||
+            (isStaleFailure(s) && s.lastStatus != null)
+
+    /**
+     * G9: drop an error banner written by a different build (upgrade,
+     * downgrade, or a legacy unkeyed banner). The banner text and repair
+     * flag clear; failure history, the safety copy, and a due retry are
+     * kept, so the work is not lost — a retry that fails again under the
+     * running build re-banners stamped with its versionCode. Same-build
+     * process restart keeps the banner (keyed by versionCode, not by
+     * process).
+     */
+    fun dropStaleVersionBanner(s: DailyBackupSettings, currentVersionCode: Int): DailyBackupSettings {
+        if (currentVersionCode <= 0 || s.bannerVersionCode == currentVersionCode ||
+            !hasErrorBanner(s)) return s
+        return s.copy(
+            lastStatus = null, repairNeeded = false,
+            lastErrorClass = null, lastFailurePhase = null,
+            runState = if (s.runState in setOf("failed", "interrupted")) "idle" else s.runState,
+            runPhase = if (s.runState in setOf("failed", "interrupted")) null else s.runPhase,
+            bannerVersionCode = currentVersionCode,
+        )
+    }
+
     fun isStuck(s: DailyBackupSettings, now: Long): Boolean =
         s.runState in setOf("queued", "running") &&
             (s.runStartedAt <= 0 || now - s.runStartedAt > STUCK_AFTER_MS)
@@ -233,6 +266,7 @@ object DailyBackupMigration {
         now: Long,
         processRestarted: Boolean = false,
         destinationLabel: String = "Download/AndroidHarness2/backups",
+        currentVersionCode: Int = 0,
     ): DailyBackupSettings {
         var next = s
         if ((processRestarted && next.runState in setOf("queued", "running")) || isStuck(next, now)) {
@@ -242,7 +276,15 @@ object DailyBackupMigration {
                 lastStatus = "Backup was interrupted before it finished. Retry is due now; destination: $destinationLabel.",
             )
         }
-        if (isStaleFailure(next)) {
+        // G9/T11: an error banner from another build (or a legacy
+        // unkeyed one) clears on first start after the update instead
+        // of riding across it. A banner this build produced survives
+        // process restart untouched.
+        next = dropStaleVersionBanner(next, currentVersionCode)
+        // Only reword a banner that is actually present; a dropped
+        // banner keeps its failure timestamp as history and must not
+        // resurrect on the next foreground migration.
+        if (isStaleFailure(next) && (next.lastStatus != null || next.repairNeeded)) {
             val raw = next.lastStatus.orEmpty()
             val plain = when {
                 raw.contains("EACCES", true) || raw.contains("Permission denied", true) ->
@@ -254,6 +296,8 @@ object DailyBackupMigration {
             next = next.copy(
                 repairNeeded = true,
                 retryDue = true,
+                bannerVersionCode = if (currentVersionCode > 0) currentVersionCode
+                    else next.bannerVersionCode,
                 lastFailurePhase = next.lastFailurePhase ?: "destination",
                 lastErrorClass = next.lastErrorClass ?: if (raw.contains("EACCES", true)) "EACCES" else null,
                 lastStatus = "Backup failed: $plain. Destination: $destinationLabel. " +
@@ -313,6 +357,7 @@ object DailyBackupDiagnostics {
             appendLine("Last Backup now tap at: ${settings.lastTapAt}")
             appendLine("Enqueue id: ${settings.enqueueId ?: "none"}")
             appendLine("Enqueue state: ${settings.enqueueState ?: "none"}")
+            appendLine("Banner versionCode: ${settings.bannerVersionCode}")
             appendLine("Last error class: ${settings.lastErrorClass ?: "none"}")
             appendLine("Last failure phase: ${settings.lastFailurePhase ?: "none"}")
             appendLine("Safety copy: ${settings.safetyCopyName ?: "none"}")
@@ -327,7 +372,7 @@ object DailyBackupDiagnostics {
     }
 }
 
-class DailyBackupStore(context: Context) {
+class DailyBackupStore(context: Context, private val currentVersionCode: Int = 0) {
     private val prefs = context.getSharedPreferences("daily-backup", Context.MODE_PRIVATE)
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<DailyBackupSettings> = _settings
@@ -361,6 +406,7 @@ class DailyBackupStore(context: Context) {
         enqueueState = prefs.getString("enqueueState", null),
         lastErrorClass = prefs.getString("lastErrorClass", null),
         lastFailurePhase = prefs.getString("lastFailurePhase", null),
+        bannerVersionCode = prefs.getInt("bannerVersionCode", 0),
     )
 
     @Synchronized
@@ -371,6 +417,12 @@ class DailyBackupStore(context: Context) {
             hour = DailyBackupSchedule.HOUR,
             minute = DailyBackupSchedule.MINUTE,
             keep = raw.keep.coerceIn(1, 365),
+            // G9: a run or error banner produced by this build is keyed
+            // to it, so the next build drops it and this build's own
+            // restart keeps it.
+            bannerVersionCode = if (currentVersionCode > 0 &&
+                (raw.repairNeeded || raw.runState in setOf("queued", "running", "failed")))
+                currentVersionCode else raw.bannerVersionCode,
         )
         prefs.edit()
             .putBoolean("enabled", next.enabled).putInt("hour", next.hour).putInt("minute", next.minute)
@@ -398,6 +450,7 @@ class DailyBackupStore(context: Context) {
             .putString("enqueueState", next.enqueueState)
             .putString("lastErrorClass", next.lastErrorClass)
             .putString("lastFailurePhase", next.lastFailurePhase)
+            .putInt("bannerVersionCode", next.bannerVersionCode)
             .apply()
         _settings.value = next
         return next
@@ -415,7 +468,13 @@ class DailyBackupManager(
      */
     private val containerProvider: () -> com.androidharness.app.AppContainer? = { null },
 ) {
-    val store = DailyBackupStore(appContext)
+    /** Running build's versionCode; keys error banners (G9). 0 if unreadable. */
+    val appVersionCode: Int = runCatching {
+        val info = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+        if (Build.VERSION.SDK_INT >= 28) info.longVersionCode.toInt()
+        else @Suppress("DEPRECATION") info.versionCode
+    }.getOrDefault(0)
+    val store = DailyBackupStore(appContext, appVersionCode)
     val settings: StateFlow<DailyBackupSettings> get() = store.settings
     private val work get() = WorkManager.getInstance(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -429,7 +488,8 @@ class DailyBackupManager(
                 DailyBackupDestinationPolicy.select(Build.VERSION.SDK_INT, settings.value.folderUri))
             val migrated = DailyBackupMigration.migrate(
                 settings.value, System.currentTimeMillis(),
-                processRestarted = true, destinationLabel = label)
+                processRestarted = true, destinationLabel = label,
+                currentVersionCode = appVersionCode)
             if (migrated != settings.value) store.update { migrated }
         }
     }
@@ -443,7 +503,8 @@ class DailyBackupManager(
         runCatching {
             val migrated = DailyBackupMigration.migrate(
                 settings.value, System.currentTimeMillis(),
-                destinationLabel = destinationLabel(settings.value))
+                destinationLabel = destinationLabel(settings.value),
+                currentVersionCode = appVersionCode)
             if (migrated != settings.value) store.update { migrated }
         }
         scope.launch { runCatching { backfillLastSuccessMetadata() } }
@@ -527,7 +588,8 @@ class DailyBackupManager(
     fun backupNow() {
         val now = System.currentTimeMillis()
         val current = DailyBackupMigration.migrate(
-            settings.value, now, destinationLabel = destinationLabel(settings.value))
+            settings.value, now, destinationLabel = destinationLabel(settings.value),
+            currentVersionCode = appVersionCode)
         if (current.runState in setOf("queued", "running") &&
             !DailyBackupMigration.isStuck(current, now)) {
             store.update {

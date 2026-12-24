@@ -540,7 +540,72 @@ object WorldBook {
     /** Manager validation; empty means the group can save. See [nameProblems]. */
     fun validateGroup(group: Group): List<String> = listOfNotNull(
         realNameError("Group name", group.name, fallback = "Worldbook Group"),
+        // A slug ("study-guard-rules") is an id shape, not a real name,
+        // even though it passes the structural checks above.
+        if (isSlugShapedName(group.name)) {
+            "Group name must be a short real name, not a slug — " +
+                "Suggested: \"${autoGroupName(group.name, group.description)}\""
+        } else null,
     )
+
+    private val SLUG_NAME = Regex("""[a-z0-9]+(?:[-_][a-z0-9]+)*""")
+
+    /** True when [name] is an identifier slug, not a human label. */
+    internal fun isSlugShapedName(name: String): Boolean {
+        val trimmed = name.trim()
+        return trimmed.any { it.isLetter() } && SLUG_NAME.matches(trimmed)
+    }
+
+    /**
+     * True when a group's name is its own slug id — the shape every
+     * auto-creation path used to stamp (entry upserted into an unknown
+     * group, imported group with no name field). A human rename is a
+     * real name and never matches, so migration can rename these
+     * without ever undoing a rename.
+     */
+    internal fun isAutoSlugGroup(group: Group): Boolean =
+        group.id != UNGROUPED_ID && group.name == group.id &&
+            isSlugShapedName(group.name)
+
+    /**
+     * True when [source] (the preserved original a regeneration derives
+     * from) is [group]'s own slug id. After a first migration the current
+     * name is no longer the slug, so [isAutoSlugGroup] alone would route
+     * regeneration of a poor generated name ("Worldbook Group" for
+     * "group-3") through the generic generator, which degrades it to a
+     * capitalized slug ("Group-3") and breaks idempotence. Slug sources
+     * must always derive through [autoGroupName], first pass or later.
+     */
+    private fun isSlugSourceGroup(group: Group, source: String): Boolean =
+        isAutoSlugGroup(group) ||
+            (group.id != UNGROUPED_ID && source == group.id &&
+                isSlugShapedName(source))
+
+    /**
+     * Real name for an auto-created group, derived from its slug id:
+     * "study-guard-rules" -> "Study Guard Rules", known acronyms kept
+     * ("ah2-mcp-cache" -> "AH2 MCP Cache"). A slug with nothing
+     * descriptive in it ("group-2") derives from the description, then
+     * the generic fallback. Deterministic; [taken] uniquifies.
+     */
+    internal fun autoGroupName(
+        slugId: String,
+        description: String? = null,
+        taken: Set<String> = emptySet(),
+    ): String {
+        val title = slugId.split(Regex("[-_]+")).filter { it.isNotEmpty() }
+            .joinToString(" ") { word ->
+                if (word.uppercase(Locale.ROOT) in NAME_ACRONYMS) {
+                    word.uppercase(Locale.ROOT)
+                } else {
+                    word.replaceFirstChar { it.titlecase(Locale.ROOT) }
+                }
+            }
+        val raw = if (title.isBlank() || isPoorGeneratedName(title)) "" else title
+        return generateRealName(
+            raw, description?.ifBlank { null }, taken,
+            fallback = "Worldbook Group", copyCheckContent = false)
+    }
 
     /**
      * A descriptive name to offer in the editor when [raw] is invalid
@@ -560,12 +625,18 @@ object WorldBook {
         // it (validateGroup likewise checks the name alone).
         contentIsDescription: Boolean = false,
     ): String? {
-        if (raw.isNotBlank() &&
+        if (raw.isNotBlank() && !isSlugShapedName(raw) &&
             nameProblems(raw, if (contentIsDescription) null else content)
                 .isEmpty() &&
             !isPoorCreationName(raw)
         ) {
             return null
+        }
+        if (isSlugShapedName(raw)) {
+            val suggestion = autoGroupName(raw, content)
+            return suggestion.takeIf {
+                it != raw.trim() && !isPoorGeneratedName(it)
+            }
         }
         val suggestion = generateRealName(
             raw, content, fallback = fallback, keywords = keywords,
@@ -1349,7 +1420,8 @@ object WorldBook {
     fun migrateNames(book: Book, regeneratePoorNames: Boolean = false): Book {
         var changed = false
         fun groupNeedsRename(group: Group): Boolean =
-            nameProblems(group.name).isNotEmpty() ||
+            isAutoSlugGroup(group) ||
+                nameProblems(group.name).isNotEmpty() ||
                 (regeneratePoorNames && isPoorCreationName(group.name)) ||
                 isRegenerablePoorName(
                     group.name, group.extra, ORIGINAL_NAME_KEY, GENERATED_NAME_KEY)
@@ -1370,12 +1442,16 @@ object WorldBook {
                 // Identical duplicates suffix; they do not take a
                 // descriptive alternative name from the same content.
                 val duplicate = !groupSeen.add(source to group.description)
-                val name = generateRealName(
-                    source, group.description.ifBlank { null },
-                    groupTaken, fallback = "Worldbook Group",
-                    forceSuffixOnCollision = duplicate,
-                    copyCheckContent = false,
-                )
+                val name = if (isSlugSourceGroup(group, source)) {
+                    autoGroupName(group.id, group.description, groupTaken)
+                } else {
+                    generateRealName(
+                        source, group.description.ifBlank { null },
+                        groupTaken, fallback = "Worldbook Group",
+                        forceSuffixOnCollision = duplicate,
+                        copyCheckContent = false,
+                    )
+                }
                 groupTaken += name.lowercase(Locale.ROOT)
                 if (name == group.name &&
                     extraString(group.extra, GENERATED_NAME_KEY) == name
@@ -1951,12 +2027,27 @@ object WorldBook {
             )
         }
         val stamped = named.copy(
+            groupId = named.groupId.ifBlank { UNGROUPED_ID },
             createdAt = existing?.createdAt?.takeIf { it.isNotBlank() }
                 ?: named.createdAt.takeIf { it.isNotBlank() } ?: now,
             updatedAt = now,
         )
         val groups = if (book.groups.any { it.id == stamped.groupId }) book.groups
-            else book.groups + Group(stamped.groupId, if (stamped.groupId == UNGROUPED_ID) "Ungrouped" else stamped.groupId)
+            else if (stamped.groupId == UNGROUPED_ID) {
+                book.groups + Group(UNGROUPED_ID, "Ungrouped")
+            } else {
+                // Auto-created group: real name from the slug id, never
+                // the slug itself, marked like a migration rename so it
+                // is idempotent and a later human rename is never undone.
+                val name = autoGroupName(
+                    stamped.groupId, null,
+                    book.groups.map { it.name.trim().lowercase(Locale.ROOT) }.toSet())
+                book.groups + Group(
+                    stamped.groupId, name,
+                    extra = withGeneratedName(
+                        withOriginalName(emptyMap(), ORIGINAL_NAME_KEY, stamped.groupId),
+                        GENERATED_NAME_KEY, name))
+            }
         return withPaths(book.copy(groups = groups,
             entries = book.entries.filterNot { it.id == entry.id } + stamped))
     }
@@ -1978,17 +2069,28 @@ object WorldBook {
         require(group.parentId != group.id) { "A group cannot be its own parent" }
         val existing = book.groups.firstOrNull { it.id == group.id }
         val nameUnchanged = existing != null && existing.name == group.name
-        val rename = !nameUnchanged && (
+        // A slug name equal to the id is auto-generated shape, not a
+        // deliberate human name: it renames even on the editor path and
+        // even when re-upserted unchanged (import merge over an
+        // existing slug group). Deliberate poor-but-real names
+        // ("High Priority") still follow [generatePoorName].
+        val slugName = isAutoSlugGroup(group)
+        val rename = slugName || (!nameUnchanged && (
             nameProblems(group.name).isNotEmpty() ||
                 (generatePoorName && isPoorCreationName(group.name)) ||
                 isRegenerablePoorName(
-                    group.name, group.extra, ORIGINAL_NAME_KEY, GENERATED_NAME_KEY))
+                    group.name, group.extra, ORIGINAL_NAME_KEY, GENERATED_NAME_KEY)))
         val named = if (!rename) {
             group
         } else {
             val source = extraString(group.extra, ORIGINAL_NAME_KEY)
                 ?.takeIf { it.isNotBlank() } ?: group.name
-            val name = generateRealName(
+            val name = if (isSlugSourceGroup(group, source)) {
+                autoGroupName(
+                    group.id, group.description,
+                    book.groups.filter { it.id != group.id }
+                        .map { it.name.trim().lowercase(Locale.ROOT) }.toSet())
+            } else generateRealName(
                 source,
                 group.description.ifBlank { null },
                 book.groups.filter { it.id != group.id }

@@ -247,7 +247,8 @@ internal fun ProviderDebugSection(container: AppContainer) {
                     modifier = Modifier.weight(1f),
                 )
                 Box {
-                    FilledTonalIconButton(onClick = { exportMenu = true }, enabled = visibleTraces.isNotEmpty()) {
+                    FilledTonalIconButton(onClick = { exportMenu = true }, enabled = visibleTraces.isNotEmpty(),
+                        modifier = Modifier.settingsAnchor(R.string.debug_console_export)) {
                         Icon(Icons.Rounded.IosShare, stringResource(R.string.debug_console_export))
                     }
                     ExpressiveDropdownMenu(expanded = exportMenu, onDismissRequest = { exportMenu = false }) {

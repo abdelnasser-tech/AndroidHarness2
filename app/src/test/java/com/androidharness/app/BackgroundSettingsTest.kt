@@ -24,6 +24,15 @@ class BackgroundSettingsTest {
         }
     }
 
+    @Test fun `keep alive switch governs the wake lock, not execution`() {
+        // Default matches AppSettings.keepAlive.
+        assertTrue(AppRuntimeState(runInBackground = true).canHoldWakeLock)
+        assertFalse(AppRuntimeState(runInBackground = true, keepAlive = false).canHoldWakeLock)
+        assertFalse(AppRuntimeState(runInBackground = false, keepAlive = true).canHoldWakeLock)
+        // Turning the wake lock off never stops background execution itself.
+        assertTrue(AppRuntimeState(ready = true, runInBackground = true, keepAlive = false).canRun)
+    }
+
     @Test fun `notifications do not decide whether agents can execute`() {
         for (notifications in listOf(false, true)) {
             assertFalse(AppRuntimeState(notificationsEnabled = notifications).canRun)

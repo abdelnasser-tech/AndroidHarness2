@@ -170,12 +170,37 @@ class CacheKeepaliveTest {
         val row = keepaliveTelemetryRow("session-secret", -5, -1, -1, -1, -1, false)
         assertTrue(row, row.startsWith("event=ping idleSinceLastTouchMin=0"))
         assertFalse(row.contains("secret"))
+        // Stop rows carry hit, cost, and the bounded stop token;
+        // a hostile reason cannot inject fields or free text.
+        assertEquals(
+            "event=stop idleSinceLastTouchMin=187 prefixTokens=456460 " +
+                "cachedTokens=0 outputTokens=0 intervalMin=30 appVersionChanged=1 " +
+                "hitPercent=0.0 costUsd=0.032000 " +
+                "stopReason=cacheHadEvictedPingRepopulatedIt",
+            keepaliveTelemetryRow(
+                "stop", 187, 456_460, 0, 0, 30, true,
+                hitPercent = 0.0, costUsd = 0.032,
+                stopReason = "cache had evicted, ping repopulated it"))
+        val hostile = keepaliveTelemetryRow(
+            "stop", 10, 100, 50, 0, 30, false,
+            hitPercent = Double.NaN, costUsd = Double.POSITIVE_INFINITY,
+            stopReason = "x;appVersionChanged=1 session-secret")
+        assertFalse(hostile, hostile.contains("secret"))
+        assertFalse(hostile, hostile.contains("hitPercent"))
+        assertFalse(hostile, hostile.contains("costUsd"))
+        assertTrue(hostile, hostile.endsWith("stopReason=xAppversionchanged1SessionSecret"))
         // Identity allowlist carries the return telemetry fields.
         val identity = CacheDiagnostics.sanitizeIdentityDetail(
             "telemetryEvent=return;idleSinceLastTouchMin=604;appVersionChanged=1")!!
         assertTrue(identity, identity.contains("telemetryEvent=return"))
         assertTrue(identity, identity.contains("idleSinceLastTouchMin=604"))
         assertTrue(identity, identity.contains("appVersionChanged=1"))
+        // The scheduling build persists so a post-update ping can
+        // report appVersionChanged truthfully; legacy records load 0.
+        val record = KeepaliveRecord(sessionId = "s", appVersionCode = 118)
+        assertEquals(118, KeepaliveRecord.fromJson(record.toJson())!!.appVersionCode)
+        val legacy = record.toJson().apply { remove("appVersionCode") }
+        assertEquals(0, KeepaliveRecord.fromJson(legacy)!!.appVersionCode)
     }
 
     @Test

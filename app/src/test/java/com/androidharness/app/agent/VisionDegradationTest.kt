@@ -117,4 +117,22 @@ class VisionDegradationTest {
         assertFalse(AgentEngine.isImageCountError(
             "HTTP 401: Unauthorized API key"))
     }
+
+    @Test
+    fun `stated image cap is parsed from the rejection`() {
+        // Half the stated cap is the eviction target: present 50
+        // against a stated cap of 10 must land at 5, not half of
+        // present (24), which the provider would reject again and
+        // the turn would fall through to stripping every image.
+        assertEquals(50, AgentEngine.imageCountCap(
+            "400: maximum of 50 images per request"))
+        assertEquals(10, AgentEngine.imageCountCap(
+            "400: too many images, limit of 10 images"))
+        assertEquals(4, AgentEngine.imageCountCap(
+            "400: at most 4 images per request"))
+        assertEquals(null, AgentEngine.imageCountCap(
+            "400: too many images in request"))
+        assertEquals(null, AgentEngine.imageCountCap(
+            "HTTP 401: Unauthorized API key"))
+    }
 }

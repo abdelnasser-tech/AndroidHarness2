@@ -56,7 +56,7 @@
     <string name="storage_paths_copied">Caminhos copiados</string>
     <string name="storage_manage_requirements">Requisitos</string>
     <string name="storage_partial_detail">Alguns arquivos internos não puderam ser lidos, então o tamanho real pode ser maior.</string>
-    <string name="storage_shared_detail">Mais de um espaço de trabalho ou pacote usa isto. É contado uma vez, aqui.</string>
+    <string name="storage_shared_detail">Mais de uma área de trabalho ou pacote usa isto. É contado uma vez, aqui.</string>
     <string name="storage_untracked_reason">Instalado antes de o app registrar os arquivos dos pacotes, então o tamanho faz parte de Outros arquivos do Linux.</string>
     <string name="storage_measure_note_full">Tamanhos lógicos de arquivo, não a alocação de disco do Android. Os links não são seguidos, links físicos contam uma vez e cada arquivo é contado em apenas um item.</string>
 
@@ -85,7 +85,7 @@
     <string name="storage_role_undo">Pontos de verificação para desfazer</string>
     <string name="storage_role_undo_note">Estados salvos que permitem desfazer edições do agente</string>
     <string name="storage_role_file_history">Histórico de arquivos</string>
-    <string name="storage_role_file_history_note">Versões anteriores de arquivos editados do espaço de trabalho</string>
+    <string name="storage_role_file_history_note">Versões anteriores de arquivos editados da área de trabalho</string>
     <string name="storage_role_editor">Rascunhos e abas do editor</string>
     <string name="storage_role_editor_note">Texto do editor não salvo e abas abertas</string>
     <string name="storage_role_canvas">Canvas</string>
@@ -112,12 +112,12 @@
     <string name="storage_role_plugin_registry_note">A lista de plugins e mercados instalados</string>
 
     <string name="storage_role_skill_user_note">Sua habilidade</string>
-    <string name="storage_role_skill_project_note">Habilidade do espaço de trabalho</string>
+    <string name="storage_role_skill_project_note">Habilidade da área de trabalho</string>
     <string name="storage_role_skill_bundled_note">Habilidade incluída</string>
 
     <string name="storage_role_workspace_note">Arquivos do projeto e saídas de build. Ferramentas e caches compartilhados têm seus próprios itens.</string>
     <string name="storage_role_other_repos">Outros repositórios clonados</string>
-    <string name="storage_role_other_repos_note">Pastas de repositórios para as quais nenhum espaço de trabalho salvo aponta</string>
+    <string name="storage_role_other_repos_note">Pastas de repositórios para as quais nenhuma área de trabalho salva aponta</string>
 
     <string name="storage_role_linux_package_note">Pacote Linux</string>
     <string name="storage_role_linux_untracked_note">Pacote Linux de uma instalação mais antiga</string>

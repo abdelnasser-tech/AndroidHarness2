@@ -34,7 +34,7 @@
     <string name="sk_saved">"%1$s சேமிக்கப்பட்டது"</string>
     <string name="sk_fix_frontmatter">"frontmatter ஐச் சரிசெய்"</string>
     <string name="sk_chars">"%1$d / %2$d எழுத்துகள்"</string>
-    <string name="sk_delete_hint">Your and workspace skills move to a timestamped .trash backup in their own layer. Bundled and plugin skills cannot be deleted here.</string>
+    <string name="sk_delete_hint">உங்கள் மற்றும் பணியிடத் திறன்கள் அவற்றின் அடுக்கில் நேர முத்திரையுடன் .trash காப்புப்பிரதிக்குச் செல்கின்றன. உள்ளமைந்த மற்றும் செருகுநிரல் திறன்களை இங்கே நீக்க முடியாது.</string>
     <string name="sk_discard_title">"உங்கள் மாற்றங்களை நிராகரிக்கவா?"</string>
     <string name="sk_discard">"நிராகரி"</string>
     <string name="sk_keep_editing">"தொடர்ந்து திருத்து"</string>
@@ -58,25 +58,25 @@
         <item quantity="one">"%1$d திறனை நீக்கவா?"</item>
         <item quantity="other">"%1$d திறனை நீக்கவா?"</item>
     </plurals>
-    <string name="sk_new_group">New group</string>
-    <string name="sk_groups_hint">Group your and workspace skills into folders. Grouping never changes a skill name or how it loads.</string>
-    <string name="sk_ungrouped">Ungrouped</string>
-    <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
-    <string name="sk_rename_group">Rename group</string>
-    <string name="sk_delete_group">Delete group</string>
-    <string name="sk_delete_group_title">Delete group %1$s?</string>
-    <string name="sk_delete_group_hint">The group folder is removed. Its skills move to Ungrouped and are never deleted.</string>
-    <string name="sk_group_name">Group name</string>
-    <string name="sk_group_name_hint">Letters, numbers, spaces, - or _. Use / for a subgroup, such as medical/usmle.</string>
-    <string name="sk_group_created">Group %1$s created</string>
-    <string name="sk_group_renamed">Group renamed to %1$s</string>
-    <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
-    <string name="sk_move">Move</string>
-    <string name="sk_move_hint">Your and workspace skills move inside their own layer. The whole skill folder moves, including its files.</string>
-    <string name="sk_move_readonly">Bundled and plugin skills cannot be moved or deleted here. Disable a bundled skill or edit a copy instead.</string>
-    <string name="sk_group_actions">Group actions</string>
-    <string name="sk_expand_group">Expand group</string>
-    <string name="sk_collapse_group">Collapse group</string>
+    <string name="sk_new_group">புதிய குழு</string>
+    <string name="sk_groups_hint">உங்கள் மற்றும் பணியிடத் திறன்களைக் கோப்புறைகளில் குழுவாக்கவும். குழுவாக்கம் திறன் பெயரையோ அது ஏற்றப்படும் விதத்தையோ ஒருபோதும் மாற்றாது.</string>
+    <string name="sk_ungrouped">குழு இல்லை</string>
+    <string name="sk_group_empty">இந்தக் குழுவில் இன்னும் திறன்கள் இல்லை. திறன்களைத் தேர்ந்தெடுத்து நகர்த்து என்பதைத் தட்டவும்.</string>
+    <string name="sk_rename_group">குழுவை மறுபெயரிடு</string>
+    <string name="sk_delete_group">குழுவை நீக்கு</string>
+    <string name="sk_delete_group_title">%1$s குழுவை நீக்கவா?</string>
+    <string name="sk_delete_group_hint">குழுக் கோப்புறை அகற்றப்படுகிறது. அதன் திறன்கள் குழு இல்லை என்பதற்குச் செல்கின்றன, ஒருபோதும் நீக்கப்படாது.</string>
+    <string name="sk_group_name">குழுப் பெயர்</string>
+    <string name="sk_group_name_hint">எழுத்துகள், எண்கள், இடைவெளிகள், - அல்லது _. துணைக்குழுவிற்கு / பயன்படுத்தவும், எடுத்துக்காட்டாக medical/usmle.</string>
+    <string name="sk_group_created">%1$s குழு உருவாக்கப்பட்டது</string>
+    <string name="sk_group_renamed">குழு %1$s என மறுபெயரிடப்பட்டது</string>
+    <string name="sk_group_failed">குழு மாற்றம் தோல்வியடைந்தது. எதுவும் நகர்த்தப்படவில்லை.</string>
+    <string name="sk_move">நகர்த்து</string>
+    <string name="sk_move_hint">உங்கள் மற்றும் பணியிடத் திறன்கள் அவற்றின் அடுக்கிற்குள் நகர்கின்றன. கோப்புகள் உட்பட முழுத் திறன் கோப்புறையும் நகர்கிறது.</string>
+    <string name="sk_move_readonly">உள்ளமைந்த மற்றும் செருகுநிரல் திறன்களை இங்கே நகர்த்தவோ நீக்கவோ முடியாது. உள்ளமைந்த திறனை முடக்கவும் அல்லது நகலைத் திருத்தவும்.</string>
+    <string name="sk_group_actions">குழுச் செயல்கள்</string>
+    <string name="sk_expand_group">குழுவை விரி</string>
+    <string name="sk_collapse_group">குழுவைச் சுருக்கு</string>
     <plurals name="sk_moved_snack">
         <item quantity="one">Moved %1$d skills</item>
         <item quantity="other">Moved %1$d skills</item>
@@ -97,7 +97,7 @@
         <item quantity="one">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
         <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
     </plurals>
-    <string name="sk_bundled_readonly">Bundled skills cannot be deleted or moved. Disable it or edit a copy instead.</string>
-    <string name="sk_delete_result">Deleted %1$d skills. Backup saved in .trash.</string>
-    <string name="sk_delete_refused">Could not delete: %1$s. Bundled and plugin skills stay installed.</string>
+    <string name="sk_bundled_readonly">உள்ளமைந்த திறன்களை நீக்கவோ நகர்த்தவோ முடியாது. அதை முடக்கவும் அல்லது நகலைத் திருத்தவும்.</string>
+    <string name="sk_delete_result">%1$d திறன்கள் நீக்கப்பட்டன. காப்புப்பிரதி .trash இல் சேமிக்கப்பட்டது.</string>
+    <string name="sk_delete_refused">நீக்க முடியவில்லை: %1$s. உள்ளமைந்த மற்றும் செருகுநிரல் திறன்கள் நிறுவப்பட்டே இருக்கும்.</string>
 </resources>
