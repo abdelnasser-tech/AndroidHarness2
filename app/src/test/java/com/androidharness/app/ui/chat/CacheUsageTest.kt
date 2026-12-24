@@ -646,15 +646,14 @@ class CacheUsageTest {
         val device = row(342201, 0, model = "muse-ember-1.1").copy(
             firstDiff = "firstRequestRestart+append(+4)+key",
             cacheClass = "main", cacheIdentity = identity)
-        assertEquals(listOf("routing"), cacheProblemKinds(device))
+        // Upgrade+idle supersedes routing as the single kind.
+        assertEquals(listOf("upgradeReturn"), cacheProblemKinds(device))
         val reason = cacheMissReason(device, force = true)!!
-        assertEquals(reason, 1,
-            reason.split("routing key changed").size - 1)
+        assertTrue(reason, reason.contains("Cold after update (122->125)"))
         assertFalse(reason, reason.contains("key identity, or strip level"))
-        assertTrue(reason, reason.contains("eviction is not proven"))
-        assertFalse(reason, reason.lowercase().contains("params"))
         val text = problemCacheCopyText(listOf(device))!!
-        assertTrue(text, text.contains("Problems: params/routing-key change"))
+        assertTrue(text, text.contains(
+            "Problems: cold after update + long idle (expected once)"))
         assertFalse(text, text.contains("restart/provider switch,"))
         assertFalse(text, text.contains(", cold cache"))
         // Params and key together: one routing kind, params phrase
@@ -663,12 +662,9 @@ class CacheUsageTest {
             firstDiff = "append(+4)+params+key", cacheClass = "main",
             cacheIdentity = identity.replace(
                 "params=same", "params=changed"))
-        assertEquals(listOf("routing"), cacheProblemKinds(both))
+        assertEquals(listOf("upgradeReturn"), cacheProblemKinds(both))
         val bothReason = cacheMissReason(both, force = true)!!
-        assertTrue(bothReason, bothReason.contains("Request parameters changed"))
-        assertFalse(bothReason, bothReason.contains("summary, routing"))
-        assertEquals(bothReason, 1,
-            bothReason.split("routing key changed").size - 1)
+        assertTrue(bothReason, bothReason.contains("Cold after update"))
         // A recorded system cause beside restart+cold is likewise
         // the single problem line; restart+cold alone stay both.
         val systemCold = row(342201, 0).copy(
