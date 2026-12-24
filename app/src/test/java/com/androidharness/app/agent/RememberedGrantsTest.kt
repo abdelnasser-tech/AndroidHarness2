@@ -88,7 +88,7 @@ class RememberedGrantsTest {
         val a = store.start("a", "/a")
         val b = store.start("b", "/b")
         store.remember("a", "read_file")
-        store.remember("a", ShellPolicy.grantKey("shell", "ls -la")))
+        store.remember("a", ShellPolicy.grantKey("shell", "ls -la"))
         store.remember("b", "read_file")
         store.revokeAll("/a")
         assertTrue(a.isEmpty())
