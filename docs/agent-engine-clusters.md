@@ -171,3 +171,47 @@ verbatim, reprompt return/discard shape, terminal branch order and
 gates, exactly two terminal breaks. No production code, prompt,
 tool, schema, wire, settings, or cache-prefix change; ask_user
 carding and action-ladder semantics untouched.
+## streamEventHandler audit (ah2-pool-streamhandler)
+
+Base: `ah2-80-integrate` @ `47b5b6c`, AgentEngine.kt 3,091 lines,
+handler at lines 706-825 (~120) plus its intake locals
+(codeReady/codeDelta/blockPreviews/answerText, ~640-705).
+
+Capture map (why the whole handler stays): thinkingTiming,
+responseStarted, config (delegated), attemptKeyId/Slot, responseState,
+reasoningSetting, thinking/text builders (swapped on attempt reset),
+first/lastTokenNs, calls via codeReady, successfulKeyId/Slot
+(delegated), sessionId, pendingRequestChars/ImageTokens (delegated),
+learnedRatios/estimateAnchor (delegated), learnCharsPerToken,
+reasoningTokens, outputTokens, requestOptions, pendingPrefix,
+stallInfoForUsage, networkKindForUsage, lastFinishReason,
+lastStreamProgressEmitNs, emit. The Usage branch also owns
+cache-diagnostic side effects (CachePrefixLogger recordUsage/
+recordSuccessfulKey/recordAnchor, estimator learning) whose order
+relative to the Usage emit is behavior. A whole-handler host seam
+would need ~25 callbacks read/written at call time (builders and
+delegated vars cannot be captured by value: onAttemptStart swaps
+text/thinking/calls and resets timing/output state), which is more
+compile risk than the move is worth without a local toolchain.
+
+Extracted this slice (verbatim, small host seams, event-sequence
+tests in RunLoopHelpersTest):
+
+- thinkingDelta intake (was duplicated top-level and nested in
+  Batch): mark-token (non-empty only) -> append -> emit; empty
+  deltas still append and emit.
+- Nested Batch dispatch: order pinned; top-level-only events
+  (ProviderChanged, Retrying, ResponseState, ThinkingConfigured,
+  Usage, Done, Failure, nested Batch) remain ignored nested, as
+  inline — flattening would change the event sequence.
+- Progress tail: 250ms StreamProgress throttle (now/counts read
+  lazily, throttle stamped before emit so a throwing emitter leaves
+  identical state), then ThinkingProgress on timing change.
+- Stall diagnostic detail string from the Usage branch.
+- markToken local dedupes the four first/last-token stamp copies
+  (codeDelta, answerText, thinking top-level, thinking nested).
+
+Remaining, in order: codeReady/codeDelta/blockPreviews/answerText
+behind a host seam (fileBlocks/codeTracker/argumentFragments state,
+buffered-model marking), then the Usage branch only with
+cache-diagnostic order pins, then the handler shell itself.

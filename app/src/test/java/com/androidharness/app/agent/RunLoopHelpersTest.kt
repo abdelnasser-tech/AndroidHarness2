@@ -2,14 +2,17 @@ package com.androidharness.app.agent
 
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
+import com.androidharness.app.core.ToolCallData
 import com.androidharness.app.llm.ProviderConfig
 import com.androidharness.app.llm.ProviderType
 import com.androidharness.app.llm.RequestOptions
+import com.androidharness.app.llm.StreamEvent
 import com.androidharness.app.workspace.FileFs
 import com.androidharness.app.workspace.UnboundedFileFs
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import kotlinx.coroutines.runBlocking
@@ -17,7 +20,9 @@ import org.junit.Test
 
 /**
  * Pins the run() sub-clusters extracted verbatim into RunLoopHelpers:
- * steering intake, round-preparation decisions, image-relief count,
+ * steering intake, round-preparation decisions, stream-handler
+ * sub-clusters (thinking intake, batch dispatch, progress tail, stall
+ * diagnostic detail), image-relief count,
  * execution workspace, round blocked tools, stall windows, image-count
  * hard cap, and the pending cache-prefix call shape. The loop's
  * streaming/guard/fold order stays in AgentEngine; these helpers must
@@ -269,5 +274,171 @@ class RunLoopHelpersTest {
         )) {
             assertEquals(call, 1, engine.split(call).size - 1)
         }
+    }
+
+    @Test
+    fun thinkingDeltaMarksAppendsAndEmitsInOrder() = runBlocking {
+        val order = mutableListOf<String>()
+        val thinking = StringBuilder()
+        val host = RunLoopHelpers.ThinkingDeltaHost(
+            markToken = { order += "mark" },
+            appendThinking = { thinking.append(it); order += "append:$it" },
+            emit = { order += "emit:" + (it as AgentEvent.Thinking).delta },
+        )
+        RunLoopHelpers.thinkingDelta(host, "plan")
+        // Empty delta: no token stamp, still appends and emits.
+        RunLoopHelpers.thinkingDelta(host, "")
+        assertEquals(
+            listOf("mark", "append:plan", "emit:plan", "append:", "emit:"),
+            order)
+        assertEquals("plan", thinking.toString())
+    }
+
+    @Test
+    fun streamBatchDispatchesInOrderAndIgnoresTopLevelOnlyEvents() = runBlocking {
+        val order = mutableListOf<String>()
+        val host = RunLoopHelpers.StreamBatchHost(
+            answerText = { order += "text:$it" },
+            thinkingDelta = { order += "thinking:$it" },
+            codeDelta = { order += "delta:${it.id}" },
+            codeReady = { order += "ready:${it.id}" },
+            keySelected = { keyId, keySlot -> order += "key:$keyId/$keySlot" },
+            emit = { order += "emit:" + (it as AgentEvent.NetworkPhase).phase },
+        )
+        val call = ToolCallData("c1", "shell", "{}")
+        val call2 = ToolCallData("c2", "shell", "{}")
+        RunLoopHelpers.streamBatch(host, listOf(
+            StreamEvent.KeySelected("k1", 2),
+            StreamEvent.TextDelta("hi"),
+            // Top-level-only events nested in a batch are ignored, as
+            // the inline dispatch ignored them.
+            StreamEvent.Done("stop"),
+            StreamEvent.Usage(10, 5),
+            StreamEvent.Retrying(1, 100, "again"),
+            StreamEvent.ThinkingConfigured("high"),
+            StreamEvent.Batch(listOf(StreamEvent.TextDelta("nested"))),
+            StreamEvent.ThinkingDelta("plan"),
+            StreamEvent.ToolCallDelta("c1", "shell", "{"),
+            StreamEvent.ToolCallBatch(listOf(call, call2)),
+            StreamEvent.ToolCallReady(call),
+            StreamEvent.NetworkPhase("tls", "example.invalid"),
+            StreamEvent.Failure("boom"),
+        ))
+        assertEquals(
+            listOf(
+                "key:k1/2", "text:hi", "thinking:plan", "delta:c1",
+                "ready:c1", "ready:c2", "ready:c1", "emit:tls",
+            ),
+            order)
+    }
+
+    @Test
+    fun streamProgressTailThrottlesAndOrdersProgressEvents() = runBlocking {
+        val events = mutableListOf<AgentEvent>()
+        var lastEmit = 0L
+        var countsRead = 0
+        suspend fun tail(event: StreamEvent, now: Long,
+                         previous: ThinkingTiming, timing: ThinkingTiming) =
+            RunLoopHelpers.streamProgressTail(
+                event = event,
+                previousTiming = previous,
+                timing = timing,
+                lastEmitNs = lastEmit,
+                nowNs = { now },
+                outputChars = { countsRead++; 12 },
+                thinkingChars = { countsRead++; 4 },
+                outputTokens = { countsRead++; 0 },
+                markEmitted = { lastEmit = it },
+                emit = { events += it },
+            )
+        val idle = ThinkingTiming()
+        val running = ThinkingTiming(startedAt = 100)
+        // First response-output event emits progress (throttle starts
+        // at zero), then thinking progress for the timing change.
+        tail(StreamEvent.TextDelta("hi"), 300_000_000L, idle, running)
+        assertEquals(2, events.size)
+        val progress = events[0] as AgentEvent.StreamProgress
+        assertEquals("TextDelta", progress.eventType)
+        assertEquals(12, progress.outputChars)
+        assertEquals(4, progress.thinkingChars)
+        assertNull(progress.outputTokens)
+        assertEquals(AgentEvent.ThinkingProgress(running), events[1])
+        assertEquals(300_000_000L, lastEmit)
+        assertEquals(3, countsRead)
+        // Inside the 250ms window: no progress, counts never read,
+        // unchanged timing emits nothing.
+        tail(StreamEvent.TextDelta("more"), 400_000_000L, running, running)
+        assertEquals(2, events.size)
+        assertEquals(3, countsRead)
+        assertEquals(300_000_000L, lastEmit)
+        // Non-output event past the window: still no stream progress;
+        // a timing change alone emits thinking progress.
+        tail(StreamEvent.NetworkPhase("dns", null), 900_000_000L, running, idle)
+        assertEquals(3, events.size)
+        assertEquals(AgentEvent.ThinkingProgress(idle), events[2])
+        assertEquals(300_000_000L, lastEmit)
+        // Exactly at the window boundary emits again.
+        tail(StreamEvent.ThinkingDelta("plan"), 550_000_000L, idle, idle)
+        assertEquals(4, events.size)
+        assertEquals("ThinkingDelta",
+            (events[3] as AgentEvent.StreamProgress).eventType)
+        assertEquals(550_000_000L, lastEmit)
+    }
+
+    @Test
+    fun stallDiagnosticDetailExactStrings() {
+        assertNull(RunLoopHelpers.stallDiagnosticDetail(
+            null, NetworkFailureKind.NONE))
+        assertEquals(
+            "stallKind=firstToken;stallMs=45000;stallRetry=2;" +
+                "stallIdentity=same;networkKind=none",
+            RunLoopHelpers.stallDiagnosticDetail(
+                StallRetryInfo("first-token", 45_000, 2, "identity same"),
+                NetworkFailureKind.NONE))
+        assertEquals(
+            "stallKind=midstream;stallMs=9000;stallRetry=1;" +
+                "stallIdentity=changed;networkKind=tcp_connect",
+            RunLoopHelpers.stallDiagnosticDetail(
+                StallRetryInfo("midstream", 9_000, 1, "prefix changed"),
+                NetworkFailureKind.TCP_CONNECT))
+        assertEquals(
+            "stallKind=midstream;stallMs=1000;stallRetry=3;" +
+                "stallIdentity=unknown;networkKind=dns",
+            RunLoopHelpers.stallDiagnosticDetail(
+                StallRetryInfo("other", 1_000, 3, "identity unknown"),
+                NetworkFailureKind.DNS))
+    }
+
+    @Test
+    fun streamHandlerCallSites() {
+        val engine = source("AgentEngine.kt")
+        val helpers = source("RunLoopHelpers.kt")
+        // Each extracted sub-cluster delegates once from the handler;
+        // thinking intake also has its local delegate definition.
+        assertEquals(1, engine.split("RunLoopHelpers.thinkingDelta(").size - 1)
+        assertEquals(1, engine.split("RunLoopHelpers.streamBatch(").size - 1)
+        assertEquals(1, engine.split("RunLoopHelpers.streamProgressTail(").size - 1)
+        assertEquals(1, engine.split("RunLoopHelpers.stallDiagnosticDetail(").size - 1)
+        assertEquals(2, engine.split("thinkingDelta(event.text)").size - 1 +
+            engine.split("thinkingDelta = { thinkingDelta(it) }").size - 1)
+        // Token stamping is one local function, called from codeDelta,
+        // answerText, and the thinking host; the inline copies are gone.
+        assertEquals(4, engine.split("markToken()").size - 1)
+        assertEquals(1, engine.split("if (firstTokenNs == 0L) firstTokenNs = now").size - 1)
+        // Host callbacks read/write the round's own vars at call time.
+        assertTrue(engine.contains("appendThinking = { thinking.append(it) }"))
+        assertTrue(engine.contains("markEmitted = { lastStreamProgressEmitNs = it }"))
+        assertTrue(engine.contains("outputChars = { text.length }"))
+        assertTrue(engine.contains("thinkingChars = { thinking.length }"))
+        // The handler itself, its Usage/cache-diagnostic body, and the
+        // top-level dispatch stay in the engine.
+        assertTrue(engine.contains("val streamEventHandler"))
+        assertTrue(engine.contains("CachePrefixLogger.recordUsage("))
+        assertTrue(engine.contains("is StreamEvent.ProviderChanged"))
+        // Stall wording lives only in the helper now.
+        assertFalse(engine.contains("stallKind="))
+        assertTrue(helpers.contains("stallKind="))
+        assertTrue(helpers.contains("250_000_000L"))
+        assertFalse(engine.contains("250_000_000L"))
     }
 }

@@ -641,6 +641,20 @@ class AgentEngine(
             // Argument fragments seen per call; one fragment for a whole write means the server buffered it.
             val argumentFragments = HashMap<String, Int>()
 
+            /** First/last token stamps for this attempt; first stamp wins. */
+            fun markToken() {
+                val now = System.nanoTime()
+                if (firstTokenNs == 0L) firstTokenNs = now
+                lastTokenNs = now
+            }
+
+            suspend fun thinkingDelta(text: String) = RunLoopHelpers.thinkingDelta(
+                RunLoopHelpers.ThinkingDeltaHost(
+                    markToken = { markToken() },
+                    appendThinking = { thinking.append(it) },
+                    emit = emit,
+                ), text)
+
             suspend fun codeReady(original: ToolCallData) {
                 var call = original
                 if (!conversation.isChat && call.name in LiveCodePreview.tools &&
@@ -665,9 +679,7 @@ class AgentEngine(
 
             suspend fun codeDelta(event: StreamEvent.ToolCallDelta) {
                 if (event.arguments.isNotEmpty()) {
-                    val now = System.nanoTime()
-                    if (firstTokenNs == 0L) firstTokenNs = now
-                    lastTokenNs = now
+                    markToken()
                     argumentFragments[event.id] = (argumentFragments[event.id] ?: 0) + 1
                 }
                 if (!conversation.isChat) codeTracker.delta(event, execWorkspace)?.let { emit(AgentEvent.CodeDraft(it)) }
@@ -687,11 +699,7 @@ class AgentEngine(
             }
 
             suspend fun answerText(delta: String) {
-                if (delta.isNotEmpty()) {
-                    val now = System.nanoTime()
-                    if (firstTokenNs == 0L) firstTokenNs = now
-                    lastTokenNs = now
-                }
+                if (delta.isNotEmpty()) markToken()
                 val visible = fileBlocks?.feed(delta) ?: delta
                 text.append(visible)
                 if (visible.isNotEmpty() || fileBlocks == null) emit(AgentEvent.Text(visible))
@@ -721,41 +729,22 @@ class AgentEngine(
                     is StreamEvent.TextDelta -> answerText(event.text)
                     is StreamEvent.ResponseState -> responseState = event.state
                     is StreamEvent.ThinkingConfigured -> reasoningSetting = event.label
-                    is StreamEvent.ThinkingDelta -> {
-                        if (event.text.isNotEmpty()) {
-                            val now = System.nanoTime()
-                            if (firstTokenNs == 0L) firstTokenNs = now
-                            lastTokenNs = now
-                        }
-                        thinking.append(event.text)
-                        emit(AgentEvent.Thinking(event.text))
-                    }
+                    is StreamEvent.ThinkingDelta -> thinkingDelta(event.text)
                     is StreamEvent.ToolCallDelta -> codeDelta(event)
                     is StreamEvent.ToolCallReady -> codeReady(event.call)
                     is StreamEvent.ToolCallBatch -> event.calls.forEach { codeReady(it) }
-                    is StreamEvent.Batch -> event.events.forEach { nested ->
-                        when (nested) {
-                            is StreamEvent.TextDelta -> answerText(nested.text)
-                            is StreamEvent.ThinkingDelta -> {
-                                if (nested.text.isNotEmpty()) {
-                                    val now = System.nanoTime()
-                                    if (firstTokenNs == 0L) firstTokenNs = now
-                                    lastTokenNs = now
-                                }
-                                thinking.append(nested.text)
-                                emit(AgentEvent.Thinking(nested.text))
-                            }
-                            is StreamEvent.ToolCallDelta -> codeDelta(nested)
-                            is StreamEvent.ToolCallReady -> codeReady(nested.call)
-                            is StreamEvent.ToolCallBatch -> nested.calls.forEach { codeReady(it) }
-                            is StreamEvent.KeySelected -> {
-                                attemptKeyId = nested.keyId
-                                attemptKeySlot = nested.keySlot
-                            }
-                            is StreamEvent.NetworkPhase -> emit(AgentEvent.NetworkPhase(nested.phase, nested.host))
-                            else -> {}
-                        }
-                    }
+                    is StreamEvent.Batch -> RunLoopHelpers.streamBatch(
+                        RunLoopHelpers.StreamBatchHost(
+                            answerText = { answerText(it) },
+                            thinkingDelta = { thinkingDelta(it) },
+                            codeDelta = { codeDelta(it) },
+                            codeReady = { codeReady(it) },
+                            keySelected = { keyId, keySlot ->
+                                attemptKeyId = keyId
+                                attemptKeySlot = keySlot
+                            },
+                            emit = emit,
+                        ), event.events)
                     is StreamEvent.Usage -> {
                         if (event.keyId != null) {
                             successfulKeyId = event.keyId
@@ -794,12 +783,8 @@ class AgentEngine(
                                     pendingPrefix.label,
                                     listOfNotNull(
                                         pendingPrefix.identityDetailWithKey(event.keyId, event.keySlot),
-                                        stallInfoForUsage?.let { stall ->
-                                            "stallKind=${if (stall.kind == "first-token") "firstToken" else "midstream"}" +
-                                                ";stallMs=${stall.silentMs};stallRetry=${stall.retryCount}" +
-                                                ";stallIdentity=${if ("changed" in stall.identitySummary) "changed" else if ("unknown" in stall.identitySummary) "unknown" else "same"}" +
-                                                ";networkKind=${networkKindForUsage.name.lowercase()}"
-                                        },
+                                        RunLoopHelpers.stallDiagnosticDetail(
+                                            stallInfoForUsage, networkKindForUsage),
                                     ).joinToString(";").ifBlank { null }),
                             )
                         )
@@ -807,19 +792,18 @@ class AgentEngine(
                     is StreamEvent.Done -> lastFinishReason = event.finishReason
                     else -> {}
                 }
-                if (event.hasResponseOutput()) {
-                    val nowNs = System.nanoTime()
-                    if (nowNs - lastStreamProgressEmitNs >= 250_000_000L) {
-                        lastStreamProgressEmitNs = nowNs
-                        emit(AgentEvent.StreamProgress(
-                            eventType = event.javaClass.simpleName,
-                            outputChars = text.length,
-                            thinkingChars = thinking.length,
-                            outputTokens = outputTokens.takeIf { it > 0 },
-                        ))
-                    }
-                }
-                if (thinkingTiming != previousTiming) emit(AgentEvent.ThinkingProgress(thinkingTiming))
+                RunLoopHelpers.streamProgressTail(
+                    event = event,
+                    previousTiming = previousTiming,
+                    timing = thinkingTiming,
+                    lastEmitNs = lastStreamProgressEmitNs,
+                    nowNs = { System.nanoTime() },
+                    outputChars = { text.length },
+                    thinkingChars = { thinking.length },
+                    outputTokens = { outputTokens },
+                    markEmitted = { lastStreamProgressEmitNs = it },
+                    emit = emit,
+                )
             }
 
             // Request attempt loop: transient failures (429/5xx/network) are

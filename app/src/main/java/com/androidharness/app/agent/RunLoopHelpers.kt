@@ -1,7 +1,10 @@
 package com.androidharness.app.agent
 
 import com.androidharness.app.core.ChatMessage
+import com.androidharness.app.core.ToolCallData
 import com.androidharness.app.llm.ProviderConfig
+import com.androidharness.app.llm.StreamEvent
+import com.androidharness.app.llm.hasResponseOutput
 import com.androidharness.app.llm.RequestOptions
 import com.androidharness.app.llm.ToolSchema
 import com.androidharness.app.workspace.UnboundedFileFs
@@ -13,7 +16,10 @@ import com.androidharness.app.workspace.WorkspaceFs
  * decisions (hygiene deferral, sandbox-off, fold blocked-tool merge,
  * compaction change label), image-relief count, execution workspace
  * selection, round blocked-tool additions, pending cache-prefix
- * preparation, stall windows, and the image-count hard cap. The loop
+ * preparation, stall windows, the image-count hard cap, and the
+ * stream-handler sub-clusters that do not need the round's full state
+ * (thinking-delta intake, nested batch dispatch, the progress tail,
+ * and the stall diagnostic detail). The loop
  * itself (streaming, guards, fold triggers) stays in AgentEngine;
  * these helpers take every input explicitly and preserve the original
  * evaluation order and laziness, so request bytes, cache identity,
@@ -188,4 +194,118 @@ internal object RunLoopHelpers {
     /** Pending-prefix change label for the post-fold request. */
     fun compactionChangeLabel(imageEvictionLabel: String?): String =
         listOfNotNull("compaction", imageEvictionLabel).joinToString("+")
+
+    /**
+     * Engine dependencies for thinking-delta intake. [markToken] stamps
+     * the round's first/last token times, [appendThinking] appends to
+     * the round's current thinking builder (read at call time, so an
+     * attempt reset that swaps the builder is honored).
+     */
+    data class ThinkingDeltaHost(
+        val markToken: () -> Unit,
+        val appendThinking: (String) -> Unit,
+        val emit: suspend (AgentEvent) -> Unit,
+    )
+
+    /**
+     * One thinking delta, top-level or nested in a batch: stamp token
+     * timing for non-empty text, append, then emit, in that order.
+     * Empty deltas still append (a no-op) and still emit, exactly as
+     * the two inline copies did.
+     */
+    suspend fun thinkingDelta(host: ThinkingDeltaHost, text: String) {
+        if (text.isNotEmpty()) host.markToken()
+        host.appendThinking(text)
+        host.emit(AgentEvent.Thinking(text))
+    }
+
+    /**
+     * Engine dependencies for nested batch dispatch: the round's own
+     * answer/thinking/code intake functions, the attempt-key sink, and
+     * the event emitter.
+     */
+    data class StreamBatchHost(
+        val answerText: suspend (String) -> Unit,
+        val thinkingDelta: suspend (String) -> Unit,
+        val codeDelta: suspend (StreamEvent.ToolCallDelta) -> Unit,
+        val codeReady: suspend (ToolCallData) -> Unit,
+        val keySelected: (String?, Int?) -> Unit,
+        val emit: suspend (AgentEvent) -> Unit,
+    )
+
+    /**
+     * Nested events inside one provider batch, dispatched in order.
+     * Only the display/intake subset is handled: provider-changed,
+     * retrying, response-state, thinking-configured, usage, done,
+     * failure, and a nested batch itself are ignored here, exactly as
+     * the inline dispatch ignored them (the top-level handler owns
+     * those; a batch never carries them from a well-behaved provider,
+     * and flattening here would change the event sequence).
+     */
+    suspend fun streamBatch(host: StreamBatchHost, events: List<StreamEvent>) {
+        events.forEach { nested ->
+            when (nested) {
+                is StreamEvent.TextDelta -> host.answerText(nested.text)
+                is StreamEvent.ThinkingDelta -> host.thinkingDelta(nested.text)
+                is StreamEvent.ToolCallDelta -> host.codeDelta(nested)
+                is StreamEvent.ToolCallReady -> host.codeReady(nested.call)
+                is StreamEvent.ToolCallBatch -> nested.calls.forEach { host.codeReady(it) }
+                is StreamEvent.KeySelected -> host.keySelected(nested.keyId, nested.keySlot)
+                is StreamEvent.NetworkPhase ->
+                    host.emit(AgentEvent.NetworkPhase(nested.phase, nested.host))
+                else -> {}
+            }
+        }
+    }
+
+    /**
+     * The tail of every stream-event handling: throttled stream
+     * progress for response-output events, then thinking progress when
+     * the timing changed. [nowNs] is only read for response-output
+     * events; the char/token counts are only read when a progress
+     * event actually emits; [markEmitted] stamps the throttle before
+     * the emit, so a throwing emitter leaves the same state the
+     * inline code left. Event order is unchanged.
+     */
+    suspend fun streamProgressTail(
+        event: StreamEvent,
+        previousTiming: ThinkingTiming,
+        timing: ThinkingTiming,
+        lastEmitNs: Long,
+        nowNs: () -> Long,
+        outputChars: () -> Int,
+        thinkingChars: () -> Int,
+        outputTokens: () -> Int,
+        markEmitted: (Long) -> Unit,
+        emit: suspend (AgentEvent) -> Unit,
+    ) {
+        if (event.hasResponseOutput()) {
+            val now = nowNs()
+            if (now - lastEmitNs >= 250_000_000L) {
+                markEmitted(now)
+                emit(AgentEvent.StreamProgress(
+                    eventType = event.javaClass.simpleName,
+                    outputChars = outputChars(),
+                    thinkingChars = thinkingChars(),
+                    outputTokens = outputTokens().takeIf { it > 0 },
+                ))
+            }
+        }
+        if (timing != previousTiming) emit(AgentEvent.ThinkingProgress(timing))
+    }
+
+    /**
+     * Stall detail appended to the usage row's cache diagnostics after
+     * a stall/network retry; null when no stall preceded the request.
+     * Labels and numbers only, byte-identical to the inline string.
+     */
+    fun stallDiagnosticDetail(
+        stall: StallRetryInfo?,
+        networkKind: NetworkFailureKind,
+    ): String? = stall?.let { stall ->
+        "stallKind=${if (stall.kind == "first-token") "firstToken" else "midstream"}" +
+            ";stallMs=${stall.silentMs};stallRetry=${stall.retryCount}" +
+            ";stallIdentity=${if ("changed" in stall.identitySummary) "changed" else if ("unknown" in stall.identitySummary) "unknown" else "same"}" +
+            ";networkKind=${networkKind.name.lowercase()}"
+    }
 }
