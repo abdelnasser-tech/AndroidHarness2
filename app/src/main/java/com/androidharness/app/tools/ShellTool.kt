@@ -27,6 +27,9 @@ class ShellTool(
         "If the active workspace is a picked folder (SAF), the command runs in the app's shell " +
         "workspace and a note is added. Returns the exit code plus captured stdout and stderr " +
         "as separate sections; output written before a timeout is preserved. " +
+        "Long or network commands must print progress (unbuffered, e.g. python3 -u) at least every ~30s, " +
+        "or run via shell_background and wait; a command with no output and no CPU progress is hang-killed " +
+        "well before its timeout. " +
         "pipefail is on where the shell supports it, so a pipeline fails if any stage fails; set +o pipefail opts out."
     override val parametersSchema = Schema.obj(
         mapOf(
@@ -130,10 +133,21 @@ class ShellTool(
             ToolResult(ok = !res.timedOut && res.exitCode == 0 && !hasSymlinkError, output = sb.toString().trimEnd())
         }
 
-    private fun String.truncated(): String =
-        if (length <= MAX_OUTPUT_CHARS) this
-        else substring(0, MAX_OUTPUT_CHARS) + "\n[truncated]"
+    private fun String.truncated(): String = shellOutputTruncated(this, MAX_OUTPUT_CHARS)
 }
+
+/**
+ * Shell stdout/stderr cap with a loud marker. The bare "[truncated]"
+ * it replaced let the model claim an entry was missing from output it
+ * had only seen part of (device, 4.1-78: a truncated APPS line read as
+ * a missing package, burning a card + verification segment). Counts
+ * plus the exact-count instruction make absence claims checkable.
+ */
+internal fun shellOutputTruncated(text: String, maxChars: Int): String =
+    if (text.length <= maxChars) text
+    else text.substring(0, maxChars) +
+        "\n[TRUNCATED: showing $maxChars of ${text.length} chars — do not claim " +
+        "anything is absent from this output; verify with an exact count/grep.]"
 
 /** A pinned Android transport must never silently execute on an SSH host. */
 internal fun validateShellAccess(access: String?, remote: Boolean) {

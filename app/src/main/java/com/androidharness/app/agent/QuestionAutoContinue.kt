@@ -49,10 +49,28 @@ object QuestionAutoContinue {
     fun answer(request: QuestionRequest): String? =
         request.recommended.mapNotNull(request.options::getOrNull).takeIf { it.isNotEmpty() }?.joinToString("; ")
 
+    /**
+     * Appended to every ask_user result. Device loop (4.1-78): the bare
+     * "The user answered: ..." result read as a fresh user event, so the
+     * model re-ran its end-of-turn worldbook checklist and carded the
+     * report again, three times. Naming the result a continuation of
+     * the same turn breaks that re-arming. History-append only: no
+     * prefix or schema change, applies in existing chats immediately.
+     */
+    const val CONTINUATION_MARKER =
+        "[ask_user decision received — continuation of the current turn, not a new request. " +
+            "Continue directly; do not re-post your prior report or open another checkpoint " +
+            "unless a new genuine decision blocks work.]"
+
+    /** The wording the model gets back for a person's own answer, answer text first and intact. */
+    fun answeredToolResult(answer: String): String =
+        "The user answered: $answer\n$CONTINUATION_MARKER"
+
     /** The wording the model gets back, so it knows no person made this choice. */
     fun toolResult(answer: String): String =
         "The user did not answer within 5 minutes, so the app continued with the option you recommended: $answer. " +
-            "This was not the user's own choice. Carry on with it, say in your next message that you did, and be ready to change course."
+            "This was not the user's own choice. Carry on with it, say in your next message that you did, and be ready to change course.\n" +
+            CONTINUATION_MARKER
 
     /**
      * Runs the countdown for one open question. [enabled] is the setting, [open] stays true

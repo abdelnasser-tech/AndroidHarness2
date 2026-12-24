@@ -151,7 +151,11 @@ internal object AskUserOptions {
  * options are report paragraphs is not a choice. Reject so the model
  * reports in text or asks a real question. Everything else cards as-is.
  */
-internal fun askUserReportDumpRejection(question: String, options: List<AskUserOption>): String? {
+internal fun askUserReportDumpRejection(
+    question: String,
+    options: List<AskUserOption>,
+    priorRejections: Int = 0,
+): String? {
     val q = question.trim().trim('*', '#', ' ')
     val asksSomething = '?' in q || Regex(
         "\\b(choose|pick|select|which|should|want|prefer|approve|confirm)\\b",
@@ -159,6 +163,11 @@ internal fun askUserReportDumpRejection(question: String, options: List<AskUserO
     ).containsMatchIn(q)
     val paragraph = options.any { (it.label.length + (it.description?.length ?: 0)) > 200 }
     if (asksSomething || !paragraph) return null
+    // A second consecutive dump gets a hard stop, so a rejection loop
+    // ends in plain text instead of re-carding. A corrected genuine
+    // question never reaches here: it passes the check above and cards.
+    if (priorRejections >= 1) return "ask_user rejected again: that is still a report, not a question. " +
+        "Do not call ask_user again this turn; finish in plain text."
     return "ask_user rejected: that is a report, not a question. Report it in text " +
         "and continue, or ask one short question with short options."
 }

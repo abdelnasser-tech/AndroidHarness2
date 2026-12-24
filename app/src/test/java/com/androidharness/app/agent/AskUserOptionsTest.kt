@@ -386,4 +386,19 @@ class AskUserOptionsTest {
             "Should I continue with the migration?",
             listOf(AskUserOption("Continue", "x".repeat(300)), AskUserOption("Stop"))))
     }
+
+    @Test fun secondConsecutiveReportDumpGetsTheHardStop() {
+        val dump = listOf(AskUserOption("Search optimization", "x".repeat(250)))
+        val first = askUserReportDumpRejection("**Worldbook items in this turn**", dump)
+        assertTrue(first!!.contains("Report it in text"))
+        val second = askUserReportDumpRejection(
+            "**Worldbook items in this turn**", dump, priorRejections = 1)
+        assertTrue(second!!.contains("Do not call ask_user again this turn"))
+        assertTrue(second.contains("finish in plain text"))
+        // A corrected genuine concise question after a rejection still cards.
+        assertEquals(null, askUserReportDumpRejection(
+            "Which scope should I build?",
+            listOf(AskUserOption("Full fix"), AskUserOption("Backup only")),
+            priorRejections = 1))
+    }
 }

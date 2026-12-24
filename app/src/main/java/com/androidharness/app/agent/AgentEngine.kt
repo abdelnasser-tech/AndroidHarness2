@@ -464,6 +464,14 @@ class AgentEngine(
     /** The memory budget each session's last run used, so context estimates match what is sent. */
     private val memoryBudgets = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
+    /**
+     * Consecutive ask_user report-dump rejections per session/turn, so a
+     * second dump gets the hard-stop wording. Cleared by any ask_user
+     * call that passes the check; entries only exist for turns that
+     * dumped, and the map is size-capped below.
+     */
+    private val askUserDumpRejections = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
     /** Live tool-schema changes held for a fold, by session, for cache diagnostics. */
     private val pendingToolSchemaChanges =
         java.util.concurrent.ConcurrentHashMap<String, List<String>>()
@@ -2768,7 +2776,7 @@ class AgentEngine(
             }
             val result = ToolResult(true,
                 if (request.autoAnswered) QuestionAutoContinue.toolResult(answer)
-                else "The user answered: $answer")
+                else QuestionAutoContinue.answeredToolResult(answer))
             working += toolMessage(pendingCall, result)
             emit(AgentEvent.ToolFinished(pendingCall.id, result))
         }
@@ -3731,8 +3739,16 @@ class AgentEngine(
             // vanilla behavior otherwise. Synthetic BoundedChoiceGuard
             // cards (ask-user-<turn>-<round>) stay exempt.
             if (!call.id.startsWith("ask-user-")) {
-                askUserReportDumpRejection(questionText, richOptions)
-                    ?.let { return ToolResult(false, it) }
+                val dumpKey = "$sessionId/$turnId"
+                val rejection = askUserReportDumpRejection(
+                    questionText, richOptions, askUserDumpRejections[dumpKey] ?: 0)
+                if (rejection != null) {
+                    if (askUserDumpRejections.size > 64) askUserDumpRejections.clear()
+                    askUserDumpRejections[dumpKey] =
+                        (askUserDumpRejections[dumpKey] ?: 0) + 1
+                    return ToolResult(false, rejection)
+                }
+                askUserDumpRejections.remove(dumpKey)
             }
             val shownRich = richOptions.take(8)
             val shown = shownRich.map { it.label }
@@ -3756,7 +3772,7 @@ class AgentEngine(
                 val description = shownRich.getOrNull(index)?.description
                 if (index >= 0 && !description.isNullOrBlank()) "$part - $description" else part
             }
-            return ToolResult(true, if (request.autoAnswered) QuestionAutoContinue.toolResult(answer) else "The user answered: $answer")
+            return ToolResult(true, if (request.autoAnswered) QuestionAutoContinue.toolResult(answer) else QuestionAutoContinue.answeredToolResult(answer))
         }
 
         val command = if (com.androidharness.app.tools.ShellPolicy.isShellTool(call.name)) {
