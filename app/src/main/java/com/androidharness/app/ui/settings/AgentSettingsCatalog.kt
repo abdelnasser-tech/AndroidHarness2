@@ -310,13 +310,16 @@ internal object AgentSettingsCatalog {
             read = { it.maxContextTokens.toString() }, write = { r, v -> r.setMaxContextTokens(v.toDouble().toInt()) }),
         AgentSetting("summary_enabled", R.string.summary_settings_enable, SettingsPage.AGENT, SettingKind.Toggle,
             "Conversation summary for Chat and Code. When on, compaction triggers at the summary ratio, or by message " +
-                "count since the last compaction summary once context use reaches 90 percent of that limit.",
+                "count since the last compaction summary once context use reaches 90 percent of the effective limit. " +
+                "On large flat-priced windows with cheap cache reads (Ember 1.1 at 1M), a ratio of 0.75 or higher " +
+                "defers the fold to 0.90; a lower ratio is never raised.",
             R.string.summary_settings_enable, "summary summarize compaction compact context enable automatic autocompact ratio message count",
             read = { it.summaryEnabled.toString() }, write = { r, v -> r.setSummaryEnabled(bool(v)) }),
         AgentSetting("summary_ratio", R.string.summary_settings_token_threshold, SettingsPage.AGENT,
             SettingKind.Range(0.1, 0.95, RangeUnit.COUNT),
             "Share of available context that triggers a conversation summary, 0.1 to 0.95, default 0.75. " +
-                "The trigger is capped so reply headroom remains. Messages since the last compaction summary can trigger sooner when that trigger is on.",
+                "The trigger is capped so reply headroom remains. At 0.75 or higher on a large cheap-cache window " +
+                "the fold defers to 0.90. Messages since the last compaction summary can trigger sooner when that trigger is on.",
             R.string.summary_settings_token_threshold, "summary compact compaction summarize context threshold ratio percent autocompact",
             read = { it.summaryTokenThreshold.toString() }, write = { r, v -> r.setSummaryTokenThreshold(v.toFloat()) }),
         AgentSetting("summary_by_message_count", R.string.summary_settings_by_message_count, SettingsPage.AGENT, SettingKind.Toggle,

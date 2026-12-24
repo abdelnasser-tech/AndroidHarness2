@@ -731,4 +731,20 @@ internal val settingsControlEntries: List<SettingsSearchEntry> = listOfNotNull(
         "daily backup now run immediately manual archive chats", anchor = R.string.daily_backup_title),
     SettingsSearchEntry(R.string.daily_backup_save_schedule, null, SettingsPage.BACKUP,
         "daily backup save schedule hour minute time automatic", anchor = R.string.daily_backup_title),
+    // Pages that previously had only their page-level entry: their main
+    // actions are now findable by name, not just by page keywords.
+    control(SettingsPage.STORAGE, R.string.settings_storage_review_cleanup, R.string.settings_storage_cleanup_note,
+        "storage cleanup review delete caches build folders free disk space reclaim"),
+    control(SettingsPage.SYNC, R.string.sync_add_connection, null,
+        "sync add connection ftp sftp server profile remote folder transfer upload download"),
+    control(SettingsPage.PLUGINS, R.string.pm_add, null,
+        "plugins add install marketplace github npm bundle discover"),
+    control(SettingsPage.SKILLS, R.string.settings_skills_add, null,
+        "skills add create new catalog instructions"),
+    control(SettingsPage.CONFIGURATION, R.string.config_create, null,
+        "configuration create harness.json project global config file"),
+    control(SettingsPage.TROUBLESHOOTING, R.string.settings_root_copy_report, null,
+        "troubleshooting copy diagnostic report doctor repair debug"),
+    control(SettingsPage.PROVIDER_DEBUG, R.string.debug_console_export, null,
+        "provider debug export console log request response trace diagnostics"),
 )

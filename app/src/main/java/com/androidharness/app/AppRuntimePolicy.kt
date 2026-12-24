@@ -15,8 +15,13 @@ internal data class AppRuntimeState(
     val visible: Boolean = false,
     val runInBackground: Boolean = false,
     val notificationsEnabled: Boolean = false,
+    /** The "keep runs alive" wake-lock switch; default matches AppSettings.keepAlive. */
+    val keepAlive: Boolean = true,
 ) {
     val canRun: Boolean get() = ready && (visible || runInBackground)
+
+    /** A wake lock may only be held for background runs the user asked to keep alive. */
+    val canHoldWakeLock: Boolean get() = runInBackground && keepAlive
 }
 
 /** Tracks the whole app, including secondary activities, rather than an individual chat. */
@@ -76,7 +81,7 @@ internal class AppRuntimePolicy(private val context: Context, private val settin
     fun start(onBackgroundDisabled: suspend () -> Unit, onAvailable: suspend () -> Unit) {
         scope.launch {
             combine(settings.settings, visible) { saved, shown ->
-                AppRuntimeState(true, shown, saved.runInBackground, saved.notificationsEnabled)
+                AppRuntimeState(true, shown, saved.runInBackground, saved.notificationsEnabled, saved.keepAlive)
             }.distinctUntilChanged().collect { next ->
                 val previous = mutable.value
                 mutable.value = next
@@ -91,6 +96,12 @@ internal class AppRuntimePolicy(private val context: Context, private val settin
                             else if (next.visible) AgentService.startPersistent(context)
                         }
                     } else if (!next.runInBackground) AgentService.stop(context)
+                    // The keep-alive switch governs the wake lock alone:
+                    // off releases it mid-run, on re-acquires for an active run.
+                    if (previous.keepAlive && !next.keepAlive) AgentService.releaseKeepalive(context)
+                    else if (!previous.keepAlive && next.canHoldWakeLock && RuntimeNotifier.active.value) {
+                        runCatching { AgentService.acquireKeepalive(context) }
+                    }
                 }
             }
         }

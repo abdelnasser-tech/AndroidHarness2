@@ -116,6 +116,19 @@ class SettingsNavigationTest {
     }
 
     @Test
+    fun `main actions on formerly page-only pages are searchable by name`() {
+        val cases = listOf(
+            "review cleanup" to SettingsPage.STORAGE,
+            "add connection" to SettingsPage.SYNC,
+            "copy diagnostic report" to SettingsPage.TROUBLESHOOTING,
+        )
+        for ((query, page) in cases) {
+            assertTrue(query, matchingSettingsEntries(query, settingsTestStrings())
+                .any { it.page == page && !it.primary })
+        }
+    }
+
+    @Test
     fun `battery and keep alive live on the background page`() {
         val keepAlive = matchingSettingsEntries("keep runs alive", settingsTestStrings()).first { it.anchor == R.string.settings_env_keep_alive }
         assertEquals(SettingsPage.BACKGROUND, keepAlive.page)
