@@ -523,8 +523,8 @@ class MemoryRepository(private val db: AppDatabase, private val settings: Settin
                 val words = MemoryKeywords.checked(keywords)
                 val gated = checkedTriggerOnly(triggerOnly == true, words)
                 viewer.checkFolder(MemoryFolders.target(folder, category ?: MemoryCategory.FACT).folder)
-                val (target, created) = ensure(MemoryFolders.target(folder, category ?: MemoryCategory.FACT))
-                save(clean, target, MemoryScope.GLOBAL, null, sessionId, section, owner, words, gated).copy(createdFolder = created)
+                val (newTarget, created) = ensure(MemoryFolders.target(folder, category ?: MemoryCategory.FACT))
+                save(clean, newTarget, MemoryScope.GLOBAL, null, sessionId, section, owner, words, gated).copy(createdFolder = created)
             }
         }
     }

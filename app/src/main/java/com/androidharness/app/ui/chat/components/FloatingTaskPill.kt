@@ -457,7 +457,7 @@ internal fun FloatingTaskPill(
                                     .clickable(role = Role.Button, onClickLabel = completedToggleLabel) {
                                         showCompleted = !showCompleted
                                     }
-                                    .padding(start = TaskUiSizes.ROW_START, end = 10.dp, vertical = 6.dp),
+                                    .padding(start = TaskUiSizes.ROW_START, end = 10.dp, top = 6.dp, bottom = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(TaskUiSizes.STATUS_GAP)) {
                                     Box(Modifier.size(TaskUiSizes.STATUS_SLOT), contentAlignment = Alignment.Center) {
@@ -688,7 +688,7 @@ private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, c
             .clip(RoundedCornerShape(topStart = if (first) 14.dp else 5.dp, topEnd = if (first) 14.dp else 5.dp,
                 bottomStart = if (last) 14.dp else 5.dp, bottomEnd = if (last) 14.dp else 5.dp))
             .background(glow.value)
-            .padding(start = TaskUiSizes.ROW_START, end = 10.dp, vertical = 6.dp)
+            .padding(start = TaskUiSizes.ROW_START, end = 10.dp, top = 6.dp, bottom = 6.dp)
             .semantics(mergeDescendants = true) { stateDescription = status },
     ) {
         // Fixed 24dp status slot for every state, glyph centered in it, so
