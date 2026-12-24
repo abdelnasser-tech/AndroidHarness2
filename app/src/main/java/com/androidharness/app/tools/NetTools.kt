@@ -71,7 +71,7 @@ class WebSearchTool(
             "count" to Schema.integer("Maximum number of results (default 8; research depth levels request a full batch of 20)."),
             "provider" to Schema.string("Which search provider to use: auto (default) or one of the ids listed in the description. " +
                 "auto tries them in order and moves on when one fails or finds nothing."),
-            "engine" to Schema.string("duckduckgo | bing | brave | google | auto (default). Only for the keyless provider."),
+            "engine" to Schema.string("duckduckgo | bing | brave | google | auto (default). Only for the keyless provider. A named engine is a preference: the others still run and fill in if it is blocked or rate-limited, so one call covers the chain — do not call once per engine."),
             "freshness" to Schema.string("Optional recency filter: day, week, month, year. Omit or use any for no filter."),
             "language" to Schema.string("Optional result language code, for example en or de."),
             "country" to Schema.string("Optional country code, for example US or DE."),
