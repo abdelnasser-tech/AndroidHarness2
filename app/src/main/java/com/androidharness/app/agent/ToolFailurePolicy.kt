@@ -114,7 +114,7 @@ internal fun deterministicToolFailureHint(result: ToolResult): String? {
         "unknown_tool" ->
             "Recovery, now in this turn: that tool name does not exist; do not invent names. Pick the exact name " +
                 "from the available tools, or call tool_search to load the deferred tool's schema, then call it in " +
-                "this turn. Do not defer this to a later turn."
+                "this turn; do not defer this to a later turn."
         "subagent_unavailable" ->
             "Recovery, now in this turn: that tool cannot run inside a subagent. Use an available tool, " +
                 "or report the need to the parent. Do not retry unchanged and do not defer this to a later turn."
