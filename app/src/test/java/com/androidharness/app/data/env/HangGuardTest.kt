@@ -241,6 +241,166 @@ class HangGuardTest {
         assertTrue(watchdog.hung())
     }
 
+    @Test fun advancingPollCounterSurvivesPastIdleWindow() {
+        // Exact device case 2026-12-23 19:49 CST: poll loop waiting on a
+        // background re-apply, ~30-char line every 15s, CPU flat, total
+        // timeout 600s. Killed at 180s before: 11 lines never clear the
+        // 512-char bar and carry no fraction/percent form.
+        var now = 0L
+        val watchdog = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L },
+            ioBytes = { 0L }, nowMs = { now })
+        watchdog.hung()
+        val polls = listOf(
+            "poll 1 07:46:19 PM:", "poll 2 07:46:34 PM:", "poll 3 07:46:49 PM:",
+            "poll 4 07:47:04 PM:", "poll 5 07:47:19 PM:", "poll 6 07:47:34 PM:",
+            "poll 7 07:47:49 PM:", "poll 8 07:48:04 PM:", "poll 9 07:48:19 PM:",
+            "poll 10 07:48:34 PM:", "poll 11 07:48:50 PM:",
+        )
+        polls.forEachIndexed { index, line ->
+            now = (index + 1) * 15_000L
+            watchdog.onOutputText(line + "\n")
+            assertFalse("poll ${index + 1}", watchdog.hung())
+        }
+        // Past the old 180s kill point, still advancing: survives.
+        for (poll in 12..39) {
+            now = poll * 15_000L
+            watchdog.onOutputText("poll $poll 07:5${poll % 10}:00 PM:\n")
+            assertFalse("poll $poll", watchdog.hung())
+        }
+        // Counter stops advancing: idle window runs from the last
+        // advance and the guard still kills (total timeout also bounds).
+        now += 180_000L
+        assertTrue(watchdog.hung())
+    }
+
+    @Test fun identicalPollLineStillDies() {
+        var now = 0L
+        val watchdog = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L },
+            ioBytes = { 0L }, nowMs = { now })
+        watchdog.hung()
+        for (t in 15_000L..165_000L step 15_000L) {
+            now = t
+            watchdog.onOutputText("poll 1 07:46:19 PM:\n")
+            assertFalse("t=$t", watchdog.hung())
+        }
+        now = 180_000L
+        watchdog.onOutputText("poll 1 07:46:19 PM:\n")
+        assertTrue(watchdog.hung())
+    }
+
+    @Test fun decreasingOrRandomCounterStillDies() {
+        // Decreasing poll counter: never advances, dies at the window.
+        var now = 0L
+        val decreasing = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L },
+            ioBytes = { 0L }, nowMs = { now })
+        decreasing.hung()
+        for (poll in 11 downTo 1) {
+            now = (12 - poll) * 15_000L
+            decreasing.onOutputText("poll $poll 07:48:50 PM:\n")
+            assertFalse("poll $poll", decreasing.hung())
+        }
+        now = 180_000L
+        assertTrue(decreasing.hung())
+
+        // Random numbers: one rise resets once, the fall poisons the
+        // template, a later coincidental rise does not resurrect it.
+        var randomNow = 0L
+        val random = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L },
+            ioBytes = { 0L }, nowMs = { randomNow })
+        random.hung()
+        randomNow = 30_000L; random.onOutputText("sample 10\n")
+        randomNow = 60_000L; random.onOutputText("sample 50\n")
+        assertFalse(random.hung())
+        randomNow = 90_000L; random.onOutputText("sample 20\n")
+        randomNow = 120_000L; random.onOutputText("sample 80\n")
+        randomNow = 239_000L
+        assertFalse(random.hung())
+        randomNow = 240_000L
+        assertTrue(random.hung())
+    }
+
+    @Test fun stepAttemptAndTimestampCountersAdvance() {
+        var now = 0L
+        val watchdog = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L },
+            ioBytes = { 0L }, nowMs = { now })
+        watchdog.hung()
+        for (step in 1..12) {
+            now = step * 30_000L
+            watchdog.onOutputText("step $step\n")
+            assertFalse("step $step", watchdog.hung())
+        }
+        var attemptNow = 0L
+        val attempt = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L },
+            ioBytes = { 0L }, nowMs = { attemptNow })
+        attempt.hung()
+        for (n in 1..12) {
+            attemptNow = n * 30_000L
+            attempt.onOutputText("attempt $n: waiting for service\n")
+            assertFalse("attempt $n", attempt.hung())
+        }
+        // Bare advancing timestamp, minute rollover included.
+        var tsNow = 0L
+        val ts = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L },
+            ioBytes = { 0L }, nowMs = { tsNow })
+        ts.hung()
+        val stamps = listOf("07:46:19", "07:46:49", "07:47:19", "07:47:49",
+            "07:48:19", "07:48:49", "07:49:19", "07:49:49", "07:50:19")
+        stamps.forEachIndexed { index, stamp ->
+            tsNow = (index + 1) * 30_000L
+            ts.onOutputText("$stamp still applying\n")
+            assertFalse(stamp, ts.hung())
+        }
+    }
+
+    @Test fun silentStorageIoIsProgressButFlatIoIsNot() {
+        var now = 0L
+        var io = 0L
+        val watchdog = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L },
+            ioBytes = { io }, nowMs = { now })
+        watchdog.hung()
+        // Child writes storage while stdout is silent: not hung.
+        now = 170_000L
+        io = 1_000_000L
+        assertFalse(watchdog.hung())
+        now = 340_000L
+        io = 2_000_000L
+        assertFalse(watchdog.hung())
+        // IO goes flat: dies one idle window after the last advance.
+        now = 520_000L
+        assertTrue(watchdog.hung())
+
+        // Unknown IO (other-uid group, unreadable /proc io) is not flat
+        // proof either way; the guard falls back to output/CPU only.
+        var unknownNow = 0L
+        val unknown = HangWatchdog(600_000L, pid = { 10 }, cpuTicks = { 500L },
+            ioBytes = { null }, nowMs = { unknownNow })
+        unknown.hung()
+        unknownNow = 180_000L
+        assertTrue(unknown.hung())
+    }
+
+    @Test fun groupIoBytesSumsOnlyTheGroup() {
+        val root = Files.createTempDirectory("proc").toFile()
+        try {
+            fun member(pid: Int, pgrp: Int, read: Long, write: Long) {
+                val dir = File(root, pid.toString()).apply { mkdirs() }
+                File(dir, "stat").writeText(
+                    "$pid (sh) S 1 $pgrp $pgrp 0 -1 0 0 0 0 0 10 5 0 0",
+                )
+                File(dir, "io").writeText(
+                    "rchar: 999999\nwchar: 999999\nread_bytes: $read\nwrite_bytes: $write\n",
+                )
+            }
+            member(10, 10, 1000, 2000)
+            member(11, 10, 3000, 4000)
+            member(12, 99, 9000, 9000)
+            assertEquals(10_000L, HangGuard.groupIoBytes(10, root))
+            assertNull(HangGuard.groupIoBytes(77, root))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun groupHasLiveSkipsZombies() {
         val root = Files.createTempDirectory("proc").toFile()
         try {

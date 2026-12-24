@@ -67,6 +67,45 @@ object HangGuard {
         }
         return if (seen) total else null
     }
+
+    /**
+     * Total storage-layer IO bytes (read_bytes + write_bytes from
+     * /proc/<pid>/io) of every process in group [pid], or null if no
+     * member's io file is readable. Page-cache hits do not count toward
+     * read_bytes, so a poll loop stat-ing a file advances nothing here;
+     * a child actually reading/writing storage (applying rules, copying,
+     * downloading to disk) advances it even while stdout is silent.
+     * Other-uid groups (Shizuku/root tiers) may deny the read: null is
+     * "unknown", never "flat".
+     */
+    fun groupIoBytes(pid: Int, procRoot: File = File("/proc")): Long? {
+        val entries = procRoot.listFiles() ?: return null
+        var total = 0L
+        var seen = false
+        for (entry in entries) {
+            if (!entry.name.all { it.isDigit() }) continue
+            val stat = runCatching { File(entry, "stat").readText() }.getOrNull() ?: continue
+            val (pgrp, _) = parseProcStat(stat) ?: continue
+            if (pgrp != pid) continue
+            val io = runCatching { File(entry, "io").readText() }.getOrNull() ?: continue
+            var member = 0L
+            var parsed = false
+            for (line in io.lineSequence()) {
+                val sep = line.indexOf(':')
+                if (sep <= 0) continue
+                val key = line.substring(0, sep)
+                if (key != "read_bytes" && key != "write_bytes") continue
+                val value = line.substring(sep + 1).trim().toLongOrNull() ?: continue
+                member += value
+                parsed = true
+            }
+            if (parsed) {
+                total += member
+                seen = true
+            }
+        }
+        return if (seen) total else null
+    }
 }
 
 /**
@@ -77,6 +116,7 @@ class HangWatchdog(
     private val totalMs: Long,
     private val pid: () -> Int?,
     private val cpuTicks: (Int) -> Long? = { HangGuard.groupCpuTicks(it) },
+    private val ioBytes: (Int) -> Long? = { HangGuard.groupIoBytes(it) },
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     private val startedAt = nowMs()
@@ -89,9 +129,13 @@ class HangWatchdog(
     private var lastProgressAt = startedAt
     private val progressLineAt = AtomicLong(0L)
     private val progressMarks = HashMap<Long, Long>()
+    private val counterMarks = HashMap<String, CounterMark>()
+
+    private class CounterMark(var values: List<Long>, var poisoned: Boolean = false)
     private var outputAtProgress = 0L
     private var cpuAtProgress: Long? = null
     private var cpuAtStart: Long? = null
+    private var ioAtProgress: Long? = null
     private var lastCpuTicks: Long? = null
     @Volatile private var lastCpuProgressAt: Long? = null
 
@@ -134,6 +178,41 @@ class HangWatchdog(
 
         /** Distinct progress denominators tracked; bounded. */
         private const val MAX_PROGRESS_MARKS = 32
+
+        /**
+         * Storage IO bytes that must accumulate since the last progress
+         * mark before IO alone resets the idle window. A child doing
+         * real disk work while stdout is silent clears 16KiB quickly;
+         * a sleep/poll loop advances read_bytes/write_bytes by nothing
+         * (stat and page-cache reads do not count).
+         */
+        const val MIN_IO_PROGRESS_BYTES = 16_384L
+
+        /**
+         * Advancing-counter lines: same template (line with every digit
+         * run replaced by '#'), numeric fields strictly advancing in
+         * lexicographic order — "poll 11 07:48:50 PM:" after
+         * "poll 10 07:48:35 PM:", "step 3", "attempt 2", a bare
+         * timestamp. Device 2026-12-23: a poll loop waiting on a
+         * background re-apply printed exactly that every 15s and was
+         * hang-killed at 180s because ~30-char lines never clear the
+         * 512-char bar and carried no fraction/percent form. The
+         * counter must come from the work loop and keep changing:
+         * an identical repeat never reaches here (novelty hash), a
+         * decrease poisons the template for the rest of the command
+         * (random/decreasing numbers are not progress), and
+         * content-free "heartbeat N" / "elapsed N" lines are excluded
+         * by word — elapsed time advancing proves only that time
+         * passed. Lexicographic (not per-field) comparison lets a
+         * timestamp roll over (07:48:50 -> 07:49:05, seconds decrease)
+         * while the leading counter or minute advances. Fake-progress
+         * evasion is bounded by the total timeout, as before.
+         */
+        private val COUNTER_EXCLUDED = Regex("""(?i)\b(?:heartbeat|elapsed)\b""")
+        private val DIGIT_RUN = Regex("""\d+""")
+
+        /** Distinct counter templates tracked; bounded. */
+        private const val MAX_COUNTER_MARKS = 32
     }
 
     fun onOutput(chars: Int = 1) {
@@ -190,10 +269,47 @@ class HangWatchdog(
             advanceProgress(denominator, numerator)
             return
         }
-        val percent = PROGRESS_PERCENT.find(line) ?: return
-        val value = percent.groupValues[1].toDoubleOrNull() ?: return
-        if (value > 0.0 && value <= 100.0) {
-            advanceProgress(10_000L, kotlin.math.round(value * 100).toLong())
+        val percent = PROGRESS_PERCENT.find(line)
+        if (percent != null) {
+            val value = percent.groupValues[1].toDoubleOrNull()
+            if (value != null && value > 0.0 && value <= 100.0) {
+                advanceProgress(10_000L, kotlin.math.round(value * 100).toLong())
+                return
+            }
+        }
+        noteCounterLine(line)
+    }
+
+    /** Caller holds [noveltyLock]; [line] is novel. See [COUNTER_EXCLUDED]. */
+    private fun noteCounterLine(line: String) {
+        if (COUNTER_EXCLUDED.containsMatchIn(line)) return
+        val values = DIGIT_RUN.findAll(line).map { it.value.toLongOrNull() }.toList()
+        if (values.isEmpty() || values.any { it == null }) return
+        @Suppress("UNCHECKED_CAST")
+        val numbers = values as List<Long>
+        val template = DIGIT_RUN.replace(line, "#").take(512)
+        val mark = counterMarks[template]
+        if (mark == null) {
+            // First sighting is only a baseline: one line proves
+            // nothing is advancing yet.
+            if (counterMarks.size < MAX_COUNTER_MARKS) {
+                counterMarks[template] = CounterMark(numbers)
+            }
+            return
+        }
+        if (mark.poisoned || mark.values.size != numbers.size) return
+        for (i in numbers.indices) {
+            if (numbers[i] == mark.values[i]) continue
+            if (numbers[i] > mark.values[i]) {
+                mark.values = numbers
+                progressLineAt.set(nowMs())
+            } else {
+                // Decreasing/random numbers: not a work-loop counter.
+                // Poisoned for the rest of the command so a later
+                // coincidental rise cannot resurrect it.
+                mark.poisoned = true
+            }
+            return
         }
     }
 
@@ -248,6 +364,19 @@ class HangWatchdog(
                 outputAtProgress = novelOutputChars.get()
                 lastProgressAt = now
                 lastCpuProgressAt = now
+            }
+        }
+        val io = pid()?.takeIf { it > 0 }?.let(ioBytes)
+        if (io != null) {
+            val baseline = ioAtProgress
+            if (baseline == null) {
+                ioAtProgress = io
+            } else if (io - baseline >= MIN_IO_PROGRESS_BYTES) {
+                // Real storage work by the group (a child applying,
+                // copying, downloading) while stdout stays silent.
+                ioAtProgress = io
+                outputAtProgress = novelOutputChars.get()
+                lastProgressAt = now
             }
         }
         return now - lastProgressAt >= idleLimitMs
