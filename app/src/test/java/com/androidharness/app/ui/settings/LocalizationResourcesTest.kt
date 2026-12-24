@@ -359,6 +359,29 @@ class LocalizationResourcesTest {
         }
     }
 
+    @Test fun keepaliveProbeStringsAreCurrentInEveryLocale() {
+        // 4.1-84 rewrote these two English strings for spacing probes
+        // (30/45/60/90/120) and dropped the stale 7.9-hour coverage claim;
+        // the not-English check above cannot catch a stale translation,
+        // so pin the language-independent numbers in every locale.
+        val locales = listOf(
+            "values-ar", "values-b+fil", "values-b+zh+Hant", "values-bn", "values-de",
+            "values-es", "values-fa", "values-fr", "values-hi", "values-in", "values-ja",
+            "values-ko", "values-ms", "values-pt-rBR", "values-ru", "values-si",
+            "values-ta", "values-th", "values-tr", "values-vi", "values-zh-rCN",
+        )
+        (listOf("values") + locales).forEach { locale ->
+            val translated = strings(locale)
+            val on = translated.getValue("cache_keepalive_on")
+            listOf("45", "60", "90", "120").forEach { probe ->
+                assertTrue("$locale/cache_keepalive_on missing probe $probe", on.contains(probe))
+            }
+            val disclosure = translated.getValue("cache_keepalive_cost_disclosure")
+            assertFalse("$locale disclosure still claims 7.9 hours", disclosure.contains("7.9"))
+            assertTrue("$locale disclosure missing 10 hour cap", disclosure.contains("10"))
+        }
+    }
+
     @Test fun providerDebugStringsAreTranslatedInEveryLocale() {
         // The whole provider request log (provider_debug_strings.xml, 96 strings)
         // shipped English in all 22 locales. Only the HTTP status template and

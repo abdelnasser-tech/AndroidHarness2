@@ -23,30 +23,46 @@ Tests live under `app/src/test` and device tests under `app/src/androidTest`. If
 
 Direct dependency versions live in `gradle/libs.versions.toml` — add new
 dependencies there, not as inline coordinates in a module build file. The
-resolved transitive graph is pinned by Gradle dependency locking
-(`lockAllConfigurations()` in the root build file; one `gradle.lockfile` per
-project), and the Gradle wrapper distribution is pinned by
-`distributionSha256Sum` in `gradle/wrapper/gradle-wrapper.properties`.
-Repositories are declared only in `settings.gradle.kts`
-(`FAIL_ON_PROJECT_REPOS`); JitPack stays scoped to the libsu group.
+Gradle wrapper distribution is pinned by `distributionSha256Sum` in
+`gradle/wrapper/gradle-wrapper.properties`. Repositories are declared only
+in `settings.gradle.kts` (`FAIL_ON_PROJECT_REPOS`); JitPack stays scoped to
+the libsu group, and the libsu artifacts are strictly pinned in
+`app/build.gradle.kts` so no transitive request can move them off the
+reviewed tag.
 
-After changing any version, regenerate and review the pins:
+Dependency locking and checksum verification are **not active yet**: no
+`gradle.lockfile` or `gradle/verification-metadata.xml` is committed, and
+enabling `lockAllConfigurations()` before those generated files land would
+fail every build for missing lock state. Generate them where a full Gradle
+resolution exists — dispatch the **Dependency pins (generate)** workflow
+(`.github/workflows/dependency-pins.yml`), download its `dependency-pins`
+artifact, and review the diff before committing. The equivalent local
+commands (JDK 21, Android SDK, pinned NDK) are:
 
 ```bash
-./gradlew dependencies --write-locks
-./gradlew -Pdistribution=play dependencies --write-locks
+./gradlew -I .github/scripts/dependency-locking.init.gradle \
+    dependencies --write-locks
+./gradlew -I .github/scripts/dependency-locking.init.gradle \
+    -Pdistribution=play dependencies --write-locks
 ./gradlew --write-verification-metadata sha256 \
-    :app:assembleDebug :app:assembleRelease :app:testDebugUnitTest
+    -I .github/scripts/unsigned-release.init.gradle \
+    :app:assembleDebug :app:assembleUnsignedRelease :app:testDebugUnitTest
 ./gradlew -Pdistribution=play --write-verification-metadata sha256 \
-    :app:assembleRelease :local_gpu:assembleRelease
+    -I .github/scripts/unsigned-release.init.gradle \
+    :app:assembleUnsignedRelease :local_gpu:assembleRelease
 ```
 
-Commit the regenerated `gradle.lockfile` files and
-`gradle/verification-metadata.xml` with the version change. In the diff, new
-artifacts and version bumps are expected; a changed checksum for an artifact
-whose version did not change is a red flag — stop and investigate before
-merging. When upgrading the Gradle wrapper itself, update
-`distributionSha256Sum` from the official
+(`assembleRelease` is deliberately not used: it fails without the
+production keystore by design; `assembleUnsignedRelease` resolves the
+identical release graph.) In the generated diff, new artifacts and version
+bumps are expected; a changed checksum for an artifact whose version did
+not change is a red flag — stop and investigate before committing. Once the
+generated files are committed, activate locking in the root build file
+(`dependencyLocking { lockAllConfigurations() }` in an `allprojects`
+block), delete `.github/scripts/dependency-locking.init.gradle`, and from
+then on regenerate and commit the pins with every version change. When
+upgrading the Gradle wrapper itself, update `distributionSha256Sum` from
+the official
 `https://services.gradle.org/distributions/gradle-<version>-bin.zip.sha256`
 (or `./gradlew wrapper --gradle-distribution-sha256-sum <sum>`).
 

@@ -435,6 +435,7 @@
     <string name="ui_changes_are_saved_immediately">"পরিবর্তন অবিলম্বে সংরক্ষিত হয়."</string>
     <string name="ui_cache_hit">"ক্যাশে আঘাত"</string>
     <string name="ui_cache_missed">"ক্যাশে মিস হয়েছে"</string>
+    <string name="ui_cache_partial">"Cache partial"</string>
     <string name="ui_last_completed">" · সর্বশেষ সম্পন্ন"</string>
     <string name="ui_hide_cache_details">"ক্যাশে বিবরণ লুকান"</string>
     <string name="ui_show_cache_details">"ক্যাশে বিবরণ দেখান"</string>

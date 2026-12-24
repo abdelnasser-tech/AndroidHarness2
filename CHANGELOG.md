@@ -1,5 +1,18 @@
 # Changelog
 
+## 4.1-85 (versionCode 125) — 2026-12-24
+
+### Fixed
+- Image-bearing Chat: context grafts replay deterministically from each message's own prefix; appending turns no longer rewrites history and re-bills the suffix.
+- Keyless search falls through once each to Exa keyless MCP then Marginalia public when HTML engines come up empty; 429 is terminal per source, no blind retries.
+- Anthropic refusal and Gemini SAFETY blocks are terminal no-resend, same as Meta policy blocks.
+- Chat-mode Continue/Retry can no longer resend a policy-blocked history to the same model; Compact and switch-model recoveries offered.
+- Policy-block card gains one-tap Drop last tool result beside Compact chat.
+- Session hit rate excludes unreported rows instead of counting them as 0-cached misses; headline hit = >=90% cached, partial/miss counts match the exact percent.
+- Keepalive probe strings retranslated in all 21 locales.
+- Subagent cache routing instrumentation (route/iter/head/shard/burst) to decide sharding with data; Meta already shares.
+- libsu strictly pinned to 6.0.0; dependency-pins workflow generates lockfiles/verification metadata in CI for review (docs no longer claim locking is active).
+
 ## 4.1-84 (versionCode 124) — 2026-12-24
 
 ### Fixed — max cache hit round

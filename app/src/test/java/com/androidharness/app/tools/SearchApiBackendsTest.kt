@@ -203,6 +203,99 @@ class SearchApiBackendsTest {
         assertTrue(SearchKeyCheck.explain("X", 500, "", null).contains("HTTP 500"))
     }
 
+    @Test fun `exa keyless mcp request shape carries no key`() {
+        val backend = ExaKeylessMcpBackend()
+        val init = backend.initializeRequest()
+        assertEquals("https://mcp.exa.ai/mcp", init.url.toString())
+        assertNull(init.header("x-api-key"))
+        assertNull(init.header("Authorization"))
+        assertEquals("initialize", bodyOf(init)["method"]!!.jsonPrimitive.content)
+        val search = backend.searchRequest("kotlin coroutines", 50, "sess-1")
+        assertEquals("sess-1", search.header("Mcp-Session-Id"))
+        val params = bodyOf(search)["params"]!!.jsonObject
+        assertEquals("web_search_exa", params["name"]!!.jsonPrimitive.content)
+        val args = params["arguments"]!!.jsonObject
+        assertEquals("kotlin coroutines", args["query"]!!.jsonPrimitive.content)
+        assertEquals("20", args["numResults"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun `exa keyless mcp parses json and sse envelopes and flags errors`() {
+        val text = "Title: Kotlin\nURL: https://kotlinlang.org\nPublished: 2026-01-02T00:00:00.000Z\nAuthor: N/A\nHighlights:\nModern language.\n---\n" +
+            "Title: N/A\nURL: https://b.example\nPublished: N/A\nAuthor: N/A\nText: Body text"
+        val escaped = text.replace("\\", "\\\\").replace("\n", "\\n")
+        val json = """{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"$escaped"}]}}"""
+        val results = ExaMcpSearchParser.parse(json)
+        assertEquals(WebSearchResult("Kotlin", "https://kotlinlang.org", "Modern language.", "2026-01-02"), results[0])
+        assertEquals(WebSearchResult("https://b.example", "https://b.example", "Body text"), results[1])
+        assertEquals(results, ExaMcpSearchParser.parse("event: message\ndata: $json\n\n"))
+        assertTrue(ExaMcpSearchParser.isError("""{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"rate limited"}}"""))
+        assertTrue(ExaMcpSearchParser.isError("""{"result":{"isError":true,"content":[{"type":"text","text":"no"}]}}"""))
+        assertEquals(emptyList<WebSearchResult>(), ExaMcpSearchParser.parse("not json"))
+    }
+
+    @Test fun `exa keyless mcp fetch handshakes once and replays the session id`() = kotlinx.coroutines.runBlocking {
+        val methods = ArrayList<String>()
+        var sessionSeen: String? = null
+        val client = fakeClient { request ->
+            val method = bodyOf(request)["method"]!!.jsonPrimitive.content
+            methods += method
+            if (method == "initialize") {
+                200 to """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26"}}"""
+            } else {
+                sessionSeen = request.header("Mcp-Session-Id")
+                200 to """{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"Title: T\nURL: https://t.example\nHighlights:\nS"}]}}"""
+            }
+        }
+        // The fake cannot set response headers, so no session id is issued;
+        // the call must still go through exactly once after initialize.
+        val outcome = ExaKeylessMcpBackend().fetch(client, "q ${System.nanoTime()}", 5)
+        assertEquals(listOf("initialize", "tools/call"), methods)
+        assertNull(sessionSeen)
+        assertEquals("https://t.example", outcome.results.single().url)
+        assertEquals("Exa (keyless)", outcome.via)
+    }
+
+    @Test fun `shared keyless sources never resend, personal keys keep transient retry`() {
+        assertEquals(false, MarginaliaApiBackend(emptyList()).retryTransient)
+        assertEquals(false, MarginaliaApiBackend(listOf(" ")).retryTransient)
+        assertEquals(true, MarginaliaApiBackend(listOf("mine")).retryTransient)
+        assertEquals(true, SerperApiBackend(listOf("k")).retryTransient)
+    }
+
+    @Test fun `single attempt read sends a 429 exactly once`() = kotlinx.coroutines.runBlocking {
+        var calls = 0
+        val host = "single-${System.nanoTime()}.example"
+        val failure = runCatching {
+            ResearchHttp.read(
+                fakeClient { calls++; 429 to "slow down" },
+                okhttp3.Request.Builder().url("https://$host/search").build(),
+                retryTransient = false,
+            ) { ResearchHttp.bodyText(it) }
+        }.exceptionOrNull()
+        assertTrue(failure is ResearchHttpFailure)
+        assertEquals(429, (failure as ResearchHttpFailure).status)
+        assertEquals(1, calls)
+    }
+
+    @Test fun `keyless chain falls through to fallbacks once each when html engines are empty`() = kotlinx.coroutines.runBlocking {
+        val tried = ArrayList<String>()
+        fun stub(name: String, outcome: () -> SearchOutcome) = object : SearchBackend {
+            override val label = name
+            override suspend fun fetch(client: okhttp3.OkHttpClient, query: String, count: Int, options: SearchOptions): SearchOutcome {
+                tried += name
+                return outcome()
+            }
+        }
+        val backend = KeylessSearchBackend(listOf(
+            stub("Exa (keyless)") { throw ResearchHttpFailure(429, 30_000, "mcp.exa.ai") },
+            stub("Marginalia") { SearchOutcome(listOf(WebSearchResult("M", "https://m.example", "d")), via = "Marginalia") },
+        ))
+        val outcome = backend.fetch(fakeClient { 200 to "<html></html>" }, "q ${System.nanoTime()}", 5)
+        assertEquals(listOf("Exa (keyless)", "Marginalia"), tried)
+        assertEquals("Marginalia", outcome.via)
+        assertEquals("https://m.example", outcome.results.single().url)
+    }
+
     /** Answers every request locally: [respond] picks status and body from the request. */
     private fun fakeClient(respond: (okhttp3.Request) -> Pair<Int, String>) = okhttp3.OkHttpClient.Builder()
         .addInterceptor { chain ->

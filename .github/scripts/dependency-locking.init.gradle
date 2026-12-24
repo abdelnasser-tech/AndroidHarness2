@@ -1,0 +1,18 @@
+// Activates dependency locking for lockfile GENERATION only.
+//
+// The dependency-pins workflow passes this init script together with
+// --write-locks so Gradle writes each project's gradle.lockfile without
+// the root build file enabling locking for normal builds. Enabling
+// lockAllConfigurations() in build.gradle.kts before the generated
+// lockfiles are committed would fail every build for missing lock
+// state, so activation stays here until the generated files land; then
+// move it into the root build file and delete this script.
+//
+// Usage (generation, CI):
+//   ./gradlew -I .github/scripts/dependency-locking.init.gradle \
+//       dependencies --write-locks
+allprojects { project ->
+    project.dependencyLocking {
+        lockAllConfigurations()
+    }
+}

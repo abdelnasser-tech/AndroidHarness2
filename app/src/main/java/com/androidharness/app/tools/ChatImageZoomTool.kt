@@ -40,7 +40,11 @@ internal object ChatImageInventory {
             val envelope = if (message.role == Role.TOOL) ImageInspectionDelivery.envelope(message.text)?.body else null
             val context = if (message.role == Role.TOOL) null else cleanPageImageText(message.text.substringBefore('\n'))?.take(120)
             fun field(key: String) = (envelope?.get(key) as? JsonPrimitive)?.contentOrNull
-            val stored = message.images.asReversed().map { original ->
+            // ChatImageContext graft refs are working-copy eviction
+            // identity, not a shown image: the original is in history
+            // under its real provenance and must win the inventory.
+            val stored = message.images.asReversed()
+                .filter { it.origin != "chat_context" }.map { original ->
                 val ref = original.copy(
                     imageId = original.imageId ?: field("image_id"),
                     sourceUrl = original.sourceUrl ?: field("source_url"),

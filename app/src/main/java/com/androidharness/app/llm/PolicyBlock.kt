@@ -1,11 +1,12 @@
 package com.androidharness.app.llm
 
 /**
- * Provider content-policy blocks, all three Meta signals plus the
- * escalation: non-streamed HTTP 400 `content_policy_violation`,
+ * Provider content-policy blocks: all three Meta signals plus the
+ * escalation (non-streamed HTTP 400 `content_policy_violation`,
  * streamed Responses refusal part, streamed Chat
- * `finish_reason=content_filter`, and HTTP 403 `user_blocked` after
- * repeated violations.
+ * `finish_reason=content_filter`, HTTP 403 `user_blocked` after
+ * repeated violations), Anthropic `stop_reason=refusal`, and Gemini
+ * `finishReason=SAFETY` / `promptFeedback.blockReason`.
  *
  * A policy block is never retryable as-is. Resending the identical
  * payload bills the full (mostly uncached) input again and, worse,
@@ -51,7 +52,44 @@ internal object PolicyBlock {
             "user_blocked" in text ||
             "filtered this prompt under its content policy" in text ||
             "content management policy" in text ||
-            "api key has been restricted" in text
+            "api key has been restricted" in text ||
+            "stop_reason=refusal" in text ||
+            "finishreason=safety" in text ||
+            "blockreason=safety" in text
+    }
+
+    /**
+     * Anthropic streamed refusal: HTTP 200, `message_delta` carries
+     * `stop_reason: "refusal"` (and `stop_details` with an optional
+     * explanation). Same terminal treatment as a Meta refusal part:
+     * resending the identical history just bills it again.
+     */
+    fun anthropicRefusalFailure(stopReason: String?, detail: String? = null): StreamEvent.Failure? =
+        if (norm(stopReason) == "refusal") streamedFailure("stop_reason=refusal", detail) else null
+
+    /**
+     * Gemini safety verdicts: candidate `finishReason` or prompt-level
+     * `promptFeedback.blockReason`. SAFETY and its policy siblings are
+     * verdicts on this exact payload, never transient; OTHER /
+     * UNSPECIFIED stay ordinary finishes. [detail] is Gemini's
+     * `blockReasonMessage` when it sent one.
+     */
+    fun geminiSafetyFailure(
+        finishReason: String?,
+        blockReason: String? = null,
+        detail: String? = null,
+    ): StreamEvent.Failure? {
+        val policy = setOf(
+            "safety", "image_safety", "prohibited_content",
+            "blocklist", "spii", "jailbreak",
+        )
+        val finish = norm(finishReason)
+        val block = norm(blockReason)
+        return when {
+            block in policy -> streamedFailure("blockReason=${block.uppercase()}", detail)
+            finish in policy -> streamedFailure("finishReason=${finish.uppercase()}", detail)
+            else -> null
+        }
     }
 
     /** Any policy block, including the 403 escalation. */

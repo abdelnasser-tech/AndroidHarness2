@@ -187,13 +187,30 @@ internal object SubagentRunner {
             cacheRoutingClass = requestOptions.cacheRoutingClass ?: requestOptions.cacheClass,
         ) else requestOptions.copy(
             cacheKey = requestOptions.cacheKey?.let {
-                // Shard parallel legacy subagents: one shared key can
-                // exceed provider per-key request-rate guidance.
+                // Shard parallel legacy subagents per spawn. This only
+                // reaches session-routing wires (OpenAI/OpenRouter
+                // prompt_cache_key + session_id, OpenCode session
+                // header); Meta ignores cacheKey and already shares one
+                // prefix-class key across spawns. OpenAI guidance is
+                // ~15 requests/min per prefix+key before excess spills
+                // to additional machines (a one-time miss each, not a
+                // 429), so unsharding trades that spill risk against
+                // shared-head hits. No device data yet separates the
+                // two: usage rows now record subagentRoute/Iter/Head/
+                // Shard/Burst60s so the decision can be made from
+                // first-iteration cached share vs burst rate.
                 "$it:subagent:" + FrozenSystemCache.sha256(parentCallId).take(8)
             },
             cacheClass = "subagent",
             cacheRoutingClass = null,
         )
+        // Sharding evidence for the usage row; see the legacy branch
+        // above. Head hash identifies spawns that truly share a prefix,
+        // shard hash groups one spawn's iterations, burst counts sends
+        // across same-session spawns in the trailing 60s.
+        val subagentHead = "h" + com.androidharness.app.llm.PromptCachePolicy
+            .routingHeadHash(frozenSubSystem).take(12)
+        val subagentShard = "h" + FrozenSystemCache.sha256(parentCallId).take(8)
         var iteration = 0
         var nudged = false
         val subDeterministicFailures = DeterministicToolFailureLoop()
@@ -234,6 +251,10 @@ internal object SubagentRunner {
             // Same transient-failure retry policy as the main loop. Unlike the
             // main loop, thinking output does not block a retry here: the
             // subagent streams no deltas to the UI, so nothing can duplicate.
+            val subagentBurst60s = com.androidharness.app.llm.PromptCachePolicy
+                .recordBurst("subagent:" + (if (mainPrefix != null) "mainPrefix" else "legacyShard") +
+                    ":" + FrozenSystemCache.sha256(sessionId).take(12) +
+                    ":" + config.model)
             val failure = StreamRetrier.run(
                 streamFor = {
                     provider.streamChat(config, apiKey, liveSystem, history, subTools, subAttemptOptions)
@@ -283,7 +304,13 @@ internal object SubagentRunner {
                                 cachePrices = if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(config.id)) null else com.androidharness.app.llm.ModelsDev.exactCachePrices(config.baseUrl, config.model),
                                 parentCallId = parentCallId,
                                 providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(config.baseUrl),
-                                diagnostics = cacheDiagnosticsFor(config, subOptions, event.inputTokens),
+                                diagnostics = cacheDiagnosticsFor(config, subOptions, event.inputTokens,
+                                    identityDetail = "subagentRoute=" +
+                                        (if (mainPrefix != null) "mainPrefix" else "legacyShard") +
+                                        ";subagentIter=" + iteration +
+                                        ";subagentHead=" + subagentHead +
+                                        ";subagentShard=" + subagentShard +
+                                        ";subagentBurst60s=" + subagentBurst60s),
                             ))
                         }
                         else -> {}

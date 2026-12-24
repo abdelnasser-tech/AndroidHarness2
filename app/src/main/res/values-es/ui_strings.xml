@@ -435,6 +435,7 @@
     <string name="ui_changes_are_saved_immediately">"Los cambios se guardan inmediatamente."</string>
     <string name="ui_cache_hit">"Acierto de caché"</string>
     <string name="ui_cache_missed">"Cache miss"</string>
+    <string name="ui_cache_partial">"Cache partial"</string>
     <string name="ui_last_completed">" · último completado"</string>
     <string name="ui_hide_cache_details">"Ocultar detalles de caché"</string>
     <string name="ui_show_cache_details">"Mostrar detalles de caché"</string>

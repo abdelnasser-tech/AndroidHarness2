@@ -233,6 +233,21 @@ class CacheDiagnosticsTest {
     }
 
     @Test
+    fun `subagent sharding evidence survives sanitizing`() {
+        assertEquals(
+            "subagentRoute=legacyShard;subagentIter=1;" +
+                "subagentHead=h0123abcdef45;subagentShard=h89abcdef;" +
+                "subagentBurst60s=17",
+            CacheDiagnostics.sanitizeIdentityDetail(
+                "subagentRoute=legacyShard;subagentIter=1;" +
+                    "subagentHead=h0123abcdef45;subagentShard=h89abcdef;" +
+                    "subagentBurst60s=17"))
+        // A raw session id or call id can never ride these fields.
+        assertNull(CacheDiagnostics.sanitizeIdentityDetail(
+            "subagentShard=call-123e4567-e89b"))
+    }
+
+    @Test
     fun `migration 31 to 32 adds only cache identity`() {
         val statements = mutableListOf<String>()
         val db = java.lang.reflect.Proxy.newProxyInstance(

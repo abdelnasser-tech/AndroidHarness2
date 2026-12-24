@@ -1501,12 +1501,12 @@
     <string name="restore_everything_merge">マージ</string>
     <string name="restore_everything_replace">置換</string>
     <string name="cache_keepalive_title">Meta キャッシュ keepalive</string>
-    <string name="cache_keepalive_on">オン: 大きな Ember 1.1 チャットがアイドルになると、対象となる最大 3 件のチャットについて正確なキャッシュ済みプレフィックスを再生します。最初の ping はアイドル 25 分後、その後は完全ヒット後 30 分ごとです（より長い選択間隔は保持されます）。上記の Meta 24h キャッシュ保持がオンである必要があります。保持がオフの場合、ping は送信されません。追い出しとルーティングは確率的なので、これは確率を上げるもので、ヒットを保証しません。Ember のみ、上限が適用されます。</string>
+    <string name="cache_keepalive_on">オン: 大きな Ember 1.1 チャットがアイドルになると、対象となる最大 3 件のチャットについて正確なキャッシュ済みプレフィックスを再生します。最初の ping はアイドル 25 分後、その後は完全ヒットのたびに間隔プローブが長くなります（30、45、60、90、最大 120 分）。これは 24h 保持がプレフィックスを維持すると証明される間であり、追い出し後は証明済みの最大間隔が上限になります（より長い選択間隔は保持されます）。上記の Meta 24h キャッシュ保持がオンである必要があります。保持がオフの場合、ping は送信されません。追い出しとルーティングは確率的なので、これは確率を上げるもので、ヒットを保証しません。Ember のみ、上限が適用されます。</string>
     <string name="cache_keepalive_off">オフ: バックグラウンドのキャッシュ ping は送信されません。アイドルな Meta キャッシュは追い出され、次のターンはキャッシュなしで課金される場合があります。</string>
     <string name="cache_keepalive_interval">アイドル間隔</string>
     <string name="cache_keepalive_max_pings">アイドル期間あたりの最大 ping 数</string>
     <string name="cache_keepalive_status">ステータス: %1$s。Ping: %2$d。最後のヒット: %3$s%%。最後のコスト: %4$s。このアイドル期間の合計: %5$s。%6$s</string>
-    <string name="cache_keepalive_cost_disclosure">コスト開示: 各 ping は、思考オフで出力トークン 1 つの、実際に課金される Meta リクエストです。キャッシュ済み Ember トークン 850k では約 $0.0017 で、コールドミス 1 回の追加約 $0.058 と比較されます。チャットごとに、ping 支出はコールドミス節約の半分に予算化されます（約 16 ping、約 7.9 時間のアイドルをカバー、10 時間上限）。最大 3 チャットが $0.15 の全体上限を共有します。連続 ping の途中でキャッシュが追い出されると、以前の ping に加えてキャッシュなしで課金される場合があるため、最悪ケースの合計はコールドミス 1 回を超える可能性があります。予算は最悪ケースの上限ではなく、最小の期待コストに設定されています。20 分の間隔は完全に外れ、227 分の間隔はヒットしたため、どの間隔も温かさを保証しません。Ping と復帰のヒット率、アイドル間隔、トークン数は、追い出し曲線を学ぶために記録されます。WorkManager はプロセス終了とアプリ更新を乗り越え、フォアグラウンドで再設定されますが、Android Doze は ping を遅らせる場合があり、強制停止はアプリが再度開かれるまでバックグラウンド作業を防ぎます。Ping テキストはチャット履歴に追加されません。</string>
+    <string name="cache_keepalive_cost_disclosure">コスト開示: 各 ping は、思考オフで出力トークン 1 つの、実際に課金される Meta リクエストです。キャッシュ済み Ember トークン 850k では約 $0.0017 で、コールドミス 1 回の追加約 $0.058 と比較されます。チャットごとに、ping 支出はコールドミス節約の半分に予算化されます（約 16 ping。間隔プローブは、保持がより長い間隔を証明するにつれてカバーを 10 時間上限へ伸ばすため、より長い間隔が証明されると通常の支出は下がります）。最大 3 チャットが $0.15 の全体上限を共有します。連続 ping の途中でキャッシュが追い出されると、以前の ping に加えてキャッシュなしで課金される場合があるため、最悪ケースの合計はコールドミス 1 回を超える可能性があります。予算は最悪ケースの上限ではなく、最小の期待コストに設定されています。20 分の間隔は完全に外れ、227 分の間隔はヒットしたため、どの間隔も温かさを保証しません。Ping と復帰のヒット率、アイドル間隔、トークン数は、追い出し曲線を学ぶために記録されます。WorkManager はプロセス終了とアプリ更新を乗り越え、フォアグラウンドで再設定されますが、Android Doze は ping を遅らせる場合があり、強制停止はアプリが再度開かれるまでバックグラウンド作業を防ぎます。Ping テキストはチャット履歴に追加されません。</string>
     <string name="meta_reasoning_summary_title">Meta の推論要約</string>
     <string name="meta_reasoning_summary_desc">正確な Meta Responses のみ。詳細では、思考により多くの推論構造が保持されます。生の思考の連鎖は非公開のままです。</string>
     <string name="meta_reasoning_summary_auto">自動</string>
@@ -1578,4 +1578,6 @@
     <string name="pm_revision">リビジョン %1$s</string>
     <string name="pm_installed_on">インストール済み %1$s</string>
     <string name="pm_update_pushed">プッシュ済み %1$s</string>
+    <string name="chat_compact_chat">チャットを圧縮</string>
+    <string name="chat_policy_resend_blocked">この履歴はプロバイダーのコンテンツポリシーでフィルタされたため、そのまま再送信されませんでした。違反を繰り返すと API キーが制限される場合があります。まずチャットを圧縮するか、モデル/プロバイダーを切り替えてください。</string>
 </resources>

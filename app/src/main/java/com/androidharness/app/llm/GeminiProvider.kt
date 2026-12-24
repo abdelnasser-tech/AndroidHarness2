@@ -75,6 +75,9 @@ class GeminiProvider(
         var cachedTokens = 0
         var cacheReported = false
         var finishReason: String? = null
+        var blockReason: String? = null
+        var blockReasonMessage: String? = null
+        var sawError = false
 
         return flow {
             var callCounter = 0
@@ -85,10 +88,21 @@ class GeminiProvider(
 
                 chunk["error"]?.jsonObjectOrAbsent()?.get("message")?.jsonPrimitive?.contentOrNull
                     ?.let {
+                        sawError = true
                         emit(StreamEvent.Failure(it, code = providerErrorStatus(chunk["error"]?.jsonObjectOrAbsent()),
                             errorCode = providerErrorCode(chunk["error"]?.jsonObjectOrAbsent())))
                         return@collect
                     }
+
+                // Prompt-level safety verdict; often arrives with no
+                // candidate at all, so read it before the parts path
+                // below can return early.
+                chunk["promptFeedback"]?.jsonObjectOrAbsent()?.let { feedback ->
+                    feedback["blockReason"]?.jsonPrimitive?.contentOrNull
+                        ?.let { blockReason = it }
+                    feedback["blockReasonMessage"]?.jsonPrimitive?.contentOrNull
+                        ?.takeIf { it.isNotBlank() }?.let { blockReasonMessage = it }
+                }
 
                 chunk["usageMetadata"]?.jsonObjectOrAbsent()?.let { usage ->
                     inputTokens = usage["promptTokenCount"]?.jsonPrimitive?.intOrNull ?: inputTokens
@@ -140,9 +154,19 @@ class GeminiProvider(
                 emit(StreamEvent.Usage(inputTokens, outputTokens + (thoughtTokens ?: 0), cachedTokens,
                     cacheReported = cacheReported, reasoningTokens = thoughtTokens))
             }
-            if (nativeParts.isNotEmpty()) emit(StreamEvent.ResponseState(
-                com.androidharness.app.core.ProviderMessageState.of(config, "gemini", nativeParts)))
-            emit(StreamEvent.Done(finishReason))
+            // finishReason=SAFETY / promptFeedback.blockReason is a
+            // policy verdict on this exact history: terminal failure,
+            // no Done (a Done would let the engine nudge and resend
+            // it), no native state to replay. Usage above still
+            // surfaces for cost accounting.
+            val safety = PolicyBlock.geminiSafetyFailure(finishReason, blockReason, blockReasonMessage)
+            if (safety != null) {
+                if (!sawError) emit(safety)
+            } else {
+                if (nativeParts.isNotEmpty()) emit(StreamEvent.ResponseState(
+                    com.androidharness.app.core.ProviderMessageState.of(config, "gemini", nativeParts)))
+                emit(StreamEvent.Done(finishReason))
+            }
         }
     }
 

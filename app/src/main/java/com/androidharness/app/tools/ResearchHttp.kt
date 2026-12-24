@@ -125,7 +125,18 @@ internal object ResearchHttp {
         return bytes.toString(body.contentType()?.charset() ?: Charsets.UTF_8)
     }
 
-    suspend fun <T> read(client: OkHttpClient, request: Request, consume: (Response) -> T): T = withContext(Dispatchers.IO) {
+    /**
+     * [retryTransient] false makes exactly one attempt: shared/keyless
+     * endpoints (Marginalia "public" key, Exa keyless MCP) are rate limited
+     * for everyone, so a 429 there must move on to another source instead of
+     * resending. The cooldown still applies, so later calls fail fast.
+     */
+    suspend fun <T> read(
+        client: OkHttpClient,
+        request: Request,
+        retryTransient: Boolean = true,
+        consume: (Response) -> T,
+    ): T = withContext(Dispatchers.IO) {
         // Key replacement must not reuse another key's cooldown. No raw key enters logs or caches.
         val credential = request.header("Authorization") ?: request.header("X-Subscription-Token")
             ?: request.header("X-API-KEY") ?: request.header("API-Key") ?: request.url.queryParameter("api_key")
@@ -149,11 +160,11 @@ internal object ResearchHttp {
             } catch (e: CancellationException) { throw e }
             catch (e: ResearchHttpFailure) {
                 // Never sleep through a long server cooldown or retry access/auth failures.
-                if (attempt == 1 || e.status !in setOf(429, 502, 503, 504) || e.retryAfterMs > 2000) throw e
+                if (!retryTransient || attempt == 1 || e.status !in setOf(429, 502, 503, 504) || e.retryAfterMs > 2000) throw e
                 delay(e.retryAfterMs.coerceAtLeast(200))
             } catch (e: IOException) {
                 currentCoroutineContext().ensureActive()
-                if (attempt == 1) throw e
+                if (!retryTransient || attempt == 1) throw e
                 delay(500)
             }
         }

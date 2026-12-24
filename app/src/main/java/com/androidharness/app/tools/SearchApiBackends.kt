@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -38,6 +39,9 @@ internal abstract class KeyedSearchBackend(private val apiKeys: List<String>) : 
     /** Maps a provider's own way of saying "this key is out of credit" onto the status key failover understands. */
     internal open fun keyStatus(status: Int): Int = status
 
+    /** False for shared/keyless credentials: one attempt, a 429 moves on instead of resending. */
+    internal open val retryTransient: Boolean = true
+
     override suspend fun fetch(
         client: OkHttpClient,
         query: String,
@@ -47,7 +51,7 @@ internal abstract class KeyedSearchBackend(private val apiKeys: List<String>) : 
         val body = withKeyFailover(apiKeys) { key ->
             val request = request(key, query, count, options)
             val text = try {
-                ResearchHttp.read(client, request) { ResearchHttp.bodyText(it) }
+                ResearchHttp.read(client, request, retryTransient) { ResearchHttp.bodyText(it) }
             } catch (e: ResearchHttpFailure) {
                 val mapped = keyStatus(e.status)
                 throw if (mapped == e.status) e else ResearchHttpFailure(mapped, e.retryAfterMs, e.host)
@@ -228,6 +232,118 @@ internal object ExaSearchParser {
     }.toMap()
 }
 
+/**
+ * Exa's hosted MCP server (mcp.exa.ai/mcp) without a key: search and fetch
+ * run at a free rate limit, keyless over a direct IPv4 connection (Exa
+ * docs, verified 2026-12-24). One initialize + one tools/call, each sent
+ * exactly once — a 429 is terminal for this source, never resent; the
+ * shared cooldown then fails later calls fast. Freshness/language/country
+ * have no keyless equivalent here and are ignored, as with Marginalia.
+ */
+internal class ExaKeylessMcpBackend : SearchBackend {
+    override val label = "Exa (keyless)"
+
+    internal fun initializeRequest(): Request = rpcRequest(
+        buildJsonObject {
+            put("jsonrpc", "2.0"); put("id", 1); put("method", "initialize")
+            put("params", buildJsonObject {
+                put("protocolVersion", "2025-03-26")
+                put("capabilities", buildJsonObject {})
+                put("clientInfo", buildJsonObject { put("name", "AndroidHarness2"); put("version", "4.1") })
+            })
+        },
+        sessionId = null,
+    )
+
+    internal fun searchRequest(query: String, count: Int, sessionId: String?): Request = rpcRequest(
+        buildJsonObject {
+            put("jsonrpc", "2.0"); put("id", 2); put("method", "tools/call")
+            put("params", buildJsonObject {
+                put("name", "web_search_exa")
+                put("arguments", buildJsonObject {
+                    put("query", query)
+                    put("numResults", count.coerceIn(1, 20))
+                })
+            })
+        },
+        sessionId,
+    )
+
+    private fun rpcRequest(body: JsonObject, sessionId: String?): Request =
+        Request.Builder()
+            .url(ENDPOINT)
+            .header("Accept", "application/json, text/event-stream")
+            .apply { sessionId?.let { header("Mcp-Session-Id", it) } }
+            .post(body.toBody())
+            .build()
+
+    override suspend fun fetch(
+        client: OkHttpClient,
+        query: String,
+        count: Int,
+        options: SearchOptions,
+    ): SearchOutcome = withContext(Dispatchers.IO) {
+        val (sessionId, initBody) = ResearchHttp.read(client, initializeRequest(), retryTransient = false) { resp ->
+            resp.header("Mcp-Session-Id") to ResearchHttp.bodyText(resp)
+        }
+        if (ExaMcpSearchParser.isError(initBody)) {
+            throw ToolFailure("Exa keyless search refused the MCP handshake.")
+        }
+        val body = ResearchHttp.read(client, searchRequest(query, count, sessionId), retryTransient = false) {
+            ResearchHttp.bodyText(it)
+        }
+        val results = ExaMcpSearchParser.parse(body).filter { it.url.startsWith("http") }.take(count)
+        if (results.isEmpty() && ExaMcpSearchParser.isError(body)) {
+            throw ToolFailure("Exa keyless search returned an error instead of results.")
+        }
+        SearchOutcome(results, via = label)
+    }
+
+    companion object { const val ENDPOINT = "https://mcp.exa.ai/mcp" }
+}
+
+internal object ExaMcpSearchParser {
+    /** The JSON-RPC envelope, whether it arrived as plain JSON or SSE `data:` lines. */
+    private fun envelope(body: String): JsonObject? {
+        parseObject(body)?.let { return it }
+        return body.lineSequence()
+            .map { it.trim() }
+            .filter { it.startsWith("data:") }
+            .mapNotNull { parseObject(it.removePrefix("data:").trim()) }
+            .lastOrNull { it["result"] != null || it["error"] != null }
+    }
+
+    fun isError(body: String): Boolean {
+        val root = envelope(body) ?: return true
+        if (root["error"] != null) return true
+        return (root["result"].obj()?.get("isError") as? JsonPrimitive)?.booleanOrNull == true
+    }
+
+    /**
+     * web_search_exa answers with one text block per result:
+     * Title:/URL:/Published:/Author: lines, then Highlights: or Text:,
+     * blocks separated by `---` (exa-mcp-server formatting).
+     */
+    fun parse(body: String): List<WebSearchResult> {
+        val text = envelope(body)?.get("result").obj()?.get("content").arr()
+            ?.mapNotNull { it.obj()?.text("text") }
+            ?.joinToString("\n")
+            ?: return emptyList()
+        return text.split(Regex("(?m)^---\\s*$")).mapNotNull { block ->
+            val lines = block.lines()
+            fun field(name: String) = lines.firstOrNull { it.startsWith("$name:") }
+                ?.removePrefix("$name:")?.trim()?.takeIf { it.isNotEmpty() && it != "N/A" }
+            val url = field("URL") ?: return@mapNotNull null
+            val title = field("Title") ?: url
+            val snippetStart = lines.indexOfFirst { it.startsWith("Highlights:") || it.startsWith("Text:") }
+            val snippet = if (snippetStart < 0) "" else lines.drop(snippetStart)
+                .joinToString(" ") { it.removePrefix("Highlights:").removePrefix("Text:").trim() }
+                .trim()
+            WebSearchResult(title, url, shortSnippet(snippet), field("Published")?.take(10))
+        }
+    }
+}
+
 /** LangSearch (api.langsearch.com): free web search, bearer key. */
 internal class LangSearchApiBackend(keys: List<String>) : KeyedSearchBackend(keys) {
     override val label = "LangSearch"
@@ -339,8 +455,13 @@ internal object FirecrawlSearchParser {
  * small, non-commercial sites. Works with the shared "public" key, which is
  * often rate limited; a free personal key avoids that.
  */
-internal class MarginaliaApiBackend(keys: List<String>) : KeyedSearchBackend(keys.ifEmpty { listOf(SHARED_KEY) }) {
+internal class MarginaliaApiBackend(private val savedKeys: List<String>) :
+    KeyedSearchBackend(savedKeys.ifEmpty { listOf(SHARED_KEY) }) {
     override val label = "Marginalia"
+
+    // The shared "public" key is rate limited for everyone; never resend on
+    // its 429. A personal key keeps the normal transient retry.
+    override val retryTransient: Boolean get() = savedKeys.any { it.isNotBlank() }
 
     override fun request(key: String, query: String, count: Int, options: SearchOptions): Request {
         val url = "https://api2.marginalia-search.com/search".toHttpUrl().newBuilder()

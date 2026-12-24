@@ -1130,6 +1130,8 @@
     <string name="chat_retry_model_hint">Models you starred or picked before.</string>
     <string name="chat_retry_no_models">No other models yet. Pick models in the model picker and they will show up here.</string>
     <string name="chat_retry_model_unavailable">That model is no longer available. Pick another one.</string>
+    <string name="chat_compact_chat">Compact chat</string>
+    <string name="chat_policy_resend_blocked">This history was filtered under the provider\'s content policy, so it was not resent unchanged: repeated violations can restrict the API key. Compact the chat or switch model/provider first.</string>
     <string name="chat_thinking_estimated_tokens">~%1$d tokens</string>
     <string name="chat_thinking_tokens_compact">%1$s tokens</string>
     <string name="chat_memories_used">Memory used · %1$d</string>

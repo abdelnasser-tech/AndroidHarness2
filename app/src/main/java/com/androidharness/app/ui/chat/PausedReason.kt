@@ -39,6 +39,41 @@ internal object PausedReason {
     fun isPolicyBlock(reason: String?): Boolean =
         com.androidharness.app.llm.PolicyBlock.isPolicyText(reason)
 
+    /** True when the block escalated to a restricted API key (HTTP 403 `user_blocked`). */
+    fun isUserBlocked(reason: String?): Boolean {
+        val text = reason.orEmpty().lowercase()
+        return "user_blocked" in text || "api key has been restricted" in text
+    }
+
+    /**
+     * True when manually resending this history to the target
+     * provider/model would repeat a policy block. Switching model or
+     * provider is a named recovery, so a provably different target is
+     * allowed — except after `user_blocked`, where the key itself is
+     * restricted and only a different provider helps. A null target
+     * (continue/retry as-is) or an unprovable switch fails closed:
+     * repeated violations can restrict the API key.
+     */
+    fun policyResendBlocked(
+        reason: String?,
+        targetProviderId: String?,
+        targetModelId: String?,
+        blockedProviderId: String?,
+        blockedModelId: String?,
+    ): Boolean {
+        if (!isPolicyBlock(reason)) return false
+        if (targetProviderId.isNullOrBlank()) return true
+        if (isUserBlocked(reason)) {
+            return blockedProviderId.isNullOrBlank() || targetProviderId == blockedProviderId
+        }
+        if (blockedProviderId.isNullOrBlank()) return false
+        if (targetProviderId != blockedProviderId) return false
+        // Same provider: a different model is the switch recovery;
+        // an unknown model on either side cannot prove the switch.
+        return targetModelId.isNullOrBlank() || blockedModelId.isNullOrBlank() ||
+            targetModelId == blockedModelId
+    }
+
     /** True when the card shows less than the full reason, so Details is offered. */
     fun hasMore(reason: String?): Boolean {
         val text = reason?.trim().orEmpty()

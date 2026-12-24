@@ -21,8 +21,30 @@ class CacheUsageTest {
     @Test fun `near full and tiny cache hits are never rounded to complete hit or miss`() {
         assertEquals("Cache hit · 99.94%", cacheUsageSummary(listOf(row(125260, 125184))).label)
         assertEquals("Cache hit · 99.99%", cacheUsageSummary(listOf(row(1000000, 999999))).label)
-        assertEquals("Cache hit · <0.01%", cacheUsageSummary(listOf(row(1000000, 1))).label)
+        assertEquals("Cache partial · <0.01%", cacheUsageSummary(listOf(row(1000000, 1))).label)
         assertEquals("Cache hit · 100%", cacheUsageSummary(listOf(row(100, 100))).label)
+    }
+
+    @Test fun `one cached token of 300k is a partial never a hit`() {
+        val tiny = cacheUsageSummary(listOf(row(300000, 1)))
+        assertEquals(0, tiny.hits)
+        assertEquals(1, tiny.partials)
+        assertEquals(0, tiny.misses)
+        assertEquals("Cache partial · <0.01%", tiny.label)
+        // Boundary: exactly 90 percent is a hit, just under is partial,
+        // zero is a miss; counts always sum to the known requests.
+        val mixed = cacheUsageSummary(listOf(
+            row(1000, 900), row(1000, 899), row(1000, 0), row(1000, 0, reported = false)))
+        assertEquals(1, mixed.hits)
+        assertEquals(1, mixed.partials)
+        assertEquals(1, mixed.misses)
+        assertEquals(1, mixed.unknown)
+        assertEquals("1 hits (\u226590%) · 1 partial · 1 misses · 1 unreported", mixed.countsLabel)
+        assertTrue(isCacheHit(900, 1000))
+        assertTrue(isCachePartial(899, 1000))
+        assertFalse(isCacheHit(0, 1000))
+        assertFalse(isCachePartial(0, 1000))
+        assertFalse(isCacheHit(10, 0))
     }
 
     @Test fun `missing explicit cache rates are not guessed`() {
@@ -34,32 +56,33 @@ class CacheUsageTest {
 
     @Test fun `live indicator follows hit then miss while completion combines both`() {
         val hit = listOf(row(100, 80))
-        assertEquals("Cache hit · 80%", cacheIndicatorSummary(hit, running = true).label)
+        assertEquals("Cache partial · 80%", cacheIndicatorSummary(hit, running = true).label)
         val mixed = hit + row(100, 0)
         assertEquals("Cache missed", cacheIndicatorSummary(mixed, running = true).label)
-        assertEquals("Cache hit · 40%", cacheIndicatorSummary(mixed, running = false).label)
+        assertEquals("Cache partial · 40%", cacheIndicatorSummary(mixed, running = false).label)
         assertEquals(80, cacheUsageSummary(mixed).cached.toInt())
     }
 
     @Test fun `live indicator follows miss then hit without averaging the latest hit`() {
         val mixed = listOf(row(900, 0), row(100, 80))
-        assertEquals("Cache hit · 80%", cacheIndicatorSummary(mixed, running = true).label)
-        assertEquals("Cache hit · 8%", cacheIndicatorSummary(mixed, running = false).label)
+        assertEquals("Cache partial · 80%", cacheIndicatorSummary(mixed, running = true).label)
+        assertEquals("Cache partial · 8%", cacheIndicatorSummary(mixed, running = false).label)
     }
 
     @Test fun `latest unreported usage cannot leave a stale hit or invent a miss`() {
         val rows = listOf(row(100, 80), row(100, 0, reported = false))
         assertEquals("Cache unavailable", cacheIndicatorSummary(rows, running = true).label)
-        assertEquals("Cache hit · 80% · partial", cacheIndicatorSummary(rows, running = false).label)
+        assertEquals("Cache partial · 80% · partial data", cacheIndicatorSummary(rows, running = false).label)
         assertNull(cacheIndicatorSummary(emptyList(), running = true).rate)
     }
 
     @Test fun `rate weights tokens across requests and counts writes as misses`() {
         val result = cacheUsageSummary(listOf(row(100, 80), row(900, 0, writes = 900)))
         assertEquals(8.0, result.rate!!, 0.00001)
-        assertEquals(1, result.hits)
+        assertEquals(0, result.hits)
+        assertEquals(1, result.partials)
         assertEquals(1, result.misses)
-        assertEquals("Cache hit · 8%", result.label)
+        assertEquals("Cache partial · 8%", result.label)
     }
 
     @Test fun `missing usage is not a miss or part of the denominator`() {
@@ -199,7 +222,7 @@ class CacheUsageTest {
 
     @Test fun `aux only footer headlines its own rows`() {
         val aside = listOf(row(100, 80).copy(cacheClass = "aside"), row(100, 0).copy(cacheClass = "aside"))
-        assertEquals("Cache hit · 40%", cacheUsageSummary(aside).label)
+        assertEquals("Cache partial · 40%", cacheUsageSummary(aside).label)
         assertEquals("Cache missed", cacheIndicatorSummary(aside, running = true).label)
     }
 
@@ -1151,8 +1174,35 @@ class CacheUsageTest {
 
     @Test fun `session hit rate never exceeds one hundred percent`() {
         val legacy = UsageStats(totalInput = 1000, totalCached = 1500)
-        assertEquals(1.0, legacy.avgCacheHitRate, 0.0)
+        assertEquals(1.0, legacy.avgCacheHitRate!!, 0.0)
         val negative = UsageStats(totalInput = 1000, totalCached = -5)
-        assertEquals(0.0, negative.avgCacheHitRate, 0.0)
+        assertEquals(0.0, negative.avgCacheHitRate!!, 0.0)
+        assertNull(UsageStats().avgCacheHitRate)
+    }
+
+    @Test fun `session hit rate excludes unreported rows from the denominator`() {
+        // 80/100 reported + 900 unreported: session totals would say
+        // 80/1000 = 8%; the honest reported rate is 80%.
+        val events = listOf(row(100, 80), row(900, 0, reported = false))
+        val totals = reportedCacheTotals(events)!!
+        assertEquals(100L, totals.input)
+        assertEquals(80L, totals.cached)
+        val usage = UsageStats(totalInput = 1000, totalCached = 80,
+            reportedInput = totals.input, reportedCached = totals.cached)
+        assertEquals(0.8, usage.avgCacheHitRate!!, 0.00001)
+    }
+
+    @Test fun `session hit rate is unknown when no row reported cache usage`() {
+        val totals = reportedCacheTotals(listOf(row(900, 0, reported = false), row(100, 101)))!!
+        assertEquals(0L, totals.input)
+        val usage = UsageStats(totalInput = 1000, totalCached = 0,
+            reportedInput = totals.input, reportedCached = totals.cached)
+        assertNull(usage.avgCacheHitRate)
+    }
+
+    @Test fun `legacy session without usage events falls back to session totals`() {
+        assertNull(reportedCacheTotals(emptyList()))
+        val usage = UsageStats(totalInput = 1000, totalCached = 250)
+        assertEquals(0.25, usage.avgCacheHitRate!!, 0.00001)
     }
 }

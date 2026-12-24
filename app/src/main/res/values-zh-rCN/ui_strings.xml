@@ -433,6 +433,7 @@
     <string name="ui_changes_are_saved_immediately">"更改会立即保存。"</string>
     <string name="ui_cache_hit">"缓存命中"</string>
     <string name="ui_cache_missed">"未命中缓存"</string>
+    <string name="ui_cache_partial">"Cache partial"</string>
     <string name="ui_last_completed">" · 上次完成"</string>
     <string name="ui_hide_cache_details">"隐藏缓存详情"</string>
     <string name="ui_show_cache_details">"显示缓存详情"</string>

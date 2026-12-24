@@ -97,17 +97,29 @@ internal fun ChatRecovery(reason: String?, onContinue: () -> Unit, onRetry: () -
     /** Drops this chat's own prompt so it follows the app setting; null when there is nothing to drop. */
     onResetPrompt: (() -> Unit)? = null,
     /** True while any custom resume prompt (this chat's or the app's) is in effect. */
-    customPrompt: Boolean = false) {
+    customPrompt: Boolean = false,
+    /** Compacts the chat; offered instead of Continue after a policy block. */
+    onCompact: (() -> Unit)? = null) {
     if (com.androidharness.app.llm.HarnessFreeLimit.suppressRecovery(reason, provider)) return
+    // Continue and same-model retry would resend the identical
+    // filtered history; compaction or another model changes it.
+    val policyBlocked = com.androidharness.app.ui.chat.PausedReason.isPolicyBlock(reason)
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(stringResource(R.string.chat_response_interrupted), style = MaterialTheme.typography.titleSmall)
         Text(reason?.takeIf { it.isNotBlank() } ?: stringResource(R.string.chat_recovery_explanation), style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically) {
-            ResumeSplitButton(stringResource(R.string.chat_continue_reply), onContinue,
-                onEditPrompt = onEditPrompt, onResetPrompt = onResetPrompt)
-            TextButton(onClick = onRetry) { Text(stringResource(R.string.chat_retry_reply)) }
-            if (customPrompt && onEditPrompt != null) CustomPromptChip(onClick = onEditPrompt)
+            if (policyBlocked) {
+                if (onCompact != null) TextButton(onClick = onCompact) {
+                    Text(stringResource(R.string.chat_compact_chat))
+                }
+                TextButton(onClick = onRetry) { Text(stringResource(R.string.chat_retry_with_model)) }
+            } else {
+                ResumeSplitButton(stringResource(R.string.chat_continue_reply), onContinue,
+                    onEditPrompt = onEditPrompt, onResetPrompt = onResetPrompt)
+                TextButton(onClick = onRetry) { Text(stringResource(R.string.chat_retry_reply)) }
+                if (customPrompt && onEditPrompt != null) CustomPromptChip(onClick = onEditPrompt)
+            }
         }
     }
 }

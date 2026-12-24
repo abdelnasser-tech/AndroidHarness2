@@ -67,13 +67,15 @@ internal fun ChatRetryDialog(
     onRetry: () -> Unit,
     onRetryWith: (ModelShortcut) -> Unit,
     onDismiss: () -> Unit,
+    /** False after a policy block: only another model may take this history. */
+    allowSameModel: Boolean = true,
 ) {
     val context = LocalContext.current
     val shortcuts = remember(context) { ModelShortcuts.get(context) }
     val visibility = remember(context) { ModelVisibility.get(context) }
     val saved by shortcuts.state.collectAsStateWithLifecycle()
     val visible by visibility.state.collectAsStateWithLifecycle()
-    var choosing by rememberSaveable { mutableStateOf(false) }
+    var choosing by rememberSaveable { mutableStateOf(!allowSameModel) }
     val current = remember(providers, activeProviderId, activeModel) {
         val provider = providers.firstOrNull { it.id == activeProviderId } ?: return@remember null
         ModelShortcut(provider.id, activeModel?.takeIf(String::isNotBlank) ?: provider.model)
@@ -111,7 +113,7 @@ internal fun ChatRetryDialog(
         },
         confirmButton = {},
         dismissButton = {
-            if (choosing) TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.settings_action_back)) }
+            if (choosing && allowSameModel) TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.settings_action_back)) }
             else TextButton(onClick = onDismiss) { Text(stringResource(R.string.settings_action_cancel)) }
         },
     )
