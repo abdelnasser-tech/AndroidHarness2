@@ -555,9 +555,6 @@ class ToolSchemaSnapshotTest {
         assertTrue("ask_user" in folded.pendingSchemaChanges)
         assertTrue("ask_user" in names(folded.deferred))
     }
-        assertTrue("ask_user" in names(adopted.attached))
-        assertFalse("ask_user" in adopted.pendingSchemaChanges)
-    }
 
 
     @Test
