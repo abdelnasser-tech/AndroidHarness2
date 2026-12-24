@@ -2861,96 +2861,29 @@ class AgentEngine(
         emit: suspend (AgentEvent) -> Unit,
         publishResults: () -> Unit,
     ) {
-        var ordinaryIndex = 0
-        while (ordinaryIndex < calls.size) {
-            val first = calls[ordinaryIndex]
-            val blocked = blockedTools[first.name]
-            if (blocked != null) {
-                // Schema stayed attached for prefix stability; execution
-                // is refused and the refusal is persisted exactly as sent.
-                ordinaryIndex++
-                emit(AgentEvent.ToolStarted(first))
-                val result = ToolResult(false, blocked)
-                emit(AgentEvent.ToolMessageCommitted(ChatMessage(
-                    role = Role.TOOL, text = result.output, toolCallId = first.id,
-                    toolName = first.name, isError = true,
-                )))
-                results[first.id] = result
-                emit(AgentEvent.ToolFinished(first.id, result))
-                publishResults()
-                continue
-            }
-            if (first.name == "task") {
-                val subagentCalls = mutableListOf<ToolCallData>()
-                while (ordinaryIndex < calls.size && calls[ordinaryIndex].name == "task") {
-                    subagentCalls += calls[ordinaryIndex++]
-                }
-                // FlowCollector.emit is not concurrency-safe; parallel subagents
-                // share one mutex-protected emitter.
-                val emitLock = Mutex()
-                val serialEmit: suspend (AgentEvent) -> Unit = { event ->
-                    emitLock.withLock { emit(event) }
-                }
-                subagentCalls.forEach { call -> emit(AgentEvent.ToolStarted(call)) }
-                android.util.Log.d(
-                    "HarnessSpawn",
-                    "batch of ${subagentCalls.size} task call(s): ${subagentCalls.map { it.id }}",
-                )
-                coroutineScope {
-                    subagentCalls.map { call ->
-                        async {
-                            android.util.Log.d("HarnessSpawn", "task ${call.id} START ${System.currentTimeMillis()}")
-                            val result = executeWithPermission(
-                                call, effectiveMode, sessionAllowedTools, execWorkspace,
-                                sessionId, turnId, mode, requestOptions, config, apiKey,
-                                roundRegistry, resolveSubagentModel, serialEmit,
-                                subagentRuns = subagentRuns,
-                            )
-                            android.util.Log.d("HarnessSpawn", "task ${call.id} END ${System.currentTimeMillis()}")
-                            serialEmit(AgentEvent.ToolFinished(call.id, result))
-                            call.id to result
-                        }
-                    }.awaitAll().forEach { (id, result) -> results[id] = result }
-                }
-                publishResults()
-            } else if (parallelSafeReadOnly(first, roundRegistry)) {
-                val group = mutableListOf<ToolCallData>()
-                while (ordinaryIndex < calls.size && calls[ordinaryIndex].name != "task" && parallelSafeReadOnly(calls[ordinaryIndex], roundRegistry)) {
-                    group += calls[ordinaryIndex++]
-                }
-                group.forEach { emit(AgentEvent.ToolStarted(it)) }
-                val emitLock = Mutex()
-                val serialEmit: suspend (AgentEvent) -> Unit = { event -> emitLock.withLock { emit(event) } }
-                coroutineScope {
-                    group.map { call ->
-                        async {
-                            val result = executeWithFailureGuard(
-                                call, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
-                                sessionId, turnId, mode, requestOptions, config, apiKey,
-                                roundRegistry, resolveSubagentModel, serialEmit,
-                            )
-                            // Finished at execution completion, not batch
-                            // commit: a fast local tool must not linger as
-                            // a stale quiet tool while siblings still run.
-                            serialEmit(AgentEvent.ToolFinished(call.id, result))
-                            call.id to result
-                        }
-                    }.awaitAll().forEach { (id, result) -> results[id] = result }
-                }
-                publishResults()
-            } else {
-                ordinaryIndex++
-                emit(AgentEvent.ToolStarted(first))
-                val result = executeWithFailureGuard(
-                    first, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
+        ToolBatchRunner.run(
+            calls = calls,
+            results = results,
+            blockedTools = blockedTools,
+            registry = roundRegistry,
+            executeTask = { call, serialEmit ->
+                executeWithPermission(
+                    call, effectiveMode, sessionAllowedTools, execWorkspace,
                     sessionId, turnId, mode, requestOptions, config, apiKey,
-                    roundRegistry, resolveSubagentModel, emit,
+                    roundRegistry, resolveSubagentModel, serialEmit,
+                    subagentRuns = subagentRuns,
                 )
-                results[first.id] = result
-                emit(AgentEvent.ToolFinished(first.id, result))
-                publishResults()
-            }
-        }
+            },
+            executeOrdinary = { call, emitFn ->
+                executeWithFailureGuard(
+                    call, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
+                    sessionId, turnId, mode, requestOptions, config, apiKey,
+                    roundRegistry, resolveSubagentModel, emitFn,
+                )
+            },
+            emit = emit,
+            publishResults = publishResults,
+        )
     }
 
     /**
@@ -3177,19 +3110,6 @@ class AgentEngine(
         } else if (cleaned.ok) failureLoop.clear(signature)
         if (!tool.isReadOnly) failureLoop.invalidate()
         return cleaned
-    }
-
-    private fun parallelSafeReadOnly(
-        call: ToolCallData,
-        registry: com.androidharness.app.tools.ToolRegistry,
-    ): Boolean {
-        val tool = registry.get(call.name) ?: return false
-        // Per call: a mutating http_request must not ride along in a
-        // parallel batch of reads just because plain GETs are read-only.
-        val args = runCatching { json.parseToJsonElement(call.argumentsJson).jsonObject }.getOrNull()
-            ?: return false
-        if (!tool.isReadOnlyCall(args)) return false
-        return call.name !in PARALLEL_READ_EXCLUSIONS && !call.name.startsWith("browser_")
     }
 
     private suspend fun executeWithFailureGuard(
@@ -5129,15 +5049,7 @@ Rules:
     }
 
     companion object {
-        // Read-only by declaration but not parallel-safe: codegraph_sync writes
-        // the index its sibling reads query, lsp mutates shared language-server
-        // session state (open/version), offer_code_handoff mutates UI offer
-        // state. Audited shared counters are synchronized (SearchSourceBudget,
-        // TurnToolCallCache, DeterministicToolFailureLoop, sessionSkillLoads).
-        internal val PARALLEL_READ_EXCLUSIONS = setOf(
-            "ask_user", "browser_wait_for", "create_artifact", "subagent_wait", "subagent_stop",
-            "codegraph_sync", "lsp", "offer_code_handoff",
-        )
+        internal val PARALLEL_READ_EXCLUSIONS = ToolBatchRunner.PARALLEL_READ_EXCLUSIONS
 
         /** Everything that starts or controls a subagent. The Sub-Agent switch removes all of it. */
         val SUBAGENT_TOOLS = setOf("task", "subagent_status", "subagent_wait", "subagent_stop")
