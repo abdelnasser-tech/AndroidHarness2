@@ -1709,8 +1709,11 @@ class AgentEngine(
         // consults, so catalog, style block, and frozen key agree even
         // on the first run after process start or a just-made toggle.
         val runSettings = cavemanSettings()
-        val loadedConfig = if (conversation.isChat) com.androidharness.app.config.HarnessConfig()
-            else projectConfiguration ?: configuration(workspace)
+        val loadedConfig = (if (conversation.isChat) com.androidharness.app.config.HarnessConfig()
+            else projectConfiguration ?: configuration(workspace))
+            // Settings-disabled skills leave the plugin summary too, not
+            // just the catalog: the loader cannot see Settings toggles.
+            .hidingDisabledSkills(runSettings.disabledSkills)
         val projectConfig = if (pluginsApproved) loadedConfig
             else loadedConfig.copy(plugins = emptyList(), languageServers = emptyList(), pluginBins = emptyList(),
                 // The summary must not promise components this run stripped.
