@@ -1366,7 +1366,7 @@ private fun McpSection(container: AppContainer, onOpenPlugins: () -> Unit, onOpe
                                             }
                                         },
                                         onFailure = { e ->
-                                            authError = e.message?.take(160)
+                                            authError = e.message?.take(400)
                                         },
                                     )
                                 }

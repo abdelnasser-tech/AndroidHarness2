@@ -79,8 +79,53 @@ object McpOAuth {
      * localhost/HTTPS redirects; a custom scheme is the pragmatic choice for
      * a native Android app and is accepted because we register it ourselves
      * during Dynamic Client Registration.
+     *
+     * Residual that cannot be fixed on a custom scheme: Android never
+     * verifies private-use schemes (RFC 8252 §7.1), so any installed app
+     * can claim this one and receive the redirect (code + state) or force a
+     * chooser. PKCE S256 means a claimant cannot exchange the code, and the
+     * 48-byte state + strict parse + single-use consume stop forged/replayed
+     * redirects, but code/state disclosure and denial of the flow remain
+     * possible. Verified App Links (RFC 8252 §7.2 claimed HTTPS) would close
+     * it and are not available: they need an HTTPS domain we control serving
+     * /.well-known/assetlinks.json, and this app has no such domain. The
+     * available hardening is detection: [competingRedirectHandlers] +
+     * [redirectHijackRefusal] refuse to start when another app claims the
+     * scheme, so the code is never sent into a contested redirect.
      */
     const val REDIRECT_URI = "androidharness2://mcp/oauth"
+
+    /**
+     * Packages other than [ownPackage] that resolve the redirect intent —
+     * i.e. apps that could receive the OAuth redirect instead of us.
+     * Deterministic (distinct, sorted) so the refusal message is stable.
+     */
+    fun competingRedirectHandlers(
+        handlerPackages: Collection<String>,
+        ownPackage: String,
+    ): List<String> = handlerPackages
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it != ownPackage }
+        .distinct()
+        .sorted()
+
+    /**
+     * Honest refusal when the redirect scheme is contested, or null when it
+     * is ours alone. Refusing before discovery/registration means no code,
+     * state, or PKCE challenge is ever minted into a hijackable flow; the
+     * cost is that a claimant can deny MCP sign-in until removed, which is
+     * the same denial it could already cause by taking the redirect — now
+     * named instead of silent.
+     */
+    fun redirectHijackRefusal(claimants: List<String>): String? {
+        if (claimants.isEmpty()) return null
+        val named = claimants.take(3).joinToString(", ")
+        val more = if (claimants.size > 3) " and ${claimants.size - 3} more" else ""
+        return "Another app ($named$more) also claims $REDIRECT_URI, so the " +
+            "sign-in redirect could go to it instead of AndroidHarness. " +
+            "Authentication was not started. Disable or uninstall that app, " +
+            "or clear its \"open by default\" for this link, then try again."
+    }
 
     private val json = Json { ignoreUnknownKeys = true }
 
