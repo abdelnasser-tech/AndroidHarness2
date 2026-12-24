@@ -289,6 +289,37 @@ class LocalizationResourcesTest {
         }
     }
 
+    @Test fun providerDebugStringsAreTranslatedInEveryLocale() {
+        // The whole provider request log (provider_debug_strings.xml, 96 strings)
+        // shipped English in all 22 locales. Only the HTTP status template and
+        // the seconds unit are legitimately identical across locales.
+        val legitimatelyIdentical = setOf("debug_console_cause_http", "debug_console_seconds")
+        val locales = listOf(
+            "values-ar", "values-b+fil", "values-b+zh+Hant", "values-bn", "values-de",
+            "values-es", "values-fa", "values-fr", "values-hi", "values-in", "values-ja",
+            "values-ko", "values-ms", "values-pt-rBR", "values-ru", "values-si",
+            "values-ta", "values-th", "values-tr", "values-vi", "values-zh-rCN",
+        )
+        val english = strings("values")
+        val keys = english.keys.filter { it.startsWith("debug_console_") }
+        assertEquals(96, keys.size)
+        val argument = Regex("%(\\d+)\\$([-+ #0,(]*\\d*(?:\\.\\d+)?[sdf])|%%")
+        locales.forEach { locale ->
+            val translated = strings(locale)
+            keys.forEach { key ->
+                val value = translated.getValue(key)
+                if (key !in legitimatelyIdentical) {
+                    assertNotEquals("$locale/$key is still English", english.getValue(key), value)
+                }
+                assertEquals(
+                    "Format arguments in $locale/$key",
+                    argument.findAll(english.getValue(key)).map { it.value }.sorted().toList(),
+                    argument.findAll(value).map { it.value }.sorted().toList(),
+                )
+            }
+        }
+    }
+
     @Test fun androidLanguageListDeclaresAllSupportedLanguages() {
         val locales = DocumentBuilderFactory.newInstance().newDocumentBuilder()
             .parse(File("src/main/res/xml/locales_config.xml")).getElementsByTagName("locale")
