@@ -3037,23 +3037,9 @@ class AgentEngine(
     // Subagents
     // ------------------------------------------------------------------
 
-    private fun subagentTools(
-        registry: com.androidharness.app.tools.ToolRegistry,
-        ctx: ToolContext,
-        actionTools: Boolean,
-    ): List<com.androidharness.app.llm.ToolSchema> =
-        registry.schemas(readOnlyOnly = !actionTools, context = ctx).filter {
-            !SubagentPrefix.isForbidden(it.name)
-        }
-
     /**
-     * Runs a nested agent to answer [prompt] and returns its final
-     * message as the tool result. Only the final answer comes back to the parent, so
-     * broad exploration never bloats the main conversation. Usage is
-     * re-emitted so it rolls into the session totals (same as compaction).
-     * Each action the subagent takes is emitted as [AgentEvent.SubagentStep]
-     * keyed by the parent task call, so the UI can show live progress.
-     * Cancellation propagates from the parent run.
+     * Runs a nested agent to answer [prompt]; see [SubagentRunner.run] for
+     * the extracted loop (frozen prefix, main-prefix reuse, execution gate).
      */
     private suspend fun runSubagent(
         prompt: String,
@@ -3070,310 +3056,40 @@ class AgentEngine(
         sessionId: String,
         turnId: String,
         actionTools: Boolean,
-    ): ToolResult {
-        var config = config
-        suspend fun step(line: String) = emitEvent(AgentEvent.SubagentStep(parentCallId, line))
-        emitEvent(AgentEvent.ProviderUsed(config.id))
-        val label = if (title.isNullOrBlank()) "Task" else "Task [$title]"
-        step("$label: ${prompt.take(80)}")
-        step("Model: ${config.name} · ${config.model}")
-        val provider = providerFactory(config)
-        // Subagent answers are folded back into the parent's context, so the
-        // reply style applies here too. Code, paths and quoted errors stay exact.
-        val caveman = cavemanSettings()
-        val system = com.androidharness.app.caveman.CavemanPolicy.apply(
-            (if (actionTools) {
-                "You are a coding subagent inside a coding harness. You may edit files and run tools " +
-                    "to complete the delegated task, under the parent run's permission mode. "
-            } else {
-                "You are a read-only research subagent inside a coding harness. " +
-                    "Explore the workspace with the tools you have (read_file, list_dir, " +
-                    "search_files, grep, file_info, web_fetch/search, and CodeGraph when available) to answer the task. " +
-                    "You must not modify anything. "
-            }) +
-                "You cannot ask questions or spawn subagents; if something " +
-                "is ambiguous, state your assumption and continue. " +
-                "When reporting file properties like newlines or byte counts, inspect with file_info rather than inferring from line counts. " +
-                "Finish with a complete, self-contained answer: your final message is the " +
-                "ONLY thing returned to the caller, so include file paths, line references " +
-                "and concrete details, and no meta-commentary." +
-                ((workspace as? ChatWorkspaceFs)?.let(WorkspaceToolRouting::instructions) ?: "") +
-                HarnessEnvironmentPrompt.skillGuide((kotlin.coroutines.coroutineContext[com.androidharness.app.config.ConfigRunContext]?.skills ?: skills.forWorkspace(workspace))
-                    .view(HarnessEnvironmentPrompt.SKILL).getOrNull()?.content),
-            installed = caveman.cavemanInstalled,
-            intensity = caveman.cavemanIntensity,
-            wenyan = caveman.cavemanWenyan,
-        )
-        val runConfig = kotlin.coroutines.coroutineContext[com.androidharness.app.config.ConfigRunContext]
-        val ctx = ToolContext(workspace, permissionMode == PermissionMode.FULL_ACCESS, sessionId,
-            configuration = runConfig?.config, skills = runConfig?.skills)
-        // No separate budget quota here: capping output made reasoning models
-        // burn the cap on thinking before ever answering (reasoning streamed,
-        // no answer). Subagents get the main loop's full output budget.
+    ): ToolResult = SubagentRunner.run(
+        subagentHost(), prompt, title, parentCallId, config, apiKey, workspace, requestOptions,
+        emitEvent, registry, permissionMode, sessionAllowedTools, sessionId, turnId, actionTools,
+    )
 
-        // Prefix reuse: when this spawn runs on the parent's provider and
-        // model and the round was eligible, the subagent sends the main
-        // system prompt and tool list verbatim, so its first request reads
-        // the prefix the parent already warmed. Role, forbidden tools and
-        // the live environment ride the first user message instead of the
-        // system head, and forbidden calls are gated at execution below.
-        // A different subagent model, a Chat run, deferred tools, or no
-        // captured prefix keep the legacy short prompt: the main prefix
-        // would be cold bytes there, larger than the short prompt.
-        val mainPrefix = kotlin.coroutines.coroutineContext[SubagentPrefixContext]
-            ?.takeIf { it.reusableFor(config) }
-        // Cache: freeze the subagent system prompt and tool snapshot for the
-        // whole run. Rebuilding runtimeEnvironment every iteration mutated
-        // the prefix head each round, and re-deriving tools let presence
-        // flips insert schemas mid-list. Parallel subagents share this
-        // stable head (system + tools) and diverge only at their task
-        // prompt, so the shared part is exactly what prefix cache can hit.
-        val frozenSubTools = mainPrefix?.tools ?: subagentTools(registry.filter { runConfig?.denies(it) != true && (runConfig == null || com.androidharness.app.config.ConfigToolPolicy.permission(runConfig.config, it, permissionMode) != "deny") }, ctx, actionTools)
-        val environment = runtimeEnvironment(workspace, sessionId,
-            if (actionTools) AgentMode.ACT else AgentMode.PLAN, permissionMode, frozenSubTools) +
-            modelIdentity(config, requestOptions.modelCatalogs)
-        val frozenSubSystem = if (mainPrefix != null) mainPrefix.systemPrompt
-            else system + (runConfig?.config?.prompt(runConfig.agent) ?: "") + environment
-        val history = mutableListOf(ChatMessage(role = Role.USER, text = if (mainPrefix == null) prompt
-            else SubagentPrefix.firstUserMessage(
-                actionTools = actionTools,
-                prompt = prompt,
-                environment = environment,
-                // The main system already carries the default agent's
-                // project prompt; a named plugin agent's profile is the
-                // only part that must be added here.
-                agentPrompt = if (runConfig == null || runConfig.agent == runConfig.config.defaultAgent) ""
-                    else runConfig.config.prompt(runConfig.agent),
-            )))
-        // Routing follows the prefix actually sent. A reused main prefix
-        // pins the routing class and session key to the parent's, like a
-        // warm aside, so it lands on the backend holding that prefix;
-        // diagnostics still record the subagent class. The legacy prompt
-        // is a different prefix, so it keeps its own routing class.
-        val subOptions = if (mainPrefix != null) requestOptions.copy(
-            cacheClass = "subagent",
-            cacheRoutingClass = requestOptions.cacheRoutingClass ?: requestOptions.cacheClass,
-        ) else requestOptions.copy(
-            cacheKey = requestOptions.cacheKey?.let {
-                // Shard parallel legacy subagents: one shared key can
-                // exceed provider per-key request-rate guidance.
-                "$it:subagent:" + FrozenSystemCache.sha256(parentCallId).take(8)
-            },
-            cacheClass = "subagent",
-            cacheRoutingClass = null,
-        )
-        var iteration = 0
-        var nudged = false
-        val subDeterministicFailures = DeterministicToolFailureLoop()
-        val subToolCallCache = TurnToolCallCache()
-        // No step cap (user decision): a subagent runs until it answers, fails
-        // structurally, or its provider stops responding. long research
-        // passes are legitimate, and the parent sees real failures only.
-        while (true) {
-            kotlin.coroutines.coroutineContext[TaskBudget]?.check()
-            iteration++
-            val text = StringBuilder()
-            val calls = mutableListOf<ToolCallData>()
-            val subThinking = StringBuilder()
-            var subState: com.androidharness.app.core.ProviderMessageState? = null
-            var subReasoningTokens: Int? = null
-            var subReasoningSetting: String? = null
-            var subThinkingTiming = ThinkingTiming()
-            var previewAt = 0L
-            suspend fun preview() {
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (now - previewAt >= 160 && text.isNotEmpty()) {
-                    previewAt = now
-                    emitEvent(AgentEvent.SubagentPreview(parentCallId, text.takeLast(360).toString()))
-                }
-            }
-            val subTools = frozenSubTools
-            val liveSystem = frozenSubSystem
-            val managedFallback = kotlin.coroutines.coroutineContext[com.androidharness.app.llm.FallbackRun]?.policy()?.enabled == true
-            var subKeyId: String? = null
-            var subAttemptOptions = subOptions
-            val subStallWindow = if (managedFallback) maxOf(stallSettingMs(), 600_000) + 10_000 else stallSettingMs()
-            val subFirstWindow = StreamRetrier.firstOutputWindow(subStallWindow, requestOptions, config)
-            val subRecovery = !managedFallback && !StreamRetrier.selfHosted(config) &&
-                subStallWindow < StreamRetrier.NO_STALL_LIMIT_MS / 2
-            val (subRecoveryFirst, subRecoveryGap) = StreamRetrier.recoveryWindows(
-                subStallWindow, subFirstWindow, requestOptions.thinking != ThinkingLevel.OFF, subRecovery)
-
-            // Same transient-failure retry policy as the main loop. Unlike the
-            // main loop, thinking output does not block a retry here: the
-            // subagent streams no deltas to the UI, so nothing can duplicate.
-            val failure = StreamRetrier.run(
-                streamFor = {
-                    provider.streamChat(config, apiKey, liveSystem, history, subTools, subAttemptOptions)
-                },
-                onAttemptStart = {
-                    text.clear()
-                    calls.clear()
-                    subThinking.setLength(0)
-                    subState = null
-                    subReasoningTokens = null
-                    subReasoningSetting = null
-                    subThinkingTiming = ThinkingTiming()
-                },
-                hasOutput = { text.isNotEmpty() || calls.isNotEmpty() },
-                handleEvent = { event ->
-                    subThinkingTiming = subThinkingTiming.observe(event, ThinkingTiming.now())
-                    when (event) {
-                        is StreamEvent.ProviderChanged -> {
-                            config = event.config
-                            emitEvent(AgentEvent.ProviderUsed(config.id))
-                            step(event.reason)
-                        }
-                        is StreamEvent.Retrying -> emitEvent(AgentEvent.Retrying(event.attempt, event.delayMs, event.reason))
-                        is StreamEvent.KeySelected -> subKeyId = event.keyId
-                        is StreamEvent.NetworkPhase -> emitEvent(AgentEvent.NetworkPhase(event.phase, event.host))
-                        is StreamEvent.TextDelta -> { text.append(event.text); preview() }
-                        is StreamEvent.ThinkingDelta -> subThinking.append(event.text)
-                        is StreamEvent.ResponseState -> subState = event.state
-                        is StreamEvent.ThinkingConfigured -> subReasoningSetting = event.label
-                        is StreamEvent.ToolCallReady -> calls += workspaceCall(event.call, workspace)
-                        is StreamEvent.ToolCallBatch -> calls += event.calls.map { workspaceCall(it, workspace) }
-                        is StreamEvent.Batch -> event.events.forEach { nested ->
-                            when (nested) {
-                                is StreamEvent.TextDelta -> { text.append(nested.text); preview() }
-                                is StreamEvent.ThinkingDelta -> subThinking.append(nested.text)
-                                is StreamEvent.ToolCallReady -> calls += workspaceCall(nested.call, workspace)
-                                is StreamEvent.ToolCallBatch -> calls += nested.calls.map { workspaceCall(it, workspace) }
-                                else -> {}
-                            }
-                        }
-                        is StreamEvent.Usage -> {
-                            subReasoningTokens = event.reasoningTokens
-                            emitEvent(AgentEvent.Usage(
-                                event.inputTokens, event.outputTokens,
-                                event.cachedInputTokens, event.cacheWriteTokens,
-                                config.model, config.name, cacheReported = event.cacheReported,
-                                cachePrices = if (com.androidharness.app.chatgpt.ChatGptProtocol.isProvider(config.id)) null else com.androidharness.app.llm.ModelsDev.exactCachePrices(config.baseUrl, config.model),
-                                parentCallId = parentCallId,
-                                providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(config.baseUrl),
-                                diagnostics = cacheDiagnosticsFor(config, subOptions, event.inputTokens),
-                            ))
-                        }
-                        else -> {}
-                    }
-                },
-                retryReason = { f -> "subagent: ${f.take(160)}" },
-                emitEvent = { retry ->
-                    subAttemptOptions = if (retry.keyScopedFault) subOptions
-                        else if (retry.stall != null || retry.networkKind != NetworkFailureKind.NONE)
-                            subOptions.copy(pinnedKeyId = subKeyId, disableKeyFailover = true)
-                        else subAttemptOptions
-                    emitEvent(retry)
-                },
-                stallTimeoutMs = subStallWindow,
-                firstOutputTimeoutMs = subFirstWindow,
-                allowRetries = !managedFallback,
-                retryStalls = !StreamRetrier.selfHosted(config),
-                allowStallRecovery = subRecovery,
-                recoveryFirstOutputMs = subRecoveryFirst,
-                recoveryGapMs = subRecoveryGap,
-                partialCounts = { Triple(text.length, subThinking.length, calls.size) },
-                onNetworkPhase = { phase -> activityEventSink?.invoke(sessionId, AgentEvent.NetworkPhase(phase.phase, phase.host)) },
-                onFailure = { message, kind -> activityEventSink?.invoke(sessionId, AgentEvent.RequestFailed(message, kind)) },
+    /**
+     * Engine dependencies for the extracted subagent loop
+     * ([SubagentRunner.run]). Providers read the current member values at
+     * call time, exactly as the in-engine code did.
+     */
+    private fun subagentHost() = SubagentRunner.Host(
+        providerFactory = providerFactory,
+        cavemanSettings = cavemanSettings,
+        skills = skills,
+        runtimeEnvironment = { workspace, sessionId, mode, permission, tools ->
+            runtimeEnvironment(workspace, sessionId, mode, permission, tools)
+        },
+        modelIdentity = { config, catalogs -> modelIdentity(config, catalogs) },
+        stallSettingMs = { stallSettingMs() },
+        workspaceCall = { call, workspace -> workspaceCall(call, workspace) },
+        activitySink = { activityEventSink },
+        answerNudge = ANSWER_NUDGE,
+        json = json,
+        withImagesResolved = { it.withImagesResolved() },
+        executeWithFailureGuard = { call, deterministicFailures, toolCallCache, mode, sessionAllowedTools,
+            workspace, sessionId, turnId, agentMode, requestOptions, config, apiKey, registry,
+            resolveSubagentModel, emitEvent, skillScope ->
+            executeWithFailureGuard(
+                call, deterministicFailures, toolCallCache, mode, sessionAllowedTools, workspace, sessionId,
+                turnId, agentMode, requestOptions, config, apiKey, registry, resolveSubagentModel, emitEvent,
+                skillScope = skillScope,
             )
-
-            if (text.isBlank() && calls.isEmpty()) {
-                // One continuation nudge mirrors the main loop: reasoning models
-                // sometimes stop after thinking without emitting their answer.
-                if (subThinking.isNotBlank() && !nudged) {
-                    nudged = true
-                    history += ChatMessage(role = Role.USER, text = ANSWER_NUDGE)
-                    continue
-                }
-                // Reasoning models can burn the whole budget on thinking and
-                // stream zero answer tokens. say so instead of "no output".
-                val detail = when {
-                    failure != null -> failure!!
-                    subThinking.isNotBlank() ->
-                        "reasoning streamed but no answer was produced (token budget exhausted by thinking)"
-                    else -> "no output"
-                }
-                return ToolResult(
-                    false,
-                    "Subagent failed: $detail. Do the research yourself with read-only tools.",
-                )
-            }
-
-            val assistant = ChatMessage(
-                role = Role.ASSISTANT, text = text.toString(), toolCalls = calls.toList(), thinking = subThinking.toString(),
-                thinkingMs = subThinkingTiming.durationMs(ThinkingTiming.now()),
-                generation = com.androidharness.app.core.GenerationMetadata(reasoningTokens = subReasoningTokens, reasoningSetting = subReasoningSetting),
-            ).let { it.copy(generation = it.generation.copy(state = subState?.boundTo(it))) }
-            history += assistant
-            emitEvent(AgentEvent.SubagentMessageCommitted(parentCallId, assistant.copy(toolCallId = parentCallId)))
-
-            if (calls.isEmpty()) {
-                // No more tool calls: this is the subagent's final answer.
-                if (text.isNotBlank()) step("Writing answer")
-                return if (text.isBlank()) {
-                    ToolResult(
-                        false,
-                        if (subThinking.isNotBlank()) "Subagent produced reasoning but no answer."
-                        else "Subagent produced no answer.",
-                    )
-                } else {
-                    ToolResult(true, text.toString())
-                }
-            }
-
-            // Verify the allowed tool set even when a provider invents a call.
-            // On the reused main prefix every schema is attached, so this
-            // gate is the only thing between a read-only subagent and a
-            // mutating tool, and between any subagent and task, ask_user,
-            // remember, todo_write and the subagent control tools.
-            for (call in calls) {
-                step(describeToolCall(call))
-                val tool = registry.get(call.name)
-                val subStartedAt = System.currentTimeMillis()
-                val refusal = when {
-                    tool == null -> "${call.name} is not available to subagents."
-                    !WorkspaceToolRouting.available(tool, ctx) ->
-                        "${call.name} is not available to subagents."
-                    else -> SubagentPrefix.refusal(
-                        call.name,
-                        tool.isReadOnlyCall(runCatching {
-                            json.parseToJsonElement(call.argumentsJson).jsonObject
-                        }.getOrElse { kotlinx.serialization.json.JsonObject(emptyMap()) }),
-                        actionTools, caveman.storageAccessCards)
-                }
-                val result = if (refusal != null) {
-                    ToolResult(false, refusal)
-                } else {
-                    val executed = executeWithFailureGuard(
-                        call, subDeterministicFailures, subToolCallCache, permissionMode, sessionAllowedTools, workspace, sessionId, turnId,
-                        if (actionTools) AgentMode.ACT else AgentMode.PLAN, requestOptions, config, apiKey, registry, null,
-                        { event -> if (event !is AgentEvent.ToolMessageCommitted) emitEvent(event) },
-                        skillScope = "$sessionId:sub:$parentCallId",
-                    )
-                    val elapsedMs = System.currentTimeMillis() - subStartedAt
-                    if (executed.output.length < 100_000) {
-                        val secs = elapsedMs / 1000.0
-                        val note = if (elapsedMs >= 60_000) "[took ${"%.0f".format(secs)}s]" else "[took ${"%.1f".format(secs)}s]"
-                        executed.copy(output = executed.output + (if (executed.output.isEmpty()) "" else "\n") + note)
-                    } else {
-                        executed
-                    }
-                }
-                val toolMessage = ChatMessage(
-                    role = Role.TOOL,
-                    text = result.output,
-                    toolCallId = call.id,
-                    toolName = call.name,
-                    isError = !result.ok,
-                    images = listOfNotNull(result.image), artifact = result.artifact,
-                    generation = com.androidharness.app.core.GenerationMetadata(execution = result.execution, research = result.research, settings = result.settings, chatHistory = result.chatHistory, storageAccess = result.storageAccess),
-                )
-                history += toolMessage.withImagesResolved()
-                emitEvent(AgentEvent.SubagentMessageCommitted(parentCallId, toolMessage))
-                if (!result.ok) step("${call.name} failed. adjusting")
-            }
-        }
-    }
+        },
+    )
 
     /** Summarize old history into one message when the context is nearly full. */
     private suspend fun compact(
