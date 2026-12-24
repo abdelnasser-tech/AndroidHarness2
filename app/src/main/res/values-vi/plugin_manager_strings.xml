@@ -17,7 +17,7 @@
     <string name="pm_empty_hint">"Duyệt qua thị trường hoặc dán lệnh npx, liên kết GitHub hoặc lệnh plugin Claude trong Thêm."</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
-    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
+    <string name="pm_copy_update_diagnostics">Sao chép chẩn đoán cập nhật</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">"Gỡ cài đặt %1$s"</string>
     <string name="pm_next_run">"Các thay đổi áp dụng cho lần chạy Code tiếp theo. Các lần chạy hiện tại giữ nguyên cấu hình đã chụp của chúng."</string>

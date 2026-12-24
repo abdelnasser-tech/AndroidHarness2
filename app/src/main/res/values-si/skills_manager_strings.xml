@@ -34,7 +34,7 @@
     <string name="sk_saved">%1$s සුරකින ලදී</string>
     <string name="sk_fix_frontmatter">frontmatter නිවැරදි කරන්න</string>
     <string name="sk_chars">%1$d / %2$d අක්ෂර</string>
-    <string name="sk_delete_hint">Your and workspace skills move to a timestamped .trash backup in their own layer. Bundled and plugin skills cannot be deleted here.</string>
+    <string name="sk_delete_hint">ඔබේ සහ වැඩබිමේ කුසලතා ඒවායේම ස්ථරයේ කාල මුද්‍රාවක් සහිත .trash උපස්ථයකට යයි. ඇතුළත් කළ සහ ප්ලගින කුසලතා මෙහි මකා දැමිය නොහැක.</string>
     <string name="sk_discard_title">ඔබගේ වෙනස්කම් ඉවත් කරන්නද?</string>
     <string name="sk_discard">ඉවත් කරන්න</string>
     <string name="sk_keep_editing">සංස්කරණය දිගටම කරන්න</string>
@@ -58,25 +58,25 @@
         <item quantity="one">%1$d කුසලතා මකන්නද?</item>
         <item quantity="other">%1$d කුසලතා මකන්නද?</item>
     </plurals>
-    <string name="sk_new_group">New group</string>
-    <string name="sk_groups_hint">Group your and workspace skills into folders. Grouping never changes a skill name or how it loads.</string>
-    <string name="sk_ungrouped">Ungrouped</string>
-    <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
-    <string name="sk_rename_group">Rename group</string>
-    <string name="sk_delete_group">Delete group</string>
-    <string name="sk_delete_group_title">Delete group %1$s?</string>
-    <string name="sk_delete_group_hint">The group folder is removed. Its skills move to Ungrouped and are never deleted.</string>
-    <string name="sk_group_name">Group name</string>
-    <string name="sk_group_name_hint">Letters, numbers, spaces, - or _. Use / for a subgroup, such as medical/usmle.</string>
-    <string name="sk_group_created">Group %1$s created</string>
-    <string name="sk_group_renamed">Group renamed to %1$s</string>
-    <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
-    <string name="sk_move">Move</string>
-    <string name="sk_move_hint">Your and workspace skills move inside their own layer. The whole skill folder moves, including its files.</string>
-    <string name="sk_move_readonly">Bundled and plugin skills cannot be moved or deleted here. Disable a bundled skill or edit a copy instead.</string>
-    <string name="sk_group_actions">Group actions</string>
-    <string name="sk_expand_group">Expand group</string>
-    <string name="sk_collapse_group">Collapse group</string>
+    <string name="sk_new_group">නව කාණ්ඩය</string>
+    <string name="sk_groups_hint">ඔබේ සහ වැඩබිමේ කුසලතා ෆෝල්ඩරවලට කාණ්ඩ කරන්න. කාණ්ඩ කිරීම කුසලතා නාමය හෝ එය පූරණය වන ආකාරය කිසිවිටෙක වෙනස් නොකරයි.</string>
+    <string name="sk_ungrouped">කාණ්ඩයක් නැත</string>
+    <string name="sk_group_empty">මෙම කාණ්ඩයේ තවම කුසලතා නැත. කුසලතා තෝරා ගෙන යන්න තට්ටු කරන්න.</string>
+    <string name="sk_rename_group">කාණ්ඩය නැවත නම් කරන්න</string>
+    <string name="sk_delete_group">කාණ්ඩය මකන්න</string>
+    <string name="sk_delete_group_title">%1$s කාණ්ඩය මකන්නද?</string>
+    <string name="sk_delete_group_hint">කාණ්ඩ ෆෝල්ඩරය ඉවත් කෙරේ. එහි කුසලතා කාණ්ඩයක් නැත වෙත යන අතර කිසිවිටෙක මකා නොදැමේ.</string>
+    <string name="sk_group_name">කාණ්ඩ නාමය</string>
+    <string name="sk_group_name_hint">අකුරු, ඉලක්කම්, හිස්තැන්, - හෝ _. උප කාණ්ඩයකට / භාවිතා කරන්න, උදා: medical/usmle.</string>
+    <string name="sk_group_created">%1$s කාණ්ඩය සාදන ලදී</string>
+    <string name="sk_group_renamed">කාණ්ඩය %1$s ලෙස නැවත නම් කරන ලදී</string>
+    <string name="sk_group_failed">කාණ්ඩ වෙනස් කිරීම අසාර්ථක විය. කිසිවක් ගෙන ගියේ නැත.</string>
+    <string name="sk_move">ගෙන යන්න</string>
+    <string name="sk_move_hint">ඔබේ සහ වැඩබිමේ කුසලතා ඒවායේම ස්ථරය තුළ ගමන් කරයි. ගොනු ද ඇතුළුව සම්පූර්ණ කුසලතා ෆෝල්ඩරයම ගමන් කරයි.</string>
+    <string name="sk_move_readonly">ඇතුළත් කළ සහ ප්ලගින කුසලතා මෙහි ගෙන යාමට හෝ මකා දැමීමට නොහැක. ඇතුළත් කළ කුසලතාව අක්‍රිය කරන්න හෝ පිටපතක් සංස්කරණය කරන්න.</string>
+    <string name="sk_group_actions">කාණ්ඩ ක්‍රියා</string>
+    <string name="sk_expand_group">කාණ්ඩය පුළුල් කරන්න</string>
+    <string name="sk_collapse_group">කාණ්ඩය හකුළන්න</string>
     <plurals name="sk_moved_snack">
         <item quantity="one">Moved %1$d skills</item>
         <item quantity="other">Moved %1$d skills</item>
@@ -97,7 +97,7 @@
         <item quantity="one">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
         <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
     </plurals>
-    <string name="sk_bundled_readonly">Bundled skills cannot be deleted or moved. Disable it or edit a copy instead.</string>
-    <string name="sk_delete_result">Deleted %1$d skills. Backup saved in .trash.</string>
-    <string name="sk_delete_refused">Could not delete: %1$s. Bundled and plugin skills stay installed.</string>
+    <string name="sk_bundled_readonly">ඇතුළත් කළ කුසලතා මකා දැමීමට හෝ ගෙන යාමට නොහැක. එය අක්‍රිය කරන්න හෝ පිටපතක් සංස්කරණය කරන්න.</string>
+    <string name="sk_delete_result">කුසලතා %1$dක් මකා දමන ලදී. උපස්ථය .trash හි සුරකින ලදී.</string>
+    <string name="sk_delete_refused">මකා දැමිය නොහැකි විය: %1$s. ඇතුළත් කළ සහ ප්ලගින කුසලතා ස්ථාපිතව පවතී.</string>
 </resources>

@@ -34,7 +34,7 @@
     <string name="sk_saved">تم حفظ %1$s</string>
     <string name="sk_fix_frontmatter">إصلاح بيانات المقدمة</string>
     <string name="sk_chars">%1$d / %2$d حرفًا</string>
-    <string name="sk_delete_hint">Your and workspace skills move to a timestamped .trash backup in their own layer. Bundled and plugin skills cannot be deleted here.</string>
+    <string name="sk_delete_hint">تنتقل مهاراتك ومهارات مساحة العمل إلى نسخة احتياطية في .trash تحمل طابعًا زمنيًا داخل طبقتها. لا يمكن حذف المهارات المدمجة ومهارات الإضافات هنا.</string>
     <string name="sk_discard_title">تجاهل تغييراتك؟</string>
     <string name="sk_discard">تجاهل</string>
     <string name="sk_keep_editing">متابعة التعديل</string>
@@ -79,21 +79,21 @@
         <item quantity="other">حذف %1$d مهارة؟</item>
     </plurals>
     <string name="sk_new_group">مجموعة جديدة</string>
-    <string name="sk_groups_hint">Group your and workspace skills into folders. Grouping never changes a skill name or how it loads.</string>
+    <string name="sk_groups_hint">جمّع مهاراتك ومهارات مساحة العمل في مجلدات. لا يغيّر التجميع اسم المهارة أو طريقة تحميلها أبدًا.</string>
     <string name="sk_ungrouped">بدون مجموعة</string>
-    <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
+    <string name="sk_group_empty">لا توجد مهارات في هذه المجموعة بعد. حدّد المهارات ثم انقر نقل.</string>
     <string name="sk_rename_group">إعادة تسمية المجموعة</string>
     <string name="sk_delete_group">حذف المجموعة</string>
     <string name="sk_delete_group_title">حذف المجموعة %1$s؟</string>
-    <string name="sk_delete_group_hint">The group folder is removed. Its skills move to Ungrouped and are never deleted.</string>
+    <string name="sk_delete_group_hint">تُزال مجلدات المجموعة، وتنتقل مهاراتها إلى «بدون مجموعة» ولا تُحذف أبدًا.</string>
     <string name="sk_group_name">اسم المجموعة</string>
-    <string name="sk_group_name_hint">Letters, numbers, spaces, - or _. Use / for a subgroup, such as medical/usmle.</string>
+    <string name="sk_group_name_hint">حروف وأرقام ومسافات و- أو _. استخدم / لمجموعة فرعية، مثل medical/usmle.</string>
     <string name="sk_group_created">تم إنشاء المجموعة %1$s</string>
     <string name="sk_group_renamed">أعيدت تسمية المجموعة إلى %1$s</string>
-    <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
+    <string name="sk_group_failed">فشل تغيير المجموعة. لم يُنقل أي شيء.</string>
     <string name="sk_move">نقل</string>
-    <string name="sk_move_hint">Your and workspace skills move inside their own layer. The whole skill folder moves, including its files.</string>
-    <string name="sk_move_readonly">Bundled and plugin skills cannot be moved or deleted here. Disable a bundled skill or edit a copy instead.</string>
+    <string name="sk_move_hint">تنتقل مهاراتك ومهارات مساحة العمل داخل طبقتها. ينتقل مجلد المهارة بالكامل، بما فيه ملفاته.</string>
+    <string name="sk_move_readonly">لا يمكن نقل المهارات المدمجة ومهارات الإضافات أو حذفها هنا. عطّل مهارة مدمجة أو حرّر نسخة بدلًا من ذلك.</string>
     <string name="sk_group_actions">إجراءات المجموعة</string>
     <string name="sk_expand_group">توسيع المجموعة</string>
     <string name="sk_collapse_group">طي المجموعة</string>
@@ -137,7 +137,7 @@
         <item quantity="many">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
         <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
     </plurals>
-    <string name="sk_bundled_readonly">Bundled skills cannot be deleted or moved. Disable it or edit a copy instead.</string>
-    <string name="sk_delete_result">Deleted %1$d skills. Backup saved in .trash.</string>
-    <string name="sk_delete_refused">Could not delete: %1$s. Bundled and plugin skills stay installed.</string>
+    <string name="sk_bundled_readonly">لا يمكن حذف المهارات المدمجة أو نقلها. عطّلها أو حرّر نسخة بدلًا من ذلك.</string>
+    <string name="sk_delete_result">تم حذف %1$d مهارة. حُفظت النسخة الاحتياطية في .trash.</string>
+    <string name="sk_delete_refused">تعذّر الحذف: %1$s. تبقى المهارات المدمجة ومهارات الإضافات مثبّتة.</string>
 </resources>

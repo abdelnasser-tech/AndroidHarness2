@@ -17,7 +17,7 @@
     <string name="pm_empty_hint">"சந்தையை உலாவவும் அல்லது சேர் என்பதில் npx கட்டளை, GitHub இணைப்பு அல்லது Claude செருகுநிரல் கட்டளையை ஒட்டவும்."</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
-    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
+    <string name="pm_copy_update_diagnostics">புதுப்பிப்பு கண்டறிதலை நகலெடு</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">"%1$s ஐ நிறுவல் நீக்கவும்"</string>
     <string name="pm_next_run">"மாற்றங்கள் அடுத்த Code இயக்கத்திற்கு பொருந்தும். தற்போதுள்ள ரன்கள் அவற்றின் கைப்பற்றப்பட்ட உள்ளமைவை வைத்திருக்கின்றன."</string>

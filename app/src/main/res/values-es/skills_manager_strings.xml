@@ -34,7 +34,7 @@
     <string name="sk_saved">%1$s guardada</string>
     <string name="sk_fix_frontmatter">corregir el frontmatter</string>
     <string name="sk_chars">%1$d / %2$d caracteres</string>
-    <string name="sk_delete_hint">Your and workspace skills move to a timestamped .trash backup in their own layer. Bundled and plugin skills cannot be deleted here.</string>
+    <string name="sk_delete_hint">Tus skills y las del espacio de trabajo pasan a una copia .trash con marca de tiempo en su propia capa. Las skills integradas y de plugins no se pueden eliminar aquí.</string>
     <string name="sk_discard_title">¿Descartar los cambios?</string>
     <string name="sk_discard">Descartar</string>
     <string name="sk_keep_editing">Seguir editando</string>
@@ -59,21 +59,21 @@
         <item quantity="other">¿Eliminar %1$d habilidades?</item>
     </plurals>
     <string name="sk_new_group">Nuevo grupo</string>
-    <string name="sk_groups_hint">Group your and workspace skills into folders. Grouping never changes a skill name or how it loads.</string>
+    <string name="sk_groups_hint">Agrupa tus skills y las del espacio de trabajo en carpetas. Agrupar nunca cambia el nombre de una skill ni cómo se carga.</string>
     <string name="sk_ungrouped">Sin grupo</string>
-    <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
+    <string name="sk_group_empty">Aún no hay skills en este grupo. Selecciona skills y toca Mover.</string>
     <string name="sk_rename_group">Renombrar grupo</string>
     <string name="sk_delete_group">Eliminar grupo</string>
     <string name="sk_delete_group_title">¿Eliminar el grupo %1$s?</string>
-    <string name="sk_delete_group_hint">The group folder is removed. Its skills move to Ungrouped and are never deleted.</string>
+    <string name="sk_delete_group_hint">La carpeta del grupo se elimina. Sus skills pasan a Sin grupo y nunca se eliminan.</string>
     <string name="sk_group_name">Nombre del grupo</string>
-    <string name="sk_group_name_hint">Letters, numbers, spaces, - or _. Use / for a subgroup, such as medical/usmle.</string>
+    <string name="sk_group_name_hint">Letras, números, espacios, - o _. Usa / para un subgrupo, como medical/usmle.</string>
     <string name="sk_group_created">Grupo %1$s creado</string>
     <string name="sk_group_renamed">Grupo renombrado a %1$s</string>
-    <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
+    <string name="sk_group_failed">El cambio de grupo falló. No se movió nada.</string>
     <string name="sk_move">Mover</string>
-    <string name="sk_move_hint">Your and workspace skills move inside their own layer. The whole skill folder moves, including its files.</string>
-    <string name="sk_move_readonly">Bundled and plugin skills cannot be moved or deleted here. Disable a bundled skill or edit a copy instead.</string>
+    <string name="sk_move_hint">Tus skills y las del espacio de trabajo se mueven dentro de su propia capa. Se mueve toda la carpeta de la skill, incluidos sus archivos.</string>
+    <string name="sk_move_readonly">Las skills integradas y de plugins no se pueden mover ni eliminar aquí. Desactiva una skill integrada o edita una copia en su lugar.</string>
     <string name="sk_group_actions">Acciones del grupo</string>
     <string name="sk_expand_group">Expandir grupo</string>
     <string name="sk_collapse_group">Contraer grupo</string>
@@ -97,7 +97,7 @@
         <item quantity="one">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
         <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
     </plurals>
-    <string name="sk_bundled_readonly">Bundled skills cannot be deleted or moved. Disable it or edit a copy instead.</string>
-    <string name="sk_delete_result">Deleted %1$d skills. Backup saved in .trash.</string>
-    <string name="sk_delete_refused">Could not delete: %1$s. Bundled and plugin skills stay installed.</string>
+    <string name="sk_bundled_readonly">Las skills integradas no se pueden eliminar ni mover. Desactívala o edita una copia en su lugar.</string>
+    <string name="sk_delete_result">Se eliminaron %1$d skills. Copia guardada en .trash.</string>
+    <string name="sk_delete_refused">No se pudo eliminar: %1$s. Las skills integradas y de plugins siguen instaladas.</string>
 </resources>

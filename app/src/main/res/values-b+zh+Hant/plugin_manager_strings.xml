@@ -17,7 +17,7 @@
     <string name="pm_empty_hint">"瀏覽市場，或在新增頁貼上 npx 命令、GitHub 連結或 Claude 外掛命令。"</string>
     <string name="pm_enable_named">@string/settings_provider_enable_cd</string>
     <string name="pm_details">@string/ui_details</string>
-    <string name="pm_copy_update_diagnostics">Copy update diagnostics</string>
+    <string name="pm_copy_update_diagnostics">複製更新診斷資訊</string>
     <string name="pm_update">@string/settings_action_update</string>
     <string name="pm_uninstall_named">"解除安裝 %1$s"</string>
     <string name="pm_next_run">"更改在下次 Code 執行時生效。現有執行保留已載入的配置。"</string>

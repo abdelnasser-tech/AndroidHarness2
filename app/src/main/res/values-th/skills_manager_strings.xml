@@ -34,7 +34,7 @@
     <string name="sk_saved">"บันทึก %1$s แล้ว"</string>
     <string name="sk_fix_frontmatter">"แก้ไข frontmatter"</string>
     <string name="sk_chars">"%1$d / %2$d ตัวอักษร"</string>
-    <string name="sk_delete_hint">Your and workspace skills move to a timestamped .trash backup in their own layer. Bundled and plugin skills cannot be deleted here.</string>
+    <string name="sk_delete_hint">สกิลของคุณและสกิลพื้นที่ทำงานจะย้ายไปยังข้อมูลสำรอง .trash ที่มีเวลาประทับในเลเยอร์ของตัวเอง สกิลที่รวมมาและสกิลปลั๊กอินลบที่นี่ไม่ได้</string>
     <string name="sk_discard_title">"ทิ้งการเปลี่ยนแปลงหรือไม่"</string>
     <string name="sk_discard">"ทิ้ง"</string>
     <string name="sk_keep_editing">"แก้ไขต่อไป"</string>
@@ -53,25 +53,25 @@
     <plurals name="sk_delete_title">
         <item quantity="other">"ลบ %1$d ทักษะหรือไม่"</item>
     </plurals>
-    <string name="sk_new_group">New group</string>
-    <string name="sk_groups_hint">Group your and workspace skills into folders. Grouping never changes a skill name or how it loads.</string>
-    <string name="sk_ungrouped">Ungrouped</string>
-    <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
-    <string name="sk_rename_group">Rename group</string>
-    <string name="sk_delete_group">Delete group</string>
-    <string name="sk_delete_group_title">Delete group %1$s?</string>
-    <string name="sk_delete_group_hint">The group folder is removed. Its skills move to Ungrouped and are never deleted.</string>
-    <string name="sk_group_name">Group name</string>
-    <string name="sk_group_name_hint">Letters, numbers, spaces, - or _. Use / for a subgroup, such as medical/usmle.</string>
-    <string name="sk_group_created">Group %1$s created</string>
-    <string name="sk_group_renamed">Group renamed to %1$s</string>
-    <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
-    <string name="sk_move">Move</string>
-    <string name="sk_move_hint">Your and workspace skills move inside their own layer. The whole skill folder moves, including its files.</string>
-    <string name="sk_move_readonly">Bundled and plugin skills cannot be moved or deleted here. Disable a bundled skill or edit a copy instead.</string>
-    <string name="sk_group_actions">Group actions</string>
-    <string name="sk_expand_group">Expand group</string>
-    <string name="sk_collapse_group">Collapse group</string>
+    <string name="sk_new_group">กลุ่มใหม่</string>
+    <string name="sk_groups_hint">จัดกลุ่มสกิลของคุณและสกิลพื้นที่ทำงานเป็นโฟลเดอร์ การจัดกลุ่มไม่เปลี่ยนชื่อสกิลหรือวิธีโหลดเลย</string>
+    <string name="sk_ungrouped">ไม่มีกลุ่ม</string>
+    <string name="sk_group_empty">ยังไม่มีสกิลในกลุ่มนี้ เลือกสกิลแล้วแตะย้าย</string>
+    <string name="sk_rename_group">เปลี่ยนชื่อกลุ่ม</string>
+    <string name="sk_delete_group">ลบกลุ่ม</string>
+    <string name="sk_delete_group_title">ลบกลุ่ม %1$s?</string>
+    <string name="sk_delete_group_hint">โฟลเดอร์กลุ่มจะถูกลบ สกิลของมันจะย้ายไปไม่มีกลุ่มและจะไม่ถูกลบเลย</string>
+    <string name="sk_group_name">ชื่อกลุ่ม</string>
+    <string name="sk_group_name_hint">ตัวอักษร ตัวเลข ช่องว่าง - หรือ _ ใช้ / สำหรับกลุ่มย่อย เช่น medical/usmle</string>
+    <string name="sk_group_created">สร้างกลุ่ม %1$s แล้ว</string>
+    <string name="sk_group_renamed">เปลี่ยนชื่อกลุ่มเป็น %1$s แล้ว</string>
+    <string name="sk_group_failed">การเปลี่ยนกลุ่มล้มเหลว ไม่มีการย้ายอะไรเลย</string>
+    <string name="sk_move">ย้าย</string>
+    <string name="sk_move_hint">สกิลของคุณและสกิลพื้นที่ทำงานจะย้ายภายในเลเยอร์ของตัวเอง โฟลเดอร์สกิลทั้งหมดจะย้าย รวมถึงไฟล์ด้วย</string>
+    <string name="sk_move_readonly">สกิลที่รวมมาและสกิลปลั๊กอินย้ายหรือลบที่นี่ไม่ได้ ปิดใช้สกิลที่รวมมาหรือแก้ไขสำเนาแทน</string>
+    <string name="sk_group_actions">การดำเนินการของกลุ่ม</string>
+    <string name="sk_expand_group">ขยายกลุ่ม</string>
+    <string name="sk_collapse_group">ยุบกลุ่ม</string>
     <plurals name="sk_moved_snack">
         <item quantity="other">Moved %1$d skills</item>
     </plurals>
@@ -87,7 +87,7 @@
     <plurals name="sk_duplicate_detail">
         <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
     </plurals>
-    <string name="sk_bundled_readonly">Bundled skills cannot be deleted or moved. Disable it or edit a copy instead.</string>
-    <string name="sk_delete_result">Deleted %1$d skills. Backup saved in .trash.</string>
-    <string name="sk_delete_refused">Could not delete: %1$s. Bundled and plugin skills stay installed.</string>
+    <string name="sk_bundled_readonly">สกิลที่รวมมาลบหรือย้ายไม่ได้ ปิดใช้หรือแก้ไขสำเนาแทน</string>
+    <string name="sk_delete_result">ลบสกิล %1$d รายการแล้ว บันทึกข้อมูลสำรองใน .trash</string>
+    <string name="sk_delete_refused">ลบไม่ได้: %1$s สกิลที่รวมมาและสกิลปลั๊กอินยังคงติดตั้งอยู่</string>
 </resources>

@@ -34,7 +34,7 @@
     <string name="sk_saved">"%1$s disimpan"</string>
     <string name="sk_fix_frontmatter">"betulkan frontmatter"</string>
     <string name="sk_chars">"%1$d / %2$d aksara"</string>
-    <string name="sk_delete_hint">Your and workspace skills move to a timestamped .trash backup in their own layer. Bundled and plugin skills cannot be deleted here.</string>
+    <string name="sk_delete_hint">Skill anda dan skill ruang kerja berpindah ke sandaran .trash bertanda masa dalam lapisan masing-masing. Skill terbina dalam dan plugin tidak boleh dipadam di sini.</string>
     <string name="sk_discard_title">"Buang perubahan anda?"</string>
     <string name="sk_discard">"Buang"</string>
     <string name="sk_keep_editing">"Teruskan mengedit"</string>
@@ -53,25 +53,25 @@
     <plurals name="sk_delete_title">
         <item quantity="other">"Padam %1$d kemahiran?"</item>
     </plurals>
-    <string name="sk_new_group">New group</string>
-    <string name="sk_groups_hint">Group your and workspace skills into folders. Grouping never changes a skill name or how it loads.</string>
-    <string name="sk_ungrouped">Ungrouped</string>
-    <string name="sk_group_empty">No skills in this group yet. Select skills and tap Move.</string>
-    <string name="sk_rename_group">Rename group</string>
-    <string name="sk_delete_group">Delete group</string>
-    <string name="sk_delete_group_title">Delete group %1$s?</string>
-    <string name="sk_delete_group_hint">The group folder is removed. Its skills move to Ungrouped and are never deleted.</string>
-    <string name="sk_group_name">Group name</string>
-    <string name="sk_group_name_hint">Letters, numbers, spaces, - or _. Use / for a subgroup, such as medical/usmle.</string>
-    <string name="sk_group_created">Group %1$s created</string>
-    <string name="sk_group_renamed">Group renamed to %1$s</string>
-    <string name="sk_group_failed">Group change failed. Nothing was moved.</string>
-    <string name="sk_move">Move</string>
-    <string name="sk_move_hint">Your and workspace skills move inside their own layer. The whole skill folder moves, including its files.</string>
-    <string name="sk_move_readonly">Bundled and plugin skills cannot be moved or deleted here. Disable a bundled skill or edit a copy instead.</string>
-    <string name="sk_group_actions">Group actions</string>
-    <string name="sk_expand_group">Expand group</string>
-    <string name="sk_collapse_group">Collapse group</string>
+    <string name="sk_new_group">Kumpulan baharu</string>
+    <string name="sk_groups_hint">Kumpulkan skill anda dan skill ruang kerja ke dalam folder. Pengumpulan tidak pernah mengubah nama skill atau cara ia dimuatkan.</string>
+    <string name="sk_ungrouped">Tanpa kumpulan</string>
+    <string name="sk_group_empty">Belum ada skill dalam kumpulan ini. Pilih skill dan ketik Alih.</string>
+    <string name="sk_rename_group">Namakan semula kumpulan</string>
+    <string name="sk_delete_group">Padam kumpulan</string>
+    <string name="sk_delete_group_title">Padam kumpulan %1$s?</string>
+    <string name="sk_delete_group_hint">Folder kumpulan dialih keluar. Skillnya berpindah ke Tanpa kumpulan dan tidak pernah dipadam.</string>
+    <string name="sk_group_name">Nama kumpulan</string>
+    <string name="sk_group_name_hint">Huruf, nombor, ruang, - atau _. Gunakan / untuk subkumpulan, seperti medical/usmle.</string>
+    <string name="sk_group_created">Kumpulan %1$s dicipta</string>
+    <string name="sk_group_renamed">Kumpulan dinamakan semula kepada %1$s</string>
+    <string name="sk_group_failed">Perubahan kumpulan gagal. Tiada apa yang dialihkan.</string>
+    <string name="sk_move">Alih</string>
+    <string name="sk_move_hint">Skill anda dan skill ruang kerja berpindah dalam lapisan masing-masing. Seluruh folder skill berpindah, termasuk failnya.</string>
+    <string name="sk_move_readonly">Skill terbina dalam dan plugin tidak boleh dialih atau dipadam di sini. Lumpuhkan skill terbina dalam atau edit salinan sebaliknya.</string>
+    <string name="sk_group_actions">Tindakan kumpulan</string>
+    <string name="sk_expand_group">Kembangkan kumpulan</string>
+    <string name="sk_collapse_group">Runtuhkan kumpulan</string>
     <plurals name="sk_moved_snack">
         <item quantity="other">Moved %1$d skills</item>
     </plurals>
@@ -87,7 +87,7 @@
     <plurals name="sk_duplicate_detail">
         <item quantity="other">%1$d duplicates with this name in the same layer. The copy at %2$s wins: Ungrouped first, then group path A to Z.</item>
     </plurals>
-    <string name="sk_bundled_readonly">Bundled skills cannot be deleted or moved. Disable it or edit a copy instead.</string>
-    <string name="sk_delete_result">Deleted %1$d skills. Backup saved in .trash.</string>
-    <string name="sk_delete_refused">Could not delete: %1$s. Bundled and plugin skills stay installed.</string>
+    <string name="sk_bundled_readonly">Skill terbina dalam tidak boleh dipadam atau dialih. Lumpuhkannya atau edit salinan sebaliknya.</string>
+    <string name="sk_delete_result">%1$d skill dipadam. Sandaran disimpan dalam .trash.</string>
+    <string name="sk_delete_refused">Tidak dapat memadam: %1$s. Skill terbina dalam dan plugin kekal dipasang.</string>
 </resources>
