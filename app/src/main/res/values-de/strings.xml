@@ -1593,4 +1593,7 @@
     <string name="pm_update_pushed">übertragen %1$s</string>
     <string name="chat_compact_chat">Chat komprimieren</string>
     <string name="chat_policy_resend_blocked">Dieser Verlauf wurde gemäß der Inhaltsrichtlinie des Anbieters gefiltert und daher nicht unverändert erneut gesendet: Wiederholte Verstöße können den API-Schlüssel einschränken. Komprimiere zuerst den Chat oder wechsle Modell/Anbieter.</string>
+    <string name="chat_policy_append_title">Nachricht nicht gesendet</string>
+    <string name="chat_policy_append_blocked">Der Verlauf dieses Chats wurde gemäß der Inhaltsrichtlinie des Anbieters gefiltert. Eine neue oder bearbeitete Nachricht würde diesen Verlauf an dasselbe Modell erneut senden, und wiederholte Verstöße können den API-Schlüssel einschränken. Dein Entwurf bleibt erhalten. Komprimiere den Chat oder wechsle Modell/Anbieter und sende dann erneut.</string>
+    <string name="chat_policy_switch_model">Modell wechseln</string>
 </resources>

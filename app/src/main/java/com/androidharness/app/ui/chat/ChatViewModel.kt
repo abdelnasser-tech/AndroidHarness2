@@ -64,6 +64,7 @@ data class UsageStats(
     /** usage_events-derived totals over cache-reported rows only; null = no events yet/legacy. */
     val reportedInput: Long? = null,
     val reportedCached: Long = 0,
+    val reportedCacheWrite: Long = 0,
     /** Session [reportedInput] belongs to, so a switch never leaks the prior rate. */
     val reportedSessionId: String? = null,
 ) {
@@ -86,6 +87,15 @@ data class UsageStats(
                 (totalCached.toDouble() / totalInput.toDouble()).coerceIn(0.0, 1.0)
             else -> null
         }
+
+    /**
+     * Cache split fed to cost estimation. Raw session totals include
+     * unreported/invalid rows (bogus cached/write counts price the
+     * session wrong); when usage_events exist, only valid reported
+     * rows count. Legacy sessions without events keep session totals.
+     */
+    val costCachedTokens: Long get() = if (reportedInput != null) reportedCached else totalCached
+    val costCacheWriteTokens: Long get() = if (reportedInput != null) reportedCacheWrite else totalCacheWrite
 }
 
 sealed interface NavEvent {
@@ -149,6 +159,8 @@ data class ChatUiState(
     val attachmentImports: List<AttachmentImport> = emptyList(),
     /** The sent message open in the editor sheet, or null. */
     val editDraft: MessageEditDraft? = null,
+    /** True while the policy-append recovery choice (compact / switch model) is up. */
+    val showPolicyAppendGate: Boolean = false,
     val maxContextTokens: Int = 1_000_000,
     /** "providerId|model" to the window its server named when it rejected a request as too long. */
     val learnedContextLimits: Map<String, Int> = emptyMap(),
@@ -515,6 +527,7 @@ class ChatViewModel(
                         usage = it.usage.copy(
                             reportedInput = reported?.input,
                             reportedCached = reported?.cached ?: 0,
+                            reportedCacheWrite = reported?.cacheWrite ?: 0,
                             reportedSessionId = sid,
                         ),
                     )
@@ -644,6 +657,7 @@ class ChatViewModel(
                         it.copy(sessionTitle = s.title, usage = s.toUsageStats().copy(
                             reportedInput = if (keepReported) it.usage.reportedInput else null,
                             reportedCached = if (keepReported) it.usage.reportedCached else 0,
+                            reportedCacheWrite = if (keepReported) it.usage.reportedCacheWrite else 0,
                             reportedSessionId = if (keepReported) s.id else null,
                         ),
                             conversation = if (it.conversationSaving) it.conversation else
@@ -1231,6 +1245,13 @@ class ChatViewModel(
     private fun dispatchAgentText(agentText: String, steering: SteeringMode? = null): Boolean {
         val sid = sessionId
         if (sid != null && c.runManager.isRunning(sid)) {
+            // A policy-blocked history must not gain a queued/steered
+            // message either: it would ride the filtered prompt back to
+            // the same model. The draft stays in the composer.
+            if (PausedReason.isPolicyBlock(_state.value.taskControl.reason)) {
+                _state.update { it.copy(showPolicyAppendGate = true) }
+                return false
+            }
             if (_state.value.conversation.isChat && (_state.value.attachments.isNotEmpty() || _state.value.fileAttachments.isNotEmpty())) {
                 _state.update { it.copy(error = c.appContext.getString(R.string.chat_attachment_wait_for_reply)) }
                 return false
@@ -1473,6 +1494,15 @@ class ChatViewModel(
      * Earlier answers of this chat's /btw thread ride along, so follow-ups
      * keep their context. A blank question reopens the thread ready for typing.
      */
+    /** True when an aside to this target would resend a policy-blocked history. */
+    private fun asidePolicyBlocked(targetProviderId: String?, targetModelId: String?): Boolean {
+        val s = _state.value
+        val blocked = s.taskControl.provider
+        return PausedReason.asideBlocked(
+            s.taskControl.reason, targetProviderId, targetModelId,
+            blocked?.id ?: s.activeProviderId, blocked?.model ?: s.activeModel)
+    }
+
     fun askAside(question: String): Boolean {
         val sid = sessionId
         if (sid == null) {
@@ -1490,6 +1520,28 @@ class ChatViewModel(
             _sideThread.value = thread.copy(visible = true)
             return true
         }
+        // A /btw aside resends the whole live/saved history on the
+        // wire even though it never joins the chat: after a policy
+        // block that repeats the violation. Gate like appendBlocked
+        // before consuming the question. A warm context is the blocked
+        // request itself; if the user already switched model/provider,
+        // the launch below falls back to a cold context on the new
+        // target instead of replaying the warm blocked prefix.
+        val warmPeek = c.runManager.sideContext(sid)
+        val coldProvider = _state.value.activeProvider
+        val coldModel = _state.value.effectiveModel ?: coldProvider?.model
+        val prospectiveBlocked = if (warmPeek != null) {
+            asidePolicyBlocked(warmPeek.config.id, warmPeek.config.model) &&
+                asidePolicyBlocked(coldProvider?.id, coldModel)
+        } else {
+            asidePolicyBlocked(coldProvider?.id, coldModel)
+        }
+        if (prospectiveBlocked) {
+            _state.update { it.copy(
+                showPolicyAppendGate = true,
+                error = c.appContext.getString(R.string.btw_error_policy_blocked)) }
+            return false
+        }
         val history = thread.history()
         val generation = ++sideGeneration
         val starting = SideQuestionUi(question = text, running = true, startedAt = System.currentTimeMillis())
@@ -1501,7 +1553,23 @@ class ChatViewModel(
             var ui = starting
             try {
                 // Taken fresh on every ask, so each follow-up reads the main task's live state.
-                val context = c.runManager.sideContext(sid) ?: coldAsideContext(sid)
+                // Re-check the actual target: a warm context captured
+                // from the blocked request must never replay after a
+                // policy block. On a provable switch, rebuild cold on
+                // the new model/provider; otherwise fail terminally
+                // without sending anything.
+                val warm = c.runManager.sideContext(sid)
+                val context = when {
+                    warm == null -> coldAsideContext(sid)
+                    !asidePolicyBlocked(warm.config.id, warm.config.model) -> warm
+                    else -> {
+                        val cold = coldAsideContext(sid)
+                        check(!asidePolicyBlocked(cold.config.id, cold.config.model)) {
+                            c.appContext.getString(R.string.btw_error_policy_blocked)
+                        }
+                        cold
+                    }
+                }
                 ui = ui.copy(warm = context.warm, capturedAt = context.capturedAt, model = context.config.model)
                 publish(ui)
                 val events = kotlinx.coroutines.channels.Channel<com.androidharness.app.agent.SideEvent>(kotlinx.coroutines.channels.Channel.UNLIMITED)
@@ -2026,6 +2094,24 @@ class ChatViewModel(
                     ?: s0.providers.firstOrNull { it.id == s0.executionProviderId }?.model
                     ?: provider.model
             else -> s0.activeModel?.takeIf { it.isNotBlank() } ?: provider.model
+        }
+        // Appending a brand-new typed or edited message resends the
+        // whole history: after a policy block that repeats the
+        // violation on the model that filtered it, and repeated
+        // violations can restrict the API key. Gate before the draft
+        // or attachments are consumed, and offer the recovery choice
+        // (compact, or switch model/provider) instead. A provable
+        // switch — including a retry-model pick — stays open, as does
+        // sending after compaction rewrote the reason.
+        val blockedProvider = s0.taskControl.provider
+        if (PausedReason.appendBlocked(
+                s0.taskControl.reason,
+                provider.id, roleModel,
+                blockedProvider?.id ?: s0.activeProviderId,
+                blockedProvider?.model ?: s0.activeModel,
+            )) {
+            _state.update { it.copy(showPolicyAppendGate = true) }
+            return false
         }
         // Reject a removed pinned Harness model before consuming the draft or attachments.
         if (!s0.sameModelAcrossChats && provider.id == com.androidharness.app.llm.HarnessProvider.ID &&
@@ -2686,6 +2772,33 @@ class ChatViewModel(
     fun compactChat() {
         if (_state.value.busy || startingRun || compactionJob?.isActive == true) return
         compactionJob = viewModelScope.launch { forceCompact() }
+    }
+
+    /** Closes the policy-append recovery choice; the kept draft can be resent after recovery. */
+    fun dismissPolicyAppendGate() = _state.update { it.copy(showPolicyAppendGate = false) }
+
+    /**
+     * Compact choice from the policy-append gate. Chat mode must not
+     * send the literal `/compact` (it would append as a plain message
+     * to the blocked history); code mode keeps the slash command.
+     */
+    fun compactFromPolicyGate() {
+        dismissPolicyAppendGate()
+        compactForFoldAdoption()
+    }
+
+    /**
+     * One-tap adopt-at-compact from the cache panel: compaction is
+     * the fold that adopts pending tool-schema changes. Chat mode
+     * must not send the literal `/compact`; code mode keeps the
+     * slash command. No-op while busy so it never races a live run.
+     */
+    fun compactForFoldAdoption() {
+        if (_state.value.busy || startingRun || compactionJob?.isActive == true) return
+        when (PausedReason.compactRoute(_state.value.conversation.isChat)) {
+            PausedReason.CompactRoute.CHAT -> compactChat()
+            PausedReason.CompactRoute.SLASH -> send("/compact")
+        }
     }
 
     fun selectAnswerVersion(expectedUserId: String, versionId: String) {

@@ -298,8 +298,19 @@ data class StatsUsagePojo(
     /** Token totals from requests made in DeepSeek's peak window, priced at list rate. */
     val peakInputTokens: Long = 0,
     val peakOutputTokens: Long = 0,
+    /** Peak cache split counts valid reported rows only; unreported is unknown, never a miss. */
     val peakCachedTokens: Long = 0,
     val peakCacheWriteTokens: Long = 0,
+    /**
+     * Cache split over valid reported rows only (see VALID_CACHE_SQL),
+     * matching the session hit-rate rule: unreported/invalid rows are
+     * excluded from cache aggregates, never counted as 0-cached misses.
+     * Defaults treat hand-built rows (legacy session totals, tests) as
+     * fully reported; SQL always supplies the real split.
+     */
+    val reportedInputTokens: Long = inputTokens,
+    val reportedCachedTokens: Long = cachedTokens,
+    val reportedCacheWriteTokens: Long = cacheWriteTokens,
 )
 
 /** Aggregated per (provider, model) usage within a time window. */
@@ -312,11 +323,24 @@ data class ModelUsagePojo(    val providerName: String,
     val requests: Long,
     val peakInputTokens: Long = 0,
     val peakOutputTokens: Long = 0,
+    /** Peak cache split counts valid reported rows only; see StatsUsagePojo. */
     val peakCachedTokens: Long = 0,
     val peakCacheWriteTokens: Long = 0,
+    /** Cache split over valid reported rows only; see StatsUsagePojo. */
+    val reportedInputTokens: Long = inputTokens,
+    val reportedCachedTokens: Long = cachedTokens,
+    val reportedCacheWriteTokens: Long = cacheWriteTokens,
 ) {
     val totalTokens: Long get() = inputTokens + outputTokens
 }
+
+/**
+ * SQL mirror of ui/chat validCacheUsage: a row's cache split is only
+ * evidence when the provider reported it and the numbers are possible.
+ */
+private const val VALID_CACHE_SQL =
+    "(cacheReported != 0 AND inputTokens > 0 AND cachedTokens BETWEEN 0 AND inputTokens " +
+        "AND cacheWriteTokens BETWEEN 0 AND inputTokens - cachedTokens)"
 
 /**
  * DeepSeek's rate window: 01:00-04:00 and 06:00-10:00 UTC on weekdays are
@@ -725,8 +749,11 @@ interface HarnessDao {
             "SUM(cacheWriteTokens) AS cacheWriteTokens, " +
             "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " THEN inputTokens ELSE 0 END) AS peakInputTokens, " +
             "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " THEN outputTokens ELSE 0 END) AS peakOutputTokens, " +
-            "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " THEN cachedTokens ELSE 0 END) AS peakCachedTokens, " +
-            "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " THEN cacheWriteTokens ELSE 0 END) AS peakCacheWriteTokens, " +
+            "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " AND " + VALID_CACHE_SQL + " THEN cachedTokens ELSE 0 END) AS peakCachedTokens, " +
+            "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " AND " + VALID_CACHE_SQL + " THEN cacheWriteTokens ELSE 0 END) AS peakCacheWriteTokens, " +
+            "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN inputTokens ELSE 0 END) AS reportedInputTokens, " +
+            "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN cachedTokens ELSE 0 END) AS reportedCachedTokens, " +
+            "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN cacheWriteTokens ELSE 0 END) AS reportedCacheWriteTokens, " +
             "COUNT(*) AS requests " +
             "FROM usage_events WHERE createdAt >= :since AND createdAt < :until " +
             "GROUP BY sessionId, providerName, model"
@@ -743,8 +770,11 @@ interface HarnessDao {
             "SUM(cacheWriteTokens) AS cacheWriteTokens, " +
             "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " THEN inputTokens ELSE 0 END) AS peakInputTokens, " +
             "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " THEN outputTokens ELSE 0 END) AS peakOutputTokens, " +
-            "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " THEN cachedTokens ELSE 0 END) AS peakCachedTokens, " +
-            "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " THEN cacheWriteTokens ELSE 0 END) AS peakCacheWriteTokens, " +
+            "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " AND " + VALID_CACHE_SQL + " THEN cachedTokens ELSE 0 END) AS peakCachedTokens, " +
+            "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " AND " + VALID_CACHE_SQL + " THEN cacheWriteTokens ELSE 0 END) AS peakCacheWriteTokens, " +
+            "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN inputTokens ELSE 0 END) AS reportedInputTokens, " +
+            "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN cachedTokens ELSE 0 END) AS reportedCachedTokens, " +
+            "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN cacheWriteTokens ELSE 0 END) AS reportedCacheWriteTokens, " +
             "COUNT(*) AS requests " +
             "FROM usage_events WHERE createdAt >= :since " +
             "GROUP BY providerName, model ORDER BY (SUM(inputTokens) + SUM(outputTokens)) DESC"
@@ -757,8 +787,11 @@ interface HarnessDao {
             "SUM(cacheWriteTokens) AS cacheWriteTokens, " +
             "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " THEN inputTokens ELSE 0 END) AS peakInputTokens, " +
             "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " THEN outputTokens ELSE 0 END) AS peakOutputTokens, " +
-            "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " THEN cachedTokens ELSE 0 END) AS peakCachedTokens, " +
-            "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " THEN cacheWriteTokens ELSE 0 END) AS peakCacheWriteTokens, " +
+            "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " AND " + VALID_CACHE_SQL + " THEN cachedTokens ELSE 0 END) AS peakCachedTokens, " +
+            "SUM(CASE WHEN " + PEAK_WINDOW_SQL + " AND " + VALID_CACHE_SQL + " THEN cacheWriteTokens ELSE 0 END) AS peakCacheWriteTokens, " +
+            "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN inputTokens ELSE 0 END) AS reportedInputTokens, " +
+            "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN cachedTokens ELSE 0 END) AS reportedCachedTokens, " +
+            "SUM(CASE WHEN " + VALID_CACHE_SQL + " THEN cacheWriteTokens ELSE 0 END) AS reportedCacheWriteTokens, " +
             "COUNT(*) AS requests " +
             "FROM usage_events WHERE sessionId = :sessionId " +
             "GROUP BY providerName, model ORDER BY (SUM(inputTokens) + SUM(outputTokens)) DESC"

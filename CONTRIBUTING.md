@@ -56,11 +56,35 @@ commands (JDK 21, Android SDK, pinned NDK) are:
 production keystore by design; `assembleUnsignedRelease` resolves the
 identical release graph.) In the generated diff, new artifacts and version
 bumps are expected; a changed checksum for an artifact whose version did
-not change is a red flag — stop and investigate before committing. Once the
-generated files are committed, activate locking in the root build file
-(`dependencyLocking { lockAllConfigurations() }` in an `allprojects`
-block), delete `.github/scripts/dependency-locking.init.gradle`, and from
-then on regenerate and commit the pins with every version change. When
+not change is a red flag — stop and investigate before committing.
+
+Activation is already wired in the root `build.gradle.kts`, gated
+all-or-nothing on the four pin files (`gradle.lockfile`,
+`app/gradle.lockfile`, `local_gpu/gradle.lockfile`,
+`gradle/verification-metadata.xml`): none present keeps locking off, all
+four present turns `lockAllConfigurations()` on for every project (and
+Gradle activates checksum verification from the metadata file itself),
+and a partial set fails configuration naming the missing files. So the
+integrator steps to activate are exactly:
+
+1. Dispatch **Dependency pins (generate)** on the target commit; wait
+   for its libsu check step (libsu must appear in both
+   `app/gradle.lockfile` and `gradle/verification-metadata.xml`).
+2. Download the `dependency-pins` artifact; review the diff as above,
+   especially the JitPack libsu entries. Never hand-edit the files.
+3. Commit all four files together, in one commit, with no other
+   dependency change. Do not delete
+   `.github/scripts/dependency-locking.init.gradle` in that commit —
+   the workflow still references it (it is harmless once locking is
+   active; removing it means updating the workflow in the same commit).
+4. Let CI prove it: the PR build (assembleDebug + unit tests) and the
+   release workflow (assembleUnsignedRelease) must pass with the pins
+   committed. A missing-lock-state or checksum failure means the
+   generation did not cover a configuration CI resolves — regenerate
+   with that task added to the workflow, do not weaken the pins.
+5. From then on, regenerate and commit the pins with every version
+   change, and update the "not active yet" wording above and in
+   `DependencyPinsTest` in the activation commit. When
 upgrading the Gradle wrapper itself, update `distributionSha256Sum` from
 the official
 `https://services.gradle.org/distributions/gradle-<version>-bin.zip.sha256`

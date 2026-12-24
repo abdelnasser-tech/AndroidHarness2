@@ -1593,4 +1593,7 @@
     <string name="pm_update_pushed">%1$s को पुश किया गया</string>
     <string name="chat_compact_chat">चैट कॉम्पैक्ट करें</string>
     <string name="chat_policy_resend_blocked">यह इतिहास प्रदाता की सामग्री नीति के तहत फ़िल्टर किया गया था, इसलिए इसे बिना बदले दोबारा नहीं भेजा गया: बार-बार उल्लंघन से API कुंजी प्रतिबंधित हो सकती है। पहले चैट कॉम्पैक्ट करें या मॉडल/प्रदाता बदलें।</string>
+    <string name="chat_policy_append_title">संदेश नहीं भेजा गया</string>
+    <string name="chat_policy_append_blocked">इस चैट का इतिहास प्रदाता की सामग्री नीति के तहत फ़िल्टर किया गया था। नया या संपादित संदेश भेजने से वह इतिहास उसी मॉडल को दोबारा जाएगा, और बार-बार उल्लंघन से API कुंजी प्रतिबंधित हो सकती है। आपका ड्राफ़्ट रखा गया है। चैट कॉम्पैक्ट करें या मॉडल/प्रदाता बदलें, फिर दोबारा भेजें।</string>
+    <string name="chat_policy_switch_model">मॉडल बदलें</string>
 </resources>

@@ -1132,6 +1132,9 @@
     <string name="chat_retry_model_unavailable">That model is no longer available. Pick another one.</string>
     <string name="chat_compact_chat">Compact chat</string>
     <string name="chat_policy_resend_blocked">This history was filtered under the provider\'s content policy, so it was not resent unchanged: repeated violations can restrict the API key. Compact the chat or switch model/provider first.</string>
+    <string name="chat_policy_append_title">Message not sent</string>
+    <string name="chat_policy_append_blocked">This chat\'s history was filtered under the provider\'s content policy. Sending a new or edited message would resend that history to the same model, and repeated violations can restrict the API key. Your draft is kept. Compact the chat or switch model/provider, then send again.</string>
+    <string name="chat_policy_switch_model">Switch model</string>
     <string name="chat_thinking_estimated_tokens">~%1$d tokens</string>
     <string name="chat_thinking_tokens_compact">%1$s tokens</string>
     <string name="chat_memories_used">Memory used · %1$d</string>
@@ -1542,7 +1545,7 @@
     <string name="restore_everything_merge">Merge</string>
     <string name="restore_everything_replace">Replace</string>
     <string name="cache_keepalive_title">Meta cache keepalive</string>
-    <string name="cache_keepalive_on">On: after large Ember 1.1 chats go idle, replay exact cached prefixes for up to 3 largest eligible chats, first ping at 25 idle minutes, then spacing probes longer after full hits (30, 45, 60, 90, up to 120 minutes) as 24h retention proves it holds the prefix, and caps at the largest proven gap after an eviction (a longer selected interval is kept). Requires Meta 24h cache retention above to be on; with retention off, no pings are sent. Eviction and routing are probabilistic, so this improves odds and does not guarantee a hit. Ember only, caps apply.</string>
+    <string name="cache_keepalive_on">On: after large Ember 1.1 chats go idle, replay exact cached prefixes for up to 3 eligible chats, most recently used first, then largest, first ping at 25 idle minutes, then spacing probes longer after full hits (30, 45, 60, 90, up to 120 minutes) as 24h retention proves it holds the prefix, and caps at the largest proven gap after an eviction (a longer selected interval is kept). Requires Meta 24h cache retention above to be on; with retention off, no pings are sent. Eviction and routing are probabilistic, so this improves odds and does not guarantee a hit. Ember only, caps apply.</string>
     <string name="cache_keepalive_off">Off: no background cache pings are sent. Idle Meta cache may evict and bill the next turn uncached.</string>
     <string name="cache_keepalive_interval">Idle interval</string>
     <string name="cache_keepalive_max_pings">Maximum pings per idle period</string>

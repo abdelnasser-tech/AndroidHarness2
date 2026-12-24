@@ -84,6 +84,60 @@ class PausedReasonTest {
             "meta", "ember", "meta", "ember"))
     }
 
+    @Test fun `appending a new or edited message gates like a resend`() {
+        // A brand-new typed message, and an edited one resent from its
+        // truncation point, both carry the blocked history back to the
+        // model that filtered it.
+        assertTrue(PausedReason.appendBlocked(policyReason, "meta", "ember", "meta", "ember"))
+        // An unprovable target model on the blocked provider fails closed.
+        assertTrue(PausedReason.appendBlocked(policyReason, "meta", null, "meta", "ember"))
+        // The named recoveries stay open: switch model or provider.
+        assertFalse(PausedReason.appendBlocked(policyReason, "meta", "spark", "meta", "ember"))
+        assertFalse(PausedReason.appendBlocked(policyReason, "other", "ember", "meta", "ember"))
+        // No policy block (including the post-compaction note): appends flow.
+        assertFalse(PausedReason.appendBlocked("Stream stalled", "meta", "ember", "meta", "ember"))
+        assertFalse(PausedReason.appendBlocked(
+            "Chat compacted after a content-policy block. Continuing sends the compacted history.",
+            "meta", "ember", "meta", "ember"))
+        assertFalse(PausedReason.appendBlocked(null, "meta", "ember", "meta", "ember"))
+    }
+
+    @Test fun `user blocked append gates every model on the restricted provider`() {
+        val reason = "HTTP 403 user_blocked: the API key has been restricted"
+        assertTrue(PausedReason.appendBlocked(reason, "meta", "spark", "meta", "ember"))
+        assertFalse(PausedReason.appendBlocked(reason, "other", "ember", "meta", "ember"))
+    }
+
+    @Test fun `btw aside gates like an append`() {
+        // A side question never joins the chat, but its wire request
+        // carries the whole live/saved history: same gate as append.
+        assertTrue(PausedReason.asideBlocked(policyReason, "meta", "ember", "meta", "ember"))
+        assertTrue(PausedReason.asideBlocked(policyReason, "meta", null, "meta", "ember"))
+        assertTrue(PausedReason.asideBlocked(policyReason, null, null, "meta", "ember"))
+        // Provable switch stays open (cold context on the new target).
+        assertFalse(PausedReason.asideBlocked(policyReason, "meta", "spark", "meta", "ember"))
+        assertFalse(PausedReason.asideBlocked(policyReason, "other", "ember", "meta", "ember"))
+        // No block / post-compaction note: asides flow.
+        assertFalse(PausedReason.asideBlocked("Stream stalled", "meta", "ember", "meta", "ember"))
+        assertFalse(PausedReason.asideBlocked(
+            "Chat compacted after a content-policy block. Continuing sends the compacted history.",
+            "meta", "ember", "meta", "ember"))
+        assertFalse(PausedReason.asideBlocked(null, "meta", "ember", "meta", "ember"))
+    }
+
+    @Test fun `user blocked aside gates every model on the restricted provider`() {
+        val reason = "HTTP 403 user_blocked: the API key has been restricted"
+        assertTrue(PausedReason.asideBlocked(reason, "meta", "spark", "meta", "ember"))
+        assertFalse(PausedReason.asideBlocked(reason, "other", "ember", "meta", "ember"))
+    }
+
+    @Test fun `compact route never sends the literal slash command in chat mode`() {
+        // Chat has no /compact command; the literal text would append
+        // as a plain message to the (possibly policy-blocked) history.
+        assertEquals(PausedReason.CompactRoute.CHAT, PausedReason.compactRoute(isChat = true))
+        assertEquals(PausedReason.CompactRoute.SLASH, PausedReason.compactRoute(isChat = false))
+    }
+
     @Test fun `a string error field is used as the lead`() {
         val reason = "{\"error\":\"quota exhausted\"}"
         assertEquals("quota exhausted", PausedReason.summary(reason))

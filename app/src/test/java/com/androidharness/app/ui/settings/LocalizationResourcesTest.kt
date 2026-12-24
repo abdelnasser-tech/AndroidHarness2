@@ -382,6 +382,31 @@ class LocalizationResourcesTest {
         }
     }
 
+    @Test fun cachePartialAndPolicyRecoveryStringsAreTranslatedInEveryLocale() {
+        // ui_cache_partial shipped as the English placeholder in all 21
+        // locales, and the policy-block recovery buttons ("Drop last tool
+        // result" / "Compact chat") were hardcoded English in TaskControls.
+        // chat_compact_chat was already translated everywhere; pinning it
+        // here keeps the reused resource from regressing.
+        val keys = listOf("ui_cache_partial", "ui_drop_last_tool_result", "chat_compact_chat")
+        val locales = listOf(
+            "values-ar", "values-b+fil", "values-b+zh+Hant", "values-bn", "values-de",
+            "values-es", "values-fa", "values-fr", "values-hi", "values-in", "values-ja",
+            "values-ko", "values-ms", "values-pt-rBR", "values-ru", "values-si",
+            "values-ta", "values-th", "values-tr", "values-vi", "values-zh-rCN",
+        )
+        assertEquals(21, locales.size)
+        val english = strings("values")
+        locales.forEach { locale ->
+            val translated = strings(locale)
+            keys.forEach { key ->
+                val value = translated.getValue(key)
+                assertTrue("$locale/$key is blank", value.isNotBlank())
+                assertNotEquals("$locale/$key is still English", english.getValue(key), value)
+            }
+        }
+    }
+
     @Test fun providerDebugStringsAreTranslatedInEveryLocale() {
         // The whole provider request log (provider_debug_strings.xml, 96 strings)
         // shipped English in all 22 locales. Only the HTTP status template and

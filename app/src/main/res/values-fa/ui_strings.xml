@@ -435,7 +435,10 @@
     <string name="ui_changes_are_saved_immediately">"تغییرات بلافاصله ذخیره می شوند."</string>
     <string name="ui_cache_hit">"ضربه کش"</string>
     <string name="ui_cache_missed">"حافظه پنهان از دست رفت"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"ضربه جزئی کش"</string>
+    <string name="ui_pending_tool_schemas">"%1$s تغییر طرح ابزار در انتظار پذیرش در فشرده‌سازی بعدی: %2$s"</string>
+    <string name="ui_adopt_at_compact">"پذیرش هنگام فشرده‌سازی"</string>
+    <string name="ui_drop_last_tool_result">"حذف آخرین نتیجه ابزار"</string>
     <string name="ui_last_completed">"· آخرین تکمیل"</string>
     <string name="ui_hide_cache_details">"پنهان کردن جزئیات حافظه پنهان"</string>
     <string name="ui_show_cache_details">"نمایش جزئیات حافظه پنهان"</string>
@@ -1664,6 +1667,9 @@
     <string name="local_gpu_cancelled">دانلود لغو شد. استنتاج روی CPU همچنان در دسترس است.</string>
     <string name="local_gpu_download_unsupported">پشتیبانی از GPU برای معماری این برنامه در دسترس نیست.</string>
     <string name="local_gpu_download_failed">نصب پشتیبانی از GPU ممکن نشد. استنتاج روی CPU همچنان در دسترس است.</string>
+    <string name="local_gpu_not_published">بسته GPU این نسخه هنوز منتشر نشده است (HTTP %1$d)، پس چیزی برای دانلود وجود ندارد. مدل‌های محلی همچنان روی CPU اجرا می‌شوند. پس از به‌روزرسانی برنامه دوباره بررسی کنید.</string>
+    <string name="local_gpu_check_again">بررسی دوباره</string>
+    <string name="local_gpu_download_http_failed">دانلود GPU ناموفق بود (HTTP %1$d). مدل‌های محلی همچنان روی CPU اجرا می‌شوند.</string>
     <string name="local_gpu_download_progress">%1$s از %2$s · %3$d%%</string>
     <string name="local_gpu_continue">ادامه با Google Play</string>
     <string name="local_gpu_download_action">دانلود پشتیبانی از GPU</string>

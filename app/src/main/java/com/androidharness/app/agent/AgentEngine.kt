@@ -572,13 +572,27 @@ class AgentEngine(
             // Opportunistic fold adoption: pending schema changes normally
             // wait for a compaction fold, so a long chat that never compacts
             // accumulates them across app updates (11 seen on device). When
-            // this request's head is already cold ahead of the tool list
-            // (system changed, provider switched), adopting now is free:
-            // the cached prefix behind the system prompt is already lost.
+            // this request is already provider-cold — head divergence ahead
+            // of the tool list (system changed, provider switched), a
+            // routing-key change re-routing away from the warm backend, or
+            // an uncovered long-idle return after an update — adopting now
+            // is free: the cached prefix is already lost, and waiting only
+            // leaves stale schemas to bust a later warm prefix at the fold.
             // A warm restart (keepalive-covered, system unchanged) never
-            // adopts here.
-            if (pendingSchemas.isNotEmpty() && agentContextEnabled && catalogComplete &&
-                ToolSchemaSnapshotStore.headAlreadyCold(prefixDiff)) {
+            // adopts here. Volatile system diffs adopt on the same cold
+            // point for the same reason, even with no schemas pending.
+            val coldAdoption = agentContextEnabled &&
+                ToolSchemaSnapshotStore.coldAdoptionPoint(
+                    prefixDiff, pendingPrefix.identityDetail)
+            if (coldAdoption) {
+                frozenSystemCache.markFoldAdoption(sessionId)
+                systemPrompt = runSystemPrompt(agentContextEnabled, conversation, prefixSettings,
+                    pinnedInstructions, selectedSkillStore, projectConfig, runContext,
+                    repoMapEnabled, workspace, sessionId, searchDepth, chatImageFrequency,
+                    chatInstructions, worldBookPlan)
+                requestSystemPrompt = systemPrompt
+            }
+            if (pendingSchemas.isNotEmpty() && coldAdoption && catalogComplete) {
                 val adopted = toolSchemaSnapshots.adoptAtFold(
                     sessionId = sessionId,
                     chat = conversation.isChat,
@@ -605,6 +619,11 @@ class AgentEngine(
                 if (pendingSchemas.isEmpty()) pendingToolSchemaChanges.remove(sessionId)
                 else pendingToolSchemaChanges[sessionId] = pendingSchemas
                 toolFreezeSources[sessionId] = adopted.freezeSource
+            }
+            if (coldAdoption) {
+                // System and/or tools may have adopted above; the
+                // pending record must describe the request actually
+                // sent, not the pre-adoption prefix.
                 pendingPrefix = RunLoopHelpers.pendingPrefix(sessionId, requestSystemPrompt, tools,
                     workingForProvider, config, requestOptions, hygieneLabel) {
                     requestIdentity(sessionId, config, requestOptions) }
@@ -1814,8 +1833,17 @@ class AgentEngine(
                 snapshot.deferred,
                 alreadyLoaded = DeferredTools.loadedWithSchema(working),
             )))
+        val bufferKey = TextFileWrites.modelKey(config.id, config.model)
+        val textWrites = !conversation.isChat && agentContextEnabled && settings.streamFileWritesAsText &&
+            !fileBlocksDeclined && bufferKey !in settings.fileBlockDeclinedModels &&
+            (bufferKey in settings.bufferedToolCallModels || TextFileWrites.buffersToolCalls(config.baseUrl)) &&
+            tools.any { it.name == "write_file" }
         val stableSections = if (!agentContextEnabled) emptyList() else listOf(
             "environment" to runtimeEnvironment(workspace, sessionId, mode, effectiveMode, tools, conversation.isChat),
+            // Constant per connection: commit once into cached history
+            // instead of re-billing in the ephemeral tail every round.
+            "file-writes" to PromptBlocks.fileWritesSection(textWrites,
+                working.any { HarnessContext.isCommitted(it, "file-writes") }),
             "deferred-tools" to (snapshot?.index ?: ""),
             "identity" to (modelIdentity(config, options.modelCatalogs) +
                 "\n" + com.androidharness.app.llm.ModelCapabilities.of(config, options.modelCatalogs).promptLine() + "\n" +
@@ -1829,11 +1857,6 @@ class AgentEngine(
         // Frozen system only; components and caveman were folded into
         // the frozen build, so nothing transforms it per round.
         val requestSystemPrompt = if (!agentContextEnabled) "" else systemPrompt
-        val bufferKey = TextFileWrites.modelKey(config.id, config.model)
-        val textWrites = !conversation.isChat && agentContextEnabled && settings.streamFileWritesAsText &&
-            !fileBlocksDeclined && bufferKey !in settings.fileBlockDeclinedModels &&
-            (bufferKey in settings.bufferedToolCallModels || TextFileWrites.buffersToolCalls(config.baseUrl)) &&
-            tools.any { it.name == "write_file" }
         val tailText = if (!agentContextEnabled) "" else buildString {
             if (conversation.isChat) {
                 if (imageInventory.isNotBlank()) append("\n\n").append(imageInventory)
@@ -1846,11 +1869,6 @@ class AgentEngine(
                 )
                 if (todo.isNotBlank()) append("\n\n").append(todo)
             }
-            // File-block writing instructions ride the tail: they depend on
-            // per-model server behavior learned mid-session. Authority
-            // downgrade noted; the format marker is also taught by the
-            // write_file tool description in the stable tool schemas.
-            if (textWrites) append("\n\n").append(TextFileWrites.prompt())
         }
         // Stub gating from the snapshot, with explicit settings and policy
         // refusals winning over the generic unavailable text.

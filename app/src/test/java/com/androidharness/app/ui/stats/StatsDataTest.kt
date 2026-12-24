@@ -66,4 +66,46 @@ class StatsDataTest {
     @Test fun emptyWindowHasNoRequestsSessionsOrCacheScore() {
         assertEquals(StatsSnapshot(), statsSnapshot(emptyList()))
     }
+
+    @Test fun globalAndPeakCacheAggregatesExcludeUnreportedRows() {
+        // chat-a: 1000 reported input, 900 cached, plus 9000 unreported
+        // input whose stored split is unknown (bogus 9000 cached here).
+        // chat-b: only unreported rows. Totals keep every row; cache
+        // aggregates and both hit rates must ignore the unreported part,
+        // matching the 4.1-85 session rule.
+        val rows = listOf(
+            StatsUsagePojo("chat-a", "P", "main", 10000, 100, 9900, 0, 2,
+                reportedInputTokens = 1000, reportedCachedTokens = 900,
+                reportedCacheWriteTokens = 50),
+            StatsUsagePojo("chat-b", "P", "main", 5000, 50, 0, 0, 1,
+                reportedInputTokens = 0, reportedCachedTokens = 0,
+                reportedCacheWriteTokens = 0),
+        )
+        val stats = statsSnapshot(rows)
+        assertEquals(15000L, stats.bundle.input)
+        assertEquals(150L, stats.bundle.output)
+        assertEquals(3L, stats.bundle.requests)
+        assertEquals(1000L, stats.bundle.reportedInput)
+        assertEquals(900L, stats.bundle.cached)
+        assertEquals(50L, stats.bundle.cacheWrite)
+        assertEquals(50L, stats.bundle.freshInput)
+        assertEquals(0.9, stats.bundle.hitRate!!, 0.0001)
+        assertEquals(0.9, stats.bundle.peakHitRate!!, 0.0001)
+        val model = stats.byModel.single()
+        assertEquals(15000L, model.inputTokens)
+        assertEquals(1000L, model.reportedInputTokens)
+        assertEquals(900L, model.reportedCachedTokens)
+        assertEquals(50L, model.reportedCacheWriteTokens)
+    }
+
+    @Test fun noReportedRowsMeansUnknownHitRateNotZero() {
+        val rows = listOf(StatsUsagePojo("chat", "P", "main", 5000, 50, 0, 0, 1,
+            reportedInputTokens = 0, reportedCachedTokens = 0, reportedCacheWriteTokens = 0))
+        val stats = statsSnapshot(rows)
+        assertEquals(5000L, stats.bundle.input)
+        assertNull(stats.bundle.hitRate)
+        assertNull(stats.bundle.peakHitRate)
+        assertEquals(0L, stats.bundle.cached)
+        assertEquals(0L, stats.bundle.freshInput)
+    }
 }

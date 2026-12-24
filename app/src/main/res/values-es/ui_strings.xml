@@ -435,7 +435,10 @@
     <string name="ui_changes_are_saved_immediately">"Los cambios se guardan inmediatamente."</string>
     <string name="ui_cache_hit">"Acierto de caché"</string>
     <string name="ui_cache_missed">"Cache miss"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"Acierto parcial de caché"</string>
+    <string name="ui_pending_tool_schemas">"%1$s cambios de esquema de herramientas pendientes de adopción en la próxima compactación: %2$s"</string>
+    <string name="ui_adopt_at_compact">"Adoptar al compactar"</string>
+    <string name="ui_drop_last_tool_result">"Eliminar el último resultado de herramienta"</string>
     <string name="ui_last_completed">" · último completado"</string>
     <string name="ui_hide_cache_details">"Ocultar detalles de caché"</string>
     <string name="ui_show_cache_details">"Mostrar detalles de caché"</string>
@@ -1664,6 +1667,9 @@
     <string name="local_gpu_cancelled">Descarga cancelada. La inferencia en CPU sigue disponible.</string>
     <string name="local_gpu_download_unsupported">La compatibilidad con GPU no está disponible para esta arquitectura de la aplicación.</string>
     <string name="local_gpu_download_failed">No se pudo instalar la compatibilidad con GPU. La inferencia en CPU sigue disponible.</string>
+    <string name="local_gpu_not_published">El paquete de GPU de esta versión aún no se ha publicado (HTTP %1$d), así que no hay nada que descargar. Los modelos locales siguen funcionando en la CPU. Vuelve a comprobarlo tras actualizar la app.</string>
+    <string name="local_gpu_check_again">Comprobar de nuevo</string>
+    <string name="local_gpu_download_http_failed">La descarga de GPU falló (HTTP %1$d). Los modelos locales siguen funcionando en la CPU.</string>
     <string name="local_gpu_download_progress">%1$s de %2$s · %3$d%%</string>
     <string name="local_gpu_continue">Continuar con Google Play</string>
     <string name="local_gpu_download_action">Descargar compatibilidad con GPU</string>

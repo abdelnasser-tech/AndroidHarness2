@@ -4,11 +4,13 @@ name: Dependency pins (generate)
 # metadata on CI, where a full resolution exists, and uploads them as
 # an artifact for review. This workflow never commits: contents stays
 # read-only, and a human reviews the generated diff (especially the
-# JitPack libsu entries) before committing the files. Once
-# gradle.lockfile files and gradle/verification-metadata.xml are
-# committed, enable lockAllConfigurations() in the root build file
-# (see "Dependency updates" in CONTRIBUTING.md) and this workflow
-# becomes the regeneration path after version changes.
+# JitPack libsu entries) before committing the files. Activation is
+# already wired in the root build file, gated all-or-nothing on the
+# four pin files being present, so committing the reviewed artifact
+# is the single step that turns locking + verification on (see
+# "Dependency updates" in CONTRIBUTING.md for the exact integrator
+# steps). After that this workflow is the regeneration path after
+# version changes; its init-script activation stays harmless.
 #
 # Manual dispatch only: generation resolves and builds the app, which
 # is far too heavy to run on every pull request.
@@ -89,9 +91,22 @@ jobs:
       - name: Check libsu is pinned
         run: |
           set -euo pipefail
-          grep -R "com.github.topjohnwu.libsu" \
-            app/gradle.lockfile gradle/verification-metadata.xml
-          grep -c "sha256" gradle/verification-metadata.xml
+          # Separate greps: one grep over both files would pass if
+          # libsu appeared in only one of them, and the whole point
+          # is that it is locked AND checksum-verified.
+          grep "com.github.topjohnwu.libsu" app/gradle.lockfile
+          grep "com.github.topjohnwu.libsu" \
+            gradle/verification-metadata.xml
+          grep -q 'sha256 value="[0-9a-f]\{64\}"' \
+            gradle/verification-metadata.xml
+          # All four files, non-empty: the root build file activates
+          # locking only when the complete set is committed, and
+          # fails configuration on a partial set.
+          for f in gradle.lockfile app/gradle.lockfile \
+              local_gpu/gradle.lockfile \
+              gradle/verification-metadata.xml; do
+            test -s "$f"
+          done
           ls -l gradle.lockfile app/gradle.lockfile \
             local_gpu/gradle.lockfile gradle/verification-metadata.xml
 

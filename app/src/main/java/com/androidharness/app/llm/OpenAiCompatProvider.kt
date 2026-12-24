@@ -122,12 +122,13 @@ class OpenAiCompatProvider(
                 if (reasoningDetails.isNotEmpty()) put("reasoning_details", mergeReasoningDetails(reasoningDetails))
                 if (reasoningText.isNotEmpty()) put("reasoning_content", reasoningText.toString())
             }
-            if (state.isNotEmpty()) emit(StreamEvent.ResponseState(
+            // No replay state or leftover tool calls after a Failure.
+            if (!failed && state.isNotEmpty()) emit(StreamEvent.ResponseState(
                 com.androidharness.app.core.ProviderMessageState.of(config, "chat_completions", listOf(state))))
             // Some gateways close the stream after [DONE] without ever sending
             // a finish_reason chunk, flush whatever fragments accumulated so
             // requested tool calls aren't silently dropped.
-            val leftover = drainAccumulated(acc)
+            val leftover = if (failed) emptyList() else drainAccumulated(acc)
             when {
                 leftover.size == 1 -> emit(StreamEvent.ToolCallReady(leftover.first()))
                 leftover.size > 1 -> emit(StreamEvent.ToolCallBatch(leftover))

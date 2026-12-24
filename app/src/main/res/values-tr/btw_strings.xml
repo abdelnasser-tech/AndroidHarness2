@@ -27,4 +27,5 @@
         <item quantity="one">"%1$d salt okunur araç çağrıları"</item>
         <item quantity="other">"%1$d salt okunur araç çağrıları"</item>
     </plurals>
+    <string name="btw_error_policy_blocked">Bu sohbetin geçmişi, sağlayıcının içerik politikası kapsamında filtrelendiği için yan soru gönderilmedi: geçmişi aynı modele yeniden gönderirdi ve tekrarlanan ihlaller API anahtarını kısıtlayabilir. Önce sohbeti sıkıştırın veya model/sağlayıcı değiştirin.</string>
 </resources>

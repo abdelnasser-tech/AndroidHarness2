@@ -435,7 +435,10 @@
     <string name="ui_changes_are_saved_immediately">"Perubahan disimpan serta-merta."</string>
     <string name="ui_cache_hit">"Cache hit"</string>
     <string name="ui_cache_missed">"Cache terlepas"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"Cache hit separa"</string>
+    <string name="ui_pending_tool_schemas">"%1$s perubahan skema alat menunggu penerimaan pada pemadatan seterusnya: %2$s"</string>
+    <string name="ui_adopt_at_compact">"Terima semasa pemadatan"</string>
+    <string name="ui_drop_last_tool_result">"Buang hasil alat terakhir"</string>
     <string name="ui_last_completed">" · terakhir selesai"</string>
     <string name="ui_hide_cache_details">"Sembunyikan butiran cache"</string>
     <string name="ui_show_cache_details">"Tunjukkan butiran cache"</string>
@@ -1665,6 +1668,9 @@
     <string name="local_gpu_cancelled">"Muat turun dibatalkan. Inferens CPU masih tersedia."</string>
     <string name="local_gpu_download_unsupported">"Sokongan GPU tidak tersedia untuk seni bina aplikasi ini."</string>
     <string name="local_gpu_download_failed">"Sokongan GPU tidak dapat dipasang. Inferens CPU masih tersedia."</string>
+    <string name="local_gpu_not_published">Pakej GPU untuk binaan ini belum diterbitkan (HTTP %1$d), jadi tiada apa untuk dimuat turun. Model tempatan masih berjalan pada CPU. Semak semula selepas kemas kini aplikasi.</string>
+    <string name="local_gpu_check_again">Semak semula</string>
+    <string name="local_gpu_download_http_failed">Muat turun GPU gagal (HTTP %1$d). Model tempatan masih berjalan pada CPU.</string>
     <string name="local_gpu_download_progress">"%1$s daripada %2$s · %3$d%%"</string>
     <string name="local_gpu_continue">"Teruskan dengan Google Play"</string>
     <string name="local_gpu_download_action">"Muat turun sokongan GPU"</string>

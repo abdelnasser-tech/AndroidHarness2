@@ -35,7 +35,12 @@ internal class GithubGpuDelivery(private val context: Context) : GpuDelivery {
         return when {
             info == null -> installed(pack) ?: GpuInstallState(GpuInstallPhase.NOT_INSTALLED)
             info.state == WorkInfo.State.SUCCEEDED -> installed(pack) ?: GpuInstallState(GpuInstallPhase.FAILED)
-            info.state == WorkInfo.State.FAILED -> installed(pack) ?: GpuInstallState(GpuInstallPhase.FAILED, error = info.outputData.getString("error"))
+            info.state == WorkInfo.State.FAILED -> installed(pack) ?: GpuInstallState(
+                GpuInstallPhase.FAILED,
+                error = info.outputData.getString("error"),
+                failure = GpuDownloadFailure.fromName(info.outputData.getString("errorKind")),
+                httpCode = info.outputData.getInt("httpCode", 0).takeIf { it > 0 },
+            )
             info.state == WorkInfo.State.CANCELLED -> installed(pack) ?: GpuInstallState(GpuInstallPhase.CANCELLED)
             info.state == WorkInfo.State.RUNNING -> GpuInstallState(
                 if (info.progress.getBoolean("installing", false)) GpuInstallPhase.INSTALLING else GpuInstallPhase.DOWNLOADING,

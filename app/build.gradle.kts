@@ -92,8 +92,8 @@ android {
         applicationId = "com.androidharness.app2"
         minSdk = 26
         targetSdk = 36
-        versionCode = 125
-        versionName = "4.1-85"
+        versionCode = 127
+        versionName = "4.1-87"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         buildConfigField("boolean", "PLAY_DISTRIBUTION", (distributionChannel == "play").toString())
         // arm64-v8a only per user decision Dec 19, 2026 (Galaxy S25
@@ -212,11 +212,20 @@ android {
                             "release build that cannot update production installs.")
                 }
             }
-            // Minify off: R8 OOM-killed CI runners repeatedly (runs 15/18/19/21),
-            // even with -dontoptimize and full mode off. Signed release build
-            // without R8 is the deliverable; revisit with a larger runner.
-            isMinifyEnabled = false
-            isShrinkResources = false
+            // R8 phase B: shrink only. proguard-rules.pro sets
+            // -dontoptimize and -dontobfuscate, so this removes dead
+            // code/resources but renames nothing: every name-based entry
+            // point (JNI RegisterNatives, Shizuku/root user services,
+            // WorkManager persisted worker names, JS interfaces) keeps
+            // its exact name, and stack traces stay readable. The OOMs
+            // that disabled minify (runs 15/18/19/21) were 4-ABI builds
+            // before the arm64-only switch, ccache, and the 6g assemble
+            // JVM; if R8 OOMs again, flipping these two flags back is
+            // the whole revert. Obfuscation/optimization stay off until
+            // a minified build is device-verified. R8ShrinkPhaseBTest
+            // pins this shape.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         debug {

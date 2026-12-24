@@ -1645,4 +1645,7 @@
     <string name="pm_update_pushed">تم الدفع %1$s</string>
     <string name="chat_compact_chat">ضغط المحادثة</string>
     <string name="chat_policy_resend_blocked">تمت تصفية هذا السجل وفق سياسة المحتوى لدى المزوّد، فلم يُعاد إرساله كما هو: تكرار المخالفات قد يقيّد مفتاح API. اضغط المحادثة أو بدّل النموذج/المزوّد أولًا.</string>
+    <string name="chat_policy_append_title">لم تُرسل الرسالة</string>
+    <string name="chat_policy_append_blocked">تمت تصفية سجل هذه المحادثة وفق سياسة المحتوى لدى المزوّد. إرسال رسالة جديدة أو معدّلة سيعيد إرسال هذا السجل إلى النموذج نفسه، وتكرار المخالفات قد يقيّد مفتاح API. مسودتك محفوظة. اضغط المحادثة أو بدّل النموذج/المزوّد ثم أرسل مجددًا.</string>
+    <string name="chat_policy_switch_model">بدّل النموذج</string>
 </resources>

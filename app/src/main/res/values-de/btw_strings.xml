@@ -27,4 +27,5 @@
         <item quantity="one">%1$d Lese-Werkzeugaufruf</item>
         <item quantity="other">%1$d Lese-Werkzeugaufrufe</item>
     </plurals>
+    <string name="btw_error_policy_blocked">Der Verlauf dieses Chats wurde gemäß der Inhaltsrichtlinie des Anbieters gefiltert, daher wurde keine Nebenfrage gesendet: Sie würde den Verlauf erneut an dasselbe Modell senden, und wiederholte Verstöße können den API-Schlüssel einschränken. Komprimiere zuerst den Chat oder wechsle Modell/Anbieter.</string>
 </resources>

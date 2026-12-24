@@ -15,8 +15,9 @@ import org.junit.Test
  * and SHA-256 verification metadata are generated on CI by the
  * dependency-pins workflow (they need a complete Gradle resolution and
  * must never be hand-written); these pins keep that generation path,
- * and the honest "not active yet" documentation, from rotting away
- * before the generated files land.
+ * the all-or-nothing activation gate in the root build file, and the
+ * honest "not active yet" documentation from rotting away before the
+ * generated files land.
  */
 class DependencyPinsTest {
     private val appBuild = File("build.gradle.kts").readText()
@@ -26,6 +27,7 @@ class DependencyPinsTest {
     private val initScript =
         File("../.github/scripts/dependency-locking.init.gradle").readText()
     private val contributing = File("../CONTRIBUTING.md").readText()
+    private val rootBuild = File("../build.gradle.kts").readText()
 
     @Test
     fun jitpackStaysScopedToLibsuGroup() {
@@ -73,6 +75,47 @@ class DependencyPinsTest {
         assertTrue(workflow.contains("com.github.topjohnwu.libsu"))
         assertTrue(workflow.contains("if-no-files-found: error"))
         assertTrue(workflow.contains("gradle/verification-metadata.xml"))
+    }
+
+    @Test
+    fun activationIsGatedAllOrNothingOnGeneratedPins() {
+        // The activation change must be safe to merge before the pins
+        // exist and must turn on by itself when they land: all four
+        // files gate lockAllConfigurations, a partial set fails
+        // configuration instead of building half-pinned.
+        for (pin in listOf(
+            "gradle.lockfile",
+            "app/gradle.lockfile",
+            "local_gpu/gradle.lockfile",
+            "gradle/verification-metadata.xml",
+        )) {
+            assertTrue("gate missing $pin", rootBuild.contains("\"$pin\""))
+            assertTrue("workflow missing $pin", workflow.contains(pin))
+        }
+        assertTrue(rootBuild.contains("presentPinFiles.isEmpty()"))
+        assertTrue(
+            rootBuild.contains(
+                "presentPinFiles.size == dependencyPinFiles.size",
+            ),
+        )
+        assertTrue(rootBuild.contains("lockAllConfigurations()"))
+        assertTrue(rootBuild.contains("Partial dependency pins"))
+        // CONTRIBUTING carries the exact integrator steps.
+        assertTrue(contributing.contains("all-or-nothing"))
+        assertTrue(contributing.contains("Commit all four files together"))
+    }
+
+    @Test
+    fun workflowCheckRequiresLibsuLockedAndVerified() {
+        // One grep over both files would pass with libsu in only one;
+        // the check step must grep each file separately and require
+        // every pin file non-empty.
+        assertTrue(
+            workflow.contains(
+                "grep \"com.github.topjohnwu.libsu\" app/gradle.lockfile",
+            ),
+        )
+        assertTrue(workflow.contains("test -s \"\$f\""))
     }
 
     @Test

@@ -159,10 +159,14 @@ class ManagedComponents(
                     java.io.File(appContext.noBackupFilesDir, "gpu-runtime")
                         .listFiles().orEmpty().any { it.isFile && it.name.endsWith(".so") }
                 }.getOrDefault(false)
+                // A 404/410 means this build's package was never published;
+                // retrying on a timer cannot create it, so automatic converge
+                // stops until the user taps Check again or an app update
+                // bundles a new hash. Unknown/absent kinds keep old behavior.
                 if (gpuState.phase in setOf(
                         com.androidharness.app.local.GpuInstallPhase.NOT_INSTALLED,
                         com.androidharness.app.local.GpuInstallPhase.FAILED,
-                    ) && policy.convergeDue(
+                    ) && gpuState.failure?.autoRetryAllowed != false && policy.convergeDue(
                         staleInstallPresent = staleGpuRuntime,
                         busy = gpuState.busy,
                         runsActive = runsActive(),
@@ -284,6 +288,10 @@ class ManagedComponents(
                 note = listOfNotNull(
                     "phase ${gpu.phase.name}; exact hash bundled with the app, an existing install " +
                         "re-downloads automatically after an app update (never on a metered network), first install is the user's tap",
+                    if (gpu.failure == com.androidharness.app.local.GpuDownloadFailure.NOT_PUBLISHED)
+                        "this build's GPU package is not published yet (HTTP ${gpu.httpCode ?: 404}); " +
+                            "automatic retries are stopped, local models run on CPU, Check again in Settings after an app update"
+                    else null,
                     BackgroundWork.failures.value["gpu"]?.let { "last background result: $it" },
                 ).joinToString("; "),
             ),

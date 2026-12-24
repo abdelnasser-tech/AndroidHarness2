@@ -118,10 +118,10 @@ fun TaskProgressCard(
                         // compaction bisects and omits the filtered
                         // segment instead. Both change the history.
                         if (onDropLastToolResult != null) TextButton(onClick = onDropLastToolResult) {
-                            Text("Drop last tool result")
+                            Text(uiContext.getString(R.string.ui_drop_last_tool_result))
                         }
                         if (onCompact != null) FilledTonalButton(onClick = onCompact) {
-                            Text("Compact chat")
+                            Text(uiContext.getString(R.string.chat_compact_chat))
                         }
                     } else {
                         ResumeSplitButton(uiContext.getString(R.string.ui_resume_task), onResume,

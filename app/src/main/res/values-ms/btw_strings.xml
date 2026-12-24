@@ -26,4 +26,5 @@
     <plurals name="btw_tool_count">
         <item quantity="other">"Panggilan alat baca sahaja %1$d"</item>
     </plurals>
+    <string name="btw_error_policy_blocked">Sejarah sembang ini ditapis mengikut dasar kandungan penyedia, jadi soalan sampingan tidak dihantar: ia akan menghantar semula sejarah itu kepada model yang sama, dan pelanggaran berulang boleh menyekat kunci API. Padatkan sembang atau tukar model/penyedia dahulu.</string>
 </resources>

@@ -26,4 +26,5 @@
     <plurals name="btw_tool_count">
         <item quantity="other">"Cuộc gọi công cụ chỉ đọc %1$d"</item>
     </plurals>
+    <string name="btw_error_policy_blocked">Lịch sử cuộc trò chuyện này đã bị lọc theo chính sách nội dung của nhà cung cấp nên câu hỏi phụ không được gửi: nó sẽ gửi lại lịch sử đó cho cùng một mô hình, và vi phạm lặp lại có thể hạn chế khóa API. Hãy nén cuộc trò chuyện hoặc đổi mô hình/nhà cung cấp trước.</string>
 </resources>

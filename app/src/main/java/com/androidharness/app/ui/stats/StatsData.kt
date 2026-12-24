@@ -25,14 +25,21 @@ internal enum class StatsRange(val label: String, private val days: Long?) {
 internal data class StatsBundle(
     val input: Long = 0,
     val output: Long = 0,
+    /** Cache reads over valid reported rows only; unreported rows are unknown. */
     val cached: Long = 0,
     val cacheWrite: Long = 0,
     val requests: Long = 0,
     val sessionCount: Int = 0,
-    /** Best session cache hit rate from usage in the selected window. */
+    /** Best session cache hit rate from reported usage in the selected window. */
     val peakHitRate: Double? = null,
+    /** Input over valid reported rows only; the global hit-rate denominator. */
+    val reportedInput: Long = 0,
 ) {
-    val freshInput: Long get() = (input - cached - cacheWrite).coerceAtLeast(0)
+    /** Fresh input among reported rows; unreported input is neither fresh nor cached. */
+    val freshInput: Long get() = (reportedInput - cached - cacheWrite).coerceAtLeast(0)
+
+    /** Global hit rate over reported rows only, null when none reported. */
+    val hitRate: Double? get() = if (reportedInput > 0) cached.toDouble() / reportedInput else null
 }
 
 internal data class StatsSnapshot(val bundle: StatsBundle = StatsBundle(), val byModel: List<ModelUsagePojo> = emptyList())
@@ -46,12 +53,17 @@ internal fun statsSnapshot(rows: List<StatsUsagePojo>, lifetimeSessions: List<Se
             s.totalCachedTokens, s.totalCacheWriteTokens, s.requestCount)
     } ?: rows
     val sessionTotals = totals.groupBy { it.sessionId }
+    // Token/request totals count every row; cache aggregates count valid
+    // reported rows only, matching the session hit-rate rule (4.1-85):
+    // unreported input in the denominator understated the global and
+    // peak hit rates exactly as it did the per-session rate.
     val bundle = StatsBundle(totals.sumOf { it.inputTokens }, totals.sumOf { it.outputTokens },
-        totals.sumOf { it.cachedTokens }, totals.sumOf { it.cacheWriteTokens }, totals.sumOf { it.requests },
+        totals.sumOf { it.reportedCachedTokens }, totals.sumOf { it.reportedCacheWriteTokens },
+        totals.sumOf { it.requests },
         sessionTotals.size, sessionTotals.values.mapNotNull { session ->
-            val input = session.sumOf { it.inputTokens }
-            if (input > 0) session.sumOf { it.cachedTokens }.toDouble() / input else null
-        }.maxOrNull())
+            val input = session.sumOf { it.reportedInputTokens }
+            if (input > 0) session.sumOf { it.reportedCachedTokens }.toDouble() / input else null
+        }.maxOrNull(), totals.sumOf { it.reportedInputTokens })
     val models = rows.groupBy { it.providerName to it.model }.map { (identity, modelRows) ->
         ModelUsagePojo(identity.first, identity.second, modelRows.sumOf { it.inputTokens },
             modelRows.sumOf { it.outputTokens }, modelRows.sumOf { it.cachedTokens },
@@ -59,7 +71,10 @@ internal fun statsSnapshot(rows: List<StatsUsagePojo>, lifetimeSessions: List<Se
             peakInputTokens = modelRows.sumOf { it.peakInputTokens },
             peakOutputTokens = modelRows.sumOf { it.peakOutputTokens },
             peakCachedTokens = modelRows.sumOf { it.peakCachedTokens },
-            peakCacheWriteTokens = modelRows.sumOf { it.peakCacheWriteTokens })
+            peakCacheWriteTokens = modelRows.sumOf { it.peakCacheWriteTokens },
+            reportedInputTokens = modelRows.sumOf { it.reportedInputTokens },
+            reportedCachedTokens = modelRows.sumOf { it.reportedCachedTokens },
+            reportedCacheWriteTokens = modelRows.sumOf { it.reportedCacheWriteTokens })
     }.sortedByDescending { it.totalTokens }
     return StatsSnapshot(bundle, models)
 }

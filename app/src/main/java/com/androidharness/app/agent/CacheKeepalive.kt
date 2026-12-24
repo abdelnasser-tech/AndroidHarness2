@@ -468,15 +468,41 @@ internal fun keepaliveDelayMs(lastActivityAt: Long, intervalMinutes: Int, now: L
     return (next - now).coerceAtLeast(0L)
 }
 
-/** Largest eligible chats first, then most recent; bounded to avoid ping storms. */
+/**
+ * Coverage slots: the most recently used chat is guaranteed a
+ * slot, remaining slots go to the largest eligible chats.
+ * Largest-first alone queued the chat the user had just used
+ * behind older, bigger chats, so the return chat — the one
+ * most likely to be reopened — was exactly the one left
+ * uncovered (2026-12-24: keepaliveChats=1, coveredNow=0 on a
+ * 342k return after 339 idle minutes). Recency is last main
+ * activity, never last ping: pinging chats must not perpetuate
+ * their own priority. Bounded to avoid ping storms.
+ */
 internal fun selectKeepaliveSessions(
     candidates: List<Triple<String, Int, Long>>,
     maxChats: Int = CacheKeepalivePolicy.MAX_COVERED_CHATS,
-): List<String> = candidates
-    .sortedWith(compareByDescending<Triple<String, Int, Long>> { it.second }
-        .thenByDescending { it.third })
-    .take(maxChats.coerceAtLeast(0))
-    .map { it.first }
+): List<String> {
+    val cap = maxChats.coerceAtLeast(0)
+    if (cap == 0 || candidates.isEmpty()) return emptyList()
+    val mostRecent = candidates.maxWithOrNull(
+        compareBy<Triple<String, Int, Long>> { it.third }.thenBy { it.second })
+        ?: return emptyList()
+    val rest = candidates
+        .filter { it.first != mostRecent.first }
+        .sortedWith(compareByDescending<Triple<String, Int, Long>> { it.second }
+            .thenByDescending { it.third })
+    return (listOf(mostRecent) + rest).take(cap).map { it.first }
+}
+
+/** Selection candidate: recency is last main turn, not last ping. */
+internal fun keepaliveCandidate(
+    record: KeepaliveRecord,
+): Triple<String, Int, Long> = Triple(
+    record.sessionId,
+    record.contextTokens,
+    record.lastMainAt.takeIf { it > 0 } ?: record.capturedAt,
+)
 
 /**
  * Global keepalive spend ledger entries (timestamp to USD), persisted
@@ -1436,6 +1462,26 @@ class CacheKeepaliveManager(
         var changed = false
         val recovered = records.mapValues { (_, record) ->
             when {
+                // App updated while armed: re-arm immediately.
+                // The stored exact prefix replays under the new
+                // build (whose routing-key derivation may differ,
+                // routing the return main request cold), so one
+                // ping now re-warms the new backend instead of
+                // waiting out the old interval. Stamping the
+                // current version makes this fire once per
+                // upgrade, not on every foreground. Worker gates
+                // and caps still apply; the retention-evidence
+                // ledger in prefs is untouched and survives.
+                (record.state == "scheduled" || record.state == "queued") &&
+                    appVersionChanged(record) -> {
+                    changed = true
+                    record.copy(
+                        state = "scheduled",
+                        nextPingAt = now,
+                        detail = "rearmed immediately after app update",
+                        appVersionCode = CachePrefixLogger.currentAppVersionCode(),
+                    )
+                }
                 record.state == "pinging" && now - maxOf(record.lastPingAt, record.lastMainAt) > 15 * 60_000L -> {
                     changed = true
                     record.copy(state = "scheduled", detail = "recovered after process stop")
@@ -1497,7 +1543,7 @@ class CacheKeepaliveManager(
         selectKeepaliveSessions(
             records.values
                 .filter { it.state == "scheduled" || it.state == "pinging" || it.state == "queued" }
-                .map { Triple(it.sessionId, it.contextTokens, maxOf(it.lastPingAt, it.lastMainAt)) },
+                .map { keepaliveCandidate(it) },
         )
 
     private fun promoteQueued() = synchronized(recordsLock) {
@@ -1513,7 +1559,7 @@ class CacheKeepaliveManager(
                 record.state == "scheduled" && sessionId !in selected ->
                     record.copy(
                         state = "queued",
-                        detail = "queued behind ${CacheKeepalivePolicy.MAX_COVERED_CHATS} largest eligible chats",
+                        detail = "queued behind ${CacheKeepalivePolicy.MAX_COVERED_CHATS} covered chats (most recent first, then largest)",
                     )
                 else -> record
             }
@@ -1788,7 +1834,7 @@ class CacheKeepaliveManager(
         if (sessionId !in selectedSessions(loadRecords()).toSet()) {
             updateRecord(record.copy(
                 state = "queued",
-                detail = "queued behind ${CacheKeepalivePolicy.MAX_COVERED_CHATS} largest eligible chats",
+                detail = "queued behind ${CacheKeepalivePolicy.MAX_COVERED_CHATS} covered chats (most recent first, then largest)",
             ), onlyIfGeneration = true)
             promoteQueued()
             return
@@ -2218,6 +2264,11 @@ class CacheKeepaliveManager(
             stoppedAt = if (stopDetail == null) record.stoppedAt else pingFinishedAt,
             consecutiveFullHits = fullHitStreak,
             currentIntervalMinutes = nextInterval,
+            // This ping ran under the current build; stamp it so
+            // upgrade re-arm/telemetry do not fire again for the
+            // same version change.
+            appVersionCode = CachePrefixLogger.currentAppVersionCode()
+                .takeIf { it > 0 } ?: record.appVersionCode,
         )
         updateRecord(record, onlyIfGeneration = true)
         runCatching {

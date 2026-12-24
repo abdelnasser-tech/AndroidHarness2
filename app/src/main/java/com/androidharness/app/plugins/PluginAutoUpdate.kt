@@ -208,12 +208,19 @@ class PluginAutoUpdateWorker(context: Context, params: WorkerParameters) : Corou
         val app = applicationContext as? HarnessApp ?: return Result.failure()
         runCatching { app.container.managedComponentUpdates() }
         val result = runCatching { app.container.pluginManager.autoUpdate() }
-            .getOrElse { return if (runAttemptCount < 2) Result.retry() else Result.failure() }
+            .getOrElse { e ->
+                // Only a systemic network failure may retry; a config or
+                // programming error would fail identically on every retry.
+                return if (e is java.io.IOException && runAttemptCount < 2) Result.retry()
+                else Result.failure()
+            }
         if (result.failures.isNotEmpty()) {
             notifyFailure(applicationContext, result.failures)
-            // One retry for transient network failures; the interval gate in
-            // autoUpdate keeps a persistently broken source from being hammered.
-            return if (runAttemptCount < 1) Result.retry() else Result.success()
+            // No WorkManager retry: per-plugin failures already stamped
+            // checkedAt, so a retry pass would check nothing (and a 404,
+            // rate limit, or integrity failure cannot pass minutes later
+            // anyway). The hourly interval is the retry.
+            return Result.success()
         }
         return Result.success()
     }

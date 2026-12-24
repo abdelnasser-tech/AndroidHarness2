@@ -285,14 +285,15 @@ class RunLoopHelpersTest {
         // The round system prompt is reassignable so fold adoption can
         // replace it before the first post-fold request is sent.
         assertEquals(1, engine.split("var requestSystemPrompt = round.systemPrompt").size - 1)
-        // prepareRun builds once; the fold rebuild is the second call.
-        assertEquals(2, engine.split("systemPrompt = runSystemPrompt(").size - 1)
-        assertEquals(1, engine.split("requestSystemPrompt = systemPrompt").size - 1)
+        // prepareRun builds once; fold rebuild second; cold-adoption
+        // rebuild on routing-cold return third.
+        assertEquals(3, engine.split("systemPrompt = runSystemPrompt(").size - 1)
+        assertEquals(2, engine.split("requestSystemPrompt = systemPrompt").size - 1)
         // The fold mark is set before the breakRun exit, so a fold
         // that fails its post-fold size check still adopts next run.
         val mark = engine.indexOf("if (agentContextEnabled) frozenSystemCache.markFoldAdoption(sessionId)")
         val breakRun = engine.indexOf("if (compactionStep.breakRun) break")
-        val adopt = engine.indexOf("requestSystemPrompt = systemPrompt")
+        val adopt = engine.lastIndexOf("requestSystemPrompt = systemPrompt")
         assertTrue(mark in 0 until breakRun)
         // Adoption lands after the break check and before the pending
         // prefix for the post-fold request is recorded.

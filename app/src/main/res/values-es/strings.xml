@@ -1593,4 +1593,7 @@
     <string name="pm_update_pushed">publicado %1$s</string>
     <string name="chat_compact_chat">Compactar chat</string>
     <string name="chat_policy_resend_blocked">Este historial fue filtrado según la política de contenido del proveedor, por lo que no se reenvió sin cambios: las infracciones repetidas pueden restringir la clave API. Compacta primero el chat o cambia de modelo/proveedor.</string>
+    <string name="chat_policy_append_title">Mensaje no enviado</string>
+    <string name="chat_policy_append_blocked">El historial de este chat fue filtrado según la política de contenido del proveedor. Enviar un mensaje nuevo o editado reenviaría ese historial al mismo modelo, y las infracciones repetidas pueden restringir la clave API. Tu borrador se conserva. Compacta el chat o cambia de modelo/proveedor y vuelve a enviarlo.</string>
+    <string name="chat_policy_switch_model">Cambiar de modelo</string>
 </resources>

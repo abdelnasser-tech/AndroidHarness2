@@ -78,12 +78,32 @@ class ChatImageContextTest {
         val sent2 = ChatImageContext.attach(turn2) { loads++; null }
         // Same load outcome, same bytes: the failure note stays on
         // the message that sent it and is not repeated on the new
-        // user message. (A load outcome flip between turns is the
-        // known replay residual; only persisted graft state could
-        // freeze it.)
+        // user message.
         assertEquals(sent1, sent2.take(sent1.size))
         assertEquals("two", sent2.last().text)
         assertEquals(1, loads)
+    }
+
+    @Test fun `memoized loader freezes a failure flip across turns`() = runBlocking {
+        // Production load path: ImageStore.remoteImage behind
+        // GraftRemoteMemo. The host recovers between turns; the
+        // already-sent failure note must not turn into image bytes.
+        val memo = com.androidharness.app.data.GraftRemoteMemo()
+        var hostUp = false
+        val load: suspend (String) -> ImageData? = { url ->
+            memo.load(url) { if (hostUp) ImageData("image/jpeg", "aaa") else null }
+        }
+        val turn1 = listOf(
+            ChatMessage(Role.ASSISTANT, "![a](https://example.com/a.png)"),
+            ChatMessage(Role.USER, "one"))
+        val sent1 = ChatImageContext.attach(turn1, load = load)
+        assertTrue(sent1.last().text.contains("could not be loaded"))
+        hostUp = true
+        val turn2 = turn1 + ChatMessage(Role.ASSISTANT, "sorry") +
+            ChatMessage(Role.USER, "two")
+        val sent2 = ChatImageContext.attach(turn2, load = load)
+        assertEquals(sent1, sent2.take(sent1.size))
+        assertEquals("two", sent2.last().text)
     }
 
     @Test fun `steering and ephemeral user messages are not graft targets`() = runBlocking {

@@ -435,7 +435,10 @@
     <string name="ui_changes_are_saved_immediately">"Ang mga pagbabago ay nai-save kaagad."</string>
     <string name="ui_cache_hit">"Cache hit"</string>
     <string name="ui_cache_missed">"Hindi nakuha ang cache"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"Bahagyang cache hit"</string>
+    <string name="ui_pending_tool_schemas">"%1$s pagbabago sa tool schema ang naghihintay na ma-adopt sa susunod na compact: %2$s"</string>
+    <string name="ui_adopt_at_compact">"I-adopt sa compact"</string>
+    <string name="ui_drop_last_tool_result">"Alisin ang huling resulta ng kasangkapan"</string>
     <string name="ui_last_completed">" · huling natapos"</string>
     <string name="ui_hide_cache_details">"Itago ang mga detalye ng cache"</string>
     <string name="ui_show_cache_details">"Ipakita ang mga detalye ng cache"</string>
@@ -1667,6 +1670,9 @@
     <string name="local_gpu_cancelled">"Kinansela ang pag-download. Available pa rin ang CPU inference."</string>
     <string name="local_gpu_download_unsupported">"Hindi available ang suporta ng GPU para sa arkitektura ng app na ito."</string>
     <string name="local_gpu_download_failed">"Hindi ma-install ang suporta ng GPU. Available pa rin ang CPU inference."</string>
+    <string name="local_gpu_not_published">Hindi pa nailalathala ang GPU package para sa build na ito (HTTP %1$d), kaya walang mada-download. Tumatakbo pa rin ang mga lokal na modelo sa CPU. Suriin muli pagkatapos ng update ng app.</string>
+    <string name="local_gpu_check_again">Suriin muli</string>
+    <string name="local_gpu_download_http_failed">Nabigo ang pag-download ng GPU (HTTP %1$d). Tumatakbo pa rin ang mga lokal na modelo sa CPU.</string>
     <string name="local_gpu_download_progress">"%1$s ng %2$s · %3$d%%"</string>
     <string name="local_gpu_continue">"Magpatuloy sa Google Play"</string>
     <string name="local_gpu_download_action">"I-download ang suporta ng GPU"</string>

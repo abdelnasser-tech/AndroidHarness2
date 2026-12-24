@@ -435,7 +435,10 @@
     <string name="ui_changes_are_saved_immediately">"การเปลี่ยนแปลงจะถูกบันทึกทันที"</string>
     <string name="ui_cache_hit">"แคชโดน"</string>
     <string name="ui_cache_missed">"แคชพลาด"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"แคชโดนบางส่วน"</string>
+    <string name="ui_pending_tool_schemas">"การเปลี่ยนแปลงสคีมาเครื่องมือ %1$s รายการรอการนำไปใช้ในการบีบอัดครั้งถัดไป: %2$s"</string>
+    <string name="ui_adopt_at_compact">"นำไปใช้เมื่อบีบอัด"</string>
+    <string name="ui_drop_last_tool_result">"ลบผลลัพธ์เครื่องมือล่าสุด"</string>
     <string name="ui_last_completed">" · เสร็จสิ้นครั้งล่าสุด"</string>
     <string name="ui_hide_cache_details">"ซ่อนรายละเอียดแคช"</string>
     <string name="ui_show_cache_details">"แสดงรายละเอียดแคช"</string>
@@ -1665,6 +1668,9 @@
     <string name="local_gpu_cancelled">"การดาวน์โหลดถูกยกเลิก การอนุมาน CPU ยังคงมีอยู่"</string>
     <string name="local_gpu_download_unsupported">"การสนับสนุน GPU ไม่พร้อมใช้งานสำหรับสถาปัตยกรรมแอปนี้"</string>
     <string name="local_gpu_download_failed">"ไม่สามารถติดตั้งการสนับสนุน GPU ได้ การอนุมาน CPU ยังคงมีอยู่"</string>
+    <string name="local_gpu_not_published">แพ็กเกจ GPU สำหรับบิลด์นี้ยังไม่ได้รับการเผยแพร่ (HTTP %1$d) จึงไม่มีอะไรให้ดาวน์โหลด โมเดลในเครื่องยังคงทำงานบน CPU ตรวจสอบอีกครั้งหลังอัปเดตแอป</string>
+    <string name="local_gpu_check_again">ตรวจสอบอีกครั้ง</string>
+    <string name="local_gpu_download_http_failed">ดาวน์โหลด GPU ไม่สำเร็จ (HTTP %1$d) โมเดลในเครื่องยังคงทำงานบน CPU</string>
     <string name="local_gpu_download_progress">"%1$s ของ %2$s · %3$d%%"</string>
     <string name="local_gpu_continue">"เล่น Google ต่อ"</string>
     <string name="local_gpu_download_action">"ดาวน์โหลดการสนับสนุน GPU"</string>

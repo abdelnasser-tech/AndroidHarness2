@@ -35,6 +35,15 @@ import java.util.concurrent.TimeUnit
  *  - No available privileged route: hand the downloaded file to the system package installer
  *    (the standard "express" sideload flow with the platform's own UI).
  */
+/** GitHub answered with an HTTP error; [code] decides retryability, message stays plain. */
+internal class UpdateHttpException(val code: Int) : java.io.IOException(
+    when (code) {
+        403, 429 -> "GitHub rate limit reached (HTTP $code). Update checks will resume later; no retry was sent."
+        404 -> "No published release found (HTTP 404)."
+        else -> "GitHub API HTTP $code."
+    },
+)
+
 class UpdateManager(
     private val context: Context,
     private val access: com.androidharness.app.data.env.DeviceAccessManager,
@@ -91,15 +100,20 @@ class UpdateManager(
 
     private val foregroundChecks = ForegroundUpdateChecks()
 
-    suspend fun checkOnForeground() = foregroundChecks.run { check() }
+    suspend fun checkOnForeground() = foregroundChecks.run { checkOutcome() }
 
-    /** Manual checks always report their outcome; automatic failures stay quiet and retry. */
-    suspend fun check(manual: Boolean = false): Boolean = withContext(Dispatchers.IO) {
-        if (_step.value is Step.Downloading || _step.value is Step.Installing) return@withContext true
+    /** Manual checks always report their outcome; automatic failures stay quiet. */
+    suspend fun check(manual: Boolean = false): Boolean =
+        checkOutcome(manual) == UpdateCheckOutcome.SUCCESS
+
+    private suspend fun checkOutcome(manual: Boolean = false): UpdateCheckOutcome = withContext(Dispatchers.IO) {
+        if (_step.value is Step.Downloading || _step.value is Step.Installing)
+            return@withContext UpdateCheckOutcome.SUCCESS
         operation.withLock {
             val state = _step.value
             if (state is Step.Downloading || state is Step.Installing ||
-                !manual && (state is Step.Available || state is Step.Error && state.release != null)) return@withLock true
+                !manual && (state is Step.Available || state is Step.Error && state.release != null))
+                return@withLock UpdateCheckOutcome.SUCCESS
             val current = runCatching {
                 context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
             }.getOrDefault("")
@@ -112,14 +126,18 @@ class UpdateManager(
                     manual -> Step.UpToDate(current)
                     else -> Step.Idle
                 }
-                true
+                UpdateCheckOutcome.SUCCESS
             } catch (e: kotlinx.coroutines.CancellationException) {
                 _step.value = Step.Idle
                 throw e
             } catch (e: Exception) {
                 if (!manual) android.util.Log.w("AppUpdater", "Automatic update check failed", e)
                 _step.value = if (manual) Step.Error(e.message ?: "Update check failed") else Step.Idle
-                false
+                // 4xx (GitHub rate limit, missing repo) cannot pass seconds
+                // later; only network/5xx failures retry in-session.
+                if (e is UpdateHttpException) ForegroundUpdateChecks.outcomeForHttp(e.code)
+                else if (e is java.io.IOException) UpdateCheckOutcome.TRANSIENT_FAILURE
+                else UpdateCheckOutcome.NON_RETRYABLE_FAILURE
             }
         }
     }
@@ -144,7 +162,7 @@ class UpdateManager(
                 override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
                     response.use {
                         try {
-                            check(it.isSuccessful) { "GitHub API HTTP ${it.code}" }
+                            if (!it.isSuccessful) throw UpdateHttpException(it.code)
                             val text = requireNotNull(it.body) { "Empty release response" }.string()
                             if (continuation.isActive) continuation.resume(text)
                         } catch (e: Exception) {

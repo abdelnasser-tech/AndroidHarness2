@@ -1580,4 +1580,7 @@
     <string name="pm_update_pushed">已於 %1$s 推送</string>
     <string name="chat_compact_chat">壓縮對話</string>
     <string name="chat_policy_resend_blocked">此記錄已依供應商的內容政策過濾，因此未原樣重送：重複違規可能限制 API 金鑰。請先壓縮對話或切換模型/供應商。</string>
+    <string name="chat_policy_append_title">訊息未傳送</string>
+    <string name="chat_policy_append_blocked">此對話記錄已依供應商的內容政策過濾。傳送新的或已編輯的訊息會將該記錄重送給同一個模型，重複違規可能限制 API 金鑰。你的草稿已保留。請先壓縮對話或切換模型/供應商，然後再傳送。</string>
+    <string name="chat_policy_switch_model">切換模型</string>
 </resources>

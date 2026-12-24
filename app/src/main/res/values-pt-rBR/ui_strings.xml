@@ -435,7 +435,10 @@
     <string name="ui_changes_are_saved_immediately">"As alterações são salvas imediatamente."</string>
     <string name="ui_cache_hit">"Acerto de cache"</string>
     <string name="ui_cache_missed">"Cache não encontrado"</string>
-    <string name="ui_cache_partial">"Cache partial"</string>
+    <string name="ui_cache_partial">"Acerto parcial de cache"</string>
+    <string name="ui_pending_tool_schemas">"%1$s alterações de esquema de ferramentas aguardando adoção na próxima compactação: %2$s"</string>
+    <string name="ui_adopt_at_compact">"Adotar ao compactar"</string>
+    <string name="ui_drop_last_tool_result">"Remover o último resultado de ferramenta"</string>
     <string name="ui_last_completed">" · concluído por último"</string>
     <string name="ui_hide_cache_details">"Ocultar detalhes do cache"</string>
     <string name="ui_show_cache_details">"Mostrar detalhes do cache"</string>
@@ -1664,6 +1667,9 @@
     <string name="local_gpu_cancelled">Download cancelado. A inferência na CPU continua disponível.</string>
     <string name="local_gpu_download_unsupported">O suporte a GPU não está disponível para esta arquitetura do aplicativo.</string>
     <string name="local_gpu_download_failed">Não foi possível instalar o suporte a GPU. A inferência na CPU continua disponível.</string>
+    <string name="local_gpu_not_published">O pacote de GPU desta versão ainda não foi publicado (HTTP %1$d), então não há nada para baixar. Os modelos locais continuam rodando na CPU. Verifique novamente após atualizar o app.</string>
+    <string name="local_gpu_check_again">Verificar novamente</string>
+    <string name="local_gpu_download_http_failed">Falha no download da GPU (HTTP %1$d). Os modelos locais continuam rodando na CPU.</string>
     <string name="local_gpu_download_progress">%1$s de %2$s · %3$d%%</string>
     <string name="local_gpu_continue">Continuar com o Google Play</string>
     <string name="local_gpu_download_action">Baixar suporte a GPU</string>

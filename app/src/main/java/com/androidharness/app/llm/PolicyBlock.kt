@@ -6,7 +6,7 @@ package com.androidharness.app.llm
  * streamed Responses refusal part, streamed Chat
  * `finish_reason=content_filter`, HTTP 403 `user_blocked` after
  * repeated violations), Anthropic `stop_reason=refusal`, and Gemini
- * `finishReason=SAFETY` / `promptFeedback.blockReason`.
+ * `finishReason=SAFETY`/`RECITATION` / `promptFeedback.blockReason`.
  *
  * A policy block is never retryable as-is. Resending the identical
  * payload bills the full (mostly uncached) input again and, worse,
@@ -55,6 +55,8 @@ internal object PolicyBlock {
             "api key has been restricted" in text ||
             "stop_reason=refusal" in text ||
             "finishreason=safety" in text ||
+            "finishreason=recitation" in text ||
+            "finishreason=image_recitation" in text ||
             "blockreason=safety" in text
     }
 
@@ -69,10 +71,13 @@ internal object PolicyBlock {
 
     /**
      * Gemini safety verdicts: candidate `finishReason` or prompt-level
-     * `promptFeedback.blockReason`. SAFETY and its policy siblings are
-     * verdicts on this exact payload, never transient; OTHER /
-     * UNSPECIFIED stay ordinary finishes. [detail] is Gemini's
-     * `blockReasonMessage` when it sent one.
+     * `promptFeedback.blockReason`. SAFETY, RECITATION (output flagged
+     * as reciting a source, e.g. copyrighted text) and their policy
+     * siblings are verdicts on this exact payload, never transient:
+     * resending it unchanged re-bills the full input and the model
+     * stops at the same place. OTHER / UNSPECIFIED / LANGUAGE /
+     * MALFORMED_FUNCTION_CALL stay ordinary finishes. [detail] is
+     * Gemini's `blockReasonMessage` when it sent one.
      */
     fun geminiSafetyFailure(
         finishReason: String?,
@@ -81,7 +86,8 @@ internal object PolicyBlock {
     ): StreamEvent.Failure? {
         val policy = setOf(
             "safety", "image_safety", "prohibited_content",
-            "blocklist", "spii", "jailbreak",
+            "image_prohibited_content", "blocklist", "spii", "jailbreak",
+            "recitation", "image_recitation", "model_armor",
         )
         val finish = norm(finishReason)
         val block = norm(blockReason)
