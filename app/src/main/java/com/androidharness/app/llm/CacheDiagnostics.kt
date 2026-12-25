@@ -510,7 +510,7 @@ data class CacheDiagnostics(
                     ((name == "toolSchemaFrozenPendingNames" || name == "toolSchemaPendingFoldNames") && TOOL_NAMES_VALUE.matches(value)) ||
                     (name == "systemKeyChanged" && SYSTEM_KEY_FIELDS_VALUE.matches(value)) ||
                     ((name == "keepaliveStopMessage" || name == "keepaliveStopErrorParam") &&
-                        STOP_ERROR_VALUE.matches(value))
+                        STOP_ERROR_VALUE.matches(value)))
                 if (name in IDENTITY_FIELDS && valueOk) "$name=$value" else null
             }.distinctBy { it.substringBefore('=') }
             // Bound the persisted identity by whole fields only. The
