@@ -413,7 +413,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             discoveryRoundsInEpoch = if (infos.any { it.discoveryHint != null }) 1 else 0
             if (infos.none { it.discoveryHint != null }) discoverySteeredInEpoch = false
             pollStagnantRounds = if (infos.isNotEmpty() && infos.all { it.polling && !it.bgWait }) 1 else 0
-            consecutiveTodoOnlyRounds = if (infos.isNotEmpty() && infos.all { it.name == "todo_write" } && infos.none { it.todoChanged }) 1 else 0
+            consecutiveTodoOnlyRounds = if (infos.isNotEmpty() && infos.all { it.name == "todo_write" }) 1 else 0
             appendRound(infos, text, thinking)
             return LoopGuardVerdict(LoopGuardStage.NONE, LoopGuardReason.NONE, "", epoch, strikes)
         }
