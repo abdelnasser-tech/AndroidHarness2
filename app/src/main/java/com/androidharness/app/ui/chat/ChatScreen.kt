@@ -1496,9 +1496,11 @@ private fun ChatScreenContent(
             if (!returnToQuestion) return@collect
             withFrameNanos { }
             val index = userItemIndexes[turnId] ?: return@collect
-            val drifted = listState.firstVisibleItemIndex != index || listState.firstVisibleItemScrollOffset != 0
-            if (drifted && returnToQuestion && !gestureActive.value && !detailScroll.reading &&
-                !listState.isScrollInProgress && latestUserTurnId == turnId) {
+            if (ChatFollowPin.shouldReapplyQuestionAnchor(
+                    returnToQuestion, gestureActive.value, detailScroll.reading,
+                    listState.isScrollInProgress, listState.firstVisibleItemIndex,
+                    index, listState.firstVisibleItemScrollOffset) &&
+                latestUserTurnId == turnId) {
                 listState.scrollToItem(index)
             }
         }
@@ -1510,9 +1512,28 @@ private fun ChatScreenContent(
         val turnId = latestUserTurnId ?: return@LaunchedEffect
         pinnedToBottom = false
         withFrameNanos { }
-        if (returnToQuestion && !gestureActive.value && !detailScroll.reading && latestUserTurnId == turnId) {
-            userItemIndexes[turnId]?.let { listState.scrollToItem(it) }
+        // Finishing must not fling a reader of a long answer back
+        // to the question top; only layout drift at the anchor snaps.
+        val anchor = userItemIndexes[turnId]
+        if (anchor != null && latestUserTurnId == turnId &&
+            ChatFollowPin.shouldReapplyQuestionAnchor(
+                returnToQuestion, gestureActive.value, detailScroll.reading,
+                listState.isScrollInProgress, listState.firstVisibleItemIndex,
+                anchor, listState.firstVisibleItemScrollOffset)) {
+            listState.scrollToItem(anchor)
         }
+    }
+
+    // Fling momentum is not a drag: any scroll movement that leaves
+    // the question anchor detaches it, preserving the reading anchor.
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress to listState.firstVisibleItemScrollOffset }
+            .collect { (moving, offset) ->
+                if (moving && returnToQuestion && offset > 64) {
+                    returnToQuestion = false
+                    userAwayFromBottom = true
+                }
+            }
     }
 
     // Track real finger drags so programmatic scrolls can be told apart.

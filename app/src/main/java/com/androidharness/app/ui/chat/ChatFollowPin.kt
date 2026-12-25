@@ -122,6 +122,25 @@ internal object ChatFollowPin {
     ): Boolean = !pinned && !userAway && !returnToQuestion && !gestureActive &&
         !detailReading && !scrollInProgress && totalItems > 0 && atBottom
 
+    /**
+     * Question-anchor reapply is only for layout drift at the anchor
+     * itself. A reader who flung into a long message (first visible
+     * past the question, or deep offset inside it) is reading there;
+     * snapping back to the top is the reported fling-back bug. No
+     * auto-scroll unless still at the anchor or pinned to bottom.
+     */
+    fun shouldReapplyQuestionAnchor(
+        returnToQuestion: Boolean,
+        gestureActive: Boolean,
+        detailReading: Boolean,
+        scrollInProgress: Boolean,
+        firstVisibleIndex: Int,
+        anchorIndex: Int,
+        firstVisibleScrollOffset: Int,
+    ): Boolean = returnToQuestion && !gestureActive && !detailReading &&
+        !scrollInProgress && firstVisibleIndex == anchorIndex &&
+        firstVisibleScrollOffset in 1..64
+
     /** Pure form of the bottom check, shared by the screen and its tests. */
     fun isAtBottomPx(
         canScrollForward: Boolean,

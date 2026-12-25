@@ -156,6 +156,19 @@ class ChatFollowPinTest {
         assertFalse(repin(atBottom = false))
     }
 
+    @Test fun `long message reading is never snapped back to question top`() {
+        fun reapply(first: Int, offset: Int, moving: Boolean = false) =
+            ChatFollowPin.shouldReapplyQuestionAnchor(
+                returnToQuestion = true, gestureActive = false,
+                detailReading = false, scrollInProgress = moving,
+                firstVisibleIndex = first, anchorIndex = 5,
+                firstVisibleScrollOffset = offset)
+        assertTrue(reapply(first = 5, offset = 32))
+        assertFalse(reapply(first = 5, offset = 2_400))
+        assertFalse(reapply(first = 6, offset = 0))
+        assertFalse(reapply(first = 5, offset = 32, moving = true))
+    }
+
     @Test fun `bottom check needs the last item within tolerance`() {
         fun atBottom(canScroll: Boolean, lastVisible: Int, distance: Int) =
             ChatFollowPin.isAtBottomPx(canScroll, totalItems = 10, lastVisible, distance, tolerancePx = 1)
