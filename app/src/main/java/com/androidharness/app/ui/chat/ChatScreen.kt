@@ -81,6 +81,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.outlined.ForkRight
 import androidx.compose.material.icons.outlined.Folder
@@ -3244,7 +3245,7 @@ private fun ChatScreenContent(
                                 },
                                 trailingIcon = {
                                     Icon(
-                                        androidx.compose.material.icons.Icons.Filled.Close,
+                                        Icons.Filled.Close,
                                         uiContext.getString(R.string.settings_action_cancel),
                                         Modifier.size(14.dp),
                                     )
